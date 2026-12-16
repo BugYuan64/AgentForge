@@ -1,265 +1,231 @@
-# AgentForge
+# VideoCreator
 
-AgentForge 是一个学习式开发的软件工程 Agent 项目：在受控工作区中处理代码任务，并交付可审查的修改和验证证据。
+**VideoCreator** 是面向外部 AI Agent 的**多领域创意编排平台（Multi-Domain External-Agent Creative Orchestration Platform）**，支持程序化视频、3D 建模与展示、精排与扩散生图，以及 Godot 4.x / GDScript 游戏。外部 Agent 通过无头 CLI 与 MCP 驱动创作。Web Studio 提供实时预览、视觉对照、资源浏览、插件配置和 **计划编排 (Plans)** 工作台。扩散服务、外部 MCP、技能、引擎库、工具链、资产包和 Worker 通过协议接入。
 
-## 项目文档
+---
 
-- [最终目标.md](最终目标.md)：项目目的、当前实现与目标架构、技术栈、数据流和完成标准。
-- [阶段目标.md](阶段目标.md)：M0–M28 的实施顺序、状态、前置依赖、交付物和验收条件。
-- [docs/superpower/](docs/superpower/)：各步骤的设计和计划；完成后的必要验收记录归入对应计划，不保留单独的工具临时目录。
+## 核心架构特性
 
-## 当前状态
+1. **无内置大脑，纯外部 Agent 经自描述 MCP 操控**
+   - 彻底剥离内置大模型聊天大脑与审批流，由用户已有的主力外部 Agent（Antigravity / Magpie、Claude Code、Codex、Cursor 等）通过标准 stdio MCP（`npm run mcp`）驱动 3D 棚拍与展示、精排生图、代码视频和游戏创作。
+   - MCP Server 内置自描述 `instructions`、`videocreator://` 资源（含 `videocreator://skills`、`videocreator://asset-packs`）与 `read_skill` 工具（从总路由技能 `videocreator-platform` 起步），跨目录挂载也能直接自助读取全部领域 SOP。
+2. **8 大类外部资源协议化可拔插 + 本机覆盖隔离（`videocreator.plugins.json` + `videocreator.plugins.local.json`）**
+   - 仓库内 `videocreator.plugins.json` 保持**跨平台干净默认模板**（零个人路径、零私有模型名、零密钥）；本机专属二进制路径、私人技能池、模型路由与外部素材盘统一放入 gitignored 的 `videocreator.plugins.local.json`（启动时自动叠加合并，MCP `configure_plugins(..., target: "local")` 或 Web Studio 可一键写入）。
+   - **外部大脑 (`brains`)**：标准 MCP 接入，零厂商绑定。
+   - **可选扩散模型对照与生图节点 (`diffusionProviders`)**：遵循统一协议 `videocreator.reference.v1`，**不是流水线必经节点（画龙点睛）**，支持外部大脑内置生图、外部 MCP（如 `comfy-mcp`）、CLI、`agy_cli`、OpenAI 兼容图像接口（默认 `gpt-image-1`，密钥放 `.env`）与 HTTP 协议。
+   - **外部 MCP 插件 (`mcps`)**：声明式登记外挂协作 MCP（预置 `comfy-mcp`、`sculta-mcp`、`playwright-mcp`，保持外部子进程边界）。
+   - **Skills 技能库 (`skills`)**：统一索引 `presets/skills/`（含总路由 `videocreator-platform` 及 `game-godot-4` 等领域技能）及外部 `SKILL.md`，支持 `read_skill` 经 MCP 读取。
+   - **引擎库 (`engines`)**：`remotion-core`、`animation-primitives`（`videocreator/primitives` 动效原语）、`remotion-motion-ecosystem`、`lucide-icons`、`remotion-three-3d`、`sculta-3d-companion`，动态控制单镜 TSX 沙箱包白名单。
+   - **媒体与 CLI 工具链 (`tools`)**：`ffmpeg`、`ffprobe`、`chromium`、`python-audio`、`edge-tts`、`openai-tts`、`asr-whisper`、`blender-3d`、`manim`、`imagemagick`、`sox`、`yt-dlp`，以及可选的 `godot` 和 `godot-export-templates` 槽位。用 `get_plugin_registry` 核对媒体工具，用 `platform_capabilities` 核对游戏能力及其运行环境。
+   - **可拔插资产包 (`assetPacks`)**：支持独立开关内置 14 类生产预设包（`builtin-production-presets`）与 Top 40 工程库（`builtin-library-top40`），也可挂载任意外部素材目录（`source: "external_pack"`），按 `priority` 去重合并并严格限制路径 containment。
+   - **可选 Worker 编排 (`workers`)**：默认关闭；需要并行扇出时可启用多实例分层 Worker 池，经 `detect_agents` / `get_plugin_registry` 核验实际 `effectiveModel` 后派发。
+3. **确定性代码视频 + 动效原语 + 3D + 扩散对照闭环**
+   - **秒级静帧出图 (`render_shot_still`) 与非阻塞异步渲染 (`render_final(async=true)` → `get_render_status` / `cancel_render`)**：静帧 1~2 秒直出；长 3D 成片支持异步作业返回 `jobId` 并实时查询帧进度与 ETA，杜绝 MCP 超时。
+   - **原生音画混音与语速控制**：支持 `backgroundAudioLoop` 无缝循环、`backgroundAudioVolume` / `backgroundAudioDuckingDb` 自动人声避让、`sfxCues` 帧级音效事件轨、`enableCompositionAudio` 保留 Remotion 原生 `<Audio>`，以及 `edge-tts` `--rate` / `--pitch` 参数。
+   - **3D 建模协同 (`model_3d_showcase`) 与跨镜真转场**：基于 `@remotion/three` + Three.js 加载外部 `.glb` 与 `.svg` 蓝图，内置程序化 `RoomEnvironment` IBL 环境反射与 `BlueprintOverlay` 浅色底自动剔除；支持 `@remotion/transitions` `TransitionSeries` 跨镜重叠转场、`overlay`/`hidden` 浮动字幕与 `@remotion/captions` 词级高亮，以及项目内 `shots/_shared/*` 共享模块。
+   - **扩散视觉对照 (`generate_reference` / `import_reference` → `compare_with_reference`)**：支持暗场霓虹高饱和强调色提取与 `backdrop_candidate` 氛围对照模式，拼出 **左参考 / 右代码渲染** 并排对照图；可选 `promote_reference_to_asset` 提升底图。
+   - **缓存防护、项目后构建清理与独立机器验收 (`verify_qc` + `build_report` + `cleanup_project_build` + `clear_cache`)**：无头渲染使用临时 `127.0.0.1` 令牌静态服务并关闭 Webpack 持久化磁盘缓存（`enableCaching: false` + `cache: false`）以根治 `node_modules/.cache/webpack` 几十 GB 膨胀；提供 `clear_cache`、`cleanup_project_build` 以及 `build_report({ cleanupBuild: true })` / `render_final({ cleanupBuild: true })`，自动清理 `.tmp`/`.cache`/分镜预览/静帧/旧版成片与构建缓存，同时严格保留最终成片、分镜、资产、最新 QC 与证据报告且不触发 `stale`。
+4. **轻量 Web Studio（预览 + 对照 + 15 类资源库 + 8 标签页插件配置管理）**
+   - 三栏布局：**左侧**扩散视觉对照与色板/构图面板、**中间** `@remotion/player` 实时预览 / 时间线 / QC 报告 / 批量模板渲染、**右侧**分镜检查器（含 3D 参数与快速静帧渲染），顶部一键打开 **15 分类资源库弹窗**与 **8 标签页插件与资源管理中心**（含媒体工具链槽位、可拔插资产包 `assetPacks` 及 `videocreator.plugins.local.json` 保存切换）。
+   - **计划编排 (Plans)** 标签页用于查看创作项目、任务依赖、执行状态、产物和验收证据。
 
-仓库保留最小 Python 项目配置与开发工具设置，已完成 M1 的状态规则、M2 的 Job 与内存存储、M3 的应用服务和 CLI 演示、M4 的固定 FastAPI Todo 示例目标仓库、M5 的本地 Git 工作区管理、M6 的受限容器测试、M7 的受控只读文件工具，以及 M8 的补丁、状态/Diff 和固定测试工具。M8 已通过真实容器验收：预设补丁将候选 Todo 测试从 4 passed、1 failed 修复为 5 passed，来源仓库保持不变。M9 的独立验收器已完成并通过验收：记录修改前基线，对固定检查结果分类，并将报告绑定候选内容与环境。M10 的完整 Diff、逐项测试摘要、证据副本与跨进程审查报告也已通过真实 Docker 与默认 CLI 验收。M3 的执行仍是确定性的模拟成功；M6/M9 只运行预设的 Todo pytest 命令，不接受任意命令。真实 Agent、AgentForge API、Worker 和前端仍在规划中。
+---
 
-开发时一次只完成 [阶段目标.md](阶段目标.md) 中的一个步骤。当前 M0–M10 已完成，M11 尚未开始。AgentForge 的核心领域对象仍用普通 Python；示例 FastAPI 项目在 HTTP 请求边界使用 Pydantic。
-
-## 技术栈、目录与环境
-
-当前 AgentForge 使用 Python 3.11+、标准库、Git、Docker、pytest 和 Ruff；没有 Python 运行时第三方依赖。实现按功能放在 `src/agentforge/job_management/`、`src/agentforge/workspace_management/`、`src/agentforge/container_execution/`、`src/agentforge/workspace_tools/`、`src/agentforge/acceptance/` 与 `src/agentforge/reporting/`，目录内再按职责拆分：
+## 目录结构
 
 ```text
-src/agentforge/
-├─ __init__.py          集中注册旧导入路径的兼容映射
-├─ job_management/      Job 领域对象、状态规则、存储接口、应用服务和演示 CLI
-│  ├─ model.py          Job 数据对象
-│  ├─ status.py         JobStatus 与合法转换
-│  ├─ repository.py     JobRepository 协议与内存实现
-│  ├─ service.py        创建、查询、取消和假执行用例
-│  └─ cli.py            Job 生命周期演示入口
-├─ workspace_management/ Git 工作区管理及生命周期
-│  ├─ manager.py        固定提交校验、工作区生命周期与清理保护
-│  └─ cli.py            创建、查询和清理命令
-├─ container_execution/ 受限容器内的固定 Todo 测试
-│  ├─ runner.py         校验工作区、控制 Docker、保存退出码和日志
-│  └─ cli.py            按工作区 ID 运行固定测试
-├─ acceptance/          修改前基线、受保护检查与候选版本绑定
-│  ├─ snapshot.py       固定提交原始字节、候选快照、范围保护与 SHA256
-│  ├─ checks.py         固定五项检查、JUnit 传输与证据校验
-│  ├─ service.py        基线持久化、同镜像比较、失败分类与过期检测
-│  └─ cli.py            baseline / verify / show JSON 命令入口
-├─ reporting/           完整候选 Diff、独立证据复核与审查报告
-│  ├─ diff.py           从固定基线与候选原始字节生成完整差异
-│  ├─ evidence.py       有界读取、日志/XML 校验及完整证据副本
-│  ├─ service.py        报告构建、JSON/Markdown 保存与查询校验
-│  └─ cli.py            build / show JSON 命令入口
-└─ workspace_tools/     活动工作区的受控文件、补丁、Git 查询与测试工具
-   ├─ contracts.py      统一请求、结果与宿主控制的限制
-   ├─ paths.py          相对路径、Git 元数据与链接保护
-   ├─ readonly.py       列文件、UTF-8 读取与字面搜索
-   ├─ patches.py        宿主写入范围、严格文本补丁与失败回滚
-   ├─ inspection.py     有界状态/Diff 查询与 M6 固定测试适配
-   ├─ service.py        WorkspaceTools 统一工具路由
-   └─ cli.py            所有工作区工具的 JSON 命令入口
+VideoCreator/
+├─ platform/           通用控制面（项目、DAG、SQLite、调度、产物与验收）
+├─ adapters/           video、modeling 与 game 领域适配器
+├─ docs/               多领域平台架构参考
+├─ video/
+│  ├─ contracts/        Zod 契约（分镜、8 类组件、插件协议 plugins.ts、扩散对照 reference.ts、QC）
+│  ├─ remotion/
+│  │  ├─ primitives/    内置动效原语库（KineticText、CameraRig、SvgPathDraw、AmbientBackdrop、BlueprintOverlay 等）
+│  │  ├─ components/    8 类响应式镜头组件（含 3D 展示和视频片段）
+│  │  └─ themes.ts      5 套高对比视觉主题 Token
+│  ├─ core/             确定性内核（pluginRegistry、cleanup、workspace、renderer[含 renderStill]、presetCatalog、resourceLibrary、productionPresets、reference、visualCompare、audio、capture、customShotSandbox、qc、report、batch、cli）
+│  ├─ mcp/              MCP 入口与视频创作工具（含 skills / asset-packs 与自描述 instructions）
+│  ├─ orchestration/    可选插件化 Worker 执行器与编排器（默认关闭，无内置大脑）
+│  └─ server/           本地 HTTP/SSE 工作台服务（node:sqlite）
+├─ studio/              Web Studio（React 19 + @remotion/player + ReferenceComparePanel + PluginRegistryModal + Plans）
+├─ presets/
+│  ├─ audio/            44 条音效和 25 首配乐，含实录、完整编曲和合成素材
+│  ├─ models/           GLB 白模，配合 materials/、hdri/、blender-rigs/ 使用
+│  ├─ shots/            Remotion TSX 镜头，另有 fonts/、vectors/、shaders/、luts/、manim/
+│  ├─ image-templates/  HTML 排版模板，配合 style-anchors/ 与 workflows/ 使用
+│  ├─ library/          本地精选 Top 40 跨平台资源库（5 大分类子目录 + catalog.json + CATALOG.md，MCP `videocreator://resource-library`）
+│  ├─ roles/            隔离 Worker 角色宪章（director / template_filler / shot_coder / visual_reviewer）
+│  └─ skills/           内置技能（含总路由 videocreator-platform、game-godot-4 及视频领域技能）
+├─ tests-ts/            TypeScript 单元测试与真实渲染 / Stdio MCP / Chromium Studio E2E 测试
+└─ videocreator.plugins.json  跨平台通用插件与资产包注册表（本机覆盖写入 gitignored 的 videocreator.plugins.local.json，严禁存放明文密钥）
 ```
 
-新实现从功能目录导入；包的 `__init__.py` 注册旧导入名，使原有测试继续工作。旧的 `python -m agentforge.cli` 与 `python -m agentforge.workspace_cli` 命令改为功能目录内的入口。`tests/unit/` 验证当前行为；`tests/integration/` 单独验收真实 Docker；`examples/todo_fixture/` 是独立的 FastAPI/Pydantic Todo 模板；`scripts/create_todo_baseline.py` 生成固定本地仓库；`containers/todo-test/Dockerfile` 安装示例的锁定依赖；`docs/superpower/` 保存各步设计、实施计划与必要的验收记录。`.local/todo_baseline/` 和 `.local/workspaces/` 是被 Git 忽略的运行数据，不属于 Python 代码包。目标中的 PostgreSQL、AgentForge FastAPI 服务、Vue 等技术只在对应阶段引入。
+---
 
-需要已安装 Git 和 Python 3.11+。在项目根目录创建虚拟环境并安装开发依赖：
+## 快速命令
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+# 1. 安装依赖与环境自检
+npm install
+npm run doctor
+
+# 2. 查看可拔插外部资源与实时探针状态
+npm run vc -- plugins
+
+# 3. 作为无头 MCP Server 挂载给外部大脑（Antigravity / Claude Code / Codex / Cursor）
+npm run mcp
+
+# 4. 启动 Web Studio 预览、配置与计划编排工作台（http://127.0.0.1:4173）
+npm run studio:build
+npm run serve
+
+# 5. 无头 CLI 典型流程（含秒级静帧与可选扩散对照）
+npm run vc -- create "Hardware Launch" --id demo-3d --template tpl-3d-hardware-showcase
+npm run vc -- render-still demo-3d hero-3d --scale 0.5
+npm run vc -- import-ref demo-3d hero-3d --file ./ref.png --role style_anchor
+npm run vc -- compare-ref demo-3d hero-3d --scale 0.5
+npm run vc -- render-final demo-3d --scale 0.5 --ensure-audio
+npm run vc -- verify-qc demo-3d
+npm run vc -- build-report demo-3d --cleanup-build
+npm run vc -- clear-cache --dry-run
+
+# 6. 代码规范、类型检查与全量测试
+npm run lint
+npm run typecheck
+npm run test:all
 ```
 
-当前无需模型密钥或数据库。运行 M6/M8/M9 的固定测试需本机 Docker Engine 的 Linux 容器模式，并先构建下文的本地镜像；测试容器自身不联网。M10 的报告命令只读取候选与已有验收证据，不启动 Docker；能够确认通过的报告仍需要事先完成 M9 的基线与候选验收。Todo 示例有单独的依赖文件和启动说明；AgentForge 本身尚无 Web 服务。下面的命令从项目根目录运行。
+---
 
-## 本地演示与验证
+## 外部大脑通过 MCP 制作作品
 
-在项目根目录运行（需要 Python 3.11+ 和已安装的开发依赖）：
+### 环境前置与 MCP 宿主接入
 
-```powershell
-.\.venv\Scripts\python.exe -m agentforge.job_management.cli demo
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m ruff check src tests scripts examples/todo_fixture
+- **必需依赖**：**Node.js >= 22**（内置 `node:sqlite`）、`ffmpeg`、`ffprobe` 以及本地 Chrome / Edge / Chromium（可用 `VIDEOCREATOR_BROWSER_PATH` 指定）。运行 `npm install && npm run doctor` 核验。
+- **可选增强工具**（按需安装并在 `videocreator.plugins.local.json` 或 `configure_plugins(..., target: "local")` 中启用）：Blender（3D 棚拍 `render_blender_preset`）、`sculta-mcp`（硬表面参数化 `.glb`/`.svg`）、Manim（数学动画 `render_manim_scene`）、`edge-tts` / `faster-whisper`（配音与词级字幕）、ImageMagick / SoX / `yt-dlp`。游戏项目按需启用 `godot` 与 `godot-export-templates`。图形截图需要真实图形会话，打包需要与 Godot 二进制版本完全一致的导出模板。
+- **标准 stdio MCP 配置样例**（适用于 Antigravity、Claude Code、Codex、Cursor 等任意 MCP 宿主，将 `<REPO_DIR>` 替换为本仓库绝对路径）：
+
+```json
+{
+  "mcpServers": {
+    "videocreator": {
+      "command": "node",
+      "args": ["--import", "tsx", "video/mcp/cli.ts"],
+      "cwd": "<REPO_DIR>"
+    }
+  }
+}
 ```
 
-CLI 每次启动都创建新的内存存储；任务状态只在这次运行中有效，不能跨命令或进程查询。
+接入后无需手工翻文档：MCP 握手自带 `instructions`，先调用 `get_server_info`、`get_plugin_registry` 与 `read_skill({ skillId: "videocreator-platform" })` 即可获得完整工作流路由。默认项目目录为 `.local/video-platform/projects/`，可用 `--data-root` 指定独立数据目录；本机个性化配置写入 gitignored 的 `videocreator.plugins.local.json`，避免污染仓库默认配置。
 
-## M4 示例仓库
+### 直接创作与计划编排
 
-| 路径 | 作用 |
-|---|---|
-| `examples/todo_fixture/` | 受 AgentForge 管理的 Todo 源码模板，含三个启动/架构/阶段文档 |
-| `examples/todo_fixture/todo_app/main.py` | 小型 FastAPI Todo 应用；刻意保留缺失 ID 返回 200 的缺陷 |
-| `examples/todo_fixture/tests/test_todos.py` | 四个正常行为检查和一个预期失败的缺陷验收测试 |
-| `examples/todo_fixture/requirements.in`、`requirements.lock` | 直接依赖与全部依赖的固定版本 |
-| `scripts/create_todo_baseline.py` | 从模板生成独立本地 Git 仓库，存在时拒绝覆盖 |
-| `examples/todo_baseline.commit` | M4 基线的完整提交 ID，供 M5 使用 |
-| `.local/todo_baseline/` | 生成的独立仓库；被忽略，不属于 AgentForge 的 Git 提交 |
+| MCP 工具集 | 用途 |
+| --- | --- |
+| `direct` | 用 `create_project`、`render_shot_still`、`render_blender_preset` 等工具执行单步工作。调用关联 `CreationProject` 时，输出登记为不可变 `Artifact`，并推进项目修订号。 |
+| `control` | 用 `platform_capabilities` 检查领域与环境，`creation_project` 管理创作项目，`plan_manage` 管理 DAG 与模板，`run_control` 调度和查看执行，`artifact_manage` 检查和验收产物，`patch_submit` 提交带工作区修订号的结构化补丁。 |
+| `worker` | 使用 `--toolset worker` 与 `--plan`、`--task`、`--attempt` 启动绑定到指定任务尝试的 MCP 会话，仅访问任务契约、授权输入、暂存输出和提交结果。 |
 
-首次在 AgentForge 根目录生成本地基线，并在生成仓库中安装和验证：
+通过 `videocreator://platform-capabilities` 和 `videocreator://plan-templates` 发现能力与模板。一个计划可用 `modeling.generate_glb` 生成模型，再将同一不可变 GLB 并行交给视频展示与 Godot 场景。游戏工作流见 [game-godot-4](presets/skills/game-godot-4/SKILL.md)。
 
-```powershell
-.\.venv\Scripts\python.exe scripts\create_todo_baseline.py
-python -m venv .local\todo_baseline\.venv
-.\.local\todo_baseline\.venv\Scripts\python.exe -m pip install -r .local\todo_baseline\requirements.lock
-git -C .local\todo_baseline rev-parse HEAD
-Get-Content examples\todo_baseline.commit
-Push-Location .local\todo_baseline
-.\.venv\Scripts\python.exe -m pytest -q -W error
-Pop-Location
+默认 `full` 工具集包含 `direct` 和 `control`。外部 Agent 也可通过 `--toolset direct` 或 `--toolset control` 单独接入。Web Studio 的 **计划编排 (Plans)** 标签页使用同一数据目录中的控制面状态。
+
+### 查找资源
+
+读取 `videocreator://production-presets` 获取本机各目录的数量与用法。`search_resource_library` 默认返回 Top 40 工程卡片和目录概览。使用 `source: "all"` 跨 14 类检索，也可以直接选表中的 `source`。每页 `limit` 为 1–40，把返回的 `nextOffset` 作为下次 `offset`。选定 `source` 和 `itemId` 后可读完整元数据，增加 `includeSource: true` 可读取 TSX、GLSL、SVG、HTML、Python、Sculta 或工作流 JSON。
+
+| `source` | 本机内容 | 用法 |
+| --- | --- | --- |
+| `models`、`materials`、`hdri` | 15 个 GLB，含 3 个附 Sculta 源码的参数化件，30 套 1K PBR，8 张 2K 摄影与 6 张合成 HDRI | `import_library_asset` 给模型指定 `materialId`，或按 `map: "orm"` 等名称取单张贴图 |
+| `blender-rigs` | 5 个 `bpy` 模块，覆盖影棚、转盘、剖视和材质 | `render_blender_preset` 以模型 ID 出透明产品图，也可读取模块源码 |
+| `shots`、`vectors` | 16 个 TSX 镜头、24 个 SVG | `apply_shot_preset` 添加或更新自定义镜头。SVG 可绑定 `blueprintAssetId`，也可用 `pathData` 和 `viewBox` 描边 |
+| `fonts`、`audio`、`luts` | 8 套 OFL 字体、69 条 CC0 音频、12 份 33³ LUT | 字体和声音导入项目，H.264 导出时使用 `lutId` |
+| `shaders`、`manim` | 12 种背景、5 种转场、8 个数学和算法场景 | `render_shader` 输出 PNG 或 MP4，转场另传 `fromAssetId` 和 `toAssetId`。`render_manim_scene` 输出 MP4 |
+| `image-templates`、`style-anchors` | 18 套排版、18 张带色板和提示词的风格图 | `render_image_template` 按 `defaultProps` 填字。`import_reference` 接受 `styleAnchorId` |
+| `workflows` | Top 40 中 17–19 号工程的 30 份 ComfyUI 依赖映射 | 可按权重文件名、插件或节点名搜索，详情包含模型、插件和运行状态 |
+
+13 类生产资源共 254 项，另有 30 条工作流映射。`commercialSafeOnly: true` 按目录许可和逐项例外筛选。署名要求、字体再分发条款和第三方素材范围见各目录的 `catalog.json` 与所附许可。工作流 JSON 的 MIT 许可仅覆盖工作流，模型权重、API 和生成内容各有适用条款。
+
+### 从手机白模到海报和短片
+
+以下示例使用已连接的 MCP SDK `client`。`itemId` 和 `presetId` 选取目录条目，`assetId` 给导入或生成的项目资产命名。重复试做时换一个 `projectId`。示例参数为虚构产品数据。
+
+```js
+async function call(name, args) {
+  const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 600000 })
+  const text = result.content[0].text
+  if (result.isError) throw new Error(text)
+  const data = JSON.parse(text)
+  if (data.ok === false) throw new Error(JSON.stringify(data.diagnostics ?? data))
+  return data
+}
+
+const projectId = "lightform-launch"
+const run = (name, args = {}) => call(name, { projectId, ...args })
+await call("create_project", { id: projectId, name: "晨光系列", templateId: "tpl-3d-hardware-showcase", theme: "obsidian-editorial" })
+for (const [source, itemId, assetId] of [
+  ["hdri", "photostudio-softbox", "studio"], ["fonts", "source-han-sans-sc", "cjk"],
+  ["fonts", "jetbrains-mono", "mono"], ["audio", "lofi-again", "music"], ["audio", "keyboard-378085", "keys"]
+]) {
+  await run("import_library_asset", { source, itemId, assetId })
+}
+await run("import_library_asset", { source: "models", itemId: "phone", materialId: "brushed-metal", assetId: "device" })
+await run("capture_ui_page", {
+  assetId: "screen", width: 540, height: 1170,
+  htmlContent: `<style>
+    body{margin:0;padding-top:150px;text-align:center;color:white;font:28px Arial;background:linear-gradient(160deg,#302554,#815ee2 46%,#ffc69e)}
+    h1{font-size:138px;margin:24px}
+    section{margin:130px 36px 64px;aspect-ratio:1;border-radius:50%;border:3px solid #fff8;box-shadow:0 24px 64px #34145c80;
+      background:radial-gradient(circle at 60% 90%,#ffeacc,#f98281 38%,#7a4ca8 72%,#302554)}
+  </style>LIGHTFORM<h1>08:42</h1><section></section>SUNRISE &nbsp; / &nbsp; 06:44`
+})
+await run("render_blender_preset", {
+  presetId: "phone", materialId: "brushed-metal", hdriId: "photostudio-softbox", screenAssetId: "screen",
+  placement: "right", azimuth: -30, elevation: 7, width: 1920, height: 1080, assetId: "product"
+})
+await run("render_image_template", {
+  presetId: "launch-orbit", imageAssetId: "product", assetId: "poster",
+  props: { brand: "LIGHTFORM", title: "薄如晨光", subtitle: "拉丝金属机身", detail: "晨光系列 · 产品发布会" }
+})
+
+await run("set_shot_props", { shotId: "hero-3d", props: {
+  title: "薄如晨光", kicker: "LIGHTFORM", subtitle: "拉丝金属机身", calloutSpecs: [], badge: "晨光系列",
+  modelAssetId: "device", hdriAssetId: "studio", screenAssetId: "screen", screenMeshName: "Screen",
+  cameraStartDeg: -28, cameraOrbitDeg: 58, cameraElevation: 0.3, cameraDistance: 3.9
+} })
+await run("render_shader", { presetId: "aurora-grid", assetId: "aurora" })
+await run("apply_shot_preset", { presetId: "bento-grid", shotId: "features", durationInFrames: 60,
+  props: { title: "Lightform", subtitle: "晨光系列", items: ["6.7″", "全面屏", "48 h", "续航", "168 g", "轻量机身"], screenAssetId: "aurora" }
+})
+const { storyboard, revision } = await run("get_project_state")
+await run("update_storyboard", { expectedRevision: revision, storyboard: {
+  ...storyboard, fontAssetId: "cjk", monoFontAssetId: "mono", backgroundAudioAssetId: "music",
+  backgroundAudioVolume: 0.7, backgroundAudioDuckingDb: -8,
+  sfxCues: [{ assetId: "keys", frame: 90, volume: 0.3, durationSec: 0.5 }]
+} })
+for (const shotId of ["hero-3d", "features"]) {
+  await run("render_shot_still", { shotId, frame: 30, scale: 0.5 })
+}
+const video = await run("render_final", { scale: 1, lutId: "film-print", normalizeLoudness: true, ensureAudioTrack: true })
+const qc = await run("verify_qc", { requireAudio: true })
+const frames = await run("get_keyframes")
+const report = await run("build_report")
+console.log(video.absolutePath, qc.state, frames.contactSheetRelativePath, report.reportId)
 ```
 
-生成命令只运行一次；若目录已存在，它会拒绝覆盖。两条提交 ID 应相同。基线测试的预期结果是 **4 passed, 1 failed**，唯一失败为 `test_get_missing_todo_returns_404`：实际 200、期望 404。这个红灯是 M4 交付的练习题，不是 AgentForge 自身测试失败，也不能通过跳过测试来掩盖。示例项目的单独启动方式见其 [README](examples/todo_fixture/README.md)。
+`apply_shot_preset` 使用新镜头 ID 或已有自定义镜头 ID。重用同一份源码时保留已编辑的参数，切换预设时读取新模板的默认值。`update_storyboard` 接收完整分镜，版本冲突时重新读取最新状态后合并修改。长片可传 `async: true`，同一 MCP 进程中用 `get_render_status({ jobId: result.job.jobId })` 查询进度。验收时查看 `verify_qc` 的各项检查与 `get_keyframes` 返回的 3×2 联系表，核对构图、文字和转场。
 
-## M5 工作区管理
+### 复用与环境
 
-先按上节生成 `.local/todo_baseline/`。M5 命令默认读取 `examples/todo_baseline.commit`，在 `.local/workspaces/` 建立与来源仓库隔离的工作区。命令输出 JSON，`create` 返回的 `id` 用于后续查询和清理：
+- **参考图**　用 `import_reference({ projectId, shotId, styleAnchorId: "ceramic-orbit" })` 得到 `id`，然后调用 `compare_with_reference({ projectId, shotId, referenceId: id })`。外部生图结果可用 `sourcePath` 导入。可选 ComfyUI 需要匹配的运行环境、模型和节点，30 份前端 JSON 的运行状态均为 `unverified`。
+- **视频片段**　调用 `render_manim_scene({ projectId, presetId: "gradient-descent" })`、`render_shader` 的 `output: "video"` 或 `record_web_scene` 后，将 `asset.id` 绑定至 `video_clip.props.videoAssetId`。网页录制生成无声画面。`source: "library"` 返回的 `recording` 提供录制参数，详见 [Top 40 目录](presets/library/CATALOG.md)。
+- **混音**　SoX 可用于离线增益与重采样。FFmpeg 按旁白区间压低背景音乐，再用两遍 `loudnorm` 以 −14 LUFS 和 −1.5 dBTP 为目标处理混音。21 条 Freesound 素材采用平台的高质量 MP3 预览，原作链接见 [音频目录](presets/audio/catalog.json)。
+- **本机依赖**　通过本机插件配置指定 Manim、SoX 和 `yt-dlp` 的安装位置。`.local/vite-scenes/` 保存网页离线构建和 `recording.json`。该目录与 `presets/library/` 下的工程子目录均由 Git 忽略。换机时恢复所需文件，并核对工具路径与可用的录制入口。
 
-```powershell
-.\.venv\Scripts\python.exe -m agentforge.workspace_management.cli create
-.\.venv\Scripts\python.exe -m agentforge.workspace_management.cli show <id>
-.\.venv\Scripts\python.exe -m agentforge.workspace_management.cli remove <id>
-```
+## 文档索引
 
-`src/agentforge/workspace_management/manager.py` 验证固定提交、检查来源仓库状态、调用 `git worktree`，并在 `.local/workspaces/.records/` 保存生命周期记录。创建时来源仓库有已暂存、未暂存或未跟踪修改会报错。`show` 实时报告工作区是否有变更；`remove` 对已修改文件、未跟踪或忽略文件、新增提交一律拒绝，成功后保留 `removed` 记录。M5 没有强制清理命令；需要先自行审查并处理候选修改。`tests/unit/test_workspace_manager.py` 和 `test_workspace_cli.py` 覆盖隔离、失败路径与清理保护。
-
-## M6 固定测试容器
-
-Docker Engine 启动后，从项目根目录构建仅安装 Todo 锁定依赖的镜像；构建阶段需要取得基础镜像与依赖，运行测试时不会下载或安装：
-
-```powershell
-docker build -t agentforge-todo-test:m6 -f containers/todo-test/Dockerfile examples/todo_fixture
-```
-
-先用 M5 的 `create` 取得工作区 ID，再运行固定测试。`test` 输出 JSON；M4 基线预期为 `state: completed`、`exit_code: 1`，进程也返回 1，日志包含 **4 passed, 1 failed**。这表示预置 Todo 缺陷被真实复现，并非容器基础设施错误。
-
-```powershell
-.\.venv\Scripts\python.exe -m agentforge.container_execution.cli test <id>
-.\.venv\Scripts\python.exe -m agentforge.workspace_management.cli remove <id>
-```
-
-执行器只接受 M5 的活动工作区 ID，只读挂载候选目录，固定执行 `python -m pytest -q -W error -p no:cacheprovider tests/test_todos.py`。容器使用非 root 用户、只读根文件系统、临时 `/tmp`、禁用网络、1 CPU、512 MiB 内存和 64 个进程的上限；不挂载来源仓库、宿主密钥或 Docker socket。默认测试等待上限为 30 秒，超时会停止并删除容器。日志留在 `.local/workspaces/.runs/<run-id>.log`；Docker 或镜像错误返回 `infrastructure_error` 并保留诊断。受限容器不等于可运行任意恶意租户代码的安全边界。
-
-根目录 `python -m pytest` 只收集 `tests/unit/`。真实 Docker 验收须另行运行：
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest tests/integration/test_container_execution.py -q
-```
-
-## M7 只读工作区工具
-
-先用 M5 的 `create` 取得活动工作区 ID，再列文件、读取文件或搜索候选内容。命令默认使用 M5 相同的来源仓库、工作区根目录和固定提交文件；只读操作不会执行目标代码，也不需要 Docker：
-
-```powershell
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli list-files <id>
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli list-files <id> todo_app
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli read-file <id> todo_app/main.py
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli search <id> "get_todo" todo_app
-```
-
-文件工具通过 M5 校验活动工作区，允许读取候选修改；`list-files` 输出相对文件路径，`read-file` 读取 UTF-8 文本，`search` 进行区分大小写的字面搜索，匹配结果格式为 `相对路径:行号:文本`。省略列文件或搜索的路径时从工作区根目录开始。
-
-只接受工作区内的相对路径。绝对路径、盘符、UNC、`..`、Windows 文件名别名、设备名及 ADS 均被拒绝；`.git` 不开放读取或搜索。显式指定符号链接或重解析点（包括 Windows junction）会被拒绝；遍历时跳过它们并记录提示。默认最多输出 12,000 个字符、读取单文件 256 KiB、发现 2,000 个目录条目、搜索累计读取 4 MiB。这些限制由宿主配置控制，CLI 不提供覆盖参数。超出单文件限制的直接读取被拒绝；搜索跳过过大或非 UTF-8 文件并记录提示，达到输出、条目或累计读取限制时返回截断标记。
-
-三个工具共用 `ToolRequest` 与 `ToolResult`。JSON 结果中的 `status` 为 `completed`、`rejected` 或 `error`，并包含 `output`、`truncated`、`notices` 和 `error`；正常或已截断结果进程退出码为 0，拒绝或错误为 2。只读工具适用于当前单主机、受信任仓库且文件操作期间工作区稳定的范围；并发替换目录或修改文件的对抗场景仍未提供完整防护。
-
-## M8 修改、差异与固定测试工具
-
-所有工具经 `WorkspaceTools.execute(ToolRequest)` 路由。使用 M5 的活动工作区 ID，下面的预设补丁修复缺失 Todo 返回 404 的行为：
-
-```powershell
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli apply-patch <id> examples/todo_fix.patch
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli status <id>
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli diff <id>
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli run-tests <id>
-```
-
-`apply-patch` 接受 UTF-8 unified 文本补丁，精确匹配行号和原内容，支持修改、创建、删除常规文本文件。默认 `WritePolicy` 只允许 `todo_app/`；测试、依赖和文档文件受写入范围保护。策略由可信宿主配置，请求和 CLI 不能扩大。绝对/越界路径、Git 元数据、链接、junction 和硬链接目标均被拒绝。补丁最多 256 KiB、20 个文件，原文件及结果各最多 256 KiB；先校验全部文件，再用同目录临时文件替换，普通写入失败回滚并报告结果。重命名、二进制、权限变化和模糊匹配尚不支持。
-
-`status` 查看当前候选状态，`diff` 相对 M5 固定提交报告已提交、已暂存、未暂存和未跟踪文本改动。Git 查询不修改暂存区，禁用外部 Diff/textconv/fsmonitor，限制为 15 秒和最多 12,000 个输出字符；查询及测试前检查候选文件树，拒绝链接、嵌套 Git 元数据和硬链接。过大或非文本的未跟踪文件记录跳过提示。文件操作仍要求工作区在操作期间稳定；进程崩溃恢复留待后续阶段。
-
-`run-tests` 复用 M6 的固定镜像和 pytest 命令，不接收自定义命令、镜像、挂载或超时。JSON 的 `details` 包含运行 ID、镜像 ID、实际测试状态、退出码、耗时和完整日志位置；pytest 非零退出仍表示测试调用完成，CLI 保留真实退出码，超时为 124，基础设施错误为 2。补丁成功后，原有五项 Todo 测试应全部通过。它们是目标仓库测试，AgentForge 自身单元测试仍由项目根目录的 pytest 验证。
-
-真实 M8 集成入口：
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest tests/integration/test_workspace_mutation.py -q
-```
-
-2026-10-07 验收记录：AgentForge 单元测试 **212 passed**，Ruff 检查通过；Docker 恢复后运行全部 `tests/integration`，**4 passed，25.94 秒，无跳过**。这四项是 AgentForge 的集成测试；其中 M8 流程在容器内先复现 Todo 基线的 4 passed、1 failed 和退出码 1，再应用补丁得到 5 passed 和退出码 0。来源仓库与目标测试文件保持不变，验证用工作区和容器已清理。完整验收记录见 [M8 实施计划](docs/superpower/plans/2026-10-07-m8-mutation-tools.md)。
-
-演示工作区的候选修改需要先审查。确认只用于演示时，可用 `git -C .local/workspaces/<id> restore -- todo_app/main.py` 恢复，再运行 M5 `remove <id>`；日志和 `removed` 生命周期记录会保留。预设补丁不修改 `examples/todo_fixture/` 或固定来源仓库。
-
-## M9 基线与独立验收器（已完成）
-
-先生成 M4 来源仓库、构建 M6 镜像，再创建新的 M5 工作区。必须在修改候选前运行 `baseline`，随后应用补丁并验收；`<id>` 使用 `create` 返回的工作区 ID：
-
-```powershell
-.\.venv\Scripts\python.exe -m agentforge.workspace_management.cli create
-.\.venv\Scripts\python.exe -m agentforge.acceptance.cli baseline <id>
-.\.venv\Scripts\python.exe -m agentforge.workspace_tools.cli apply-patch <id> examples/todo_fix.patch
-.\.venv\Scripts\python.exe -m agentforge.acceptance.cli verify <id>
-.\.venv\Scripts\python.exe -m agentforge.acceptance.cli show <id>
-```
-
-`baseline` 要求 HEAD 等于 M4 固定提交，且所有候选文件与该提交的原始 Git blob 完全一致。固定套件只执行 `tests/test_todos.py` 的五项检查：`test_get_missing_todo_returns_404` 是验收，`test_post_creates_todo`、`test_get_existing_todo`、`test_new_app_starts_empty`、`test_non_integer_id_is_rejected` 是四项回归。M4 预置失败可以成为有效基线；报告的 `recorded` 只表示已记录完整证据，不表示目标测试全部通过。失败或拒绝的基线尝试保留报告，并保留上一份有效基线引用。
-
-`snapshot.py` 从固定提交读取权威文件，在活动候选全树中读取常规文件，包括未跟踪与忽略文件，排除 `.git`；路径及文件字节共同计算 SHA256，HEAD 另行记录。只有 `todo_app/` 可以变化，其他文件，包括测试、依赖和配置，必须与固定提交逐字节相同；链接、重解析点、硬链接、特殊文件和资源超限均拒绝。被检查的字节写入临时快照，容器只读挂载该快照。`verify` 复用有效基线的完整镜像 ID 和固定检查，CLI 不开放命令、测试名单、镜像或权限覆盖。
-
-`checks.py` 复用 M6 的容器权限、资源、网络和清理策略，以 `python -I` 启动镜像内 pytest，禁用候选 conftest、自动插件和配置发现。JUnit XML 在容器结束前通过 stdout 的 Base64 标记传回宿主，宿主从完整日志中有界提取并保存 XML；精确校验五项测试身份、所属模块、统计与退出码。缺失、重复、跳过、异常、证据损坏或执行故障均不能得到 `passed`。
-
-| 报告状态 | 含义 | CLI 退出码 |
-|---|---|---|
-| `recorded` | 修改前基线证据完整，可供比较 | 0 |
-| `passed` | 候选五项检查全部通过 | 0 |
-| `existing_failure` | 仍有基线中已存在的失败，没有新增失败 | 1 |
-| `new_failure` | 至少一项基线通过的检查在候选上失败 | 1 |
-| `environment_error` | Docker、镜像、快照准备、执行或结构化证据故障 | 2 |
-| `rejected` | 缺少有效基线、修改权威文件或违反候选边界 | 2 |
-| `stale` | 当前候选或规则与被测报告不再一致，结果失效 | 2 |
-
-`service.py` 比较每项检查，分别记录 `existing_failures`、`new_failures` 与 `fixed_failures`。运行后重新检查实际候选的 HEAD/摘要，发生变化则标记 `stale`；`show` 跨进程加载最新报告，再检查当前候选，返回 `recorded_state` 和 `valid_for_current_candidate`，原先通过的报告也会因修改失效。
-
-JSON 报告位于 `.local/workspaces/.acceptance/<id>/<report-id>.json`，`baseline.json` 指向有效基线，`latest.json` 指向最新尝试；完整日志与提取的 XML 位于 `.local/workspaces/.runs/<run-id>.log`、`<run-id>.xml`。报告包含固定提交、规则摘要、候选 HEAD/内容摘要、基线/运行 ID、宿主及容器环境、实际退出码、耗时和证据路径。它们都位于候选工作区与固定来源仓库之外；本地 JSON 是验收证据，M10 在这些证据上构建独立审查报告，Job 数据库仍待实现。
-
-M9 的真实 Docker 验收入口为 `.\.venv\Scripts\python.exe -m pytest tests/integration/test_acceptance.py -q`。2026-10-07 本轮全部 AgentForge `tests/integration` 得到 **5 passed，258.42 秒，无跳过**。默认 CLI 演示依次验证有效基线 `recorded`（CLI 退出 0、Todo pytest 退出 1）、未修复候选 `existing_failure`（退出 1）、预设补丁后 `passed`（CLI 与 Todo pytest 均退出 0），再验证查询过期 `stale`（退出 2）、新增 `test_post_creates_todo` 回归 `new_failure`（退出 1）与修改权威测试 `rejected`（退出 2）。演示最后恢复候选并记录为 `removed`，固定来源保持不变；完整结果见 [M9 CLI 验收记录](.local/workspaces/.runs/m9-cli-acceptance-20261007.json)。当前 M9 已完成；全量单元测试 **332 passed**，Ruff 与 Diff 格式检查通过。
-
-## M10 Diff 与审查报告（已完成）
-
-在 M9 `verify <id>` 保存候选验收之后构建并查询报告：
-
-```powershell
-.\.venv\Scripts\python.exe -m agentforge.reporting.cli build <id>
-.\.venv\Scripts\python.exe -m agentforge.reporting.cli show <id>
-```
-
-报告 CLI 默认使用 `.local/todo_baseline/`、`.local/workspaces/` 和 `examples/todo_baseline.commit`，可在子命令前通过 `--source`、`--root`、`--commit-file` 指定宿主配置。调用关系为 `reporting.cli → ReportingService → M9 snapshot / 已保存的验收 JSON、日志与 XML`；报告构建和查询不运行测试、不启动 Docker、不修改候选或 Job 状态，也不接受检查名单、镜像或运行时覆盖参数。
-
-`diff.py` 比较固定提交的原始文件字节与当前候选快照，覆盖已提交、已暂存、未暂存、未跟踪和忽略文件的内容变化，并记录新增、修改、删除文件的路径、字节数与前后 SHA256。文本差异保存完整 unified Diff，保留缺失末尾换行的标记；较大比较超出匹配预算时使用完整文件替换 hunk，保留全部内容。二进制或非 UTF-8 内容只给出字节数和摘要，并明确记入未验证事项，不宣称提供了文本差异。M10 不复用 M8 面向终端的截断 Diff 输出。
-
-每次 `build` 在候选目录之外创建一个新的报告目录；证据完整时包含以下文件：
-
-```text
-.local/workspaces/.reports/<id>/
-├─ latest.json                最新报告 ID 与 report.json 的 SHA256
-└─ <report-id>/
-   ├─ report.json             结构化报告、逐项检查与完整产物引用
-   ├─ report.md               可直接审查的 Markdown 报告
-   ├─ changes.diff            完整文本差异或二进制摘要
-   ├─ baseline.json           M9 基线验收 JSON 原始副本
-   ├─ baseline.log            基线完整运行日志副本
-   ├─ baseline.xml            基线 JUnit XML 副本
-   ├─ candidate.json          M9 候选验收 JSON 原始副本
-   ├─ candidate.log           候选完整运行日志副本
-   └─ candidate.xml           候选 JUnit XML 副本
-```
-
-Markdown 中的变更路径可直接指向候选代码，并链接完整 Diff 与证据文件；已删除文件保留路径说明。JSON 与 Markdown 展示固定基线、候选 HEAD/内容摘要、验收记录 ID、五项检查的基线与候选结果、原有/新增/已修复失败、运行 ID、精确镜像 ID、检查命令、退出码、耗时和未验证事项。完整环境与隔离配置保留在验收 JSON 中。CLI stdout 输出结构化摘要、全部逐项检查与产物路径/字节数/SHA256 引用，完整 Diff 和日志保存在文件中，不嵌入终端输出。
-
-`evidence.py` 重新校验日志中的 JUnit 传输、保存的 XML、检查身份和退出码，核对验收分类、固定规则与基线/候选镜像。证据复制有硬上限：单份日志 8 MiB、XML 1 MiB、验收 JSON 1 MiB、最终报告 JSON 4 MiB；超限不截断后冒充完整证据，而是保留未确认结论。`show` 校验 `latest.json` 对报告元数据的 SHA256、所有已引用产物的字节数与 SHA256，并重新检查当前候选 HEAD、全树摘要和规则；元数据或证据被修改、遗漏，以及当前候选变化均不能继续显示有效通过。查询返回 `recorded_state` 和 `valid_for_current_candidate`，保存的历史报告保持可审查。
-
-| 报告状态 | 含义 | CLI 退出码 |
-|---|---|---|
-| `passed` | 当前候选与证据一致，固定五项检查全部通过 | 0 |
-| `existing_failure` / `new_failure` | 原有失败仍存在或出现新失败 | 1 |
-| `unverified` | 缺少候选验收，或保存证据未能完整确认 | 2 |
-| `stale` | 候选或规则已变化，现有检查不能代表当前版本 | 2 |
-| `rejected` | 候选越界、来源或快照无法安全确认 | 2 |
-
-`passed` 只证明固定五项检查通过，不代表其他功能、性能、安全行为或用户接受；这些事项始终明确列出。报告构建不会将 Job 标为成功。报告读取面向本地主机的稳定文件系统，SHA256 用于一致性复核，不提供独立签名或对能同时改写指针和全部证据者的认证保证。
-
-M10 的真实 Docker 验收入口为 `.\.venv\Scripts\python.exe -m pytest tests/integration/test_reporting.py -q`。2026-10-09 用户恢复 Docker 后，全部 `tests/integration` 得到 **6 passed，124.55 秒，无跳过**；全量单元测试 **408 passed、1 skipped，462.78 秒**，唯一跳过项是 Windows 未允许创建真实符号链接，其他路径及硬链接保护检查通过。Ruff 与 `git diff --check` 通过。最初 Docker 不可用导致的六项跳过不作为完成证据；上述结果是恢复后的实际运行。
-
-默认 CLI 已验证 `baseline → 未修复 verify/build（退出 1）→ 固定补丁 → verify/build/show passed（退出 0）→ 修改后 show stale（退出 2）→ removed 后历史查询 stale`。报告保存八项完整产物引用，文件大小与 SHA256 全部核对；来源提交与状态不变，演示工作区和本轮容器已清理。见 [M10 CLI 轨迹](.local/workspaces/.runs/m10-cli-acceptance-20261009.json)、[示例报告](.local/workspaces/.reports/9613dd5a84cc402a801899f4f5a7544f/c791da19d3f449ec8bda8e2ea2d18d16/report.md) 与 [实施计划](docs/superpower/plans/2026-10-09-m10-reports.md)。保存的 Markdown/JSON 描述生成时的版本；当前有效性通过 `show` 查询，示例候选清理后不再有效。M10 与阶段 3 已完成；M11 仍未开始。
+- 多领域控制面、模块边界和工程约束见[平台架构](docs/platform-architecture.md)。
+- [最终目标.md](最终目标.md)：无头程序化视频/动画引擎、全外部资源可拔插协议与可选扩散对照闭环架构规范。
+- [阶段目标.md](阶段目标.md)：阶段演进路线与实测验收记录。

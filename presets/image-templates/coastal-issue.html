@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>海岸旅行视频封面</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #fff5cf;
+      background: #383b35;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1920px; height:1080px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:1259px; height:1080px; background:linear-gradient(90deg,#072e3ad6,#072e3a5c 64%,transparent); "></div>
+  <div data-fit="series" style="left:107px; top:89px; width:677px; height:71px; font-size:43px; letter-spacing:.13em;">{{series}}</div>
+  <div aria-hidden="true" style="left:111px; top:252px; width:92px; height:6px; background:#faf0ca; "></div>
+  <div data-fit="title" style="left:89px; top:324px; width:1054px; height:302px; font-size:225px; font-weight:800;letter-spacing:-.03em;text-shadow:5px 6px #09374554;">{{title}}</div>
+  <div data-fit="subtitle" style="left:106px; top:682px; width:921px; height:108px; font-size:60px; font-weight:800;">{{subtitle}}</div>
+  <div data-fit="issue" style="left:108px; top:923px; width:690px; height:75px; font-size:41px; letter-spacing:.09em;">{{issue}}</div>
+</body>
+</html>

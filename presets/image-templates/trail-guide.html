@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1080, initial-scale=1">
+  <title>徒步路线竖屏攻略</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      color: #fffdef;
+      background: #14344a;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1080px; height:1920px; ">
+  <div data-fit="title" style="left:58px; top:79px; width:930px; height:192px; font-size:147px; letter-spacing:.025em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:69px; top:285px; width:737px; height:95px; font-size:61px; color:#ddff40;">{{subtitle}}</div>
+  <div data-fit="label" style="left:73px; top:418px; width:357px; height:61px; font-size:36px; letter-spacing:.1em;">{{label}}</div>
+  <div aria-hidden="true" style="left:0px; top:1410px; width:1080px; height:510px; background:linear-gradient(transparent,#14344a 38%); "></div>
+  <div aria-hidden="true" style="left:72px; top:1550px; width:936px; height:3px; background:#b9d7c8; "></div>
+  <div data-fit="distanceLabel" style="left:64px; top:1604px; width:281px; height:62px; font-size:35px; ">{{distanceLabel}}</div>
+  <div data-fit="distance" style="left:57px; top:1667px; width:317px; height:96px; font-size:66px; color:#ddff40;">{{distance}}</div>
+  <div data-fit="climbLabel" style="left:386px; top:1604px; width:281px; height:62px; font-size:35px; ">{{climbLabel}}</div>
+  <div data-fit="climb" style="left:379px; top:1667px; width:317px; height:96px; font-size:66px; color:#ddff40;">{{climb}}</div>
+  <div data-fit="timeLabel" style="left:708px; top:1604px; width:281px; height:62px; font-size:35px; ">{{timeLabel}}</div>
+  <div data-fit="time" style="left:701px; top:1667px; width:317px; height:96px; font-size:66px; color:#ddff40;">{{time}}</div>
+  <div data-fit="notice" style="left:65px; top:1813px; width:944px; height:66px; font-size:31px; color:#c6dcde; letter-spacing:.05em;">{{notice}}</div>
+</body>
+</html>

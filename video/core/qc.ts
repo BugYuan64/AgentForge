@@ -1,0 +1,514 @@
+﻿import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  type MediaProbe,
+  MediaProbeSchema,
+  type QcCheckResult,
+  type QcReport,
+  QcReportSchema,
+  type QcShowResult,
+  totalStoryboardFrames,
+} from "../contracts/index.js";
+import { sha256File, shortId } from "./hash.js";
+import type { IVideoWorkspace } from "./interfaces.js";
+import { resolveContainedPath } from "./paths.js";
+import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
+
+interface ProbeStream {
+  codec_type?: string;
+  codec_name?: string;
+  avg_frame_rate?: string;
+  r_frame_rate?: string;
+  duration?: string;
+  width?: number;
+  height?: number;
+  sample_rate?: string;
+}
+
+const unverifiedItems = [
+  "Subjective visual aesthetics and typography harmony require human or VLM review",
+  "Copy factual accuracy and brand tone require human review",
+  "Human acceptance requires a separate decision",
+];
+const unavailableHash = "0".repeat(64);
+
+function nonnegative(value: unknown): number | undefined {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : undefined;
+}
+
+function frameRate(value: string | undefined): number {
+  const [numerator = "0", denominator = "1"] = value?.split("/") ?? [];
+  return nonnegative(Number(numerator) / Number(denominator)) ?? 0;
+}
+
+export function probeMedia(videoPath: string): MediaProbe {
+  const output = execFileSync(
+    resolveRuntimeToolCommand("ffprobe", "ffprobe"),
+    [
+      "-v",
+      "quiet",
+      "-print_format",
+      "json",
+      "-show_format",
+      "-show_streams",
+      path.resolve(videoPath),
+    ],
+    { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const { streams = [], format } = JSON.parse(output) as {
+    streams?: ProbeStream[];
+    format?: { duration?: string; bit_rate?: string; size?: string };
+  };
+  const video = streams.find((stream) => stream.codec_type === "video");
+  const audio = streams.find((stream) => stream.codec_type === "audio");
+  return MediaProbeSchema.parse({
+    durationSec: nonnegative(format?.duration) ?? nonnegative(video?.duration) ?? 0,
+    width: video?.width ?? 0,
+    height: video?.height ?? 0,
+    fps: frameRate(video?.avg_frame_rate) || frameRate(video?.r_frame_rate),
+    videoCodec: video?.codec_name ?? "unknown",
+    hasAudio: Boolean(audio),
+    audioCodec: audio?.codec_name,
+    audioSampleRate: nonnegative(audio?.sample_rate) || undefined,
+    bitRate: nonnegative(format?.bit_rate),
+    fileBytes: nonnegative(format?.size) ?? fs.statSync(videoPath).size,
+  });
+}
+
+function runFfmpeg(args: string[], options: { log?: boolean; cwd?: string } = {}): string {
+  // execFileSync returns stdout only. FFmpeg's report filters write to stderr.
+  const result = spawnSync(
+    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+    ["-hide_banner", "-nostdin", "-nostats", "-loglevel", options.log ? "info" : "error", ...args],
+    {
+      cwd: options.cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `FFmpeg exited with ${result.signal ?? result.status}: ${result.stderr.trim()}`,
+    );
+  }
+  return result.stderr;
+}
+
+function detectedRatio(output: string, pattern: RegExp, durationSec: number): number {
+  const seconds = Array.from(output.matchAll(pattern), (match) => Number(match[1])).reduce(
+    (total, seconds) => total + seconds,
+    0,
+  );
+  return Math.max(0, Math.min(1, seconds / durationSec));
+}
+
+export function detectBlackFrames(videoPath: string, durationSec: number): number {
+  if (!(durationSec > 0)) return 0;
+  const output = runFfmpeg(
+    [
+      "-i",
+      path.resolve(videoPath),
+      "-vf",
+      "blackdetect=d=0.1:pix_th=0.10",
+      "-an",
+      "-f",
+      "null",
+      "-",
+    ],
+    { log: true },
+  );
+  return detectedRatio(output, /black_duration:\s*([\d.eE+-]+)/g, durationSec);
+}
+
+export function detectSilenceRatio(videoPath: string, durationSec: number): number {
+  if (!(durationSec > 0)) return 0;
+  const output = runFfmpeg(
+    ["-i", path.resolve(videoPath), "-af", "silencedetect=n=-50dB:d=0.3", "-vn", "-f", "null", "-"],
+    { log: true },
+  );
+  return detectedRatio(output, /silence_duration:\s*([\d.eE+-]+)/g, durationSec);
+}
+
+export function extractKeyframesAndContactSheet(
+  videoPath: string,
+  outDir: string,
+  durationSec: number,
+  count = 6,
+): { keyframePaths: string[]; contactSheetPath: string } {
+  if (!Number.isSafeInteger(count) || count < 1)
+    throw new Error("Keyframe count must be a positive integer");
+  if (!Number.isFinite(durationSec) || durationSec <= 0)
+    throw new Error("Keyframes require a positive video duration");
+
+  const input = path.resolve(videoPath);
+  const outputDir = path.resolve(outDir);
+  fs.mkdirSync(outputDir, { recursive: true });
+  const fps = probeMedia(input).fps;
+  const lastFrame = fps > 0 ? Math.max(0, Math.floor(durationSec * fps + 0.001) - 1) : undefined;
+  const keyframePaths = Array.from({ length: count }, (_, index) => {
+    const fraction = (index + 0.5) / count;
+    const timestamp =
+      lastFrame === undefined ? fraction * durationSec : Math.round(fraction * lastFrame) / fps;
+    const seekTime = (Math.floor(timestamp * 1_000_000) / 1_000_000).toFixed(6);
+    const filename = `keyframe-${String(index + 1).padStart(2, "0")}.png`;
+    runFfmpeg(
+      [
+        "-y",
+        "-ss",
+        seekTime,
+        "-i",
+        input,
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        "-update",
+        "1",
+        filename,
+      ],
+      { cwd: outputDir },
+    );
+    const absolutePath = path.join(outputDir, filename);
+    if (!fs.existsSync(absolutePath))
+      throw new Error(`No video frame was found at ${timestamp.toFixed(3)}s`);
+    return absolutePath;
+  });
+  const sheetName = "contact-sheet.png";
+  // For counts above six, choose representative frames across the whole sequence.
+  const selection =
+    count > 6
+      ? Array.from(
+          { length: 6 },
+          (_, index) => `eq(n\\,${Math.round((index * (count - 1)) / 5)})`,
+        ).join("+")
+      : undefined;
+  const filters = [selection && `select=${selection}`, "scale=640:-1:flags=lanczos", "tile=3x2"]
+    .filter(Boolean)
+    .join(",");
+  runFfmpeg(
+    [
+      "-y",
+      "-framerate",
+      "1",
+      "-start_number",
+      "1",
+      "-t",
+      String(count),
+      "-i",
+      "keyframe-%02d.png",
+      "-vf",
+      filters,
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      "-update",
+      "1",
+      sheetName,
+    ],
+    { cwd: outputDir },
+  );
+  const contactSheetPath = path.join(outputDir, sheetName);
+  if (!fs.existsSync(contactSheetPath)) throw new Error("FFmpeg produced no contact sheet");
+  return { keyframePaths, contactSheetPath };
+}
+
+function isFile(filename: string): boolean {
+  return fs.statSync(filename, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function relativeVideoPath(projectDir: string, filename: string): string {
+  const relative = path.relative(projectDir, filename);
+  const outside =
+    relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+  return (outside || !relative ? filename : relative).replaceAll("\\", "/");
+}
+
+export class QcVerifier {
+  constructor(private readonly workspace: IVideoWorkspace) {}
+
+  verifyProject(
+    projectId: string,
+    options?: {
+      videoPath?: string;
+      requireAudio?: boolean;
+      maxBlackFrameRatio?: number;
+      durationToleranceSec?: number;
+    },
+  ): QcReport {
+    const project = this.workspace.loadProject(projectId);
+    const contentHash = this.workspace.computeLiveContentHash(projectId);
+    const { projectDir } = this.workspace.getProjectPaths(projectId);
+    const { storyboard, latestFinalRender } = project;
+    const latestPath =
+      latestFinalRender && resolveContainedPath(projectDir, latestFinalRender.relativePath);
+    const videoPath =
+      options?.videoPath !== undefined
+        ? path.resolve(options.videoPath)
+        : (latestPath ?? resolveContainedPath(projectDir, "renders/final.mp4"));
+    const videoRelativePath = relativeVideoPath(projectDir, videoPath);
+    const useRecordedGeometry = videoPath === latestPath;
+    const expectedWidth = useRecordedGeometry ? latestFinalRender!.width : storyboard.width;
+    const expectedHeight = useRecordedGeometry ? latestFinalRender!.height : storyboard.height;
+    const expectedFps = storyboard.fps;
+    const expectedDurationSec = totalStoryboardFrames(storyboard) / expectedFps;
+    const requireAudio =
+      options?.requireAudio ??
+      (Boolean(storyboard.backgroundAudioAssetId) ||
+        storyboard.shots.some((shot) => Boolean(shot.audioAssetId)));
+    const maxBlackFrameRatio = options?.maxBlackFrameRatio ?? 0.35;
+    const durationToleranceSec = options?.durationToleranceSec ?? 0.45;
+    const qcId = shortId("qc");
+    const outDir = resolveContainedPath(projectDir, `qc/${qcId}`);
+    const checks: QcCheckResult[] = [];
+    const addCheck = (
+      id: string,
+      name: string,
+      passed: boolean,
+      expected: string,
+      actual: string,
+      message: string,
+      severity: QcCheckResult["severity"] = "blocking",
+    ) => checks.push({ id, name, passed, expected, actual, message, severity });
+
+    const fileExists = Boolean(options?.videoPath !== undefined || latestPath) && isFile(videoPath);
+    const videoSha256 = fileExists ? sha256File(videoPath).sha256 : unavailableHash;
+    addCheck(
+      "file_exists",
+      "Video file",
+      fileExists,
+      "Existing file",
+      fileExists ? "Found" : "Missing",
+      videoRelativePath,
+    );
+    let probe: MediaProbe = {
+      durationSec: 0,
+      width: 0,
+      height: 0,
+      fps: 0,
+      videoCodec: "unknown",
+      hasAudio: false,
+      fileBytes: 0,
+    };
+    let probeError: string | undefined;
+    if (fileExists) {
+      try {
+        probe = probeMedia(videoPath);
+      } catch (error) {
+        probeError = errorMessage(error);
+      }
+    } else {
+      probeError = "The video file is missing";
+    }
+    addCheck(
+      "video_codec",
+      "Video codec",
+      probe.videoCodec === "h264",
+      "h264",
+      probe.videoCodec,
+      probeError ?? "MP4 delivery uses H.264 video",
+    );
+    addCheck(
+      "resolution_match",
+      "Resolution",
+      probe.width === expectedWidth && probe.height === expectedHeight,
+      `${expectedWidth} × ${expectedHeight}`,
+      `${probe.width} × ${probe.height}`,
+      "Compare against the expected render dimensions",
+    );
+    addCheck(
+      "fps_match",
+      "Frame rate",
+      Math.abs(probe.fps - expectedFps) < 0.01,
+      `${expectedFps} fps`,
+      `${probe.fps} fps`,
+      "Compare against the storyboard frame rate",
+    );
+    addCheck(
+      "duration_match",
+      "Duration",
+      probe.durationSec > 0 &&
+        Math.abs(probe.durationSec - expectedDurationSec) <= durationToleranceSec,
+      `${expectedDurationSec.toFixed(3)}s ± ${durationToleranceSec}s`,
+      `${probe.durationSec.toFixed(3)}s`,
+      "Compare against the sum of storyboard shot durations",
+    );
+    if (requireAudio) {
+      addCheck(
+        "audio_present",
+        "Audio stream",
+        probe.hasAudio,
+        "Present",
+        probe.hasAudio ? "Present" : "Missing",
+        "Audio is required for this verification",
+      );
+    }
+
+    let blackFrameRatio = 0;
+    let blackError = probeError;
+    if (!blackError) {
+      try {
+        if (probe.durationSec <= 0) throw new Error("Video duration is unavailable");
+        blackFrameRatio = detectBlackFrames(videoPath, probe.durationSec);
+      } catch (error) {
+        blackError = errorMessage(error);
+      }
+    }
+    addCheck(
+      "black_frames",
+      "Black frames",
+      !blackError && blackFrameRatio <= maxBlackFrameRatio,
+      `≤ ${maxBlackFrameRatio * 100}%`,
+      blackError ? "Unavailable" : `${(blackFrameRatio * 100).toFixed(2)}%`,
+      blackError ?? "Measured using FFmpeg blackdetect",
+    );
+
+    let silentRatio: number | undefined;
+    if (probe.hasAudio) {
+      try {
+        silentRatio = detectSilenceRatio(videoPath, probe.durationSec);
+        addCheck(
+          "silence_ratio",
+          "Audio silence",
+          silentRatio <= 0.95,
+          "≤ 95%",
+          `${(silentRatio * 100).toFixed(2)}%`,
+          "Measured using FFmpeg silencedetect",
+          "warning",
+        );
+      } catch (error) {
+        addCheck(
+          "silence_ratio",
+          "Audio silence",
+          false,
+          "≤ 95%",
+          "Unavailable",
+          errorMessage(error),
+          "warning",
+        );
+      }
+    }
+
+    const contactSheetRelativePath = `qc/${qcId}/contact-sheet.png`;
+    let contactSheetSha256 = unavailableHash;
+    let keyframeRelativePaths: string[] = [];
+    if (!probeError && probe.width > 0 && probe.durationSec > 0) {
+      try {
+        const evidence = extractKeyframesAndContactSheet(videoPath, outDir, probe.durationSec);
+        contactSheetSha256 = sha256File(evidence.contactSheetPath).sha256;
+        keyframeRelativePaths = evidence.keyframePaths.map((filename) =>
+          relativeVideoPath(projectDir, filename),
+        );
+      } catch (error) {
+        addCheck(
+          "contact_sheet",
+          "Contact sheet",
+          false,
+          "Generated",
+          "Unavailable",
+          errorMessage(error),
+        );
+      }
+    }
+    const state = checks.every((check) => check.passed || check.severity === "warning")
+      ? "passed"
+      : "failed";
+    const report: QcReport = {
+      qcId,
+      projectId,
+      projectRevision: project.revision,
+      contentHash,
+      videoRelativePath,
+      videoSha256,
+      expectedWidth,
+      expectedHeight,
+      expectedFps,
+      expectedDurationSec,
+      requireAudio,
+      probe,
+      blackFrameRatio,
+      silentRatio,
+      contactSheetRelativePath,
+      contactSheetSha256,
+      keyframeRelativePaths,
+      checks,
+      state,
+      unverifiedItems: [...unverifiedItems],
+      createdAt: new Date().toISOString(),
+    };
+    if (
+      this.workspace.computeLiveContentHash(projectId) !== contentHash ||
+      (fileExists && (!isFile(videoPath) || sha256File(videoPath).sha256 !== videoSha256))
+    ) {
+      throw new Error(`Project ${projectId} or its video changed during QC`);
+    }
+
+    fs.mkdirSync(outDir, { recursive: true });
+    const json = `${JSON.stringify(QcReportSchema.parse(report), null, 2)}\n`;
+    fs.writeFileSync(path.join(outDir, "qc.json"), json);
+    const latestTemp = path.join(path.dirname(outDir), `${qcId}.latest.tmp`);
+    fs.writeFileSync(latestTemp, json);
+    try {
+      fs.renameSync(latestTemp, path.join(path.dirname(outDir), "latest.json"));
+    } finally {
+      fs.rmSync(latestTemp, { force: true });
+    }
+    const current = this.workspace.loadProject(projectId);
+    this.workspace.saveProject(
+      { ...current, latestQcId: qcId, status: state === "passed" ? "qc_passed" : "qc_failed" },
+      false,
+    );
+    return report;
+  }
+
+  showQc(projectId: string): QcShowResult {
+    const { projectDir } = this.workspace.getProjectPaths(projectId);
+    const latest = resolveContainedPath(projectDir, "qc/latest.json");
+    const report = QcReportSchema.parse(JSON.parse(fs.readFileSync(latest, "utf8")));
+    let staleReason: string | undefined;
+    try {
+      if (report.projectId !== projectId) {
+        staleReason = `QC belongs to project ${report.projectId}`;
+      } else if (this.workspace.computeLiveContentHash(projectId) !== report.contentHash) {
+        staleReason = "Project content changed since QC";
+      } else {
+        const video = path.isAbsolute(report.videoRelativePath)
+          ? report.videoRelativePath
+          : resolveContainedPath(projectDir, report.videoRelativePath);
+        const sheet = resolveContainedPath(projectDir, report.contactSheetRelativePath);
+        for (const [name, filename, sha256] of [
+          ["Video", video, report.videoSha256],
+          ["Contact sheet", sheet, report.contactSheetSha256],
+        ] as const) {
+          if (!isFile(filename)) {
+            staleReason = `${name} is missing: ${filename}`;
+            break;
+          }
+          if (sha256File(filename).sha256 !== sha256) {
+            staleReason = `${name} SHA256 changed: ${filename}`;
+            break;
+          }
+        }
+      }
+    } catch (error) {
+      staleReason = `QC evidence could not be verified: ${errorMessage(error)}`;
+    }
+    return {
+      recordedState: report.state,
+      effectiveState: staleReason ? "stale" : report.state,
+      validForCurrentProject: !staleReason,
+      staleReason,
+      report,
+    };
+  }
+}

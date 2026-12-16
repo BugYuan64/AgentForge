@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1080, initial-scale=1">
+  <title>建筑杂志竖版封面</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1080px;
+      height: 1440px;
+      overflow: hidden;
+      color: #341b12;
+      background: #f5eddb;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <div data-fit="masthead" style="left:57px; top:49px; width:669px; height:135px; font-size:99px; font-weight:800;">{{masthead}}</div>
+  <div data-fit="issue" style="left:649px; top:111px; width:368px; height:61px; font-size:35px; text-align:right;">{{issue}}</div>
+  <div aria-hidden="true" style="left:64px; top:202px; width:952px; height:3px; background:#341b12; "></div>
+  <img src="{{image}}" alt="" style="left:65px; top:234px; width:950px; height:886px; object-position:50% 61%;">
+  <div aria-hidden="true" style="left:64px; top:1166px; width:9px; height:204px; background:#b54b2c; "></div>
+  <div data-fit="title" style="left:108px; top:1146px; width:766px; height:150px; font-size:110px; font-weight:800;">{{title}}</div>
+  <div data-fit="feature" style="left:778px; top:1208px; width:232px; height:57px; font-size:37px; text-align:right;color:#983b27;">{{feature}}</div>
+  <div data-fit="subtitle" style="left:112px; top:1310px; width:897px; height:76px; font-size:42px; ">{{subtitle}}</div>
+</body>
+</html>

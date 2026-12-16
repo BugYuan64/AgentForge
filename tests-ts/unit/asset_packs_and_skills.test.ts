@@ -1,0 +1,538 @@
+﻿import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterEach, describe, expect, it } from "vitest";
+import type { AssetPackPlugin } from "../../video/contracts/index.js";
+import {
+  buildDefaultAssetPacks,
+  loadOrCreatePluginRegistry,
+  patchPluginRegistry,
+  resetActiveAssetPacks,
+  savePluginRegistry,
+} from "../../video/core/pluginRegistry.js";
+import {
+  findPreset,
+  loadPresets,
+  type PresetSource,
+  presetInventory,
+  searchPresets,
+} from "../../video/core/presetCatalog.js";
+import {
+  importLibraryAsset,
+  resolvePresetPreviewFile,
+  searchResourceLibrary,
+} from "../../video/core/resourceLibrary.js";
+import { VideoWorkspace } from "../../video/core/workspace.js";
+import { createVideoMcpServer } from "../../video/mcp/server.js";
+import { createControlPlaneServer } from "../../video/server/app.js";
+
+const tempRoot = fs.realpathSync(os.tmpdir());
+const tempDirs: string[] = [];
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const png = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex",
+);
+
+function makeTempRoot(): string {
+  const dir = fs.mkdtempSync(path.join(tempRoot, "videocreator-asset-packs-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function writeFixture(filename: string, content: string | Buffer): void {
+  fs.mkdirSync(path.dirname(filename), { recursive: true });
+  fs.writeFileSync(filename, content);
+}
+
+function writeJson(filename: string, value: unknown): void {
+  writeFixture(filename, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+afterEach(() => {
+  resetActiveAssetPacks();
+  for (const dir of tempDirs.splice(0)) {
+    const resolved = path.resolve(dir);
+    if (path.dirname(resolved) !== tempRoot) throw new Error(`Unexpected fixture path: ${dir}`);
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+});
+
+function registryFixture() {
+  const root = makeTempRoot();
+  const configPath = path.join(root, "plugins.json");
+  const localPath = path.join(root, "plugins.local.json");
+  const config = {
+    tools: [
+      { id: "ffmpeg", name: "Fixture FFmpeg", category: "media_processor", enabled: false },
+      { id: "ffprobe", name: "Fixture FFprobe", category: "media_probe", enabled: false },
+    ],
+    skills: [
+      { id: "platform", name: "Platform", path: "skills/platform/SKILL.md" },
+      { id: "legacy", name: "Legacy", path: "skills/legacy/SKILL.md" },
+    ],
+    assetPacks: buildDefaultAssetPacks(),
+    workers: {
+      enabled: false,
+      notes: "Base worker notes",
+      executors: { base: { kind: "deterministic_local" } },
+    },
+  };
+  writeJson(configPath, config);
+  return { root, configPath, localPath, baseBytes: fs.readFileSync(configPath) };
+}
+
+describe("local plugin registry overrides", () => {
+  it("merges sibling overrides by ID and validates the merged config", () => {
+    const { root, configPath, localPath, baseBytes } = registryFixture();
+    const base = loadOrCreatePluginRegistry(root, configPath);
+    expect(base).toMatchObject({
+      hasLocalOverride: false,
+      effectiveWritePath: configPath,
+      localOverridePath: localPath,
+    });
+
+    const override = {
+      tools: [
+        { id: "ffmpeg", command: "fixture-ffmpeg" },
+        { id: "ffprobe", $remove: true },
+      ],
+      skills: [
+        { id: "platform", enabled: false },
+        { id: "legacy", $remove: true },
+        { id: "local-skill", name: "Local skill", path: "skills/local/SKILL.md" },
+      ],
+      assetPacks: [
+        { id: "builtin-production-presets", priority: 175 },
+        { id: "builtin-library-top40", $remove: true },
+      ],
+      workers: {
+        enabled: true,
+        executors: { local: { kind: "deterministic_local" } },
+      },
+    };
+    writeJson(localPath, override);
+    const merged = loadOrCreatePluginRegistry(root, configPath);
+    expect(merged).toMatchObject({
+      hasLocalOverride: true,
+      configPath,
+      effectiveWritePath: localPath,
+      localOverridePath: localPath,
+    });
+    expect(merged.config.tools).toMatchObject([
+      { id: "ffmpeg", name: "Fixture FFmpeg", command: "fixture-ffmpeg", enabled: false },
+    ]);
+    expect(merged.config.skills).toMatchObject([
+      { id: "platform", path: "skills/platform/SKILL.md", enabled: false },
+      { id: "local-skill", enabled: true },
+    ]);
+    expect(merged.config.assetPacks).toMatchObject([
+      { id: "builtin-production-presets", priority: 175, rootPath: "presets", enabled: true },
+    ]);
+    expect(merged.config.workers).toMatchObject({
+      enabled: true,
+      notes: "Base worker notes",
+      executors: { base: { kind: "deterministic_local" }, local: { kind: "deterministic_local" } },
+    });
+
+    writeJson(localPath, {
+      tools: [{ id: "ffmpeg", apiKeyEnv: "sk-fixture-fake-value-00000000" }],
+    });
+    expect(() => loadOrCreatePluginRegistry(root, configPath)).toThrow(
+      /Refusing plaintext secret in 'tools\.ffmpeg\.apiKeyEnv'/,
+    );
+    expect(fs.readFileSync(configPath)).toEqual(baseBytes);
+  });
+
+  it("creates a local replacement and persists deletions across auto saves and patches", () => {
+    const { root, configPath, localPath, baseBytes } = registryFixture();
+    const { config } = loadOrCreatePluginRegistry(root, configPath);
+    const created = savePluginRegistry(
+      root,
+      configPath,
+      { ...config, tools: [] },
+      { target: "local" },
+    );
+    expect(created).toMatchObject({ hasLocalOverride: true, effectiveWritePath: localPath });
+    expect(JSON.parse(fs.readFileSync(localPath, "utf8"))).toMatchObject({
+      mergeStrategy: "replace",
+      tools: [],
+    });
+    expect(fs.readFileSync(configPath)).toEqual(baseBytes);
+
+    savePluginRegistry(root, configPath, { ...created.config, skills: [] }, { target: "auto" });
+    expect(fs.readFileSync(configPath)).toEqual(baseBytes);
+    const patched = patchPluginRegistry(root, configPath, { assetPacks: [] });
+    expect(patched).toMatchObject({ hasLocalOverride: true, effectiveWritePath: localPath });
+    expect(fs.readFileSync(configPath)).toEqual(baseBytes);
+    const reloaded = loadOrCreatePluginRegistry(root, configPath);
+    expect(reloaded.config).toEqual(patched.config);
+    expect(reloaded.config).toMatchObject({ tools: [], skills: [], assetPacks: [] });
+  });
+});
+
+function writeCatalog(
+  directory: string,
+  category: PresetSource,
+  items: { id: string; relativePath: string; name?: string }[],
+) {
+  writeJson(path.join(directory, "catalog.json"), { category, license: "CC0-1.0", assets: items });
+}
+
+function makeGlb(): Buffer {
+  const gltf = Buffer.from('{"asset":{"version":"2.0"}} ');
+  const header = Buffer.alloc(20);
+  header.write("glTF");
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(header.length + gltf.length, 8);
+  header.writeUInt32LE(gltf.length, 12);
+  header.write("JSON", 16);
+  return Buffer.concat([header, gltf]);
+}
+
+function makeWav(): Buffer {
+  const wav = Buffer.alloc(46);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(2, 40);
+  return wav;
+}
+
+function assetPackFixture() {
+  const root = makeTempRoot();
+  const externalRoot = makeTempRoot();
+  const multiRoot = path.join(externalRoot, "multi");
+  const priorityRoot = path.join(externalRoot, "priority");
+  const modelsDir = path.join(multiRoot, "models");
+  const styleDir = path.join(multiRoot, "style-anchors");
+  const audioDir = path.join(multiRoot, "audio");
+  const preview = path.join(styleDir, "anchor.png");
+  const priorityModel = path.join(priorityRoot, "priority.glb");
+  const glb = makeGlb();
+
+  writeCatalog(modelsDir, "models", [
+    { id: "shared-model", relativePath: "model.glb", name: "Base fixture model" },
+  ]);
+  writeFixture(path.join(modelsDir, "model.glb"), glb);
+  writeCatalog(styleDir, "style-anchors", [
+    { id: "external-anchor", relativePath: "anchor.png" },
+    { id: "traversal-anchor", relativePath: "../outside.png" },
+  ]);
+  writeFixture(preview, png);
+  writeFixture(path.join(multiRoot, "outside.png"), png);
+  writeCatalog(audioDir, "audio", [{ id: "external-audio", relativePath: "tone.wav" }]);
+  writeFixture(path.join(audioDir, "tone.wav"), makeWav());
+  writeCatalog(priorityRoot, "models", [
+    { id: "shared-model", relativePath: "priority.glb", name: "Priority fixture model" },
+  ]);
+  writeFixture(priorityModel, glb);
+
+  writeCatalog(path.join(root, "presets", "models"), "models", [
+    { id: "builtin-model", relativePath: "builtin.glb" },
+  ]);
+  writeJson(path.join(root, "presets", "library", "catalog.json"), {
+    projects: [{ id: "builtin-project", title: "Built-in fixture project" }],
+  });
+
+  const multiPack: AssetPackPlugin = {
+    id: "external-multi",
+    name: "External multi-category assets",
+    source: "external_pack",
+    rootPath: multiRoot,
+    categories: ["models", "style-anchors", "audio"],
+    enabled: true,
+    priority: 200,
+    notes: "",
+  };
+  const priorityPack: AssetPackPlugin = {
+    ...multiPack,
+    id: "external-priority",
+    name: "External priority models",
+    rootPath: priorityRoot,
+    categories: ["models"],
+    priority: 300,
+  };
+  const assetPacks = [...buildDefaultAssetPacks(), multiPack, priorityPack];
+  const configPath = path.join(root, "plugins.json");
+  writeJson(configPath, { assetPacks });
+  return { root, configPath, multiPack, priorityPack, preview, priorityModel, glb };
+}
+
+describe("external asset packs", () => {
+  it("searches, loads, finds and inventories enabled presets in pack priority order", () => {
+    const { root, configPath, multiPack, priorityPack } = assetPackFixture();
+    loadOrCreatePluginRegistry(root, configPath);
+    expect(loadPresets(root, "models")).toMatchObject([
+      { id: "shared-model", packId: priorityPack.id, packName: priorityPack.name },
+      { id: "builtin-model", packId: "builtin-production-presets" },
+    ]);
+    expect(findPreset(root, "models", "shared-model")).toMatchObject({
+      relativePath: "priority.glb",
+      packId: priorityPack.id,
+    });
+    expect(loadPresets(root, "audio")).toMatchObject([
+      { id: "external-audio", packId: multiPack.id, packName: multiPack.name },
+    ]);
+    expect(presetInventory(root)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: "models", count: 2 }),
+        expect.objectContaining({ source: "style-anchors", count: 2 }),
+        expect.objectContaining({ source: "audio", count: 1 }),
+      ]),
+    );
+    const detail = searchPresets(root, { source: "models", itemId: "shared-model" });
+    expect(detail.items).toMatchObject([
+      {
+        id: "shared-model",
+        name: "Priority fixture model",
+        packId: priorityPack.id,
+        packName: priorityPack.name,
+      },
+    ]);
+    expect(JSON.stringify(detail)).not.toContain('"_packRoot"');
+    expect(JSON.stringify(loadPresets(root, "models"))).not.toContain('"_packRoot"');
+
+    const current = loadOrCreatePluginRegistry(root, configPath);
+    patchPluginRegistry(root, configPath, {
+      assetPacks: current.config.assetPacks.map((pack) =>
+        pack.id === priorityPack.id ? { ...pack, enabled: false } : pack,
+      ),
+    });
+    expect(findPreset(root, "models", "shared-model")).toMatchObject({
+      relativePath: "model.glb",
+      packId: multiPack.id,
+      packName: multiPack.name,
+    });
+  });
+
+  it("disables the built-in library and production presets independently of external imports", () => {
+    const { root, configPath, priorityPack, priorityModel, glb } = assetPackFixture();
+    const initial = loadOrCreatePluginRegistry(root, configPath);
+    expect(searchResourceLibrary(root)).toMatchObject({
+      matchedCount: 1,
+      items: [{ id: "builtin-project", packId: "builtin-library-top40" }],
+    });
+    const withoutLibrary = patchPluginRegistry(root, configPath, {
+      assetPacks: initial.config.assetPacks.map((pack) =>
+        pack.id === "builtin-library-top40" ? { ...pack, enabled: false } : pack,
+      ),
+    });
+    expect(searchResourceLibrary(root)).toMatchObject({
+      totalProjects: 0,
+      matchedCount: 0,
+      items: [],
+    });
+    expect(findPreset(root, "models", "builtin-model").packId).toBe("builtin-production-presets");
+
+    patchPluginRegistry(root, configPath, {
+      assetPacks: withoutLibrary.config.assetPacks.map((pack) =>
+        pack.id === "builtin-production-presets" ? { ...pack, enabled: false } : pack,
+      ),
+    });
+    expect(searchPresets(root, { source: "models", itemId: "builtin-model" }).items).toEqual([]);
+    expect(searchPresets(root, { source: "models", packId: priorityPack.id }).items).toMatchObject([
+      { id: "shared-model", packId: priorityPack.id, packName: priorityPack.name },
+    ]);
+    const workspace = new VideoWorkspace(path.join(root, "workspace"));
+    const project = workspace.createProject({ id: "pack-import", name: "Pack import" });
+    const imported = importLibraryAsset(workspace, root, project.id, {
+      source: "models",
+      itemId: "shared-model",
+      assetId: "fixture-model",
+    });
+    expect(imported).toMatchObject({
+      sourcePath: priorityModel,
+      asset: { id: "fixture-model", kind: "model_3d", relativePath: "assets/priority.glb" },
+      commercialSafe: true,
+      license: "CC0-1.0",
+    });
+    expect(
+      fs.readFileSync(workspace.resolveAssetAbsolutePath(project.id, imported.asset.id)),
+    ).toEqual(glb);
+  });
+
+  it("serves pack-filtered style anchors and PNG previews while rejecting catalog traversal", async () => {
+    const { root, configPath, multiPack, priorityPack, preview } = assetPackFixture();
+    loadOrCreatePluginRegistry(root, configPath);
+    expect(resolvePresetPreviewFile(root, "style-anchors", "external-anchor")).toBe(preview);
+    expect(resolvePresetPreviewFile(root, "style-anchors", "traversal-anchor")).toBeUndefined();
+
+    const server = createControlPlaneServer({
+      repoRoot: root,
+      dataRoot: path.join(root, "workspace"),
+      pluginsConfigPath: configPath,
+      port: 0,
+    });
+    const baseUrl = await server.listen();
+    try {
+      const catalogUrl = `${baseUrl}/api/presets?source=style-anchors`;
+      const catalog = await fetch(`${catalogUrl}&packId=${multiPack.id}`);
+      expect(catalog.status).toBe(200);
+      expect(await catalog.json()).toMatchObject({
+        matchedCount: 2,
+        items: [
+          { id: "external-anchor", packId: multiPack.id, packName: multiPack.name },
+          { id: "traversal-anchor", packId: multiPack.id, packName: multiPack.name },
+        ],
+      });
+      const otherPack = await fetch(`${catalogUrl}&packId=${priorityPack.id}`);
+      expect(otherPack.status).toBe(200);
+      expect(await otherPack.json()).toMatchObject({ matchedCount: 0, items: [] });
+
+      const previewUrl = `${baseUrl}/api/preset-preview/style-anchors`;
+      const image = await fetch(`${previewUrl}/external-anchor`);
+      expect(image.status).toBe(200);
+      expect(image.headers.get("content-type")).toBe("image/png");
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+      const traversal = await fetch(`${previewUrl}/traversal-anchor`);
+      expect(traversal.status).toBe(404);
+      await traversal.text();
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+async function connectMcp(options: Parameters<typeof createVideoMcpServer>[0]) {
+  const created = createVideoMcpServer(options);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await created.server.connect(serverTransport);
+  const client = new Client({ name: "asset-packs-test-client", version: "1.0.0" });
+  await client.connect(clientTransport);
+  return {
+    ...created,
+    client,
+    close: async () => {
+      await client.close();
+      await created.server.close();
+    },
+  };
+}
+
+describe("MCP self-description, skill discovery & repo portability hygiene", () => {
+  it("exposes MCP instructions, videocreator://skills, videocreator://asset-packs, and read_skill", async () => {
+    const dataRoot = makeTempRoot();
+    const pluginsDir = makeTempRoot();
+    const pluginsConfigPath = path.join(pluginsDir, "plugins.json");
+    const conn = await connectMcp({
+      role: "external_brain",
+      dataRoot,
+      repoRoot,
+      pluginsConfigPath,
+    });
+    try {
+      const instructions = conn.client.getInstructions() ?? "";
+      expect(instructions).toContain("read_skill");
+      expect(instructions).toContain("verify_qc");
+      expect(instructions).toContain("cleanup_project_build");
+
+      const skillsRes = await conn.client.readResource({ uri: "videocreator://skills" });
+      const skillsPayload = JSON.parse(
+        (skillsRes.contents[0] as { text?: string })?.text ?? "{}",
+      ) as { skills: Array<{ id: string; enabled: boolean; available: boolean }> };
+      expect(
+        skillsPayload.skills.some((s) => s.id === "videocreator-platform" && s.available),
+      ).toBe(true);
+
+      const packsRes = await conn.client.readResource({ uri: "videocreator://asset-packs" });
+      const packsPayload = JSON.parse(
+        (packsRes.contents[0] as { text?: string })?.text ?? "{}",
+      ) as { assetPacks: Array<{ id: string }> };
+      expect(packsPayload.assetPacks.map((p) => p.id)).toContain("builtin-production-presets");
+      expect(packsPayload.assetPacks.map((p) => p.id)).toContain("builtin-library-top40");
+
+      const listed = await conn.client.callTool({ name: "read_skill", arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const listedJson = JSON.parse((listed.content as Array<{ text: string }>)[0]!.text) as {
+        skills: Array<{ id: string }>;
+      };
+      expect(listedJson.skills.some((s) => s.id === "videocreator-platform")).toBe(true);
+
+      const routerSkill = await conn.client.callTool({
+        name: "read_skill",
+        arguments: { skillId: "videocreator-platform" },
+      });
+      expect(routerSkill.isError).not.toBe(true);
+      const routerJson = JSON.parse((routerSkill.content as Array<{ text: string }>)[0]!.text) as {
+        id: string;
+        content: string;
+      };
+      expect(routerJson.id).toBe("videocreator-platform");
+      expect(routerJson.content).toContain("Track 1");
+      expect(routerJson.content).toContain("render_blender_preset");
+
+      // Disabling a skill blocks read_skill unless includeDisabled=true
+      const current = loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath);
+      patchPluginRegistry(repoRoot, pluginsConfigPath, {
+        skills: current.config.skills.map((s) =>
+          s.id === "product-promo" ? { ...s, enabled: false } : s,
+        ),
+      });
+      const disabledRead = await conn.client.callTool({
+        name: "read_skill",
+        arguments: { skillId: "product-promo" },
+      });
+      expect(disabledRead.isError).toBe(true);
+      const forcedRead = await conn.client.callTool({
+        name: "read_skill",
+        arguments: { skillId: "product-promo", includeDisabled: true },
+      });
+      expect(forcedRead.isError).not.toBe(true);
+    } finally {
+      await conn.close();
+    }
+
+    // Worker roles must NOT have read_skill
+    for (const role of ["director", "template_filler", "shot_coder", "visual_reviewer"] as const) {
+      const worker = await connectMcp({ role, dataRoot, repoRoot, pluginsConfigPath });
+      try {
+        const tools = await worker.client.listTools();
+        expect(tools.tools.map((t) => t.name)).not.toContain("read_skill");
+      } finally {
+        await worker.close();
+      }
+    }
+  });
+
+  it("keeps tracked configs and built-in skills free of personal paths or proxy model names", () => {
+    const forbidden =
+      /BaiUo|apc-cpa|GPT-6\.2-Sol|GPT-Image-2\.6-Sunburst|gemini-4-neon|\.local\/media-tools/;
+    const trackedFiles = [
+      path.join(repoRoot, "videocreator.plugins.json"),
+      path.join(repoRoot, "videocreator.agents.json"),
+      path.join(repoRoot, ".env.example"),
+      ...fs
+        .readdirSync(path.join(repoRoot, "presets", "skills"), { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => path.join(repoRoot, "presets", "skills", e.name, "SKILL.md")),
+    ];
+    for (const file of trackedFiles) {
+      const content = fs.readFileSync(file, "utf8");
+      expect(content, `Personal/proxy literal leaked in ${file}`).not.toMatch(forbidden);
+    }
+
+    for (const mirrored of ["videocreator-platform", "brain-worker-orchestration"] as const) {
+      const a = fs.readFileSync(
+        path.join(repoRoot, "presets", "skills", mirrored, "SKILL.md"),
+        "utf8",
+      );
+      const b = fs.readFileSync(
+        path.join(repoRoot, ".agents", "skills", mirrored, "SKILL.md"),
+        "utf8",
+      );
+      expect(b).toBe(a);
+    }
+  });
+});

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>硬件产品参数对比卡</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #f5f6ff;
+      background: #0a0a1c;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:832px; height:1080px; object-position:72% center;">
+  <div aria-hidden="true" style="left:0px; top:0px; width:844px; height:1080px; background:linear-gradient(#07071f 0%,#07071fe0 32%,transparent 64%),linear-gradient(90deg,transparent 78%,#0a0a1c 99%); "></div>
+  <div data-fit="title" style="left:70px; top:104px; width:772px; height:167px; font-size:116px; font-weight:800;">{{title}}</div>
+  <div data-fit="subtitle" style="left:83px; top:300px; width:682px; height:88px; font-size:44px; color:#b1c8fb;">{{subtitle}}</div>
+  <div data-fit="productA" style="left:1172px; top:122px; width:265px; height:99px; font-size:65px; text-align:center;font-weight:800;">{{productA}}</div>
+  <div data-fit="productB" style="left:1463px; top:122px; width:371px; height:99px; font-size:65px; text-align:center;font-weight:800;color:#82dcff;">{{productB}}</div>
+  <div aria-hidden="true" style="left:887px; top:260px; width:943px; height:3px; background:#6874b2; "></div>
+  <div data-fit="specA" style="left:894px; top:320px; width:264px; height:77px; font-size:41px; color:#b2b6d4;">{{specA}}</div>
+  <div data-fit="firstA" style="left:1172px; top:310px; width:265px; height:92px; font-size:53px; text-align:center;">{{firstA}}</div>
+  <div data-fit="secondA" style="left:1463px; top:310px; width:371px; height:92px; font-size:53px; text-align:center;font-weight:800;color:#82dcff;">{{secondA}}</div>
+  <div aria-hidden="true" style="left:887px; top:427px; width:943px; height:2px; background:#38384f; "></div>
+  <div data-fit="specB" style="left:894px; top:487px; width:264px; height:77px; font-size:41px; color:#b2b6d4;">{{specB}}</div>
+  <div data-fit="firstB" style="left:1172px; top:477px; width:265px; height:92px; font-size:53px; text-align:center;">{{firstB}}</div>
+  <div data-fit="secondB" style="left:1463px; top:477px; width:371px; height:92px; font-size:53px; text-align:center;font-weight:800;color:#82dcff;">{{secondB}}</div>
+  <div aria-hidden="true" style="left:887px; top:594px; width:943px; height:2px; background:#38384f; "></div>
+  <div data-fit="specC" style="left:894px; top:654px; width:264px; height:77px; font-size:41px; color:#b2b6d4;">{{specC}}</div>
+  <div data-fit="firstC" style="left:1172px; top:644px; width:265px; height:92px; font-size:53px; text-align:center;">{{firstC}}</div>
+  <div data-fit="secondC" style="left:1463px; top:644px; width:371px; height:92px; font-size:53px; text-align:center;font-weight:800;color:#82dcff;">{{secondC}}</div>
+  <div aria-hidden="true" style="left:887px; top:761px; width:943px; height:2px; background:#38384f; "></div>
+  <div data-fit="specD" style="left:894px; top:821px; width:264px; height:77px; font-size:41px; color:#b2b6d4;">{{specD}}</div>
+  <div data-fit="firstD" style="left:1172px; top:811px; width:265px; height:92px; font-size:53px; text-align:center;">{{firstD}}</div>
+  <div data-fit="secondD" style="left:1463px; top:811px; width:371px; height:92px; font-size:53px; text-align:center;font-weight:800;color:#82dcff;">{{secondD}}</div>
+  <div aria-hidden="true" style="left:887px; top:928px; width:943px; height:2px; background:#38384f; "></div>
+</body>
+</html>

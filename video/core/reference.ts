@@ -1,0 +1,1089 @@
+import { execFile, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { ContentBlock } from "@modelcontextprotocol/sdk/types.js";
+import {
+  type DiffusionProviderPlugin,
+  type PluginRegistryConfig,
+  REFERENCE_PROTOCOL_VERSION,
+  type ReferenceProtocolRequest,
+  ReferenceProtocolRequestSchema,
+  type ReferenceProtocolResponse,
+  ReferenceProtocolResponseSchema,
+} from "../contracts/plugins.js";
+import type { AssetRecord, ProjectState } from "../contracts/project.js";
+import {
+  type MotionSample,
+  type ReferenceArtifact,
+  ReferenceArtifactSchema,
+  type ReferenceDelegation,
+  ReferenceDelegationSchema,
+  type ReferenceRole,
+  type VisualTokenSummary,
+  VisualTokenSummarySchema,
+} from "../contracts/reference.js";
+import { COMPONENT_PROP_SCHEMAS, type ComponentId } from "../contracts/templates.js";
+import { generateAgyImage } from "./agyImage.js";
+import { generateCodexImage } from "./codexImage.js";
+import { normalizeApiBaseUrl } from "./envLoader.js";
+import { sha256File, shortId } from "./hash.js";
+import type { IVideoWorkspace } from "./interfaces.js";
+import { resolveContainedPath } from "./paths.js";
+import { resolveDiffusionEnvCredentials, resolveRuntimeToolCommand } from "./pluginRegistry.js";
+import { probeMedia } from "./qc.js";
+
+const SIDE = 64;
+const PIXELS = SIDE * SIDE;
+const REGIONS = [
+  "top-left",
+  "top-center",
+  "top-right",
+  "middle-left",
+  "center",
+  "middle-right",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+] as const;
+const round1 = (value: number) => Math.round(value * 10) / 10;
+
+function ffmpeg(args: string[]): Buffer {
+  const result = spawnSync(
+    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+    ["-hide_banner", "-nostdin", "-v", "error", ...args],
+    {
+      windowsHide: true,
+      maxBuffer: 8 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `FFmpeg exited with ${result.signal ?? result.status}: ${result.stderr.toString().trim()}`,
+    );
+  }
+  return result.stdout;
+}
+
+/** Shared sample grid for visual tokens, inter-frame motion and still comparison. */
+export function readReferencePixels(imagePath: string) {
+  const rgb = ffmpeg([
+    "-i",
+    path.resolve(imagePath),
+    "-frames:v",
+    "1",
+    "-vf",
+    "scale=64:64:flags=area",
+    "-f",
+    "rawvideo",
+    "-pix_fmt",
+    "rgb24",
+    "pipe:1",
+  ]);
+  if (rgb.length !== PIXELS * 3) throw new Error("Expected one complete 64x64 RGB frame");
+  const luma = new Float64Array(PIXELS);
+  for (let i = 0; i < PIXELS; i++) {
+    luma[i] = 0.2126 * rgb[3 * i]! + 0.7152 * rgb[3 * i + 1]! + 0.0722 * rgb[3 * i + 2]!;
+  }
+  return { rgb, luma };
+}
+
+type Color = [number, number, number];
+function distance(a: Color, b: Color) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+function hex(color: Color) {
+  return `#${Buffer.from(color).toString("hex").toUpperCase()}`;
+}
+function saturation(color: Color) {
+  const max = Math.max(...color);
+  return max === 0 ? 0 : (max - Math.min(...color)) / max;
+}
+function chroma(color: Color) {
+  return Math.max(...color) - Math.min(...color);
+}
+function colorLuma([r, g, b]: Color) {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Extracts area-dominant swatches, border-voted background, and vibrant accent from a 64x64 RGB24 buffer. */
+export function extractPaletteFromRgb(rgb: Buffer): {
+  dominantColors: string[];
+  suggestedBackgroundHex: string;
+  suggestedAccentHex: string;
+} {
+  if (rgb.length !== PIXELS * 3) throw new Error("Expected one complete 64x64 RGB frame");
+  // Keep bucket centroids so a solid swatch retains its original RGB values.
+  const histogram = new Map<number, { count: number; r: number; g: number; b: number }>();
+  const border: Color[] = [];
+  for (let i = 0; i < PIXELS; i++) {
+    const r = rgb[3 * i]!;
+    const g = rgb[3 * i + 1]!;
+    const b = rgb[3 * i + 2]!;
+    const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    const bucket = histogram.get(key) ?? { count: 0, r: 0, g: 0, b: 0 };
+    bucket.count++;
+    bucket.r += r;
+    bucket.g += g;
+    bucket.b += b;
+    histogram.set(key, bucket);
+    if (i < SIDE || i >= PIXELS - SIDE || i % SIDE === 0 || i % SIDE === SIDE - 1) {
+      border.push([r, g, b]);
+    }
+  }
+  const sortedBuckets = [...histogram.values()].sort((a, b) => b.count - a.count);
+  const colors: Color[] = [];
+  for (const { count, r, g, b } of sortedBuckets) {
+    const color: Color = [Math.round(r / count), Math.round(g / count), Math.round(b / count)];
+    if (colors.every((other) => distance(color, other) >= 28)) colors.push(color);
+    if (colors.length === 6) break;
+  }
+  // Each border pixel votes for its nearest swatch, with frequency breaking ties.
+  const votes = colors.map(() => 0);
+  for (const pixel of border) {
+    const distances = colors.map((color) => distance(pixel, color));
+    votes[distances.indexOf(Math.min(...distances))]!++;
+  }
+  const background = colors[votes.indexOf(Math.max(...votes))]!;
+  const bgLuma = colorLuma(background);
+
+  // Scan all non-noise buckets (count >= 2) so small high-saturation neon/accent highlights
+  // (e.g. 0.2%-5% rim lights over dark scenes) win over dull dark shadow grays.
+  let bestVibrant: { color: Color; score: number } | undefined;
+  for (const { count, r, g, b } of sortedBuckets) {
+    if (count < 2) continue;
+    const color: Color = [Math.round(r / count), Math.round(g / count), Math.round(b / count)];
+    const distBg = distance(color, background);
+    const ch = chroma(color);
+    const sat = saturation(color);
+    const luma = colorLuma(color);
+    if (distBg >= 42 && ch >= 45 && sat >= 0.3 && (bgLuma < 128 ? luma >= 55 : luma <= 215)) {
+      const score = sat * (ch / 255) * Math.min(1, distBg / 160) * count ** 0.25;
+      if (!bestVibrant || score > bestVibrant.score) {
+        bestVibrant = { color, score };
+      }
+    }
+  }
+
+  let accent = bestVibrant?.color;
+  if (accent && colors.length < 6 && colors.every((other) => distance(accent!, other) >= 28)) {
+    colors.push(accent);
+  }
+  if (!accent) {
+    const fallbackScore = (color: Color) => {
+      const distBg = distance(color, background);
+      const lumaDiff = Math.abs(colorLuma(color) - bgLuma);
+      return (
+        (distBg / 441.67) * 0.55 +
+        (lumaDiff / 255) * 0.25 +
+        saturation(color) * (chroma(color) / 255) * 0.2
+      );
+    };
+    accent = colors
+      .filter((color) => color !== background)
+      .sort((a, b) => fallbackScore(b) - fallbackScore(a))[0];
+  }
+
+  return {
+    dominantColors: colors.map(hex),
+    suggestedBackgroundHex: hex(background),
+    suggestedAccentHex: accent ? hex(accent) : bgLuma < 128 ? "#FFFFFF" : "#000000",
+  };
+}
+
+function composition(luma: Float64Array) {
+  const cells = REGIONS.map(() => ({ count: 0, sum: 0, squares: 0, gradient: 0 }));
+  for (let i = 0; i < PIXELS; i++) {
+    const x = i % SIDE;
+    const y = Math.floor(i / SIDE);
+    const cell = cells[3 * Math.floor((y * 3) / SIDE) + Math.floor((x * 3) / SIDE)]!;
+    const value = luma[i]!;
+    const dx = luma[x === SIDE - 1 ? i : i + 1]! - luma[x === 0 ? i : i - 1]!;
+    const dy = luma[y === SIDE - 1 ? i : i + SIDE]! - luma[y === 0 ? i : i - SIDE]!;
+    cell.count++;
+    cell.sum += value;
+    cell.squares += value * value;
+    cell.gradient += Math.hypot(dx, dy);
+  }
+  // Per-cell averages compensate for the uneven thirds of a 64-pixel grid.
+  const energy = cells.map(
+    ({ count, sum, squares, gradient }) =>
+      gradient / count + Math.sqrt(Math.max(0, squares / count - (sum / count) ** 2)),
+  );
+  const peak = Math.max(...energy);
+  const compositionGrid3x3 = energy.map((value) =>
+    peak < 0.001 ? 0 : round1((100 * value) / peak),
+  );
+  return { compositionGrid3x3, focalRegion: REGIONS[peak < 0.001 ? 4 : energy.indexOf(peak)]! };
+}
+
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+function mean(luma: Float64Array) {
+  return luma.reduce((sum, value) => sum + value, 0) / luma.length;
+}
+
+export function extractImageVisualTokens(imagePath: string): VisualTokenSummary {
+  const { width, height } = probeMedia(imagePath);
+  const divisor = gcd(width, height);
+  const { rgb, luma } = readReferencePixels(imagePath);
+  const average = mean(luma);
+  const meanLuma = round1(average);
+  const variance = luma.reduce((sum, value) => sum + (value - average) ** 2, 0) / PIXELS;
+  return VisualTokenSummarySchema.parse({
+    width,
+    height,
+    aspectRatio: `${width / divisor}:${height / divisor}`,
+    ...extractPaletteFromRgb(rgb),
+    meanLuma,
+    polarity: meanLuma < 128 ? "dark" : "light",
+    // Equal parts black and white reach the maximum standard deviation of 127.5.
+    contrastScore: round1((Math.sqrt(variance) * 100) / 127.5),
+    ...composition(luma),
+  });
+}
+
+export function analyzeVideoReference(
+  videoPath: string,
+  outDir: string,
+): {
+  keyframePaths: string[];
+  previewImagePath: string;
+  visualTokens: VisualTokenSummary;
+} {
+  const { durationSec, fps, width, height } = probeMedia(videoPath);
+  if (!(durationSec > 0 && width > 0 && height > 0))
+    throw new Error("Expected a video with positive duration and dimensions");
+  fs.mkdirSync(outDir, { recursive: true });
+  const frameCount = fps > 0 ? Math.max(1, Math.round(durationSec * fps)) : undefined;
+  const count = Math.min(6, frameCount ?? 6);
+  const keyframePaths: string[] = [];
+  const samples: MotionSample[] = [];
+  let previous: Buffer | undefined;
+  for (let index = 0; index < count; index++) {
+    const fraction = (index + 0.5) / count;
+    const time = frameCount ? Math.floor(fraction * frameCount) / fps : fraction * durationSec;
+    const timeSec = Math.floor(time * 1e6) / 1e6;
+    const filename = `ref-kf-${String(samples.length + 1).padStart(2, "0")}.png`;
+    const target = resolveContainedPath(outDir, filename);
+    ffmpeg([
+      "-n",
+      "-ss",
+      timeSec.toFixed(6),
+      "-i",
+      path.resolve(videoPath),
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      "-update",
+      "1",
+      target,
+    ]);
+    // A longer audio stream can extend the container past the last video frame.
+    if (!fs.existsSync(target)) break;
+    const { rgb, luma } = readReferencePixels(target);
+    let delta = 0;
+    if (previous) {
+      for (let i = 0; i < rgb.length; i++) delta += Math.abs(rgb[i]! - previous[i]!);
+    }
+    samples.push({
+      timeSec,
+      meanLuma: round1(mean(luma)),
+      motionEnergy: round1((delta * 100) / (255 * rgb.length)),
+    });
+    keyframePaths.push(target);
+    previous = rgb;
+  }
+  if (samples.length === 0) throw new Error("No video frames could be extracted");
+  const previewImagePath = keyframePaths[Math.floor(keyframePaths.length / 2)]!;
+  const visualTokens = extractImageVisualTokens(previewImagePath);
+  // The first frame has no predecessor, so average over transitions only.
+  const averageMotionEnergy = round1(
+    samples.reduce((sum, s) => sum + s.motionEnergy, 0) / Math.max(1, samples.length - 1),
+  );
+  const peak = samples.reduce((a, b) => (b.motionEnergy > a.motionEnergy ? b : a));
+  visualTokens.motionSummary = {
+    durationSec,
+    samples,
+    averageMotionEnergy,
+    peakMotionTimeSec: peak.timeSec,
+    pacingHint:
+      averageMotionEnergy < 5 ? "calm" : averageMotionEnergy < 15 ? "moderate" : "energetic",
+  };
+  return {
+    keyframePaths,
+    previewImagePath,
+    visualTokens: VisualTokenSummarySchema.parse(visualTokens),
+  };
+}
+
+export interface ImportReferenceInput {
+  shotId: string;
+  sourcePath: string;
+  providerId?: string;
+  role?: ReferenceRole;
+  prompt?: string;
+  model?: string;
+  seed?: number;
+  notes?: string;
+  promoteToAsset?: boolean;
+  assetId?: string;
+  bindToShotProp?: string;
+}
+
+export interface GenerateReferenceInput extends Omit<ImportReferenceInput, "sourcePath"> {
+  prompt: string;
+  negativePrompt?: string;
+  mediaKind?: "image" | "video";
+  width?: number;
+  height?: number;
+  extra?: Record<string, unknown>;
+}
+
+function loadShotProject(workspace: IVideoWorkspace, projectId: string, shotId: string) {
+  const project = workspace.loadProject(projectId);
+  if (project.id !== projectId || !project.storyboard.shots.some((shot) => shot.id === shotId)) {
+    throw new Error(`Shot '${shotId}' not found in project '${projectId}'`);
+  }
+  return project;
+}
+
+function mediaKindOf(filename: string): ReferenceArtifact["mediaKind"] {
+  const ext = path.extname(filename).toLowerCase();
+  if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return "image";
+  if ([".mp4", ".mov", ".webm", ".mkv"].includes(ext)) return "video";
+  throw new Error(
+    `Unsupported reference extension '${ext}'. Use PNG, JPEG, WebP, MP4, MOV, WebM or MKV.`,
+  );
+}
+
+const REFERENCE_IMAGE_MIME_TYPES = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+} as const;
+
+function imageExtension(
+  data: Buffer,
+  mimeType?: string,
+): keyof typeof REFERENCE_IMAGE_MIME_TYPES | undefined {
+  if (data.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return ".png";
+  if (data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return ".jpg";
+  if (data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP") {
+    return ".webp";
+  }
+  switch (mimeType?.split(";", 1)[0]?.trim().toLowerCase()) {
+    case "image/png":
+      return ".png";
+    case "image/jpeg":
+    case "image/jpg":
+      return ".jpg";
+    case "image/webp":
+      return ".webp";
+    default:
+      return undefined;
+  }
+}
+
+function readImageHeader(filename: string): Buffer {
+  const fd = fs.openSync(filename, "r");
+  try {
+    const header = Buffer.alloc(12);
+    const size = fs.readSync(fd, header);
+    return header.subarray(0, size);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function requireFile(filename: string) {
+  if (!fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Expected an existing regular reference file: ${filename}`);
+  }
+  return filename;
+}
+
+function referenceLocation(workspace: IVideoWorkspace, projectId: string, shotId: string) {
+  const { projectDir } = workspace.getProjectPaths(projectId);
+  const id = shortId("ref");
+  const directory = resolveContainedPath(projectDir, `references/${shotId}/${id}`);
+  return { projectDir, directory, id };
+}
+
+function recordMedia(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  location: ReturnType<typeof referenceLocation>,
+  filename: string,
+  input: Omit<ImportReferenceInput, "sourcePath"> & { revisedPrompt?: string },
+): ReferenceArtifact {
+  const { projectDir, directory, id } = location;
+  const relative = (file: string) => path.relative(projectDir, file).replaceAll("\\", "/");
+  const relativePath = relative(filename);
+  requireFile(resolveContainedPath(projectDir, relativePath));
+  const mediaKind = mediaKindOf(filename);
+  const video = mediaKind === "video" ? analyzeVideoReference(filename, directory) : undefined;
+  const artifact = ReferenceArtifactSchema.parse({
+    id,
+    shotId: input.shotId,
+    role: input.role,
+    mediaKind,
+    providerId: input.providerId ?? "external-brain-image-gen",
+    model: input.model,
+    prompt: input.prompt,
+    revisedPrompt: input.revisedPrompt,
+    seed: input.seed,
+    notes: input.notes,
+    relativePath,
+    previewImageRelativePath: relative(video?.previewImagePath ?? filename),
+    keyframeRelativePaths: video?.keyframePaths.map(relative) ?? [],
+    visualTokens: video?.visualTokens ?? extractImageVisualTokens(filename),
+    ...sha256File(filename),
+    createdAt: new Date().toISOString(),
+  });
+  workspace.recordReference(projectId, artifact);
+  if (input.promoteToAsset) {
+    return promoteReferenceToAsset(workspace, projectId, artifact.id, {
+      assetId: input.assetId,
+      bindToShotProp: input.bindToShotProp,
+    }).reference;
+  }
+  return artifact;
+}
+
+export function importReference(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  input: ImportReferenceInput,
+): ReferenceArtifact {
+  loadShotProject(workspace, projectId, input.shotId);
+  const source = requireFile(path.resolve(input.sourcePath));
+  mediaKindOf(source);
+  const location = referenceLocation(workspace, projectId, input.shotId);
+  fs.mkdirSync(location.directory, { recursive: true });
+  const filename = resolveContainedPath(
+    location.directory,
+    `source${path.extname(source).toLowerCase()}`,
+  );
+  fs.copyFileSync(source, filename, fs.constants.COPYFILE_EXCL);
+  return recordMedia(workspace, projectId, location, filename, input);
+}
+
+const providerHelp =
+  "Diffusion providers are optional. Enable and configure a compatible provider in videocreator.plugins.json or have an external diffusion agent pass its generated file path to import_reference.";
+
+function delegatesToBrain(provider: DiffusionProviderPlugin) {
+  return provider.kind === "external_brain_agent" || provider.kind === "external_agent_import";
+}
+
+export function resolveActiveDiffusionProvider(
+  registry: PluginRegistryConfig,
+  input: Pick<GenerateReferenceInput, "providerId" | "mediaKind">,
+): DiffusionProviderPlugin {
+  const kind = input.mediaKind ?? "image";
+  const { diffusionProviders } = registry;
+  let provider: DiffusionProviderPlugin | undefined;
+  if (input.providerId !== undefined) {
+    provider = diffusionProviders.find((p) => p.id === input.providerId);
+  } else {
+    const eligible = diffusionProviders.filter((p) => p.enabled && p.mediaKinds.includes(kind));
+    provider = eligible.find((p) => p.isDefault) ?? eligible.find(delegatesToBrain) ?? eligible[0];
+  }
+  if (!provider?.enabled)
+    throw new Error(
+      `No enabled ${kind} provider for '${input.providerId ?? "auto"}'. ${providerHelp}`,
+    );
+  if (!provider.mediaKinds.includes(kind)) {
+    throw new Error(`Provider '${provider.id}' does not support ${kind}. ${providerHelp}`);
+  }
+  if (provider.protocolVersion !== REFERENCE_PROTOCOL_VERSION)
+    throw new Error(`Expected ${REFERENCE_PROTOCOL_VERSION}`);
+  return provider;
+}
+
+export type ReferenceNodeResult =
+  | {
+      status: "completed";
+      path: "external_mcp" | "external_cli" | "external_http";
+      providerId: string;
+      reference: ReferenceArtifact;
+      asset?: AssetRecord;
+      boundShotProp?: string;
+      project: ProjectState;
+    }
+  | ReferenceDelegation;
+
+export async function executeReferenceGenerationNode(
+  workspace: IVideoWorkspace,
+  registry: PluginRegistryConfig,
+  projectId: string,
+  input: GenerateReferenceInput,
+): Promise<ReferenceNodeResult> {
+  const { storyboard } = loadShotProject(workspace, projectId, input.shotId);
+  const provider = resolveActiveDiffusionProvider(registry, input);
+  if (delegatesToBrain(provider)) {
+    const { shotId, prompt, role = "style_anchor" } = input;
+    return ReferenceDelegationSchema.parse({
+      status: "delegate_to_brain",
+      path: "brain_builtin_agent",
+      providerId: provider.id,
+      shotId,
+      instruction:
+        "Use the external Brain's built-in image generation model/agent to generate this image, then call import_reference with the saved file path.",
+      request: {
+        prompt,
+        negativePrompt: input.negativePrompt,
+        role,
+        width: input.width ?? storyboard.width,
+        height: input.height ?? storyboard.height,
+        model: input.model,
+        seed: input.seed,
+      },
+      nextTool: "import_reference",
+      nextArgumentsTemplate: {
+        projectId,
+        shotId,
+        sourcePath: "<path-to-generated-image>",
+        providerId: provider.id,
+        role,
+        prompt,
+        promoteToAsset: input.promoteToAsset ?? false,
+        ...(input.assetId ? { assetId: input.assetId } : {}),
+        ...(input.bindToShotProp ? { bindToShotProp: input.bindToShotProp } : {}),
+      },
+    });
+  }
+
+  const reference = await generateReference(workspace, registry, projectId, {
+    ...input,
+    providerId: provider.id,
+  });
+  const project = workspace.loadProject(projectId);
+  return {
+    status: "completed",
+    path:
+      provider.kind === "mcp_tool"
+        ? "external_mcp"
+        : provider.kind === "cli_agent" ||
+            provider.kind === "agy_cli" ||
+            provider.kind === "codex_cli"
+          ? "external_cli"
+          : "external_http",
+    providerId: provider.id,
+    reference,
+    asset: project.assets.find((asset) => asset.id === reference.promotedAssetId),
+    boundShotProp: reference.boundShotProp,
+    project,
+  };
+}
+
+function postJson(url: string, body: unknown, signal: AbortSignal, token?: string) {
+  return fetch(url, {
+    method: "POST",
+    signal,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+async function openAiImage(
+  request: ReferenceProtocolRequest,
+  baseUrl: string,
+  apiKey: string,
+  signal: AbortSignal,
+) {
+  const { width, height, prompt, model } = request;
+  const size =
+    typeof request.extra?.size === "string"
+      ? request.extra.size
+      : width === height
+        ? "1024x1024"
+        : width > height
+          ? "1536x1024"
+          : "1024x1536";
+  const base = normalizeApiBaseUrl(baseUrl.replace(/\/chat\/completions\/*$/i, ""));
+  const referenceImagePath = request.extra?.referenceImagePath;
+  const referencePath =
+    typeof referenceImagePath === "string" &&
+    referenceImagePath.trim() &&
+    !referenceImagePath.includes("\0") &&
+    !/^[\\/]{2}/.test(referenceImagePath)
+      ? path.resolve(referenceImagePath)
+      : undefined;
+  const referenceExt =
+    referencePath && fs.lstatSync(referencePath, { throwIfNoEntry: false })?.isFile()
+      ? imageExtension(readImageHeader(referencePath))
+      : undefined;
+  let response: Response;
+  if (referencePath && referenceExt) {
+    const form = new FormData();
+    form.append("model", model ?? "");
+    form.append("prompt", prompt);
+    form.append("size", size);
+    const image = new Blob([new Uint8Array(fs.readFileSync(referencePath))], {
+      type: REFERENCE_IMAGE_MIME_TYPES[referenceExt],
+    });
+    form.append("image", image, `${path.parse(referencePath).name}${referenceExt}`);
+    response = await fetch(`${base}/images/edits`, {
+      method: "POST",
+      signal,
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    });
+  } else {
+    const endpoint = `${base}/images/generations`;
+    const body = { model, prompt, n: 1, size };
+    response = await postJson(endpoint, { ...body, response_format: "b64_json" }, signal, apiKey);
+    if (response.status === 400) {
+      await response.body?.cancel();
+      response = await postJson(endpoint, body, signal, apiKey);
+    }
+  }
+  if (!response.ok)
+    throw new Error(
+      `Image ${referenceExt ? "edit" : "generation"} failed (HTTP ${response.status})`,
+    );
+  const json = (await response.json()) as {
+    data?: { b64_json?: string; url?: string; revised_prompt?: string }[];
+  };
+  const image = json.data?.[0];
+  let mimeType: string | undefined;
+  if (!image?.b64_json) {
+    if (!image?.url || !/^https?:\/\//i.test(image.url))
+      throw new Error("Missing image b64_json or HTTP(S) URL");
+    // Signed image downloads use their own URL and never receive the gateway key.
+    const download = await fetch(image.url, { signal });
+    if (!download.ok) throw new Error(`Image download failed (HTTP ${download.status})`);
+    mimeType = download.headers.get("content-type") ?? undefined;
+    fs.writeFileSync(request.outputPath, Buffer.from(await download.arrayBuffer()), { flag: "wx" });
+  }
+  return ReferenceProtocolResponseSchema.parse({
+    ok: true,
+    model,
+    imageBase64: image.b64_json || undefined,
+    mimeType,
+    revisedPrompt: image.revised_prompt,
+  });
+}
+
+async function cliResponse(provider: DiffusionProviderPlugin, request: ReferenceProtocolRequest) {
+  const command = provider.command?.trim();
+  if (!command) throw new Error(`Missing CLI command for '${provider.id}'. ${providerHelp}`);
+  const input = JSON.stringify(request);
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      command,
+      provider.args,
+      {
+        windowsHide: true,
+        timeout: provider.timeoutSec * 1000,
+        maxBuffer: 64 * 1024 * 1024,
+        encoding: "utf8",
+      },
+      (error, output) => {
+        if (error)
+          reject(
+            new Error(
+              `CLI provider '${provider.id}' failed (${error.killed ? "timeout or killed" : error.code})`,
+            ),
+          );
+        else resolve(output);
+      },
+    );
+    child.stdin?.on("error", reject);
+    child.stdin?.end(`${input}\n`);
+  });
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error(`CLI provider '${provider.id}' returned invalid JSON`);
+  }
+  return ReferenceProtocolResponseSchema.parse(parsed);
+}
+
+function mcpToolArguments(provider: DiffusionProviderPlugin, request: ReferenceProtocolRequest) {
+  const variables: Record<string, string | number | undefined> = {
+    prompt: request.prompt,
+    negativePrompt: request.negativePrompt,
+    width: request.width,
+    height: request.height,
+    outputPath: request.outputPath,
+    seed: request.seed,
+    model: request.model,
+    shotId: request.shotId,
+    projectId: request.projectId,
+  };
+  function expand(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(expand).filter((item) => item !== undefined);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value)
+          .map(([key, item]) => [key, expand(item)])
+          .filter(([, item]) => item !== undefined),
+      );
+    }
+    if (typeof value !== "string") return value;
+    const exact = /^{{(\w+)}}$/.exec(value)?.[1];
+    if (exact && Object.hasOwn(variables, exact)) return variables[exact];
+    return value.replace(/{{(\w+)}}/g, (match, key: string) =>
+      Object.hasOwn(variables, key) ? String(variables[key] ?? "") : match,
+    );
+  }
+  return expand(provider.mcpArgsTemplate ?? { prompt: "{{prompt}}" }) as Record<string, unknown>;
+}
+
+// Only inspect known result fields. Diagnostic text and unrelated metadata are not files.
+type McpOutput = { file: string } | { imageBase64: string; mimeType?: string };
+
+function parseMcpOutput(value: string, isBase64 = false): McpOutput {
+  const data = /data:(image\/[\w.+-]+);base64,([a-z\d+/=]+)/i.exec(value);
+  if (data) return { imageBase64: data[2]!, mimeType: data[1] };
+  // Some tools return bare PNG, JPEG or WebP bytes as images[0].
+  if (isBase64 || /^(?:iVBORw0KGgo|\/9j\/|UklGR)[a-z\d+/=]+$/i.test(value)) {
+    return { imageBase64: value };
+  }
+  const file = value.trim().replace(/^(?:output(?: path)?|image(?: path)?|saved to|file):\s+/i, "");
+  return { file: file.replace(/^["']|["']$/g, "") };
+}
+
+function* mcpOutputs(value: unknown, depth = 0): Generator<McpOutput> {
+  if (typeof value === "string") {
+    yield parseMcpOutput(value);
+  } else if (value && typeof value === "object" && depth < 5) {
+    if (Array.isArray(value)) {
+      yield* mcpOutputs(value[0], depth + 1);
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    for (const key of ["imageBase64", "b64_json"]) {
+      const encoded = record[key];
+      if (typeof encoded === "string" && encoded) yield parseMcpOutput(encoded, true);
+    }
+    for (const key of [
+      "outputPath",
+      "output_path",
+      "image_path",
+      "imagePath",
+      "path",
+      "file",
+      "images",
+      "outputs",
+      "files",
+      "data",
+    ]) {
+      yield* mcpOutputs(record[key], depth + 1);
+    }
+  }
+}
+
+function* mcpTextOutputs(text: string): Generator<McpOutput> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    for (const line of text.split(/\r?\n/)) yield parseMcpOutput(line.trim());
+    return;
+  }
+  yield* mcpOutputs(parsed);
+}
+
+function isMcpMediaFile(filename: string, kind: ReferenceProtocolRequest["mediaKind"]) {
+  if (!filename || filename.includes("\0") || /^[\\/]{2}/.test(filename)) return false;
+  try {
+    if (mediaKindOf(filename) !== kind) return false;
+    const { width, height, durationSec, videoCodec } = probeMedia(requireFile(filename));
+    return (
+      width > 0 &&
+      height > 0 &&
+      (kind === "video" ? durationSec > 0 : ["png", "mjpeg", "webp"].includes(videoCodec))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function callMcpToolProvider(
+  registry: PluginRegistryConfig,
+  provider: DiffusionProviderPlugin,
+  request: ReferenceProtocolRequest,
+): Promise<ReferenceProtocolResponse> {
+  const mcp = registry.mcps.find((server) => server.id === provider.mcpServerId);
+  if (!mcp?.enabled) {
+    throw new Error(
+      `MCP server '${provider.mcpServerId ?? "(unset)"}' is missing or disabled for '${provider.id}'.`,
+    );
+  }
+  if (mcp.transport !== "stdio")
+    throw new Error(
+      `Only stdio MCP is supported for diffusion, got '${mcp.transport}' for '${mcp.id}'.`,
+    );
+  if (!mcp.command?.trim()) throw new Error(`Missing command for MCP server '${mcp.id}'.`);
+  if (!provider.mcpToolName?.trim()) throw new Error(`Missing mcpToolName for '${provider.id}'.`);
+
+  const toolArgs = mcpToolArguments(provider, request);
+  const transport = new StdioClientTransport({
+    command: mcp.command,
+    args: mcp.args,
+    env: { ...process.env, ...mcp.env } as Record<string, string>,
+    stderr: "pipe",
+    maxBufferSize: 64 * 1024 * 1024,
+  });
+  // Drain verbose server logs without forwarding them into the host's MCP stream.
+  transport.stderr?.on("data", () => {});
+  const client = new Client({ name: "videocreator-diffusion-client", version: "0.2.0" });
+  try {
+    await client.connect(transport);
+    const result = await client.callTool(
+      { name: provider.mcpToolName, arguments: toolArgs },
+      undefined,
+      { timeout: provider.timeoutSec * 1000 },
+    );
+    const blocks: ContentBlock[] = Array.isArray(result.content) ? result.content : [];
+    const texts = blocks.filter((block) => block.type === "text").map((block) => block.text);
+    const snippet = texts.join(" ").trim().slice(0, 400) || "(no text returned)";
+    const label = `MCP diffusion tool '${mcp.id}/${provider.mcpToolName}'`;
+    if (result.isError) throw new Error(`${label} failed: ${snippet}`);
+
+    const { outputPath, mediaKind, model } = request;
+    const fileResponse = () =>
+      ReferenceProtocolResponseSchema.parse({ ok: true, outputPath, model });
+    // A server can write the requested file AND return an image preview. Never overwrite it.
+    if (isMcpMediaFile(outputPath, mediaKind)) return fileResponse();
+    const image = blocks.find((block) => block.type === "image");
+    if (mediaKind === "image" && image?.data) {
+      return ReferenceProtocolResponseSchema.parse({
+        ok: true,
+        imageBase64: image.data,
+        mimeType: image.mimeType,
+        model,
+      });
+    }
+    for (const outputs of [mcpOutputs(result.structuredContent), ...texts.map(mcpTextOutputs)]) {
+      for (const candidate of outputs) {
+        if ("imageBase64" in candidate) {
+          if (mediaKind !== "image") continue;
+          return ReferenceProtocolResponseSchema.parse({ ok: true, ...candidate, model });
+        }
+        if (!isMcpMediaFile(candidate.file, mediaKind)) continue;
+        fs.copyFileSync(candidate.file, outputPath, fs.constants.COPYFILE_EXCL);
+        return fileResponse();
+      }
+    }
+    throw new Error(
+      `${label} returned no usable ${mediaKind}. Check that the workflow is installed and running and returns a local file or image. Response: ${snippet}`,
+    );
+  } finally {
+    await client.close();
+  }
+}
+
+async function callProvider(
+  registry: PluginRegistryConfig,
+  provider: DiffusionProviderPlugin,
+  request: ReferenceProtocolRequest,
+): Promise<ReferenceProtocolResponse> {
+  if (provider.kind === "mcp_tool") return callMcpToolProvider(registry, provider, request);
+  if (provider.kind === "cli_agent") return cliResponse(provider, request);
+  if (provider.kind === "agy_cli") return generateAgyImage(provider, request);
+  if (provider.kind === "codex_cli") return generateCodexImage(provider, request);
+  const signal = AbortSignal.timeout(provider.timeoutSec * 1000);
+  if (provider.kind === "openai_compatible_image") {
+    const { baseUrl, apiKey } = resolveDiffusionEnvCredentials(provider);
+    if (!baseUrl || !apiKey || !request.model)
+      throw new Error(
+        `Set the diffusion base URL, API key and model for '${provider.id}'. ${providerHelp}`,
+      );
+    return openAiImage(request, baseUrl, apiKey, signal);
+  }
+  if (provider.kind !== "http_protocol" || !provider.endpointUrl?.trim())
+    throw new Error(`Missing endpointUrl for '${provider.id}'. ${providerHelp}`);
+  // Do not forward fallback OpenAI credentials to an unrelated HTTP plugin.
+  const token =
+    provider.apiKeyEnv && process.env[provider.apiKeyEnv]?.trim()
+      ? resolveDiffusionEnvCredentials(provider).apiKey
+      : undefined;
+  const response = await postJson(provider.endpointUrl, request, signal, token);
+  if (!response.ok)
+    throw new Error(`HTTP provider '${provider.id}' failed (HTTP ${response.status})`);
+  return ReferenceProtocolResponseSchema.parse(await response.json());
+}
+
+function providerOutput(request: ReferenceProtocolRequest, response: ReferenceProtocolResponse) {
+  if (!response.ok) throw new Error(response.error || "Reference provider reported failure");
+  const directory = path.dirname(request.outputPath);
+  const output = response.outputPath ?? request.outputPath;
+  const filename = resolveContainedPath(
+    directory,
+    path.isAbsolute(output) ? path.relative(directory, output) : output,
+  );
+  const base64 = response.imageBase64;
+  const dataUrl = base64?.match(/^data:([^;,]+);base64,/i);
+  const encoded = base64?.slice(dataUrl?.[0].length ?? 0).replace(/\s/g, "");
+  const data = encoded === undefined ? undefined : Buffer.from(encoded, "base64");
+  if (
+    data &&
+    (!data.length || data.toString("base64").replace(/=+$/, "") !== encoded?.replace(/=+$/, ""))
+  ) {
+    throw new Error("Invalid base64 reference data");
+  }
+  let target = filename;
+  if (request.mediaKind === "image") {
+    const header = data ?? readImageHeader(requireFile(filename));
+    const ext = imageExtension(header, response.mimeType ?? dataUrl?.[1]);
+    if (ext && path.extname(filename).toLowerCase() !== ext) {
+      const relativePath = path.relative(
+        directory,
+        path.join(path.dirname(filename), `${path.parse(filename).name}${ext}`),
+      );
+      target = resolveContainedPath(directory, relativePath);
+    }
+  }
+  if (mediaKindOf(target) !== request.mediaKind) {
+    throw new Error("Provider output does not match requested media kind");
+  }
+  if (data) {
+    fs.writeFileSync(target, data, { flag: "wx" });
+  } else if (target !== filename) {
+    fs.copyFileSync(filename, target, fs.constants.COPYFILE_EXCL);
+    fs.unlinkSync(filename);
+  }
+  return requireFile(target);
+}
+
+export async function generateReference(
+  workspace: IVideoWorkspace,
+  registry: PluginRegistryConfig,
+  projectId: string,
+  input: GenerateReferenceInput,
+): Promise<ReferenceArtifact> {
+  const { storyboard } = loadShotProject(workspace, projectId, input.shotId);
+  const provider = resolveActiveDiffusionProvider(registry, input);
+  if (delegatesToBrain(provider)) {
+    throw new Error(
+      `Provider '${provider.id}' requires delegation. Use executeReferenceGenerationNode or import_reference.`,
+    );
+  }
+  if (provider.kind === "openai_compatible_image" && input.mediaKind === "video") {
+    throw new Error(`Provider '${provider.id}' does not support video.`);
+  }
+  const location = referenceLocation(workspace, projectId, input.shotId);
+  const outputPath = resolveContainedPath(
+    location.directory,
+    input.mediaKind === "video" ? "source.mp4" : "source.png",
+  );
+  const request = ReferenceProtocolRequestSchema.parse({
+    ...input,
+    protocol: REFERENCE_PROTOCOL_VERSION,
+    projectId,
+    outputPath,
+    width: input.width ?? storyboard.width,
+    height: input.height ?? storyboard.height,
+    model:
+      input.model ??
+      (provider.kind === "agy_cli" || provider.kind === "codex_cli"
+        ? provider.defaultModel
+        : resolveDiffusionEnvCredentials(provider).model),
+  });
+  fs.mkdirSync(location.directory, { recursive: true });
+  const response = await callProvider(registry, provider, request);
+  const filename = providerOutput(request, response);
+  return recordMedia(workspace, projectId, location, filename, {
+    ...input,
+    providerId: provider.id,
+    model: response.model ?? request.model,
+    seed: response.seed ?? request.seed,
+    revisedPrompt: response.revisedPrompt,
+  });
+}
+
+export function inspectReference(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  referenceId: string,
+): {
+  reference: ReferenceArtifact;
+  absolutePath: string;
+  previewAbsolutePath: string;
+} {
+  const reference = workspace.listReferences(projectId).find((item) => item.id === referenceId);
+  if (!reference) throw new Error(`Reference '${referenceId}' not found in project '${projectId}'`);
+  const { projectDir } = workspace.getProjectPaths(projectId);
+  return {
+    reference,
+    absolutePath: requireFile(resolveContainedPath(projectDir, reference.relativePath)),
+    previewAbsolutePath: requireFile(
+      resolveContainedPath(projectDir, reference.previewImageRelativePath),
+    ),
+  };
+}
+
+function resolveAutoShotProp(componentId: ComponentId): string | undefined {
+  switch (componentId) {
+    case "title_card":
+    case "motion_poster":
+      return "backdropAssetId";
+    case "ui_demo":
+      return "assetId";
+    case "marketing_card":
+      return "productAssetId";
+    case "model_3d_showcase":
+      return "screenAssetId";
+    default:
+      return undefined;
+  }
+}
+
+export function promoteReferenceToAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  referenceId: string,
+  options?: { assetId?: string; filename?: string; bindToShotProp?: string },
+): {
+  project: ProjectState;
+  asset: AssetRecord;
+  reference: ReferenceArtifact;
+  boundShotProp?: string;
+} {
+  const { reference, previewAbsolutePath } = inspectReference(workspace, projectId, referenceId);
+  let boundShotProp = options?.bindToShotProp?.trim() || undefined;
+  if (boundShotProp) {
+    const { storyboard } = loadShotProject(workspace, projectId, reference.shotId);
+    const shot = storyboard.shots.find((item) => item.id === reference.shotId);
+    if (boundShotProp === "auto") {
+      boundShotProp = shot?.kind === "template" ? resolveAutoShotProp(shot.componentId) : undefined;
+    } else if (
+      shot?.kind !== "template" ||
+      !Object.hasOwn(COMPONENT_PROP_SCHEMAS[shot.componentId].shape, boundShotProp) ||
+      !/assetId$/i.test(boundShotProp)
+    ) {
+      throw new Error(`Invalid asset prop '${boundShotProp}' for shot '${reference.shotId}'`);
+    }
+  }
+  const { width, height } = reference.visualTokens;
+  const { asset } = workspace.registerAssetFromFile(projectId, previewAbsolutePath, {
+    kind: "image",
+    id: options?.assetId,
+    filename: options?.filename ?? `${reference.id}${path.extname(previewAbsolutePath)}`,
+    width,
+    height,
+  });
+  if (boundShotProp) {
+    workspace.setShotProps(projectId, reference.shotId, { [boundShotProp]: asset.id });
+  }
+  const updated = ReferenceArtifactSchema.parse({
+    ...reference,
+    promotedAssetId: asset.id,
+    boundShotProp,
+  });
+  const project = workspace.recordReference(projectId, updated);
+  return { project, asset, reference: updated, boundShotProp };
+}

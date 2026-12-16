@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1080, initial-scale=1">
+  <title>彩泥花园市集图文卡</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1080px;
+      height: 1440px;
+      overflow: hidden;
+      color: #5b2843;
+      background: #f9be8c;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1080px; height:1440px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:1080px; height:438px; background:linear-gradient(#ffe7b8b8,transparent); "></div>
+  <div data-fit="subtitle" style="left:70px; top:48px; width:940px; height:62px; font-size:39px; text-align:center;letter-spacing:.17em;">{{subtitle}}</div>
+  <div data-fit="title" style="left:44px; top:113px; width:992px; height:195px; font-size:148px; text-align:center;color:#643052; text-shadow:5px 7px #fff1cc;">{{title}}</div>
+  <div aria-hidden="true" style="left:71px; top:341px; width:934px; height:73px; background:#5b2843; border-radius:44px;"></div>
+  <div data-fit="date" style="left:110px; top:352px; width:357px; height:53px; font-size:37px; color:#fff7df;letter-spacing:.06em;">{{date}}</div>
+  <div data-fit="place" style="left:473px; top:351px; width:487px; height:54px; font-size:36px; text-align:right;color:#fff7df;">{{place}}</div>
+</body>
+</html>

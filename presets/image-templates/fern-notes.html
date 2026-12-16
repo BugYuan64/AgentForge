@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1200, initial-scale=1">
+  <title>蓝晒植物读书卡</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1200px;
+      height: 1200px;
+      overflow: hidden;
+      color: #f1f2d8;
+      background: #133651;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1200px; height:1200px; ">
+  <div data-fit="collection" style="left:96px; top:90px; width:843px; height:80px; font-size:43px; color:#c5eeda;letter-spacing:.17em;">{{collection}}</div>
+  <div aria-hidden="true" style="left:99px; top:191px; width:151px; height:3px; background:#c5eeda; "></div>
+  <div data-fit="title" style="left:85px; top:244px; width:829px; height:181px; font-size:124px; ">{{title}}</div>
+  <div data-fit="subtitle" style="left:183px; top:466px; width:730px; height:305px; font-size:48px; white-space:pre-wrap; overflow-wrap:anywhere;line-height:1.65;">{{subtitle}}</div>
+  <div data-fit="place" style="left:524px; top:1028px; width:373px; height:81px; font-size:41px; text-align:right;color:#d1e5c7;">{{place}}</div>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1080, initial-scale=1">
+  <title>瑞士网格平面设计展</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1080px;
+      height: 1440px;
+      overflow: hidden;
+      color: #142021;
+      background: #f5ecdd;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1080px; height:1440px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:1080px; height:254px; background:#f5ecdd; "></div>
+  <div aria-hidden="true" style="left:45px; top:54px; width:990px; height:5px; background:#142021; "></div>
+  <div data-fit="title" style="left:38px; top:85px; width:796px; height:154px; font-size:123px; font-weight:800;letter-spacing:-.04em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:773px; top:171px; width:260px; height:55px; font-size:37px; font-weight:800;text-align:right;">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:0px; top:1247px; width:1080px; height:193px; background:#f5ecdd; "></div>
+  <div aria-hidden="true" style="left:45px; top:1247px; width:990px; height:5px; background:#142021; "></div>
+  <div data-fit="date" style="left:45px; top:1295px; width:516px; height:105px; font-size:69px; font-weight:800;">{{date}}</div>
+  <div data-fit="venue" style="left:579px; top:1286px; width:451px; height:62px; font-size:36px; text-align:right;font-weight:800;">{{venue}}</div>
+  <div data-fit="hours" style="left:585px; top:1357px; width:445px; height:51px; font-size:33px; text-align:right;">{{hours}}</div>
+</body>
+</html>

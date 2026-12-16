@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "origin": "Original VideoCreator presets",
+  "language": "GLSL ES 1.00",
+  "stage": "fragment",
+  "coordinateSystem": "gl_FragCoord (bottom-left), framebuffer pixels, u_time in seconds, u_progress 0 to 1. Bind u_from and u_to with lower-left origin for transitions only. All uniforms are optional when optimized out.",
+  "assets": [
+    {
+      "id": "aurora-grid",
+      "name": "Aurora field · 极光网格",
+      "relativePath": "presets/shaders/aurora-grid.glsl",
+      "useCases": [
+        "aurora",
+        "tech",
+        "grid",
+        "光幕"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "b83ab82353ed4fcbf6db5dcfd91c1ec1b97a5eeb5c7f4e536c073d8d31737e64"
+    },
+    {
+      "id": "silk-fluid",
+      "name": "Silk wave · 流体渐变",
+      "relativePath": "presets/shaders/silk-fluid.glsl",
+      "useCases": [
+        "fluid",
+        "gradient",
+        "product",
+        "丝绸"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "bf0c65ad7f660bdb0a977cb98040b5f173070ac90ff93ddced1e334fa1fa91be"
+    },
+    {
+      "id": "holo-foil",
+      "name": "Diffracted foil · 全息彩虹",
+      "relativePath": "presets/shaders/holo-foil.glsl",
+      "useCases": [
+        "foil",
+        "hologram",
+        "rainbow",
+        "包装"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "af70abd5d698ae896b9a02d43669efd04b6f5b552da6120c135f4752d3a94dce"
+    },
+    {
+      "id": "halftone-field",
+      "name": "Offset dots · 点阵噪声",
+      "relativePath": "presets/shaders/halftone-field.glsl",
+      "useCases": [
+        "dots",
+        "halftone",
+        "noise",
+        "印刷"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "fa381aad0487e7fde4512642eef000f30a2cd3605e314b921d348c45e6019e30"
+    },
+    {
+      "id": "film-halo",
+      "name": "Halation · 胶片颗粒光晕",
+      "relativePath": "presets/shaders/film-halo.glsl",
+      "useCases": [
+        "film",
+        "grain",
+        "halation",
+        "analog",
+        "漏光"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "45a67e5a0d5ca529208ab775fdca1143a2ad22bc409aee4206a0ac894527299c"
+    },
+    {
+      "id": "ocean-caustics",
+      "name": "Pool light · 水面焦散",
+      "relativePath": "presets/shaders/ocean-caustics.glsl",
+      "useCases": [
+        "water",
+        "refraction",
+        "organic",
+        "水波"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "c27c4a5b37025fae9a12121e5ed0185bdb761e905ebd4aea536c721de2f4a0f1"
+    },
+    {
+      "id": "terrain-ink",
+      "name": "Contour ink · 等高线",
+      "relativePath": "presets/shaders/terrain-ink.glsl",
+      "useCases": [
+        "contour",
+        "topography",
+        "ink",
+        "地形"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "418bc427e63f2b7bab005728664fb878e1b2d5da2c86930a2e7218b1fb07ff2c"
+    },
+    {
+      "id": "lens-bokeh",
+      "name": "Night aperture · 焦外光斑",
+      "relativePath": "presets/shaders/lens-bokeh.glsl",
+      "useCases": [
+        "bokeh",
+        "night",
+        "cinema",
+        "城市"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "902804df2e1c4f3f52d50f3b8f558a4c04253e1b3422039f30554e6ec4e87e99"
+    },
+    {
+      "id": "brushed-aluminium",
+      "name": "Cold mill · 拉丝铝",
+      "relativePath": "presets/shaders/brushed-aluminium.glsl",
+      "useCases": [
+        "metal",
+        "aluminum",
+        "industrial",
+        "金属"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "e95477b7a625753c84b59041cd5ba108fc64f111621980e9d98a785025047966"
+    },
+    {
+      "id": "solar-eclipse",
+      "name": "Penumbra · 日蚀",
+      "relativePath": "presets/shaders/solar-eclipse.glsl",
+      "useCases": [
+        "space",
+        "planet",
+        "eclipse",
+        "宇宙"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "37af00cf938f1656a8590b09817bc2ddfbc068bc34efefe294da837256d13488"
+    },
+    {
+      "id": "signal-weave",
+      "name": "Interlace · 信号编织",
+      "relativePath": "presets/shaders/signal-weave.glsl",
+      "useCases": [
+        "audio",
+        "wave",
+        "signal",
+        "声波"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "4b32c2649faf2f59c4f68582281ca1402b21e34f5de96aa0072bcd1fc4aba2bd"
+    },
+    {
+      "id": "sumi-ridges",
+      "name": "Mist layers · 水墨远山",
+      "relativePath": "presets/shaders/sumi-ridges.glsl",
+      "useCases": [
+        "ink",
+        "mountain",
+        "landscape",
+        "国风",
+        "水墨"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "b29eac7cf55a27b18c62685272731d2a5603147fdd5fe6e3e11c9a95e6a27908"
+    },
+    {
+      "id": "prism-split",
+      "name": "Prism slide · 棱镜错位",
+      "relativePath": "presets/shaders/prism-split.glsl",
+      "useCases": [
+        "wipe",
+        "chromatic",
+        "棱镜",
+        "色散"
+      ],
+      "kind": "transition",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_from": "sampler2D",
+        "u_to": "sampler2D"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "0abea79af38116a5c96f4ba087a88e81afedd62c2ac93d70994c2a9afe8ba9eb"
+    },
+    {
+      "id": "ink-bleed",
+      "name": "Ink bleed · 墨迹晕染",
+      "relativePath": "presets/shaders/ink-bleed.glsl",
+      "useCases": [
+        "dissolve",
+        "ink",
+        "水墨",
+        "扩散"
+      ],
+      "kind": "transition",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_from": "sampler2D",
+        "u_to": "sampler2D"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "6bc710361d156c2d823996c104b576bd6f8d307a94cc9c4ac2789f1187a85028"
+    },
+    {
+      "id": "cell-flip",
+      "name": "Mosaic flip · 翻转马赛克",
+      "relativePath": "presets/shaders/cell-flip.glsl",
+      "useCases": [
+        "tile",
+        "mosaic",
+        "翻页",
+        "马赛克"
+      ],
+      "kind": "transition",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_from": "sampler2D",
+        "u_to": "sampler2D"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "892e33325cdb9f5709dd85d0afea24624962f9a453c5acb20b9ff19ffd77d941"
+    },
+    {
+      "id": "film-burn",
+      "name": "Film burn · 胶片灼烧",
+      "relativePath": "presets/shaders/film-burn.glsl",
+      "useCases": [
+        "film",
+        "light leak",
+        "过曝",
+        "胶片"
+      ],
+      "kind": "transition",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_from": "sampler2D",
+        "u_to": "sampler2D"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "6e04499a17ab2df53557038248f67d67e38a399547eb2f43be64b97a33896d7e"
+    },
+    {
+      "id": "scan-glitch",
+      "name": "Line sync · 数字故障",
+      "relativePath": "presets/shaders/scan-glitch.glsl",
+      "useCases": [
+        "glitch",
+        "digital",
+        "信号",
+        "错行"
+      ],
+      "kind": "transition",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_from": "sampler2D",
+        "u_to": "sampler2D"
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "f3dacfb2265da7413284f0b8b737b4d05e45d040afc72229598ac2c36aee460b"
+    }
+  ]
+}

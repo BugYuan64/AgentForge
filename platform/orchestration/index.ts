@@ -1,0 +1,105 @@
+import path from "node:path";
+import type { DomainAdapter, DomainWorkspaceHandler } from "../contracts/index.js";
+import { ArtifactRegistry } from "../core/artifactRegistry.js";
+import { CheckRegistry } from "../core/checkRegistry.js";
+import { PlatformStore } from "../core/store.js";
+import { WorkspaceRegistry } from "../core/workspaceRegistry.js";
+import { AdapterRegistry } from "./adapterRegistry.js";
+import { createCliWorkerExecutor } from "./cliWorkerExecutor.js";
+import { PlatformCoordinator } from "./coordinator.js";
+import { PlanService } from "./planService.js";
+import { ResourceClaimManager } from "./resourceClaims.js";
+import { ResourceSetRegistry } from "./resourceSetRegistry.js";
+import type { ExternalWorkerExecutor } from "./taskRunner.js";
+
+export * from "./adapterRegistry.js";
+export * from "./bundleBuilder.js";
+export * from "./cliWorkerExecutor.js";
+export * from "./coordinator.js";
+export * from "./planService.js";
+export * from "./resourceClaims.js";
+export * from "./resourceSetRegistry.js";
+export * from "./scheduler.js";
+export * from "./taskRunner.js";
+
+export interface PlatformRuntime {
+  repoRoot: string;
+  dataRoot: string;
+  store: PlatformStore;
+  artifacts: ArtifactRegistry;
+  checks: CheckRegistry;
+  workspaces: WorkspaceRegistry;
+  adapters: AdapterRegistry;
+  claims: ResourceClaimManager;
+  resourceSets: ResourceSetRegistry;
+  planService: PlanService;
+  coordinator: PlatformCoordinator;
+  close(): Promise<void>;
+}
+
+export function createPlatformRuntime(options: {
+  repoRoot: string;
+  dataRoot: string;
+  adapters?: DomainAdapter[];
+  workspaceHandlers?: DomainWorkspaceHandler[];
+  workerExecutor?: ExternalWorkerExecutor;
+  executorLimits?: Record<string, number>;
+  resourceSets?: import("../contracts/index.js").ResourceSet[];
+  ownerId?: string;
+  daemonScriptPath?: string;
+}): PlatformRuntime {
+  const repoRoot = path.resolve(options.repoRoot);
+  const dataRoot = path.resolve(options.dataRoot);
+  const store = new PlatformStore(dataRoot);
+  try {
+    const artifacts = new ArtifactRegistry(store);
+    const checks = new CheckRegistry(store);
+    const workspaces = new WorkspaceRegistry(store);
+    const adapters = new AdapterRegistry();
+    const claims = new ResourceClaimManager(store);
+    const resourceSets = new ResourceSetRegistry((provider) =>
+      provider.adapterId ? adapters.get(provider.adapterId) : undefined,
+    );
+    for (const set of options.resourceSets ?? []) resourceSets.register(set);
+    const planService = new PlanService(store);
+    for (const handler of options.workspaceHandlers ?? []) workspaces.register(handler);
+    for (const adapter of options.adapters ?? []) adapters.register(adapter);
+    for (const [id, limit] of Object.entries(options.executorLimits ?? {}))
+      claims.setExecutorLimit(id, limit);
+    const coordinator = new PlatformCoordinator({
+      repoRoot,
+      store,
+      artifacts,
+      checks,
+      workspaces,
+      adapters,
+      claims,
+      resourceSets,
+      planService,
+      workerExecutor: options.workerExecutor ?? createCliWorkerExecutor({ store }),
+      daemonScriptPath: options.daemonScriptPath,
+      ownerId: options.ownerId,
+    });
+    let closePromise: Promise<void> | undefined;
+    return {
+      repoRoot,
+      dataRoot,
+      store,
+      artifacts,
+      checks,
+      workspaces,
+      adapters,
+      claims,
+      resourceSets,
+      planService,
+      coordinator,
+      close() {
+        closePromise ??= coordinator.stop().finally(() => store.close());
+        return closePromise;
+      },
+    };
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}

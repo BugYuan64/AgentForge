@@ -1,0 +1,14 @@
+# CC0-1.0 | turned flange with an integrated shoulder, chamfered bore and mounting holes.
+units("mm")
+rim = 42
+bore = 11
+hub = 21
+pitch = 32
+bolt = 3.5
+count = 6
+_cutter = cyl(bolt, 16, segs=32) | radial(count, r=pitch, axis=z)
+Flange = revolve([(bore+1,0),(rim-1,0),(rim,1),(rim,6),(rim-1,7),(hub+2,7),(hub,9),(hub,15),(hub-1,16),(bore+1,16),(bore,15),(bore,1)],segs=96)
+  | cut(_cutter)
+  | mat("Body", color=(0.78,0.81,0.85), metallic=0.74, roughness=0.32)
+  | smooth(angle=29)
+  | unwrap(angle=40, margin=0.008)

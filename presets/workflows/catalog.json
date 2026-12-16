@@ -1,0 +1,5036 @@
+{
+  "schemaVersion": 1,
+  "license": "MIT",
+  "description": "各图记录主图和子图中的节点与权重。所列版本为模板原始记录，安装目录相对 ComfyUI。图中备用分支也计入清单。商业许可需分别核验模型、插件和云端服务。",
+  "fieldNotes": {
+    "plugins": "按 cnr_id、aux_id 和原始版本分组。空值表示图中缺少声明。",
+    "pluginHints": "从节点名与上游仓库推断的候选插件，需结合运行环境确认。",
+    "models": "节点 properties.models 中声明的权重和地址。",
+    "undeclaredModels": "从节点参数发现的其他模型或模型名，安装信息取自图中说明或插件文档。",
+    "noteOnlyModels": "注释里的可选权重链接。",
+    "embeddedPromptOnlyReferences": "文件中 extra.prompt 的存档引用，当前节点选择以主图和子图为准。",
+    "apiNodes": "云服务节点及其参数。mode 4 表示已旁路。",
+    "modelSlots": "按 graph、nodeId 与从零起算的 widgetIndex 定位当前选择。proxy 表示子图暴露给上层的参数。"
+  },
+  "assets": [
+    {
+      "id": "comfy-api-ideogram-vector-1-image-to-svg",
+      "name": "Ideogram Vector 1 图像转 SVG",
+      "kind": "image-to-vector",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/api_ideogram_vector_1_image_to_svg.json",
+      "sha256": "ded0471885feae6930b4c913a1c7805cd3b51f69cd238a50ad28d7298cabd325",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "Ideogram",
+        "SVG",
+        "ideogram-vector-1",
+        "vectorize",
+        "云端 API",
+        "图生矢量",
+        "矢量化"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.58.0",
+      "subgraphCount": 0,
+      "nodeCount": 4,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "IdeogramVectorImageToSVGApi",
+          "provider": "Ideogram",
+          "modelSelections": [
+            "ideogram-vector-1"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 3,
+          "nodeType": "IdeogramVectorImageToSVGApi",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "ideogram-vector-1",
+          "provider": "Ideogram"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "IdeogramVectorImageToSVGApi",
+            "LoadImage",
+            "MarkdownNote",
+            "SaveSVGNode"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-api-openai-gpt-image-26-sunburst-svg",
+      "name": "OpenAI GPT Image 2.6 Sunburst 矢量图",
+      "kind": "text-to-vector",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/api_openai_gpt_image_26_sunburst_svg.json",
+      "sha256": "2b5d9d5434bbc575ded5e22fc7162f033effbb90ffc3cdf2445465a6f72d3bb5",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "OpenAI",
+        "SVG",
+        "gpt-image-2.6-sunburst",
+        "云端 API",
+        "文生矢量"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": null,
+      "subgraphCount": 0,
+      "nodeCount": 3,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 0,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "OpenAIGPTImageSVGNode",
+          "provider": "OpenAI",
+          "modelSelections": [
+            "gpt-image-2.6-sunburst"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 1,
+          "nodeType": "OpenAIGPTImageSVGNode",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "gpt-image-2.6-sunburst",
+          "provider": "OpenAI"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote",
+            "OpenAIGPTImageSVGNode",
+            "SaveSVGNode"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-api-recraft-v4-1-text-to-vector",
+      "name": "Recraft V4.1 限色矢量图",
+      "kind": "text-to-vector",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/api_recraft_v4_1_text_to_vector.json",
+      "sha256": "8f5a4edb9a3d1402f06a735f37a123e310fd5444c6e5ce9f79a3d33b739c9deb",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "Recraft",
+        "SVG",
+        "palette",
+        "recraftv4_1_vector",
+        "云端 API",
+        "文生矢量",
+        "色板"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.49.0",
+      "subgraphCount": 0,
+      "nodeCount": 6,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 0,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [
+        "RecraftColorRGB",
+        "RecraftControls"
+      ],
+      "apiNodes": [
+        {
+          "nodeType": "RecraftV4TextToVectorNode",
+          "provider": "Recraft",
+          "modelSelections": [
+            "recraftv4_1_vector"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 13,
+          "nodeType": "RecraftV4TextToVectorNode",
+          "widgetIndex": 2,
+          "widgetName": null,
+          "value": "recraftv4_1_vector",
+          "provider": "Recraft"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote",
+            "RecraftColorRGB",
+            "RecraftControls",
+            "RecraftV4TextToVectorNode",
+            "SaveSVGNode"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-image-ideogram-4-6-image-edit",
+      "name": "Ideogram 4.6 参考图编辑",
+      "kind": "image-edit",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/image_ideogram_4_6_image_edit.json",
+      "sha256": "75ed0a46b1fa150a9a928502ac36549c83afa35cff2a30d0c76a72c23ce07751",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "Snapback",
+        "editing",
+        "参考图",
+        "图生图",
+        "本地"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.62.1",
+      "subgraphCount": 0,
+      "nodeCount": 26,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [
+        "ResizeImageMaskNode"
+      ],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "ideogram_4.6_int8_convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+          "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_8b_int8_convrot.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "flux2-vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/flux2-vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+          "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+          "nodeTypes": [
+            "LoraLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 1,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "ideogram_4.6_int8_convrot.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 2,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_8b_int8_convrot.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 3,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "flux2-vae.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 4,
+          "nodeType": "LoraLoader",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "BasicGuider",
+            "CLIPLoader",
+            "CLIPTextEncode",
+            "ComfySwitchNode",
+            "GetImageSize",
+            "Ideogram46MagicPrompt",
+            "Ideogram46Snapback",
+            "Ideogram4Scheduler",
+            "ImageCompare",
+            "KSamplerSelect",
+            "LoadImage",
+            "LoraLoader",
+            "MarkdownNote",
+            "PreviewAny",
+            "PrimitiveBoolean",
+            "PrimitiveStringMultiline",
+            "RandomNoise",
+            "ReferenceMultiLatent",
+            "ResizeImageMaskNode",
+            "SamplerCustomAdvanced",
+            "SaveImage",
+            "UNETLoader",
+            "VAEDecode",
+            "VAELoader"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-image-ideogram-4-6-text-to-image",
+      "name": "Ideogram 4.6 文生图",
+      "kind": "text-to-image",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/image_ideogram_4_6_text_to_image.json",
+      "sha256": "d19e86a6c3c51f32f99956f6f93cef1a316a8b0eb64576076f22880dfe9dc120",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "Magic Prompt",
+        "T2I",
+        "文生图",
+        "本地",
+        "海报"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.61.13",
+      "subgraphCount": 0,
+      "nodeCount": 21,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 0,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "ideogram_4.6_int8_convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+          "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_8b_int8_convrot.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "flux2-vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/flux2-vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+          "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+          "nodeTypes": [
+            "LoraLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 1,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "ideogram_4.6_int8_convrot.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 2,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_8b_int8_convrot.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 3,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "flux2-vae.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 4,
+          "nodeType": "LoraLoader",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "BasicGuider",
+            "CLIPLoader",
+            "CLIPTextEncode",
+            "ComfySwitchNode",
+            "EmptyFlux2LatentImage",
+            "Ideogram46MagicPrompt",
+            "Ideogram4Scheduler",
+            "KSamplerSelect",
+            "LoraLoader",
+            "MarkdownNote",
+            "PreviewAny",
+            "PrimitiveBoolean",
+            "PrimitiveStringMultiline",
+            "RandomNoise",
+            "ResolutionSelector",
+            "SamplerCustomAdvanced",
+            "SaveImage",
+            "UNETLoader",
+            "VAEDecode",
+            "VAELoader"
+          ]
+        }
+      ],
+      "pluginHints": [],
+      "noteOnlyModels": [
+        {
+          "name": "ideogram_4.6_bf16.safetensors",
+          "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/diffusion_models/ideogram_4.6_bf16.safetensors"
+        },
+        {
+          "name": "qwen3vl_8b_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_bf16.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "comfy-image-krea2-turbo-t2i",
+      "name": "Krea 2 Turbo 快速文生图",
+      "kind": "text-to-image",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/image_krea2_turbo_t2i.json",
+      "sha256": "12df0b799f082ba1fead464eb9d0fd019797b43ad837c3d1565281ef74cdf860",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "Darkbrush",
+        "LoRA",
+        "T2I",
+        "文生图",
+        "本地"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.48.5",
+      "subgraphCount": 1,
+      "nodeCount": 26,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 0,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "krea2_turbo_fp8_scaled.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/krea2_turbo_fp8_scaled.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_4b_fp8_scaled.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "qwen_image_vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/qwen_image_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "krea2_darkbrush.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/krea2_darkbrush.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/loras/krea2_darkbrush.safetensors",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 30,
+          "nodeType": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "widgetIndex": 8,
+          "widgetName": null,
+          "value": "krea2_darkbrush.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 30,
+          "nodeType": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "widgetIndex": 11,
+          "widgetName": null,
+          "value": "krea2_turbo_fp8_scaled.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 30,
+          "nodeType": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "widgetIndex": 12,
+          "widgetName": null,
+          "value": "qwen3vl_4b_fp8_scaled.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 30,
+          "nodeType": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "widgetIndex": 13,
+          "widgetName": null,
+          "value": "qwen_image_vae.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "nodeId": 10,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "krea2_turbo_fp8_scaled.safetensors"
+        },
+        {
+          "graph": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "nodeId": 11,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "qwen3vl_4b_fp8_scaled.safetensors"
+        },
+        {
+          "graph": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "nodeId": 12,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "qwen_image_vae.safetensors"
+        },
+        {
+          "graph": "b0e5ca93-2731-42b9-8e0a-d28ea851ff81",
+          "nodeId": 15,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "krea2_darkbrush.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.25.0",
+          "nodeTypes": [
+            "CLIPLoader",
+            "CLIPTextEncode",
+            "ComfySwitchNode",
+            "ConditioningZeroOut",
+            "EmptyLatentImage",
+            "KSampler",
+            "LoraLoaderModelOnly",
+            "PreviewAny",
+            "PrimitiveBoolean",
+            "PrimitiveStringMultiline",
+            "ResolutionSelector",
+            "SaveImage",
+            "StringConcatenate",
+            "TextGenerateV2",
+            "UNETLoader",
+            "VAEDecode",
+            "VAELoader"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-image-qwen-image-2-1-image-edit",
+      "name": "Qwen Image 2.1 双参考图编辑",
+      "kind": "image-edit",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/image_qwen_image_2_1_image_edit.json",
+      "sha256": "4cd4f972f6d4d6b0c2cf618f1edc4e5701643aeedf020113ed155c9401020470",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "Qwen Image",
+        "editing",
+        "参考图",
+        "图像编辑",
+        "图生图",
+        "本地"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.53.6",
+      "subgraphCount": 1,
+      "nodeCount": 23,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 2,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "qwen_image_2.1_int8_convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_8b_int8_convrot.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "qwen_image_2.1_vae_bf16.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/qwen_image_2.1_vae_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 459,
+          "nodeType": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "widgetIndex": 14,
+          "widgetName": "unet_name",
+          "value": "qwen_image_2.1_int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 459,
+          "nodeType": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "widgetIndex": 15,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_8b_int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 459,
+          "nodeType": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "widgetIndex": 16,
+          "widgetName": "vae_name",
+          "value": "qwen_image_2.1_vae_bf16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 459,
+          "nodeType": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "widgetIndex": 19,
+          "widgetName": "clip_name_1",
+          "value": "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "nodeId": 451,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "qwen_image_2.1_int8_convrot.safetensors"
+        },
+        {
+          "graph": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "nodeId": 453,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_8b_int8_convrot.safetensors"
+        },
+        {
+          "graph": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "nodeId": 454,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "qwen_image_2.1_vae_bf16.safetensors"
+        },
+        {
+          "graph": "bc1c967a-7f6a-4be9-a372-dad16e4f28e3",
+          "nodeId": 477,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "BatchImagesNode",
+            "CLIPLoader",
+            "ComfySwitchNode",
+            "EmptyLatentImage",
+            "ImageCompare",
+            "KSampler",
+            "LoadImage",
+            "MarkdownNote",
+            "PreviewAny",
+            "PrimitiveStringMultiline",
+            "QwenImage21Cache",
+            "SaveImageAdvanced",
+            "TextEncodeQwenImage21",
+            "TextGenerateV2",
+            "UNETLoader",
+            "VAEDecode",
+            "VAELoader"
+          ]
+        }
+      ],
+      "pluginHints": [],
+      "noteOnlyModels": [
+        {
+          "name": "qwen_image_2.1_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/diffusion_models/qwen_image_2.1_bf16.safetensors"
+        },
+        {
+          "name": "qwen3vl_8b_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_bf16.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "comfy-image-z-image-turbo",
+      "name": "Z-Image Turbo 文生图",
+      "kind": "text-to-image",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/image_z_image_turbo.json",
+      "sha256": "64d8b089d211eda4cf596f34ca973cd391e817d888a8e93fe1a9b460a8667280",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "Qwen 3",
+        "T2I",
+        "Z Image",
+        "文生图",
+        "本地"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.42.15",
+      "subgraphCount": 1,
+      "nodeCount": 12,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 0,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "qwen_3_4b.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen_3_4b.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "ae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/ae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "z_image_turbo_bf16.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/z_image_turbo_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "f2fdebf6-dfaf-43b6-9eb2-7f70613cfdc1",
+          "nodeId": 30,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "qwen_3_4b.safetensors"
+        },
+        {
+          "graph": "f2fdebf6-dfaf-43b6-9eb2-7f70613cfdc1",
+          "nodeId": 29,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "ae.safetensors"
+        },
+        {
+          "graph": "f2fdebf6-dfaf-43b6-9eb2-7f70613cfdc1",
+          "nodeId": 28,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "z_image_turbo_bf16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.64",
+          "nodeTypes": [
+            "EmptySD3LatentImage",
+            "KSampler",
+            "ModelSamplingAuraFlow",
+            "SaveImage",
+            "VAEDecode"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.73",
+          "nodeTypes": [
+            "CLIPLoader",
+            "CLIPTextEncode",
+            "ConditioningZeroOut",
+            "UNETLoader",
+            "VAELoader"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-utility-rmbg3-remove-background",
+      "name": "RMBG 3.0 背景去除",
+      "kind": "matting",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/utility_rmbg3_remove_background.json",
+      "sha256": "3b4cfc46e32398e2e8bf508e552cb6fd9e3a7fb529d15897bda2b60c08928974",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "ComfyUI",
+        "alpha mask",
+        "remove background",
+        "抠图",
+        "本地",
+        "透明背景"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.59.10",
+      "subgraphCount": 1,
+      "nodeCount": 31,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "rmbg3_int8_convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/rmbg3_int8_convrot.safetensors",
+          "url": "https://huggingface.co/briaai/RMBG-3.0-Comfy/resolve/main/diffusion_models/rmbg3_int8_convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_4b_int8_convrot.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+          "url": "https://huggingface.co/briaai/RMBG-3.0-Comfy/resolve/main/text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "flux2-vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/flux2-vae.safetensors",
+          "url": "https://huggingface.co/briaai/RMBG-3.0-Comfy/resolve/main/vae/flux2-vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 146,
+          "nodeType": "71614996-81e0-4af2-8540-a63693a3169f",
+          "widgetIndex": 13,
+          "widgetName": "unet_name",
+          "value": "rmbg3_int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 146,
+          "nodeType": "71614996-81e0-4af2-8540-a63693a3169f",
+          "widgetIndex": 14,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_4b_int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 146,
+          "nodeType": "71614996-81e0-4af2-8540-a63693a3169f",
+          "widgetIndex": 15,
+          "widgetName": "vae_name",
+          "value": "flux2-vae.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "71614996-81e0-4af2-8540-a63693a3169f",
+          "nodeId": 1,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "rmbg3_int8_convrot.safetensors"
+        },
+        {
+          "graph": "71614996-81e0-4af2-8540-a63693a3169f",
+          "nodeId": 2,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_4b_int8_convrot.safetensors"
+        },
+        {
+          "graph": "71614996-81e0-4af2-8540-a63693a3169f",
+          "nodeId": 3,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "flux2-vae.safetensors"
+        },
+        {
+          "graph": "71614996-81e0-4af2-8540-a63693a3169f",
+          "nodeId": 156,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_4b_int8_convrot.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "AdjustBrightness",
+            "AdjustContrast",
+            "CLIPLoader",
+            "ComfySwitchNode",
+            "GrowMask",
+            "ImageCompare",
+            "ImageToMask",
+            "InvertMask",
+            "JoinImageWithAlpha",
+            "KSampler",
+            "LoadImage",
+            "MarkdownNote",
+            "MaskPreview",
+            "PreviewAny",
+            "PrimitiveStringMultiline",
+            "SaveImage",
+            "StringFormat",
+            "TextEncodeFibo2",
+            "TextGenerateV2",
+            "ThresholdMask",
+            "UNETLoader",
+            "VAEDecode",
+            "VAELoader"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-utility-seedvr2-image-upscale",
+      "name": "SeedVR2 图像放大",
+      "kind": "upscale",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/utility_seedvr2_image_upscale.json",
+      "sha256": "53a303bdb36809d437cea8501dcd26096a6c1b11a9817090758962896f76a16f",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "17-comfyui-2026-image-vector",
+      "useCases": [
+        "7B",
+        "ComfyUI",
+        "ComfyUI-Impact-Pack",
+        "ComfyUI_LayerStyle",
+        "comfyui_essentials",
+        "seedvr2_videoupscaler",
+        "upscaling",
+        "放大",
+        "本地",
+        "超分辨率"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.38.12",
+      "subgraphCount": 1,
+      "nodeCount": 14,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [],
+      "undeclaredModels": [
+        {
+          "name": "ema_vae_fp16.safetensors",
+          "nodeType": "SeedVR2LoadVAEModel",
+          "source": "widgets_values",
+          "directory": "SEEDVR2",
+          "downloadPath": "models/SEEDVR2/ema_vae_fp16.safetensors",
+          "modelRepository": "https://huggingface.co/numz/SeedVR2_comfyUI/tree/main",
+          "evidence": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/blob/f7362118d67db1045f4374428a0f5c814c7d0b7a/README.md"
+        },
+        {
+          "name": "seedvr2_ema_7b_fp16.safetensors",
+          "nodeType": "SeedVR2LoadDiTModel",
+          "source": "widgets_values",
+          "directory": "SEEDVR2",
+          "downloadPath": "models/SEEDVR2/seedvr2_ema_7b_fp16.safetensors",
+          "modelRepository": "https://huggingface.co/numz/SeedVR2_comfyUI/tree/main",
+          "evidence": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/blob/f7362118d67db1045f4374428a0f5c814c7d0b7a/README.md"
+        }
+      ],
+      "modelSlots": [
+        {
+          "graph": "c35dd4ba-0fe3-47d6-afce-1c56d9fe5beb",
+          "nodeId": 22,
+          "nodeType": "SeedVR2LoadVAEModel",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "ema_vae_fp16.safetensors"
+        },
+        {
+          "graph": "c35dd4ba-0fe3-47d6-afce-1c56d9fe5beb",
+          "nodeId": 28,
+          "nodeType": "SeedVR2LoadDiTModel",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "seedvr2_ema_7b_fp16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.52",
+          "nodeTypes": [
+            "LoadImage"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "ImageCompare",
+            "ImpactCompare",
+            "LayerUtility: If ",
+            "MarkdownNote",
+            "SaveImage"
+          ]
+        },
+        {
+          "cnr_id": "comfyui_essentials",
+          "aux_id": null,
+          "ver": "1.1.0",
+          "nodeTypes": [
+            "SimpleMath+"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.66",
+          "nodeTypes": [
+            "GetImageSize",
+            "PrimitiveFloat"
+          ]
+        },
+        {
+          "cnr_id": "seedvr2_videoupscaler",
+          "aux_id": null,
+          "ver": "2a873e2f286224bb00c60fe3fb61b88b65258a6d",
+          "nodeTypes": [
+            "SeedVR2LoadDiTModel",
+            "SeedVR2LoadVAEModel",
+            "SeedVR2VideoUpscaler"
+          ]
+        }
+      ],
+      "pluginHints": [
+        {
+          "nodeType": "ImpactCompare",
+          "candidate": "ComfyUI-Impact-Pack",
+          "evidence": "https://github.com/ltdrdata/ComfyUI-Impact-Pack/blob/483697e04e8656925994c08257c0d5cbe4fd59cf/modules/impact/logics.py"
+        },
+        {
+          "nodeType": "LayerUtility: If ",
+          "candidate": "ComfyUI_LayerStyle",
+          "evidence": "https://github.com/chflame163/ComfyUI_LayerStyle/blob/653b30c06af3804e30010560d67bf78deadf4786/py/data_nodes.py"
+        }
+      ]
+    },
+    {
+      "id": "comfy-template-purz-nb2-single-image-sprite-sheet",
+      "name": "Nano Banana 2 单图精灵序列",
+      "kind": "sprite-sheet",
+      "category": "hybrid",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/template_purz_nb2_single_image_sprite_sheet.json",
+      "sha256": "18d11f85f710f4c15f20e5d1b96843e8da50ff7a7b433df280940b4602d12802",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "BiRefNet",
+        "ComfyUI",
+        "Gemini",
+        "Nano Banana 2 (Gemini 3.1 Flash Image)",
+        "comfyui-kjnodes",
+        "comfyui-rmbg",
+        "comfyui-videohelpersuite",
+        "comfyui_essentials",
+        "sprite sheet",
+        "was-ns",
+        "混合云 API 与本地",
+        "精灵图",
+        "贴图",
+        "逐帧"
+      ],
+      "execution": "hybrid",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.40.10",
+      "subgraphCount": 1,
+      "nodeCount": 44,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "GeminiImage2Node",
+          "provider": "Gemini",
+          "modelSelections": [
+            "Nano Banana 2 (Gemini 3.1 Flash Image)"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [
+        {
+          "name": "BiRefNet_toonout",
+          "nodeType": "BiRefNetRMBG",
+          "source": "widgets_values",
+          "resolution": "Plugin-managed model cache under models/RMBG",
+          "filename": "BiRefNet_toonout.safetensors",
+          "modelRepository": "https://huggingface.co/1038lab/BiRefNet",
+          "evidence": "https://github.com/1038lab/ComfyUI-RMBG/blob/f3141e302dbc30d572c5d8fb46ced7815a99b40d/py/AILab_BiRefNet.py"
+        }
+      ],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 98,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "Nano Banana 2 (Gemini 3.1 Flash Image)",
+          "provider": "Gemini"
+        },
+        {
+          "graph": "5251d038-fda3-4a2d-86e7-3b5ca8359da4",
+          "nodeId": 86,
+          "nodeType": "BiRefNetRMBG",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "BiRefNet_toonout"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.15.1",
+          "nodeTypes": [
+            "BatchImagesNode",
+            "GeminiImage2Node",
+            "GetImageSize",
+            "LoadImage",
+            "PreviewAny",
+            "SaveImage",
+            "SplitImageWithAlpha"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote",
+            "Reroute"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-kjnodes",
+          "aux_id": null,
+          "ver": "1.3.1",
+          "nodeTypes": [
+            "SaveImageWithAlpha"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-videohelpersuite",
+          "aux_id": null,
+          "ver": "1.7.9",
+          "nodeTypes": [
+            "VHS_VideoCombine"
+          ]
+        },
+        {
+          "cnr_id": "was-ns",
+          "aux_id": null,
+          "ver": "3.0.1",
+          "nodeTypes": [
+            "Image Crop Location"
+          ]
+        },
+        {
+          "cnr_id": "comfyui_essentials",
+          "aux_id": null,
+          "ver": "1.1.0",
+          "nodeTypes": [
+            "SimpleMath+"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-rmbg",
+          "aux_id": null,
+          "ver": "d7402513f23f58db7d56754b02a4f51a148b4941",
+          "nodeTypes": [
+            "BiRefNetRMBG"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-9grid-social-media-v2-0",
+      "name": "Gemini 九宫格社交广告",
+      "kind": "advertising",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates-9grid_social_media-v2.0.json",
+      "sha256": "251456cab80ea975b64e66f907fe4849f115d66178f5646f5eb3e3b1370b4fcc",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "ComfyUI",
+        "Gemini",
+        "comfyui-kjnodes",
+        "comfyui_essentials",
+        "gemini-3-pro-image-preview",
+        "grid",
+        "social media",
+        "九宫格",
+        "云端 API",
+        "商品",
+        "广告"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.34.8",
+      "subgraphCount": 2,
+      "nodeCount": 73,
+      "subgraphRefCount": 2,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "GeminiImage2Node",
+          "provider": "Gemini",
+          "modelSelections": [
+            "gemini-3-pro-image-preview"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 10,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        },
+        {
+          "graph": "root",
+          "nodeId": 79,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.76",
+          "nodeTypes": [
+            "BatchImagesNode",
+            "GeminiImage2Node",
+            "GetImageSize",
+            "ImageFromBatch",
+            "LoadImage",
+            "PreviewImage",
+            "PrimitiveInt",
+            "ResizeAndPadImage",
+            "SaveImage"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote",
+            "Note",
+            "PrimitiveBoundingBox",
+            "Reroute"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.26",
+          "nodeTypes": [
+            "ImageCropV2"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-kjnodes",
+          "aux_id": null,
+          "ver": "c661baadd9683c0033cd2a6ad90157c6d099a6c2",
+          "nodeTypes": [
+            "ImageBatchMulti"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.71",
+          "nodeTypes": [
+            "GetImageSize"
+          ]
+        },
+        {
+          "cnr_id": "comfyui_essentials",
+          "aux_id": null,
+          "ver": "1.1.0",
+          "nodeTypes": [
+            "SimpleMath+"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-assemble-dieline",
+      "name": "Gemini 包装刀版样机",
+      "kind": "mockup",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates-assemble_dieline.json",
+      "sha256": "271cb21b1e3e244c1eb365412293296abc7be04a1832f9e269e48c5f71e91e4e",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "ComfyUI",
+        "Gemini",
+        "dieline",
+        "gemini-3-pro-image-preview",
+        "packaging",
+        "云端 API",
+        "刀版",
+        "商品包装",
+        "样机"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.36.1",
+      "subgraphCount": 0,
+      "nodeCount": 3,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "GeminiImage2Node",
+          "provider": "Gemini",
+          "modelSelections": [
+            "gemini-3-pro-image-preview"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 5,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.4.0",
+          "nodeTypes": [
+            "SaveImage"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.76",
+          "nodeTypes": [
+            "GeminiImage2Node",
+            "LoadImage"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-car-product",
+      "name": "Seedream、Kling 与 Gemini 汽车广告",
+      "kind": "image-to-video",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates-car_product.json",
+      "sha256": "9c54ff7545e4938b2a218382fbe90d93100c1e7aefe57bb00de19fbda2c832c9",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "ByteDance",
+        "ComfyUI",
+        "Gemini",
+        "Gemini 3.8 Flash",
+        "I2V",
+        "Kling",
+        "car product",
+        "kling-v3",
+        "seedream-4-5-251128",
+        "云端 API",
+        "产品广告",
+        "汽车",
+        "视频"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.54.15",
+      "subgraphCount": 3,
+      "nodeCount": 41,
+      "subgraphRefCount": 3,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "ByteDanceSeedreamNodeV3",
+          "provider": "ByteDance",
+          "modelSelections": [
+            "seedream-4-5-251128"
+          ],
+          "modes": [
+            0
+          ]
+        },
+        {
+          "nodeType": "KlingFirstLastFrameNode",
+          "provider": "Kling",
+          "modelSelections": [
+            "kling-v3"
+          ],
+          "modes": [
+            0
+          ]
+        },
+        {
+          "nodeType": "GeminiNodeV3",
+          "provider": "Gemini",
+          "modelSelections": [
+            "Gemini 3.8 Flash"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 79,
+          "nodeType": "ByteDanceSeedreamNodeV3",
+          "widgetIndex": 1,
+          "widgetName": "model",
+          "value": "seedream-4-5-251128",
+          "provider": "ByteDance"
+        },
+        {
+          "graph": "root",
+          "nodeId": 80,
+          "nodeType": "ByteDanceSeedreamNodeV3",
+          "widgetIndex": 1,
+          "widgetName": "model",
+          "value": "seedream-4-5-251128",
+          "provider": "ByteDance"
+        },
+        {
+          "graph": "root",
+          "nodeId": 81,
+          "nodeType": "ByteDanceSeedreamNodeV3",
+          "widgetIndex": 1,
+          "widgetName": "model",
+          "value": "seedream-4-5-251128",
+          "provider": "ByteDance"
+        },
+        {
+          "graph": "root",
+          "nodeId": 82,
+          "nodeType": "ByteDanceSeedreamNodeV3",
+          "widgetIndex": 1,
+          "widgetName": "model",
+          "value": "seedream-4-5-251128",
+          "provider": "ByteDance"
+        },
+        {
+          "graph": "ba9a7b30-cca0-4afc-9b44-ebfdc6121d4a",
+          "nodeId": 84,
+          "nodeType": "KlingFirstLastFrameNode",
+          "widgetIndex": 3,
+          "widgetName": "model",
+          "value": "kling-v3",
+          "provider": "Kling"
+        },
+        {
+          "graph": "ba9a7b30-cca0-4afc-9b44-ebfdc6121d4a",
+          "nodeId": 109,
+          "nodeType": "GeminiNodeV3",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "Gemini 3.8 Flash",
+          "provider": "Gemini"
+        },
+        {
+          "graph": "f0fb6ee5-af18-4ce2-b2e5-3c41c2b18aec",
+          "nodeId": 114,
+          "nodeType": "KlingFirstLastFrameNode",
+          "widgetIndex": 3,
+          "widgetName": "model",
+          "value": "kling-v3",
+          "provider": "Kling"
+        },
+        {
+          "graph": "f0fb6ee5-af18-4ce2-b2e5-3c41c2b18aec",
+          "nodeId": 115,
+          "nodeType": "GeminiNodeV3",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "Gemini 3.8 Flash",
+          "provider": "Gemini"
+        },
+        {
+          "graph": "8644d200-d58d-4311-bebe-a9f397568743",
+          "nodeId": 121,
+          "nodeType": "KlingFirstLastFrameNode",
+          "widgetIndex": 3,
+          "widgetName": "model",
+          "value": "kling-v3",
+          "provider": "Kling"
+        },
+        {
+          "graph": "8644d200-d58d-4311-bebe-a9f397568743",
+          "nodeId": 122,
+          "nodeType": "GeminiNodeV3",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "Gemini 3.8 Flash",
+          "provider": "Gemini"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.4.0",
+          "nodeTypes": [
+            "GetVideoComponents",
+            "LoadImage",
+            "RegexExtract",
+            "SaveImage",
+            "SaveVideo"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "BatchImagesNode",
+            "ByteDanceSeedreamNodeV3",
+            "CreateVideo",
+            "GeminiNodeV3",
+            "KlingFirstLastFrameNode",
+            "Reroute",
+            "SaveVideo"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.76",
+          "nodeTypes": [
+            "PreviewAny"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-poster-to-2x2-mockups-v2-0",
+      "name": "Gemini 2×2 海报样机",
+      "kind": "mockup",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates-poster_to_2x2_mockups-v2.0.json",
+      "sha256": "84340ca6bf0a87baefdfca76c48f7a4094ba6f2c58ad77122a232c8578b24d35",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "ComfyUI",
+        "Gemini",
+        "comfyui-kjnodes",
+        "comfyui_essentials",
+        "gemini-3-pro-image-preview",
+        "mockup",
+        "poster",
+        "云端 API",
+        "四宫格",
+        "广告",
+        "海报"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.34.6",
+      "subgraphCount": 1,
+      "nodeCount": 44,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "GeminiImage2Node",
+          "provider": "Gemini",
+          "modelSelections": [
+            "gemini-3-pro-image-preview"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 35,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        },
+        {
+          "graph": "root",
+          "nodeId": 1,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfyui_essentials",
+          "aux_id": null,
+          "ver": "1.1.0",
+          "nodeTypes": [
+            "SimpleMath+"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.76",
+          "nodeTypes": [
+            "BatchImagesNode",
+            "GeminiImage2Node",
+            "GetImageSize",
+            "ImageFromBatch",
+            "PreviewImage",
+            "PrimitiveInt",
+            "ResizeAndPadImage",
+            "SaveImage"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "GeminiImage2Node",
+            "ImageBatchMulti",
+            "LoadImage",
+            "MarkdownNote",
+            "PrimitiveBoundingBox",
+            "PrimitiveStringMultiline",
+            "RegexReplace",
+            "SaveImage"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.71",
+          "nodeTypes": [
+            "GetImageSize"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.26",
+          "nodeTypes": [
+            "ImageCropV2"
+          ]
+        }
+      ],
+      "pluginHints": [
+        {
+          "nodeType": "ImageBatchMulti",
+          "candidate": "comfyui-kjnodes",
+          "evidence": "https://github.com/kijai/ComfyUI-KJNodes"
+        }
+      ]
+    },
+    {
+      "id": "comfy-templates-3d-match-game-art-style",
+      "name": "Gemini 与 Recraft 游戏美术风格匹配",
+      "kind": "image-edit",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates_3d_match_game_art_style.app.json",
+      "sha256": "2d29bcdb28266c75c6cd22f73d0232bf42a622564853c9d316d1a8b4be24f6b0",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "3D",
+        "ComfyUI",
+        "Gemini",
+        "Recraft",
+        "game art",
+        "gemini-3-pro-image-preview",
+        "style reference",
+        "云端 API",
+        "游戏美术",
+        "风格匹配"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.42.1",
+      "subgraphCount": 0,
+      "nodeCount": 13,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 2,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "RecraftRemoveBackgroundNode",
+          "provider": "Recraft",
+          "modelSelections": [],
+          "modes": [
+            0
+          ]
+        },
+        {
+          "nodeType": "GeminiImage2Node",
+          "provider": "Gemini",
+          "modelSelections": [
+            "gemini-3-pro-image-preview"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 8,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.9.2",
+          "nodeTypes": [
+            "GeminiImage2Node",
+            "ImageCompare",
+            "RecraftRemoveBackgroundNode"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.16.1",
+          "nodeTypes": [
+            "BatchImagesNode",
+            "PrimitiveStringMultiline",
+            "StringConcatenate"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.52",
+          "nodeTypes": [
+            "LoadImage"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.5.1",
+          "nodeTypes": [
+            "SaveImage"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-graphic-design-recomposer",
+      "name": "Gemini 平面设计重排",
+      "kind": "image-edit",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates_graphic_design_recomposer.json",
+      "sha256": "a32512ac43f8db1d132511746662906e2658e9114bba41bd4baec8af4672dd9d",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "ComfyUI",
+        "Gemini",
+        "Nano Banana",
+        "Nano Banana 2 (Gemini 3.1 Flash Image)",
+        "gemini-3-pro-image-preview",
+        "graphic design",
+        "recompose",
+        "云端 API",
+        "海报",
+        "版式重排"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.44.15",
+      "subgraphCount": 1,
+      "nodeCount": 11,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "GeminiImage2Node",
+          "provider": "Gemini",
+          "modelSelections": [
+            "gemini-3-pro-image-preview"
+          ],
+          "modes": [
+            0
+          ]
+        },
+        {
+          "nodeType": "GeminiNanoBanana2V2",
+          "provider": "Gemini",
+          "modelSelections": [
+            "Nano Banana 2 (Gemini 3.1 Flash Image)"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "172f1008-9337-4d2f-9212-ee081cb4faf5",
+          "nodeId": 130,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        },
+        {
+          "graph": "172f1008-9337-4d2f-9212-ee081cb4faf5",
+          "nodeId": 157,
+          "nodeType": "GeminiNanoBanana2V2",
+          "widgetIndex": 1,
+          "widgetName": null,
+          "value": "Nano Banana 2 (Gemini 3.1 Flash Image)",
+          "provider": "Gemini"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "ComfySwitchNode",
+            "CustomCombo",
+            "GeminiImage2Node",
+            "GeminiNanoBanana2V2",
+            "LoadImage",
+            "PrimitiveNode",
+            "PrimitiveStringMultiline",
+            "SaveImage",
+            "StringCompare"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-product-scene-transformation",
+      "name": "Wan VACE 商品场景切换",
+      "kind": "image-to-video",
+      "category": "hybrid",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates_product_scene_transformation.json",
+      "sha256": "13a35ee548eb6e0a7edffdc82c9a9ef8e10175daa62cfd24306a2523a50cc1fe",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "ComfyUI",
+        "Depth Anything",
+        "Gemini",
+        "I2V",
+        "Kling",
+        "Kosinkadink/ComfyUI-DownloadWhatIWant",
+        "U2Net",
+        "Wan 2.1",
+        "comfyui-depthanythingv2",
+        "comfyui-kjnodes",
+        "comfyui-videohelpersuite",
+        "comfyui_essentials",
+        "gemini-3-pro-image-preview",
+        "kling-v3",
+        "商品广告",
+        "图生视频",
+        "场景切换",
+        "混合云 API 与本地"
+      ],
+      "execution": "hybrid",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.52.5",
+      "subgraphCount": 7,
+      "nodeCount": 110,
+      "subgraphRefCount": 7,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "GeminiImage2Node",
+          "provider": "Gemini",
+          "modelSelections": [
+            "gemini-3-pro-image-preview"
+          ],
+          "modes": [
+            0
+          ]
+        },
+        {
+          "nodeType": "KlingVideoNode",
+          "provider": "Kling",
+          "modelSelections": [
+            "kling-v3"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [
+        {
+          "name": "wan2.1_vace_14B_fp16.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/wan2.1_vace_14B_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_vace_14B_fp16.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "umt5_xxl_fp16.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/umt5_xxl_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp16.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "lightx2v_14B_T2V_cfg_step_distill_lora_adaptive_rank_quantile_0.15_bf16.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/lightx2v_14B_T2V_cfg_step_distill_lora_adaptive_rank_quantile_0.15_bf16.safetensors",
+          "url": "https://huggingface.co/Kijai/WanVideo_comfy/resolve/main/Lightx2v/lightx2v_14B_T2V_cfg_step_distill_lora_adaptive_rank_quantile_0.15_bf16.safetensors",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        },
+        {
+          "name": "wan_2.1_vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/wan_2.1_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [
+        {
+          "name": "depth_anything_v2_vitl_fp32.safetensors",
+          "nodeType": "DownloadAndLoadDepthAnythingV2Model",
+          "source": "widgets_values",
+          "directory": "depthanything",
+          "downloadPath": "models/depthanything/depth_anything_v2_vitl_fp32.safetensors",
+          "url": "https://huggingface.co/Kijai/DepthAnythingV2-safetensors/resolve/main/depth_anything_v2_vitl_fp32.safetensors",
+          "evidence": "MarkdownNote"
+        },
+        {
+          "name": "u2net",
+          "nodeType": "RemBGSession+",
+          "source": "widgets_values",
+          "resolution": "rembg-managed model cache",
+          "filename": "u2net.onnx",
+          "url": "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx",
+          "evidence": "https://github.com/danielgatis/rembg/blob/525eb5431c6a893f951e9b22c2642ca5dd579e47/rembg/sessions/u2net.py"
+        }
+      ],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 132,
+          "nodeType": "GeminiImage2Node",
+          "widgetIndex": 1,
+          "widgetName": "model",
+          "value": "gemini-3-pro-image-preview",
+          "provider": "Gemini"
+        },
+        {
+          "graph": "root",
+          "nodeId": 222,
+          "nodeType": "KlingVideoNode",
+          "widgetIndex": 5,
+          "widgetName": "model",
+          "value": "kling-v3",
+          "provider": "Kling"
+        },
+        {
+          "graph": "47f054a5-a25d-418b-93dd-cedbfd2aacd2",
+          "nodeId": 177,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "wan2.1_vace_14B_fp16.safetensors"
+        },
+        {
+          "graph": "47f054a5-a25d-418b-93dd-cedbfd2aacd2",
+          "nodeId": 175,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "umt5_xxl_fp16.safetensors"
+        },
+        {
+          "graph": "47f054a5-a25d-418b-93dd-cedbfd2aacd2",
+          "nodeId": 176,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "lightx2v_14B_T2V_cfg_step_distill_lora_adaptive_rank_quantile_0.15_bf16.safetensors"
+        },
+        {
+          "graph": "47f054a5-a25d-418b-93dd-cedbfd2aacd2",
+          "nodeId": 178,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "wan_2.1_vae.safetensors"
+        },
+        {
+          "graph": "dfc1e172-dcda-4f33-87e2-859e405337f9",
+          "nodeId": 180,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "wan2.1_vace_14B_fp16.safetensors"
+        },
+        {
+          "graph": "dfc1e172-dcda-4f33-87e2-859e405337f9",
+          "nodeId": 181,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "umt5_xxl_fp16.safetensors"
+        },
+        {
+          "graph": "dfc1e172-dcda-4f33-87e2-859e405337f9",
+          "nodeId": 182,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "wan_2.1_vae.safetensors"
+        },
+        {
+          "graph": "dfc1e172-dcda-4f33-87e2-859e405337f9",
+          "nodeId": 188,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "lightx2v_14B_T2V_cfg_step_distill_lora_adaptive_rank_quantile_0.15_bf16.safetensors"
+        },
+        {
+          "graph": "50be4f0c-b166-4c68-88aa-69dd0b5d813e",
+          "nodeId": 190,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "wan2.1_vace_14B_fp16.safetensors"
+        },
+        {
+          "graph": "50be4f0c-b166-4c68-88aa-69dd0b5d813e",
+          "nodeId": 191,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "umt5_xxl_fp16.safetensors"
+        },
+        {
+          "graph": "50be4f0c-b166-4c68-88aa-69dd0b5d813e",
+          "nodeId": 192,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "lightx2v_14B_T2V_cfg_step_distill_lora_adaptive_rank_quantile_0.15_bf16.safetensors"
+        },
+        {
+          "graph": "50be4f0c-b166-4c68-88aa-69dd0b5d813e",
+          "nodeId": 193,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "wan_2.1_vae.safetensors"
+        },
+        {
+          "graph": "a62f0f74-3759-4256-99ea-847e9f295b12",
+          "nodeId": 200,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "wan2.1_vace_14B_fp16.safetensors"
+        },
+        {
+          "graph": "a62f0f74-3759-4256-99ea-847e9f295b12",
+          "nodeId": 201,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "umt5_xxl_fp16.safetensors"
+        },
+        {
+          "graph": "a62f0f74-3759-4256-99ea-847e9f295b12",
+          "nodeId": 202,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "lightx2v_14B_T2V_cfg_step_distill_lora_adaptive_rank_quantile_0.15_bf16.safetensors"
+        },
+        {
+          "graph": "a62f0f74-3759-4256-99ea-847e9f295b12",
+          "nodeId": 203,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "wan_2.1_vae.safetensors"
+        },
+        {
+          "graph": "ce7bd8cc-f613-4a86-85ca-321c66d7b091",
+          "nodeId": 135,
+          "nodeType": "DownloadAndLoadDepthAnythingV2Model",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "depth_anything_v2_vitl_fp32.safetensors"
+        },
+        {
+          "graph": "ce7bd8cc-f613-4a86-85ca-321c66d7b091",
+          "nodeId": 136,
+          "nodeType": "RemBGSession+",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "u2net: general purpose"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.12.3",
+          "nodeTypes": [
+            "BatchImagesNode",
+            "CLIPTextEncode",
+            "CreateVideo",
+            "GeminiImage2Node",
+            "GetVideoComponents",
+            "ImageFromBatch",
+            "KSampler",
+            "LoadImage",
+            "LoraLoaderModelOnly",
+            "PrimitiveFloat",
+            "PrimitiveInt",
+            "ResizeAndPadImage",
+            "SaveImage",
+            "SaveVideo",
+            "VAEDecode",
+            "WanVaceToVideo"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "KlingVideoNode",
+            "MarkdownNote",
+            "PrimitiveBoundingBox",
+            "Reroute"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.34",
+          "nodeTypes": [
+            "CLIPLoader",
+            "TrimVideoLatent",
+            "UNETLoader",
+            "VAELoader"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-videohelpersuite",
+          "aux_id": null,
+          "ver": "1.7.8",
+          "nodeTypes": [
+            "VHS_SelectEveryNthImage"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-kjnodes",
+          "aux_id": null,
+          "ver": "1.1.9",
+          "nodeTypes": [
+            "GetImageRangeFromBatch"
+          ]
+        },
+        {
+          "cnr_id": "comfyui_essentials",
+          "aux_id": null,
+          "ver": "9d9f4bedfc9f0321c19faf71855e228c93bd0dc9",
+          "nodeTypes": [
+            "ImageRemoveAlpha+",
+            "ImageRemoveBackground+",
+            "ImageResize+",
+            "RemBGSession+",
+            "SimpleMath+"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": "Kosinkadink/ComfyUI-DownloadWhatIWant",
+          "ver": "d37be503f8a91b0cf0e02e1b53fbe8b116e3b621",
+          "nodeTypes": [
+            "CM_IntToFloat"
+          ]
+        },
+        {
+          "cnr_id": "comfyui_essentials",
+          "aux_id": null,
+          "ver": "1.1.0",
+          "nodeTypes": [
+            "SimpleMath+"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.71",
+          "nodeTypes": [
+            "GetImageSize"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.26",
+          "nodeTypes": [
+            "ImageCropV2"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-kjnodes",
+          "aux_id": null,
+          "ver": "c661baadd9683c0033cd2a6ad90157c6d099a6c2",
+          "nodeTypes": [
+            "ImageBatchMulti",
+            "ImageResizeKJv2"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-depthanythingv2",
+          "aux_id": null,
+          "ver": "1.0.1",
+          "nodeTypes": [
+            "DepthAnything_V2",
+            "DownloadAndLoadDepthAnythingV2Model"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.28.0",
+          "nodeTypes": [
+            "PrimitiveStringMultiline"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-rob-kling3-0-multishot-llm-product",
+      "name": "Gemini 与 Kling 3.0 多镜头产品视频",
+      "kind": "image-to-video",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates_rob_kling3_0_multishot_llm_product.json",
+      "sha256": "9443513f4f2139daa2f0547a79e5347ab4b32d67210ec285aca7580224442ec9",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "ComfyUI",
+        "Gemini",
+        "Gemini 3.8 Flash",
+        "I2V",
+        "Kling",
+        "LLM",
+        "comfyui-kjnodes",
+        "comfyui-string-converter",
+        "kling-v3-omni",
+        "multishot",
+        "was-ns",
+        "云端 API",
+        "商品广告",
+        "图生视频",
+        "多镜头"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.54.15",
+      "subgraphCount": 4,
+      "nodeCount": 71,
+      "subgraphRefCount": 4,
+      "loadImageNodes": 3,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [
+        "KlingOmniProImageToVideoNode",
+        "SaveVideo"
+      ],
+      "apiNodes": [
+        {
+          "nodeType": "KlingOmniProImageToVideoNode",
+          "provider": "Kling",
+          "modelSelections": [
+            "kling-v3-omni"
+          ],
+          "modes": [
+            4
+          ]
+        },
+        {
+          "nodeType": "GeminiNodeV3",
+          "provider": "Gemini",
+          "modelSelections": [
+            "Gemini 3.8 Flash"
+          ],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 34,
+          "nodeType": "KlingOmniProImageToVideoNode",
+          "widgetIndex": 0,
+          "widgetName": "model_name",
+          "value": "kling-v3-omni",
+          "provider": "Kling",
+          "bypassed": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 171,
+          "nodeType": "GeminiNodeV3",
+          "widgetIndex": 0,
+          "widgetName": "model",
+          "value": "Gemini 3.8 Flash",
+          "provider": "Gemini"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.14.1",
+          "nodeTypes": [
+            "BatchImagesNode",
+            "ComfySwitchNode",
+            "GetImageSize",
+            "KlingOmniProImageToVideoNode",
+            "LoadImage",
+            "PreviewAny",
+            "PrimitiveInt",
+            "PrimitiveString",
+            "RegexExtract",
+            "RegexReplace",
+            "ResizeAndPadImage",
+            "SaveVideo",
+            "StringCompare"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-string-converter",
+          "aux_id": null,
+          "ver": "0e1e78f877e4d5fc2b46ace8fa21a0ef70e92f11",
+          "nodeTypes": [
+            "StringToInt"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "GeminiNodeV3",
+            "MarkdownNote",
+            "Note",
+            "PrimitiveStringMultiline",
+            "Reroute"
+          ]
+        },
+        {
+          "cnr_id": "comfyui-kjnodes",
+          "aux_id": null,
+          "ver": "c661baadd9683c0033cd2a6ad90157c6d099a6c2",
+          "nodeTypes": [
+            "SomethingToString"
+          ]
+        },
+        {
+          "cnr_id": "was-ns",
+          "aux_id": null,
+          "ver": "3.0.1",
+          "nodeTypes": [
+            "Text Multiline"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-templates-text-prompt-to-360hdr",
+      "name": "Qwen Image 2512 与 SeedVR2 全景 PNG",
+      "kind": "panorama",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates_text_prompt_to_360hdr.app.json",
+      "sha256": "31b659a2f4a7e66f829b7ecb35427cb5cc4c240fe397d6839bb71e96a2124d96",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "18-comfyui-2026-brand-product",
+      "useCases": [
+        "360",
+        "ComfyUI",
+        "ComfyUI-Impact-Pack",
+        "ComfyUI_LayerStyle",
+        "LoRA",
+        "PNG",
+        "comfyui_essentials",
+        "panorama",
+        "seedvr2_videoupscaler",
+        "upscale",
+        "全景图",
+        "本地"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.41.13",
+      "subgraphCount": 1,
+      "nodeCount": 25,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 0,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [
+        "SaveImage"
+      ],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "qwen-360-diffusion-2512-int8-bf16-v2.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/qwen-360-diffusion-2512-int8-bf16-v2.safetensors",
+          "url": "https://huggingface.co/ProGamerGov/qwen-360-diffusion/resolve/main/qwen-360-diffusion-2512-int8-bf16-v2.safetensors",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        },
+        {
+          "name": "qwen_image_2512_bf16.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/qwen_image_2512_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_2512_bf16.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "qwen_image_vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/qwen_image_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [
+        {
+          "name": "ema_vae_fp16.safetensors",
+          "nodeType": "SeedVR2LoadVAEModel",
+          "source": "widgets_values",
+          "directory": "SEEDVR2",
+          "downloadPath": "models/SEEDVR2/ema_vae_fp16.safetensors",
+          "modelRepository": "https://huggingface.co/numz/SeedVR2_comfyUI/tree/main",
+          "evidence": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/blob/f7362118d67db1045f4374428a0f5c814c7d0b7a/README.md"
+        },
+        {
+          "name": "seedvr2_ema_3b_fp16.safetensors",
+          "nodeType": "SeedVR2LoadDiTModel",
+          "source": "widgets_values",
+          "directory": "SEEDVR2",
+          "downloadPath": "models/SEEDVR2/seedvr2_ema_3b_fp16.safetensors",
+          "modelRepository": "https://huggingface.co/numz/SeedVR2_comfyUI/tree/main",
+          "evidence": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler/blob/f7362118d67db1045f4374428a0f5c814c7d0b7a/README.md"
+        }
+      ],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 4,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "qwen_2.5_vl_7b_fp8_scaled.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 13,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "qwen-360-diffusion-2512-int8-bf16-v2.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 15,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "qwen_image_2512_bf16.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 5,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "qwen_image_vae.safetensors"
+        },
+        {
+          "graph": "ed1ec86a-5ed7-4d37-b7cd-0e3c0e58aad5",
+          "nodeId": 22,
+          "nodeType": "SeedVR2LoadVAEModel",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "ema_vae_fp16.safetensors"
+        },
+        {
+          "graph": "ed1ec86a-5ed7-4d37-b7cd-0e3c0e58aad5",
+          "nodeId": 28,
+          "nodeType": "SeedVR2LoadDiTModel",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "seedvr2_ema_3b_fp16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.48",
+          "nodeTypes": [
+            "CLIPLoader",
+            "CLIPTextEncode",
+            "EmptySD3LatentImage",
+            "KSampler",
+            "ModelSamplingAuraFlow",
+            "UNETLoader",
+            "VAEDecode",
+            "VAELoader"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.49",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "ImpactCompare",
+            "LayerUtility: If ",
+            "MarkdownNote",
+            "PrimitiveStringMultiline",
+            "SaveImage",
+            "StringConcatenate"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.64",
+          "nodeTypes": [
+            "SaveImage"
+          ]
+        },
+        {
+          "cnr_id": "comfyui_essentials",
+          "aux_id": null,
+          "ver": "1.1.0",
+          "nodeTypes": [
+            "SimpleMath+"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.66",
+          "nodeTypes": [
+            "GetImageSize",
+            "PrimitiveFloat"
+          ]
+        },
+        {
+          "cnr_id": "seedvr2_videoupscaler",
+          "aux_id": null,
+          "ver": "2a873e2f286224bb00c60fe3fb61b88b65258a6d",
+          "nodeTypes": [
+            "SeedVR2LoadDiTModel",
+            "SeedVR2LoadVAEModel",
+            "SeedVR2VideoUpscaler"
+          ]
+        }
+      ],
+      "pluginHints": [
+        {
+          "nodeType": "ImpactCompare",
+          "candidate": "ComfyUI-Impact-Pack",
+          "evidence": "https://github.com/ltdrdata/ComfyUI-Impact-Pack/blob/483697e04e8656925994c08257c0d5cbe4fd59cf/modules/impact/logics.py"
+        },
+        {
+          "nodeType": "LayerUtility: If ",
+          "candidate": "ComfyUI_LayerStyle",
+          "evidence": "https://github.com/chflame163/ComfyUI_LayerStyle/blob/653b30c06af3804e30010560d67bf78deadf4786/py/data_nodes.py"
+        }
+      ]
+    },
+    {
+      "id": "comfy-3d-hunyuan3d-v2-1",
+      "name": "Hunyuan3D 2.1 单图转网格",
+      "kind": "image-to-3d",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/3d_hunyuan3d-v2.1.json",
+      "sha256": "e9e88106165ca5d90996372666510d0bb5c4ee06ddebb136db5ece78c41311c6",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ComfyUI",
+        "GLB",
+        "mesh",
+        "体素",
+        "单图建模",
+        "本地",
+        "混元"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.56.3",
+      "subgraphCount": 1,
+      "nodeCount": 12,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "hunyuan_3d_v2.1.safetensors",
+          "directory": "checkpoints",
+          "downloadPath": "models/checkpoints/hunyuan_3d_v2.1.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/hunyuan3D_2.1_repackaged/resolve/main/hunyuan_3d_v2.1.safetensors",
+          "nodeTypes": [
+            "ImageOnlyCheckpointLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 19,
+          "nodeType": "134b0aa2-0237-4237-8366-558c4a007c68",
+          "widgetIndex": 8,
+          "widgetName": "ckpt_name",
+          "value": "hunyuan_3d_v2.1.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "134b0aa2-0237-4237-8366-558c4a007c68",
+          "nodeId": 1,
+          "nodeType": "ImageOnlyCheckpointLoader",
+          "widgetIndex": 0,
+          "widgetName": "ckpt_name",
+          "value": "hunyuan_3d_v2.1.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.59",
+          "nodeTypes": [
+            "CLIPVisionEncode",
+            "EmptyLatentHunyuan3Dv2",
+            "Hunyuan3Dv2Conditioning",
+            "ImageOnlyCheckpointLoader",
+            "KSampler",
+            "LoadImage",
+            "ModelSamplingAuraFlow",
+            "SaveGLB",
+            "VAEDecodeHunyuan3D",
+            "VoxelToMesh"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-3d-hunyuan3d-multiview-to-model",
+      "name": "Hunyuan3D 多视角建模",
+      "kind": "image-to-3d",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/3d_hunyuan3d_multiview_to_model.json",
+      "sha256": "6daa56ca1aa06529c117f995cda114119264d8db637a51f8196ec06901d78c6b",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ComfyUI",
+        "GLB",
+        "mesh",
+        "multiview",
+        "多视角建模",
+        "本地",
+        "混元"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.27.10",
+      "subgraphCount": 0,
+      "nodeCount": 18,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 4,
+      "bypassedImageInputs": 2,
+      "bypassedNodeTypes": [
+        "CLIPVisionEncode",
+        "LoadImage"
+      ],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "hunyuan3d-dit-v2-mv_fp16.safetensors",
+          "directory": "checkpoints",
+          "downloadPath": "models/checkpoints/hunyuan3d-dit-v2-mv_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/hunyuan3D_2.0_repackaged/resolve/main/split_files/hunyuan3d-dit-v2-mv_fp16.safetensors",
+          "nodeTypes": [
+            "ImageOnlyCheckpointLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 54,
+          "nodeType": "ImageOnlyCheckpointLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "hunyuan3d-dit-v2-mv_fp16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.43",
+          "nodeTypes": [
+            "CLIPVisionEncode",
+            "EmptyLatentHunyuan3Dv2",
+            "Hunyuan3Dv2ConditioningMultiView",
+            "ImageOnlyCheckpointLoader",
+            "KSampler",
+            "LoadImage",
+            "ModelSamplingAuraFlow",
+            "SaveGLB",
+            "VAEDecodeHunyuan3D",
+            "VoxelToMesh"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-3d-idol-image-to-gaussian-splat",
+      "name": "IDOL 与 TripoSplat 高斯泼溅",
+      "kind": "image-to-3d",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/3d_idol_image_to_gaussian_splat.json",
+      "sha256": "e34724eceaf9ec9207daf56c05a2aafa571a63c80fe5c778fe22487c9890a6d2",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "BiRefNet",
+        "ComfyUI",
+        "GLB",
+        "Gaussian splat",
+        "本地",
+        "点云",
+        "高斯泼溅"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.57.6",
+      "subgraphCount": 2,
+      "nodeCount": 30,
+      "subgraphRefCount": 2,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [
+        "PreviewImage"
+      ],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "birefnet.safetensors",
+          "directory": "background_removal",
+          "downloadPath": "models/background_removal/birefnet.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors",
+          "nodeTypes": [
+            "LoadBackgroundRemovalModel"
+          ]
+        },
+        {
+          "name": "dino_v3_vit_h_bf16.safetensors",
+          "directory": "clip_vision",
+          "downloadPath": "models/clip_vision/dino_v3_vit_h_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Idol/resolve/main/clip_vision/dino_v3_vit_h_bf16.safetensors",
+          "nodeTypes": [
+            "CLIPVisionLoader"
+          ]
+        },
+        {
+          "name": "idol_decoder_fp16.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/idol_decoder_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Idol/resolve/main/vae/idol_decoder_fp16.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "flux2-vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/flux2-vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Idol/resolve/main/vae/flux2-vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "idol_fp16.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/idol_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Idol/resolve/main/diffusion_models/idol_fp16.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 88,
+          "nodeType": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "widgetIndex": 3,
+          "widgetName": "unet_name",
+          "value": "idol_fp16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 88,
+          "nodeType": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "widgetIndex": 4,
+          "widgetName": "clip_name",
+          "value": "dino_v3_vit_h_bf16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 88,
+          "nodeType": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "widgetIndex": 5,
+          "widgetName": "vae_name",
+          "value": "idol_decoder_fp16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 88,
+          "nodeType": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "widgetIndex": 6,
+          "widgetName": "vae_name_1",
+          "value": "flux2-vae.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 88,
+          "nodeType": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "widgetIndex": 7,
+          "widgetName": "bg_removal_name",
+          "value": "birefnet.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "3a670214-a2de-4768-bdf7-dc627efc7de9",
+          "nodeId": 82,
+          "nodeType": "LoadBackgroundRemovalModel",
+          "widgetIndex": 0,
+          "widgetName": "bg_removal_name",
+          "value": "birefnet.safetensors"
+        },
+        {
+          "graph": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "nodeId": 7,
+          "nodeType": "CLIPVisionLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "dino_v3_vit_h_bf16.safetensors"
+        },
+        {
+          "graph": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "nodeId": 11,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "idol_decoder_fp16.safetensors"
+        },
+        {
+          "graph": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "nodeId": 8,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "flux2-vae.safetensors"
+        },
+        {
+          "graph": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "nodeId": 85,
+          "nodeType": "3a670214-a2de-4768-bdf7-dc627efc7de9",
+          "widgetIndex": 0,
+          "widgetName": "bg_removal_name",
+          "value": "birefnet.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "b64333d5-4e6f-4e99-9506-2ec4f63259fe",
+          "nodeId": 16,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "idol_fp16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.22.0",
+          "nodeTypes": [
+            "CLIPVisionLoader",
+            "ComfySwitchNode",
+            "CreateCameraInfo",
+            "CreateVideo",
+            "InvertMask",
+            "JoinImageWithAlpha",
+            "KSampler",
+            "LoadBackgroundRemovalModel",
+            "LoadImage",
+            "PreviewImage",
+            "RemoveBackground",
+            "RenderSplat",
+            "SaveGLB",
+            "SaveVideo",
+            "SplatToFile3D",
+            "SplatToMesh",
+            "TripoSplatConditioning",
+            "TripoSplatPreprocessImage",
+            "TripoSplatSamplingPreview",
+            "UNETLoader",
+            "VAEDecodeTripoSplat",
+            "VAELoader"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-3d-moge-panorama-to-mesh",
+      "name": "MoGe 全景图转网格",
+      "kind": "panorama-to-3d",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/3d_moge_panorama_to_mesh.json",
+      "sha256": "e3a7f1b1545f47622578a6922a042d217bc6fdb7a96b003fc7c136133c359560",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ComfyUI",
+        "GLB",
+        "mesh",
+        "panorama",
+        "全景图",
+        "本地",
+        "深度估计"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.54.15",
+      "subgraphCount": 1,
+      "nodeCount": 13,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "moge_2_vitl_normal_fp16.safetensors",
+          "directory": "geometry_estimation",
+          "downloadPath": "models/geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MoGe/resolve/main/geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
+          "nodeTypes": [
+            "LoadMoGeModel"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 29,
+          "nodeType": "94961018-e012-4f04-9891-adc008a73d54",
+          "widgetIndex": 8,
+          "widgetName": "moge_model",
+          "value": "moge_2_vitl_normal_fp16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "94961018-e012-4f04-9891-adc008a73d54",
+          "nodeId": 8,
+          "nodeType": "LoadMoGeModel",
+          "widgetIndex": 0,
+          "widgetName": "model_name",
+          "value": "moge_2_vitl_normal_fp16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.21.1",
+          "nodeTypes": [
+            "ComfyMathExpression",
+            "ComfySwitchNode",
+            "GetImageSize",
+            "LoadImage",
+            "LoadMoGeModel",
+            "MoGePanoramaInference",
+            "MoGePointMapToMesh",
+            "SaveGLB"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote",
+            "ResizeImageMaskNode"
+          ]
+        }
+      ],
+      "pluginHints": [],
+      "noteOnlyModels": [
+        {
+          "name": "moge_1_vitl_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MoGe/resolve/main/geometry_estimation/moge_1_vitl_fp16.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "comfy-3d-pixal3d-trellis2-image-to-model",
+      "name": "Pixal3D 与 TRELLIS.2 贴图建模",
+      "kind": "image-to-3d",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/3d_pixal3d_trellis2_image_to_model.json",
+      "sha256": "ed0b007ecafa60d090c70fbd2b6532b1d778ad61ac555318a7b053c33d3e0af5",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "BiRefNet",
+        "ComfyUI",
+        "GLB",
+        "MoGe",
+        "Trellis2",
+        "UV",
+        "建模",
+        "本地",
+        "纹理烘焙",
+        "网格"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.55.18",
+      "subgraphCount": 0,
+      "nodeCount": 66,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "trellis_2_texture_vae_bf16.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/trellis_2_texture_vae_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Pixal3D/resolve/main/vae/trellis_2_texture_vae_bf16.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "dino_v3_L_naf_fp32.safetensors",
+          "directory": "clip_vision",
+          "downloadPath": "models/clip_vision/dino_v3_L_naf_fp32.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Pixal3D/resolve/main/clip_vision/dino_v3_L_naf_fp32.safetensors",
+          "nodeTypes": [
+            "CLIPVisionLoader"
+          ]
+        },
+        {
+          "name": "trellis_2_shape_vae_bf16.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/trellis_2_shape_vae_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Pixal3D/resolve/main/vae/trellis_2_shape_vae_bf16.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "moge_2_vitl_normal_fp16.safetensors",
+          "directory": "geometry_estimation",
+          "downloadPath": "models/geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MoGe/resolve/main/geometry_estimation/moge_2_vitl_normal_fp16.safetensors",
+          "nodeTypes": [
+            "LoadMoGeModel"
+          ]
+        },
+        {
+          "name": "birefnet.safetensors",
+          "directory": "background_removal",
+          "downloadPath": "models/background_removal/birefnet.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors",
+          "nodeTypes": [
+            "LoadBackgroundRemovalModel"
+          ]
+        },
+        {
+          "name": "trellis_2_int8_convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/trellis_2_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/TRELLIS.2/resolve/main/diffusion_models/trellis_2_int8_convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "pixal3d_int8_convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/pixal3d_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Pixal3D/resolve/main/diffusion_models/pixal3d_int8_convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 118,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "trellis_2_texture_vae_bf16.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 15,
+          "nodeType": "CLIPVisionLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "dino_v3_L_naf_fp32.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 117,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "trellis_2_shape_vae_bf16.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 55,
+          "nodeType": "LoadMoGeModel",
+          "widgetIndex": 0,
+          "widgetName": "model_name",
+          "value": "moge_2_vitl_normal_fp16.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 193,
+          "nodeType": "LoadBackgroundRemovalModel",
+          "widgetIndex": 0,
+          "widgetName": "bg_removal_name",
+          "value": "birefnet.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 40,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "trellis_2_int8_convrot.safetensors"
+        },
+        {
+          "graph": "root",
+          "nodeId": 319,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "pixal3d_int8_convrot.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.33.0",
+          "nodeTypes": [
+            "ApplyTextureToMesh",
+            "BakeAmbientOcclusion",
+            "BakeNormalMapFromMesh",
+            "BakeTextureFromVoxel",
+            "CFGOverride",
+            "ComfySwitchNode",
+            "DecimateMesh",
+            "GetMeshInfo",
+            "ImageCropToMask",
+            "LoadBackgroundRemovalModel",
+            "LoadImage",
+            "LoadMoGeModel",
+            "MaskPreview",
+            "MeshSmoothNormals",
+            "MeshToFile3D",
+            "MoGeGeometryToFOV",
+            "MoGeInference",
+            "ModelSamplingSD3",
+            "PaintMesh",
+            "Pixal3DConditioning",
+            "Preview3DAdvanced",
+            "PreviewImage",
+            "PrimitiveBoolean",
+            "PrimitiveInt",
+            "RemeshMesh",
+            "RemoveBackground",
+            "RenderUVAtlas",
+            "RescaleCFG",
+            "Save3DAdvanced",
+            "Trellis2ShapeStage",
+            "Trellis2TextureStage",
+            "Trellis2UpsampleStage",
+            "UNETLoader",
+            "UnwrapMesh",
+            "VAELoader"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.21.1",
+          "nodeTypes": [
+            "CLIPVisionLoader",
+            "EmptyTrellis2LatentStructure",
+            "VaeDecodeTextureTrellis"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.17.0",
+          "nodeTypes": [
+            "KSampler",
+            "Trellis2Conditioning",
+            "VaeDecodeShapeTrellis",
+            "VaeDecodeStructureTrellis2",
+            "VoxelToMesh"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote",
+            "Note"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-3d-seed3d-3-0-image-to-mesh",
+      "name": "Seed3D 3.0 图像转网格",
+      "kind": "image-to-3d",
+      "category": "cloud-api",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/3d_seed3d_3_0_image_to_mesh.json",
+      "sha256": "d4364cf317acbcc46bab2b0ede59d8cc1bd2d216b1bce6d23c49fc017251c42e",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ByteDance",
+        "ComfyUI",
+        "GLB",
+        "mesh",
+        "云端 API",
+        "单图建模"
+      ],
+      "execution": "cloud-api",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.61.17",
+      "subgraphCount": 0,
+      "nodeCount": 4,
+      "subgraphRefCount": 0,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [
+        {
+          "nodeType": "ByteDanceSeed3DImageToMesh",
+          "provider": "ByteDance",
+          "modelSelections": [],
+          "modes": [
+            0
+          ]
+        }
+      ],
+      "models": [],
+      "undeclaredModels": [],
+      "modelSlots": [],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.9.2",
+          "nodeTypes": [
+            "LoadImage"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "ByteDanceSeed3DImageToMesh",
+            "MarkdownNote",
+            "Save3DAdvanced"
+          ]
+        }
+      ],
+      "pluginHints": []
+    },
+    {
+      "id": "comfy-video-ltx2-3-i2v",
+      "name": "LTX 2.3 图生音视频",
+      "kind": "image-to-video",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/video_ltx2_3_i2v.json",
+      "sha256": "a961e6b45e4cd8cb13c88a748660dd3b6fe635b6ef0921c4f888495d0ae37be2",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ComfyUI",
+        "Gemma",
+        "I2V",
+        "LTX2",
+        "LTXV",
+        "图生视频",
+        "本地",
+        "音画同步"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.51.9",
+      "subgraphCount": 1,
+      "nodeCount": 54,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "ltx-2.3-22b-dev-fp8.safetensors",
+          "directory": "checkpoints",
+          "downloadPath": "models/checkpoints/ltx-2.3-22b-dev-fp8.safetensors",
+          "url": "https://huggingface.co/Lightricks/LTX-2.3-fp8/resolve/main/ltx-2.3-22b-dev-fp8.safetensors",
+          "nodeTypes": [
+            "CheckpointLoaderSimple",
+            "LTXAVTextEncoderLoader",
+            "LTXVAudioVAELoader"
+          ]
+        },
+        {
+          "name": "ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/ltx-2.3/resolve/main/split_files/loras/ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        },
+        {
+          "name": "ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
+          "directory": "latent_upscale_models",
+          "downloadPath": "models/latent_upscale_models/ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
+          "url": "https://huggingface.co/Lightricks/LTX-2.3/resolve/main/ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
+          "nodeTypes": [
+            "LatentUpscaleModelLoader"
+          ]
+        },
+        {
+          "name": "gemma_3_12B_it_fp4_mixed.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/ltx-2/resolve/main/split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
+          "nodeTypes": [
+            "LTXAVTextEncoderLoader"
+          ]
+        },
+        {
+          "name": "gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/ltx-2/resolve/main/split_files/loras/gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+          "nodeTypes": [
+            "LoraLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 320,
+          "nodeType": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "widgetIndex": 7,
+          "widgetName": "ckpt_name",
+          "value": "ltx-2.3-22b-dev-fp8.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 320,
+          "nodeType": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "widgetIndex": 8,
+          "widgetName": "lora_name",
+          "value": "ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 320,
+          "nodeType": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "widgetIndex": 9,
+          "widgetName": "text_encoder",
+          "value": "gemma_3_12B_it_fp4_mixed.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 320,
+          "nodeType": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "widgetIndex": 10,
+          "widgetName": "model_name",
+          "value": "ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 320,
+          "nodeType": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "widgetIndex": 11,
+          "widgetName": "lora_name_1",
+          "value": "gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "nodeId": 279,
+          "nodeType": "LTXVAudioVAELoader",
+          "widgetIndex": 0,
+          "widgetName": "ckpt_name",
+          "value": "ltx-2.3-22b-dev-fp8.safetensors"
+        },
+        {
+          "graph": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "nodeId": 285,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors"
+        },
+        {
+          "graph": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "nodeId": 311,
+          "nodeType": "LatentUpscaleModelLoader",
+          "widgetIndex": 0,
+          "widgetName": "model_name",
+          "value": "ltx-2.3-spatial-upscaler-x2-1.1.safetensors"
+        },
+        {
+          "graph": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "nodeId": 316,
+          "nodeType": "CheckpointLoaderSimple",
+          "widgetIndex": 0,
+          "widgetName": "ckpt_name",
+          "value": "ltx-2.3-22b-dev-fp8.safetensors"
+        },
+        {
+          "graph": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "nodeId": 317,
+          "nodeType": "LTXAVTextEncoderLoader",
+          "widgetIndex": 0,
+          "widgetName": "text_encoder",
+          "value": "gemma_3_12B_it_fp4_mixed.safetensors"
+        },
+        {
+          "graph": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "nodeId": 317,
+          "nodeType": "LTXAVTextEncoderLoader",
+          "widgetIndex": 1,
+          "widgetName": "ckpt_name",
+          "value": "ltx-2.3-22b-dev-fp8.safetensors"
+        },
+        {
+          "graph": "2454ad83-157c-40dd-9f19-5daaf4041ce0",
+          "nodeId": 324,
+          "nodeType": "LoraLoader",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "gemma-3-12b-it-abliterated_lora_rank64_bf16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote",
+            "Reroute"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.16.3",
+          "nodeTypes": [
+            "ComfyMathExpression",
+            "LoadImage",
+            "LoraLoader",
+            "PreviewAny",
+            "PrimitiveInt",
+            "PrimitiveStringMultiline",
+            "TextGenerateLTX2Prompt"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.5.1",
+          "nodeTypes": [
+            "CreateVideo",
+            "LTXVConcatAVLatent",
+            "LTXVSeparateAVLatent",
+            "ManualSigmas",
+            "SaveVideo"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.75",
+          "nodeTypes": [
+            "KSamplerSelect",
+            "LoraLoaderModelOnly",
+            "RandomNoise",
+            "SamplerCustomAdvanced"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.56",
+          "nodeTypes": [
+            "CLIPTextEncode",
+            "CheckpointLoaderSimple",
+            "KSamplerSelect",
+            "LTXVConditioning",
+            "RandomNoise"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.68",
+          "nodeTypes": [
+            "LTXVAudioVAELoader",
+            "LTXVCropGuides",
+            "LTXVEmptyLatentAudio"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.71",
+          "nodeTypes": [
+            "CFGGuider"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.60",
+          "nodeTypes": [
+            "EmptyLTXVLatentVideo",
+            "SamplerCustomAdvanced"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.14.1",
+          "nodeTypes": [
+            "LTXVLatentUpsampler",
+            "ManualSigmas",
+            "VAEDecodeTiled"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.7.0",
+          "nodeTypes": [
+            "LTXAVTextEncoderLoader",
+            "LTXVAudioVAEDecode",
+            "LTXVConcatAVLatent",
+            "LTXVImgToVideoInplace",
+            "LTXVPreprocess",
+            "LatentUpscaleModelLoader",
+            "PrimitiveInt",
+            "ResizeImageMaskNode"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.16.0",
+          "nodeTypes": [
+            "PrimitiveBoolean"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.64",
+          "nodeTypes": [
+            "CFGGuider"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.18.1",
+          "nodeTypes": [
+            "ComfyMathExpression"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.22.0",
+          "nodeTypes": [
+            "ComfySwitchNode",
+            "PrimitiveBoolean"
+          ]
+        }
+      ],
+      "pluginHints": [],
+      "embeddedPromptOnlyReferences": [
+        "gemma-3-12b-it-qat-q4_0-unquantized_readout_proj/model/model.safetensors",
+        "ltx-av-step-1751000_vocoder_24K.safetensors"
+      ]
+    },
+    {
+      "id": "comfy-video-ltx2-5-i2v",
+      "name": "LTX 2.5 图生音视频",
+      "kind": "image-to-video",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/video_ltx2_5_i2v.json",
+      "sha256": "5bff34b6edcf4173309425e4dd70ca1ddbb107298c922d143e0c9ae3459e371f",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ComfyUI",
+        "Gemma",
+        "I2V",
+        "LTX2",
+        "LTXV",
+        "图生视频",
+        "本地",
+        "音画同步"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.48.7",
+      "subgraphCount": 1,
+      "nodeCount": 55,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "gemma4_e2b_it_int8_convrot.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/gemma4_e2b_it_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/gemma-4/resolve/main/text_encoders/gemma4_e2b_it_int8_convrot.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+          "url": "https://huggingface.co/Lightricks/LTX-2.5/resolve/main/diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "ltx-2.5-video-vae-bf16.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/ltx-2.5-video-vae-bf16.safetensors",
+          "url": "https://huggingface.co/Lightricks/LTX-2.5/resolve/main/vae/ltx-2.5-video-vae-bf16.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "ltx-2.5-audio-vae-bf16.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/ltx-2.5-audio-vae-bf16.safetensors",
+          "url": "https://huggingface.co/Lightricks/LTX-2.5/resolve/main/vae/ltx-2.5-audio-vae-bf16.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+          "url": "https://huggingface.co/Lightricks/LTX-2.5/resolve/main/text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+          "directory": "latent_upscale_models",
+          "downloadPath": "models/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+          "url": "https://huggingface.co/Lightricks/LTX-2.5/resolve/main/latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+          "nodeTypes": [
+            "LatentUpscaleModelLoader"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 398,
+          "nodeType": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "widgetIndex": 7,
+          "widgetName": null,
+          "value": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 398,
+          "nodeType": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "widgetIndex": 8,
+          "widgetName": null,
+          "value": "ltx-2.5-video-vae-bf16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 398,
+          "nodeType": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "widgetIndex": 9,
+          "widgetName": null,
+          "value": "ltx-2.5-audio-vae-bf16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 398,
+          "nodeType": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "widgetIndex": 10,
+          "widgetName": null,
+          "value": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 398,
+          "nodeType": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "widgetIndex": 11,
+          "widgetName": null,
+          "value": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 398,
+          "nodeType": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "widgetIndex": 12,
+          "widgetName": null,
+          "value": "gemma4_e2b_it_int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "nodeId": 393,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "gemma4_e2b_it_int8_convrot.safetensors"
+        },
+        {
+          "graph": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "nodeId": 384,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors"
+        },
+        {
+          "graph": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "nodeId": 385,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "ltx-2.5-video-vae-bf16.safetensors"
+        },
+        {
+          "graph": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "nodeId": 386,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "ltx-2.5-audio-vae-bf16.safetensors"
+        },
+        {
+          "graph": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "nodeId": 387,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors"
+        },
+        {
+          "graph": "6e397a2b-68f7-48f6-8930-f3a5491a163c",
+          "nodeId": 371,
+          "nodeType": "LatentUpscaleModelLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.8.2",
+          "nodeTypes": [
+            "LoadImage"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.5.1",
+          "nodeTypes": [
+            "CreateVideo",
+            "LTXVConcatAVLatent",
+            "LTXVSeparateAVLatent",
+            "ManualSigmas",
+            "SaveVideo"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.30.0",
+          "nodeTypes": [
+            "ResolutionSelector"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.29.0",
+          "nodeTypes": [
+            "CLIPLoader",
+            "UNETLoader",
+            "VAELoader"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.16.3",
+          "nodeTypes": [
+            "ComfyMathExpression",
+            "PreviewAny",
+            "PrimitiveInt",
+            "PrimitiveStringMultiline",
+            "TextGenerateLTX2Prompt"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.22.0",
+          "nodeTypes": [
+            "ComfySwitchNode",
+            "PrimitiveBoolean"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.56",
+          "nodeTypes": [
+            "CLIPTextEncode",
+            "KSamplerSelect",
+            "LTXVConditioning",
+            "RandomNoise"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.7.0",
+          "nodeTypes": [
+            "LTXVAudioVAEDecode",
+            "LTXVConcatAVLatent",
+            "LTXVImgToVideoInplace",
+            "LTXVPreprocess",
+            "LatentUpscaleModelLoader",
+            "PrimitiveInt",
+            "ResizeImageMaskNode"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.16.0",
+          "nodeTypes": [
+            "PrimitiveBoolean"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.14.1",
+          "nodeTypes": [
+            "LTXVLatentUpsampler",
+            "ManualSigmas",
+            "VAEDecodeTiled"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.28.0",
+          "nodeTypes": [
+            "LTXVDualCFGGuider"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.60",
+          "nodeTypes": [
+            "EmptyLTXVLatentVideo",
+            "SamplerCustomAdvanced"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.68",
+          "nodeTypes": [
+            "LTXVEmptyLatentAudio"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.18.1",
+          "nodeTypes": [
+            "ComfyMathExpression"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.75",
+          "nodeTypes": [
+            "KSamplerSelect",
+            "RandomNoise",
+            "SamplerCustomAdvanced"
+          ]
+        }
+      ],
+      "pluginHints": [],
+      "embeddedPromptOnlyReferences": [
+        "gemma-3-12b-it-qat-q4_0-unquantized_readout_proj/model/model.safetensors",
+        "ltx-av-step-1751000_vocoder_24K.safetensors"
+      ]
+    },
+    {
+      "id": "comfy-video-minimax-h3-i2v",
+      "name": "MiniMax H3 图生音视频",
+      "kind": "image-to-video",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/video_minimax_h3_i2v.json",
+      "sha256": "dbe7dcf201fbc66fc48fba13fd0fe824d3cec2b074176c0fc94a986cf4ee76d9",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ComfyUI",
+        "I2V",
+        "Qwen3 VL",
+        "图生视频",
+        "本地",
+        "音画同步"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.49.6",
+      "subgraphCount": 1,
+      "nodeCount": 30,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "minimax_h3_audio_vae_fp32.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/minimax_h3_audio_vae_fp32.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+          "url": "https://huggingface.co/lightx2v/Minimax-h3-Turbo/resolve/main/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 105,
+          "nodeType": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "widgetIndex": 5,
+          "widgetName": "unet_name",
+          "value": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 105,
+          "nodeType": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "widgetIndex": 6,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 105,
+          "nodeType": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "widgetIndex": 7,
+          "widgetName": "vae_name",
+          "value": "minimax_h3_video_vae_int8_convrot.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 105,
+          "nodeType": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "widgetIndex": 8,
+          "widgetName": "vae_name_1",
+          "value": "minimax_h3_audio_vae_fp32.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 105,
+          "nodeType": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "widgetIndex": 10,
+          "widgetName": "lora_name",
+          "value": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "nodeId": 11,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "minimax_h3_video_vae_int8_convrot.safetensors"
+        },
+        {
+          "graph": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "nodeId": 24,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": "vae_name",
+          "value": "minimax_h3_audio_vae_fp32.safetensors"
+        },
+        {
+          "graph": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "nodeId": 6,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": "unet_name",
+          "value": "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+        },
+        {
+          "graph": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "nodeId": 13,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": "clip_name",
+          "value": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+        },
+        {
+          "graph": "4c314f31-ecda-4b08-ae98-faaba1bf613f",
+          "nodeId": 121,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": "lora_name",
+          "value": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.33.0",
+          "nodeTypes": [
+            "BasicGuider",
+            "BasicScheduler",
+            "CLIPLoader",
+            "ComfyMathExpression",
+            "ComfySwitchNode",
+            "CreateVideo",
+            "GetImageSize",
+            "ImageScaleToTotalPixels",
+            "KSamplerSelect",
+            "LoadImage",
+            "LoraLoaderModelOnly",
+            "MiniMaxH3ImageToVideo",
+            "PrimitiveBoolean",
+            "PrimitiveFloat",
+            "PrimitiveInt",
+            "RandomNoise",
+            "ResolutionSelector",
+            "SamplerCustomAdvanced",
+            "SaveVideo",
+            "UNETLoader",
+            "VAEDecode",
+            "VAEDecodeAudio",
+            "VAELoader"
+          ]
+        },
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        }
+      ],
+      "pluginHints": [],
+      "noteOnlyModels": [
+        {
+          "name": "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors"
+        },
+        {
+          "name": "minimaxh3_art_is_explosion.safetensors",
+          "directory": "embeddings",
+          "modelRepository": "https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/embeddings"
+        }
+      ]
+    },
+    {
+      "id": "comfy-video-wan2-2-14b-i2v",
+      "name": "Wan 2.2 14B 图生视频",
+      "kind": "image-to-video",
+      "category": "local",
+      "relativePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/video_wan2_2_14B_i2v.json",
+      "sha256": "ba5864b3e161d7637bf3eef8f850aefb199cf9b61c0ac390bb7e7f12a71e2edf",
+      "license": "MIT",
+      "licensePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/LICENSE",
+      "licenseScope": "workflow JSON",
+      "commercialSafe": false,
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "creator": "Comfy-Org",
+      "origin": "19-comfyui-2026-video-3d",
+      "useCases": [
+        "ComfyUI",
+        "I2V",
+        "LightX2V",
+        "UMT5",
+        "万相",
+        "图生视频",
+        "本地"
+      ],
+      "execution": "local",
+      "runtimeStatus": "unverified",
+      "graphFormat": "ComfyUI frontend workflow",
+      "graphVersion": 0.4,
+      "frontendVersion": "1.47.10",
+      "subgraphCount": 1,
+      "nodeCount": 35,
+      "subgraphRefCount": 1,
+      "loadImageNodes": 1,
+      "bypassedImageInputs": 0,
+      "bypassedNodeTypes": [],
+      "apiNodes": [],
+      "models": [
+        {
+          "name": "wan_2.1_vae.safetensors",
+          "directory": "vae",
+          "downloadPath": "models/vae/wan_2.1_vae.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
+          "nodeTypes": [
+            "VAELoader"
+          ]
+        },
+        {
+          "name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          "directory": "text_encoders",
+          "downloadPath": "models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          "nodeTypes": [
+            "CLIPLoader"
+          ]
+        },
+        {
+          "name": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+          "directory": "diffusion_models",
+          "downloadPath": "models/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+          "nodeTypes": [
+            "UNETLoader"
+          ]
+        },
+        {
+          "name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        },
+        {
+          "name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+          "directory": "loras",
+          "downloadPath": "models/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+          "nodeTypes": [
+            "LoraLoaderModelOnly"
+          ]
+        }
+      ],
+      "undeclaredModels": [],
+      "modelSlots": [
+        {
+          "graph": "root",
+          "nodeId": 129,
+          "nodeType": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "widgetIndex": 5,
+          "widgetName": null,
+          "value": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 129,
+          "nodeType": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "widgetIndex": 6,
+          "widgetName": null,
+          "value": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 129,
+          "nodeType": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "widgetIndex": 7,
+          "widgetName": null,
+          "value": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 129,
+          "nodeType": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "widgetIndex": 8,
+          "widgetName": null,
+          "value": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 129,
+          "nodeType": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "widgetIndex": 9,
+          "widgetName": null,
+          "value": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "root",
+          "nodeId": 129,
+          "nodeType": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "widgetIndex": 10,
+          "widgetName": null,
+          "value": "wan_2.1_vae.safetensors",
+          "proxy": true
+        },
+        {
+          "graph": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "nodeId": 90,
+          "nodeType": "VAELoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "wan_2.1_vae.safetensors"
+        },
+        {
+          "graph": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "nodeId": 84,
+          "nodeType": "CLIPLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+        },
+        {
+          "graph": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "nodeId": 96,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"
+        },
+        {
+          "graph": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "nodeId": 95,
+          "nodeType": "UNETLoader",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors"
+        },
+        {
+          "graph": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "nodeId": 102,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+        },
+        {
+          "graph": "84e2cf3f-de93-40ef-ab22-b9375296917b",
+          "nodeId": 101,
+          "nodeType": "LoraLoaderModelOnly",
+          "widgetIndex": 0,
+          "widgetName": null,
+          "value": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"
+        }
+      ],
+      "plugins": [
+        {
+          "cnr_id": null,
+          "aux_id": null,
+          "ver": null,
+          "nodeTypes": [
+            "MarkdownNote"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.45",
+          "nodeTypes": [
+            "CLIPLoader",
+            "CLIPTextEncode",
+            "CreateVideo",
+            "KSamplerAdvanced",
+            "LoadImage",
+            "ModelSamplingSD3",
+            "UNETLoader",
+            "VAEDecode",
+            "VAELoader",
+            "WanImageToVideo"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.3.49",
+          "nodeTypes": [
+            "LoraLoaderModelOnly",
+            "SaveVideo"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.13.0",
+          "nodeTypes": [
+            "ComfySwitchNode",
+            "PrimitiveBoolean",
+            "PrimitiveFloat",
+            "PrimitiveInt"
+          ]
+        },
+        {
+          "cnr_id": "comfy-core",
+          "aux_id": null,
+          "ver": "0.19.1",
+          "nodeTypes": [
+            "ComfyMathExpression",
+            "PrimitiveFloat"
+          ]
+        }
+      ],
+      "pluginHints": []
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1080, initial-scale=1">
+  <title>琥珀香氛竖版广告</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      color: #361b13;
+      background: #f5c395;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1080px; height:1920px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:1080px; height:780px; background:linear-gradient(#ffe0b3b8,#ffe0b37d 52%,transparent); "></div>
+  <div data-fit="brand" style="left:74px; top:91px; width:932px; height:73px; font-size:42px; text-align:center;letter-spacing:.28em;">{{brand}}</div>
+  <div data-fit="title" style="left:75px; top:226px; width:929px; height:251px; font-size:180px; text-align:center;letter-spacing:.14em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:72px; top:511px; width:936px; height:91px; font-size:49px; text-align:center;letter-spacing:.14em;">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:0px; top:1620px; width:1080px; height:300px; background:linear-gradient(transparent,#6c281db3); "></div>
+  <div aria-hidden="true" style="left:475px; top:1711px; width:130px; height:2px; background:#fff5dc; "></div>
+  <div data-fit="detail" style="left:75px; top:1764px; width:930px; height:77px; font-size:36px; text-align:center;letter-spacing:.16em; color:#fff5dc;">{{detail}}</div>
+</body>
+</html>

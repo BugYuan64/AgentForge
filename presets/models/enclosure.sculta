@@ -1,0 +1,14 @@
+# CC0-1.0 | milled tray, sized in millimetres. Wall thickness and edge radius are independent.
+units("mm")
+width = 96
+depth = 56
+height = 20
+wall = 2
+radius = 7
+_pocket = box(width-2*wall,depth-2*wall,height) | bevel(vertical,radius-wall,segs=8)
+Tray = box(width,depth,height)
+  | bevel(vertical, radius, segs=8)
+  | cut(_pocket,at=(0,0,wall))
+  | mat("Body",color=(0.87,0.89,0.91),metallic=0.4,roughness=0.29)
+  | smooth(angle=30)
+  | unwrap(angle=46, margin=0.008)

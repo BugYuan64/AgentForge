@@ -1,0 +1,649 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "origin": "Original VideoCreator presets",
+  "usage": "Write the standalone source to a custom shot and supply overrides via shot.props. Use cut for film-gate and glitch-sync. IDs ending in AssetId reference images in the project unless specified otherwise.",
+  "assets": [
+    {
+      "id": "bento-grid",
+      "name": "Bento grid · 产品特性网格",
+      "relativePath": "presets/shots/bento-grid.tsx",
+      "useCases": [
+        "bento",
+        "hardware",
+        "product",
+        "设备",
+        "产品宣传"
+      ],
+      "defaultProps": {
+        "title": "Resonance",
+        "subtitle": "Spatial audio",
+        "accent": "#bef381",
+        "items": [
+          "48 h",
+          "Playback",
+          "24 bit",
+          "Lossless",
+          "42 g",
+          "Weight"
+        ],
+        "screenAssetId": ""
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "subtitle": "Short secondary line",
+        "accent": "CSS hex color such as #d84439",
+        "items": "Six strings, in value/label pairs for three cells",
+        "screenAssetId": "Optional hero image or UI capture"
+      },
+      "durationSec": 4,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "65401e34b4a30e1bc71565cdfedd6f217fe93bb70be5a370df325c24e9dad251"
+    },
+    {
+      "id": "device-flight",
+      "name": "Device flight · 3D 设备翻飞",
+      "relativePath": "presets/shots/device-flight.tsx",
+      "useCases": [
+        "3d",
+        "phone",
+        "handset",
+        "Apple",
+        "苹果风",
+        "产品"
+      ],
+      "defaultProps": {
+        "title": "Arc One",
+        "subtitle": "Made of titanium",
+        "accent": "#d8b797",
+        "screenAssetId": ""
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "subtitle": "Short secondary line",
+        "accent": "CSS hex color such as #d84439",
+        "screenAssetId": "Optional portrait UI capture, 1.93:4.1 screen"
+      },
+      "durationSec": 4.5,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "05080c7395581d65a8ddb13adcf0f8ab2f0d7745c28f910687e5522aec01f1ad"
+    },
+    {
+      "id": "terminal-focus",
+      "name": "Line focus · 终端代码聚焦",
+      "relativePath": "presets/shots/terminal-focus.tsx",
+      "useCases": [
+        "terminal",
+        "code",
+        "cli",
+        "软件开发",
+        "代码逐行"
+      ],
+      "defaultProps": {
+        "title": "motion.ts",
+        "lines": [
+          "const track = open(\"studio\");",
+          "const takes = track.select(3);",
+          "",
+          "for (const shot of takes) {",
+          "  shot.speed(1.25);",
+          "  shot.trim(12, 84);",
+          "}",
+          "await track.render();"
+        ],
+        "accent": "#b5f9a1"
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "lines": "One string per source line, whitespace preserved",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 6,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "75ad28c38b04ad1956c6c0c50fbc0b58a3917dc0e3314808d61289e234e49a55"
+    },
+    {
+      "id": "spring-dashboard",
+      "name": "Spring dashboard · 弹簧数据大盘",
+      "relativePath": "presets/shots/spring-dashboard.tsx",
+      "useCases": [
+        "statistics",
+        "gauge",
+        "fitness",
+        "data",
+        "图表"
+      ],
+      "defaultProps": {
+        "title": "Daily goals",
+        "labels": [
+          "Move",
+          "Exercise",
+          "Stand"
+        ],
+        "values": [
+          92,
+          75,
+          58
+        ],
+        "colors": [
+          "#ff6c79",
+          "#ebf885",
+          "#73e4ec"
+        ]
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "labels": "Three metric names",
+        "values": "Three numeric percentages in [0,100]",
+        "colors": "Three CSS colors for the rings"
+      },
+      "durationSec": 4,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "2cfcde82e8184c7d3eff1090d040b668a915e88e33336a052b38e5a83685069b"
+    },
+    {
+      "id": "before-after",
+      "name": "Split comparison · 前后对比",
+      "relativePath": "presets/shots/before-after.tsx",
+      "useCases": [
+        "comparison",
+        "before after",
+        "split screen",
+        "分屏"
+      ],
+      "defaultProps": {
+        "beforeAssetId": "",
+        "afterAssetId": "",
+        "beforeLabel": "Before",
+        "afterLabel": "After",
+        "accent": "#ebffb4"
+      },
+      "supportedProps": {
+        "beforeAssetId": "Original image. Omit for a grayscale version of afterAssetId",
+        "afterAssetId": "Processed image",
+        "beforeLabel": "Before caption",
+        "afterLabel": "After caption",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 4,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "c08de1fe915c177ff2bdbe45546b6209d4d982530dc29c2bb0fe7c4cd4a2c0e4"
+    },
+    {
+      "id": "beat-captions",
+      "name": "Beat captions · 卡点字幕",
+      "relativePath": "presets/shots/beat-captions.tsx",
+      "useCases": [
+        "caption",
+        "music",
+        "rhythm",
+        "kinetic type",
+        "字幕"
+      ],
+      "defaultProps": {
+        "words": [
+          "FIND",
+          "YOUR",
+          "OWN",
+          "RHYTHM"
+        ],
+        "accent": "#ff6738",
+        "backdropAssetId": "",
+        "captions": [],
+        "bpm": 0
+      },
+      "supportedProps": {
+        "words": "Words or phrases in display order, four per page",
+        "accent": "CSS hex color such as #d84439",
+        "backdropAssetId": "Optional full-bleed image",
+        "captions": "Optional ordered @remotion/captions Caption[] with shot-local startMs and endMs, overrides words and bpm",
+        "bpm": "0 distributes words over shot length. Positive values advance one word per beat"
+      },
+      "durationSec": 3.2,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "728e374ffd845776fcc4969af7386bf3dd2be59316de3db505f7f7d89e331fc5"
+    },
+    {
+      "id": "blueprint-trace",
+      "name": "Circuit trace · 工程蓝图描边",
+      "relativePath": "presets/shots/blueprint-trace.tsx",
+      "useCases": [
+        "blueprint",
+        "SVG",
+        "path",
+        "hardware",
+        "工程图",
+        "描边"
+      ],
+      "defaultProps": {
+        "title": "Power module",
+        "subtitle": "Copper traces",
+        "accent": "#98f0ee",
+        "blueprintAssetId": "",
+        "viewBox": "0 0 520 406",
+        "strokeWidth": 4,
+        "pathData": "M157 103H363V303H157Z M189 137H331V269H189Z M157 141H82L48 107H20 M157 182H20 M157 224H55L20 259 M157 265H82L48 299H20 M363 141H438L472 107H500 M363 182H500 M363 224H465L500 259 M363 265H438L472 299H500 M198 103V54L162 18 M240 103V18 M280 103V18 M322 103V54L358 18 M198 303V352L162 388 M240 303V388 M280 303V388 M322 303V352L358 388 M212 164H269 M212 187H309 M212 210H309 M212 233H252"
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "subtitle": "Short secondary line",
+        "accent": "CSS hex color such as #d84439",
+        "blueprintAssetId": "Optional svg_blueprint project asset to superimpose",
+        "viewBox": "Match the path coordinates",
+        "strokeWidth": "Width in SVG user units",
+        "pathData": "SVG path d string, e.g. pathData of a vector preset"
+      },
+      "durationSec": 4.2,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "841b66ca923585c3cfc94031a8adfb9dd84c7e29092c64775a2122bcf4fdd7ad"
+    },
+    {
+      "id": "film-gate",
+      "name": "Film gate · 胶片转场",
+      "relativePath": "presets/shots/film-gate.tsx",
+      "useCases": [
+        "film",
+        "transition",
+        "grain",
+        "胶片",
+        "漏光"
+      ],
+      "defaultProps": {
+        "fromAssetId": "",
+        "toAssetId": "",
+        "fromTitle": "Dusk",
+        "toTitle": "Dawn",
+        "accent": "#ff6724"
+      },
+      "supportedProps": {
+        "fromAssetId": "Optional outgoing image",
+        "toAssetId": "Optional incoming image",
+        "fromTitle": "Outgoing fallback title",
+        "toTitle": "Incoming fallback title",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 1.25,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "aa3b575c754f0c138776cf293c80d019b491fdd07fb1196fb23aefcd09acda6e"
+    },
+    {
+      "id": "glitch-sync",
+      "name": "Scan sync · 数字故障转场",
+      "relativePath": "presets/shots/glitch-sync.tsx",
+      "useCases": [
+        "glitch",
+        "transition",
+        "digital",
+        "赛博",
+        "信号"
+      ],
+      "defaultProps": {
+        "fromAssetId": "",
+        "toAssetId": "",
+        "fromTitle": "INPUT",
+        "toTitle": "OUTPUT",
+        "accent": "#cef84d"
+      },
+      "supportedProps": {
+        "fromAssetId": "Optional outgoing image",
+        "toAssetId": "Optional incoming image",
+        "fromTitle": "Outgoing fallback title",
+        "toTitle": "Incoming fallback title",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 1,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "71d527d80a3463e23c9d189beaa70a2ef310ea331d127f46d465609d8cd00a08"
+    },
+    {
+      "id": "line-tracker",
+      "name": "Live metric · 折线追踪",
+      "relativePath": "presets/shots/line-tracker.tsx",
+      "useCases": [
+        "time series",
+        "line chart",
+        "data",
+        "趋势",
+        "折线图"
+      ],
+      "defaultProps": {
+        "title": "Peak output",
+        "unit": "kW",
+        "accent": "#f0422e",
+        "values": [
+          2.5,
+          4,
+          3.8,
+          7,
+          8.3,
+          6.1,
+          9,
+          11.6,
+          11.2,
+          14.9,
+          16.3,
+          19.2
+        ],
+        "startLabel": "06:00",
+        "endLabel": "18:00"
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "unit": "Unit after the live value",
+        "accent": "CSS hex color such as #d84439",
+        "values": "At least two finite numeric samples at equal intervals",
+        "startLabel": "First x-axis label",
+        "endLabel": "Last x-axis label"
+      },
+      "durationSec": 4.8,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "fbb3d0e74c5584e350589ba0bd19972337d5802dfed56366a9e7e6615d911eef"
+    },
+    {
+      "id": "exploded-stack",
+      "name": "Layer separation · 爆炸分层",
+      "relativePath": "presets/shots/exploded-stack.tsx",
+      "useCases": [
+        "exploded view",
+        "hardware",
+        "architecture",
+        "isometric",
+        "结构",
+        "轴测"
+      ],
+      "defaultProps": {
+        "title": "Inside the stack",
+        "labels": [
+          "Cover glass",
+          "Sensor grid",
+          "Logic board",
+          "Backplate"
+        ],
+        "accent": "#f75d34"
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "labels": "Four component names, top to bottom",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 4,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "eefb26429b2b634e5c98e90467ec96e1d82cf408ce67fb03a8730b88ac3b5a4f"
+    },
+    {
+      "id": "editorial-cover",
+      "name": "Editorial cover · 杂志封面",
+      "relativePath": "presets/shots/editorial-cover.tsx",
+      "useCases": [
+        "poster",
+        "editorial",
+        "architecture",
+        "海报",
+        "排版"
+      ],
+      "defaultProps": {
+        "title": "Light &\nShadow",
+        "subtitle": "Studies in architecture",
+        "accent": "#a53d2d",
+        "imageAssetId": ""
+      },
+      "supportedProps": {
+        "title": "One or two title lines, separated by a newline",
+        "subtitle": "Short secondary line",
+        "accent": "CSS hex color such as #d84439",
+        "imageAssetId": "Optional editorial photograph"
+      },
+      "durationSec": 4,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "970d05223e9ddad6ae4faaadb805228ecebae83821a0042c47a1b31bcac575ac"
+    },
+    {
+      "id": "route-itinerary",
+      "name": "Route itinerary · 路径站点",
+      "relativePath": "presets/shots/route-itinerary.tsx",
+      "useCases": [
+        "map",
+        "travel",
+        "route",
+        "线路",
+        "旅行"
+      ],
+      "defaultProps": {
+        "title": "Coastline",
+        "stops": [
+          "Pier",
+          "Market",
+          "Station",
+          "Cape"
+        ],
+        "accent": "#c74025"
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "stops": "Four short stop names, departure to arrival",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 5,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "6def46d77d9738f02e523186befff8f4eb4f1852860377ce949b69e1cd1ed0a4"
+    },
+    {
+      "id": "feature-zoom",
+      "name": "Focus lens · 界面放大镜",
+      "relativePath": "presets/shots/feature-zoom.tsx",
+      "useCases": [
+        "ui",
+        "magnify",
+        "screenshot",
+        "demo",
+        "演示",
+        "截图"
+      ],
+      "defaultProps": {
+        "title": "Choose a swatch",
+        "screenAssetId": "",
+        "accent": "#493ce4",
+        "focusX": 0.62,
+        "focusY": 0.63,
+        "zoom": 1.78
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "screenAssetId": "UI capture fitted to the panel",
+        "accent": "CSS hex color such as #d84439",
+        "focusX": "Horizontal fraction of the panel [0,1]",
+        "focusY": "Vertical fraction of the panel [0,1]",
+        "zoom": "Lens magnification from 1 to 4"
+      },
+      "durationSec": 4.2,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "9ca11af3190c5a31c122e03a53a7495ec1e6a125310bc837c83fdfcb3d2cc211"
+    },
+    {
+      "id": "wordmark-weave",
+      "name": "Wordmark weave · 品牌揭示",
+      "relativePath": "presets/shots/wordmark-weave.tsx",
+      "useCases": [
+        "brand",
+        "logo",
+        "reveal",
+        "片头",
+        "片尾"
+      ],
+      "defaultProps": {
+        "title": "Forma",
+        "subtitle": "Design systems",
+        "logoAssetId": "",
+        "accent": "#ff9767"
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "subtitle": "Short secondary line",
+        "logoAssetId": "Optional transparent logo instead of the title",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 3.6,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "1f3d4059fe76e5c1e8c1414679ea64a19a1976f5bc6641bd8b380e7f5ac8a9f8"
+    },
+    {
+      "id": "ranked-bars",
+      "name": "Bar race · 动态排名",
+      "relativePath": "presets/shots/ranked-bars.tsx",
+      "useCases": [
+        "bar chart",
+        "ranking",
+        "data",
+        "排行",
+        "数据可视化"
+      ],
+      "defaultProps": {
+        "title": "Energy mix",
+        "labels": [
+          "Solar",
+          "Wind",
+          "Hydro",
+          "Gas"
+        ],
+        "startValues": [
+          7,
+          19,
+          32,
+          42
+        ],
+        "endValues": [
+          39,
+          28,
+          18,
+          15
+        ],
+        "unit": "%",
+        "accent": "#72e8b5"
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "labels": "Four category names",
+        "startValues": "Four nonnegative starting values",
+        "endValues": "Four nonnegative ending values",
+        "unit": "Suffix for the values",
+        "accent": "CSS hex color such as #d84439"
+      },
+      "durationSec": 5,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "9484cb7e53e8994033b4f4fee94fd7a3d72af7e2c7c0473f604cd8df836e9017"
+    }
+  ]
+}

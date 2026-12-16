@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1200, initial-scale=1">
+  <title>生成声波专辑封面</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1200px;
+      height: 1200px;
+      overflow: hidden;
+      color: #fff0d9;
+      background: #261126;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1200px; height:1200px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:1200px; height:366px; background:linear-gradient(#29132bcc,#29132ba1 62%,transparent); "></div>
+  <div data-fit="title" style="left:58px; top:39px; width:1084px; height:143px; font-size:99px; text-align:center;letter-spacing:.19em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:48px; top:178px; width:1104px; height:63px; font-size:35px; text-align:center;letter-spacing:.18em;">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:0px; top:924px; width:1200px; height:276px; background:linear-gradient(transparent,#29132bd4); "></div>
+  <div aria-hidden="true" style="left:67px; top:1046px; width:1066px; height:2px; background:#f6c499; "></div>
+  <div data-fit="artist" style="left:65px; top:1095px; width:511px; height:62px; font-size:35px; letter-spacing:.08em;">{{artist}}</div>
+  <div data-fit="label" style="left:617px; top:1094px; width:517px; height:63px; font-size:36px; text-align:right;letter-spacing:.15em;">{{label}}</div>
+</body>
+</html>

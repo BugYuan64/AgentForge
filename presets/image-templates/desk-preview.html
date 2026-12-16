@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>软件界面演示封面</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #ffffff;
+      background: #211b40;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <div aria-hidden="true" style="left:0px; top:0px; width:1920px; height:1080px; background:radial-gradient(ellipse at 84% 54%,#7158ca,#342860 52%,#19142e 95%); "></div>
+  <div aria-hidden="true" style="left:756px; top:143px; width:1081px; height:790px; background:#eeecf4; border-radius:23px;box-shadow:0 40px 120px #13082e93;"></div>
+  <div aria-hidden="true" style="left:785px; top:165px; width:16px; height:16px; background:#ea8c79; border-radius:50%;"></div>
+  <div aria-hidden="true" style="left:817px; top:165px; width:16px; height:16px; background:#e8bf6d; border-radius:50%;"></div>
+  <div aria-hidden="true" style="left:849px; top:165px; width:16px; height:16px; background:#7fc477; border-radius:50%;"></div>
+  <img src="{{image}}" alt="" style="left:765px; top:201px; width:1063px; height:723px; border-radius:0 0 17px 17px;object-fit:contain;background:#fffefa;">
+  <div data-fit="brand" style="left:90px; top:147px; width:632px; height:69px; font-size:42px; letter-spacing:.11em;color:#ccec83;">{{brand}}</div>
+  <div data-fit="title" style="left:79px; top:267px; width:654px; height:185px; font-size:137px; font-weight:800;letter-spacing:-.04em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:89px; top:477px; width:622px; height:95px; font-size:58px; font-weight:800;">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:97px; top:689px; width:19px; height:19px; background:#ccec83; border-radius:50%;"></div>
+  <div data-fit="stepA" style="left:151px; top:669px; width:530px; height:75px; font-size:42px; color:#eeeaff;">{{stepA}}</div>
+  <div aria-hidden="true" style="left:97px; top:781px; width:19px; height:19px; background:#ccec83; border-radius:50%;"></div>
+  <div data-fit="stepB" style="left:151px; top:761px; width:530px; height:75px; font-size:42px; color:#eeeaff;">{{stepB}}</div>
+  <div aria-hidden="true" style="left:97px; top:873px; width:19px; height:19px; background:#ccec83; border-radius:50%;"></div>
+  <div data-fit="stepC" style="left:151px; top:853px; width:530px; height:75px; font-size:42px; color:#eeeaff;">{{stepC}}</div>
+</body>
+</html>

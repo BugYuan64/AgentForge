@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "origin": "Original VideoCreator presets",
+  "assets": [
+    {
+      "id": "film-print",
+      "name": "Honey print · 暖色胶片",
+      "relativePath": "presets/luts/film-print.cube",
+      "useCases": [
+        "cinema",
+        "skin",
+        "电影",
+        "人像",
+        "柯达风格"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/film-print.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "198e6e206d85aec923b059f4b63786df7a2e46d241565108cb6e8efae82a1cf5"
+    },
+    {
+      "id": "teal-orange",
+      "name": "Teal & ember · 赛博青橙",
+      "relativePath": "presets/luts/teal-orange.cube",
+      "useCases": [
+        "cyberpunk",
+        "neon",
+        "night",
+        "夜景",
+        "科技"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/teal-orange.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "d5c432b95da1e8a4be7065fb321bda9fff8039df1deafb7c631285fe4d2c655d"
+    },
+    {
+      "id": "ink-editorial",
+      "name": "Black ink · 暗调编辑",
+      "relativePath": "presets/luts/ink-editorial.cube",
+      "useCases": [
+        "fashion",
+        "editorial",
+        "low-key",
+        "潮流"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/ink-editorial.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "4ba79532dd423c80ca6315ad428b5b2f19f65f3dc99e9ee7eec049bda88fba77"
+    },
+    {
+      "id": "silver-bw",
+      "name": "Silver salt · 黑白高反差",
+      "relativePath": "presets/luts/silver-bw.cube",
+      "useCases": [
+        "monochrome",
+        "black-and-white",
+        "documentary",
+        "纪实"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/silver-bw.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "0babd98c0e448ccada4dea5a346ae97f216c88791912457e4248b9fca1543b36"
+    },
+    {
+      "id": "amber-hour",
+      "name": "Last light · 暖日落",
+      "relativePath": "presets/luts/amber-hour.cube",
+      "useCases": [
+        "sunset",
+        "golden-hour",
+        "landscape",
+        "风光"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/amber-hour.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "78f53ae9b52ce2f3e89cd8e53212f8ba1507b55adfc8c582478e4e78b1327544"
+    },
+    {
+      "id": "porcelain",
+      "name": "Pearl white · 陶瓷白",
+      "relativePath": "presets/luts/porcelain.cube",
+      "useCases": [
+        "clean",
+        "product",
+        "high-key",
+        "白棚",
+        "产品"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/porcelain.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "1506057412ffc1811d8d0fa2f9c5da30f0b7c3e005fd60f6e5ab5351b59409d3"
+    },
+    {
+      "id": "moss-matte",
+      "name": "Moss green · 森林哑光",
+      "relativePath": "presets/luts/moss-matte.cube",
+      "useCases": [
+        "travel",
+        "botanical",
+        "forest",
+        "自然"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/moss-matte.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "9ef06a579e322e2b3ee01c98929f5e3f82414b0b93dffac1c0f4b1b305b5ec90"
+    },
+    {
+      "id": "midnight-violet",
+      "name": "Ultraviolet · 蓝紫霓虹",
+      "relativePath": "presets/luts/midnight-violet.cube",
+      "useCases": [
+        "synthwave",
+        "night",
+        "music",
+        "音乐",
+        "午夜"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/midnight-violet.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "d8e2487bee3df3fe5fc863064eeee49b9ed7e1fd624285eaf60881114ebf4043"
+    },
+    {
+      "id": "faded-stock",
+      "name": "Faded stock · 复古褪色",
+      "relativePath": "presets/luts/faded-stock.cube",
+      "useCases": [
+        "nostalgia",
+        "vintage",
+        "pastel",
+        "杂志"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/faded-stock.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "7a1b640edcb2999577e213e83bbd5291391430ee8eb85a2cc26eb71516958a92"
+    },
+    {
+      "id": "arctic-steel",
+      "name": "Arctic steel · 冷冽钢蓝",
+      "relativePath": "presets/luts/arctic-steel.cube",
+      "useCases": [
+        "hardware",
+        "industrial",
+        "metal",
+        "金属",
+        "工业"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/arctic-steel.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "a7959723d8709ed151ea99cf380078be1b4f7320869c4a0de0486752e420bf2f"
+    },
+    {
+      "id": "rose-clay",
+      "name": "Rose clay · 柔粉陶土",
+      "relativePath": "presets/luts/rose-clay.cube",
+      "useCases": [
+        "beauty",
+        "portrait",
+        "cosmetics",
+        "美妆"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/rose-clay.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "06213b20a59c07d1ef9b1d402a68df09f2acbb51f538a3d494c583e796e6495a"
+    },
+    {
+      "id": "bleach-sand",
+      "name": "Dry sand · 沙漠漂白",
+      "relativePath": "presets/luts/bleach-sand.cube",
+      "useCases": [
+        "bleach-bypass",
+        "desert",
+        "architecture",
+        "建筑"
+      ],
+      "size": 33,
+      "colorSpace": "SDR Rec.709 display RGB, full range",
+      "ffmpegFilter": "lut3d=file=presets/luts/bleach-sand.cube:interp=tetrahedral",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "3e52e8b2bb2db45dfd02c2268d76124fdc3a5ce2b19179afab91fcba90e6d3eb"
+    }
+  ]
+}

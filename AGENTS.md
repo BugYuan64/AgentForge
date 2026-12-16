@@ -1,0 +1,36 @@
+# VideoCreator Workspace Agent Charter (`AGENTS.md`)
+
+This repository hosts **VideoCreator**, a **Multi-Domain External-Agent Creative Orchestration Platform** for programmatic video, 3D modeling and showcase, precision and diffusion imaging, and Godot 4.x / GDScript games. External agents drive it through MCP and the CLI.
+
+## Core Operating Principles
+
+1. **No Built-in Brain — External Agent First via MCP**
+   - VideoCreator has **no built-in LLM brain or chatbot**. External AI Agents (Antigravity / Magpie, Claude Code, Codex, Cursor, etc.) drive the deterministic platform and domain engines via the `videocreator` MCP Server (`npm run mcp`) or CLI (`npm run vc`).
+   - Web Studio (`studio/` + `video/server/`) provides **live preview (`@remotion/player`), optional diffusion reference comparison, pluggable resource configuration, and the 计划编排 (Plans) workbench**. The Plans tab depends on the platform HTTP routes.
+   - Keep `platform/` independent of `video/`. Implement domain behavior in `adapters/` for `video`, `modeling`, and `game`. Preserve the existing `video/` engine and its CLI/MCP workflows. See [platform architecture](docs/platform-architecture.md).
+
+2. **All External Resources Are Pluggable via Protocol (`videocreator.plugins.json` + gitignored `videocreator.plugins.local.json`)**
+   - Keep `videocreator.plugins.json` clean, cross-platform, and portable for every user; store machine-specific binaries, local skills, worker models, or custom asset pack mounts in gitignored `videocreator.plugins.local.json` (auto-merged at load; `configure_plugins(..., target: "local")` writes directly to it).
+   - Manage and inspect all 8 pluggable resource categories through `get_plugin_registry` / `configure_plugins`:
+     - **External Brains** (`brains`): MCP hosts.
+     - **Optional Diffusion Reference & Image Node Providers** (`diffusionProviders`, protocol `videocreator.reference.v1`): strictly optional ("画龙点睛", never blocking the main pipeline); defaults to `external_brain_agent` (external Brain's built-in image model -> `import_reference`), and supports pluggable `mcp_tool` (e.g. `comfy-mcp` `generate_image`/`run_workflow` integrated directly as an optional workflow node via `promoteToAsset` & `bindToShotProp`), `cli_agent`, `agy_cli`, `openai_compatible_image`, and `http_protocol`.
+     - **Optional Worker Agents** (`workers`): configurable via MCP `configure_plugins`; before dispatching, external Brain (Orchestrator) inspects `detect_agents` / `get_plugin_registry` (`workerRuntimes` & `modelRoutingAdvisory`) to verify each worker's actual `effectiveModel`, keeps thinking effort at maximum (`effort: "max"` — never downgrade effort to cut cost), routes high-difficulty tasks to stronger models and low-difficulty tasks to lighter models, and dynamically selects skills + companion MCPs via `dispatch_worker` / `dispatch_workers` / `dispatch_pipeline` / `rerun_shot`.
+     - **External MCP Servers** (`mcps`): declarative registry for companion MCPs such as `comfy-mcp`, `sculta-mcp`, and `playwright-mcp`.
+     - **Skills** (`skills`): pluggable `SKILL.md` registry under `presets/skills/` (including the master router `videocreator-platform` and `game-godot-4`) and external paths; discoverable and readable over MCP via `videocreator://skills` and `read_skill`.
+     - **Engine Libraries** (`engines`): `remotion-core`, `animation-primitives` (`videocreator/primitives`), `remotion-motion-ecosystem`, `lucide-icons`, `remotion-three-3d` (`.glb` / `.svg`), `sculta-3d-companion`, and custom-shot import allowlists.
+     - **Media & CLI Toolchains** (`tools`): pluggable runtime slots for `ffmpeg`, `ffprobe`, `chromium`, `python-audio`, `edge-tts`, plus optional slots (`openai-tts`, `asr-whisper`, `blender-3d`, `manim`, `imagemagick`, `sox`, `yt-dlp`, `godot`, `godot-export-templates`). Core render, QC, audio, and capture modules resolve active paths from the registry. Godot export requires templates that exactly match the installed binary version.
+     - **Pluggable Asset Packs** (`assetPacks`): toggleable built-in (`builtin-production-presets`, `builtin-library-top40`) and external asset pack directories (`source: "external_pack"`, multi-category or single-category `catalog.json`), priority-deduplicated and path-contained across MCP and Web Studio (`videocreator://asset-packs`).
+
+3. **Prefer High-Semantic MCP Tools, Fast Visual Loops & Clean Build Lifecycle**
+   - Check the host's advertised toolset and resources. Use the `control` tools `platform_capabilities`, `creation_project`, `plan_manage`, `run_control`, `artifact_manage`, and `patch_submit` for multi-step and cross-domain plans. The control resources are `videocreator://platform-capabilities` and `videocreator://plan-templates`.
+   - Use `direct` for fast individual operations. Linked `CreationProject` outputs are tracked as immutable artifacts and advance the project revision. Use `--toolset worker` for a task-scoped session bound to its assigned attempt, allowed input artifacts, and output staging.
+   - On the video MCP surface, start with `get_server_info`, `get_plugin_registry`, and `read_skill({ skillId: "videocreator-platform" })`. Use `game-godot-4` for game plans.
+   - Use `list_templates`, `get_component_catalog`, `get_animation_primitives`, `search_resource_library`, `import_library_asset`, `render_blender_preset`, `render_image_template`, `render_shader`, `render_manim_scene`, `apply_shot_preset`, `record_web_scene`, `create_project`, `upsert_shot`, `delete_shot`, `update_storyboard`, `set_shot_props`, `write_custom_shot`, `write_shared_module`, `import_asset`, `capture_ui_page`, `sync_audio_timeline`, `render_shot_still` (fast PNG feedback), `render_shot_preview`, `render_final`, `verify_qc`, `get_keyframes`, `build_report`, `cleanup_project_build`, `clear_cache`, `batch_render`, and orchestrator tools (`detect_agents`, `dispatch_worker`, `dispatch_workers`, `dispatch_pipeline`, `rerun_shot`, `get_run_status`).
+   - Use optional diffusion visual alignment (`generate_reference` / `import_reference` -> `compare_with_reference` -> `promote_reference_to_asset`) whenever visual craft benefits from a reference anchor.
+   - For video acceptance, run `verify_qc` and inspect the 3×2 `contact-sheet.png` before claiming `passed`. For Godot, record headless import, parsing, and logic separately from graphical capture. A graphical check without a real graphics session remains `unavailable` and never counts as `passed`.
+   - After completing a project, reclaim disposable build artifacts safely via `build_report({ projectId, cleanupBuild: true })`, `cleanup_project_build`, or `clear_cache` (Remotion bundling also disables persistent Webpack disk cache to avoid multi-GB bloat).
+
+4. **Repository Hygiene & Security Boundaries**
+   - Never commit `.env`, `videocreator.plugins.local.json`, API keys, tokens, or `.local/` runtime outputs; store only env variable **names** in `videocreator.plugins.json` and secrets exclusively in gitignored `.env`.
+   - Keep external GPL companions (such as `sculta-mcp` / `sculta-3d`) strictly decoupled as external CLI/MCP processes — never vendor or statically bundle their source into this repository.
+   - Run `npm run lint`, `npm run typecheck`, `npm run studio:build`, and affected Vitest suites after code changes.

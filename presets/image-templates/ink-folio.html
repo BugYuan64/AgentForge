@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1080, initial-scale=1">
+  <title>水墨竖题文化海报</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      color: #172f2b;
+      background: #eee9dc;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1080px; height:1920px; ">
+  <div aria-hidden="true" style="left:488px; top:0px; width:592px; height:850px; background:linear-gradient(#eee9dcd9,#eee9dc88 69%,transparent); "></div>
+  <div data-fit="title" style="left:758px; top:104px; width:215px; height:685px; font-size:142px; writing-mode:vertical-rl; letter-spacing:.12em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:647px; top:117px; width:87px; height:478px; font-size:57px; writing-mode:vertical-rl; letter-spacing:.14em;">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:610px; top:127px; width:2px; height:298px; background:#b0a289; "></div>
+  <div data-fit="date" style="left:519px; top:129px; width:59px; height:494px; font-size:33px; writing-mode:vertical-rl; letter-spacing:.09em;">{{date}}</div>
+  <div data-fit="venue" style="left:82px; top:97px; width:390px; height:73px; font-size:40px; letter-spacing:.09em; color:#a13721;">{{venue}}</div>
+</body>
+</html>

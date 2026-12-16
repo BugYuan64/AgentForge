@@ -1,0 +1,34 @@
+---
+name: game-godot-4
+description: Plan Godot 4.x games in GDScript, import immutable GLB assets, and verify logic, rendering, and optional exports.
+---
+
+# Godot 4.x / GDScript
+
+## Start and build
+
+1. Call `platform_capabilities({ workspaceKind: "game", includeTemplates: true })`. Inspect the `game-godot` adapter, available capabilities, and its `godot`, `godot-graphics-session`, and `godot-export-templates` probes. Scaffolding, asset import, script authoring, and static workspace lint can run without a Godot binary.
+2. Create or reopen a `CreationProject` with a `game` workspace. Include `modeling` in `workspaceKinds` if the plan generates its models. Use `game.godot.scaffold` for the starter project. Keep `config_version=5` in `project.godot`, `.tscn` scenes in `scenes/`, GDScript `.gd` files in `scripts/`, and `.glb` models in `assets/models/`. Reference game assets with workspace-relative `res://` paths.
+3. Use `game.godot.write_script` to stage and register gameplay scripts. Declare the target workspace and task dependencies. The platform derives mandatory write claims for the workspace and affected scenes. Planned adapters and workers stage outputs and patches. The coordinator checks artifacts, applies patches to an isolated candidate under `workspace-candidates/<commitId>/`, and runs workspace checks against `workspaceRootOverride` before touching the formal game workspace. It atomically swaps the candidate into place after checks and SQLite fencing succeed. Run workspace lint for missing configuration or resources and use the engine checks below for runtime verification.
+
+## Import a modeling artifact
+
+1. Produce a `.glb` with `modeling.generate_glb`. For an existing output, supply its `artifactId` and `sha256` in the import task's `inputArtifacts`. In a single DAG, depend on the producer task and use its task ID as the `artifactId` reference. Use an alias such as `model` with `parameters.inputKey: "model"` to select that staged input.
+2. Schedule `game.godot.import_asset`. It verifies the staged bytes against the SHA-256 digest and checks the GLB signature. The adapter stages the model under `assets/models/`, creates a corresponding `.tscn` under `scenes/`, and emits a `godot_project_patch` that records the source artifact and registers the scene. Use the scene in the game or update `mainScene` explicitly to launch it.
+3. For manual workspace edits, submit the structured `godot_project_patch` through `patch_submit` with `workspaceKind: "game"`, the target `workspaceId`, and the current workspace `baseRevision`. If `revision_conflict` is returned, read the latest workspace revision and affected files, merge against current content, and submit the revised patch. A planned patch conflict preserves the immutable CAS output with `conflict` status. Use it when rebasing against the latest workspace revision.
+
+## Verify and accept
+
+The audit verified headless checks, graphical context diagnostics, and version-matched export preflight. Use a live run to verify graphical rendering or a release package.
+
+| Capability | Evidence and requirements |
+| --- | --- |
+| `game.godot.headless_check` | Runs Godot with `--headless` and the Dummy renderer. Check project import, GDScript parsing, and logic only. Supply `testScript` when specific scripts or behavior must be exercised, then inspect the import and script results. |
+| `game.godot.visual_capture` | Requires an installed Godot 4.x binary and a real graphics session. Inspect the captured PNG for the intended scene and framing. Display or graphics driver initialization failures yield `unavailable`. Scene or script runtime errors yield `failed`. |
+| `game.godot.export` | Optional packaging. Preflight checks that `godot-export-templates` exactly matches the `godot` binary version, including its release channel. Verify packaging with a live `--export-release` run on Godot 4.x with those templates installed. Provide a configured export preset and target filename, then inspect the package. |
+
+Start the plan with `run_control({ action: "start" })`. MCP defaults to a detached coordinator and waits for an active SQLite `coordinator_leases` handshake before returning. Studio defaults to its in-process loop and reuses any healthy external lease. If a plan becomes `stalled`, inspect failed tasks and blocked dependencies before replanning. Replacing pending work marks unaccepted outputs from invalidated tasks `superseded`.
+
+Use `artifact_manage` to review `verified` outputs (`verified: true`) and accept deliverables. Direct outputs linked to the project are `recorded` with `verified: false`.
+
+Once the game plan has succeeded and met its acceptance criteria, call `plan_manage({ action: "save_template", planId, templateName })`. Use upstream task references for reusable asset generation and review workspace IDs and external artifact references before reuse. Discover templates through `videocreator://plan-templates` and instantiate them with `plan_manage` using `action: "instantiate_template"` and the target project ID.

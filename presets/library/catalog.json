@@ -1,0 +1,2583 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-14T02:28:00+08:00",
+  "totalProjects": 40,
+  "totalSourceFiles": 9310,
+  "totalSourceBytes": 316529704,
+  "previewScreenshotsCaptured": 26,
+  "curationFunnel": {
+    "rawLinksAndCasesMined": 1218,
+    "dedupedRepoOrDemoCandidates": 984,
+    "verifiedNonNoisePool": 330,
+    "codexDeepScoredShortlist": 140,
+    "selectedTopProjects": 40,
+    "sources": [
+      "X/Twitter Curated Showcases (flowith-ai/awesome-gpt-6.3-astra 1,063 cases, MartinDelophy, MagicCreator)",
+      "Claude Fable 5.2 & Claude Opus 5.5 Showcases (fengyiqicoder 309 works, xianyu110 1,019 works, carpentry-liu 822 3D works)",
+      "Tokyo VPS LightSail-Tokyo Intel Hub (info-acquisition SQLite: V2EX/NodeSeek/Telegram + telegram-search-mcp + 261-engine SearXNG)",
+      "GitHub API Multi-Category Deep Sweep (BeatAPI 3D, Comfy-Org 2026 official templates, Motion Canvas, MotionVideo.xyz, QwenLM BlenderWorld)"
+    ]
+  },
+  "stats": {
+    "byCategory": {
+      "3d-modeling": 8,
+      "video-motion": 8,
+      "image-gen-templates": 8,
+      "web-games-interactive": 8,
+      "creative-ui-showcase": 8
+    },
+    "byModelOrigin": {
+      "GPT-6.3-Astra": 9,
+      "GPT-6-Astra": 6,
+      "Claude-Fable": 14,
+      "Claude-Opus": 4,
+      "Open-Source-Craft": 5,
+      "Multi-Model": 2
+    },
+    "bySourcePlatform": {
+      "GitHub": 29,
+      "Web-Demo": 5,
+      "X-Twitter": 5,
+      "Tokyo-VPS-Intel": 1
+    },
+    "byLicense": {
+      "MIT": 30,
+      "Public-Demo-Attribution": 5,
+      "Custom-Public-Attribution": 4,
+      "Apache-2.0": 1
+    }
+  },
+  "categories": {
+    "3d-modeling": {
+      "title": "3D Modeling & Cinematic Scenes",
+      "titleZh": "3D 建模与电影级场景",
+      "description": "Three.js, WebGPU, Blender Python (bpy), exploded engineering cutaways, parametric GLB hardware studios, and procedural 3D worlds."
+    },
+    "video-motion": {
+      "title": "Video & Motion Graphics Templates",
+      "titleZh": "视频与动效模板",
+      "description": "Single-HTML procedural short films, 630+ C++/3D animation styles, viral AI promo film workflows, Motion Canvas & AI motion-video templates."
+    },
+    "image-gen-templates": {
+      "title": "Image Generation & ComfyUI Workflows",
+      "titleZh": "图像生成与 ComfyUI 工作流模板",
+      "description": "Official 2026 ComfyUI JSON workflows (Image/Vector/Upscale, Brand/Product/9-Grid/360HDR, Wan 2.2/LTX 2.5/Hunyuan3D/Trellis 2), sprite stacking, holo cards, ink art & poster studios."
+    },
+    "web-games-interactive": {
+      "title": "Playable Web Games & Interactive 3D Worlds",
+      "titleZh": "可玩网页游戏与交互 3D 世界",
+      "description": "High-craft browser 3D RPGs, flight/underwater sandboxes, isometric tower defense, voxel musou action, paper worlds, and Tokyo VPS V2EX soft-body physics toys."
+    },
+    "creative-ui-showcase": {
+      "title": "Creative UI & WebGL Showcase Websites",
+      "titleZh": "创意 UI 与 WebGL 展示网站",
+      "description": "Anime-reactive Sakuga VFX controls, Leonardo da Vinci interactive 3D codex, sci-fi archive UIs, subsurface jelly shaders, and bioluminescent dioramas."
+    }
+  },
+  "projects": [
+    {
+      "rank": 1,
+      "id": "01-beatapi-threejs-scenes",
+      "category": "3d-modeling",
+      "title": "BeatAPI Six-Scene Interactive Three.js 3D Showcase Suite",
+      "creator": "BeatAPI",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 23,
+        "reusability": 24,
+        "frontierSignal": 18,
+        "total": 93
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "Canvas 2D"
+      ],
+      "tags": [
+        "3d",
+        "procedural",
+        "canvas",
+        "particles",
+        "orbit-camera"
+      ],
+      "relativeDir": "presets/library/3d-modeling/01-beatapi-threejs-scenes",
+      "readmePath": "presets/library/3d-modeling/01-beatapi-threejs-scenes/README.md",
+      "metaPath": "presets/library/3d-modeling/01-beatapi-threejs-scenes/meta.json",
+      "entryPoint": "presets/library/3d-modeling/01-beatapi-threejs-scenes/source/demos/cyber-city-orbit/index.html",
+      "previewImage": "presets/library/3d-modeling/01-beatapi-threejs-scenes/preview/preview.png",
+      "repoUrl": "https://github.com/BeatAPI/awesome-3d-prompts",
+      "demoUrl": "https://beatapi.github.io/awesome-3d-prompts/",
+      "sourceUrl": "https://github.com/BeatAPI/awesome-3d-prompts",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "In an existing project call capture_ui_page at 1920×1080 with the local demo URL, waitForSelector set to #c, and waitMs set to 800. To capture a second city palette, use a new assetId and a click action for #btnTheme. Set the ui_demo shot assetId to the returned asset.id and check framing with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 10,
+        "totalBytes": 188017,
+        "primaryFormats": [
+          ".html",
+          ".md",
+          ".json"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=182653, canvas=1, svg=0, text=196, errs=1"
+      }
+    },
+    {
+      "rank": 2,
+      "id": "02-methalox-engine-tour",
+      "category": "3d-modeling",
+      "title": "Methalox Rocket Engine — Exploded 3D Interactive Tour",
+      "creator": "finiyang",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "Web-Demo",
+      "license": "Public-Demo-Attribution",
+      "acquisitionMode": "public_demo_extracted",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 23,
+        "reusability": 22,
+        "frontierSignal": 18,
+        "total": 91
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "Three.js",
+        "WebGL",
+        "GLSL"
+      ],
+      "tags": [
+        "3d",
+        "visualization",
+        "museum-display",
+        "camera-presets",
+        "webgl"
+      ],
+      "relativeDir": "presets/library/3d-modeling/02-methalox-engine-tour",
+      "readmePath": "presets/library/3d-modeling/02-methalox-engine-tour/README.md",
+      "metaPath": "presets/library/3d-modeling/02-methalox-engine-tour/meta.json",
+      "entryPoint": "presets/library/3d-modeling/02-methalox-engine-tour/source/index.html",
+      "previewImage": "presets/library/3d-modeling/02-methalox-engine-tour/preview/preview.png",
+      "repoUrl": "",
+      "demoUrl": "https://lab.finiyang.com/play/methalox-rocket-astra/",
+      "sourceUrl": "https://lab.finiyang.com/play/methalox-rocket-astra/",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "In an existing project call capture_ui_page with the local page URL, 1920×1080, waitForSelector set to #model, and waitMs set to 1500. Use the default gallery composition as a ui_demo still, bind the returned asset.id via set_shot_props, and check the text and canvas framing with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 2,
+        "totalBytes": 604397,
+        "primaryFormats": [
+          ".html",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=735733, canvas=1, svg=17, text=469, errs=1"
+      }
+    },
+    {
+      "rank": 3,
+      "id": "03-kunlun-cloud-palace",
+      "category": "3d-modeling",
+      "title": "Kunlun Celestial Palace Above the Clouds 3D",
+      "creator": "finiyang",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "Web-Demo",
+      "license": "Public-Demo-Attribution",
+      "acquisitionMode": "public_demo_extracted",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 22,
+        "reusability": 20,
+        "frontierSignal": 18,
+        "total": 88
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "Three.js",
+        "WebGL",
+        "GLSL"
+      ],
+      "tags": [
+        "3d",
+        "procedural-architecture",
+        "clouds",
+        "lighting",
+        "bloom"
+      ],
+      "relativeDir": "presets/library/3d-modeling/03-kunlun-cloud-palace",
+      "readmePath": "presets/library/3d-modeling/03-kunlun-cloud-palace/README.md",
+      "metaPath": "presets/library/3d-modeling/03-kunlun-cloud-palace/meta.json",
+      "entryPoint": "presets/library/3d-modeling/03-kunlun-cloud-palace/source/index.html",
+      "previewImage": "presets/library/3d-modeling/03-kunlun-cloud-palace/preview/preview.png",
+      "repoUrl": "",
+      "demoUrl": "https://lab.finiyang.com/play/kunlun-palace-astra/",
+      "sourceUrl": "https://lab.finiyang.com/play/kunlun-palace-astra/",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "In an existing project call capture_ui_page with the local page URL, 1920×1080, waitForSelector set to #world, and waitMs set to 1500. Repeat with a distinct assetId and an action clicking [data-mood=\"night\"]. Bind a returned asset.id in a ui_demo shot and inspect the frame using render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 2,
+        "totalBytes": 598226,
+        "primaryFormats": [
+          ".html",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=1054548, canvas=1, svg=4, text=180, errs=1"
+      }
+    },
+    {
+      "rank": 4,
+      "id": "04-blenderworld-procedural",
+      "category": "3d-modeling",
+      "title": "BlenderWorld — Procedural Blender 3D Scene & World Framework",
+      "creator": "QwenLM",
+      "modelOrigin": "GPT-6-Astra",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 25,
+        "technicalDepth": 24,
+        "reusability": 23,
+        "frontierSignal": 16,
+        "total": 88
+      },
+      "techStack": [
+        "Python",
+        "Blender",
+        "Cycles",
+        "Hugging Face Hub"
+      ],
+      "tags": [
+        "3d",
+        "blender",
+        "agent-benchmark",
+        "scene-evaluation",
+        "reference-driven"
+      ],
+      "relativeDir": "presets/library/3d-modeling/04-blenderworld-procedural",
+      "readmePath": "presets/library/3d-modeling/04-blenderworld-procedural/README.md",
+      "metaPath": "presets/library/3d-modeling/04-blenderworld-procedural/meta.json",
+      "entryPoint": "presets/library/3d-modeling/04-blenderworld-procedural/source/blenderworld/__main__.py",
+      "previewImage": "",
+      "repoUrl": "https://github.com/QwenLM/BlenderWorld",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/QwenLM/BlenderWorld",
+      "videoCreatorIntegration": {
+        "recommendedUse": "model_3d_showcase",
+        "notes": "Choose an authorized Blender submission, open its final.blend in Blender, and export the selected scene objects as a self-contained .glb. Use import_asset with kind model_3d, then upsert_shot with componentId model_3d_showcase and bind the returned ID to modelAssetId. Start with lightingPreset studio and cameraOrbitDeg 45. Inspect the framing with render_shot_still. If the authored Blender lighting is important, import a Blender-rendered still or clip instead."
+      },
+      "filesSummary": {
+        "fileCount": 40,
+        "totalBytes": 3121371,
+        "primaryFormats": [
+          ".py",
+          ".md",
+          ".png",
+          ".sh",
+          ".txt"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 5,
+      "id": "05-model-x-3d-studio",
+      "category": "3d-modeling",
+      "title": "Model X 3D Studio — 334-Piece Interactive Exploded Showcase",
+      "creator": "ashemag",
+      "modelOrigin": "GPT-6-Astra",
+      "sourcePlatform": "GitHub",
+      "license": "Custom-Public-Attribution",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 24,
+        "reusability": 22,
+        "frontierSignal": 16,
+        "total": 89
+      },
+      "techStack": [
+        "React",
+        "TypeScript",
+        "Three.js",
+        "WebGL",
+        "Vite",
+        "glTF"
+      ],
+      "tags": [
+        "3d",
+        "exploded-view",
+        "vehicle",
+        "interactive",
+        "product-showcase"
+      ],
+      "relativeDir": "presets/library/3d-modeling/05-model-x-3d-studio",
+      "readmePath": "presets/library/3d-modeling/05-model-x-3d-studio/README.md",
+      "metaPath": "presets/library/3d-modeling/05-model-x-3d-studio/meta.json",
+      "entryPoint": "presets/library/3d-modeling/05-model-x-3d-studio/source/vercel-app/index.html",
+      "previewImage": "",
+      "repoUrl": "https://github.com/ashemag/model-x-studio",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/ashemag/model-x-studio",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "For an authorized use, start the local app and capture http://localhost:3015/ at 1440 by 900 with capture_ui_page. Wait for the vehicle canvas after the loading overlay clears. Make a second capture with a click on button[aria-label='Separate all pieces'] and allow 1500 ms for motion to settle. Bind the returned capture IDs to props.assetId in two ui_demo shots, then inspect them using render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 95,
+        "totalBytes": 18322372,
+        "primaryFormats": [
+          ".tsx",
+          ".json",
+          ".ts",
+          ".py",
+          ".mjs"
+        ]
+      },
+      "browserQa": {
+        "mode": "vite_source_project",
+        "passed": true,
+        "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
+      }
+    },
+    {
+      "rank": 6,
+      "id": "06-yonkers-rises-mech",
+      "category": "3d-modeling",
+      "title": "Yonkers Rises — City Boundary Walking Mech 3D Scene",
+      "creator": "simonw",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "Apache-2.0",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 26,
+        "technicalDepth": 23,
+        "reusability": 23,
+        "frontierSignal": 18,
+        "total": 90
+      },
+      "techStack": [
+        "JavaScript",
+        "HTML",
+        "CSS",
+        "Three.js r128",
+        "WebGL",
+        "Canvas 2D textures"
+      ],
+      "tags": [
+        "procedural-rig",
+        "inverse-kinematics",
+        "osm-boundaries",
+        "instanced-buildings",
+        "camera-keyframes",
+        "particle-effects"
+      ],
+      "relativeDir": "presets/library/3d-modeling/06-yonkers-rises-mech",
+      "readmePath": "presets/library/3d-modeling/06-yonkers-rises-mech/README.md",
+      "metaPath": "presets/library/3d-modeling/06-yonkers-rises-mech/meta.json",
+      "entryPoint": "presets/library/3d-modeling/06-yonkers-rises-mech/source/yonkers-rises.html",
+      "previewImage": "presets/library/3d-modeling/06-yonkers-rises-mech/preview/preview.png",
+      "repoUrl": "https://github.com/simonw/tools",
+      "demoUrl": "https://tools.simonwillison.net/yonkers-rises",
+      "sourceUrl": "https://github.com/simonw/tools/blob/main/yonkers-rises.html",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Capture the served page with capture_ui_page at 1920x1080. Set waitForSelector to #scene and use Replay, timed wait, and Pause actions to capture an emergence pose. Pass the returned asset ID as ui_demo props.assetId in upsert_shot, then check frame 30 with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 2,
+        "totalBytes": 64485,
+        "primaryFormats": [
+          ".html"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=346893, canvas=1, svg=0, text=204, errs=0"
+      }
+    },
+    {
+      "rank": 7,
+      "id": "07-softie-webgpu-physics",
+      "category": "3d-modeling",
+      "title": "Softie WebGPU — Real-Time Soft-Body 3D Physics & Shaders",
+      "creator": "yuanyang749",
+      "modelOrigin": "GPT-6-Astra",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 24,
+        "technicalDepth": 23,
+        "reusability": 20,
+        "frontierSignal": 16,
+        "total": 83
+      },
+      "techStack": [
+        "Three.js 0.185",
+        "WebGPU",
+        "Three.js Shading Language (TSL)",
+        "JavaScript",
+        "Vite 8",
+        "Web Audio API"
+      ],
+      "tags": [
+        "soft-body",
+        "webgpu",
+        "procedural-geometry",
+        "gel-material",
+        "spring-physics",
+        "pointer-interaction"
+      ],
+      "relativeDir": "presets/library/3d-modeling/07-softie-webgpu-physics",
+      "readmePath": "presets/library/3d-modeling/07-softie-webgpu-physics/README.md",
+      "metaPath": "presets/library/3d-modeling/07-softie-webgpu-physics/meta.json",
+      "entryPoint": "presets/library/3d-modeling/07-softie-webgpu-physics/source/index.html",
+      "previewImage": "presets/library/3d-modeling/07-softie-webgpu-physics/preview/preview.png",
+      "repoUrl": "https://github.com/yuanyang749/softie-webgpu",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/yuanyang749/softie-webgpu",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "On the VideoCreator host, serve Softie with Vite and use a configured Chromium executable with native WebGPU available in headless mode. Call capture_ui_page in the target project with url http://127.0.0.1:5173/, width 1440, height 900, waitForSelector body:has(#loading[hidden]) #renderer-status[data-state='ready'] and waitMs 1800. Put the returned asset.id in the props.assetId of a template shot with componentId ui_demo with upsert_shot and check the framing with render_shot_still at frame 0."
+      },
+      "filesSummary": {
+        "fileCount": 83,
+        "totalBytes": 17320450,
+        "primaryFormats": [
+          ".js",
+          ".webp",
+          ".png",
+          ".mjs",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=10285, canvas=2, svg=9, text=238, errs=3"
+      }
+    },
+    {
+      "rank": 8,
+      "id": "08-living-greifswald-3d",
+      "category": "3d-modeling",
+      "title": "Living Greifswald — Procedural 3D Historic City Scene",
+      "creator": "Leichtbier",
+      "modelOrigin": "Claude-Opus",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 24,
+        "technicalDepth": 21,
+        "reusability": 20,
+        "frontierSignal": 16,
+        "total": 81
+      },
+      "techStack": [
+        "JavaScript ES modules",
+        "Three.js 0.170.0",
+        "WebGL",
+        "GLSL",
+        "glTF 2.0 (GLB)",
+        "Blender Python",
+        "NumPy",
+        "Pillow"
+      ],
+      "tags": [
+        "procedural-architecture",
+        "historic-square",
+        "glb",
+        "bloom",
+        "collider-proxies",
+        "seagull-animation",
+        "day-evening-lighting"
+      ],
+      "relativeDir": "presets/library/3d-modeling/08-living-greifswald-3d",
+      "readmePath": "presets/library/3d-modeling/08-living-greifswald-3d/README.md",
+      "metaPath": "presets/library/3d-modeling/08-living-greifswald-3d/meta.json",
+      "entryPoint": "presets/library/3d-modeling/08-living-greifswald-3d/source/app/index.html",
+      "previewImage": "presets/library/3d-modeling/08-living-greifswald-3d/preview/preview.png",
+      "repoUrl": "https://github.com/Leichtbier/living-greifswald",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/Leichtbier/living-greifswald",
+      "videoCreatorIntegration": {
+        "recommendedUse": "model_3d_showcase",
+        "notes": "Import source/model/fischerbrunnen.glb with import_asset using kind model_3d and a stable assetId. Use upsert_shot with kind template, componentId model_3d_showcase and props.title and props.modelAssetId. Inspect multiple orbit frames with render_shot_still. Capture /app/?evening&demo with capture_ui_page and waitForSelector body:has(#loading.done) canvas for the original lighting and gull animation."
+      },
+      "filesSummary": {
+        "fileCount": 33,
+        "totalBytes": 11263411,
+        "primaryFormats": [
+          ".py",
+          ".js",
+          ".md",
+          ".png",
+          ".glb"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=1368896, canvas=1, svg=2, text=271, errs=0"
+      }
+    },
+    {
+      "rank": 9,
+      "id": "09-cpp-3d-styles-cinema",
+      "category": "video-motion",
+      "title": "C++ 3D Styles — 630 Procedural Animation Styles & 15 Films",
+      "creator": "petergpt",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "X-Twitter",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 25,
+        "reusability": 24,
+        "frontierSignal": 20,
+        "total": 98
+      },
+      "techStack": [
+        "C++20",
+        "Python",
+        "SQLite",
+        "FFmpeg",
+        "JavaScript"
+      ],
+      "tags": [
+        "procedural-animation",
+        "cpu-rendering",
+        "surface-shading",
+        "camera-motion",
+        "short-films"
+      ],
+      "relativeDir": "presets/library/video-motion/09-cpp-3d-styles-cinema",
+      "readmePath": "presets/library/video-motion/09-cpp-3d-styles-cinema/README.md",
+      "metaPath": "presets/library/video-motion/09-cpp-3d-styles-cinema/meta.json",
+      "entryPoint": "presets/library/video-motion/09-cpp-3d-styles-cinema/source/examples/wet-enamel/main.cpp",
+      "previewImage": "",
+      "repoUrl": "https://github.com/petergpt/cpp-3d-styles",
+      "demoUrl": "https://cpp-3d-styles.petergostev.chatgpt.site/",
+      "sourceUrl": "https://github.com/petergpt/cpp-3d-styles",
+      "videoCreatorIntegration": {
+        "recommendedUse": "custom_shot_reference",
+        "notes": "Render frames 36 and 143 of the wet-enamel example and convert them to PNG. Use import_asset with kind=image. Bind one PNG to the ui_demo template's assetId and render_shot_still. For original motion, use upsert_shot and write_custom_shot to adapt the shutter timing and compare renders at the same key poses."
+      },
+      "filesSummary": {
+        "fileCount": 5690,
+        "totalBytes": 37350101,
+        "primaryFormats": [
+          ".hpp",
+          ".h",
+          ".json",
+          ".cpp",
+          ".sh"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 10,
+      "id": "10-china-viral-promo-film",
+      "category": "video-motion",
+      "title": "China — Million-View Viral AI Code Promo Film & Workflow",
+      "creator": "zahT3",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "X-Twitter",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 23,
+        "reusability": 24,
+        "frontierSignal": 19,
+        "total": 94
+      },
+      "techStack": [
+        "Python 3.11",
+        "NumPy",
+        "OpenCV",
+        "Pillow",
+        "FFmpeg",
+        "Blender",
+        "HTML",
+        "JavaScript"
+      ],
+      "tags": [
+        "promo-film",
+        "match-cut",
+        "procedural-animation",
+        "retiming",
+        "production-workflow"
+      ],
+      "relativeDir": "presets/library/video-motion/10-china-viral-promo-film",
+      "readmePath": "presets/library/video-motion/10-china-viral-promo-film/README.md",
+      "metaPath": "presets/library/video-motion/10-china-viral-promo-film/meta.json",
+      "entryPoint": "presets/library/video-motion/10-china-viral-promo-film/source/docs/workflow-general-en.html",
+      "previewImage": "presets/library/video-motion/10-china-viral-promo-film/preview/preview.png",
+      "repoUrl": "https://github.com/zahT3/china",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/zahT3/china",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Use capture_ui_page with the bundled workflow HTML as htmlContent and bind the returned asset ID to a ui_demo shot, then render_shot_still. For an original match-cut study, use upsert_shot with transition=cut and write_custom_shot for three original silhouettes with a shared crest at 50.5% of frame height. Check frames on both sides of each cut."
+      },
+      "filesSummary": {
+        "fileCount": 129,
+        "totalBytes": 4197906,
+        "primaryFormats": [
+          ".py",
+          ".txt",
+          ".json",
+          ".md",
+          ".sh"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=100607, canvas=0, svg=3, text=5339, errs=0"
+      }
+    },
+    {
+      "rank": 11,
+      "id": "11-crimson-loong-90s-film",
+      "category": "video-motion",
+      "title": "Crimson Loong (赤龍) — 90-Second 3D Dragon Film in One HTML",
+      "creator": "ChetasLua",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "Custom-Public-Attribution",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 24,
+        "reusability": 22,
+        "frontierSignal": 18,
+        "total": 93
+      },
+      "techStack": [
+        "Three.js r180",
+        "WebGL 2",
+        "GLSL",
+        "JavaScript",
+        "Web Audio API",
+        "Web Workers"
+      ],
+      "tags": [
+        "procedural-animation",
+        "dragon",
+        "cinematic",
+        "browser-film",
+        "shader"
+      ],
+      "relativeDir": "presets/library/video-motion/11-crimson-loong-90s-film",
+      "readmePath": "presets/library/video-motion/11-crimson-loong-90s-film/README.md",
+      "metaPath": "presets/library/video-motion/11-crimson-loong-90s-film/meta.json",
+      "entryPoint": "presets/library/video-motion/11-crimson-loong-90s-film/source/index.html",
+      "previewImage": "presets/library/video-motion/11-crimson-loong-90s-film/preview/preview.png",
+      "repoUrl": "https://github.com/ChetasLua/crimson-loong",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/ChetasLua/crimson-loong",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Create a 16:9 project. Serve source/ on localhost and capture index.html?pause at 1920×1080. Bind the PNG asset ID to props.assetId on a ui_demo shot using upsert_shot. Check frame 0 with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 44,
+        "totalBytes": 12550918,
+        "primaryFormats": [
+          ".js",
+          ".jpg",
+          ".py",
+          ".html",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=124439, canvas=1, svg=0, text=136, errs=0"
+      }
+    },
+    {
+      "rank": 12,
+      "id": "12-castle-cinematic-3d",
+      "category": "video-motion",
+      "title": "Castle Cinematic — Procedural 3D Fly-Through Short Film",
+      "creator": "Leonxlnx",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 23,
+        "reusability": 23,
+        "frontierSignal": 18,
+        "total": 92
+      },
+      "techStack": [
+        "Blender 5.2",
+        "Python",
+        "EEVEE",
+        "PowerShell 7",
+        "FFmpeg"
+      ],
+      "tags": [
+        "procedural-modeling",
+        "gothic",
+        "fly-through",
+        "cinematic",
+        "blender"
+      ],
+      "relativeDir": "presets/library/video-motion/12-castle-cinematic-3d",
+      "readmePath": "presets/library/video-motion/12-castle-cinematic-3d/README.md",
+      "metaPath": "presets/library/video-motion/12-castle-cinematic-3d/meta.json",
+      "entryPoint": "presets/library/video-motion/12-castle-cinematic-3d/source/build.py",
+      "previewImage": "",
+      "repoUrl": "https://github.com/Leonxlnx/castle-cinematic",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/Leonxlnx/castle-cinematic",
+      "videoCreatorIntegration": {
+        "recommendedUse": "custom_shot_reference",
+        "notes": "Render the hero PNG in Blender. Call import_asset with kind image and ID castle-hero. Use upsert_shot and write_custom_shot to compose the PNG in a 96-frame shot at 24 fps, then check frames 0, 48 and 95 with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 59,
+        "totalBytes": 3341070,
+        "primaryFormats": [
+          ".py",
+          ".ps1",
+          ".jpg",
+          ".md",
+          ".txt"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 13,
+      "id": "13-room-at-dawn-film",
+      "category": "video-motion",
+      "title": "Room at Dawn — Photoreal Procedural Bedroom Film in Three.js",
+      "creator": "Leonxlnx",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 23,
+        "reusability": 22,
+        "frontierSignal": 18,
+        "total": 91
+      },
+      "techStack": [
+        "Three.js",
+        "WebGL",
+        "Vite",
+        "Canvas 2D",
+        "Web Workers",
+        "three-mesh-bvh",
+        "N8AO",
+        "Puppeteer",
+        "FFmpeg"
+      ],
+      "tags": [
+        "cinematic",
+        "procedural-geometry",
+        "baked-lighting",
+        "path-tracing",
+        "hdr10"
+      ],
+      "relativeDir": "presets/library/video-motion/13-room-at-dawn-film",
+      "readmePath": "presets/library/video-motion/13-room-at-dawn-film/README.md",
+      "metaPath": "presets/library/video-motion/13-room-at-dawn-film/meta.json",
+      "entryPoint": "presets/library/video-motion/13-room-at-dawn-film/source/index.html",
+      "previewImage": "presets/library/video-motion/13-room-at-dawn-film/preview/preview.png",
+      "repoUrl": "https://github.com/Leonxlnx/room-at-dawn",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/Leonxlnx/room-at-dawn",
+      "videoCreatorIntegration": {
+        "recommendedUse": "custom_shot_reference",
+        "notes": "Create a VideoCreator project, import source/docs/media/hero.jpg as an image asset, and use upsert_shot to set a title_card shot's backdropAssetId to the returned asset ID. Run render_shot_still on the shot to check contrast. For a fresh camera angle, generate a named-camera JPEG with npm run shot -- wide after baking and import it the same way."
+      },
+      "filesSummary": {
+        "fileCount": 46,
+        "totalBytes": 2700384,
+        "primaryFormats": [
+          ".js",
+          ".jpg",
+          ".mjs",
+          ".md",
+          ".json"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "root-mounted CDP capture bytes=7533, pageErrors=1"
+      }
+    },
+    {
+      "rank": 14,
+      "id": "14-motion-canvas-examples",
+      "category": "video-motion",
+      "title": "Motion Canvas Official Programmatic Animation Templates",
+      "creator": "motion-canvas",
+      "modelOrigin": "Open-Source-Craft",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 26,
+        "technicalDepth": 24,
+        "reusability": 24,
+        "frontierSignal": 16,
+        "total": 90
+      },
+      "techStack": [
+        "Motion Canvas",
+        "TypeScript",
+        "TSX",
+        "Vite",
+        "npm Workspaces",
+        "Three.js",
+        "GLSL",
+        "Lezer"
+      ],
+      "tags": [
+        "programmatic-animation",
+        "motion-graphics",
+        "parallax",
+        "deferred-lighting",
+        "code-animation"
+      ],
+      "relativeDir": "presets/library/video-motion/14-motion-canvas-examples",
+      "readmePath": "presets/library/video-motion/14-motion-canvas-examples/README.md",
+      "metaPath": "presets/library/video-motion/14-motion-canvas-examples/meta.json",
+      "entryPoint": "presets/library/video-motion/14-motion-canvas-examples/source/examples/logo/src/project.ts",
+      "previewImage": "",
+      "repoUrl": "https://github.com/motion-canvas/examples",
+      "demoUrl": "https://motioncanvas.io/",
+      "sourceUrl": "https://github.com/motion-canvas/examples",
+      "videoCreatorIntegration": {
+        "recommendedUse": "custom_shot_reference",
+        "notes": "Use the Logo scene as timing and compositing reference. Create a four-second, 30 fps custom shot through create_project and upsert_shot. Translate generator timing to Remotion useCurrentFrame in write_custom_shot and check frames 0, 30, 60, 90, 119 with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 276,
+        "totalBytes": 7045721,
+        "primaryFormats": [
+          ".tsx",
+          ".meta",
+          ".ts",
+          ".png",
+          ".svg"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 15,
+      "id": "15-last-good-pelican-short",
+      "category": "video-motion",
+      "title": "The Last Good Pelican — 60s Hand-Drawn 2D Animated Short in Code",
+      "creator": "ChetasLua",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 25,
+        "technicalDepth": 21,
+        "reusability": 22,
+        "frontierSignal": 18,
+        "total": 86
+      },
+      "techStack": [
+        "JavaScript",
+        "HTML5 Canvas 2D",
+        "Web Audio API",
+        "Node.js"
+      ],
+      "tags": [
+        "canvas-2d",
+        "hand-drawn-look",
+        "procedural-gouache",
+        "multiplane-parallax",
+        "character-rigging",
+        "synthesized-foley",
+        "frame-seeking"
+      ],
+      "relativeDir": "presets/library/video-motion/15-last-good-pelican-short",
+      "readmePath": "presets/library/video-motion/15-last-good-pelican-short/README.md",
+      "metaPath": "presets/library/video-motion/15-last-good-pelican-short/meta.json",
+      "entryPoint": "presets/library/video-motion/15-last-good-pelican-short/source/pelican.html",
+      "previewImage": "presets/library/video-motion/15-last-good-pelican-short/preview/preview.png",
+      "repoUrl": "https://github.com/ChetasLua/the-last-good-pelican-fable-5.2",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/ChetasLua/the-last-good-pelican-fable-5.2",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Capture /pelican.html?frame=1410 with capture_ui_page at 1920x1080 after the canvas paints. Pass its assetId to a ui_demo shot through upsert_shot and sample it with render_shot_still. Use authorized frame exports and separate audio for a moving edit."
+      },
+      "filesSummary": {
+        "fileCount": 24,
+        "totalBytes": 1318266,
+        "primaryFormats": [
+          ".js",
+          ".md",
+          ".mjs",
+          ".sh",
+          ".html"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "root-mounted CDP capture bytes=1014799, pageErrors=0"
+      }
+    },
+    {
+      "rank": 16,
+      "id": "16-motionvideo-ai-templates",
+      "category": "video-motion",
+      "title": "MotionVideo.xyz — AI Motion Graphics Templates & Agent Skills",
+      "creator": "motionvideohq",
+      "modelOrigin": "Multi-Model",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 25,
+        "technicalDepth": 22,
+        "reusability": 24,
+        "frontierSignal": 17,
+        "total": 88
+      },
+      "techStack": [
+        "Remotion 4.0.536",
+        "React 19",
+        "TypeScript",
+        "Tailwind CSS 4",
+        "Playwright",
+        "Node.js",
+        "Python",
+        "FFmpeg"
+      ],
+      "tags": [
+        "remotion",
+        "motion-templates",
+        "kinetic-typography",
+        "ui-capture",
+        "spring-transitions",
+        "frame-timed-audio"
+      ],
+      "relativeDir": "presets/library/video-motion/16-motionvideo-ai-templates",
+      "readmePath": "presets/library/video-motion/16-motionvideo-ai-templates/README.md",
+      "metaPath": "presets/library/video-motion/16-motionvideo-ai-templates/meta.json",
+      "entryPoint": "presets/library/video-motion/16-motionvideo-ai-templates/source/apps/videos/src/index.ts",
+      "previewImage": "",
+      "repoUrl": "https://github.com/motionvideohq/motionvideo.xyz",
+      "demoUrl": "https://motionvideo.xyz",
+      "sourceUrl": "https://github.com/motionvideohq/motionvideo.xyz",
+      "videoCreatorIntegration": {
+        "recommendedUse": "remotion_template",
+        "notes": "In VideoCreator, create a custom shot with upsert_shot and implement frame-timed text selection and reveal with write_custom_shot using React and remotion. For UI imagery, capture your running page with capture_ui_page and bind the returned asset to a ui_demo shot. Sample cut points with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 87,
+        "totalBytes": 2128296,
+        "primaryFormats": [
+          ".tsx",
+          ".json",
+          ".md",
+          ".ts",
+          ".mdx"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 17,
+      "id": "17-comfyui-2026-image-vector",
+      "commercialSafe": false,
+      "category": "image-gen-templates",
+      "title": "ComfyUI Official 2026 Image, Edit, Vector SVG & Upscale Pack",
+      "creator": "Comfy-Org",
+      "modelOrigin": "Open-Source-Craft",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 24,
+        "reusability": 25,
+        "frontierSignal": 17,
+        "total": 93
+      },
+      "techStack": [
+        "ComfyUI",
+        "Z-Image-Turbo",
+        "Qwen Image 2.1",
+        "Krea-2 Turbo",
+        "Ideogram 4.6",
+        "Ideogram Vector 1 API",
+        "OpenAI GPT Image SVG API",
+        "Recraft V4.1 API",
+        "RMBG 3.0",
+        "SeedVR2"
+      ],
+      "tags": [
+        "text-to-image",
+        "reference-image-editing",
+        "svg-export",
+        "palette-control",
+        "alpha-matting",
+        "image-upscaling"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/17-comfyui-2026-image-vector",
+      "readmePath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/README.md",
+      "metaPath": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/17-comfyui-2026-image-vector/source/workflows/image_z_image_turbo.json",
+      "previewImage": "",
+      "repoUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "videoCreatorIntegration": {
+        "recommendedUse": "comfyui_workflow",
+        "notes": "Run the workflow in ComfyUI or through a configured comfy-mcp run_workflow tool using its supported prompt format. Use import_reference with promoteToAsset and bindToShotProp to bind a chosen PNG to an image-capable shot, then call render_shot_still. Rasterize SVG at the target size before importing it as a diffusion reference."
+      },
+      "filesSummary": {
+        "fileCount": 11,
+        "totalBytes": 376621,
+        "primaryFormats": [
+          ".json"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 18,
+      "id": "18-comfyui-2026-brand-product",
+      "commercialSafe": false,
+      "category": "image-gen-templates",
+      "title": "ComfyUI Official 2026 Commercial Product, 9-Grid Ads & 360 HDR Pack",
+      "creator": "Comfy-Org",
+      "modelOrigin": "Open-Source-Craft",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 23,
+        "reusability": 25,
+        "frontierSignal": 17,
+        "total": 92
+      },
+      "techStack": [
+        "ComfyUI",
+        "Gemini Image Partner Nodes",
+        "ComfyUI-KJNodes",
+        "ComfyUI_essentials",
+        "Qwen Image 2512",
+        "SeedVR2",
+        "Kling",
+        "Wan 2.1 VACE",
+        "Depth Anything V2"
+      ],
+      "tags": [
+        "product-photography",
+        "nine-grid-ads",
+        "product-mockups",
+        "panorama",
+        "sprite-sheets",
+        "product-video"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/18-comfyui-2026-brand-product",
+      "readmePath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/README.md",
+      "metaPath": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/18-comfyui-2026-brand-product/source/workflows/templates-9grid_social_media-v2.0.json",
+      "previewImage": "",
+      "repoUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "videoCreatorIntegration": {
+        "recommendedUse": "comfyui_workflow",
+        "notes": "Run the 9-grid graph and export the nine PNG crops. Import chosen tiles with import_asset and sequence them in a custom shot using write_custom_shot. Check crop alignment with render_shot_still. The panorama graph exports a PNG background."
+      },
+      "filesSummary": {
+        "fileCount": 11,
+        "totalBytes": 821737,
+        "primaryFormats": [
+          ".json"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 19,
+      "id": "19-comfyui-2026-video-3d",
+      "commercialSafe": false,
+      "category": "image-gen-templates",
+      "title": "ComfyUI Official 2026 Video (Wan 2.2 / LTX 2.5) & 3D (Hunyuan3D / Trellis 2) Pack",
+      "creator": "Comfy-Org",
+      "modelOrigin": "Open-Source-Craft",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 26,
+        "technicalDepth": 24,
+        "reusability": 24,
+        "frontierSignal": 17,
+        "total": 91
+      },
+      "techStack": [
+        "ComfyUI",
+        "Wan 2.2 I2V 14B",
+        "LightX2V LoRA",
+        "LTX-2.3",
+        "LTX-2.5",
+        "MiniMax H3",
+        "Hunyuan3D 2.1",
+        "Pixal3D",
+        "Trellis.2",
+        "MoGe",
+        "TripoSplat",
+        "Seed3D"
+      ],
+      "tags": [
+        "image-to-video",
+        "audio-video-latents",
+        "multiview-reconstruction",
+        "glb-export",
+        "texture-baking",
+        "gaussian-splatting"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/19-comfyui-2026-video-3d",
+      "readmePath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/README.md",
+      "metaPath": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/19-comfyui-2026-video-3d/source/workflows/video_wan2_2_14B_i2v.json",
+      "previewImage": "",
+      "repoUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/Comfy-Org/workflow_templates",
+      "videoCreatorIntegration": {
+        "recommendedUse": "comfyui_workflow",
+        "notes": "Import generated video with import_asset or import_reference. Import a Hunyuan3D GLB with import_asset, set props.modelAssetId to the returned asset ID on a model_3d_showcase shot, and call render_shot_still to inspect framing and lighting."
+      },
+      "filesSummary": {
+        "fileCount": 11,
+        "totalBytes": 674544,
+        "primaryFormats": [
+          ".json"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 20,
+      "id": "20-sprite-stacking-generator",
+      "category": "image-gen-templates",
+      "title": "Sprite Stacking — 4-View Pixel-Art to Fake-3D Asset Generator",
+      "creator": "danielwh2",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "X-Twitter",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 26,
+        "technicalDepth": 22,
+        "reusability": 22,
+        "frontierSignal": 20,
+        "total": 90
+      },
+      "techStack": [
+        "Python 3",
+        "Pillow",
+        "NumPy",
+        "HTML",
+        "JavaScript",
+        "Canvas 2D"
+      ],
+      "tags": [
+        "pixel-art",
+        "sprite-stacking",
+        "orthographic",
+        "voxel-carving",
+        "turntable",
+        "texture-export"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/20-sprite-stacking-generator",
+      "readmePath": "presets/library/image-gen-templates/20-sprite-stacking-generator/README.md",
+      "metaPath": "presets/library/image-gen-templates/20-sprite-stacking-generator/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/20-sprite-stacking-generator/source/skills/sprite-stacking/scripts/viewer.html",
+      "previewImage": "presets/library/image-gen-templates/20-sprite-stacking-generator/preview/preview.png",
+      "repoUrl": "https://github.com/danielwh2/sprite-stacking",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/danielwh2/sprite-stacking",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Serve the standalone viewer and call capture_ui_page on its HTTP URL in the target project with assetId sprite-stack, width 1280, height 720, and waitForSelector canvas#view. For a custom sprite, supply the self-contained HTML exported by the slicer as htmlContent instead of url. Set props.assetId to the captured asset ID in a ui_demo shot, then call render_shot_still for that shot."
+      },
+      "filesSummary": {
+        "fileCount": 15,
+        "totalBytes": 3755533,
+        "primaryFormats": [
+          ".gif",
+          ".html",
+          ".js",
+          ".md",
+          ".mjs",
+          ".png",
+          ".py"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=24278, canvas=1, svg=0, text=341, errs=0"
+      }
+    },
+    {
+      "rank": 21,
+      "id": "21-holo-card-studio",
+      "category": "image-gen-templates",
+      "title": "Holo Card Studio — Interactive Holographic Foil Card Generator",
+      "creator": "EverettFish",
+      "modelOrigin": "Multi-Model",
+      "sourcePlatform": "GitHub",
+      "license": "Custom-Public-Attribution",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 21,
+        "reusability": 23,
+        "frontierSignal": 18,
+        "total": 89
+      },
+      "techStack": [
+        "Python 3",
+        "Pillow",
+        "Blender",
+        "Node.js",
+        "Three.js 0.180.0",
+        "WebGL",
+        "GLSL",
+        "glTF/GLB"
+      ],
+      "tags": [
+        "holographic-foil",
+        "collectible-card",
+        "lenticular",
+        "parallax",
+        "layered-artwork",
+        "three-js",
+        "blender"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/21-holo-card-studio",
+      "readmePath": "presets/library/image-gen-templates/21-holo-card-studio/README.md",
+      "metaPath": "presets/library/image-gen-templates/21-holo-card-studio/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/21-holo-card-studio/source/scripts/run_pipeline.py",
+      "previewImage": "",
+      "repoUrl": "https://github.com/EverettFish/holo-card-studio",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/EverettFish/holo-card-studio",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Build and serve the generated Three.js viewer so the capture retains the angle-dependent foil and texture compositing. Call capture_ui_page on http://127.0.0.1:4173/ in the target project with assetId holo-front and waitForSelector #stage:has(canvas):not(:has(#loading)). Bind the result to props.assetId on a ui_demo shot, then call render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 58,
+        "totalBytes": 244446,
+        "primaryFormats": [
+          ".css",
+          ".html",
+          ".js",
+          ".json",
+          ".md",
+          ".mjs",
+          ".py",
+          ".yaml"
+        ]
+      },
+      "browserQa": {
+        "mode": "non_html_or_cli",
+        "passed": null,
+        "note": "Verified via static JSON/Python/C++/TS checks."
+      }
+    },
+    {
+      "rank": 22,
+      "id": "22-openshanshui-ink-art",
+      "category": "image-gen-templates",
+      "title": "OpenShanshui — Procedural Chinese Ink Shanshui Generator",
+      "creator": "flowith-ai",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "X-Twitter",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 22,
+        "reusability": 21,
+        "frontierSignal": 19,
+        "total": 90
+      },
+      "techStack": [
+        "Three.js",
+        "WebGL",
+        "GLSL",
+        "Blender Cycles",
+        "Python",
+        "NumPy",
+        "OpenCV",
+        "FFmpeg"
+      ],
+      "tags": [
+        "shanshui",
+        "ink-wash",
+        "camera-flight",
+        "billboards",
+        "glsl",
+        "compositing"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/22-openshanshui-ink-art",
+      "readmePath": "presets/library/image-gen-templates/22-openshanshui-ink-art/README.md",
+      "metaPath": "presets/library/image-gen-templates/22-openshanshui-ink-art/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/22-openshanshui-ink-art/source/examples/web/index.html",
+      "previewImage": "presets/library/image-gen-templates/22-openshanshui-ink-art/preview/preview.png",
+      "repoUrl": "https://github.com/flowith-ai/OpenShanshui",
+      "demoUrl": "https://flowith-ai.github.io/OpenShanshui/examples/",
+      "sourceUrl": "https://github.com/flowith-ai/OpenShanshui",
+      "videoCreatorIntegration": {
+        "recommendedUse": "remotion_template",
+        "notes": "Create a 16:9 motion_poster project. Use import_asset with kind=image, assetId=ink-blue-green and the absolute path to source/docs/stills/still-9.5s.jpg. Use upsert_shot with componentId=title_card and props.backdropAssetId=ink-blue-green. Inspect frame 60 of the 120-frame shot with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 46,
+        "totalBytes": 18874321,
+        "primaryFormats": [
+          ".png",
+          ".svg",
+          ".jpg",
+          ".py",
+          ".json",
+          ".md",
+          ".html",
+          ".sh",
+          ".webp"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=208779, canvas=1, svg=0, text=184, errs=70"
+      }
+    },
+    {
+      "rank": 23,
+      "id": "23-joka-hd-poster-studio",
+      "category": "image-gen-templates",
+      "title": "Joka — Instant Text-to-HD Editorial Poster Studio",
+      "creator": "joeseesun",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "X-Twitter",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 25,
+        "technicalDepth": 21,
+        "reusability": 23,
+        "frontierSignal": 17,
+        "total": 86
+      },
+      "techStack": [
+        "React",
+        "TypeScript",
+        "Vite",
+        "Canvas 2D",
+        "Tailwind CSS",
+        "Go",
+        "MyGo",
+        "Bun"
+      ],
+      "tags": [
+        "poster-design",
+        "markdown",
+        "cjk-typography",
+        "canvas-2d",
+        "png-export",
+        "slide-editor"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/23-joka-hd-poster-studio",
+      "readmePath": "presets/library/image-gen-templates/23-joka-hd-poster-studio/README.md",
+      "metaPath": "presets/library/image-gen-templates/23-joka-hd-poster-studio/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/23-joka-hd-poster-studio/source/index.html",
+      "previewImage": "",
+      "repoUrl": "https://github.com/joeseesun/joka",
+      "demoUrl": "https://joka.qiaomu.ai/",
+      "sourceUrl": "https://github.com/joeseesun/joka",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Start the Vite studio. Use capture_ui_page with url=http://127.0.0.1:5173/, width=1440, height=900, waitForSelector=.joka-stage-bg canvas and assetId=joka-interface. Set props.assetId=joka-interface on a ui_demo shot and run render_shot_still at frame 60. For an isolated poster, import the exported PNG as kind=image."
+      },
+      "filesSummary": {
+        "fileCount": 234,
+        "totalBytes": 19141995,
+        "primaryFormats": [
+          ".ts",
+          ".tsx",
+          ".go",
+          ".md",
+          ".png",
+          ".txt",
+          ".woff2",
+          ".json",
+          ".css",
+          ".html",
+          ".jpg",
+          ".js",
+          ".yaml",
+          ".gz",
+          ".lock",
+          ".mod",
+          ".sum",
+          ".webmanifest",
+          ".xml",
+          ".yml"
+        ]
+      },
+      "browserQa": {
+        "mode": "vite_source_project",
+        "passed": true,
+        "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
+      }
+    },
+    {
+      "rank": 24,
+      "id": "24-godzilla-canvas-posters",
+      "commercialSafe": false,
+      "category": "image-gen-templates",
+      "title": "Godzilla Nights — Procedural Animated Canvas Posters & Art",
+      "creator": "ChetasLua",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 24,
+        "technicalDepth": 20,
+        "reusability": 21,
+        "frontierSignal": 16,
+        "total": 81
+      },
+      "techStack": [
+        "JavaScript",
+        "Canvas 2D",
+        "HTML",
+        "CSS",
+        "Python",
+        "Node.js"
+      ],
+      "tags": [
+        "animated-posters",
+        "canvas-2d",
+        "procedural",
+        "seeded-noise",
+        "deterministic-capture",
+        "fan-art"
+      ],
+      "relativeDir": "presets/library/image-gen-templates/24-godzilla-canvas-posters",
+      "readmePath": "presets/library/image-gen-templates/24-godzilla-canvas-posters/README.md",
+      "metaPath": "presets/library/image-gen-templates/24-godzilla-canvas-posters/meta.json",
+      "entryPoint": "presets/library/image-gen-templates/24-godzilla-canvas-posters/source/index.html",
+      "previewImage": "presets/library/image-gen-templates/24-godzilla-canvas-posters/preview/preview.png",
+      "repoUrl": "https://github.com/ChetasLua/godzilla-nights",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/ChetasLua/godzilla-nights",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "For a 9:16 study project, use capture_ui_page with url=http://127.0.0.1:8024/index.html?cap&p=2&t=3.5&w=800, width=800, height=1600, and assetId=violet-beam-3500. Set props.backdropAssetId=violet-beam-3500 on a title_card shot. Use render_shot_still at frame 45 to inspect crop and legibility."
+      },
+      "filesSummary": {
+        "fileCount": 15,
+        "totalBytes": 1112437,
+        "primaryFormats": [
+          ".js",
+          ".html",
+          ".mjs",
+          ".jpg",
+          ".md",
+          ".py"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=886731, canvas=4, svg=0, text=175, errs=0"
+      }
+    },
+    {
+      "rank": 25,
+      "id": "25-windward-island-3d",
+      "category": "web-games-interactive",
+      "title": "Windward — Walk, Dive & Fly Through a Procedural 3D Island",
+      "creator": "jordanz00",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 24,
+        "reusability": 23,
+        "frontierSignal": 19,
+        "total": 95
+      },
+      "techStack": [
+        "JavaScript",
+        "HTML",
+        "CSS",
+        "WebGPU",
+        "WGSL",
+        "Web Audio API"
+      ],
+      "tags": [
+        "procedural-island",
+        "spectral-ocean",
+        "shoreline-fluid",
+        "webgpu",
+        "volumetric-clouds",
+        "fly-through"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/25-windward-island-3d",
+      "readmePath": "presets/library/web-games-interactive/25-windward-island-3d/README.md",
+      "metaPath": "presets/library/web-games-interactive/25-windward-island-3d/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/25-windward-island-3d/source/index.html",
+      "previewImage": "presets/library/web-games-interactive/25-windward-island-3d/preview/preview.png",
+      "repoUrl": "https://github.com/jordanz00/Windward",
+      "demoUrl": "https://jordanz00.github.io/Windward/",
+      "sourceUrl": "https://github.com/jordanz00/Windward",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Use capture_ui_page at http://127.0.0.1:4177/index.html?shot=1&vp=1 (or vp=6 for coral), waitForSelector body.playing #c and waitMs 1500. Inspect the image for the rendered scene, then set componentId ui_demo and props.assetId from asset.id with upsert_shot and check with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 229,
+        "totalBytes": 14955546,
+        "primaryFormats": [
+          ".md",
+          ".jpg",
+          ".mjs",
+          ".js",
+          ".mdc"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=81504, canvas=1, svg=0, text=798, errs=0"
+      }
+    },
+    {
+      "rank": 26,
+      "id": "26-brushwild-procedural-rpg",
+      "category": "web-games-interactive",
+      "title": "Brushwild — Procedural Open-World 3D RPG in One HTML File",
+      "creator": "kevintngo",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 24,
+        "reusability": 23,
+        "frontierSignal": 19,
+        "total": 95
+      },
+      "techStack": [
+        "TypeScript",
+        "JavaScript",
+        "Preact",
+        "Preact Signals",
+        "Vite",
+        "WebGL 2",
+        "GLSL ES 3.00",
+        "Vitest"
+      ],
+      "tags": [
+        "procedural-rpg",
+        "pencil-shading",
+        "webgl2",
+        "character-creator",
+        "seeded-world",
+        "touch-controls"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/26-brushwild-procedural-rpg",
+      "readmePath": "presets/library/web-games-interactive/26-brushwild-procedural-rpg/README.md",
+      "metaPath": "presets/library/web-games-interactive/26-brushwild-procedural-rpg/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/26-brushwild-procedural-rpg/source/index.html",
+      "previewImage": "",
+      "repoUrl": "https://github.com/kevintngo/procedural-rpg",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/kevintngo/procedural-rpg",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Use capture_ui_page on http://127.0.0.1:5173/?new and wait for .title-card.create. For gameplay, add a click on .title-card.create .pair .primary and wait for #status. Set ui_demo props.assetId from asset.id via upsert_shot and inspect with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 134,
+        "totalBytes": 7987871,
+        "primaryFormats": [
+          ".ts",
+          ".js",
+          ".jpg",
+          ".tsx",
+          ".png"
+        ]
+      },
+      "browserQa": {
+        "mode": "vite_source_project",
+        "passed": true,
+        "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
+      }
+    },
+    {
+      "rank": 27,
+      "id": "27-atlantis-underwater-flight",
+      "category": "web-games-interactive",
+      "title": "Atlantis — Fly Through a Procedural Underwater City",
+      "creator": "Noniv",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 23,
+        "reusability": 23,
+        "frontierSignal": 19,
+        "total": 94
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "WebGPU",
+        "WGSL",
+        "Web Audio API",
+        "Node.js",
+        "esbuild"
+      ],
+      "tags": [
+        "procedural-city",
+        "free-flight",
+        "instanced-geometry",
+        "deferred-lighting",
+        "canals",
+        "refraction"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/27-atlantis-underwater-flight",
+      "readmePath": "presets/library/web-games-interactive/27-atlantis-underwater-flight/README.md",
+      "metaPath": "presets/library/web-games-interactive/27-atlantis-underwater-flight/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/27-atlantis-underwater-flight/source/index.html",
+      "previewImage": "presets/library/web-games-interactive/27-atlantis-underwater-flight/preview/preview.png",
+      "repoUrl": "https://github.com/Noniv/atlantis",
+      "demoUrl": "https://noniv.github.io/atlantis/",
+      "sourceUrl": "https://github.com/Noniv/atlantis",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Serve the prebuilt HTML as documented. Use WebGPU-capable Chromium and call capture_ui_page at 1280x720 with url http://127.0.0.1:8027/index.html?auto&lv=1&w=1280&h=720, waitForSelector 'body.g #c' and assetId 'atlantis-viewpoint-5'. Bind the returned asset.id to props.assetId in a ui_demo template shot and call render_shot_still at a frame within the shot duration."
+      },
+      "filesSummary": {
+        "fileCount": 36,
+        "totalBytes": 18095535,
+        "primaryFormats": [
+          ".js",
+          ".png",
+          ".jpg",
+          ".html",
+          ".json"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=277189, canvas=1, svg=2, text=213, errs=1"
+      }
+    },
+    {
+      "rank": 28,
+      "id": "28-cinderwatch-tower-defense",
+      "category": "web-games-interactive",
+      "title": "Cinderwatch — Isometric 3D Tower Defense in One HTML File",
+      "creator": "kevintngo",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 24,
+        "reusability": 22,
+        "frontierSignal": 19,
+        "total": 93
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "three.js r170",
+        "WebGL 2",
+        "GLSL",
+        "Canvas 2D",
+        "Web Audio API",
+        "Python 3"
+      ],
+      "tags": [
+        "tower-defense",
+        "isometric",
+        "procedural-layout",
+        "autoplay",
+        "tilt-shift",
+        "ordered-dithering"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/28-cinderwatch-tower-defense",
+      "readmePath": "presets/library/web-games-interactive/28-cinderwatch-tower-defense/README.md",
+      "metaPath": "presets/library/web-games-interactive/28-cinderwatch-tower-defense/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/28-cinderwatch-tower-defense/source/index.html",
+      "previewImage": "presets/library/web-games-interactive/28-cinderwatch-tower-defense/preview/preview.png",
+      "repoUrl": "https://github.com/kevintngo/cinderwatch",
+      "demoUrl": "https://kevintngo.github.io/cinderwatch/",
+      "sourceUrl": "https://github.com/kevintngo/cinderwatch",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Serve the prebuilt HTML as documented. Use WebGL 2-capable Chromium and call capture_ui_page at 1280x720 with url http://127.0.0.1:8028/index.html#seed=4&ff=30, waitForSelector 'body:not(:has(#load)) #gl', waitMs 500 and assetId 'cinderwatch-ashen-pass'. Bind the returned asset.id to props.assetId in a ui_demo template shot and call render_shot_still at a frame within the shot duration."
+      },
+      "filesSummary": {
+        "fileCount": 33,
+        "totalBytes": 3332863,
+        "primaryFormats": [
+          ".js",
+          ".jpg",
+          ".html",
+          ".md",
+          ".py"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=1457809, canvas=2, svg=0, text=0, errs=0"
+      }
+    },
+    {
+      "rank": 29,
+      "id": "29-papertrails-paper-world",
+      "category": "web-games-interactive",
+      "title": "Papertrails — Explore an Endless Procedural Paper 3D World",
+      "creator": "xikhar",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 23,
+        "reusability": 22,
+        "frontierSignal": 18,
+        "total": 91
+      },
+      "techStack": [
+        "JavaScript ES modules",
+        "Vite 8.3.8",
+        "Three.js 0.187.0",
+        "WebGL2",
+        "GLSL",
+        "glTF 2.0",
+        "Web Audio API"
+      ],
+      "tags": [
+        "papercraft",
+        "procedural-generation",
+        "wave-function-collapse",
+        "hinge-animation",
+        "tilt-shift",
+        "day-night"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/29-papertrails-paper-world",
+      "readmePath": "presets/library/web-games-interactive/29-papertrails-paper-world/README.md",
+      "metaPath": "presets/library/web-games-interactive/29-papertrails-paper-world/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/29-papertrails-paper-world/source/index.html",
+      "previewImage": "presets/library/web-games-interactive/29-papertrails-paper-world/preview/preview.png",
+      "repoUrl": "https://github.com/xikhar/papertrails",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/xikhar/papertrails",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Create a 16:9 project from tpl-ui-demo. Capture http://127.0.0.1:5273/?seed=7&quality=med&mute=1&hint=0 via capture_ui_page at 1600x900 with waitForSelector #atlas and waitMs 4500. Repeat with &night=1 and a distinct assetId. Write the returned asset ID to props.assetId of the ui-hero shot via set_shot_props. Call render_shot_still on ui-hero at frame 36 and inspect the paper folds, key lighting and traveller framing."
+      },
+      "filesSummary": {
+        "fileCount": 78,
+        "totalBytes": 27555712,
+        "primaryFormats": [
+          ".js",
+          ".png",
+          ".json",
+          ".jpg",
+          ".glb"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": false,
+        "note": "root-mounted CDP capture bytes=4258, pageErrors=1"
+      }
+    },
+    {
+      "rank": 30,
+      "id": "30-voxel-musou-3d-action",
+      "category": "web-games-interactive",
+      "title": "Voxel Musou — Dynasty Warriors-Style 3D Voxel Action Game",
+      "creator": "mike007jd",
+      "modelOrigin": "Claude-Opus",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 23,
+        "reusability": 22,
+        "frontierSignal": 18,
+        "total": 90
+      },
+      "techStack": [
+        "JavaScript ES modules",
+        "HTML5 import maps",
+        "CSS",
+        "Three.js r186",
+        "WebGL2",
+        "GLSL",
+        "Web Audio API"
+      ],
+      "tags": [
+        "voxel",
+        "action-game",
+        "instanced-crowds",
+        "fixed-timestep",
+        "programmatic-animation",
+        "post-processing"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/30-voxel-musou-3d-action",
+      "readmePath": "presets/library/web-games-interactive/30-voxel-musou-3d-action/README.md",
+      "metaPath": "presets/library/web-games-interactive/30-voxel-musou-3d-action/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/30-voxel-musou-3d-action/source/index.html",
+      "previewImage": "presets/library/web-games-interactive/30-voxel-musou-3d-action/preview/preview.png",
+      "repoUrl": "https://github.com/mike007jd/voxel-musou",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/mike007jd/voxel-musou",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Create a 16:9 project from tpl-ui-demo. Capture http://127.0.0.1:8000/?go=free&char=zhaoyun&map=changban&enemies=120 via capture_ui_page at 1600x900 with waitForSelector #hud:not([hidden]) and waitMs 2500. Write the returned asset ID to props.assetId of ui-hero via set_shot_props. Call render_shot_still on ui-hero at frame 36 and check the ink wipe, character framing and HUD readability."
+      },
+      "filesSummary": {
+        "fileCount": 130,
+        "totalBytes": 5665491,
+        "primaryFormats": [
+          ".js",
+          ".jpg",
+          ".mjs",
+          ".html",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=74699, canvas=11, svg=12, text=797, errs=0"
+      }
+    },
+    {
+      "rank": 31,
+      "id": "31-littlecity-sandbox-3d",
+      "category": "web-games-interactive",
+      "title": "Little City — Hand-Drawn 3D Sandbox City Builder",
+      "creator": "yaoderek",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 23,
+        "reusability": 21,
+        "frontierSignal": 18,
+        "total": 89
+      },
+      "techStack": [
+        "TypeScript",
+        "Three.js",
+        "Vite",
+        "HTML Canvas",
+        "WebGL"
+      ],
+      "tags": [
+        "city-builder",
+        "sandbox",
+        "procedural-geometry",
+        "ink-rendering",
+        "island-diorama",
+        "day-night-cycle"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/31-littlecity-sandbox-3d",
+      "readmePath": "presets/library/web-games-interactive/31-littlecity-sandbox-3d/README.md",
+      "metaPath": "presets/library/web-games-interactive/31-littlecity-sandbox-3d/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/31-littlecity-sandbox-3d/source/index.html",
+      "previewImage": "",
+      "repoUrl": "https://github.com/yaoderek/littlecity.io",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/yaoderek/littlecity.io",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Capture https://littlecity.io/ or the complete local upstream build with capture_ui_page. Use .lc-loading[data-state=done] to wait for startup on the documented local build. Set the captured asset ID in ui_demo props.assetId via upsert_shot, then call render_shot_still at frame 30. As a bundled still alternative, use import_asset on source/docs/readme/welcome.jpg."
+      },
+      "filesSummary": {
+        "fileCount": 357,
+        "totalBytes": 18874362,
+        "primaryFormats": [
+          ".webp",
+          ".jpg",
+          ".md",
+          ".mp4",
+          ".webm"
+        ]
+      },
+      "browserQa": {
+        "mode": "vite_source_project",
+        "passed": true,
+        "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
+      }
+    },
+    {
+      "rank": 32,
+      "id": "32-crispy-squish-tokyo-vps",
+      "category": "web-games-interactive",
+      "title": "Crispy Squish — 3D Soft-Body Squishy Toy (Tokyo VPS V2EX Discovery)",
+      "creator": "luogao",
+      "modelOrigin": "Open-Source-Craft",
+      "sourcePlatform": "Tokyo-VPS-Intel",
+      "license": "Custom-Public-Attribution",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 26,
+        "technicalDepth": 22,
+        "reusability": 22,
+        "frontierSignal": 17,
+        "total": 87
+      },
+      "techStack": [
+        "JavaScript ES modules",
+        "Galacean Engine 1.6.14",
+        "Three.js 0.187.0",
+        "WebGL",
+        "GLSL",
+        "Web Audio",
+        "Blender",
+        "Vite",
+        "esbuild"
+      ],
+      "tags": [
+        "soft-body",
+        "fracture",
+        "plastic-deformation",
+        "tactile-feedback",
+        "glb",
+        "webgl",
+        "wechat-minigame"
+      ],
+      "relativeDir": "presets/library/web-games-interactive/32-crispy-squish-tokyo-vps",
+      "readmePath": "presets/library/web-games-interactive/32-crispy-squish-tokyo-vps/README.md",
+      "metaPath": "presets/library/web-games-interactive/32-crispy-squish-tokyo-vps/meta.json",
+      "entryPoint": "presets/library/web-games-interactive/32-crispy-squish-tokyo-vps/source/index.html",
+      "previewImage": "presets/library/web-games-interactive/32-crispy-squish-tokyo-vps/preview/preview.png",
+      "repoUrl": "https://github.com/luogao/crispy-squish",
+      "demoUrl": "https://luogao.github.io/crispy-squish?toy=peach",
+      "sourceUrl": "https://www.v2ex.com/t/1264247",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Use capture_ui_page on the local app URL ending in /?toy=peach, at 1440 by 900, with waitForSelector #turn-toy:enabled. To show the rear view, add a click action on #turn-toy:enabled, then a wait action of 1100 ms. Set the captured asset ID in ui_demo props.assetId via upsert_shot, then call render_shot_still at frame 30."
+      },
+      "filesSummary": {
+        "fileCount": 141,
+        "totalBytes": 10820902,
+        "primaryFormats": [
+          ".mjs",
+          ".jpg",
+          ".js",
+          ".png",
+          ".webp"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "root-mounted CDP capture bytes=19591, pageErrors=1"
+      }
+    },
+    {
+      "rank": 33,
+      "id": "33-sakuga-vfx-ui-controls",
+      "category": "creative-ui-showcase",
+      "title": "Sakuga VFX — 31 Ordinary UI Controls That React Like Anime",
+      "creator": "finktheartist",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 24,
+        "reusability": 24,
+        "frontierSignal": 19,
+        "total": 96
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "Web Components",
+        "Canvas 2D",
+        "Node.js"
+      ],
+      "tags": [
+        "web-components",
+        "anime-vfx",
+        "microinteractions",
+        "canvas-2d",
+        "spring-animation",
+        "sprite-sheets"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/33-sakuga-vfx-ui-controls",
+      "readmePath": "presets/library/creative-ui-showcase/33-sakuga-vfx-ui-controls/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/33-sakuga-vfx-ui-controls/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/33-sakuga-vfx-ui-controls/source/index.html",
+      "previewImage": "presets/library/creative-ui-showcase/33-sakuga-vfx-ui-controls/preview/preview.png",
+      "repoUrl": "https://github.com/finktheartist/sakuga-vfx",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/finktheartist/sakuga-vfx",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Capture http://127.0.0.1:8033/button/ with capture_ui_page at 1280x720. For a second PNG, click sakuga-button#el via actions and wait 100 ms. Store the two results as separate assetIds, bind each to a ui_demo shot via props.assetId, and compare framing with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 132,
+        "totalBytes": 8720122,
+        "primaryFormats": [
+          ".html",
+          ".md",
+          ".js"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=85921, canvas=39, svg=0, text=5501, errs=0"
+      }
+    },
+    {
+      "rank": 34,
+      "id": "34-davinci-living-codex",
+      "category": "creative-ui-showcase",
+      "title": "Da Vinci's Living Codex — Sketch to Interactive 3D Exploded View",
+      "creator": "coding-nanami",
+      "modelOrigin": "Claude-Fable",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 24,
+        "reusability": 24,
+        "frontierSignal": 18,
+        "total": 95
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "Three.js",
+        "WebGL",
+        "GLSL",
+        "Web Audio API",
+        "esbuild"
+      ],
+      "tags": [
+        "procedural-geometry",
+        "exploded-view",
+        "webgl",
+        "technical-illustration",
+        "kinematics",
+        "interactive-book"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/34-davinci-living-codex",
+      "readmePath": "presets/library/creative-ui-showcase/34-davinci-living-codex/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/34-davinci-living-codex/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/34-davinci-living-codex/source/index.html",
+      "previewImage": "presets/library/creative-ui-showcase/34-davinci-living-codex/preview/preview.png",
+      "repoUrl": "https://github.com/coding-nanami/davinci-mechanics",
+      "demoUrl": "https://davinci-mechanics.vercel.app/",
+      "sourceUrl": "https://github.com/coding-nanami/davinci-mechanics",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Capture http://127.0.0.1:8034/#mode=cine&preset=viral&t=9.6&ar=16:9&clean=1 at 1920x1080 and wait for canvas#gl. Capture a second timestamp with a separate assetId. Assign each PNG to a ui_demo shot with props.assetId and compare the shot framing using render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 20,
+        "totalBytes": 1668199,
+        "primaryFormats": [
+          ".jpg",
+          ".html",
+          ".js"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=1048082, canvas=8, svg=7, text=289, errs=0"
+      }
+    },
+    {
+      "rank": 35,
+      "id": "35-abyssal-living-deep",
+      "category": "creative-ui-showcase",
+      "title": "Abyssal Living Deep — Seeded Procedural Underwater Ecosystem Showcase",
+      "creator": "emollick",
+      "modelOrigin": "GPT-6-Astra",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 29,
+        "technicalDepth": 24,
+        "reusability": 23,
+        "frontierSignal": 19,
+        "total": 95
+      },
+      "techStack": [
+        "JavaScript",
+        "Three.js",
+        "WebGL2",
+        "GLSL",
+        "Vite",
+        "Web Audio API"
+      ],
+      "tags": [
+        "procedural-ocean",
+        "underwater",
+        "seeded-world",
+        "fft-waves",
+        "caustics",
+        "wildlife",
+        "webgl2"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/35-abyssal-living-deep",
+      "readmePath": "presets/library/creative-ui-showcase/35-abyssal-living-deep/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/35-abyssal-living-deep/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/35-abyssal-living-deep/source/index.html",
+      "previewImage": "presets/library/creative-ui-showcase/35-abyssal-living-deep/preview/preview.png",
+      "repoUrl": "https://github.com/emollick/abyssal-living-deep",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/emollick/abyssal-living-deep",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Start the local Vite app. Use capture_ui_page with http://127.0.0.1:5173/?site=reef&seed=713&preset=medium&adaptive=0, width 1920, height 1080, waitForSelector #hud.on and waitMs 1800 to create asset abyssal-reef. Bind the returned asset ID to ui_demo props.assetId with props.title, or use title_card with props.backdropAssetId and props.headline, then inspect frame 30 using render_shot_still. Capture the kelp and deep recipes as separate assets for a habitat sequence."
+      },
+      "filesSummary": {
+        "fileCount": 90,
+        "totalBytes": 8348873,
+        "primaryFormats": [
+          ".js",
+          ".mjs",
+          ".jpg",
+          ".png"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=150182, canvas=1, svg=0, text=170, errs=1"
+      }
+    },
+    {
+      "rank": 36,
+      "id": "36-jelly-pufferfish-astra",
+      "category": "creative-ui-showcase",
+      "title": "Jelly Pufferfish — Interactive Soft-Body 3D Shader Showcase",
+      "creator": "finiyang",
+      "modelOrigin": "GPT-6.3-Astra",
+      "sourcePlatform": "Web-Demo",
+      "license": "Public-Demo-Attribution",
+      "acquisitionMode": "public_demo_extracted",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 23,
+        "reusability": 22,
+        "frontierSignal": 19,
+        "total": 92
+      },
+      "techStack": [
+        "Three.js",
+        "WebGL 2",
+        "GLSL",
+        "JavaScript",
+        "Web Audio API",
+        "HTML",
+        "CSS"
+      ],
+      "tags": [
+        "soft-body deformation",
+        "fixed-step physics",
+        "procedural shaders",
+        "refraction",
+        "pufferfish",
+        "interactive controls"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/36-jelly-pufferfish-astra",
+      "readmePath": "presets/library/creative-ui-showcase/36-jelly-pufferfish-astra/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/36-jelly-pufferfish-astra/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/36-jelly-pufferfish-astra/source/index.html",
+      "previewImage": "presets/library/creative-ui-showcase/36-jelly-pufferfish-astra/preview/preview.png",
+      "repoUrl": "",
+      "demoUrl": "https://lab.finiyang.com/play/puffer-jelly-astra/",
+      "sourceUrl": "https://lab.finiyang.com/play/puffer-jelly-astra/",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Capture #studio at 1440x900 from the local URL. Capture a second state with click actions on [data-colour=lagoon] and [data-act=poke] and a 250 ms wait. Set each PNG asset ID as props.assetId on a ui_demo shot via upsert_shot, then check the framing with render_shot_still."
+      },
+      "filesSummary": {
+        "fileCount": 2,
+        "totalBytes": 609173,
+        "primaryFormats": [
+          ".html",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=666145, canvas=1, svg=14, text=489, errs=1"
+      }
+    },
+    {
+      "rank": 37,
+      "id": "37-rhinelab-archive-ui",
+      "commercialSafe": false,
+      "category": "creative-ui-showcase",
+      "title": "RhineLabUI — Sci-Fi Archive Interface in TypeScript + Three.js",
+      "creator": "LBEILC",
+      "modelOrigin": "GPT-6-Astra",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 28,
+        "technicalDepth": 24,
+        "reusability": 22,
+        "frontierSignal": 17,
+        "total": 91
+      },
+      "techStack": [
+        "TypeScript",
+        "Three.js",
+        "WebGL2",
+        "Vite",
+        "Blender",
+        "glTF",
+        "Web Audio API"
+      ],
+      "tags": [
+        "archive-interface",
+        "sci-fi",
+        "webgl2",
+        "glass-material",
+        "exploded-view",
+        "motion-design",
+        "pwa"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/37-rhinelab-archive-ui",
+      "readmePath": "presets/library/creative-ui-showcase/37-rhinelab-archive-ui/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/37-rhinelab-archive-ui/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/37-rhinelab-archive-ui/source/index.html",
+      "previewImage": "",
+      "repoUrl": "https://github.com/LBEILC/RhineLabUI",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/LBEILC/RhineLabUI",
+      "videoCreatorIntegration": {
+        "recommendedUse": "custom_shot_reference",
+        "notes": "Use the supplied archive-loop.ts and document-decryption.ts to study circular selection and timed text reveals. For an original archive shot, recreate the motion with your own geometry, text, branding and audio in write_custom_shot and inspect frames 0, 30 and 60 via render_shot_still. For a source reference, run a complete upstream checkout and capture /?scene=archive and /?scene=detail via capture_ui_page where the intended use permits capture."
+      },
+      "filesSummary": {
+        "fileCount": 888,
+        "totalBytes": 20938972,
+        "primaryFormats": [
+          ".woff2",
+          ".mjs",
+          ".ts",
+          ".json"
+        ]
+      },
+      "browserQa": {
+        "mode": "vite_source_project",
+        "passed": true,
+        "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
+      }
+    },
+    {
+      "rank": 38,
+      "id": "38-launch-jelly-diorama",
+      "category": "creative-ui-showcase",
+      "title": "Launch Jelly — Spaceport Inside a Translucent Jelly Cube",
+      "creator": "vibecoded1",
+      "modelOrigin": "Claude-Opus",
+      "sourcePlatform": "Web-Demo",
+      "license": "Public-Demo-Attribution",
+      "acquisitionMode": "public_demo_extracted",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 22,
+        "reusability": 22,
+        "frontierSignal": 18,
+        "total": 89
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript",
+        "WebGPU",
+        "WGSL",
+        "Web Audio API"
+      ],
+      "tags": [
+        "diorama",
+        "webgpu",
+        "refraction",
+        "fluid-simulation",
+        "spaceport",
+        "interactive"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/38-launch-jelly-diorama",
+      "readmePath": "presets/library/creative-ui-showcase/38-launch-jelly-diorama/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/38-launch-jelly-diorama/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/38-launch-jelly-diorama/source/index.html",
+      "previewImage": "presets/library/creative-ui-showcase/38-launch-jelly-diorama/preview/preview.png",
+      "repoUrl": "",
+      "demoUrl": "https://launch-jelly-vibecoded1.vercel.app/",
+      "sourceUrl": "https://launch-jelly-vibecoded1.vercel.app/",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Serve the source locally and call capture_ui_page with url http://127.0.0.1:8138/, assetId launch-jelly-overview, and width 1440, height 900. Use waitForSelector body:has(#loading[hidden]):has(#fallback[hidden]) and waitMs 750. After inspecting the PNG, bind the returned asset.id as assetId on a ui_demo shot with set_shot_props, then use render_shot_still at frame 0. The capture Chromium needs a working WebGPU adapter."
+      },
+      "filesSummary": {
+        "fileCount": 2,
+        "totalBytes": 142495,
+        "primaryFormats": [
+          ".html",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=79990, canvas=1, svg=0, text=849, errs=1"
+      }
+    },
+    {
+      "rank": 39,
+      "id": "39-mangrove-lights-diorama",
+      "category": "creative-ui-showcase",
+      "title": "Mangrove Lights — Bioluminescent Tidal Firefly Diorama",
+      "creator": "vibecoded1",
+      "modelOrigin": "Claude-Opus",
+      "sourcePlatform": "Web-Demo",
+      "license": "Public-Demo-Attribution",
+      "acquisitionMode": "public_demo_extracted",
+      "priorityScore": {
+        "visualCraft": 27,
+        "technicalDepth": 21,
+        "reusability": 21,
+        "frontierSignal": 18,
+        "total": 87
+      },
+      "techStack": [
+        "HTML",
+        "CSS",
+        "JavaScript ES Modules",
+        "Three.js r160",
+        "WebGL",
+        "GLSL"
+      ],
+      "tags": [
+        "diorama",
+        "three-js",
+        "webgl",
+        "fireflies",
+        "refraction",
+        "interactive"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/39-mangrove-lights-diorama",
+      "readmePath": "presets/library/creative-ui-showcase/39-mangrove-lights-diorama/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/39-mangrove-lights-diorama/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/39-mangrove-lights-diorama/source/index.html",
+      "previewImage": "presets/library/creative-ui-showcase/39-mangrove-lights-diorama/preview/preview.png",
+      "repoUrl": "",
+      "demoUrl": "https://mangrove-lights-vibecoded1.vercel.app/",
+      "sourceUrl": "https://mangrove-lights-vibecoded1.vercel.app/",
+      "videoCreatorIntegration": {
+        "recommendedUse": "capture_ui_page",
+        "notes": "Serve the source locally and call capture_ui_page with url http://127.0.0.1:8139/, assetId mangrove-dusk, width 1440, height 900, waitForSelector body:has(#loading:empty):has(#error:empty) #scene, and waitMs 2000. Confirm the PNG shows the scene and the loading copy has cleared. For a day variant, capture again with a click action on #day and a separate asset ID. Bind the chosen asset.id as assetId on a ui_demo shot with set_shot_props, then use render_shot_still at frame 0."
+      },
+      "filesSummary": {
+        "fileCount": 2,
+        "totalBytes": 1025962,
+        "primaryFormats": [
+          ".html",
+          ".md"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=293354, canvas=1, svg=0, text=421, errs=0"
+      }
+    },
+    {
+      "rank": 40,
+      "id": "40-orbital-core-showcase",
+      "category": "creative-ui-showcase",
+      "title": "Orbital Core — Interactive 3D WebGL Showcase Website",
+      "creator": "wangruofeng",
+      "modelOrigin": "GPT-6-Astra",
+      "sourcePlatform": "GitHub",
+      "license": "MIT",
+      "acquisitionMode": "opensource_repo",
+      "priorityScore": {
+        "visualCraft": 26,
+        "technicalDepth": 22,
+        "reusability": 22,
+        "frontierSignal": 17,
+        "total": 87
+      },
+      "techStack": [
+        "Vite",
+        "Three.js",
+        "WebGL",
+        "Blender",
+        "glTF 2.0 (GLB)",
+        "JavaScript",
+        "CSS"
+      ],
+      "tags": [
+        "glTF",
+        "orbit camera",
+        "emissive materials",
+        "Blender model",
+        "sci-fi interface",
+        "interactive showcase"
+      ],
+      "relativeDir": "presets/library/creative-ui-showcase/40-orbital-core-showcase",
+      "readmePath": "presets/library/creative-ui-showcase/40-orbital-core-showcase/README.md",
+      "metaPath": "presets/library/creative-ui-showcase/40-orbital-core-showcase/meta.json",
+      "entryPoint": "presets/library/creative-ui-showcase/40-orbital-core-showcase/source/index.html",
+      "previewImage": "presets/library/creative-ui-showcase/40-orbital-core-showcase/preview/preview.png",
+      "repoUrl": "https://github.com/wangruofeng/orbital-core-showcase",
+      "demoUrl": "",
+      "sourceUrl": "https://github.com/wangruofeng/orbital-core-showcase",
+      "videoCreatorIntegration": {
+        "recommendedUse": "model_3d_showcase",
+        "notes": "Use import_asset with kind=model_3d for source/public/model.glb. Bind the asset to props.modelAssetId on model_3d_showcase via upsert_shot with lightingPreset=cyber and cameraOrbitDeg=120. Use render_shot_still to inspect framing. Capture the original interface separately with capture_ui_page and waitForSelector=body.is-ready."
+      },
+      "filesSummary": {
+        "fileCount": 13,
+        "totalBytes": 670601,
+        "primaryFormats": [
+          ".json",
+          ".js",
+          ".css",
+          ".glb",
+          ".html"
+        ]
+      },
+      "browserQa": {
+        "mode": "static_browser_verified",
+        "passed": true,
+        "note": "bytes=31287, canvas=1, svg=0, text=197, errs=1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="300" viewBox="0 0 540 300" fill="none">
+  <title>Fan out · 三向分支</title>
+  <path stroke="#234776" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" d="M20 150 H194 Q216 150 216 128 V52 Q216 30 238 30 H514 M483 13 L516 30 L483 47 M194 150 H514 M483 133 L516 150 L483 167 M194 150 Q216 150 216 172 V248 Q216 270 238 270 H514 M483 253 L516 270 L483 287"/>
+</svg>

@@ -1,0 +1,483 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "origin": "Original VideoCreator presets",
+  "usage": "Pass pathData as d, viewBox and strokeWidth to SvgPathDraw, or use the SVG asset with BlueprintOverlay. screenRect is in viewBox units.",
+  "assets": [
+    {
+      "id": "phone-frame",
+      "name": "Smartphone · 手机壳",
+      "useCases": [
+        "device",
+        "phone",
+        "iPhone",
+        "ui"
+      ],
+      "relativePath": "presets/vectors/phone-frame.svg",
+      "viewBox": "0 0 440 888",
+      "pathData": "M87 12 H353 Q422 12 422 81 V807 Q422 876 353 876 H87 Q18 876 18 807 V81 Q18 12 87 12 Z M87 28 H353 Q406 28 406 81 V807 Q406 860 353 860 H87 Q34 860 34 807 V81 Q34 28 87 28 Z M181 45 H259 A12 12 0 1 1 259 69 H181 A12 12 0 1 1 181 45 Z M251 57 h2 M166 842 H274 M9 145 V185 M9 217 V290 M9 311 V384 M431 229 V333",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "screenRect": {
+        "x": 34,
+        "y": 28,
+        "width": 372,
+        "height": 832,
+        "rx": 53
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "7dd95b71701c6fd86f0b44f3d79da346e8a3717c877cfcdfd40868b935e6def2"
+    },
+    {
+      "id": "laptop-frame",
+      "name": "Laptop · 笔记本",
+      "useCases": [
+        "device",
+        "laptop",
+        "MacBook",
+        "ui"
+      ],
+      "relativePath": "presets/vectors/laptop-frame.svg",
+      "viewBox": "0 0 1024 640",
+      "pathData": "M74 573 V59 Q74 22 111 22 H913 Q950 22 950 59 V573 M95 552 V59 Q95 43 111 43 H913 Q929 43 929 59 V552 Z M18 573 H1006 V590 Q984 617 897 617 H127 Q40 617 18 590 Z M434 573 L442 587 H582 L590 573 M20 591 H1004 M500 31 H524",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "screenRect": {
+        "x": 95,
+        "y": 43,
+        "width": 834,
+        "height": 509,
+        "rx": 16
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "b8d4b532f5353711064214ff8cb68ba9dcedf09b4788a0c4890f90c7c6f27f23"
+    },
+    {
+      "id": "browser-window",
+      "name": "Browser · 浏览器",
+      "useCases": [
+        "device",
+        "browser",
+        "ui",
+        "screenshot"
+      ],
+      "relativePath": "presets/vectors/browser-window.svg",
+      "viewBox": "0 0 960 602",
+      "pathData": "M37 12 H923 Q948 12 948 37 V565 Q948 590 923 590 H37 Q12 590 12 565 V37 Q12 12 37 12 Z M13 81 H947 M40 47 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0 M68 47 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0 M96 47 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0 M176 37 l-10 10 10 10 M203 37 l10 10 -10 10 M270 30 H813 A17 17 0 1 1 813 64 H270 A17 17 0 1 1 270 30 Z M887 37 H912 M887 47 H912 M887 57 H912",
+      "strokeWidth": 4,
+      "stroke": "#234776",
+      "screenRect": {
+        "x": 12,
+        "y": 81,
+        "width": 936,
+        "height": 509,
+        "rx": 0
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "3028537490140fa78b7b094802b10b0558aa2855f20db13edcc6428a955b12a8"
+    },
+    {
+      "id": "terminal-window",
+      "name": "Terminal · 终端",
+      "useCases": [
+        "device",
+        "console",
+        "command",
+        "terminal"
+      ],
+      "relativePath": "presets/vectors/terminal-window.svg",
+      "viewBox": "0 0 914 530",
+      "pathData": "M38 13 H876 Q901 13 901 38 V492 Q901 517 876 517 H38 Q13 517 13 492 V38 Q13 13 38 13 Z M13 81 H901 M46 39 l10 8 -10 8 M68 55 H84 M768 54 H786 M812 38 h16 v16 h-16 Z M855 38 L871 54 M855 54 L871 38 M49 124 l23 18 -23 18 M90 160 H124",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "screenRect": {
+        "x": 22,
+        "y": 89,
+        "width": 870,
+        "height": 419,
+        "rx": 0
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "011613cffba81f62e17ee34560b76db9c9341c32abcbecca28f312892792a57d"
+    },
+    {
+      "id": "tablet-frame",
+      "name": "Tablet · 平板",
+      "useCases": [
+        "device",
+        "tablet",
+        "ipad",
+        "ui"
+      ],
+      "relativePath": "presets/vectors/tablet-frame.svg",
+      "viewBox": "0 0 852 660",
+      "pathData": "M68 12 H784 Q840 12 840 68 V592 Q840 648 784 648 H68 Q12 648 12 592 V68 Q12 12 68 12 Z M70 42 H782 Q810 42 810 70 V590 Q810 618 782 618 H70 Q42 618 42 590 V70 Q42 42 70 42 Z M420 27 a6 6 0 1 0 12 0 a6 6 0 1 0 -12 0 M370 632 H482",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "screenRect": {
+        "x": 42,
+        "y": 42,
+        "width": 768,
+        "height": 576,
+        "rx": 28
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "faca655284ff7d16b644943e1bd8ed19230dda67abc0d7f0ed038b1400c3b60f"
+    },
+    {
+      "id": "desktop-frame",
+      "name": "Desktop · 桌面显示器",
+      "useCases": [
+        "device",
+        "monitor",
+        "desktop"
+      ],
+      "relativePath": "presets/vectors/desktop-frame.svg",
+      "viewBox": "0 0 900 670",
+      "pathData": "M46 18 H854 Q882 18 882 46 V487 Q882 520 849 520 H51 Q18 520 18 487 V46 Q18 18 46 18 Z M41 40 H859 V488 H41 Z M373 521 L358 615 Q354 629 327 631 H280 V650 H620 V631 H573 Q546 629 542 615 L527 521 M323 631 H577",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "screenRect": {
+        "x": 41,
+        "y": 40,
+        "width": 818,
+        "height": 448,
+        "rx": 0
+      },
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "ce3399cf281397ca5d87e2b41c2483fb056dd25233f6e17777fdba78927e43ac"
+    },
+    {
+      "id": "arrow-loop",
+      "name": "Loop arrow · 回环箭头",
+      "useCases": [
+        "sketch",
+        "arrow",
+        "pointer",
+        "手绘"
+      ],
+      "relativePath": "presets/vectors/arrow-loop.svg",
+      "viewBox": "0 0 460 236",
+      "pathData": "M17 210 C128 227 277 37 176 36 C83 35 157 245 436 44 M352 47 Q403 37 437 44 Q430 88 405 123",
+      "strokeWidth": 8,
+      "stroke": "#E84519",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "503fd653b30b4e714964d71b5daef40428624d0d2594998e5f1b7e98b2cc3972"
+    },
+    {
+      "id": "arrow-swoop",
+      "name": "Sweep arrow · 弧线箭头",
+      "useCases": [
+        "sketch",
+        "arrow",
+        "pointer",
+        "手绘"
+      ],
+      "relativePath": "presets/vectors/arrow-swoop.svg",
+      "viewBox": "0 0 450 208",
+      "pathData": "M18 181 Q137 -30 423 85 M362 26 Q415 62 431 87 Q405 97 349 142",
+      "strokeWidth": 8,
+      "stroke": "#E84519",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "dcd88528afff0339f461c894b0b25b72078218989cf6c84eb8749a67dcdc6f4b"
+    },
+    {
+      "id": "marker-circle",
+      "name": "Double circle · 手绘圈选",
+      "useCases": [
+        "sketch",
+        "emphasis",
+        "circle",
+        "手绘"
+      ],
+      "relativePath": "presets/vectors/marker-circle.svg",
+      "viewBox": "0 0 542 242",
+      "pathData": "M406 42 C339 2 53 19 20 119 C-14 230 375 249 501 141 C610 44 263 -24 100 72 C-18 141 76 240 333 212",
+      "strokeWidth": 8,
+      "stroke": "#E84519",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "9c6be500eba9a56e898a9d5819b64b430dc8f1296c7f53505f885343ab0e32b1"
+    },
+    {
+      "id": "marker-underline",
+      "name": "Underline · 双笔下划线",
+      "useCases": [
+        "sketch",
+        "emphasis",
+        "underline",
+        "手绘"
+      ],
+      "relativePath": "presets/vectors/marker-underline.svg",
+      "viewBox": "0 0 584 106",
+      "pathData": "M14 61 Q289 4 561 27 C373 27 161 52 69 86 Q291 66 517 64",
+      "strokeWidth": 8,
+      "stroke": "#E84519",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "cadddb7394c35e9eca7230c86b7ccd567a64c2a22bd46bd19e98c47bbf8e91af"
+    },
+    {
+      "id": "marker-burst",
+      "name": "Marker burst · 强调射线",
+      "useCases": [
+        "sketch",
+        "emphasis",
+        "hand",
+        "手绘"
+      ],
+      "relativePath": "presets/vectors/marker-burst.svg",
+      "viewBox": "0 0 280 227",
+      "pathData": "M22 49 Q73 95 116 140 M116 20 Q129 67 155 127 M198 21 Q178 98 188 121 M259 71 L215 135 M251 168 L230 173 M49 153 L110 178 M26 211 L105 204",
+      "strokeWidth": 10,
+      "stroke": "#E84519",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "b3f226d6a80d3e84dc13122c25576026e8c4f8d503437c4093163fb9f362405a"
+    },
+    {
+      "id": "marker-brackets",
+      "name": "Corner markers · 手绘框选",
+      "useCases": [
+        "sketch",
+        "emphasis",
+        "hand",
+        "手绘"
+      ],
+      "relativePath": "presets/vectors/marker-brackets.svg",
+      "viewBox": "0 0 540 260",
+      "pathData": "M18 87 Q19 39 32 26 Q59 21 121 18 M409 14 Q472 19 511 25 L522 83 M522 177 Q518 219 504 237 Q459 243 410 240 M122 237 Q52 241 30 233 Q17 185 21 170",
+      "strokeWidth": 8,
+      "stroke": "#E84519",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "93d0404c344b1ffb1813a86abbe620dc80c7618e1ec25fe0ae0827b9c7bdc4ab"
+    },
+    {
+      "id": "focus-hud",
+      "name": "Focus brackets · 对焦取景框",
+      "useCases": [
+        "hud",
+        "focus",
+        "camera",
+        "取景"
+      ],
+      "relativePath": "presets/vectors/focus-hud.svg",
+      "viewBox": "0 0 560 430",
+      "pathData": "M14 100 V38 L38 14 H112 M448 14 H522 L546 38 V100 M546 330 V392 L522 416 H448 M112 416 H38 L14 392 V330 M240 33 H320 M240 397 H320 M33 203 V227 M527 203 V227 M244 215 H268 M292 215 H316 M280 179 V203 M280 227 V251",
+      "strokeWidth": 5,
+      "stroke": "#149FBB",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "5061bb8368be41b2286fceab3f749fe14421ba317a8e73a9bfb0e3e1295eb376"
+    },
+    {
+      "id": "aperture-hud",
+      "name": "Aperture · 镜头光圈",
+      "useCases": [
+        "hud",
+        "aperture",
+        "lens",
+        "镜头"
+      ],
+      "relativePath": "presets/vectors/aperture-hud.svg",
+      "viewBox": "0 0 400 400",
+      "pathData": "M200 26 a174 174 0 1 1 0 348 a174 174 0 1 1 0 -348 M200 49 a151 151 0 1 1 0 302 a151 151 0 1 1 0 -302 M77 112 L210 112 L317 295 M215 50 L280 165 L171 349 M333 125 L269 240 H54 M323 288 L190 288 L83 105 M185 350 L120 235 L229 51 M67 275 L131 160 H346",
+      "strokeWidth": 4,
+      "stroke": "#149FBB",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "0a813a6c5ae2f1d7e926c8dd2dfe860d4b3dd72011bd850b40b80345e40ae700"
+    },
+    {
+      "id": "dial-hud",
+      "name": "Radial gauge · 仪表刻度",
+      "useCases": [
+        "hud",
+        "dial",
+        "metric",
+        "仪表"
+      ],
+      "relativePath": "presets/vectors/dial-hud.svg",
+      "viewBox": "0 0 444 362",
+      "pathData": "M49 327 A201 201 0 1 1 395 327 M83 307 A164 164 0 1 1 361 307 M222 20 V62 M122 47 L141 80 M48 120 L83 140 M21 221 H60 M322 47 L303 80 M396 120 L361 140 M423 221 H384 M205 221 a17 17 0 1 1 34 0 a17 17 0 1 1 -34 0 M236 208 L330 133 M136 333 H308",
+      "strokeWidth": 5,
+      "stroke": "#149FBB",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "992e63479e1453b921dcc2cf3cc92806db829a580a4efed0c1af7a8850497d2c"
+    },
+    {
+      "id": "chip-trace",
+      "name": "Chip traces · 芯片引线",
+      "useCases": [
+        "hud",
+        "chip",
+        "circuit",
+        "PCB",
+        "工程图"
+      ],
+      "relativePath": "presets/vectors/chip-trace.svg",
+      "viewBox": "0 0 520 406",
+      "pathData": "M157 103 H363 V303 H157 Z M189 137 H331 V269 H189 Z M157 141 H82 L48 107 H20 M157 182 H20 M157 224 H55 L20 259 M157 265 H82 L48 299 H20 M363 141 H438 L472 107 H500 M363 182 H500 M363 224 H465 L500 259 M363 265 H438 L472 299 H500 M198 103 V54 L162 18 M240 103 V18 M280 103 V18 M322 103 V54 L358 18 M198 303 V352 L162 388 M240 303 V388 M280 303 V388 M322 303 V352 L358 388 M212 164 H269 M212 187 H309 M212 210 H309 M212 233 H252",
+      "strokeWidth": 4,
+      "stroke": "#149FBB",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "08adc1b38a89fefbac639612209eeb0473b5736d5eb2d451fe4d3f5b764adfa8"
+    },
+    {
+      "id": "scan-hud",
+      "name": "Scanner · 扫描框",
+      "useCases": [
+        "hud",
+        "scan",
+        "camera",
+        "识别"
+      ],
+      "relativePath": "presets/vectors/scan-hud.svg",
+      "viewBox": "0 0 540 330",
+      "pathData": "M15 90 V17 H116 M424 17 H525 V90 M525 240 V313 H424 M116 313 H15 V240 M15 164 H525 M69 70 V140 M86 70 V109 M104 70 V121 M145 70 V121 M165 70 V140 M237 70 V97 M250 70 V140 M320 70 V140 M367 70 V121 M384 70 V140 M424 70 V109 M472 70 V140 M68 217 H244 M68 249 H178 M352 217 H472 M405 249 H472",
+      "strokeWidth": 5,
+      "stroke": "#149FBB",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "4dab76674486cdc3f2d8cf0597551154f559d7797a33cf1241778c07f32693c8"
+    },
+    {
+      "id": "branch-flow",
+      "name": "Fan out · 三向分支",
+      "useCases": [
+        "diagram",
+        "flow",
+        "branch",
+        "流程图"
+      ],
+      "relativePath": "presets/vectors/branch-flow.svg",
+      "viewBox": "0 0 540 300",
+      "pathData": "M20 150 H194 Q216 150 216 128 V52 Q216 30 238 30 H514 M483 13 L516 30 L483 47 M194 150 H514 M483 133 L516 150 L483 167 M194 150 Q216 150 216 172 V248 Q216 270 238 270 H514 M483 253 L516 270 L483 287",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "1e231af4418c34a7701a3d0bca07a986ef9dbd958489acdbb69bc7167433436f"
+    },
+    {
+      "id": "feedback-flow",
+      "name": "Feedback · 反馈回路",
+      "useCases": [
+        "diagram",
+        "flow",
+        "loop",
+        "流程图"
+      ],
+      "relativePath": "presets/vectors/feedback-flow.svg",
+      "viewBox": "0 0 540 257",
+      "pathData": "M28 50 H512 M483 31 L513 50 L483 69 M455 90 V194 Q455 220 429 220 H112 Q86 220 86 194 V94 M67 121 L86 91 L105 121",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "01450e71d54c1bfa41273e1939d3d6239293d6115792347d6bff91298d488982"
+    },
+    {
+      "id": "pipeline-flow",
+      "name": "Pipeline · 三级管线",
+      "useCases": [
+        "diagram",
+        "flow",
+        "architecture",
+        "流程图"
+      ],
+      "relativePath": "presets/vectors/pipeline-flow.svg",
+      "viewBox": "0 0 750 164",
+      "pathData": "M24 24 H155 V140 H24 Z M191 82 H274 M250 64 L277 82 L250 100 M375 17 L452 82 L375 147 L298 82 Z M478 82 H561 M537 64 L564 82 L537 100 M594 24 H725 V140 H594 Z",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "e8bfb6ae8b004228d973b5bbe3e88fcd10dbd86099dd712427d8e13364de75bb"
+    },
+    {
+      "id": "database-flow",
+      "name": "Data store · 数据库",
+      "useCases": [
+        "diagram",
+        "database",
+        "architecture",
+        "存储"
+      ],
+      "relativePath": "presets/vectors/database-flow.svg",
+      "viewBox": "0 0 300 352",
+      "pathData": "M24 67 C24 1 276 1 276 67 C276 133 24 133 24 67 Z M24 67 V285 C24 351 276 351 276 285 V67 M24 140 C24 206 276 206 276 140 M24 213 C24 279 276 279 276 213 M74 137 L82 139 M74 210 L82 212 M74 283 L82 285",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "f667a558bd429e37f84853a1fa42b7d961e5fe1689424965a82ce1356e9394f0"
+    },
+    {
+      "id": "dimension-line",
+      "name": "Dimension · 工程标注线",
+      "useCases": [
+        "diagram",
+        "engineering",
+        "dimension",
+        "工程图"
+      ],
+      "relativePath": "presets/vectors/dimension-line.svg",
+      "viewBox": "0 0 560 156",
+      "pathData": "M28 19 V139 M532 19 V139 M28 105 H532 M61 94 L28 105 L61 116 M499 94 L532 105 L499 116 M264 86 L296 124 M280 86 L312 124",
+      "strokeWidth": 4,
+      "stroke": "#234776",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "211f50e8a228bd04dfd9062fb7777b0b411d1c5e4721b8d26ec05f5bc8a7494f"
+    },
+    {
+      "id": "callout-line",
+      "name": "Leader line · 部件引出线",
+      "useCases": [
+        "diagram",
+        "engineering",
+        "annotation",
+        "工程图"
+      ],
+      "relativePath": "presets/vectors/callout-line.svg",
+      "viewBox": "0 0 564 228",
+      "pathData": "M25 188 a15 15 0 1 0 30 0 a15 15 0 1 0 -30 0 M51 177 L205 39 H536 M536 27 V51",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "8676b7a29050ed40af36aed2d8cbf7cf5d1f017f74c0157b21742cca6b68cda0"
+    },
+    {
+      "id": "stack-layers",
+      "name": "Layers · 架构堆栈",
+      "useCases": [
+        "diagram",
+        "architecture",
+        "layers",
+        "架构图"
+      ],
+      "relativePath": "presets/vectors/stack-layers.svg",
+      "viewBox": "0 0 516 404",
+      "pathData": "M258 18 L490 121 L258 224 L26 121 Z M118 162 L26 203 L258 306 L490 203 L398 162 M118 244 L26 285 L258 388 L490 285 L398 244",
+      "strokeWidth": 5,
+      "stroke": "#234776",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "65b68e620741678ae32f009004b306830aa77c6c56b8ef846b619650dbf4b6b2"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "brains": {
+    "mode": "external_only",
+    "recommended": "external",
+    "external": {
+      "protocol": "mcp",
+      "preferredHost": "antigravity / claude-code / codex / cursor",
+      "notes": "Legacy compatibility mirror of videocreator.plugins.json (source of truth is videocreator.plugins.json + optional gitignored videocreator.plugins.local.json)."
+    }
+  },
+  "executors": {
+    "codex-cli": {
+      "kind": "codex_cli",
+      "binary": "codex",
+      "effort": "max",
+      "tier": "balanced",
+      "maxConcurrency": 2,
+      "extraArgs": []
+    },
+    "claude-cli": {
+      "kind": "claude_cli",
+      "binary": "claude",
+      "effort": "max",
+      "tier": "balanced",
+      "maxConcurrency": 2,
+      "extraArgs": []
+    },
+    "deterministic-local": {
+      "kind": "deterministic_local",
+      "tier": "fast",
+      "maxConcurrency": 4,
+      "extraArgs": []
+    }
+  },
+  "workers": {
+    "director": {
+      "primary": "deterministic-local",
+      "fallback": "deterministic-local",
+      "timeoutSec": 180,
+      "maxRetries": 1,
+      "skills": [
+        "product-promo",
+        "tech-explainer",
+        "audio-tts-captions"
+      ]
+    },
+    "template_filler": {
+      "primary": "deterministic-local",
+      "fallback": "deterministic-local",
+      "timeoutSec": 180,
+      "maxRetries": 1,
+      "skills": [
+        "marketing-batch",
+        "motion-poster"
+      ]
+    },
+    "shot_coder": {
+      "primary": "deterministic-local",
+      "fallback": "deterministic-local",
+      "timeoutSec": 180,
+      "maxRetries": 1,
+      "skills": [
+        "custom-shot-authoring",
+        "ui-demo",
+        "data-viz"
+      ]
+    },
+    "visual_reviewer": {
+      "primary": "deterministic-local",
+      "fallback": "deterministic-local",
+      "timeoutSec": 180,
+      "maxRetries": 1,
+      "skills": [
+        "visual-qc-review"
+      ]
+    }
+  }
+}

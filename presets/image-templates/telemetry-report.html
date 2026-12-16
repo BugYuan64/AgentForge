@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>飞行轨迹数据大屏</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #eee8d9;
+      background: #111318;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1920px; height:1080px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:863px; height:1080px; background:linear-gradient(90deg,#111318d6,#11131864 66%,transparent); "></div>
+  <div aria-hidden="true" style="left:96px; top:98px; width:93px; height:9px; background:#ff7034; "></div>
+  <div data-fit="title" style="left:85px; top:161px; width:680px; height:183px; font-size:137px; font-weight:800;">{{title}}</div>
+  <div data-fit="subtitle" style="left:98px; top:368px; width:686px; height:83px; font-size:52px; ">{{subtitle}}</div>
+  <div data-fit="metric" style="left:84px; top:515px; width:517px; height:250px; font-size:197px; font-weight:800;color:#ff834d;letter-spacing:-.04em;">{{metric}}</div>
+  <div data-fit="unit" style="left:608px; top:657px; width:185px; height:87px; font-size:57px; color:#ff9a67;">{{unit}}</div>
+  <div aria-hidden="true" style="left:98px; top:830px; width:601px; height:2px; background:#735347; "></div>
+  <div data-fit="label" style="left:100px; top:872px; width:228px; height:55px; font-size:34px; color:#cfbcb4;">{{label}}</div>
+  <div data-fit="altitude" style="left:99px; top:942px; width:276px; height:80px; font-size:47px; font-weight:800;">{{altitude}}</div>
+  <div data-fit="period" style="left:360px; top:936px; width:363px; height:84px; font-size:43px; text-align:right;">{{period}}</div>
+</body>
+</html>

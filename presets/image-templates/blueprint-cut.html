@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>建筑分解图解封面</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #ecf7ea;
+      background: #103757;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1920px; height:1080px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:757px; height:1080px; background:linear-gradient(90deg,#0c3052d1,#0c30524d 80%,transparent); "></div>
+  <div aria-hidden="true" style="left:84px; top:100px; width:14px; height:47px; background:#52cce5; "></div>
+  <div data-fit="label" style="left:125px; top:95px; width:645px; height:72px; font-size:41px; font-weight:800;color:#9feefe;letter-spacing:.09em;">{{label}}</div>
+  <div data-fit="title" style="left:76px; top:298px; width:725px; height:171px; font-size:122px; font-weight:800;">{{title}}</div>
+  <div data-fit="subtitle" style="left:87px; top:502px; width:685px; height:95px; font-size:56px; ">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:89px; top:701px; width:528px; height:2px; background:#a9dae9; "></div>
+  <div data-fit="caption" style="left:88px; top:749px; width:600px; height:75px; font-size:39px; color:#95e3f7;">{{caption}}</div>
+  <div aria-hidden="true" style="left:91px; top:865px; width:12px; height:12px; background:#a6f1ff; "></div>
+  <div data-fit="partA" style="left:119px; top:848px; width:181px; height:59px; font-size:34px; ">{{partA}}</div>
+  <div aria-hidden="true" style="left:301px; top:865px; width:12px; height:12px; background:#a6f1ff; "></div>
+  <div data-fit="partB" style="left:329px; top:848px; width:181px; height:59px; font-size:34px; ">{{partB}}</div>
+  <div aria-hidden="true" style="left:511px; top:865px; width:12px; height:12px; background:#a6f1ff; "></div>
+  <div data-fit="partC" style="left:539px; top:848px; width:181px; height:59px; font-size:34px; ">{{partC}}</div>
+</body>
+</html>

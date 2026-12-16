@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "license": "OFL-1.1",
+  "assets": [
+    {
+      "id": "source-han-sans-sc",
+      "name": "思源黑体",
+      "family": "Source Han Sans CN",
+      "weight": "400",
+      "style": "normal",
+      "version": "Version 2.005",
+      "relativePath": "presets/fonts/source-han-sans-sc.otf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/source-han-sans-sc/OFL.txt",
+      "sourceUrl": "https://github.com/adobe-fonts/source-han-sans/blob/release/SubsetOTF/CN/SourceHanSansCN-Regular.otf",
+      "creator": "Adobe",
+      "useCases": [
+        "中文",
+        "黑体",
+        "UI",
+        "字幕",
+        "simplified Chinese",
+        "captions"
+      ],
+      "basicCjkCodepoints": 20992,
+      "sha256": "e2bc8a2e7f37474b774fff8db758681ece40bb6947a90d571bce9dd60671a8e4"
+    },
+    {
+      "id": "source-han-serif-sc",
+      "name": "思源宋体",
+      "family": "Source Han Serif CN",
+      "weight": "400",
+      "style": "normal",
+      "version": "Version 2.003",
+      "relativePath": "presets/fonts/source-han-serif-sc.otf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/source-han-serif-sc/OFL.txt",
+      "sourceUrl": "https://github.com/adobe-fonts/source-han-serif/blob/release/SubsetOTF/CN/SourceHanSerifCN-Regular.otf",
+      "creator": "Adobe",
+      "useCases": [
+        "中文",
+        "宋体",
+        "杂志",
+        "文化",
+        "simplified Chinese",
+        "editorial"
+      ],
+      "basicCjkCodepoints": 20992,
+      "sha256": "3754ea669c530e2473354f8f6d9f79680a44d7e26ec7d00eeabee4a7e0753c5d"
+    },
+    {
+      "id": "lxgw-wenkai",
+      "name": "霞鹜文楷",
+      "family": "LXGW WenKai",
+      "weight": "400",
+      "style": "normal",
+      "version": "Version 1.530",
+      "relativePath": "presets/fonts/lxgw-wenkai.ttf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/lxgw-wenkai/OFL.txt",
+      "sourceUrl": "https://github.com/lxgw/LxgwWenKai/blob/main/fonts/TTF/LXGWWenKai-Regular.ttf",
+      "creator": "LXGW",
+      "useCases": [
+        "中文",
+        "楷体",
+        "手写",
+        "文学",
+        "Chinese",
+        "calligraphy"
+      ],
+      "basicCjkCodepoints": 20992,
+      "sha256": "2d73eea94ad808999d90c0000c239a84a33b09d4bc6ab6c5b8bbf1eda8a7fc8b"
+    },
+    {
+      "id": "smiley-sans",
+      "name": "得意黑",
+      "family": "Smiley Sans",
+      "weight": "400",
+      "style": "oblique",
+      "version": "Version 2.0.1",
+      "relativePath": "presets/fonts/smiley-sans.ttf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/smiley-sans/OFL.txt",
+      "sourceUrl": "https://github.com/atelier-anchor/smiley-sans/releases/tag/v2.0.1",
+      "creator": "atelierAnchor",
+      "useCases": [
+        "中文",
+        "斜体",
+        "海报",
+        "标题",
+        "Chinese",
+        "display"
+      ],
+      "basicCjkCodepoints": 8057,
+      "sha256": "b447d7e781f08bc95c4c9f23ba71ed2b8ebb639aa7184485c71c4ca5afcd25c4"
+    },
+    {
+      "id": "instrument-serif",
+      "name": "Instrument Serif",
+      "family": "Instrument Serif",
+      "weight": "400",
+      "style": "normal",
+      "version": "Version 1.000",
+      "relativePath": "presets/fonts/instrument-serif.ttf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/instrument-serif/OFL.txt",
+      "sourceUrl": "https://github.com/google/fonts/blob/main/ofl/instrumentserif/InstrumentSerif-Regular.ttf",
+      "creator": "Instrument Serif Project Authors",
+      "useCases": [
+        "英文",
+        "衬线",
+        "editorial",
+        "fashion",
+        "serif"
+      ],
+      "basicCjkCodepoints": 0,
+      "sha256": "498efd461f6ddfcb7a111bf9a565709d2085d48201d501ead960d93e84ffbb88"
+    },
+    {
+      "id": "space-grotesk",
+      "name": "Space Grotesk",
+      "family": "Space Grotesk",
+      "weight": "300 700",
+      "style": "normal",
+      "version": "Version 2.000",
+      "relativePath": "presets/fonts/space-grotesk.ttf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/space-grotesk/OFL.txt",
+      "sourceUrl": "https://github.com/google/fonts/blob/main/ofl/spacegrotesk/SpaceGrotesk[wght].ttf",
+      "creator": "Space Grotesk Project Authors",
+      "useCases": [
+        "英文",
+        "无衬线",
+        "科技",
+        "tech",
+        "variable",
+        "UI"
+      ],
+      "basicCjkCodepoints": 0,
+      "sha256": "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72"
+    },
+    {
+      "id": "syne",
+      "name": "Syne",
+      "family": "Syne",
+      "weight": "400 800",
+      "style": "normal",
+      "version": "Version 2.200",
+      "relativePath": "presets/fonts/syne.ttf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/syne/OFL.txt",
+      "sourceUrl": "https://github.com/google/fonts/blob/main/ofl/syne/Syne[wght].ttf",
+      "creator": "Syne Project Authors",
+      "useCases": [
+        "英文",
+        "海报",
+        "艺术",
+        "display",
+        "variable",
+        "poster"
+      ],
+      "basicCjkCodepoints": 0,
+      "sha256": "ce5ac77142a65cab2248a1a2ebb740b1d4d9c20b52488877d3ff664d1356104a"
+    },
+    {
+      "id": "jetbrains-mono",
+      "name": "JetBrains Mono",
+      "family": "JetBrains Mono",
+      "weight": "100 800",
+      "style": "normal",
+      "version": "Version 2.211",
+      "relativePath": "presets/fonts/jetbrains-mono.ttf",
+      "license": "OFL-1.1",
+      "licensePath": "presets/fonts/licenses/jetbrains-mono/OFL.txt",
+      "sourceUrl": "https://github.com/google/fonts/blob/main/ofl/jetbrainsmono/JetBrainsMono[wght].ttf",
+      "creator": "JetBrains Mono Project Authors",
+      "useCases": [
+        "英文",
+        "等宽",
+        "代码",
+        "monospace",
+        "variable",
+        "code"
+      ],
+      "basicCjkCodepoints": 0,
+      "sha256": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda"
+    }
+  ]
+}

@@ -1,0 +1,929 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "workflow": "metallic-roughness",
+  "baseColorSpace": "sRGB",
+  "dataMapColorSpace": "linear",
+  "normalConvention": "OpenGL +Y",
+  "ormChannels": {
+    "r": "ambientOcclusion",
+    "g": "roughness",
+    "b": "metalness"
+  },
+  "assets": [
+    {
+      "id": "brushed-metal",
+      "name": "Brushed steel",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "拉丝金属",
+        "钢",
+        "银色",
+        "steel",
+        "brushed",
+        "hardware"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal009",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/brushed-metal/brushed-metal-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/brushed-metal/brushed-metal-baseColor.jpg",
+        "height": "presets/materials/brushed-metal/brushed-metal-height.jpg",
+        "metalness": "presets/materials/brushed-metal/brushed-metal-metalness.jpg",
+        "normal": "presets/materials/brushed-metal/brushed-metal-normal.jpg",
+        "roughness": "presets/materials/brushed-metal/brushed-metal-roughness.jpg",
+        "orm": "presets/materials/brushed-metal/brushed-metal-orm.png"
+      },
+      "sha256": "e066e240ad0eaab6a73fb0f40fa7caa94365160770331babc91de2e8ce6a986f"
+    },
+    {
+      "id": "anodized-aluminum",
+      "name": "Blue-grey anodized aluminum",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "阳极氧化铝",
+        "磨砂",
+        "蓝灰",
+        "铝材",
+        "anodised",
+        "aluminium",
+        "devices",
+        "satin"
+      ],
+      "creator": "VideoCreator",
+      "origin": "procedural",
+      "sourcePath": "presets/materials/procedural.py",
+      "relativePath": "presets/materials/anodized-aluminum/anodized-aluminum-baseColor.png",
+      "maps": {
+        "baseColor": "presets/materials/anodized-aluminum/anodized-aluminum-baseColor.png",
+        "normal": "presets/materials/anodized-aluminum/anodized-aluminum-normal.png",
+        "roughness": "presets/materials/anodized-aluminum/anodized-aluminum-roughness.png",
+        "height": "presets/materials/anodized-aluminum/anodized-aluminum-height.png",
+        "metalness": "presets/materials/anodized-aluminum/anodized-aluminum-metalness.png",
+        "orm": "presets/materials/anodized-aluminum/anodized-aluminum-orm.png"
+      },
+      "sha256": "3881bec6ff5f87d9a45b40f29911bce313a5b0a71063c57e277788a6e9503d4f"
+    },
+    {
+      "id": "smooth-aluminum",
+      "name": "Smooth aluminum",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "金属",
+        "铝合金",
+        "设备外壳",
+        "aluminum",
+        "clean",
+        "metallic"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal050A",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/smooth-aluminum/smooth-aluminum-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/smooth-aluminum/smooth-aluminum-baseColor.jpg",
+        "height": "presets/materials/smooth-aluminum/smooth-aluminum-height.jpg",
+        "metalness": "presets/materials/smooth-aluminum/smooth-aluminum-metalness.jpg",
+        "normal": "presets/materials/smooth-aluminum/smooth-aluminum-normal.jpg",
+        "roughness": "presets/materials/smooth-aluminum/smooth-aluminum-roughness.jpg",
+        "orm": "presets/materials/smooth-aluminum/smooth-aluminum-orm.png"
+      },
+      "sha256": "1cc4a35b2d577a8d62713d4c3b1bd0206d0cb751fb4c97afd5abc3b2ac58c01b"
+    },
+    {
+      "id": "radial-aluminum",
+      "name": "Radial brushed aluminum",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "金属",
+        "环形拉丝",
+        "铝合金",
+        "旋钮",
+        "knob",
+        "dial",
+        "audio"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal051A",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/radial-aluminum/radial-aluminum-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/radial-aluminum/radial-aluminum-baseColor.jpg",
+        "height": "presets/materials/radial-aluminum/radial-aluminum-height.jpg",
+        "metalness": "presets/materials/radial-aluminum/radial-aluminum-metalness.jpg",
+        "normal": "presets/materials/radial-aluminum/radial-aluminum-normal.jpg",
+        "roughness": "presets/materials/radial-aluminum/radial-aluminum-roughness.jpg",
+        "orm": "presets/materials/radial-aluminum/radial-aluminum-orm.png"
+      },
+      "sha256": "2434e887ae2bc9522d649450be6977491a9c9650e9f04b63af3d1c71d2422a01"
+    },
+    {
+      "id": "polished-gold",
+      "name": "Smooth gold",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "金属",
+        "黄金",
+        "珠宝",
+        "luxury",
+        "jewelry",
+        "polished"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal048A",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/polished-gold/polished-gold-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/polished-gold/polished-gold-baseColor.jpg",
+        "height": "presets/materials/polished-gold/polished-gold-height.jpg",
+        "metalness": "presets/materials/polished-gold/polished-gold-metalness.jpg",
+        "normal": "presets/materials/polished-gold/polished-gold-normal.jpg",
+        "roughness": "presets/materials/polished-gold/polished-gold-roughness.jpg",
+        "orm": "presets/materials/polished-gold/polished-gold-orm.png"
+      },
+      "sha256": "4e0e8652610853900104071d08bc0b25c833bf5ad2f5512d1b8bb4657b7af424"
+    },
+    {
+      "id": "polished-copper",
+      "name": "Clean copper",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "金属",
+        "铜",
+        "线圈",
+        "coil",
+        "electronics",
+        "hardware"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal057A",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/polished-copper/polished-copper-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/polished-copper/polished-copper-baseColor.jpg",
+        "height": "presets/materials/polished-copper/polished-copper-height.jpg",
+        "metalness": "presets/materials/polished-copper/polished-copper-metalness.jpg",
+        "normal": "presets/materials/polished-copper/polished-copper-normal.jpg",
+        "roughness": "presets/materials/polished-copper/polished-copper-roughness.jpg",
+        "orm": "presets/materials/polished-copper/polished-copper-orm.png"
+      },
+      "sha256": "3b0a45c61a57299693f362ee8243ffc1763f7026e18fae64f1d6c48642fde9e0"
+    },
+    {
+      "id": "titanium",
+      "name": "Clean titanium",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "金属",
+        "钛合金",
+        "科技",
+        "hardware",
+        "camera",
+        "watch"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal059A",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/titanium/titanium-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/titanium/titanium-baseColor.jpg",
+        "height": "presets/materials/titanium/titanium-height.jpg",
+        "metalness": "presets/materials/titanium/titanium-metalness.jpg",
+        "normal": "presets/materials/titanium/titanium-normal.jpg",
+        "roughness": "presets/materials/titanium/titanium-roughness.jpg",
+        "orm": "presets/materials/titanium/titanium-orm.png"
+      },
+      "sha256": "6c9c041a80d72d906b4c3f5069578444e82dd1b29bef69bde20802599459ee42"
+    },
+    {
+      "id": "powder-coat",
+      "name": "Black powder-coated steel",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "黑色",
+        "金属",
+        "喷粉",
+        "钢",
+        "机架",
+        "machinery",
+        "server"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal027",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/powder-coat/powder-coat-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/powder-coat/powder-coat-baseColor.jpg",
+        "height": "presets/materials/powder-coat/powder-coat-height.jpg",
+        "metalness": "presets/materials/powder-coat/powder-coat-metalness.jpg",
+        "normal": "presets/materials/powder-coat/powder-coat-normal.jpg",
+        "roughness": "presets/materials/powder-coat/powder-coat-roughness.jpg",
+        "orm": "presets/materials/powder-coat/powder-coat-orm.png"
+      },
+      "sha256": "8e2e69e767b2692da211723ccb7def5f27b9c7712c6952bc45c526e2a5183ae0"
+    },
+    {
+      "id": "oxidized-metal",
+      "name": "Dark oxidized metal",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "氧化",
+        "金属",
+        "锈蚀",
+        "深色",
+        "rust",
+        "industrial"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Metal063",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/oxidized-metal/oxidized-metal-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/oxidized-metal/oxidized-metal-baseColor.jpg",
+        "height": "presets/materials/oxidized-metal/oxidized-metal-height.jpg",
+        "metalness": "presets/materials/oxidized-metal/oxidized-metal-metalness.jpg",
+        "normal": "presets/materials/oxidized-metal/oxidized-metal-normal.jpg",
+        "roughness": "presets/materials/oxidized-metal/oxidized-metal-roughness.jpg",
+        "orm": "presets/materials/oxidized-metal/oxidized-metal-orm.png"
+      },
+      "sha256": "d4122954971c26b529614f39fb12310de00005d44ce103430c35132f61fca077"
+    },
+    {
+      "id": "carbon-fiber",
+      "name": "Carbon fiber weave",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "碳纤维",
+        "编织",
+        "运动",
+        "fabric",
+        "composite",
+        "automotive"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Fabric004",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/carbon-fiber/carbon-fiber-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/carbon-fiber/carbon-fiber-baseColor.jpg",
+        "height": "presets/materials/carbon-fiber/carbon-fiber-height.jpg",
+        "metalness": "presets/materials/carbon-fiber/carbon-fiber-metalness.jpg",
+        "normal": "presets/materials/carbon-fiber/carbon-fiber-normal.jpg",
+        "roughness": "presets/materials/carbon-fiber/carbon-fiber-roughness.jpg",
+        "orm": "presets/materials/carbon-fiber/carbon-fiber-orm.png"
+      },
+      "sha256": "6f825ef50cab7a7d12af2a4726aab8311fb96d574062397c27d984cdf64652a4"
+    },
+    {
+      "id": "frosted-glass",
+      "name": "Etched frosted glass",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "磨砂玻璃",
+        "蚀刻",
+        "透射",
+        "translucent",
+        "etched",
+        "product"
+      ],
+      "creator": "VideoCreator",
+      "origin": "procedural",
+      "sourcePath": "presets/materials/procedural.py",
+      "parameters": {
+        "transmission": 0.96,
+        "ior": 1.47,
+        "thickness": 0.004
+      },
+      "relativePath": "presets/materials/frosted-glass/frosted-glass-baseColor.png",
+      "maps": {
+        "baseColor": "presets/materials/frosted-glass/frosted-glass-baseColor.png",
+        "normal": "presets/materials/frosted-glass/frosted-glass-normal.png",
+        "roughness": "presets/materials/frosted-glass/frosted-glass-roughness.png",
+        "height": "presets/materials/frosted-glass/frosted-glass-height.png",
+        "orm": "presets/materials/frosted-glass/frosted-glass-orm.png"
+      },
+      "sha256": "6303d2179e412cd0389783b3d9f49867c3695cfddfcc75d1ffca7870a6e5c383"
+    },
+    {
+      "id": "glazed-ceramic",
+      "name": "Glazed ceramic mosaic",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "陶瓷",
+        "釉面",
+        "瓷砖",
+        "室内",
+        "tiles",
+        "interior",
+        "architecture"
+      ],
+      "provider": "Poly Haven",
+      "creator": "Charlotte Baglioni",
+      "origin": "download",
+      "sourceUrl": "https://polyhaven.com/a/rounded_square_tiled_wall",
+      "licenseUrl": "https://polyhaven.com/license",
+      "dimensionsMm": [
+        2000,
+        2000
+      ],
+      "relativePath": "presets/materials/glazed-ceramic/glazed-ceramic-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/glazed-ceramic/glazed-ceramic-baseColor.jpg",
+        "normal": "presets/materials/glazed-ceramic/glazed-ceramic-normal.jpg",
+        "roughness": "presets/materials/glazed-ceramic/glazed-ceramic-roughness.jpg",
+        "ao": "presets/materials/glazed-ceramic/glazed-ceramic-ao.jpg",
+        "height": "presets/materials/glazed-ceramic/glazed-ceramic-height.jpg",
+        "orm": "presets/materials/glazed-ceramic/glazed-ceramic-orm.png"
+      },
+      "sha256": "18f75c52bb66e985c21d2ec8770a92227848cef9024a5aa25a39ef13aa0d1450"
+    },
+    {
+      "id": "pale-concrete",
+      "name": "Pale industrial concrete",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "混凝土",
+        "极简",
+        "地板",
+        "基座",
+        "architecture",
+        "pedestal"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Concrete048",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/pale-concrete/pale-concrete-baseColor.jpg",
+      "maps": {
+        "ao": "presets/materials/pale-concrete/pale-concrete-ao.jpg",
+        "baseColor": "presets/materials/pale-concrete/pale-concrete-baseColor.jpg",
+        "height": "presets/materials/pale-concrete/pale-concrete-height.jpg",
+        "metalness": "presets/materials/pale-concrete/pale-concrete-metalness.jpg",
+        "normal": "presets/materials/pale-concrete/pale-concrete-normal.jpg",
+        "roughness": "presets/materials/pale-concrete/pale-concrete-roughness.jpg",
+        "orm": "presets/materials/pale-concrete/pale-concrete-orm.png"
+      },
+      "sha256": "1bf2156b86866732660e6d3ccd1942598ac2b9e73a9bb97a23763574ac4d7722"
+    },
+    {
+      "id": "patterned-concrete",
+      "name": "Patterned concrete",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "混凝土",
+        "纹理",
+        "水泥",
+        "工业",
+        "architecture",
+        "industrial"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Concrete045",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/patterned-concrete/patterned-concrete-baseColor.jpg",
+      "maps": {
+        "ao": "presets/materials/patterned-concrete/patterned-concrete-ao.jpg",
+        "baseColor": "presets/materials/patterned-concrete/patterned-concrete-baseColor.jpg",
+        "height": "presets/materials/patterned-concrete/patterned-concrete-height.jpg",
+        "normal": "presets/materials/patterned-concrete/patterned-concrete-normal.jpg",
+        "roughness": "presets/materials/patterned-concrete/patterned-concrete-roughness.jpg",
+        "orm": "presets/materials/patterned-concrete/patterned-concrete-orm.png"
+      },
+      "sha256": "408cd7f05194421e1884e40a087f7dd6e3ffa374f3176bbc5e443ac820796b88"
+    },
+    {
+      "id": "travertine",
+      "name": "Pale travertine",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "洞石",
+        "大理石",
+        "米色",
+        "石材",
+        "stone",
+        "pedestal",
+        "architecture"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Travertine009",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/travertine/travertine-baseColor.jpg",
+      "maps": {
+        "ao": "presets/materials/travertine/travertine-ao.jpg",
+        "baseColor": "presets/materials/travertine/travertine-baseColor.jpg",
+        "height": "presets/materials/travertine/travertine-height.jpg",
+        "normal": "presets/materials/travertine/travertine-normal.jpg",
+        "roughness": "presets/materials/travertine/travertine-roughness.jpg",
+        "orm": "presets/materials/travertine/travertine-orm.png"
+      },
+      "sha256": "6561c87d92aef321aef4095fbcc5518cec4d711e642be6beaa90d13829e6cd2b"
+    },
+    {
+      "id": "black-marble",
+      "name": "Black marble",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "大理石",
+        "石材",
+        "黑色",
+        "地板",
+        "luxury",
+        "polished"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Marble016",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/black-marble/black-marble-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/black-marble/black-marble-baseColor.jpg",
+        "height": "presets/materials/black-marble/black-marble-height.jpg",
+        "normal": "presets/materials/black-marble/black-marble-normal.jpg",
+        "roughness": "presets/materials/black-marble/black-marble-roughness.jpg",
+        "orm": "presets/materials/black-marble/black-marble-orm.png"
+      },
+      "sha256": "df9a3bb47f860c6f638711a9afe93aad5fa3b4e3b7abce241501175d2e7d244c"
+    },
+    {
+      "id": "white-marble",
+      "name": "White marble",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "大理石",
+        "石材",
+        "白色",
+        "展台",
+        "clean",
+        "pedestal"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Marble021",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/white-marble/white-marble-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/white-marble/white-marble-baseColor.jpg",
+        "height": "presets/materials/white-marble/white-marble-height.jpg",
+        "normal": "presets/materials/white-marble/white-marble-normal.jpg",
+        "roughness": "presets/materials/white-marble/white-marble-roughness.jpg",
+        "orm": "presets/materials/white-marble/white-marble-orm.png"
+      },
+      "sha256": "3d3f3b3dd4730b22aeb72cc10ba34a658fb58282fc64e9e867bd67382c98a777"
+    },
+    {
+      "id": "american-walnut",
+      "name": "American walnut veneer",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "木纹",
+        "胡桃木",
+        "家具",
+        "wood",
+        "furniture",
+        "warm"
+      ],
+      "provider": "Poly Haven",
+      "creator": "Jenelle van Heerden",
+      "origin": "download",
+      "sourceUrl": "https://polyhaven.com/a/american_walnut_veneer",
+      "licenseUrl": "https://polyhaven.com/license",
+      "dimensionsMm": [
+        1000,
+        1000
+      ],
+      "relativePath": "presets/materials/american-walnut/american-walnut-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/american-walnut/american-walnut-baseColor.jpg",
+        "normal": "presets/materials/american-walnut/american-walnut-normal.jpg",
+        "roughness": "presets/materials/american-walnut/american-walnut-roughness.jpg",
+        "ao": "presets/materials/american-walnut/american-walnut-ao.jpg",
+        "height": "presets/materials/american-walnut/american-walnut-height.jpg",
+        "orm": "presets/materials/american-walnut/american-walnut-orm.png"
+      },
+      "sha256": "10d983003bb686db4af3d35d91197fdb6144dcd15d3dcea2ef315600f51b1af5"
+    },
+    {
+      "id": "white-oak",
+      "name": "White oak veneer",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "木纹",
+        "白橡木",
+        "家具",
+        "wood",
+        "interior",
+        "neutral"
+      ],
+      "provider": "Poly Haven",
+      "creator": "Jenelle van Heerden",
+      "origin": "download",
+      "sourceUrl": "https://polyhaven.com/a/white_oak_veneer",
+      "licenseUrl": "https://polyhaven.com/license",
+      "dimensionsMm": [
+        500,
+        500
+      ],
+      "relativePath": "presets/materials/white-oak/white-oak-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/white-oak/white-oak-baseColor.jpg",
+        "normal": "presets/materials/white-oak/white-oak-normal.jpg",
+        "roughness": "presets/materials/white-oak/white-oak-roughness.jpg",
+        "ao": "presets/materials/white-oak/white-oak-ao.jpg",
+        "height": "presets/materials/white-oak/white-oak-height.jpg",
+        "orm": "presets/materials/white-oak/white-oak-orm.png"
+      },
+      "sha256": "8fdec14fd3c06de907693c9c3241037dc93327ad907296371a2f74a0becd8187"
+    },
+    {
+      "id": "black-oak",
+      "name": "Black oak veneer",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "木纹",
+        "黑橡木",
+        "深色",
+        "wood",
+        "furniture",
+        "dark"
+      ],
+      "provider": "Poly Haven",
+      "creator": "Jenelle van Heerden",
+      "origin": "download",
+      "sourceUrl": "https://polyhaven.com/a/black_oak_veneer",
+      "licenseUrl": "https://polyhaven.com/license",
+      "dimensionsMm": [
+        1000,
+        1000
+      ],
+      "relativePath": "presets/materials/black-oak/black-oak-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/black-oak/black-oak-baseColor.jpg",
+        "normal": "presets/materials/black-oak/black-oak-normal.jpg",
+        "roughness": "presets/materials/black-oak/black-oak-roughness.jpg",
+        "ao": "presets/materials/black-oak/black-oak-ao.jpg",
+        "height": "presets/materials/black-oak/black-oak-height.jpg",
+        "orm": "presets/materials/black-oak/black-oak-orm.png"
+      },
+      "sha256": "7893f9bfeda626364f0a803dea6327c9f3a7b2f2fe330f6b4f326f6b06c0c265"
+    },
+    {
+      "id": "woven-check",
+      "name": "Grey checked textile",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "织物",
+        "格纹",
+        "布料",
+        "fabric",
+        "woven",
+        "textile",
+        "grey"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Fabric083",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/woven-check/woven-check-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/woven-check/woven-check-baseColor.jpg",
+        "height": "presets/materials/woven-check/woven-check-height.jpg",
+        "normal": "presets/materials/woven-check/woven-check-normal.jpg",
+        "roughness": "presets/materials/woven-check/woven-check-roughness.jpg",
+        "orm": "presets/materials/woven-check/woven-check-orm.png"
+      },
+      "sha256": "e9acfc95646cd7d3bd5e5979f7652ec612f657db16a64c80013eb16d647a6f5e"
+    },
+    {
+      "id": "white-wool",
+      "name": "White wool weave",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "织物",
+        "白色",
+        "羊毛",
+        "编织",
+        "fabric",
+        "wool",
+        "apparel"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Fabric019",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "conversion": "Replicated grayscale albedo as RGB PNG",
+      "relativePath": "presets/materials/white-wool/white-wool-baseColor.png",
+      "maps": {
+        "baseColor": "presets/materials/white-wool/white-wool-baseColor.png",
+        "height": "presets/materials/white-wool/white-wool-height.jpg",
+        "normal": "presets/materials/white-wool/white-wool-normal.jpg",
+        "roughness": "presets/materials/white-wool/white-wool-roughness.jpg",
+        "orm": "presets/materials/white-wool/white-wool-orm.png"
+      },
+      "sha256": "b9e38f6d471db180ee7c7ed7dd2498b5bf8d79be930ed042e2abce642d1abfbb"
+    },
+    {
+      "id": "red-wool",
+      "name": "Red wool",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "织物",
+        "红色",
+        "羊毛",
+        "布料",
+        "fabric",
+        "wool",
+        "apparel"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Fabric085",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/red-wool/red-wool-baseColor.jpg",
+      "maps": {
+        "ao": "presets/materials/red-wool/red-wool-ao.jpg",
+        "baseColor": "presets/materials/red-wool/red-wool-baseColor.jpg",
+        "height": "presets/materials/red-wool/red-wool-height.jpg",
+        "normal": "presets/materials/red-wool/red-wool-normal.jpg",
+        "roughness": "presets/materials/red-wool/red-wool-roughness.jpg",
+        "orm": "presets/materials/red-wool/red-wool-orm.png"
+      },
+      "sha256": "afbcdb635193549e777ac49ac5f9599db98afd1f4e165a389f69458913f027a5"
+    },
+    {
+      "id": "denim",
+      "name": "Indigo denim",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "织物",
+        "蓝色",
+        "牛仔布",
+        "缝线",
+        "fabric",
+        "textile",
+        "fashion"
+      ],
+      "provider": "Poly Haven",
+      "creator": "Rob Tuytel",
+      "origin": "download",
+      "sourceUrl": "https://polyhaven.com/a/denim_fabric",
+      "licenseUrl": "https://polyhaven.com/license",
+      "dimensionsMm": [
+        100.0,
+        100.0
+      ],
+      "relativePath": "presets/materials/denim/denim-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/denim/denim-baseColor.jpg",
+        "normal": "presets/materials/denim/denim-normal.jpg",
+        "roughness": "presets/materials/denim/denim-roughness.jpg",
+        "ao": "presets/materials/denim/denim-ao.jpg",
+        "height": "presets/materials/denim/denim-height.jpg",
+        "orm": "presets/materials/denim/denim-orm.png"
+      },
+      "sha256": "d6d0254e2c90768482b0be8cfdc16e18117acc92bad00d406fd4b9be24facdec"
+    },
+    {
+      "id": "brown-leather",
+      "name": "Dark brown leather",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "皮革",
+        "棕色",
+        "包袋",
+        "upholstery",
+        "bag",
+        "leather"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Leather037",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/brown-leather/brown-leather-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/brown-leather/brown-leather-baseColor.jpg",
+        "height": "presets/materials/brown-leather/brown-leather-height.jpg",
+        "normal": "presets/materials/brown-leather/brown-leather-normal.jpg",
+        "roughness": "presets/materials/brown-leather/brown-leather-roughness.jpg",
+        "orm": "presets/materials/brown-leather/brown-leather-orm.png"
+      },
+      "sha256": "e1033ea8a95a313bdd80ea52aa04b1eee9a8934f1c695430408dacfc8636cc1a"
+    },
+    {
+      "id": "black-leather",
+      "name": "Smooth black leather",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "皮革",
+        "黑色",
+        "家具",
+        "accessory",
+        "bag",
+        "minimalist"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Leather026",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/black-leather/black-leather-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/black-leather/black-leather-baseColor.jpg",
+        "height": "presets/materials/black-leather/black-leather-height.jpg",
+        "normal": "presets/materials/black-leather/black-leather-normal.jpg",
+        "roughness": "presets/materials/black-leather/black-leather-roughness.jpg",
+        "orm": "presets/materials/black-leather/black-leather-orm.png"
+      },
+      "sha256": "b84e117b23895db1fc4f02f481788f2ad39a965cf777f0efc4e7f90c66b5304e"
+    },
+    {
+      "id": "handmade-paper",
+      "name": "Handmade fiber paper",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "手工纸",
+        "纤维",
+        "宣纸",
+        "印刷",
+        "paper",
+        "editorial",
+        "stationery"
+      ],
+      "creator": "VideoCreator",
+      "origin": "procedural",
+      "sourcePath": "presets/materials/procedural.py",
+      "relativePath": "presets/materials/handmade-paper/handmade-paper-baseColor.png",
+      "maps": {
+        "baseColor": "presets/materials/handmade-paper/handmade-paper-baseColor.png",
+        "normal": "presets/materials/handmade-paper/handmade-paper-normal.png",
+        "roughness": "presets/materials/handmade-paper/handmade-paper-roughness.png",
+        "height": "presets/materials/handmade-paper/handmade-paper-height.png",
+        "orm": "presets/materials/handmade-paper/handmade-paper-orm.png"
+      },
+      "sha256": "41f4ed86a74d461bd0bf5202f4dc1ed92d1f684ed14600087b763835b6dbcf6f"
+    },
+    {
+      "id": "beige-paper",
+      "name": "Beige paper",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "纸张",
+        "米色",
+        "手帐",
+        "印刷",
+        "paper",
+        "stationery",
+        "print"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Paper006",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/beige-paper/beige-paper-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/beige-paper/beige-paper-baseColor.jpg",
+        "height": "presets/materials/beige-paper/beige-paper-height.jpg",
+        "normal": "presets/materials/beige-paper/beige-paper-normal.jpg",
+        "roughness": "presets/materials/beige-paper/beige-paper-roughness.jpg",
+        "orm": "presets/materials/beige-paper/beige-paper-orm.png"
+      },
+      "sha256": "7e8c8940b7d6bd4896c29f5cdbccd08eb6014099860ac1d863ec09b289bac51e"
+    },
+    {
+      "id": "kraft-paper",
+      "name": "Kraft wrapping paper",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "牛皮纸",
+        "包装纸",
+        "棕色",
+        "纸张",
+        "packaging",
+        "wrapping"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Paper004",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/kraft-paper/kraft-paper-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/kraft-paper/kraft-paper-baseColor.jpg",
+        "height": "presets/materials/kraft-paper/kraft-paper-height.jpg",
+        "normal": "presets/materials/kraft-paper/kraft-paper-normal.jpg",
+        "roughness": "presets/materials/kraft-paper/kraft-paper-roughness.jpg",
+        "orm": "presets/materials/kraft-paper/kraft-paper-orm.png"
+      },
+      "sha256": "bd739ab300202b4138477cac34a6e11784319dcd3bd74165fe9a117a19d37c50"
+    },
+    {
+      "id": "paperboard",
+      "name": "Packaging board",
+      "license": "CC0-1.0",
+      "resolution": "1024x1024",
+      "useCases": [
+        "硬纸板",
+        "包装盒",
+        "纸张",
+        "cardboard",
+        "packaging",
+        "box"
+      ],
+      "provider": "ambientCG",
+      "creator": "ambientCG",
+      "origin": "download",
+      "sourceUrl": "https://ambientcg.com/a/Paper005",
+      "licenseUrl": "https://docs.ambientcg.com/license/",
+      "sourceMethod": "Height field photogrammetry",
+      "relativePath": "presets/materials/paperboard/paperboard-baseColor.jpg",
+      "maps": {
+        "baseColor": "presets/materials/paperboard/paperboard-baseColor.jpg",
+        "height": "presets/materials/paperboard/paperboard-height.jpg",
+        "normal": "presets/materials/paperboard/paperboard-normal.jpg",
+        "roughness": "presets/materials/paperboard/paperboard-roughness.jpg",
+        "orm": "presets/materials/paperboard/paperboard-orm.png"
+      },
+      "sha256": "128d5ba17844798610b14e66f98970edc575afde388dccec33e1ff1c082abfe1"
+    }
+  ]
+}

@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "origin": "Original VideoCreator presets",
+  "usage": "Render by preset ID via render_manim_scene. Standalone Manim Community scenes with no TeX dependencies. Source-level parameters are class attributes. Recompute the catalog digest before rendering a customized copy.",
+  "assets": [
+    {
+      "id": "gradient-descent",
+      "name": "Gradient descent · 梯度下降",
+      "sceneName": "GradientDescent",
+      "useCases": [
+        "machine learning",
+        "optimization",
+        "机器学习",
+        "最优化",
+        "模型训练"
+      ],
+      "relativePath": "presets/manim/gradient-descent.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "10e4bcfe161ec9391d41553c568979e416c3804725cfc7ad1e2ddfc014299c4b"
+    },
+    {
+      "id": "binary-search",
+      "name": "Binary search · 二分查找",
+      "sceneName": "BinarySearch",
+      "useCases": [
+        "algorithms",
+        "lookup",
+        "算法",
+        "搜索",
+        "数组"
+      ],
+      "relativePath": "presets/manim/binary-search.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "677f058c7ed0e5e2dccf3ea3878ed1cf00bb2c548eee4b43c7a31f36c412e1bc"
+    },
+    {
+      "id": "riemann-sum",
+      "name": "Midpoint sums · 黎曼和",
+      "sceneName": "RiemannSum",
+      "useCases": [
+        "integration",
+        "calculus",
+        "积分",
+        "微积分",
+        "数学"
+      ],
+      "relativePath": "presets/manim/riemann-sum.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "463f2d297f97e53d34dd88ec0332be2fa50e9ecb193ce101eb817dc73851b2ae"
+    },
+    {
+      "id": "softmax",
+      "name": "Softmax temperature · 温度与概率",
+      "sceneName": "Softmax",
+      "useCases": [
+        "model",
+        "llm",
+        "temperature",
+        "大模型",
+        "概率",
+        "数学"
+      ],
+      "relativePath": "presets/manim/softmax.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "2d1d9c60492c14b91d0da3824cf858b7f31fc7e9f0f41b52a249e9cbd8a2e566"
+    },
+    {
+      "id": "vector-projection",
+      "name": "Vector projection · 向量投影",
+      "sceneName": "VectorProjection",
+      "useCases": [
+        "vectors",
+        "linear algebra",
+        "dot product",
+        "点积",
+        "数学",
+        "线性代数"
+      ],
+      "relativePath": "presets/manim/vector-projection.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "2be82302e0d1d20d9ce6ea948aea7e981c58c7900024b9b7ef640f0932192054"
+    },
+    {
+      "id": "breadth-first",
+      "name": "Breadth-first search · 广度优先搜索",
+      "sceneName": "BreadthFirst",
+      "useCases": [
+        "graph",
+        "BFS",
+        "算法",
+        "图论",
+        "最短路径"
+      ],
+      "relativePath": "presets/manim/breadth-first.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "c475f25d032ee4c516e04e383324d01cd2e238b8568d5c04097316cb16cecd76"
+    },
+    {
+      "id": "unit-circle",
+      "name": "Unit circle · 单位圆与正弦曲线",
+      "sceneName": "UnitCircle",
+      "useCases": [
+        "trigonometry",
+        "sine",
+        "三角函数",
+        "数学",
+        "波形"
+      ],
+      "relativePath": "presets/manim/unit-circle.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "9bcaa45433d93a35817ce5a73153f21d95b230f712b1b31cd91cdf465dd5e188"
+    },
+    {
+      "id": "convolution",
+      "name": "Convolution · 卷积核滑动",
+      "sceneName": "Convolution",
+      "useCases": [
+        "kernel",
+        "CNN",
+        "convolution",
+        "卷积神经网络",
+        "深度学习",
+        "模型"
+      ],
+      "relativePath": "presets/manim/convolution.py",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "215675a9d3facb9f2e5403ce3327f75232e1471750af8277aec18176eab71a85"
+    }
+  ]
+}

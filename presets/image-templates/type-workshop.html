@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1200, initial-scale=1">
+  <title>包豪斯课程方形海报</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1200px;
+      height: 1200px;
+      overflow: hidden;
+      color: #103149;
+      background: #f6eddd;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1200px; height:1200px; ">
+  <div aria-hidden="true" style="left:480px; top:0px; width:720px; height:1200px; background:#f6eddd; "></div>
+  <div data-fit="label" style="left:558px; top:79px; width:581px; height:74px; font-size:42px; font-weight:800;letter-spacing:.1em;color:#be321e;">{{label}}</div>
+  <div data-fit="title" style="left:548px; top:227px; width:609px; height:165px; font-size:129px; font-weight:800;letter-spacing:-.04em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:555px; top:447px; width:586px; height:96px; font-size:65px; ">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:558px; top:645px; width:557px; height:4px; background:#103149; "></div>
+  <div data-fit="date" style="left:547px; top:689px; width:612px; height:194px; font-size:148px; font-weight:800;letter-spacing:-.04em;">{{date}}</div>
+  <div data-fit="time" style="left:560px; top:911px; width:583px; height:84px; font-size:49px; font-weight:800;">{{time}}</div>
+  <div data-fit="venue" style="left:558px; top:1042px; width:565px; height:82px; font-size:42px; ">{{venue}}</div>
+</body>
+</html>

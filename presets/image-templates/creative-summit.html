@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>创意峰会宽屏邀请函</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #f4f8ff;
+      background: #061d49;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1920px; height:1080px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:980px; height:1080px; background:linear-gradient(90deg,#031644df,#0316449e 65%,transparent); "></div>
+  <div data-fit="brand" style="left:101px; top:92px; width:705px; height:64px; font-size:36px; letter-spacing:.18em; color:#acdcff;">{{brand}}</div>
+  <div data-fit="title" style="left:90px; top:318px; width:738px; height:213px; font-size:156px; font-weight:800;letter-spacing:-.04em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:101px; top:549px; width:675px; height:98px; font-size:57px; letter-spacing:.065em;">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:105px; top:811px; width:658px; height:2px; background:#8aaad9; "></div>
+  <div data-fit="date" style="left:99px; top:853px; width:279px; height:120px; font-size:87px; font-weight:800;">{{date}}</div>
+  <div data-fit="time" style="left:416px; top:858px; width:361px; height:51px; font-size:34px; letter-spacing:.04em;">{{time}}</div>
+  <div data-fit="place" style="left:416px; top:913px; width:362px; height:55px; font-size:34px; color:#afcdf6;">{{place}}</div>
+</body>
+</html>

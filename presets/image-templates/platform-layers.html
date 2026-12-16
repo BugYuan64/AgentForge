@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>四层系统架构信息图</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #14283c;
+      background: #f4f4ee;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1920px; height:1080px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:1920px; height:128px; background:#f4f4ee; "></div>
+  <div data-fit="title" style="left:74px; top:26px; width:1092px; height:99px; font-size:72px; font-weight:800;">{{title}}</div>
+  <div data-fit="subtitle" style="left:1223px; top:61px; width:612px; height:65px; font-size:37px; text-align:right;color:#435c64;">{{subtitle}}</div>
+  <div data-fit="layerA" style="left:1130px; top:189px; width:714px; height:84px; font-size:52px; font-weight:800;">{{layerA}}</div>
+  <div data-fit="bodyA" style="left:1132px; top:272px; width:712px; height:83px; font-size:35px; white-space:pre-wrap; overflow-wrap:anywhere;color:#435c64;">{{bodyA}}</div>
+  <div data-fit="layerB" style="left:1130px; top:369px; width:714px; height:84px; font-size:52px; font-weight:800;">{{layerB}}</div>
+  <div data-fit="bodyB" style="left:1132px; top:452px; width:712px; height:83px; font-size:35px; white-space:pre-wrap; overflow-wrap:anywhere;color:#435c64;">{{bodyB}}</div>
+  <div data-fit="layerC" style="left:1130px; top:549px; width:714px; height:84px; font-size:52px; font-weight:800;">{{layerC}}</div>
+  <div data-fit="bodyC" style="left:1132px; top:632px; width:712px; height:83px; font-size:35px; white-space:pre-wrap; overflow-wrap:anywhere;color:#435c64;">{{bodyC}}</div>
+  <div data-fit="layerD" style="left:1130px; top:729px; width:714px; height:84px; font-size:52px; font-weight:800;">{{layerD}}</div>
+  <div data-fit="bodyD" style="left:1132px; top:812px; width:712px; height:83px; font-size:35px; white-space:pre-wrap; overflow-wrap:anywhere;color:#435c64;">{{bodyD}}</div>
+</body>
+</html>

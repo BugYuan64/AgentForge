@@ -1,0 +1,130 @@
+import { z } from "zod";
+
+export const QcStateSchema = z.enum(["passed", "failed", "stale", "error"]);
+export type QcState = z.infer<typeof QcStateSchema>;
+
+export const MediaProbeSchema = z.object({
+  durationSec: z.number().nonnegative(),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+  fps: z.number().nonnegative(),
+  videoCodec: z.string(),
+  hasAudio: z.boolean(),
+  audioCodec: z.string().optional(),
+  audioSampleRate: z.number().int().positive().optional(),
+  bitRate: z.number().nonnegative().optional(),
+  fileBytes: z.number().int().nonnegative(),
+});
+export type MediaProbe = z.infer<typeof MediaProbeSchema>;
+
+export const QcCheckResultSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  passed: z.boolean(),
+  severity: z.enum(["blocking", "warning"]),
+  expected: z.string(),
+  actual: z.string(),
+  message: z.string(),
+});
+export type QcCheckResult = z.infer<typeof QcCheckResultSchema>;
+
+export const QcReportSchema = z.object({
+  qcId: z.string().min(1),
+  projectId: z.string().min(1),
+  projectRevision: z.number().int().min(1),
+  contentHash: z.string().length(64),
+  videoRelativePath: z.string().min(1),
+  videoSha256: z.string().length(64),
+  expectedWidth: z.number().int().positive(),
+  expectedHeight: z.number().int().positive(),
+  expectedFps: z.number().int().positive(),
+  expectedDurationSec: z.number().positive(),
+  requireAudio: z.boolean(),
+  probe: MediaProbeSchema,
+  blackFrameRatio: z.number().min(0).max(1),
+  silentRatio: z.number().min(0).max(1).optional(),
+  contactSheetRelativePath: z.string().min(1),
+  contactSheetSha256: z.string().length(64),
+  keyframeRelativePaths: z.array(z.string()),
+  checks: z.array(QcCheckResultSchema),
+  state: QcStateSchema,
+  unverifiedItems: z.array(z.string()),
+  createdAt: z.string(),
+});
+export type QcReport = z.infer<typeof QcReportSchema>;
+
+export const QcShowResultSchema = z.object({
+  recordedState: QcStateSchema,
+  effectiveState: QcStateSchema,
+  validForCurrentProject: z.boolean(),
+  staleReason: z.string().optional(),
+  report: QcReportSchema,
+});
+export type QcShowResult = z.infer<typeof QcShowResultSchema>;
+
+export const ReportArtifactRefSchema = z.object({
+  name: z.string().min(1),
+  relativePath: z.string().min(1),
+  bytes: z.number().int().nonnegative(),
+  sha256: z.string().length(64),
+});
+export type ReportArtifactRef = z.infer<typeof ReportArtifactRefSchema>;
+
+export const ReportChangeItemSchema = z.object({
+  path: z.string().min(1),
+  kind: z.enum(["storyboard", "custom_shot", "asset", "render"]),
+  sha256: z.string().length(64),
+  bytes: z.number().int().nonnegative(),
+});
+
+export const ReviewReportPackageSchema = z.object({
+  reportId: z.string().min(1),
+  projectId: z.string().min(1),
+  projectName: z.string().min(1),
+  projectRevision: z.number().int().min(1),
+  contentHash: z.string().length(64),
+  recordedState: z.enum(["passed", "failed", "unverified", "stale"]),
+  effectiveState: z.enum(["passed", "failed", "unverified", "stale"]),
+  validForCurrentProject: z.boolean(),
+  staleOrTamperReason: z.string().optional(),
+  storyboardSummary: z.object({
+    title: z.string(),
+    category: z.string(),
+    theme: z.string(),
+    resolution: z.string(),
+    fps: z.number(),
+    totalFrames: z.number(),
+    durationSec: z.number(),
+    shotCount: z.number(),
+  }),
+  changes: z.array(ReportChangeItemSchema),
+  qcSummary: z
+    .object({
+      qcId: z.string(),
+      state: QcStateSchema,
+      checksPassed: z.number().int(),
+      checksTotal: z.number().int(),
+      blockingFailures: z.array(z.string()),
+      contactSheetRelativePath: z.string(),
+    })
+    .optional(),
+  visualReviews: z
+    .array(
+      z.object({
+        reviewId: z.string(),
+        round: z.number().int(),
+        reviewer: z.string(),
+        verdict: z.enum(["approve", "revise"]),
+        summary: z.string(),
+        blockingCount: z.number().int(),
+        createdAt: z.string(),
+      }),
+    )
+    .default([]),
+  artifacts: z.array(ReportArtifactRefSchema),
+  unverifiedItems: z.array(z.string()),
+  reportDirRelativePath: z.string().min(1),
+  reportMarkdownRelativePath: z.string().min(1),
+  createdAt: z.string(),
+});
+export type ReviewReportPackage = z.infer<typeof ReviewReportPackageSchema>;

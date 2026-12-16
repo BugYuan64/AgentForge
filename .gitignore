@@ -1,6 +1,11 @@
 .env
+videocreator.plugins.local.json
 .venv/
 .local/
+.codex-briefs/
+presets/library/*/
+node_modules/
+studio/dist/
 __pycache__/
 *.py[cod]
 *.egg-info/

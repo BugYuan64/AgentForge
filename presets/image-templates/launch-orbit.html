@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>声学产品发布会主视觉</title>
+  <style>
+    {{fontFace}}
+    * { box-sizing: border-box; }
+    body {
+      position: relative;
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      color: #202020;
+      background: #dadde1;
+      font-family: PresetFont, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    }
+    img, div { position: absolute; }
+    img { object-fit: cover; }
+    img[src=""] { display: none; }
+    [data-fit] {
+      display: block;
+      white-space: pre;
+      line-height: 1.22;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <!-- The renderer inserts a local image and sizes each text field after the font loads. -->
+  <img src="{{image}}" alt="" style="left:0px; top:0px; width:1920px; height:1080px; ">
+  <div aria-hidden="true" style="left:0px; top:0px; width:1130px; height:1080px; background:linear-gradient(90deg,#e6e8ead6,#e6e8ea77 64%,transparent); "></div>
+  <div aria-hidden="true" style="left:126px; top:111px; width:7px; height:16px; background:#252524; border-radius:7px;"></div>
+  <div aria-hidden="true" style="left:138px; top:104.5px; width:7px; height:29px; background:#252524; border-radius:7px;"></div>
+  <div aria-hidden="true" style="left:150px; top:97px; width:7px; height:44px; background:#252524; border-radius:7px;"></div>
+  <div aria-hidden="true" style="left:162px; top:103px; width:7px; height:32px; background:#252524; border-radius:7px;"></div>
+  <div aria-hidden="true" style="left:174px; top:110px; width:7px; height:18px; background:#252524; border-radius:7px;"></div>
+  <div data-fit="brand" style="left:210px; top:94px; width:658px; height:56px; font-size:36px; font-weight:800; letter-spacing:.11em;">{{brand}}</div>
+  <div data-fit="title" style="left:114px; top:365px; width:826px; height:218px; font-size:168px; font-weight:800; letter-spacing:-.045em;">{{title}}</div>
+  <div data-fit="subtitle" style="left:129px; top:602px; width:778px; height:93px; font-size:59px; letter-spacing:.09em;">{{subtitle}}</div>
+  <div aria-hidden="true" style="left:132px; top:927px; width:79px; height:5px; background:#ae6d35; "></div>
+  <div data-fit="detail" style="left:244px; top:900px; width:672px; height:68px; font-size:37px; letter-spacing:.05em;">{{detail}}</div>
+</body>
+</html>
