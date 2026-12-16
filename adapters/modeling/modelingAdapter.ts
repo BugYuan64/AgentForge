@@ -830,17 +830,20 @@ export class ModelingDomainAdapter implements DomainAdapter {
     // A resource-set scheduler may auto-select a specialized adapter (for example
     // Sculta) even when the task parameters explicitly ask for procedural geometry.
     // Honor the parameter contract unless the caller explicitly selected a provider.
-    const parameterIntent =
+    const explicitInputIntent =
       parameters.source === "procedural" ||
       parameters.scultaScript !== undefined ||
       parameters.bpyScript !== undefined;
+    const presetIntent = presetId !== undefined;
     const provider =
       explicitProvider ??
-      (parameterIntent
+      (explicitInputIntent
         ? inferredProvider
-        : assignedProviderId !== undefined
-          ? (assignedProviderId as ModelingGenerateProviderId)
-          : inferredProvider);
+        : presetIntent
+          ? MODELING_PROVIDER_IDS.builtin
+          : assignedProviderId !== undefined
+            ? (assignedProviderId as ModelingGenerateProviderId)
+            : inferredProvider);
     if (
       assignedProviderId !== undefined &&
       explicitProvider === undefined &&

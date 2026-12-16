@@ -1421,4 +1421,3 @@ describe("platform audit closure", () => {
     });
   });
 });
-
