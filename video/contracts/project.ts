@@ -196,6 +196,9 @@ export const ShotLayerPlanSchema = z.object({
 });
 export type ShotLayerPlan = z.infer<typeof ShotLayerPlanSchema>;
 
+export const VisualDriverSchema = z.enum(["plate_animated", "reference_guided_code", "code_only"]);
+export type VisualDriver = z.infer<typeof VisualDriverSchema>;
+
 const ShotBaseSchema = z.object({
   id: ShotIdSchema,
   title: z.string().min(1).max(100),
@@ -210,6 +213,8 @@ const ShotBaseSchema = z.object({
   sceneGroup: z.string().min(1).max(64).optional(),
   shotScale: ShotScaleSchema.optional(),
   beatIntent: BeatIntentSchema.optional(),
+  visualDriver: VisualDriverSchema.optional(),
+  referenceId: z.string().min(1).max(64).optional(),
   continuityProps: z.array(z.string().min(1).max(120)).max(16).optional(),
   layerPlan: ShotLayerPlanSchema.optional(),
   lightingMood: z.string().max(160).optional(),

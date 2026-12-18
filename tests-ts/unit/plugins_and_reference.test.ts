@@ -50,11 +50,11 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
     const version = path.join(root, "4.3.stable");
     fs.mkdirSync(version);
     const config = buildDefaultPluginRegistry(process.cwd());
-    config.tools = config.tools.filter((tool) => tool.id === "godot-export-templates");
-    config.tools[0] = { ...config.tools[0]!, enabled: true, command: root };
+    config.gameTools = config.gameTools.filter((tool) => tool.id === "godot-export-templates");
+    config.gameTools[0] = { ...config.gameTools[0]!, enabled: true, command: root };
     const probe = () =>
       probePluginRegistry(process.cwd(), config).find(
-        (item) => item.category === "tools" && item.id === "godot-export-templates",
+        (item) => item.category === "gameTools" && item.id === "godot-export-templates",
       );
     expect(probe()).toMatchObject({ available: false, status: "optional_unconfigured" });
     fs.writeFileSync(path.join(version, "notes.txt"), "unrelated");
@@ -71,24 +71,36 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
   it("builds, probes, saves, and computes custom-shot import allowlists cleanly", () => {
     const root = makeTempRoot();
     const defaults = buildDefaultPluginRegistry(process.cwd());
+    expect(defaults.schemaVersion).toBe(3);
     expect(defaults.mode).toBe("headless_pluggable");
     expect(defaults.workers.enabled).toBe(false);
-    expect(defaults.diffusionProviders.every((p) => p.optional === true)).toBe(true);
+    expect(defaults.imageProviders.every((p) => p.optional === true)).toBe(true);
     expect(
-      defaults.diffusionProviders.some(
+      defaults.imageProviders.some(
         (p) => p.id === "external-brain-image-gen" && p.isDefault === true,
       ),
     ).toBe(true);
-    expect(
-      defaults.diffusionProviders.some((p) => p.id === "comfyui-mcp" && p.kind === "mcp_tool"),
-    ).toBe(true);
-    expect(defaults.mcps.some((m) => m.id === "comfy-mcp")).toBe(true);
-    expect(defaults.mcps.some((m) => m.id === "sculta-mcp")).toBe(true);
-    expect(defaults.tools.some((t) => t.id === "ffmpeg" && t.required === true)).toBe(true);
-    expect(defaults.tools.some((t) => t.id === "ffprobe" && t.required === true)).toBe(true);
-    expect(defaults.tools.some((t) => t.id === "chromium" && t.required === true)).toBe(true);
-    expect(defaults.tools.some((t) => t.id === "edge-tts" && t.category === "tts")).toBe(true);
-    expect(defaults.tools.some((t) => t.id === "asr-whisper" && t.enabled === false)).toBe(true);
+    expect(defaults.imageProviders.find((p) => p.id === "comfyui-mcp")).toMatchObject({
+      kind: "mcp_tool",
+      transport: "stdio",
+      mcpToolName: "generate_image",
+    });
+    expect(defaults.modelingTools.find((t) => t.id === "sculta-mcp")).toMatchObject({
+      transport: "stdio",
+    });
+    expect(defaults.browserCapture.find((t) => t.id === "playwright-mcp")).toMatchObject({
+      transport: "stdio",
+    });
+    expect(defaults.mediaTools.some((t) => t.id === "ffmpeg" && t.required === true)).toBe(true);
+    expect(defaults.mediaTools.some((t) => t.id === "ffprobe" && t.required === true)).toBe(true);
+    expect(defaults.browserCapture.find((t) => t.id === "chromium")).toMatchObject({
+      required: true,
+    });
+    expect(defaults.audioTools.some((t) => t.id === "edge-tts" && t.category === "tts")).toBe(true);
+    expect(defaults.audioTools.find((t) => t.id === "asr-whisper")).toMatchObject({
+      enabled: false,
+    });
+    expect(defaults.gameTools.some((t) => t.id === "godot" && t.enabled === false)).toBe(true);
 
     const allowed = getAllowedCustomShotImports(defaults);
     expect(allowed).toContain("videocreator/primitives");
@@ -105,11 +117,14 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
     expect(probes.some((p) => p.category === "brains" && p.status === "ready")).toBe(true);
 
     const patched = patchPluginRegistry(process.cwd(), path.join(root, "plugins.json"), {
+      userApprovedEnableToggle: true,
+      approvalNote: "test",
       workers: {
         enabled: true,
         executors: {
           "claude-cli": {
             kind: "claude_cli",
+            enabled: true,
             binary: "claude",
             extraArgs: [],
             tier: "fast",
@@ -121,6 +136,7 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
           },
           "codex-cli": {
             kind: "codex_cli",
+            enabled: true,
             binary: "codex",
             extraArgs: [],
             tier: "balanced",
@@ -176,17 +192,21 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
     // Plaintext API secret in plugin registry must be rejected
     expect(() =>
       patchPluginRegistry(process.cwd(), path.join(root, "plugins.json"), {
-        mcps: [
+        userApprovedEnableToggle: true,
+        approvalNote: "test",
+        modelingTools: [
           {
             id: "bad-secret-mcp",
             name: "Bad",
+            category: "modeling_3d",
             enabled: true,
+            required: false,
             transport: "stdio",
             command: "npx",
             args: [],
             env: { TOKEN: "sk-1234567890abcdefghijklmnop" },
-            purpose: "",
-            recommendedFor: [],
+            probeArgs: [],
+            notes: "",
           },
         ],
       }),
@@ -250,7 +270,7 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
     );
 
     const registry = buildDefaultPluginRegistry(process.cwd());
-    registry.diffusionProviders = [
+    registry.imageProviders = [
       {
         id: "mock-cli-agent",
         name: "Mock CLI Diffusion Agent",

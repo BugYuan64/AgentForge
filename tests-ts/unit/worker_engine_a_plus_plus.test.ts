@@ -615,6 +615,7 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
     const rt = resolveExecutorRuntime(
       "codex-cli",
       {
+        enabled: true,
         kind: "codex_cli",
         binary: "codex",
         model: "inherit",
@@ -790,6 +791,7 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
 
     let activityCalls = 0;
     const adapter = new CodexCliAdapter("codex-idle-test", {
+      enabled: true,
       kind: "codex_cli",
       binary: stubWrapper,
       extraArgs: [],

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   type CircuitCheckResult,
   defaultWorkerCircuitBreaker,
@@ -13,6 +14,7 @@ import {
   type AgentsConfig,
   type CreativeProposalBundle,
   CreativeProposalBundleSchema,
+  collectMcpCapableResources,
   type DirectorMode,
   type DynamicOrchestration,
   DynamicOrchestrationSchema,
@@ -47,6 +49,7 @@ import type { QcVerifier } from "../core/qc.js";
 import type { VideoRenderer } from "../core/renderer.js";
 import type { ReportBuilder } from "../core/report.js";
 import { resolveExecutorRuntime } from "../core/workerRuntime.js";
+import { validateAgentsConfig } from "./discovery.js";
 import { qcBlockingIssues } from "./executors/apiAdapter.js";
 import { CliAdapter } from "./executors/cliAdapters.js";
 import { ExecutorFactory } from "./executors/factory.js";
@@ -271,6 +274,7 @@ type ShotJob = {
 
 export class PipelineOrchestrator {
   private readonly factory: ExecutorFactory;
+  private readonly config: AgentsConfig;
   private readonly workspace: IVideoWorkspace;
   private readonly renderer: VideoRenderer;
   private readonly qcVerifier: QcVerifier;
@@ -298,6 +302,7 @@ export class PipelineOrchestrator {
     this.repoRoot = options.repoRoot;
     this.pluginRegistry = options.pluginRegistry;
     this.circuitBreaker = options.circuitBreaker ?? defaultWorkerCircuitBreaker;
+    this.config = validateAgentsConfig(options.config);
     this.factory = new ExecutorFactory(options.config, options.executorOverrides);
     this.jobManager = new PersistedWorkerJobManager(options.workspace.dataRoot);
   }
@@ -1403,24 +1408,27 @@ export class PipelineOrchestrator {
     skills: string[];
     companionMcps: ExternalMcpPlugin[];
   } {
-    const base = this.factory.resolveForRole(role);
-    const primary = override?.executorId
-      ? this.factory.getExecutor(override.executorId)
-      : base.primary;
-    const primaryDef = this.factory.getDefinition(primary.id);
-    const fallback =
+    const binding = this.config.workers[role];
+    const primaryId = override?.executorId ?? binding.primary;
+    if (this.isExecutorDisabled(primaryId)) {
+      throw new ResourceDisabledError("workers.executors", primaryId);
+    }
+    const primary = this.factory.getExecutor(primaryId);
+    const primaryDef = this.factory.getDefinition(primaryId);
+    const fallbackId =
       override?.fallbackExecutorId === null
         ? undefined
-        : override?.fallbackExecutorId
-          ? this.factory.getExecutor(override.fallbackExecutorId)
-          : base.fallback;
+        : (override?.fallbackExecutorId ?? binding.fallback);
+    const fallback =
+      fallbackId && !this.isExecutorDisabled(fallbackId)
+        ? this.factory.getExecutor(fallbackId)
+        : undefined;
     const fallbackDef = fallback ? this.factory.getDefinition(fallback.id) : undefined;
-    const timeoutSec = override?.timeoutSec ?? base.binding.timeoutSec;
+    const timeoutSec = override?.timeoutSec ?? binding.timeoutSec;
     const idleTimeoutSec = override?.idleTimeoutSec;
-    const skills =
-      override?.skills !== undefined ? [...new Set(override.skills)] : base.binding.skills;
+    const skills = override?.skills !== undefined ? [...new Set(override.skills)] : binding.skills;
     const mcpIds =
-      override?.mcps !== undefined ? [...new Set(override.mcps)] : (base.binding.mcps ?? []);
+      override?.mcps !== undefined ? [...new Set(override.mcps)] : (binding.mcps ?? []);
 
     if (this.pluginRegistry && override?.skills !== undefined) {
       const enabledSkills = new Set(
@@ -1437,7 +1445,9 @@ export class PipelineOrchestrator {
 
     const companionMcps: ExternalMcpPlugin[] = [];
     if (mcpIds.length > 0) {
-      const pool = this.pluginRegistry?.mcps ?? [];
+      const pool = this.pluginRegistry
+        ? collectMcpCapableResources(this.pluginRegistry, { enabledOnly: true })
+        : [];
       for (const mcpId of mcpIds) {
         const entry = pool.find((m) => m.id === mcpId);
         if (!entry?.enabled) {
@@ -1457,7 +1467,7 @@ export class PipelineOrchestrator {
       primaryMaxConcurrency: primaryDef.maxConcurrency,
       fallback,
       fallbackMaxConcurrency: fallbackDef?.maxConcurrency,
-      maxRetries: base.binding.maxRetries,
+      maxRetries: binding.maxRetries,
       modelOverride: override?.model,
       effortOverride: override?.effort,
       timeoutSec,
@@ -1465,6 +1475,13 @@ export class PipelineOrchestrator {
       skills,
       companionMcps,
     };
+  }
+
+  private isExecutorDisabled(id: string): boolean {
+    return (
+      this.pluginRegistry?.workers.executors[id]?.enabled === false ||
+      this.config.executors[id]?.enabled === false
+    );
   }
 
   private async invokeRoleWithFallback(

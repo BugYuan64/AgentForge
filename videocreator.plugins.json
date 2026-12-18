@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "mode": "headless_pluggable",
   "brains": [
     {
@@ -12,7 +12,7 @@
       "notes": "Primary control entry via stdio MCP (`npm run mcp`). VideoCreator has no built-in brain."
     }
   ],
-  "diffusionProviders": [
+  "imageProviders": [
     {
       "id": "external-brain-image-gen",
       "name": "External Brain Built-in Image Model (Default)",
@@ -30,46 +30,24 @@
       "notes": "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `import_reference`."
     },
     {
-      "id": "comfyui-mcp",
-      "name": "ComfyUI CLI + MCP Image Generator (Optional)",
-      "kind": "mcp_tool",
-      "enabled": false,
+      "id": "agy-image",
+      "name": "Antigravity CLI Image Generator",
+      "kind": "agy_cli",
+      "enabled": true,
       "isDefault": false,
       "optional": true,
       "protocolVersion": "videocreator.reference.v1",
       "mediaKinds": [
         "image"
       ],
-      "mcpServerId": "comfy-mcp",
-      "mcpToolName": "generate_image",
-      "mcpArgsTemplate": {
-        "prompt": "{{prompt}}",
-        "wait": true,
-        "timeout_seconds": 60
-      },
+      "command": "agy",
       "args": [],
-      "timeoutSec": 120,
-      "notes": "Optional external MCP path: enable `comfy-mcp` under MCPs and toggle this provider on to generate images directly via ComfyUI CLI + MCP as a workflow node."
+      "timeoutSec": 360,
+      "notes": "Independent single-image generation via Antigravity CLI built-in generator with isolated local reference directory and max effort."
     },
     {
-      "id": "comfyui-cli",
-      "name": "Pluggable CLI Diffusion Agent (comfy-cli / image-gen-cli / custom)",
-      "kind": "cli_agent",
-      "enabled": false,
-      "isDefault": false,
-      "optional": true,
-      "protocolVersion": "videocreator.reference.v1",
-      "mediaKinds": [
-        "image",
-        "video"
-      ],
-      "args": [],
-      "timeoutSec": 180,
-      "notes": "Optional CLI diffusion node adhering to videocreator.reference.v1 (stdin JSON request -> stdout JSON response)."
-    },
-    {
-      "id": "openai-compatible-image",
-      "name": "Codex CLI Built-in Image Generator (Compatibility ID)",
+      "id": "codex-image",
+      "name": "Codex CLI Built-in Image Generator",
       "kind": "codex_cli",
       "enabled": false,
       "isDefault": false,
@@ -78,17 +56,22 @@
       "mediaKinds": [
         "image"
       ],
+      "command": "codex",
       "args": [],
       "timeoutSec": 600,
-      "notes": "Uses the local Codex CLI built-in image generation tool via ephemeral read-only Codex exec. Keep this legacy ID for compatibility.",
-      "command": "codex"
-    }
-  ],
-  "mcps": [
+      "notes": "Independent local Codex CLI built-in image generator via ephemeral read-only Codex exec. Disabled by default; requires explicit user approval to enable. Legacy alias: `openai-compatible-image`."
+    },
     {
-      "id": "comfy-mcp",
-      "name": "ComfyUI Official CLI + MCP Server",
+      "id": "comfyui-mcp",
+      "name": "ComfyUI CLI + MCP Image Generator",
+      "kind": "mcp_tool",
       "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.reference.v1",
+      "mediaKinds": [
+        "image"
+      ],
       "transport": "stdio",
       "command": "uvx",
       "args": [
@@ -97,17 +80,44 @@
       "env": {
         "DO_NOT_TRACK": "1"
       },
+      "mcpToolName": "generate_image",
+      "mcpArgsTemplate": {
+        "prompt": "{{prompt}}",
+        "wait": true,
+        "timeout_seconds": 60
+      },
+      "timeoutSec": 120,
       "purpose": "Run local or remote ComfyUI workflows and generate controllable reference/asset images via MCP (`generate_image`, `run_workflow`, `partner_generate`).",
       "recommendedFor": [
         "product_promo",
         "motion_poster",
         "tech_explainer"
-      ]
+      ],
+      "notes": "Self-contained ComfyUI MCP image generator with embedded stdio transport. Disabled by default; requires explicit user approval to enable."
+    }
+  ],
+  "modelingTools": [
+    {
+      "id": "blender-3d",
+      "name": "Blender Headless 3D Companion",
+      "category": "modeling_3d",
+      "enabled": false,
+      "required": false,
+      "command": "blender",
+      "args": [
+        "--background"
+      ],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Headless 3D scene rendering, GLB conversion, PBR/HDRI stills, and physics baking."
     },
     {
       "id": "sculta-mcp",
       "name": "Sculta Headless 3D Modeling MCP",
+      "category": "modeling_3d",
       "enabled": false,
+      "required": false,
       "transport": "stdio",
       "command": "npx",
       "args": [
@@ -117,18 +127,36 @@
         "sculta-mcp"
       ],
       "env": {},
-      "purpose": "Generate watertight hard-surface .glb 3D models and .svg technical blueprints.",
+      "probeArgs": [],
+      "purpose": "Generate watertight hard-surface .glb 3D models and .svg technical blueprints via MCP.",
       "recommendedFor": [
         "product_promo",
         "tech_explainer",
         "motion_poster"
       ],
-      "licenseNote": "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)"
+      "licenseNote": "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)",
+      "notes": "Self-contained parametric 3D modeling MCP resource inside the modeling domain pool."
+    }
+  ],
+  "browserCapture": [
+    {
+      "id": "chromium",
+      "name": "Chromium / Chrome Browser Runtime",
+      "category": "browser_runtime",
+      "enabled": true,
+      "required": true,
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Browser binary for Remotion rendering and Playwright live UI capture (leave command empty to auto-detect)."
     },
     {
       "id": "playwright-mcp",
       "name": "Playwright Live Browser Automation MCP",
+      "category": "browser_capture",
       "enabled": false,
+      "required": false,
       "transport": "stdio",
       "command": "npx",
       "args": [
@@ -138,11 +166,305 @@
       "env": {
         "DO_NOT_TRACK": "1"
       },
+      "probeArgs": [],
       "purpose": "Interactive browser navigation, multi-step UI state capture, and DOM inspection for live product demos.",
       "recommendedFor": [
         "ui_demo",
         "product_promo"
-      ]
+      ],
+      "notes": "Self-contained Playwright browser automation MCP resource inside the browser capture domain pool."
+    }
+  ],
+  "audioTools": [
+    {
+      "id": "python-audio",
+      "name": "Python Procedural Audio & SFX Runtime",
+      "category": "audio_synth",
+      "enabled": true,
+      "required": false,
+      "command": "python",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Optional Python runtime for procedural BGM/SFX synthesis (numpy/scipy) and custom helper scripts."
+    },
+    {
+      "id": "edge-tts",
+      "name": "Edge-TTS Neural Voiceover CLI",
+      "category": "tts",
+      "enabled": true,
+      "required": false,
+      "command": "edge-tts",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "defaultVoice": "zh-CN-XiaoxiaoNeural",
+      "notes": "Optional local neural TTS CLI for voiceover narration synthesis (Chinese/English multi-voice)."
+    },
+    {
+      "id": "kokoro-local",
+      "name": "Kokoro Local Offline Neural TTS",
+      "category": "tts",
+      "enabled": false,
+      "required": false,
+      "command": "python",
+      "args": [
+        "video/tools/kokoro_tts.py",
+        "--text",
+        "{{text}}",
+        "--output",
+        "{{output}}",
+        "--voice",
+        "{{voice}}",
+        "--speed",
+        "{{speed}}",
+        "--captions-output",
+        "{{captionsOutput}}"
+      ],
+      "probeArgs": [
+        "video/tools/kokoro_tts.py",
+        "--probe"
+      ],
+      "defaultVoice": "zh-female-warm",
+      "voices": [
+        "zh-female-warm",
+        "zh-female-clear",
+        "zh-female-gentle",
+        "zh-male-steady",
+        "zh-male-deep",
+        "en-female-heart",
+        "en-male-adam"
+      ],
+      "notes": "Offline local Kokoro ONNX neural TTS producing 24kHz WAV narration and optional word-level captions without cloud API keys."
+    },
+    {
+      "id": "openai-tts",
+      "name": "OpenAI-Compatible Cloud TTS Slot",
+      "category": "tts",
+      "enabled": false,
+      "required": false,
+      "args": [],
+      "probeArgs": [],
+      "baseUrlEnv": "VIDEOCREATOR_TTS_BASE_URL",
+      "apiKeyEnv": "VIDEOCREATOR_TTS_API_KEY",
+      "modelEnv": "VIDEOCREATOR_TTS_MODEL",
+      "voiceEnv": "VIDEOCREATOR_TTS_VOICE",
+      "defaultVoice": "alloy",
+      "notes": "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env."
+    },
+    {
+      "id": "asr-whisper",
+      "name": "Faster-Whisper ASR & Word-Level Captions CLI",
+      "category": "asr_captions",
+      "enabled": false,
+      "required": false,
+      "command": "python",
+      "args": [
+        "video/tools/asr_transcribe.py"
+      ],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Local faster-whisper CLI producing @remotion/captions word-level JSON timestamps from voiceover audio."
+    },
+    {
+      "id": "sox",
+      "name": "SoX Audio Mastering & SFX Slot",
+      "category": "audio_synth",
+      "enabled": false,
+      "required": false,
+      "command": "sox",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Reserved slot for audio normalization, EQ, compression and procedural sound effects."
+    }
+  ],
+  "mediaTools": [
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg Media Transcoder & Filter Engine",
+      "category": "media_processor",
+      "enabled": true,
+      "required": true,
+      "command": "ffmpeg",
+      "args": [],
+      "probeArgs": [
+        "-version"
+      ],
+      "notes": "Core video muxing, frame extraction, contact sheets, black/silence detection & visual compare."
+    },
+    {
+      "id": "ffprobe",
+      "name": "FFprobe Media Inspector",
+      "category": "media_probe",
+      "enabled": true,
+      "required": true,
+      "command": "ffprobe",
+      "args": [],
+      "probeArgs": [
+        "-version"
+      ],
+      "notes": "Frame rate, codec, resolution, duration and audio stream verification for machine QC."
+    },
+    {
+      "id": "imagemagick",
+      "name": "ImageMagick Compositing & Sprite Slot",
+      "category": "media_processor",
+      "enabled": false,
+      "required": false,
+      "command": "magick",
+      "args": [],
+      "probeArgs": [
+        "-version"
+      ],
+      "notes": "Reserved slot for advanced raster masking, sprite sheets and batch image processing."
+    },
+    {
+      "id": "manim",
+      "name": "Manim Mathematical Animation Slot",
+      "category": "animation_cli",
+      "enabled": false,
+      "required": false,
+      "command": "manim",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Reserved slot for formula, graph and algorithm explainer clips imported as video assets."
+    },
+    {
+      "id": "yt-dlp",
+      "name": "yt-dlp Reference & B-Roll Fetcher Slot",
+      "category": "asset_fetcher",
+      "enabled": false,
+      "required": false,
+      "command": "yt-dlp",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Reserved slot for downloading authorized reference clips or B-roll media."
+    }
+  ],
+  "gameTools": [
+    {
+      "id": "godot",
+      "name": "Godot 4.x Headless & Runtime Engine Slot",
+      "category": "game_engine",
+      "enabled": false,
+      "required": false,
+      "command": "godot",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Optional Godot 4.x engine binary for project import, GDScript checks, headless logic tests, and graphical capture."
+    },
+    {
+      "id": "godot-export-templates",
+      "name": "Godot 4.x Export Templates Directory (Optional)",
+      "category": "game_engine",
+      "enabled": false,
+      "required": false,
+      "command": "",
+      "args": [],
+      "probeArgs": [],
+      "notes": "Optional Godot export templates root directory; version subfolder must exactly match the active godot binary version to enable game.godot.export."
+    }
+  ],
+  "engines": [
+    {
+      "id": "remotion-core",
+      "name": "Remotion Deterministic Video & Animation Core",
+      "kind": "remotion_core",
+      "enabled": true,
+      "packageName": "remotion",
+      "args": [],
+      "supportedAssetKinds": [
+        "image",
+        "audio",
+        "video",
+        "ui_capture"
+      ],
+      "allowedCustomShotImports": [
+        "react",
+        "remotion"
+      ],
+      "notes": "Primary frame-accurate video & still-frame renderer."
+    },
+    {
+      "id": "animation-primitives",
+      "name": "VideoCreator Motion & Animation Primitives Kit",
+      "kind": "animation_primitives",
+      "enabled": true,
+      "packageName": "videocreator/primitives",
+      "args": [],
+      "supportedAssetKinds": [
+        "image",
+        "svg_blueprint"
+      ],
+      "allowedCustomShotImports": [
+        "videocreator/primitives"
+      ],
+      "notes": "KineticText, CameraKeyframeRig, MicroBreath, SpotlightFreeze, TextureOverlay, DiegeticLabel, VolumetricLightBeam, AmbientParticleField, ParallaxLayerStage, SvgPathDraw, spring hooks."
+    },
+    {
+      "id": "remotion-motion-ecosystem",
+      "name": "Remotion Motion, Transitions, Captions & SVG Ecosystem",
+      "kind": "custom_shot_library",
+      "enabled": true,
+      "packageName": "@remotion/transitions",
+      "args": [],
+      "supportedAssetKinds": [
+        "audio",
+        "image",
+        "video"
+      ],
+      "allowedCustomShotImports": [
+        "@remotion/transitions",
+        "@remotion/captions",
+        "@remotion/shapes",
+        "@remotion/paths",
+        "@remotion/noise",
+        "@remotion/media-utils"
+      ],
+      "notes": "Official Remotion motion packages: transitions, word-level captions, SVG shapes/paths, procedural noise, and audio visualization."
+    },
+    {
+      "id": "lucide-icons",
+      "name": "Lucide Crisp Vector UI Icon Kit",
+      "kind": "custom_shot_library",
+      "enabled": true,
+      "packageName": "lucide-react",
+      "args": [],
+      "supportedAssetKinds": [],
+      "allowedCustomShotImports": [
+        "lucide-react"
+      ],
+      "notes": "Razor-sharp React SVG icons importable directly in custom shots and motion posters."
+    },
+    {
+      "id": "remotion-three-3d",
+      "name": "Remotion Three.js WebGL 3D Engine",
+      "kind": "remotion_three_3d",
+      "enabled": true,
+      "packageName": "@remotion/three",
+      "args": [],
+      "supportedAssetKinds": [
+        "model_3d",
+        "svg_blueprint",
+        "image"
+      ],
+      "allowedCustomShotImports": [
+        "three",
+        "@remotion/three",
+        "@react-three/fiber"
+      ],
+      "notes": "Renders .glb 3D models (e.g. from Sculta or Blender) with orbital camera & lighting rigs."
     }
   ],
   "skills": [
@@ -183,7 +505,7 @@
         "tts",
         "captions"
       ],
-      "description": "End-to-end audio, neural voiceover TTS (edge-tts / openai-tts), local faster-whisper word-level ASR captions (@remotion/captions), and royalty-free presets/audio SFX/BGM workflow in VideoCreator."
+      "description": "End-to-end audio, neural voiceover TTS (edge-tts / kokoro-local / openai-tts), local faster-whisper word-level ASR captions (@remotion/captions), and royalty-free presets/audio SFX/BGM workflow in VideoCreator."
     },
     {
       "id": "brain-worker-orchestration",
@@ -233,7 +555,7 @@
         "diffusion",
         "reference"
       ],
-      "description": "Use when an optional style anchor or generated image helps a VideoCreator shot. Choose an available external Brain image tool, OpenAI-compatible image endpoint, or ComfyUI MCP workflow. Compare the result to the shot and typeset final copy with local image templates."
+      "description": "Use when an optional style anchor or generated image helps a VideoCreator shot. Choose an enabled independent image provider (`external-brain-image-gen`, `agy-image`, `codex-image`, or `comfyui-mcp`), inspect the reference sheet, and typeset final copy programmatically."
     },
     {
       "id": "marketing-batch",
@@ -377,303 +699,7 @@
         "beat-sync",
         "cinema-subtitles"
       ],
-      "description": "Director skill for 60-180s fast-cut micro-narrative short films with 6s Cold Open hooks, project-level reference/beat pre-import, multi-color cinema_clean subtitles, prop continuity, and silence-before-drop climax rhythm."
-    }
-  ],
-  "engines": [
-    {
-      "id": "remotion-core",
-      "name": "Remotion Deterministic Video & Animation Core",
-      "kind": "remotion_core",
-      "enabled": true,
-      "packageName": "remotion",
-      "args": [],
-      "supportedAssetKinds": [
-        "image",
-        "audio",
-        "video",
-        "ui_capture"
-      ],
-      "allowedCustomShotImports": [
-        "react",
-        "remotion"
-      ],
-      "notes": "Primary frame-accurate video & still-frame renderer."
-    },
-    {
-      "id": "animation-primitives",
-      "name": "VideoCreator Motion & Animation Primitives Kit",
-      "kind": "animation_primitives",
-      "enabled": true,
-      "packageName": "videocreator/primitives",
-      "args": [],
-      "supportedAssetKinds": [
-        "image",
-        "svg_blueprint"
-      ],
-      "allowedCustomShotImports": [
-        "videocreator/primitives"
-      ],
-      "notes": "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, spring hooks."
-    },
-    {
-      "id": "remotion-motion-ecosystem",
-      "name": "Remotion Motion, Transitions, Captions & SVG Ecosystem",
-      "kind": "custom_shot_library",
-      "enabled": true,
-      "packageName": "@remotion/transitions",
-      "args": [],
-      "supportedAssetKinds": [
-        "audio",
-        "image",
-        "video"
-      ],
-      "allowedCustomShotImports": [
-        "@remotion/transitions",
-        "@remotion/captions",
-        "@remotion/shapes",
-        "@remotion/paths",
-        "@remotion/noise",
-        "@remotion/media-utils"
-      ],
-      "notes": "Official Remotion motion packages: transitions, word-level captions, SVG shapes/paths, procedural noise, and audio visualization."
-    },
-    {
-      "id": "lucide-icons",
-      "name": "Lucide Crisp Vector UI Icon Kit",
-      "kind": "custom_shot_library",
-      "enabled": true,
-      "packageName": "lucide-react",
-      "args": [],
-      "supportedAssetKinds": [],
-      "allowedCustomShotImports": [
-        "lucide-react"
-      ],
-      "notes": "Razor-sharp React SVG icons importable directly in custom shots and motion posters."
-    },
-    {
-      "id": "remotion-three-3d",
-      "name": "Remotion Three.js WebGL 3D Engine",
-      "kind": "remotion_three_3d",
-      "enabled": true,
-      "packageName": "@remotion/three",
-      "args": [],
-      "supportedAssetKinds": [
-        "model_3d",
-        "svg_blueprint",
-        "image"
-      ],
-      "allowedCustomShotImports": [
-        "three",
-        "@remotion/three",
-        "@react-three/fiber"
-      ],
-      "notes": "Renders .glb 3D models (e.g. from Sculta) with orbital camera & lighting rigs."
-    },
-    {
-      "id": "sculta-3d-companion",
-      "name": "Sculta 3D Asset Companion Protocol",
-      "kind": "sculta_3d_companion",
-      "enabled": true,
-      "command": "npx",
-      "args": [
-        "-y",
-        "sculta-3d"
-      ],
-      "supportedAssetKinds": [
-        "model_3d",
-        "svg_blueprint"
-      ],
-      "allowedCustomShotImports": [],
-      "notes": "Protocol bridge for importing .glb and .svg blueprints produced by Sculta or any 3D tool."
-    }
-  ],
-  "tools": [
-    {
-      "id": "ffmpeg",
-      "name": "FFmpeg Media Transcoder & Filter Engine",
-      "category": "media_processor",
-      "enabled": true,
-      "required": true,
-      "command": "ffmpeg",
-      "args": [],
-      "probeArgs": [
-        "-version"
-      ],
-      "notes": "Core video muxing, frame extraction, contact sheets, black/silence detection & visual compare."
-    },
-    {
-      "id": "ffprobe",
-      "name": "FFprobe Media Inspector",
-      "category": "media_probe",
-      "enabled": true,
-      "required": true,
-      "command": "ffprobe",
-      "args": [],
-      "probeArgs": [
-        "-version"
-      ],
-      "notes": "Frame rate, codec, resolution, duration and audio stream verification for machine QC."
-    },
-    {
-      "id": "chromium",
-      "name": "Chromium / Chrome Browser Runtime",
-      "category": "browser_runtime",
-      "enabled": true,
-      "required": true,
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Browser binary for Remotion rendering and Playwright live UI capture (leave command empty to auto-detect)."
-    },
-    {
-      "id": "python-audio",
-      "name": "Python Procedural Audio & SFX Runtime",
-      "category": "audio_synth",
-      "enabled": true,
-      "required": false,
-      "command": "python",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Optional Python runtime for procedural BGM/SFX synthesis (numpy/scipy) and custom helper scripts."
-    },
-    {
-      "id": "edge-tts",
-      "name": "Edge-TTS Neural Voiceover CLI",
-      "category": "tts",
-      "enabled": true,
-      "required": false,
-      "command": "edge-tts",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "defaultVoice": "zh-CN-XiaoxiaoNeural",
-      "notes": "Optional local neural TTS CLI for voiceover narration synthesis (Chinese/English multi-voice)."
-    },
-    {
-      "id": "openai-tts",
-      "name": "OpenAI-Compatible Cloud TTS Slot",
-      "category": "tts",
-      "enabled": false,
-      "required": false,
-      "args": [],
-      "probeArgs": [],
-      "baseUrlEnv": "VIDEOCREATOR_TTS_BASE_URL",
-      "apiKeyEnv": "VIDEOCREATOR_TTS_API_KEY",
-      "modelEnv": "VIDEOCREATOR_TTS_MODEL",
-      "voiceEnv": "VIDEOCREATOR_TTS_VOICE",
-      "defaultVoice": "alloy",
-      "notes": "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env."
-    },
-    {
-      "id": "asr-whisper",
-      "name": "Faster-Whisper ASR & Word-Level Captions CLI",
-      "category": "asr_captions",
-      "enabled": false,
-      "required": false,
-      "command": "python",
-      "args": [
-        "video/tools/asr_transcribe.py"
-      ],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Local faster-whisper CLI producing @remotion/captions word-level JSON timestamps from voiceover audio."
-    },
-    {
-      "id": "blender-3d",
-      "name": "Blender Headless 3D Companion Slot",
-      "category": "modeling_3d",
-      "enabled": false,
-      "required": false,
-      "command": "blender",
-      "args": [
-        "--background"
-      ],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Reserved slot for headless 3D scene rendering, GLB conversion and physics baking."
-    },
-    {
-      "id": "manim",
-      "name": "Manim Mathematical Animation Slot",
-      "category": "animation_cli",
-      "enabled": false,
-      "required": false,
-      "command": "manim",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Reserved slot for formula, graph and algorithm explainer clips imported as video assets."
-    },
-    {
-      "id": "imagemagick",
-      "name": "ImageMagick Compositing & Sprite Slot",
-      "category": "media_processor",
-      "enabled": false,
-      "required": false,
-      "command": "magick",
-      "args": [],
-      "probeArgs": [
-        "-version"
-      ],
-      "notes": "Reserved slot for advanced raster masking, sprite sheets and batch image processing."
-    },
-    {
-      "id": "sox",
-      "name": "SoX Audio Mastering & SFX Slot",
-      "category": "audio_synth",
-      "enabled": false,
-      "required": false,
-      "command": "sox",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Reserved slot for audio normalization, EQ, compression and procedural sound effects."
-    },
-    {
-      "id": "yt-dlp",
-      "name": "yt-dlp Reference & B-Roll Fetcher Slot",
-      "category": "asset_fetcher",
-      "enabled": false,
-      "required": false,
-      "command": "yt-dlp",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Reserved slot for downloading authorized reference clips or B-roll media."
-    },
-    {
-      "id": "godot",
-      "name": "Godot 4.x Headless & Runtime Engine Slot",
-      "category": "game_engine",
-      "enabled": false,
-      "required": false,
-      "command": "godot",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Optional Godot 4.x engine binary for project import, GDScript checks, headless logic tests, and graphical capture."
-    },
-    {
-      "id": "godot-export-templates",
-      "name": "Godot 4.x Export Templates Directory (Optional)",
-      "category": "game_engine",
-      "enabled": false,
-      "required": false,
-      "command": "",
-      "args": [],
-      "probeArgs": [],
-      "notes": "Optional Godot export templates root directory; version subfolder must exactly match the active godot binary version to enable game.godot.export."
+      "description": "Director skill for 60-180s fast-cut micro-narrative short films with 6s Cold Open hooks, scene-reference-first workflow, multi-color cinema_clean subtitles, prop continuity, and silence-before-drop climax rhythm."
     }
   ],
   "assetPacks": [
@@ -709,6 +735,7 @@
     "notes": "Optional pluggable worker orchestration. Keep disabled when external MCP brains author shots directly.",
     "executors": {
       "codex-cli": {
+        "enabled": true,
         "kind": "codex_cli",
         "binary": "codex",
         "extraArgs": [],
@@ -720,6 +747,7 @@
         "notes": ""
       },
       "claude-cli": {
+        "enabled": true,
         "kind": "claude_cli",
         "binary": "claude",
         "extraArgs": [],
@@ -731,6 +759,7 @@
         "notes": ""
       },
       "gemini-cli": {
+        "enabled": true,
         "kind": "gemini_cli",
         "binary": "gemini",
         "extraArgs": [],
@@ -741,6 +770,7 @@
         "notes": ""
       },
       "deterministic-local": {
+        "enabled": true,
         "kind": "deterministic_local",
         "extraArgs": [],
         "tier": "balanced",

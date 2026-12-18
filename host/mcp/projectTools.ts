@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   AspectPresetSchema,
   AssetRecordSchema,
+  allDomainTools,
   ProjectIdSchema,
   ShotIdSchema,
   ShotSchema,
@@ -179,7 +180,7 @@ export function registerProjectTools(host: HostMcpContext): void {
   );
   register(
     "validate_storyboard",
-    "Validate a supplied storyboard or the project's saved storyboard and return non-blocking director pacing/composition advisories (directorAdvisories).",
+    "Validate a supplied storyboard or the project's saved storyboard and return non-blocking director pacing, composition, and reference advisories (directorAdvisories).",
     {
       projectId: ProjectIdSchema.optional().describe(
         "Project whose saved storyboard should be validated.",
@@ -193,14 +194,17 @@ export function registerProjectTools(host: HostMcpContext): void {
       assertScopeAccess(ctx, projectId);
       if (storyboard === undefined && projectId === undefined)
         throw new Error("Provide a projectId or storyboard.");
+      const project = projectId === undefined ? undefined : workspace.loadProject(projectId);
       const result = StoryboardSchema.safeParse(
-        storyboard === undefined ? workspace.loadProject(projectId!).storyboard : storyboard,
+        storyboard === undefined ? project?.storyboard : storyboard,
       );
       return result.success
         ? {
             ok: true,
             storyboard: result.data,
-            directorAdvisories: analyzeStoryboardDirection(result.data),
+            directorAdvisories: project
+              ? analyzeStoryboardDirection(result.data, { projectReferences: project.references })
+              : analyzeStoryboardDirection(result.data),
           }
         : { ok: false, issues: result.error.issues };
     },
@@ -353,7 +357,7 @@ export function registerProjectTools(host: HostMcpContext): void {
       const reg = getRegistryConfig().config;
       const buildProvider = (toolId: string): TtsProvider => {
         if (toolId === "deterministic") return new DeterministicTtsProvider();
-        const slot = reg.tools.find((t) => t.id === toolId);
+        const slot = allDomainTools(reg).find((t) => t.id === toolId);
         if (slot && !slot.enabled) {
           throw new Error(`Tool slot '${toolId}' is disabled in videocreator.plugins.json.`);
         }

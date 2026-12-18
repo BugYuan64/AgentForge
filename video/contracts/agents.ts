@@ -91,6 +91,7 @@ export type EffectiveValueSource = z.infer<typeof EffectiveValueSourceSchema>;
 export const ResolvedWorkerRuntimeSchema = z.object({
   executorId: z.string().min(1),
   kind: ExecutorKindSchema,
+  enabled: z.boolean().default(true),
   binary: z.string().optional(),
   tier: z.enum(["fast", "balanced", "high"]),
   available: z.boolean(),
@@ -128,6 +129,7 @@ export type ExecutorTier = z.infer<typeof ExecutorTierSchema>;
 
 export const ExecutorDefinitionSchema = z.object({
   kind: ExecutorKindSchema,
+  enabled: z.boolean().default(true),
   binary: z.string().optional(),
   model: z.string().optional(),
   apiBaseUrl: z.string().optional(),

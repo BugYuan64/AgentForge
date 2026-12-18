@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { isToolDisabled, resolveRuntimeToolCommand } from "../../platform/config/index.js";
 import {
   type AdapterEnvironmentProbe,
   type AdapterTaskContext,
@@ -40,7 +41,6 @@ import {
 import { analyzeAudioTrack } from "../../video/core/audio.js";
 import { findBrowserExecutable, resolveCommandOnPath } from "../../video/core/envCheck.js";
 import { normalizeSafeRelativePath } from "../../video/core/paths.js";
-import { resolveRuntimeToolCommand } from "../../video/core/pluginRegistry.js";
 import { renderImageTemplate, renderManimScene } from "../../video/core/productionPresets.js";
 import { probeMedia, QcVerifier } from "../../video/core/qc.js";
 import { type RenderOptions, VideoRenderer } from "../../video/core/renderer.js";
@@ -118,6 +118,14 @@ function isMissingTool(error: unknown): boolean {
 }
 
 function probeChromium(): AdapterToolProbe {
+  if (isToolDisabled("chromium")) {
+    return {
+      toolId: "chromium",
+      available: false,
+      required: false,
+      detail: "Resource 'chromium' is disabled in plugin registry (enabled: false)",
+    };
+  }
   const configured = resolveRuntimeToolCommand("chromium", "");
   const resolvedPath =
     (configured
@@ -139,6 +147,14 @@ function probeChromium(): AdapterToolProbe {
 }
 
 function probeOptionalBinary(toolId: string, defaultCmd: string): AdapterToolProbe {
+  if (isToolDisabled(toolId)) {
+    return {
+      toolId,
+      available: false,
+      required: false,
+      detail: `Resource '${toolId}' is disabled in plugin registry (enabled: false)`,
+    };
+  }
   const command = resolveRuntimeToolCommand(toolId, "");
   if (!command) {
     return {
@@ -165,6 +181,14 @@ function probeOptionalBinary(toolId: string, defaultCmd: string): AdapterToolPro
 }
 
 function probeTool(toolId: "ffmpeg" | "ffprobe"): AdapterToolProbe {
+  if (isToolDisabled(toolId)) {
+    return {
+      toolId,
+      available: false,
+      required: true,
+      detail: `Resource '${toolId}' is disabled in plugin registry (enabled: false)`,
+    };
+  }
   const command = resolveRuntimeToolCommand(toolId, toolId);
   const result = spawnSync(command, ["-version"], {
     encoding: "utf8",

@@ -27,17 +27,19 @@ Use `read_skill({ skillId: "narrative-storytelling", relativePath })` with the l
 
 1. **Ideate ≥3 treatments, then lock references and sound.** For a new story brief (unless the user already locked one direction), present **at least 3 distinct narrative proposals** differing in visual medium/aesthetic, narrative arc & cold-open structure, and narration vs music-only cadence—asking 1–3 concise clarifying questions on any open gaps—before locking `storyboard.styleBible`. Pre-import visual anchors with `import_reference` (`scope: "project"`) and music with `import_asset`, then run `analyze_audio_track` and audition `beatFrames`, `dropFrames` and `silenceRanges`.
 
-2. **Build the cut.** Use `update_storyboard` to plan `shots` around a six-second cold open, escalation, reversal and payoff.
-   Choose `timingMode: "music_beats" | "narration" | "manual"`. Give each shot a `sceneGroup`, `shotScale`, `beatIntent` and any `continuityProps`.
+2. **Scene-Reference-First Gate (fixed consistency workflow).** Before coding any illustrated or art-directed shot, generate or import one clean keyframe reference plate per `sceneGroup` (or key story beat) using only `enabled: true` `imageProviders` (reusing project `style_reference` / `identity_truth` anchors). Call `render_reference_sheet({ projectId })` and visually inspect the unified grid to verify palette, character identity, era props, and lighting match across every scene before writing TSX.
+
+3. **Build the cut.** Use `update_storyboard` to plan `shots` around a six-second cold open, escalation, reversal and payoff.
+   Choose `timingMode: "music_beats" | "narration" | "manual"`. Give each shot a `sceneGroup`, `shotScale`, `beatIntent`, `continuityProps`, plus `referenceId` and `visualDriver: "plate_animated" | "reference_guided_code" | "code_only"` (never leave art-directed shots unanchored when a scene reference exists; check `directorAdvisories` for `missing_scene_reference`).
    Default to `transition: "cut"`. Reserve `whip_pan` for redirected motion, `flash_cut` for impact and `wipe_ink` for a change of chapter.
 
-3. **Time the words.** Set `subtitleStyle: { mode: "cinema_clean", baseColor, emphasisPalette }` and emphasize a clue with `[gold:...]`, `[danger:...]` or `[#HEX:...]`.
+4. **Time the words.** Set `subtitleStyle: { mode: "cinema_clean", baseColor, emphasisPalette }` and emphasize a clue with `[gold:...]`, `[danger:...]` or `[#HEX:...]`.
    For music alone, time `subtitleCues` to the reveal and use `kicker` for a short location or date. For narration, set per-shot `voiceConfig` and run `sync_audio_timeline` before pinning effects.
 
-4. **Stage the reveal.** Use `TextureOverlay` for a shared surface, `MicroBreath` for held figures and `CameraKeyframeRig` to lead the eye.
+5. **Stage the reveal.** Animate from the locked scene reference (`plate_animated` parallax/lighting/FX over the promoted plate, or `reference_guided_code` bespoke SVG/Canvas/Three.js guided by the plate and verified via `compare_with_reference`). Use `TextureOverlay` for a shared surface, `MicroBreath` for held figures and `CameraKeyframeRig` to lead the eye.
    Anchor `DiegeticLabel` to the evidence. Pair `SpotlightFreeze` with a brief pre-drop reduction in `musicTracks` via `audioDuckingCues`. Align `sfxCues` to the impact frame.
 
-5. **Review the film.** Run `verify_qc({ projectId, sampleMode: "per_shot" })` and inspect every page. Sampling auto-paginates above 18 shots.
+6. **Review the film.** Run `verify_qc({ projectId, sampleMode: "per_shot" })` and inspect every page. Sampling auto-paginates above 18 shots.
    Watch the opening, peaks and closing callback at playback speed. Record the shot and frame of each missed cue, revise and recheck the adjoining cuts.
 
 ## Pacing rubric

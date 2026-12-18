@@ -26,6 +26,7 @@ import {
   importReference,
   inspectReference,
   promoteReferenceToAsset,
+  renderReferenceSheet,
 } from "../../video/core/reference.js";
 import { compareShotWithReference } from "../../video/core/visualCompare.js";
 import { assertScopeAccess } from "../../video/mcp/policy.js";
@@ -310,6 +311,31 @@ export function registerAuthoringTools(host: HostMcpContext): void {
       if (image) content.push(image);
       return { content };
     },
+  );
+  register(
+    "render_reference_sheet",
+    "Compose all project- and/or shot-level reference images into a single labeled PNG grid contact sheet (plus missingShotIds) so you can verify whole-film visual consistency before writing scene animation code.",
+    {
+      ...projectInput,
+      scope: z.enum(["all", "project", "shot"]).optional(),
+      shotIds: z.array(ShotIdSchema).max(120).optional(),
+      columns: z.number().int().min(1).max(8).optional(),
+      tileWidth: z.number().int().min(120).max(960).optional(),
+      tileHeight: z.number().int().min(90).max(540).optional(),
+    },
+    async ({ projectId, ...input }) => {
+      assertScopeAccess(ctx, projectId);
+      const sheet = await renderReferenceSheet(workspace, projectId, input);
+      const { projectDir } = workspace.getProjectPaths(projectId);
+      const image = readContainedImage(projectDir, sheet.relativePath);
+      if (!image) {
+        throw new Error(
+          `Cannot attach reference sheet '${sheet.relativePath}'. Try smaller tiles or select fewer shots.`,
+        );
+      }
+      return { sheet, image };
+    },
+    ({ sheet, image }) => ({ content: [{ type: "text", text: jsonText(sheet) }, image] }),
   );
   register(
     "compare_with_reference",

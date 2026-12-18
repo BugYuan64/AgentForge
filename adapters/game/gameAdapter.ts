@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   findGodotTemplateVersions,
   getActiveToolConfig,
+  isToolDisabled,
   resolveRuntimeToolCommand,
 } from "../../platform/config/index.js";
 import type {
@@ -80,6 +81,14 @@ function resolveGodotSpawn(command: string, args: string[]) {
 }
 
 function probeGodot(options: GodotProbeOptions): AdapterToolProbe {
+  if (!options.godotCommand && !process.env.GODOT4_BIN && isToolDisabled("godot")) {
+    return {
+      toolId: "godot",
+      available: false,
+      required: false,
+      detail: "Resource 'godot' is disabled in plugin registry (enabled: false)",
+    };
+  }
   const configured =
     options.godotCommand || process.env.GODOT4_BIN || resolveRuntimeToolCommand("godot", "");
   let detail = missingGodot;
@@ -204,10 +213,28 @@ export function probeGodotEnvironment(options: GodotProbeOptions = {}): {
 }
 
 function probeExportTemplates(options: GodotProbeOptions, godot = probeGodot(options)) {
+  if (
+    !options.exportTemplatesDir &&
+    !process.env.GODOT_EXPORT_TEMPLATES_DIR &&
+    isToolDisabled("godot-export-templates")
+  ) {
+    return {
+      godot,
+      exportTemplates: {
+        toolId: "godot-export-templates",
+        available: false,
+        required: false,
+        detail: "Resource 'godot-export-templates' is disabled in plugin registry (enabled: false)",
+      },
+      versionMatch: false,
+    };
+  }
   // The registry's executable resolver ignores directories, so also read the active directory setting.
   const configured =
-    resolveRuntimeToolCommand("godot-export-templates", "") ||
-    getActiveToolConfig("godot-export-templates")?.command;
+    options.exportTemplatesDir || process.env.GODOT_EXPORT_TEMPLATES_DIR
+      ? ""
+      : resolveRuntimeToolCommand("godot-export-templates", "") ||
+        getActiveToolConfig("godot-export-templates")?.command;
   const templatesDir = path.resolve(
     options.exportTemplatesDir ||
       process.env.GODOT_EXPORT_TEMPLATES_DIR ||

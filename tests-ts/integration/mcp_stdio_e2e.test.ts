@@ -62,6 +62,7 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
       expect(tools.tools.some((t) => t.name === "dispatch_workers")).toBe(true);
       expect(tools.tools.some((t) => t.name === "render_shot_still")).toBe(true);
       expect(tools.tools.some((t) => t.name === "compare_with_reference")).toBe(true);
+      expect(tools.tools.some((t) => t.name === "render_reference_sheet")).toBe(true);
       expect(tools.tools.some((t) => t.name === "verify_qc")).toBe(true);
 
       const createRes = await client.callTool({
@@ -90,56 +91,72 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
       );
       expect(policy.role).toBe("external_brain");
 
-      // Configure workers (claude-cli + codex-cli) & MCP pool via MCP configure_plugins, then test dynamic dispatch_worker dryRun
+      // Configure workers (claude-cli + codex-cli) & v3 modelingTools (sculta-mcp) via MCP configure_plugins.
+      // Option B lock must reject unapproved enabled toggles, then succeed with explicit userApprovedEnableToggle + approvalNote.
+      const cfgArgs = {
+        workers: {
+          enabled: true,
+          executors: {
+            "claude-cli": { enabled: true, kind: "claude_cli", binary: "claude", extraArgs: [] },
+            "codex-cli": { enabled: true, kind: "codex_cli", binary: "codex", extraArgs: [] },
+          },
+          slots: {
+            director: {
+              primary: "claude-cli",
+              fallback: "codex-cli",
+              skills: ["product-promo"],
+              mcps: [],
+            },
+            template_filler: {
+              primary: "codex-cli",
+              fallback: "claude-cli",
+              skills: ["marketing-batch"],
+              mcps: [],
+            },
+            shot_coder: {
+              primary: "codex-cli",
+              fallback: "claude-cli",
+              skills: ["ui-demo"],
+              mcps: ["sculta-mcp"],
+            },
+            visual_reviewer: {
+              primary: "claude-cli",
+              fallback: "codex-cli",
+              skills: ["visual-qc-review"],
+              mcps: [],
+            },
+          },
+        },
+        modelingTools: [
+          {
+            id: "sculta-mcp",
+            name: "Sculta 3D MCP",
+            category: "modeling_3d",
+            enabled: true,
+            transport: "stdio",
+            command: "npx",
+            args: ["-y", "-p", "sculta-3d", "sculta-mcp"],
+            env: {},
+            purpose: "3D CAD modeling",
+            recommendedFor: ["product_promo"],
+          },
+        ],
+      };
+      const blockedCfgRes = await client.callTool({
+        name: "configure_plugins",
+        arguments: cfgArgs,
+      });
+      expect(blockedCfgRes.isError).toBe(true);
+      expect(
+        ((blockedCfgRes.content as Array<{ text: string }>)[0] ?? { text: "" }).text,
+      ).toContain("RESOURCE_ENABLE_APPROVAL_REQUIRED");
+
       const cfgRes = await client.callTool({
         name: "configure_plugins",
         arguments: {
-          workers: {
-            enabled: true,
-            executors: {
-              "claude-cli": { kind: "claude_cli", binary: "claude", extraArgs: [] },
-              "codex-cli": { kind: "codex_cli", binary: "codex", extraArgs: [] },
-            },
-            slots: {
-              director: {
-                primary: "claude-cli",
-                fallback: "codex-cli",
-                skills: ["product-promo"],
-                mcps: [],
-              },
-              template_filler: {
-                primary: "codex-cli",
-                fallback: "claude-cli",
-                skills: ["marketing-batch"],
-                mcps: [],
-              },
-              shot_coder: {
-                primary: "codex-cli",
-                fallback: "claude-cli",
-                skills: ["ui-demo"],
-                mcps: ["sculta-mcp"],
-              },
-              visual_reviewer: {
-                primary: "claude-cli",
-                fallback: "codex-cli",
-                skills: ["visual-qc-review"],
-                mcps: [],
-              },
-            },
-          },
-          mcps: [
-            {
-              id: "sculta-mcp",
-              name: "Sculta 3D MCP",
-              enabled: true,
-              transport: "stdio",
-              command: "npx",
-              args: ["-y", "-p", "sculta-3d", "sculta-mcp"],
-              env: {},
-              purpose: "3D CAD modeling",
-              recommendedFor: ["product_promo"],
-            },
-          ],
+          ...cfgArgs,
+          userApprovedEnableToggle: true,
+          approvalNote: "User approved enabling workers and sculta-mcp in stdio E2E test",
         },
       });
       expect(cfgRes.isError).not.toBe(true);

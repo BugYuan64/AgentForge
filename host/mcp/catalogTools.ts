@@ -68,16 +68,36 @@ export function registerCatalogTools(host: HostMcpContext): void {
   );
   register(
     "configure_plugins",
-    "Configure pluggable external resource pools in videocreator.plugins.json (or gitignored videocreator.plugins.local.json when present or target='local'): workers, external MCPs, skill pool, optional diffusion providers, engines, toolchain tools, assetPacks (external/built-in resource directories), and brains. Supports partial section updates, validates via Zod, rejects plaintext secrets, persists atomically, and returns refreshed availability probes.",
+    "Configure functional resource pools in videocreator.plugins.json or the gitignored local override. Changing a resource's enabled flag without explicit user approval is blocked by default (RESOURCE_ENABLE_APPROVAL_REQUIRED). Supports partial section updates, rejects plaintext secrets, persists atomically, and returns refreshed availability probes.",
     {
       brains: z.array(ExternalBrainPluginSchema).optional(),
-      diffusionProviders: z.array(DiffusionProviderPluginSchema).optional(),
-      mcps: z.array(ExternalMcpPluginSchema).optional(),
-      skills: z.array(SkillPluginSchema).optional(),
+      imageProviders: z.array(DiffusionProviderPluginSchema).optional(),
+      modelingTools: z.array(ToolchainPluginSchema).optional(),
+      browserCapture: z.array(ToolchainPluginSchema).optional(),
+      audioTools: z.array(ToolchainPluginSchema).optional(),
+      mediaTools: z.array(ToolchainPluginSchema).optional(),
+      gameTools: z.array(ToolchainPluginSchema).optional(),
       engines: z.array(EngineLibraryPluginSchema).optional(),
-      tools: z.array(ToolchainPluginSchema).optional(),
+      skills: z.array(SkillPluginSchema).optional(),
       assetPacks: z.array(AssetPackPluginSchema).optional(),
       workers: WorkersPluginSectionSchema.partial().optional(),
+      diffusionProviders: z.array(DiffusionProviderPluginSchema).optional(),
+      mcps: z.array(ExternalMcpPluginSchema).optional(),
+      tools: z.array(ToolchainPluginSchema).optional(),
+      userApprovedEnableToggle: z
+        .boolean()
+        .optional()
+        .describe(
+          "MUST only be set true after explicit user confirmation to change any resource 'enabled' boolean.",
+        ),
+      approvalNote: z
+        .string()
+        .min(1)
+        .max(400)
+        .optional()
+        .describe(
+          "Concise note citing the user's explicit authorization when userApprovedEnableToggle=true.",
+        ),
       target: z.enum(["auto", "base", "local"]).optional(),
       mergeMode: z.enum(["merge", "replace"]).optional(),
     },
@@ -124,7 +144,7 @@ export function registerCatalogTools(host: HostMcpContext): void {
 
   register(
     "read_skill",
-    "Discover built-in VideoCreator skills or read SKILL.md and progressive references/ or styles/ sub-documents over MCP (start with skillId='videocreator-platform'). Respects enabled toggles in videocreator.plugins.json unless includeDisabled=true.",
+    "Discover built-in VideoCreator skills or read SKILL.md and progressive references/ or styles/ sub-documents over MCP (start with skillId='videocreator-platform'). Skill documents require enabled=true. Use includeDisabled=true without skillId to list disabled skill metadata.",
     {
       skillId: z.string().min(1).max(64).optional(),
       relativePath: z.string().min(1).max(200).optional(),
@@ -152,9 +172,9 @@ export function registerCatalogTools(host: HostMcpContext): void {
       const snapshot = getRegistryConfig();
       const entry = snapshot.config.skills.find((s) => s.id === skillId);
       if (!entry) throw new Error(`Unknown skill '${skillId}'`);
-      if (!entry.enabled && !includeDisabled) {
+      if (!entry.enabled) {
         throw new Error(
-          `Skill '${skillId}' is disabled in the plugin registry. Enable it or pass includeDisabled=true.`,
+          `Skill '${skillId}' is disabled (enabled=false) by user configuration. Ask the user for explicit approval before enabling it.`,
         );
       }
       if (path.isAbsolute(entry.path)) {
@@ -245,7 +265,7 @@ export function registerCatalogTools(host: HostMcpContext): void {
   );
   register(
     "preflight_check",
-    "Targeted live preflight probe (~1-2s) for selected worker executors (codex-cli, claude-cli, agy-cli, builtin-api, deterministic-local), media tools (ffmpeg, ffprobe, chromium, edge-tts, blender-3d, manim, godot), and companion MCPs (sculta-mcp, comfy-mcp, playwright-mcp). Dry-syncs Codex vc-worker profile and returns ready/degraded/blocked status with effectiveModel and fallback hints.",
+    "Targeted preflight probe for worker executors and functional resource pools: image providers (comfyui-mcp, codex-image, agy-image), modeling (sculta-mcp, blender-3d), browser capture (playwright-mcp, chromium), audio (kokoro-local, edge-tts), media (ffmpeg, ffprobe), and games (godot). Disabled targets report disabled. Dry-syncs the Codex vc-worker profile and reports effective models and fallback hints.",
     {
       targets: z.array(z.string().min(1).max(64)).max(24).optional(),
       probeMode: z

@@ -569,7 +569,7 @@ describe("Phase 3 orchestration and MCP", () => {
 
   it("exposes the exact control, direct, and full toolsets and drives a plan over control MCP", async () => {
     const options = { repoRoot, dataRoot: tempDir(), role: "external_brain" } as const;
-    expect(DIRECT_TOOLS).toHaveLength(61);
+    expect(DIRECT_TOOLS).toHaveLength(62);
     expect(PLATFORM_CONTROL_TOOLS).toHaveLength(6);
     await withMcp({ ...options, toolset: "direct" }, (client) => expectTools(client, DIRECT_TOOLS));
     await withMcp({ ...options, toolset: "full" }, (client) =>

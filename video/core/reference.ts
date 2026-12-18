@@ -4,10 +4,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { ContentBlock } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import { sanitizeWorkerEnv } from "../../platform/workers/processUtils.js";
 import {
+  allImageProviders,
+  collectMcpCapableResources,
   type DiffusionProviderPlugin,
   type PluginRegistryConfig,
   REFERENCE_PROTOCOL_VERSION,
@@ -44,7 +48,7 @@ import { COMPONENT_PROP_SCHEMAS, type ComponentId } from "../contracts/templates
 import { generateAgyImage } from "./agyImage.js";
 import { generateCodexImage } from "./codexImage.js";
 import { normalizeApiBaseUrl } from "./envLoader.js";
-import { sha256File, shortId } from "./hash.js";
+import { sha256File, sha256Json, shortId } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
 import { resolveContainedPath } from "./paths.js";
 import { resolveDiffusionEnvCredentials, resolveRuntimeToolCommand } from "./pluginRegistry.js";
@@ -591,7 +595,7 @@ export function importReference(
 }
 
 const providerHelp =
-  "Diffusion providers are optional. Enable and configure a compatible provider in videocreator.plugins.json or have an external diffusion agent pass its generated file path to import_reference.";
+  "Use an enabled imageProviders entry in videocreator.plugins.json or pass an externally generated file to import_reference.";
 
 function delegatesToBrain(provider: DiffusionProviderPlugin) {
   return provider.kind === "external_brain_agent" || provider.kind === "external_agent_import";
@@ -602,15 +606,26 @@ export function resolveActiveDiffusionProvider(
   input: Pick<GenerateReferenceInput, "providerId" | "mediaKind">,
 ): DiffusionProviderPlugin {
   const kind = input.mediaKind ?? "image";
-  const { diffusionProviders } = registry;
+  const providers = allImageProviders(registry);
   let provider: DiffusionProviderPlugin | undefined;
   if (input.providerId !== undefined) {
-    provider = diffusionProviders.find((p) => p.id === input.providerId);
+    provider = providers.find((p) => p.id === input.providerId);
+    if (!provider && input.providerId === "openai-compatible-image") {
+      provider = providers.find((p) => p.id === "codex-image");
+    } else if (!provider && input.providerId === "codex-image") {
+      provider = providers.find((p) => p.id === "openai-compatible-image");
+    }
+    if (provider?.enabled === false) {
+      throw new ResourceDisabledError("imageProviders", provider.id);
+    }
   } else {
-    const eligible = diffusionProviders.filter((p) => p.enabled && p.mediaKinds.includes(kind));
-    provider = eligible.find((p) => p.isDefault) ?? eligible.find(delegatesToBrain) ?? eligible[0];
+    const eligible = providers.filter((p) => p.enabled === true && p.mediaKinds.includes(kind));
+    provider =
+      eligible.find((p) => p.isDefault) ??
+      eligible.find((p) => p.kind === "external_brain_agent") ??
+      eligible[0];
   }
-  if (!provider?.enabled)
+  if (provider?.enabled !== true)
     throw new Error(
       `No enabled ${kind} provider for '${input.providerId ?? "auto"}'. ${providerHelp}`,
     );
@@ -1253,32 +1268,49 @@ async function callMcpToolProvider(
   provider: DiffusionProviderPlugin,
   request: ReferenceProtocolRequest,
 ): Promise<ReferenceProtocolResponse> {
-  const mcp = registry.mcps.find((server) => server.id === provider.mcpServerId);
-  if (!mcp?.enabled) {
+  const mcp = provider.transport
+    ? provider
+    : provider.mcpServerId
+      ? collectMcpCapableResources(registry).find((server) => server.id === provider.mcpServerId)
+      : undefined;
+  if (!mcp?.transport) {
     throw new Error(
-      `MCP server '${provider.mcpServerId ?? "(unset)"}' is missing or disabled for '${provider.id}'.`,
+      `Configure an embedded MCP transport or an existing mcpServerId for '${provider.id}'.`,
     );
   }
-  if (mcp.transport !== "stdio")
-    throw new Error(
-      `Only stdio MCP is supported for diffusion, got '${mcp.transport}' for '${mcp.id}'.`,
+  if (mcp.enabled !== true) {
+    throw new ResourceDisabledError(
+      "sourcePool" in mcp ? mcp.sourcePool : "imageProviders",
+      mcp.id,
     );
-  if (!mcp.command?.trim()) throw new Error(`Missing command for MCP server '${mcp.id}'.`);
+  }
   if (!provider.mcpToolName?.trim()) throw new Error(`Missing mcpToolName for '${provider.id}'.`);
 
+  let transport: StdioClientTransport | StreamableHTTPClientTransport;
+  if (mcp.transport === "stdio") {
+    if (!mcp.command?.trim()) throw new Error(`Missing command for MCP server '${mcp.id}'.`);
+    transport = new StdioClientTransport({
+      command: mcp.command,
+      args: mcp.args,
+      env: sanitizeWorkerEnv(mcp.env, { passEnv: mcp.passEnv }) as Record<string, string>,
+      stderr: "pipe",
+      maxBufferSize: 64 * 1024 * 1024,
+    });
+    // Drain verbose server logs without forwarding them into the host's MCP stream.
+    transport.stderr?.on("data", () => {});
+  } else {
+    if (!mcp.url) throw new Error(`Missing URL for MCP server '${mcp.id}'.`);
+    const url = new URL(mcp.url);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw new Error(`Expected an HTTP(S) URL for MCP server '${mcp.id}'.`);
+    }
+    transport = new StreamableHTTPClientTransport(url);
+  }
+
   const toolArgs = mcpToolArguments(provider, request);
-  const transport = new StdioClientTransport({
-    command: mcp.command,
-    args: mcp.args,
-    env: sanitizeWorkerEnv(mcp.env, { passEnv: mcp.passEnv }) as Record<string, string>,
-    stderr: "pipe",
-    maxBufferSize: 64 * 1024 * 1024,
-  });
-  // Drain verbose server logs without forwarding them into the host's MCP stream.
-  transport.stderr?.on("data", () => {});
   const client = new Client({ name: "videocreator-diffusion-client", version: "0.2.0" });
   try {
-    await client.connect(transport);
+    await client.connect(transport, { timeout: provider.timeoutSec * 1000 });
     const result = await client.callTool(
       { name: provider.mcpToolName, arguments: toolArgs },
       undefined,
@@ -1481,6 +1513,165 @@ export function inspectReference(
     previewAbsolutePath: requireFile(
       resolveContainedPath(projectDir, reference.previewImageRelativePath),
     ),
+  };
+}
+
+export interface RenderReferenceSheetOptions {
+  scope?: "all" | "project" | "shot";
+  shotIds?: string[];
+  columns?: number;
+  tileWidth?: number;
+  tileHeight?: number;
+}
+
+export interface RenderReferenceSheetResult {
+  absolutePath: string;
+  relativePath: string;
+  width: number;
+  height: number;
+  columns: number;
+  rows: number;
+  totalReferences: number;
+  items: Array<{
+    referenceId: string;
+    scope: ReferenceScope;
+    shotId?: string;
+    role: ReferenceRole;
+    providerId?: string;
+    relativePath: string;
+  }>;
+  missingShotIds: string[];
+}
+
+export function renderReferenceSheet(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  options?: RenderReferenceSheetOptions,
+): RenderReferenceSheetResult {
+  const project = workspace.loadProject(projectId);
+  const { shots } = project.storyboard;
+  const { scope = "all", shotIds, tileWidth = 480, tileHeight = 270 } = options ?? {};
+  const includedShots = shotIds && new Set(shotIds);
+  const projectImages: ReferenceArtifact[] = [];
+  const imagesByShot = new Map<string, ReferenceArtifact[]>();
+  for (const ref of project.references) {
+    if (ref.mediaKind !== "image") continue;
+    if (ref.scope === "project") {
+      projectImages.push(ref);
+    } else if (ref.shotId) {
+      const existing = imagesByShot.get(ref.shotId);
+      if (existing) existing.push(ref);
+      else imagesByShot.set(ref.shotId, [ref]);
+    }
+  }
+  const missingShotIds = shots
+    .filter(
+      (shot) =>
+        shot.visualDriver !== "code_only" && !shot.referenceId && !imagesByShot.has(shot.id),
+    )
+    .map(({ id }) => id);
+  const references = scope === "shot" ? [] : projectImages;
+  if (scope !== "project") {
+    for (const { id } of shots) {
+      if (!includedShots || includedShots.has(id)) references.push(...(imagesByShot.get(id) ?? []));
+    }
+  }
+  if (references.length === 0) {
+    throw new Error(
+      `No image references match the reference sheet selection for '${projectId}'. Generate or import a matching reference first.`,
+    );
+  }
+
+  const totalReferences = references.length;
+  const columns = options?.columns ?? Math.min(4, Math.ceil(Math.sqrt(totalReferences)));
+  if (
+    ![columns, tileWidth, tileHeight].every((value) => Number.isSafeInteger(value) && value > 0)
+  ) {
+    throw new Error(
+      "Reference sheet columns, tileWidth, and tileHeight must be positive integers.",
+    );
+  }
+  const rows = Math.ceil(totalReferences / columns);
+  const padding = 12;
+  const color = "0x101014";
+  const width = columns * (tileWidth + padding) + padding;
+  const height = rows * (tileHeight + padding) + padding;
+  const { projectDir } = workspace.getProjectPaths(projectId);
+  const items = references.map((ref) => ({
+    referenceId: ref.id,
+    scope: ref.scope,
+    ...(ref.scope === "shot" && ref.shotId ? { shotId: ref.shotId } : {}),
+    role: ref.role,
+    providerId: ref.providerId,
+    relativePath: ref.relativePath,
+  }));
+  const previews = references.map((ref) =>
+    requireFile(resolveContainedPath(projectDir, ref.previewImageRelativePath || ref.relativePath)),
+  );
+  const hash = sha256Json({
+    columns,
+    tileWidth,
+    tileHeight,
+    images: previews.map((filename, index) => [
+      items[index]!.referenceId,
+      sha256File(filename).sha256,
+    ]),
+  });
+  const relativePath = `renders/stills/reference-sheet-${hash.slice(0, 12)}.png`;
+  const absolutePath = resolveContainedPath(projectDir, relativePath);
+  const outputDir = path.dirname(absolutePath);
+  fs.mkdirSync(outputDir, { recursive: true });
+  const stagingDir = fs.mkdtempSync(path.join(outputDir, ".reference-sheet-"));
+  try {
+    // Normalize one file at a time so image formats can vary and large storyboards
+    // stay within the Windows command-line length limit.
+    for (const [index, preview] of previews.entries()) {
+      ffmpeg([
+        "-i",
+        preview,
+        "-filter_threads",
+        "1",
+        "-vf",
+        `scale=${tileWidth}:${tileHeight}:force_original_aspect_ratio=decrease,format=rgb24,setsar=1,pad=${tileWidth}:${tileHeight}:(ow-iw)/2:(oh-ih)/2:${color}`,
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        "-update",
+        "1",
+        path.join(stagingDir, `tile-${index}.png`),
+      ]);
+    }
+    const stagedSheet = path.join(stagingDir, "sheet.png");
+    ffmpeg([
+      "-start_number",
+      "0",
+      "-i",
+      path.join(stagingDir.replaceAll("%", "%%"), "tile-%d.png"),
+      "-vf",
+      `tile=${columns}x${rows}:padding=${padding}:margin=${padding}:color=${color}`,
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      "-update",
+      "1",
+      stagedSheet,
+    ]);
+    fs.renameSync(stagedSheet, absolutePath);
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+  }
+  return {
+    absolutePath,
+    relativePath,
+    width,
+    height,
+    columns,
+    rows,
+    totalReferences,
+    items,
+    missingShotIds,
   };
 }
 

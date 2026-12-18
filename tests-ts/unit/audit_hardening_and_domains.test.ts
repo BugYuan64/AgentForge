@@ -17,6 +17,7 @@ import {
   seedBuiltInPlanTemplates,
 } from "../../platform/orchestration/planTemplates.js";
 import { buildSafeSpawnInvocation } from "../../platform/workers/processUtils.js";
+import { allDomainTools } from "../../video/contracts/index.js";
 import {
   loadOrCreatePluginRegistry,
   patchPluginRegistry,
@@ -115,14 +116,14 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
     const dir = makeTempDir("vc-audit-plugins-");
     const cfgPath = path.join(dir, "videocreator.plugins.json");
     const loaded = loadOrCreatePluginRegistry(repoRoot, cfgPath, { skipProbes: true });
-    const baseToolCount = loaded.config.tools.length;
+    const baseToolCount = allDomainTools(loaded.config).length;
     expect(baseToolCount).toBeGreaterThanOrEqual(10);
 
     // Recursive secret scanner catches nested secrets in args/url/notes
     expect(() =>
       validatePluginRegistryConfig({
         ...loaded.config,
-        mcps: loaded.config.mcps.map((m, idx) =>
+        modelingTools: loaded.config.modelingTools.map((m, idx) =>
           idx === 0 ? { ...m, args: ["--token", "github_pat_1234567890abcdefghijklmno"] } : m,
         ),
       }),
@@ -131,7 +132,9 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
     // ID-based mergeMode preserves untouched tools when updating a single tool
     const patched = patchPluginRegistry(repoRoot, cfgPath, {
       mergeMode: "merge",
-      tools: [
+      userApprovedEnableToggle: true,
+      approvalNote: "test",
+      gameTools: [
         {
           id: "godot",
           name: "Godot 4.x Custom",
@@ -145,9 +148,9 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
         },
       ],
     });
-    expect(patched.config.tools.length).toBe(baseToolCount);
-    expect(patched.config.tools.find((t) => t.id === "ffmpeg")).toBeDefined();
-    expect(patched.config.tools.find((t) => t.id === "godot")?.enabled).toBe(true);
+    expect(allDomainTools(patched.config).length).toBe(baseToolCount);
+    expect(patched.config.mediaTools.find((t) => t.id === "ffmpeg")).toBeDefined();
+    expect(patched.config.gameTools.find((t) => t.id === "godot")?.enabled).toBe(true);
   });
 
   it("wires chromium probing, upstream GLB material embedding, 4-domain resource sets, and all 7 executable DAG templates", async () => {

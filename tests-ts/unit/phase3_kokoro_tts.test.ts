@@ -173,7 +173,7 @@ describe("Phase 3 offline Kokoro TTS", () => {
         defaultVoice: "zh-female-warm",
       }),
     );
-    const slot = registry.tools[registry.tools.findIndex((tool) => tool.id === "openai-tts") + 1];
+    const slot = registry.audioTools.find((tool) => tool.id === "kokoro-local");
     expect(slot).toMatchObject({
       id: "kokoro-local",
       required: false,
@@ -186,15 +186,15 @@ describe("Phase 3 offline Kokoro TTS", () => {
   it("allows an existing registry to enable Kokoro with an ID-only local override", () => {
     const configRoot = makeTempDir();
     const defaults = buildDefaultPluginRegistry(configRoot);
-    const slot = defaults.tools.find((tool) => tool.id === "kokoro-local");
-    const base = { ...defaults, tools: defaults.tools.filter((tool) => tool !== slot) };
+    const slot = defaults.audioTools.find((tool) => tool.id === "kokoro-local");
+    const base = { ...defaults, audioTools: defaults.audioTools.filter((tool) => tool !== slot) };
     fs.writeFileSync(path.join(configRoot, "videocreator.plugins.json"), JSON.stringify(base));
     fs.writeFileSync(
       path.join(configRoot, "videocreator.plugins.local.json"),
-      JSON.stringify({ tools: [{ id: "kokoro-local", enabled: true }] }),
+      JSON.stringify({ audioTools: [{ id: "kokoro-local", enabled: true }] }),
     );
     const loaded = loadOrCreatePluginRegistry(configRoot, undefined, { skipProbes: true });
-    expect(loaded.config.tools.find((tool) => tool.id === "kokoro-local")).toEqual({
+    expect(loaded.config.audioTools.find((tool) => tool.id === "kokoro-local")).toEqual({
       ...slot,
       enabled: true,
     });
@@ -240,15 +240,18 @@ describe("Phase 3 offline Kokoro TTS", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, voices: Object.keys(aliases) });
 
     const defaults = buildDefaultPluginRegistry(makeTempDir());
-    const slot = defaults.tools.find((tool) => tool.id === "kokoro-local")!;
+    const slot = defaults.audioTools.find((tool) => tool.id === "kokoro-local")!;
     const probes = probePluginRegistry(repoRoot, {
       ...defaults,
       brains: [],
-      diffusionProviders: [],
-      mcps: [],
+      imageProviders: [],
+      modelingTools: [],
+      browserCapture: [],
+      audioTools: [{ ...slot, enabled: true }],
+      mediaTools: [],
+      gameTools: [],
       skills: [],
       engines: [],
-      tools: [{ ...slot, enabled: true }],
       assetPacks: [],
     });
     expect(probes.find((probe) => probe.id === slot.id)).toMatchObject({ status: "ready" });

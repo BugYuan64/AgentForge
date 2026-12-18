@@ -150,7 +150,8 @@ export function resolveSkillSourceFile(
 ): { source: string; origin: "registry" | "project" } | undefined {
   const safeName = segment(skillName);
   if (skillCatalog?.length) {
-    const entry = skillCatalog.find((skill) => skill.id === safeName && skill.enabled);
+    const entry = skillCatalog.find((skill) => skill.id === safeName);
+    if (entry?.enabled === false) return undefined;
     if (entry && !path.isAbsolute(entry.path)) {
       try {
         const candidate = resolveContainedPath(repoRoot, entry.path);
@@ -161,6 +162,7 @@ export function resolveSkillSourceFile(
         // Ignore invalid or out-of-tree skill entries.
       }
     }
+    if (entry) return undefined;
   }
   const projectSource = resolveContainedPath(repoRoot, `presets/skills/${safeName}/SKILL.md`);
   if (fs.lstatSync(projectSource, { throwIfNoEntry: false })?.isFile()) {

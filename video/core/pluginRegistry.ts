@@ -11,19 +11,30 @@ import {
 import {
   type AgentsConfig,
   type AssetPackPlugin,
+  allDomainTools,
+  allImageProviders,
   type DetectedAgent,
   type DiffusionProviderPlugin,
+  DiffusionProviderPluginSchema,
+  DOMAIN_TOOL_POOLS,
+  type DomainToolPoolKey,
+  domainPoolForTool,
+  EnableAuditRecordSchema,
+  type ExternalMcpPlugin,
   type ModelRoutingAdvisory,
+  type PendingEnableApproval,
   type PluginProbeItem,
   type PluginRegistryConfig,
   PluginRegistryConfigSchema,
   type ResolvedWorkerRuntime,
+  ResourceEnableApprovalError,
   type SkillPlugin,
   type ToolchainPlugin,
+  ToolchainPluginSchema,
   WorkerRoleSchema,
 } from "../contracts/index.js";
 import { shortId } from "./hash.js";
-import { resolveContainedPath } from "./paths.js";
+import { defaultDataRoot, resolveContainedPath } from "./paths.js";
 import {
   buildModelRoutingAdvisory,
   resolveAllWorkerRuntimes,
@@ -114,7 +125,10 @@ function extractSkillFrontmatterDescription(skillFile: string): string | undefin
   return undefined;
 }
 
-function discoverPresetSkills(repoRoot: string): SkillPlugin[] {
+function discoverPresetSkills(
+  repoRoot: string,
+  skipDescriptionIds?: ReadonlySet<string>,
+): SkillPlugin[] {
   const skillsDir = path.join(repoRoot, "presets", "skills");
   if (!fs.existsSync(skillsDir)) return [];
   const skills: SkillPlugin[] = [];
@@ -122,8 +136,9 @@ function discoverPresetSkills(repoRoot: string): SkillPlugin[] {
     if (!entry.isDirectory()) continue;
     const skillFile = path.join(skillsDir, entry.name, "SKILL.md");
     if (!fs.existsSync(skillFile)) continue;
-    const description =
-      extractSkillFrontmatterDescription(skillFile) ?? `Pluggable domain skill (${entry.name})`;
+    const description = skipDescriptionIds?.has(entry.name)
+      ? `Pluggable domain skill (${entry.name})`
+      : (extractSkillFrontmatterDescription(skillFile) ?? `Pluggable domain skill (${entry.name})`);
     skills.push({
       id: entry.name,
       name: entry.name,
@@ -175,7 +190,7 @@ const DEFAULT_KOKORO_TOOL: ToolchainPlugin = {
 export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConfig {
   const presetSkills = discoverPresetSkills(repoRoot);
   return PluginRegistryConfigSchema.parse({
-    schemaVersion: 2,
+    schemaVersion: 3,
     mode: "headless_pluggable",
     brains: [
       {
@@ -189,7 +204,7 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           "Primary control entry via stdio MCP (`npm run mcp`). VideoCreator has no built-in brain.",
       },
     ],
-    diffusionProviders: [
+    imageProviders: [
       {
         id: "external-brain-image-gen",
         name: "External Brain Built-in Image Model (Default)",
@@ -202,88 +217,44 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `import_reference`.",
       },
       {
+        id: "agy-image",
+        name: "Antigravity CLI Image Generator",
+        kind: "agy_cli",
+        command: "agy",
+        enabled: true,
+        isDefault: false,
+        mediaKinds: ["image"],
+        timeoutSec: 360,
+      },
+      {
+        id: "codex-image",
+        name: "Codex CLI Built-in Image Generator",
+        kind: "codex_cli",
+        command: "codex",
+        enabled: false,
+        isDefault: false,
+        mediaKinds: ["image"],
+        timeoutSec: 600,
+        notes:
+          "Uses the local Codex CLI image generation tool. Legacy alias: openai-compatible-image.",
+      },
+      {
         id: "comfyui-mcp",
         name: "ComfyUI CLI + MCP Image Generator (Optional)",
         kind: "mcp_tool",
-        enabled: false,
-        isDefault: false,
-        optional: true,
-        mediaKinds: ["image"],
-        mcpServerId: "comfy-mcp",
-        mcpToolName: "generate_image",
-        mcpArgsTemplate: {
-          prompt: "{{prompt}}",
-          wait: true,
-          timeout_seconds: 60,
-        },
-        timeoutSec: 120,
-        notes:
-          "Optional external MCP path: enable `comfy-mcp` under MCPs and toggle this provider on to generate images directly via ComfyUI CLI + MCP as a workflow node.",
-      },
-      {
-        id: "comfyui-cli",
-        name: "Pluggable CLI Diffusion Agent (comfy-cli / image-gen-cli / custom)",
-        kind: "cli_agent",
-        enabled: false,
-        isDefault: false,
-        optional: true,
-        mediaKinds: ["image", "video"],
-        args: [],
-        timeoutSec: 180,
-        notes:
-          "Optional CLI diffusion node adhering to videocreator.reference.v1 (stdin JSON request -> stdout JSON response).",
-      },
-      {
-        id: "openai-compatible-image",
-        name: "Codex CLI Built-in Image Generator (Compatibility ID)",
-        kind: "codex_cli",
-        enabled: false,
-        isDefault: false,
-        optional: true,
-        mediaKinds: ["image"],
-        command: "codex",
-        args: [],
-        timeoutSec: 600,
-        notes:
-          "Uses the local Codex CLI built-in image generation tool. The legacy ID is retained for compatibility.",
-      },
-    ],
-    mcps: [
-      {
-        id: "comfy-mcp",
-        name: "ComfyUI Official CLI + MCP Server",
-        enabled: false,
         transport: "stdio",
         command: "uvx",
         args: ["comfy-mcp"],
         env: { DO_NOT_TRACK: "1" },
+        mcpToolName: "generate_image",
+        mcpArgsTemplate: { prompt: "{{prompt}}", wait: true, timeout_seconds: 60 },
+        enabled: false,
+        isDefault: false,
+        mediaKinds: ["image"],
+        timeoutSec: 120,
         purpose:
-          "Run local or remote ComfyUI workflows and generate controllable reference/asset images via MCP (`generate_image`, `run_workflow`, `partner_generate`).",
+          "Run local or remote ComfyUI workflows and generate reference or asset images via MCP.",
         recommendedFor: ["product_promo", "motion_poster", "tech_explainer"],
-      },
-      {
-        id: "sculta-mcp",
-        name: "Sculta Headless 3D Modeling MCP",
-        enabled: false,
-        transport: "stdio",
-        command: "npx",
-        args: ["-y", "-p", "sculta-3d", "sculta-mcp"],
-        env: {},
-        purpose: "Generate watertight hard-surface .glb 3D models and .svg technical blueprints.",
-        recommendedFor: ["product_promo", "tech_explainer", "motion_poster"],
-        licenseNote: "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)",
-      },
-      {
-        id: "playwright-mcp",
-        name: "Playwright Live Browser Automation MCP",
-        enabled: false,
-        transport: "stdio",
-        command: "npx",
-        args: ["-y", "@playwright/mcp"],
-        env: { DO_NOT_TRACK: "1" },
-        purpose:
-          "Interactive browser navigation, multi-step UI state capture, and DOM inspection for live product demos.",
-        recommendedFor: ["ui_demo", "product_promo"],
       },
     ],
     skills: presetSkills,
@@ -348,20 +319,128 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         allowedCustomShotImports: ["three", "@remotion/three", "@react-three/fiber"],
         notes: "Renders .glb 3D models (e.g. from Sculta) with orbital camera & lighting rigs.",
       },
+    ],
+    modelingTools: [
       {
-        id: "sculta-3d-companion",
-        name: "Sculta 3D Asset Companion Protocol",
-        kind: "sculta_3d_companion",
+        id: "blender-3d",
+        name: "Blender Headless 3D Companion Slot",
+        category: "modeling_3d",
         enabled: true,
+        required: false,
+        command: "blender",
+        args: ["--background"],
+        probeArgs: ["--version"],
+        notes: "Reserved slot for headless 3D scene rendering, GLB conversion and physics baking.",
+      },
+      {
+        id: "sculta-mcp",
+        name: "Sculta Headless 3D Modeling MCP",
+        category: "modeling_3d",
+        enabled: false,
+        transport: "stdio",
         command: "npx",
-        args: ["-y", "sculta-3d"],
-        supportedAssetKinds: ["model_3d", "svg_blueprint"],
-        allowedCustomShotImports: [],
-        notes:
-          "Protocol bridge for importing .glb and .svg blueprints produced by Sculta or any 3D tool.",
+        args: ["-y", "-p", "sculta-3d", "sculta-mcp"],
+        env: {},
+        purpose: "Generate watertight hard-surface .glb 3D models and .svg technical blueprints.",
+        recommendedFor: ["product_promo", "tech_explainer", "motion_poster"],
+        licenseNote: "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)",
       },
     ],
-    tools: [
+    browserCapture: [
+      {
+        id: "chromium",
+        name: "Chromium / Chrome Browser Runtime",
+        category: "browser_runtime",
+        enabled: true,
+        required: true,
+        args: [],
+        probeArgs: ["--version"],
+        notes:
+          "Browser binary for Remotion rendering and Playwright live UI capture (leave command empty to auto-detect).",
+      },
+      {
+        id: "playwright-mcp",
+        name: "Playwright Live Browser Automation MCP",
+        category: "browser_capture",
+        enabled: false,
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "@playwright/mcp"],
+        env: { DO_NOT_TRACK: "1" },
+        purpose:
+          "Interactive browser navigation, multi-step UI state capture, and DOM inspection for live product demos.",
+        recommendedFor: ["ui_demo", "product_promo"],
+      },
+    ],
+    audioTools: [
+      {
+        id: "edge-tts",
+        name: "Edge-TTS Neural Voiceover CLI",
+        category: "tts",
+        enabled: true,
+        required: false,
+        command: "edge-tts",
+        args: [],
+        probeArgs: ["--version"],
+        defaultVoice: "zh-CN-XiaoxiaoNeural",
+        notes:
+          "Optional local neural TTS CLI for voiceover narration synthesis (Chinese/English multi-voice).",
+      },
+      DEFAULT_KOKORO_TOOL,
+      {
+        id: "openai-tts",
+        name: "OpenAI-Compatible Cloud TTS Slot",
+        category: "tts",
+        enabled: false,
+        required: false,
+        args: [],
+        probeArgs: [],
+        baseUrlEnv: "VIDEOCREATOR_TTS_BASE_URL",
+        apiKeyEnv: "VIDEOCREATOR_TTS_API_KEY",
+        modelEnv: "VIDEOCREATOR_TTS_MODEL",
+        voiceEnv: "VIDEOCREATOR_TTS_VOICE",
+        defaultVoice: "alloy",
+        notes:
+          "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env.",
+      },
+      {
+        id: "asr-whisper",
+        name: "Faster-Whisper ASR & Word-Level Captions CLI",
+        category: "asr_captions",
+        enabled: false,
+        required: false,
+        command: "python",
+        args: ["video/tools/asr_transcribe.py"],
+        probeArgs: ["--version"],
+        notes:
+          "Local faster-whisper CLI producing @remotion/captions word-level JSON timestamps from voiceover audio.",
+      },
+      {
+        id: "sox",
+        name: "SoX Audio Mastering & SFX Slot",
+        category: "audio_synth",
+        enabled: false,
+        required: false,
+        command: "sox",
+        args: [],
+        probeArgs: ["--version"],
+        notes:
+          "Reserved slot for audio normalization, EQ, compression and procedural sound effects.",
+      },
+      {
+        id: "python-audio",
+        name: "Python Procedural Audio & SFX Runtime",
+        category: "audio_synth",
+        enabled: true,
+        required: false,
+        command: "python",
+        args: [],
+        probeArgs: ["--version"],
+        notes:
+          "Optional Python runtime for procedural BGM/SFX synthesis (numpy/scipy) and custom helper scripts.",
+      },
+    ],
+    mediaTools: [
       {
         id: "ffmpeg",
         name: "FFmpeg Media Transcoder & Filter Engine",
@@ -387,80 +466,16 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           "Frame rate, codec, resolution, duration and audio stream verification for machine QC.",
       },
       {
-        id: "chromium",
-        name: "Chromium / Chrome Browser Runtime",
-        category: "browser_runtime",
-        enabled: true,
-        required: true,
-        args: [],
-        probeArgs: ["--version"],
-        notes:
-          "Browser binary for Remotion rendering and Playwright live UI capture (leave command empty to auto-detect).",
-      },
-      {
-        id: "python-audio",
-        name: "Python Procedural Audio & SFX Runtime",
-        category: "audio_synth",
-        enabled: true,
-        required: false,
-        command: "python",
-        args: [],
-        probeArgs: ["--version"],
-        notes:
-          "Optional Python runtime for procedural BGM/SFX synthesis (numpy/scipy) and custom helper scripts.",
-      },
-      {
-        id: "edge-tts",
-        name: "Edge-TTS Neural Voiceover CLI",
-        category: "tts",
-        enabled: true,
-        required: false,
-        command: "edge-tts",
-        args: [],
-        probeArgs: ["--version"],
-        defaultVoice: "zh-CN-XiaoxiaoNeural",
-        notes:
-          "Optional local neural TTS CLI for voiceover narration synthesis (Chinese/English multi-voice).",
-      },
-      {
-        id: "openai-tts",
-        name: "OpenAI-Compatible Cloud TTS Slot",
-        category: "tts",
+        id: "imagemagick",
+        name: "ImageMagick Compositing & Sprite Slot",
+        category: "media_processor",
         enabled: false,
         required: false,
+        command: "magick",
         args: [],
-        probeArgs: [],
-        baseUrlEnv: "VIDEOCREATOR_TTS_BASE_URL",
-        apiKeyEnv: "VIDEOCREATOR_TTS_API_KEY",
-        modelEnv: "VIDEOCREATOR_TTS_MODEL",
-        voiceEnv: "VIDEOCREATOR_TTS_VOICE",
-        defaultVoice: "alloy",
+        probeArgs: ["-version"],
         notes:
-          "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env.",
-      },
-      DEFAULT_KOKORO_TOOL,
-      {
-        id: "asr-whisper",
-        name: "Faster-Whisper ASR & Word-Level Captions CLI",
-        category: "asr_captions",
-        enabled: false,
-        required: false,
-        command: "python",
-        args: ["video/tools/asr_transcribe.py"],
-        probeArgs: ["--version"],
-        notes:
-          "Local faster-whisper CLI producing @remotion/captions word-level JSON timestamps from voiceover audio.",
-      },
-      {
-        id: "blender-3d",
-        name: "Blender Headless 3D Companion Slot",
-        category: "modeling_3d",
-        enabled: false,
-        required: false,
-        command: "blender",
-        args: ["--background"],
-        probeArgs: ["--version"],
-        notes: "Reserved slot for headless 3D scene rendering, GLB conversion and physics baking.",
+          "Reserved slot for advanced raster masking, sprite sheets and batch image processing.",
       },
       {
         id: "manim",
@@ -475,30 +490,6 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           "Reserved slot for formula, graph and algorithm explainer clips imported as video assets.",
       },
       {
-        id: "imagemagick",
-        name: "ImageMagick Compositing & Sprite Slot",
-        category: "media_processor",
-        enabled: false,
-        required: false,
-        command: "magick",
-        args: [],
-        probeArgs: ["-version"],
-        notes:
-          "Reserved slot for advanced raster masking, sprite sheets and batch image processing.",
-      },
-      {
-        id: "sox",
-        name: "SoX Audio Mastering & SFX Slot",
-        category: "audio_synth",
-        enabled: false,
-        required: false,
-        command: "sox",
-        args: [],
-        probeArgs: ["--version"],
-        notes:
-          "Reserved slot for audio normalization, EQ, compression and procedural sound effects.",
-      },
-      {
         id: "yt-dlp",
         name: "yt-dlp Reference & B-Roll Fetcher Slot",
         category: "asset_fetcher",
@@ -509,6 +500,8 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         probeArgs: ["--version"],
         notes: "Reserved slot for downloading authorized reference clips or B-roll media.",
       },
+    ],
+    gameTools: [
       {
         id: "godot",
         name: "Godot 4.x Headless & Runtime Engine Slot",
@@ -540,10 +533,22 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
       notes:
         "Optional pluggable worker orchestration. Keep disabled when external MCP brains author shots directly.",
       executors: {
-        "codex-cli": { kind: "codex_cli", binary: "codex", effort: "max", extraArgs: [] },
-        "claude-cli": { kind: "claude_cli", binary: "claude", effort: "max", extraArgs: [] },
-        "gemini-cli": { kind: "gemini_cli", binary: "gemini", extraArgs: [] },
-        "deterministic-local": { kind: "deterministic_local", extraArgs: [] },
+        "codex-cli": {
+          kind: "codex_cli",
+          enabled: true,
+          binary: "codex",
+          effort: "max",
+          extraArgs: [],
+        },
+        "claude-cli": {
+          kind: "claude_cli",
+          enabled: true,
+          binary: "claude",
+          effort: "max",
+          extraArgs: [],
+        },
+        "gemini-cli": { kind: "gemini_cli", enabled: true, binary: "gemini", extraArgs: [] },
+        "deterministic-local": { kind: "deterministic_local", enabled: true, extraArgs: [] },
       },
       slots: {
         director: {
@@ -614,6 +619,103 @@ function assertNoPlaintextSecrets(config: PluginRegistryConfig): void {
   scanValue("", config);
 }
 
+function legacyMcpCategory(id: string): ToolchainPlugin["category"] {
+  if (id === "sculta-mcp") return "modeling_3d";
+  if (id === "playwright-mcp") return "browser_capture";
+  return "custom_cli";
+}
+
+export function migratePluginRegistryV2ToV3(raw: unknown): PluginRegistryConfig {
+  const parsed = PluginRegistryConfigSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new PluginRegistryError(
+      parsed.error.issues
+        .map(({ path: field, message }) => `${field.join(".") || "plugins"}: ${message}`)
+        .join("; "),
+    );
+  }
+  assertNoPlaintextSecrets(parsed.data);
+  const { diffusionProviders = [], mcps = [], tools = [], ...config } = parsed.data;
+  const imageProviders = new Map(
+    [...diffusionProviders, ...config.imageProviders].map((provider) => [provider.id, provider]),
+  );
+  const legacyMcps = new Map(mcps.map((mcp) => [mcp.id, mcp]));
+  const foldedMcps = new Set<string>();
+  for (const [id, provider] of imageProviders) {
+    const { mcpServerId, ...embedded } = provider;
+    if (!mcpServerId) continue;
+    const linked = provider.kind === "mcp_tool" ? legacyMcps.get(mcpServerId) : undefined;
+    if (!linked) {
+      imageProviders.set(id, embedded);
+      continue;
+    }
+    const { id: linkedId, name: _linkedName, ...transport } = linked;
+    imageProviders.set(id, {
+      ...embedded,
+      ...transport,
+      enabled: provider.enabled && linked.enabled,
+    });
+    foldedMcps.add(linkedId);
+  }
+
+  const unusedComfyCli = imageProviders.get("comfyui-cli");
+  if (
+    imageProviders.has("comfyui-mcp") &&
+    unusedComfyCli?.enabled === false &&
+    !unusedComfyCli.command?.trim()
+  ) {
+    imageProviders.delete(unusedComfyCli.id);
+  }
+
+  const domainTools = new Map<string, ToolchainPlugin>();
+  for (const mcp of mcps) {
+    if (foldedMcps.has(mcp.id)) continue;
+    if (mcp.id === "comfy-mcp") {
+      if (!imageProviders.has(mcp.id)) {
+        imageProviders.set(
+          mcp.id,
+          DiffusionProviderPluginSchema.parse({
+            ...mcp,
+            kind: "mcp_tool",
+            mcpToolName: "generate_image",
+          }),
+        );
+      }
+    } else {
+      domainTools.set(
+        mcp.id,
+        ToolchainPluginSchema.parse({
+          ...mcp,
+          category: legacyMcpCategory(mcp.id),
+        }),
+      );
+    }
+  }
+  for (const tool of tools) {
+    const mcp = domainTools.get(tool.id);
+    domainTools.set(
+      tool.id,
+      mcp ? { ...tool, ...mcp, enabled: tool.enabled && mcp.enabled } : tool,
+    );
+  }
+  const explicitToolIds = new Set(
+    DOMAIN_TOOL_POOLS.flatMap((pool) => config[pool].map((tool) => tool.id)),
+  );
+  for (const tool of domainTools.values()) {
+    if (!explicitToolIds.has(tool.id)) config[domainPoolForTool(tool)].push(tool);
+  }
+  if (config.modelingTools.some((tool) => tool.id === "sculta-mcp")) {
+    config.engines = config.engines.filter((engine) => engine.id !== "sculta-3d-companion");
+  }
+  if (
+    !config.audioTools.some((tool) => tool.id === DEFAULT_KOKORO_TOOL.id) &&
+    config.audioTools.some((tool) => tool.id === "edge-tts" || tool.id === "openai-tts")
+  ) {
+    config.audioTools.push(structuredClone(DEFAULT_KOKORO_TOOL));
+  }
+  return { ...config, schemaVersion: 3, imageProviders: [...imageProviders.values()] };
+}
+
 export function validatePluginRegistryConfig(raw: unknown): PluginRegistryConfig {
   const normalized =
     typeof raw === "object" &&
@@ -622,16 +724,15 @@ export function validatePluginRegistryConfig(raw: unknown): PluginRegistryConfig
     !Object.hasOwn(raw, "assetPacks")
       ? { ...(raw as Record<string, unknown>), assetPacks: buildDefaultAssetPacks() }
       : raw;
-  const parsed = PluginRegistryConfigSchema.safeParse(normalized);
-  if (!parsed.success) {
-    throw new PluginRegistryError(
-      parsed.error.issues
-        .map(({ path: field, message }) => `${field.join(".") || "plugins"}: ${message}`)
-        .join("; "),
-    );
+  const config = migratePluginRegistryV2ToV3(normalized);
+  const seenToolIds = new Set<string>();
+  for (const pool of [...DOMAIN_TOOL_POOLS, "imageProviders"] as const) {
+    for (const { id } of config[pool]) {
+      if (seenToolIds.has(id))
+        throw new PluginRegistryError(`Duplicate resource ID '${id}' in ${pool}.`);
+      seenToolIds.add(id);
+    }
   }
-  const config = parsed.data;
-  assertNoPlaintextSecrets(config);
   for (const skill of config.skills) {
     const normalizedPath = skill.path.replaceAll("\\", "/").trim();
     if (
@@ -705,6 +806,40 @@ function isCommandAvailable(command: string | undefined): boolean {
   return Boolean(resolveCommandOnPath(trimmed));
 }
 
+function disabledProbe(category: PluginProbeItem["category"], id: string): PluginProbeItem {
+  return {
+    category,
+    id,
+    enabled: false,
+    available: false,
+    status: "disabled",
+    detail: "Disabled in plugin registry",
+  };
+}
+
+function probeMcpAvailability(
+  repoRoot: string,
+  mcp: Pick<ExternalMcpPlugin, "command" | "url"> & { transport?: ExternalMcpPlugin["transport"] },
+): { available: boolean; detail: string } {
+  if (mcp.transport === "http") {
+    return {
+      available: Boolean(mcp.url),
+      detail: mcp.url ? "HTTP MCP endpoint configured" : "Missing MCP URL",
+    };
+  }
+  if (!mcp.transport) return { available: false, detail: "Missing MCP transport" };
+  const command = mcp.command?.trim();
+  const available = isCommandAvailable(
+    command?.startsWith("./") ? path.resolve(repoRoot, command) : command,
+  );
+  return {
+    available,
+    detail: available
+      ? `MCP launcher ready: ${command}`
+      : `MCP command not found on PATH: ${command ?? "(unset)"}`,
+  };
+}
+
 export function probePluginRegistry(
   repoRoot: string,
   config: PluginRegistryConfig,
@@ -716,7 +851,7 @@ export function probePluginRegistry(
       category: "brains",
       id: brain.id,
       enabled: brain.enabled,
-      available: true,
+      available: brain.enabled,
       status: brain.enabled ? "ready" : "disabled",
       detail: brain.enabled
         ? `External MCP entry (${brain.hostHint})`
@@ -724,10 +859,10 @@ export function probePluginRegistry(
     });
   }
 
-  for (const provider of config.diffusionProviders) {
+  for (const provider of allImageProviders(config)) {
     if (!provider.enabled) {
       probes.push({
-        category: "diffusionProviders",
+        category: "imageProviders",
         id: provider.id,
         enabled: false,
         available: false,
@@ -738,7 +873,7 @@ export function probePluginRegistry(
     }
     if (provider.kind === "external_brain_agent" || provider.kind === "external_agent_import") {
       probes.push({
-        category: "diffusionProviders",
+        category: "imageProviders",
         id: provider.id,
         enabled: true,
         available: true,
@@ -749,36 +884,28 @@ export function probePluginRegistry(
             : "Always ready for external diffusion agent push via import_reference",
       });
     } else if (provider.kind === "mcp_tool") {
-      const linked = provider.mcpServerId
-        ? config.mcps.find((m) => m.id === provider.mcpServerId)
-        : undefined;
-      const toolOk = Boolean(provider.mcpToolName?.trim());
-      const cmdOk =
-        linked?.transport === "stdio" && linked.enabled && isCommandAvailable(linked.command);
-      const ready = toolOk && cmdOk;
+      const { available, detail } = !provider.mcpToolName?.trim()
+        ? { available: false, detail: "Missing mcpToolName (e.g. generate_image)" }
+        : provider.transport === "http"
+          ? {
+              available: false,
+              detail:
+                "HTTP MCP transport is not supported for direct diffusion tool execution (use stdio transport).",
+            }
+          : probeMcpAvailability(repoRoot, provider);
       probes.push({
-        category: "diffusionProviders",
+        category: "imageProviders",
         id: provider.id,
         enabled: true,
-        available: ready,
-        status: ready ? "ready" : "optional_unconfigured",
-        detail: !linked
-          ? `Linked MCP server '${provider.mcpServerId ?? "(unset)"}' not found in mcps`
-          : linked.transport !== "stdio"
-            ? `MCP diffusion currently supports stdio transport only (got ${linked.transport})`
-            : !linked.enabled
-              ? `Linked MCP server '${linked.id}' is disabled — enable it via configure_plugins (mcps)`
-              : !toolOk
-                ? "Missing mcpToolName (e.g. generate_image)"
-                : cmdOk
-                  ? `MCP node ready: ${linked.id} -> ${provider.mcpToolName}`
-                  : `Linked MCP command not found on PATH: ${linked.command ?? "(unset)"}`,
+        available,
+        status: available ? "ready" : "optional_unconfigured",
+        detail,
       });
     } else if (provider.kind === "openai_compatible_image") {
       const creds = resolveDiffusionEnvCredentials(provider);
       const ready = Boolean(creds.baseUrl && creds.apiKey && creds.model);
       probes.push({
-        category: "diffusionProviders",
+        category: "imageProviders",
         id: provider.id,
         enabled: true,
         available: ready,
@@ -797,7 +924,7 @@ export function probePluginRegistry(
         (provider.kind === "agy_cli" ? "agy" : provider.kind === "codex_cli" ? "codex" : undefined);
       const resolved = isCommandAvailable(cmd);
       probes.push({
-        category: "diffusionProviders",
+        category: "imageProviders",
         id: provider.id,
         enabled: true,
         available: resolved,
@@ -809,7 +936,7 @@ export function probePluginRegistry(
     } else {
       const hasUrl = Boolean(provider.endpointUrl);
       probes.push({
-        category: "diffusionProviders",
+        category: "imageProviders",
         id: provider.id,
         enabled: true,
         available: hasUrl,
@@ -821,44 +948,11 @@ export function probePluginRegistry(
     }
   }
 
-  for (const mcp of config.mcps) {
-    if (!mcp.enabled) {
-      probes.push({
-        category: "mcps",
-        id: mcp.id,
-        enabled: false,
-        available: false,
-        status: "disabled",
-        detail: mcp.purpose || "External MCP plugin disabled",
-      });
+  for (const skill of config.skills) {
+    if (!skill.enabled) {
+      probes.push(disabledProbe("skills", skill.id));
       continue;
     }
-    const command = mcp.command?.trim();
-    const available = mcp.transport === "http" ? Boolean(mcp.url) : isCommandAvailable(command);
-    const usesNpx =
-      command &&
-      /^npx(?:\.(?:cmd|exe))?$/i.test(path.basename(command)) &&
-      mcp.args.some((arg) => arg && !arg.startsWith("-"));
-    probes.push({
-      category: "mcps",
-      id: mcp.id,
-      enabled: true,
-      available,
-      status: available ? "ready" : "unavailable",
-      detail:
-        mcp.transport === "http"
-          ? mcp.url
-            ? "HTTP MCP endpoint configured"
-            : "Missing MCP URL"
-          : available
-            ? usesNpx
-              ? "Command available via npx (runtime package launched on demand)"
-              : `Direct MCP binary ready: ${command}`
-            : `Command not found on PATH: ${mcp.command ?? "(unset)"}`,
-    });
-  }
-
-  for (const skill of config.skills) {
     let resolved: string | undefined;
     try {
       resolved = resolveContainedPath(repoRoot, skill.path);
@@ -871,12 +965,16 @@ export function probePluginRegistry(
       id: skill.id,
       enabled: skill.enabled,
       available: exists,
-      status: !skill.enabled ? "disabled" : exists ? "ready" : "unavailable",
+      status: exists ? "ready" : "unavailable",
       detail: exists ? skill.path : `Built-in skill file not found: ${skill.path}`,
     });
   }
 
   for (const engine of config.engines) {
+    if (!engine.enabled) {
+      probes.push(disabledProbe("engines", engine.id));
+      continue;
+    }
     let available = true;
     let detail = engine.notes || engine.kind;
     if (engine.packageName && engine.packageName !== "videocreator/primitives") {
@@ -896,15 +994,17 @@ export function probePluginRegistry(
       id: engine.id,
       enabled: engine.enabled,
       available,
-      status: !engine.enabled ? "disabled" : available ? "ready" : "unavailable",
+      status: available ? "ready" : "unavailable",
       detail,
     });
   }
 
-  for (const tool of config.tools) {
+  for (const [pool, tool] of DOMAIN_TOOL_POOLS.flatMap((pool) =>
+    config[pool].map((tool) => [pool, tool] as const),
+  )) {
     if (!tool.enabled) {
       probes.push({
-        category: "tools",
+        category: pool,
         id: tool.id,
         enabled: false,
         available: false,
@@ -913,7 +1013,17 @@ export function probePluginRegistry(
       });
       continue;
     }
-    if (tool.category === "browser_runtime") {
+    if (tool.transport) {
+      const { available, detail } = probeMcpAvailability(repoRoot, tool);
+      probes.push({
+        category: pool,
+        id: tool.id,
+        enabled: true,
+        available,
+        status: available ? "ready" : "optional_unconfigured",
+        detail,
+      });
+    } else if (tool.category === "browser_runtime") {
       const configured = toolCommand(repoRoot, tool);
       const resolved = configured
         ? isCommandAvailable(configured)
@@ -922,7 +1032,7 @@ export function probePluginRegistry(
         : findBrowserExecutable();
       const available = Boolean(resolved);
       probes.push({
-        category: "tools",
+        category: pool,
         id: tool.id,
         enabled: true,
         available,
@@ -938,7 +1048,7 @@ export function probePluginRegistry(
       const hasKey = Boolean(tool.apiKeyEnv && process.env[tool.apiKeyEnv]?.trim());
       const available = hasUrl && hasKey;
       probes.push({
-        category: "tools",
+        category: pool,
         id: tool.id,
         enabled: true,
         available,
@@ -957,7 +1067,7 @@ export function probePluginRegistry(
       const versions = resolvedDir ? findGodotTemplateVersions(resolvedDir) : [];
       const available = versions.length > 0;
       probes.push({
-        category: "tools",
+        category: pool,
         id: tool.id,
         enabled: true,
         available,
@@ -1001,7 +1111,7 @@ export function probePluginRegistry(
         }
       }
       probes.push({
-        category: "tools",
+        category: pool,
         id: tool.id,
         enabled: true,
         available,
@@ -1133,22 +1243,20 @@ export function probePluginRegistry(
   }
 
   for (const [id, exec] of Object.entries(config.workers.executors)) {
+    if (!config.workers.enabled || !exec.enabled) {
+      probes.push(disabledProbe("workers", id));
+      continue;
+    }
     const runtime = resolveExecutorRuntime(id, exec);
     probes.push({
       category: "workers",
       id,
-      enabled: config.workers.enabled,
+      enabled: true,
       available: runtime.available,
-      status: !config.workers.enabled
-        ? "disabled"
-        : runtime.available
-          ? "ready"
-          : "optional_unconfigured",
-      detail: config.workers.enabled
-        ? runtime.available
-          ? `tier=${runtime.tier} · model=${runtime.effectiveModel} (${runtime.effectiveModelSource}) · effort=${runtime.effectiveEffort} · maxConcurrency=${runtime.maxConcurrency}`
-          : `Optional worker unavailable (${exec.binary ?? exec.kind}) · model=${runtime.effectiveModel}`
-        : `Optional worker orchestration disabled (model=${runtime.effectiveModel})`,
+      status: runtime.available ? "ready" : "optional_unconfigured",
+      detail: runtime.available
+        ? `tier=${runtime.tier}, model=${runtime.effectiveModel} (${runtime.effectiveModelSource}), effort=${runtime.effectiveEffort}, maxConcurrency=${runtime.maxConcurrency}`
+        : `Optional worker unavailable (${exec.binary ?? exec.kind}), model=${runtime.effectiveModel}`,
     });
   }
 
@@ -1179,6 +1287,7 @@ export function toOptionalAgentsConfig(registry: PluginRegistryConfig): AgentsCo
         notes: registry.brains[0]?.notes ?? "External MCP brain",
       },
     },
+    // Preserve disabled definitions for slot validation and explicit dispatch errors.
     executors: registry.workers.executors,
     workers: registry.workers.slots,
   };
@@ -1220,8 +1329,8 @@ export function resetActiveAssetPacks(): void {
   defaultPlatformConfigContext.resetActiveAssetPacks();
 }
 
-function mergeArrayById<T extends { id: string }>(
-  base: T[],
+function mergeArrayById(
+  base: readonly { id: string }[],
   override: unknown,
 ): Record<string, unknown>[] {
   if (!Array.isArray(override)) return base.map((item) => ({ ...item }));
@@ -1246,6 +1355,155 @@ function mergeArrayById<T extends { id: string }>(
   return result;
 }
 
+const RESOURCE_POOLS = [
+  "brains",
+  "imageProviders",
+  ...DOMAIN_TOOL_POOLS,
+  "engines",
+  "skills",
+  "assetPacks",
+] as const;
+
+type RegistryEntry = Record<string, unknown> & { id: string };
+
+function overrideEntries(override: unknown): RegistryEntry[] {
+  if (!Array.isArray(override)) return [];
+  return override.filter(
+    (entry): entry is RegistryEntry =>
+      entry !== null &&
+      typeof entry === "object" &&
+      typeof entry.id === "string" &&
+      Boolean(entry.id),
+  );
+}
+
+function normalizeLegacyOverrides(
+  base: PluginRegistryConfig,
+  override: Record<string, unknown>,
+): void {
+  const mcpOverrides = new Map(overrideEntries(override.mcps).map((entry) => [entry.id, entry]));
+  const referencedMcps = new Set<string>();
+  const images = new Map<string, RegistryEntry>();
+  for (const provider of [
+    ...overrideEntries(override.diffusionProviders),
+    ...overrideEntries(override.imageProviders),
+  ]) {
+    images.set(provider.id, { ...images.get(provider.id), ...provider });
+  }
+  for (const [id, provider] of images) {
+    const { mcpServerId, ...embedded } = provider;
+    if (typeof mcpServerId !== "string") continue;
+    const linked = mcpOverrides.get(mcpServerId);
+    if (!linked) {
+      images.set(id, embedded);
+      continue;
+    }
+    const { id: _linkedId, name: _linkedName, $remove, enabled, ...transport } = linked;
+    const previous = base.imageProviders.find((entry) => entry.id === id);
+    images.set(id, {
+      ...embedded,
+      ...transport,
+      enabled:
+        (provider.enabled ?? previous?.enabled ?? true) === true &&
+        $remove !== true &&
+        (enabled ?? previous?.enabled ?? false) === true,
+      transport: transport.transport ?? previous?.transport ?? "stdio",
+    });
+    referencedMcps.add(mcpServerId);
+  }
+
+  const toolsById = new Map(allDomainTools(base).map((tool) => [tool.id, tool]));
+  const tools: Record<DomainToolPoolKey, RegistryEntry[]> = {
+    modelingTools: [],
+    browserCapture: [],
+    audioTools: [],
+    mediaTools: [],
+    gameTools: [],
+  };
+  const poolById = new Map(
+    DOMAIN_TOOL_POOLS.flatMap((pool) => base[pool].map((tool) => [tool.id, pool] as const)),
+  );
+  for (const tool of overrideEntries(override.tools)) {
+    const existing = toolsById.get(tool.id);
+    const category = tool.category as ToolchainPlugin["category"] | undefined;
+    const pool =
+      poolById.get(tool.id) ??
+      domainPoolForTool({ id: tool.id, category: category ?? "custom_cli" });
+    tools[pool].push(category || !existing ? tool : { category: existing.category, ...tool });
+  }
+  for (const mcp of mcpOverrides.values()) {
+    if (referencedMcps.has(mcp.id)) continue;
+    if (mcp.id === "comfy-mcp") {
+      const id = base.imageProviders.some((entry) => entry.id === "comfyui-mcp")
+        ? "comfyui-mcp"
+        : mcp.id;
+      const previous = base.imageProviders.find((entry) => entry.id === id);
+      const provider = images.get(id);
+      const { name, $remove, ...transport } = mcp;
+      images.set(id, {
+        kind: "mcp_tool",
+        mcpToolName: "generate_image",
+        transport: previous?.transport ?? "stdio",
+        ...(previous || name === undefined ? {} : { name }),
+        ...provider,
+        ...transport,
+        id,
+        enabled:
+          $remove === true
+            ? false
+            : provider?.enabled === false
+              ? false
+              : (mcp.enabled ?? provider?.enabled ?? previous?.enabled ?? false),
+        ...(id === mcp.id && $remove === true ? { $remove } : {}),
+      });
+      continue;
+    }
+    const existing = toolsById.get(mcp.id);
+    const category = existing?.category ?? legacyMcpCategory(mcp.id);
+    const pool = poolById.get(mcp.id) ?? domainPoolForTool({ id: mcp.id, category });
+    tools[pool].push({
+      category,
+      transport: existing?.transport ?? "stdio",
+      enabled: existing?.enabled ?? false,
+      ...mcp,
+    });
+  }
+  for (const pool of DOMAIN_TOOL_POOLS) {
+    if (tools[pool].length > 0)
+      override[pool] = [...tools[pool], ...overrideEntries(override[pool])];
+  }
+  if (images.size > 0) override.imageProviders = [...images.values()];
+}
+
+function mergeWorkers(
+  base: PluginRegistryConfig["workers"],
+  raw: unknown,
+  replace = false,
+): unknown {
+  const override = raw as Record<string, unknown> | undefined;
+  if (!override) return base;
+  const executors = override.executors as Record<string, unknown> | undefined;
+  const slots = override.slots as Record<string, unknown> | undefined;
+  return {
+    ...base,
+    ...override,
+    executors:
+      executors === undefined
+        ? base.executors
+        : replace || override.replaceExecutors === true
+          ? executors
+          : Object.fromEntries(
+              Object.entries({ ...base.executors, ...executors }).map(([id, def]) => [
+                id,
+                Object.hasOwn(executors, id) && def && typeof def === "object"
+                  ? { ...base.executors[id], ...def }
+                  : def,
+              ]),
+            ),
+    slots: slots === undefined ? base.slots : replace ? slots : { ...base.slots, ...slots },
+  };
+}
+
 export function mergePluginRegistryConfigs(
   base: PluginRegistryConfig,
   overrideRaw: unknown,
@@ -1253,66 +1511,55 @@ export function mergePluginRegistryConfigs(
   if (!overrideRaw || typeof overrideRaw !== "object" || Array.isArray(overrideRaw)) {
     throw new PluginRegistryError("Local plugin override must be a JSON object.");
   }
-  const override = overrideRaw as Record<string, unknown>;
-  if (override.mergeStrategy === "replace") {
-    const { mergeStrategy: _ignored, ...rest } = override;
-    return validatePluginRegistryConfig(rest);
-  }
-  const overrideWorkers =
-    override.workers && typeof override.workers === "object" && !Array.isArray(override.workers)
-      ? (override.workers as Record<string, unknown>)
-      : undefined;
-  const mergedExecutors =
-    overrideWorkers?.executors &&
-    typeof overrideWorkers.executors === "object" &&
-    !Array.isArray(overrideWorkers.executors)
-      ? overrideWorkers.replaceExecutors === true
-        ? overrideWorkers.executors
-        : {
-            ...base.workers.executors,
-            ...(overrideWorkers.executors as Record<string, unknown>),
-          }
-      : base.workers.executors;
-  const mergedSlots =
-    overrideWorkers?.slots !== undefined
-      ? overrideWorkers.slots &&
-        typeof overrideWorkers.slots === "object" &&
-        !Array.isArray(overrideWorkers.slots) &&
-        base.workers.slots
-        ? {
-            ...base.workers.slots,
-            ...(overrideWorkers.slots as Record<string, unknown>),
-          }
-        : overrideWorkers.slots
-      : base.workers.slots;
-  const mergedWorkers = overrideWorkers
-    ? {
-        ...base.workers,
-        ...overrideWorkers,
-        executors: mergedExecutors,
-        slots: mergedSlots,
-      }
-    : base.workers;
+  const override = { ...overrideRaw } as Record<string, unknown>;
+  if (override.mergeStrategy === "replace") return validatePluginRegistryConfig(override);
+  const canonical = migratePluginRegistryV2ToV3(base);
 
+  // Merge overrides into the original v2 records before folding their two enabled switches.
+  let v2Base = canonical;
+  if (base.mcps?.length || base.diffusionProviders?.length || base.tools?.length) {
+    const legacyMcps = overrideEntries(override.mcps).filter((entry) =>
+      base.mcps?.some((mcp) => mcp.id === entry.id),
+    );
+    const legacyProviders = overrideEntries(override.diffusionProviders).filter((entry) =>
+      base.diffusionProviders?.some((provider) => provider.id === entry.id),
+    );
+    const mcps = mergeArrayById(
+      base.mcps ?? [],
+      legacyMcps.map((entry) =>
+        entry.$remove === true &&
+        base.diffusionProviders?.some((provider) => provider.mcpServerId === entry.id)
+          ? { id: entry.id, enabled: false }
+          : entry,
+      ),
+    );
+    const diffusionProviders = mergeArrayById(base.diffusionProviders ?? [], legacyProviders);
+    v2Base = migratePluginRegistryV2ToV3({ ...base, mcps, diffusionProviders });
+    override.mcps = overrideEntries(override.mcps).filter(
+      (entry) => !legacyMcps.some((mcp) => mcp.id === entry.id),
+    );
+    override.diffusionProviders = overrideEntries(override.diffusionProviders).filter(
+      (entry) => !legacyProviders.some((provider) => provider.id === entry.id),
+    );
+  }
+  normalizeLegacyOverrides(v2Base, override);
+  const pools = Object.fromEntries(
+    RESOURCE_POOLS.map((pool) => [pool, mergeArrayById(v2Base[pool], override[pool])]),
+  );
   return validatePluginRegistryConfig({
-    schemaVersion: base.schemaVersion,
-    mode: base.mode,
-    brains: mergeArrayById(base.brains, override.brains),
-    diffusionProviders: mergeArrayById(base.diffusionProviders, override.diffusionProviders),
-    mcps: mergeArrayById(base.mcps, override.mcps),
-    skills: mergeArrayById(base.skills, override.skills),
-    engines: mergeArrayById(base.engines, override.engines),
-    tools: mergeArrayById(base.tools, override.tools),
-    assetPacks: mergeArrayById(base.assetPacks, override.assetPacks),
-    workers: mergedWorkers,
+    ...v2Base,
+    ...pools,
+    workers: mergeWorkers(v2Base.workers, override.workers),
   });
 }
 
-export function syncActiveToolchain(tools: ToolchainPlugin[], repoRoot = process.cwd()): void {
-  defaultPlatformConfigContext.setActiveTools(
-    tools
-      .filter((tool) => tool.enabled)
-      .map((tool) => ({ ...tool, command: toolCommand(repoRoot, tool) })),
+export function syncActiveToolchain(
+  config: PluginRegistryConfig | ToolchainPlugin[],
+  repoRoot = process.cwd(),
+): void {
+  const tools = Array.isArray(config) ? config : allDomainTools(config);
+  defaultPlatformConfigContext.setConfiguredTools(
+    tools.map((tool) => ({ ...tool, command: toolCommand(repoRoot, tool) })),
   );
 }
 
@@ -1329,7 +1576,10 @@ export function getActiveToolConfig(toolId: string): ToolchainPlugin | undefined
 }
 
 function reconcileBuiltInSkills(repoRoot: string, configured: SkillPlugin[]): SkillPlugin[] {
-  const discovered = discoverPresetSkills(repoRoot);
+  const disabledIds = new Set(
+    configured.filter((skill) => !skill.enabled).map((skill) => skill.id),
+  );
+  const discovered = discoverPresetSkills(repoRoot, disabledIds);
   if (discovered.length === 0) return configured;
   const byId = new Map(configured.map((skill) => [skill.id, skill]));
   const merged: SkillPlugin[] = [];
@@ -1340,6 +1590,9 @@ function reconcileBuiltInSkills(repoRoot: string, configured: SkillPlugin[]): Sk
         ? {
             ...preset,
             enabled: existing.enabled,
+            description: existing.enabled
+              ? preset.description
+              : existing.description || preset.description,
             tags: existing.tags.length > 0 ? existing.tags : preset.tags,
           }
         : preset,
@@ -1349,7 +1602,7 @@ function reconcileBuiltInSkills(repoRoot: string, configured: SkillPlugin[]): Sk
   for (const extra of byId.values()) {
     try {
       const resolved = resolveContainedPath(repoRoot, extra.path);
-      if (fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+      if (!extra.enabled || fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
         merged.push(extra);
       }
     } catch {
@@ -1359,11 +1612,7 @@ function reconcileBuiltInSkills(repoRoot: string, configured: SkillPlugin[]): Sk
   return merged.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export function loadOrCreatePluginRegistry(
-  repoRoot: string,
-  configPath?: string,
-  options: { probeAgy?: boolean; skipProbes?: boolean } = {},
-): PluginRegistrySnapshot {
+function readRegistry(repoRoot: string, configPath: string | undefined, createMissing: boolean) {
   loadProjectEnv(repoRoot);
   const filename = path.resolve(repoRoot, configPath ?? "videocreator.plugins.json");
   const localOverridePath = resolveLocalOverridePath(filename);
@@ -1372,40 +1621,44 @@ export function loadOrCreatePluginRegistry(
     (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);
   let config: PluginRegistryConfig;
   try {
-    if (fs.existsSync(filename)) {
-      config = validatePluginRegistryConfig(
-        JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, "")),
-      );
-      if (
-        config.tools.some((tool) => tool.id === "openai-tts" || tool.id === "edge-tts") &&
-        !config.tools.some((tool) => tool.id === DEFAULT_KOKORO_TOOL.id)
-      ) {
-        // Make the built-in slot available to ID-only local overrides on existing TTS-configured registries.
-        const openAiIndex = config.tools.findIndex((tool) => tool.id === "openai-tts");
-        const insertAt = openAiIndex === -1 ? config.tools.length : openAiIndex + 1;
-        config.tools.splice(insertAt, 0, structuredClone(DEFAULT_KOKORO_TOOL));
-      }
-    } else {
-      config = buildDefaultPluginRegistry(repoRoot);
-      writeRegistryAtomic(filename, config, true);
-    }
+    const exists = fs.existsSync(filename);
+    const raw: unknown = exists
+      ? JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, ""))
+      : buildDefaultPluginRegistry(repoRoot);
+    config = validatePluginRegistryConfig(raw);
+    if (!exists && createMissing) writeRegistryAtomic(filename, config, true);
     if (hasLocalOverride) {
-      const localRaw = JSON.parse(
+      const localRaw: unknown = JSON.parse(
         fs.readFileSync(localOverridePath, "utf8").replace(/^\uFEFF/, ""),
       );
-      config = mergePluginRegistryConfigs(config, localRaw);
+      const parsedBase = PluginRegistryConfigSchema.parse(raw);
+      config = mergePluginRegistryConfigs(
+        { ...parsedBase, assetPacks: config.assetPacks },
+        localRaw,
+      );
     }
-    config = {
-      ...config,
-      skills: reconcileBuiltInSkills(repoRoot, config.skills),
-    };
+    config.skills = reconcileBuiltInSkills(repoRoot, config.skills);
   } catch (error) {
     throw new PluginRegistryError(
       `Could not load plugin registry '${filename}': ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
   }
-  syncActiveToolchain(config.tools, repoRoot);
+  return { config, configPath: filename, localOverridePath, hasLocalOverride };
+}
+
+export function loadOrCreatePluginRegistry(
+  repoRoot: string,
+  configPath?: string,
+  options: { probeAgy?: boolean; skipProbes?: boolean } = {},
+): PluginRegistrySnapshot {
+  const {
+    config,
+    configPath: filename,
+    localOverridePath,
+    hasLocalOverride,
+  } = readRegistry(repoRoot, configPath, true);
+  syncActiveToolchain(config, repoRoot);
   syncActiveAssetPacks(config.assetPacks, repoRoot);
   const workerRuntimes = options.skipProbes
     ? []
@@ -1424,35 +1677,73 @@ export function loadOrCreatePluginRegistry(
 
 export interface PluginRegistryPatch {
   brains?: PluginRegistryConfig["brains"];
+  imageProviders?: PluginRegistryConfig["imageProviders"];
+  modelingTools?: PluginRegistryConfig["modelingTools"];
+  browserCapture?: PluginRegistryConfig["browserCapture"];
+  audioTools?: PluginRegistryConfig["audioTools"];
+  mediaTools?: PluginRegistryConfig["mediaTools"];
+  gameTools?: PluginRegistryConfig["gameTools"];
   diffusionProviders?: PluginRegistryConfig["diffusionProviders"];
   mcps?: PluginRegistryConfig["mcps"];
+  tools?: PluginRegistryConfig["tools"];
   skills?: PluginRegistryConfig["skills"];
   engines?: PluginRegistryConfig["engines"];
-  tools?: PluginRegistryConfig["tools"];
   assetPacks?: PluginRegistryConfig["assetPacks"];
   workers?: Partial<PluginRegistryConfig["workers"]>;
   target?: PluginSaveTarget;
-  /**
-   * Controls how array sections (`tools`, `mcps`, `skills`, etc.) are applied:
-   * - `"replace"` (default for legacy callers): replaces the entire array when provided.
-   * - `"merge"`: merges items by `id` (preserving untouched entries) and merges `workers.executors`/`slots` by key.
-   */
+  userApprovedEnableToggle?: boolean;
+  approvalNote?: string;
+  auditRoot?: string;
+  /** Replace the supplied pools by default, or merge their entries by ID. */
   mergeMode?: "replace" | "merge";
 }
 
-function mergeTypedArrayById<T extends { id: string }>(base: T[], incoming?: T[]): T[] {
-  if (!incoming) return base;
-  const order: string[] = [];
-  const byId = new Map<string, T>();
-  for (const item of base) {
-    order.push(item.id);
-    byId.set(item.id, item);
-  }
-  for (const item of incoming) {
-    if (!byId.has(item.id)) order.push(item.id);
-    byId.set(item.id, item);
-  }
-  return order.map((id) => byId.get(id)!);
+export function detectEnableChanges(
+  current: PluginRegistryConfig,
+  next: PluginRegistryConfig,
+): PendingEnableApproval[] {
+  const changes: PendingEnableApproval[] = [];
+  const compare = (
+    category: string,
+    id: string,
+    previousEnabled: boolean | null,
+    requestedEnabled: boolean | null,
+  ) => {
+    if (
+      previousEnabled === requestedEnabled ||
+      (previousEnabled === null && requestedEnabled === false)
+    )
+      return;
+    changes.push({
+      category,
+      id,
+      previousEnabled,
+      requestedEnabled,
+      action:
+        requestedEnabled === null
+          ? "removed"
+          : previousEnabled === null
+            ? "added_enabled"
+            : "toggled",
+    });
+  };
+  const comparePool = (
+    category: string,
+    previous: ReadonlyArray<{ id: string; enabled: boolean }>,
+    requested: ReadonlyArray<{ id: string; enabled: boolean }>,
+  ) => {
+    const before = new Map(previous.map(({ id, enabled }) => [id, enabled]));
+    const after = new Map(requested.map(({ id, enabled }) => [id, enabled]));
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      compare(category, id, before.get(id) ?? null, after.get(id) ?? null);
+    }
+  };
+  for (const pool of RESOURCE_POOLS) comparePool(pool, current[pool], next[pool]);
+  compare("workers", "enabled", current.workers.enabled, next.workers.enabled);
+  const executors = (config: PluginRegistryConfig) =>
+    Object.entries(config.workers.executors).map(([id, def]) => ({ id, enabled: def.enabled }));
+  comparePool("workers.executors", executors(current), executors(next));
+  return changes;
 }
 
 export function patchPluginRegistry(
@@ -1460,54 +1751,67 @@ export function patchPluginRegistry(
   configPath: string | undefined,
   patch: PluginRegistryPatch,
 ): PluginRegistrySnapshot {
-  const current = loadOrCreatePluginRegistry(repoRoot, configPath, { skipProbes: true });
+  const current = readRegistry(repoRoot, configPath, false);
   const isMerge = patch.mergeMode === "merge";
-  const mergedWorkers = patch.workers
-    ? {
-        ...current.config.workers,
-        ...patch.workers,
-        executors:
-          patch.workers.executors !== undefined
-            ? isMerge
-              ? { ...current.config.workers.executors, ...patch.workers.executors }
-              : patch.workers.executors
-            : current.config.workers.executors,
-        slots:
-          patch.workers.slots !== undefined
-            ? isMerge
-              ? { ...current.config.workers.slots, ...patch.workers.slots }
-              : patch.workers.slots
-            : current.config.workers.slots,
+  const override = { ...patch } as Record<string, unknown>;
+  normalizeLegacyOverrides(current.config, override);
+  const pools = Object.fromEntries(
+    RESOURCE_POOLS.map((pool) => {
+      let entries: readonly { id: string }[] = current.config[pool];
+      if (!isMerge) {
+        if (
+          patch[pool] !== undefined ||
+          (pool === "imageProviders" && patch.diffusionProviders !== undefined)
+        ) {
+          entries = [];
+        } else if (pool === "imageProviders" && patch.mcps !== undefined) {
+          entries = current.config.imageProviders.filter(
+            (provider) => provider.id !== "comfy-mcp" && provider.id !== "comfyui-mcp",
+          );
+        } else if (DOMAIN_TOOL_POOLS.some((key) => key === pool)) {
+          entries = current.config[pool as DomainToolPoolKey].filter((tool) =>
+            tool.transport ? patch.mcps === undefined : patch.tools === undefined,
+          );
+        }
       }
-    : current.config.workers;
-  const nextConfig = {
+      return [pool, mergeArrayById(entries, override[pool])];
+    }),
+  );
+  const next = validatePluginRegistryConfig({
     ...current.config,
-    brains: isMerge
-      ? mergeTypedArrayById(current.config.brains, patch.brains)
-      : (patch.brains ?? current.config.brains),
-    diffusionProviders: isMerge
-      ? mergeTypedArrayById(current.config.diffusionProviders, patch.diffusionProviders)
-      : (patch.diffusionProviders ?? current.config.diffusionProviders),
-    mcps: isMerge
-      ? mergeTypedArrayById(current.config.mcps, patch.mcps)
-      : (patch.mcps ?? current.config.mcps),
-    skills: isMerge
-      ? mergeTypedArrayById(current.config.skills, patch.skills)
-      : (patch.skills ?? current.config.skills),
-    engines: isMerge
-      ? mergeTypedArrayById(current.config.engines, patch.engines)
-      : (patch.engines ?? current.config.engines),
-    tools: isMerge
-      ? mergeTypedArrayById(current.config.tools, patch.tools)
-      : (patch.tools ?? current.config.tools),
-    assetPacks: isMerge
-      ? mergeTypedArrayById(current.config.assetPacks, patch.assetPacks)
-      : (patch.assetPacks ?? current.config.assetPacks),
-    workers: mergedWorkers,
-  };
-  return savePluginRegistry(repoRoot, current.configPath, nextConfig, {
-    target: patch.target ?? "auto",
+    ...pools,
+    workers: mergeWorkers(current.config.workers, patch.workers, !isMerge),
   });
+  const changes = detectEnableChanges(current.config, next);
+  const target = patch.target ?? "auto";
+  if (!changes.length) return savePluginRegistry(repoRoot, current.configPath, next, { target });
+
+  const approvalNote = patch.approvalNote?.trim();
+  if (patch.userApprovedEnableToggle !== true || !approvalNote)
+    throw new ResourceEnableApprovalError(changes);
+  const timestamp = new Date().toISOString();
+  const lines = changes
+    .map(({ requestedEnabled, ...change }) =>
+      JSON.stringify(
+        EnableAuditRecordSchema.parse({
+          ...change,
+          timestamp,
+          nextEnabled: requestedEnabled,
+          approvalNote,
+        }),
+      ),
+    )
+    .join("\n");
+  const auditPath = path.join(patch.auditRoot ?? defaultDataRoot(repoRoot), "registry-audit.jsonl");
+  fs.mkdirSync(path.dirname(auditPath), { recursive: true });
+  const audit = fs.openSync(auditPath, "a");
+  try {
+    return savePluginRegistry(repoRoot, current.configPath, next, { target }, () =>
+      fs.appendFileSync(audit, `${lines}\n`),
+    );
+  } finally {
+    fs.closeSync(audit);
+  }
 }
 
 export function savePluginRegistry(
@@ -1515,6 +1819,7 @@ export function savePluginRegistry(
   configPath: string,
   rawConfig: unknown,
   options: { target?: PluginSaveTarget } = {},
+  afterWrite?: () => void,
 ): PluginRegistrySnapshot {
   loadProjectEnv(repoRoot);
   const validated = validatePluginRegistryConfig(rawConfig);
@@ -1530,7 +1835,8 @@ export function savePluginRegistry(
   const writePath = writeToLocal ? localOverridePath : baseFilename;
   const payload = writeToLocal ? { mergeStrategy: "replace", ...validated } : validated;
   writeRegistryAtomic(writePath, payload);
-  syncActiveToolchain(validated.tools, repoRoot);
+  afterWrite?.();
+  syncActiveToolchain(validated, repoRoot);
   syncActiveAssetPacks(validated.assetPacks, repoRoot);
   const hasLocalOverride =
     localOverridePath !== baseFilename &&

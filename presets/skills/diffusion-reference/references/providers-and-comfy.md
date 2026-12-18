@@ -2,14 +2,14 @@
 
 ## Discover first
 
-Call `get_plugin_registry({ detail: "summary" })` to inspect enabled `diffusionProviders`, linked `mcps`, probes, and runtime availability. Call targeted `preflight_check({ targets })` for the executor or MCP you plan to use. Treat provider IDs as defaults, not guarantees: read each entry's live `kind` and capability.
+Call `get_plugin_registry({ detail: "summary" })` to inspect `imageProviders` (four independent entries: `external-brain-image-gen`, `agy-image`, `codex-image`, `comfyui-mcp`), probes, and runtime availability. Call targeted `preflight_check({ targets })` for the enabled provider you plan to use. Only use providers whose `enabled === true`; never silently enable a disabled provider without explicit user approval (`userApprovedEnableToggle: true` + `approvalNote`). Treat provider IDs as defaults, not guarantees: read each entry's live `kind` and capability.
 
 ## Provider routes
 
-- **External Brain:** `external_brain_agent` passes a compact image brief to the host. The host uses its own image tool, saves a real local file, and returns it through `import_reference({ projectId, shotId, sourcePath, providerId })`. Use the handoff arguments only after the file exists.
-- **Local Codex or Agy CLI:** A `codex_cli` entry runs an ephemeral CLI session and collects a new image from the host's image tool. An `agy_cli` entry uses its discovered command ID through the same `generate_reference({ projectId, shotId, prompt, providerId })` call. A probe confirms command discovery, not that the image is correct; inspect the result.
-- **OpenAI-compatible endpoint:** Configure a separate `openai_compatible_image` provider with environment-variable names for URL and key. Store their values only in gitignored `.env`. Generate through the provider, inspect the returned reference, and optionally pass `promoteToAsset: true`.
-- **ComfyUI MCP:** Browse `search_resource_library({ source: "workflows" })`, inspect a chosen recipe with `includeSource: true`, and verify `execution`, `runtimeStatus`, graph format, model licenses, dependencies, node versions, subgraphs, and local/cloud assumptions. When provisioning is in scope, enable the MCP and its linked `mcp_tool` provider with `configure_plugins`; use the server's actual tool schema for `mcpToolName` and `mcpArgsTemplate`.
+- **External Brain (`external-brain-image-gen`):** `external_brain_agent` passes a compact image brief to the host. The host uses its own image tool, saves a real local file, and returns it through `import_reference({ projectId, shotId, sourcePath, providerId })`. Use the handoff arguments only after the file exists.
+- **Antigravity CLI (`agy-image`):** `agy_cli` runs an isolated Antigravity CLI turn with local reference staging (`refs/`) and collects the generated image through `generate_reference({ projectId, shotId, prompt, providerId: "agy-image" })`. Completely independent from `codex-image` and `external-brain-image-gen`.
+- **Codex CLI (`codex-image`, legacy alias `openai-compatible-image`):** `codex_cli` runs an ephemeral read-only Codex exec session when `enabled: true` and collects a new image from the host's image tool.
+- **ComfyUI MCP (`comfyui-mcp`):** Self-contained `mcp_tool` entry inside `imageProviders` carrying its own `transport`, `command`, `args`, `mcpToolName`, and `mcpArgsTemplate` (no separate `mcps` pool required). Browse `search_resource_library({ source: "workflows" })`, inspect a chosen recipe with `includeSource: true`, and verify `execution`, `runtimeStatus`, graph format, model licenses, dependencies, node versions, subgraphs, and local/cloud assumptions. Ask the user before enabling `comfyui-mcp` via `configure_plugins`.
 
 ## ComfyUI execution checks
 

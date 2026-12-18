@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ResourceDisabledError } from "../../platform/config/index.js";
 import {
   AspectPresetSchema,
   AssetRecordSchema,
   COMPONENT_CATALOG,
+  findDomainTool,
   ReferenceRoleSchema,
   ShotSchema,
   StoryboardSchema,
@@ -370,9 +372,13 @@ export async function runCli(argv: string[]): Promise<number> {
         const pitch = strFlag(flags, "pitch");
         let ttsProvider: TtsProvider | undefined;
         if (ttsToolId === "edge-tts") {
-          const slot = loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath).config.tools.find(
-            (t) => t.id === "edge-tts",
-          );
+          const slot = findDomainTool(
+            loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath).config,
+            "edge-tts",
+          )?.tool;
+          if (slot && !slot.enabled) {
+            throw new ResourceDisabledError("audioTools", "edge-tts");
+          }
           ttsProvider = new EdgeTtsProvider({
             command: slot?.command,
             defaultVoice: voice ?? slot?.defaultVoice,
@@ -380,9 +386,13 @@ export async function runCli(argv: string[]): Promise<number> {
             defaultPitch: pitch,
           });
         } else if (ttsToolId === "openai-tts") {
-          const slot = loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath).config.tools.find(
-            (t) => t.id === "openai-tts",
-          );
+          const slot = findDomainTool(
+            loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath).config,
+            "openai-tts",
+          )?.tool;
+          if (slot && !slot.enabled) {
+            throw new ResourceDisabledError("audioTools", "openai-tts");
+          }
           ttsProvider = new OpenAiCompatibleTtsProvider({
             apiBaseUrl: slot?.baseUrlEnv ? process.env[slot.baseUrlEnv] : undefined,
             apiKey: slot?.apiKeyEnv ? process.env[slot.apiKeyEnv] : undefined,

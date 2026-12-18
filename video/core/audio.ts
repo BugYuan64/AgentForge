@@ -6,6 +6,7 @@ import {
   type AudioAnalysis,
   AudioAnalysisSchema,
   type AudioSilenceRange,
+  allDomainTools,
   effectiveTransitionOverlap,
   mapMarkupToCaptions,
   type PluginRegistryConfig,
@@ -1023,7 +1024,7 @@ export function listAvailableTtsVoices(registry?: PluginRegistryConfig): {
   kokoroLocal: AvailableTtsVoice[];
   configuredTools: ConfiguredTtsTool[];
 } {
-  const configuredTools: ConfiguredTtsTool[] = (registry?.tools ?? [])
+  const configuredTools: ConfiguredTtsTool[] = (registry ? allDomainTools(registry) : [])
     .filter((tool) => tool.category === "tts")
     .map((tool) => ({
       id: tool.id,

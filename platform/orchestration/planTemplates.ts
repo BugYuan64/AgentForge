@@ -169,6 +169,96 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
     ],
   }),
   PlanTemplateSchema.parse({
+    id: "dag-scene-reference-to-code",
+    name: "Scene-Reference-First -> Code-Animated Video Workflow",
+    description:
+      "Lock a master visual reference, review per-scene images together before authoring Remotion scenes, then master audio and verify the final video.",
+    workspaceKinds: ["video"],
+    tags: ["scene-reference", "style-bible", "reference-sheet", "remotion", "video"],
+    createdAt: BUILTIN_TIMESTAMP,
+    updatedAt: BUILTIN_TIMESTAMP,
+    tasks: [
+      {
+        id: "stage1a-master-style-reference",
+        title: "Lock the StyleBible and Master Reference",
+        objective:
+          "Lock the storyboard StyleBible and generate a project-level master style and character reference using only imageProviders with enabled=true.",
+        workspaceKind: "video",
+        capability: "video.generate_reference",
+        parameters: { scope: "project" },
+        dependsOn: [],
+        outputSpec: {
+          kind: "image_png",
+          description: "Project-level reference anchoring style and character continuity.",
+        },
+        executorPolicy: {
+          mode: "worker",
+          skills: ["narrative-storytelling", "diffusion-reference"],
+        },
+      },
+      {
+        id: "stage1b-scene-reference-sheet",
+        title: "Generate and Review the Scene Reference Sheet",
+        objective:
+          "Generate per-scene images with inheritStyleBible and inheritProjectReferences enabled. Inspect all scene references together via render_reference_sheet and require visual consistency approval before authoring TSX. If all enabled imageProviders are exhausted, pause the workflow and ask the user how to proceed.",
+        workspaceKind: "video",
+        capability: "video.render_reference_sheet",
+        parameters: { scope: "all", inheritStyleBible: true, inheritProjectReferences: true },
+        dependsOn: ["stage1a-master-style-reference"],
+        inputArtifacts: [
+          { artifactId: "stage1a-master-style-reference", alias: "master-reference" },
+        ],
+        outputSpec: {
+          kind: "image_png",
+          description:
+            "Reviewed project and scene reference sheet with consistent style and characters.",
+        },
+        executorPolicy: {
+          mode: "worker",
+          skills: ["diffusion-reference", "visual-qc-review"],
+        },
+      },
+      {
+        id: "stage2-code-driven-scenes",
+        title: "Animate the Approved Scenes in Remotion",
+        objective:
+          "Animate each approved scene in TSX. For plate_animated, use promote_reference_to_asset and add parallax, lighting, particles, and subtitles. For reference_guided_code, render a still and run compare_with_reference to check visual alignment.",
+        workspaceKind: "video",
+        capability: "video.render_shot",
+        parameters: { visualDrivers: ["plate_animated", "reference_guided_code"] },
+        dependsOn: ["stage1b-scene-reference-sheet"],
+        inputArtifacts: [{ artifactId: "stage1b-scene-reference-sheet", alias: "reference-sheet" }],
+        outputSpec: {
+          kind: "video_clip",
+          description: "Preview of the Remotion scenes animated from approved references.",
+        },
+        executorPolicy: {
+          mode: "worker",
+          skills: ["custom-shot-authoring", "diffusion-reference"],
+        },
+      },
+      {
+        id: "stage3-final-mix-and-qc",
+        title: "Master Audio, Render the Final Video, and Verify QC",
+        objective:
+          "Sync narration, BGM, and SFX with sync_audio_timeline. Render the final 1080p MP4 with -14 LUFS normalization, run verify_qc({ sampleMode: 'per_shot' }), and inspect keyframes via get_keyframes.",
+        workspaceKind: "video",
+        capability: "video.render_final",
+        parameters: { normalizeLoudness: true, sampleMode: "per_shot" },
+        dependsOn: ["stage2-code-driven-scenes"],
+        inputArtifacts: [{ artifactId: "stage2-code-driven-scenes", alias: "scene-preview" }],
+        outputSpec: {
+          kind: "video_mp4",
+          description: "Final 1080p MP4 with mastered audio and per-shot visual QC.",
+        },
+        executorPolicy: {
+          mode: "worker",
+          skills: ["audio-tts-captions", "visual-qc-review"],
+        },
+      },
+    ],
+  }),
+  PlanTemplateSchema.parse({
     id: "dag-narrative-story-film",
     name: "Micro-Narrative Fast-Cut Short Film Workflow (2–3 Min Story)",
     description:

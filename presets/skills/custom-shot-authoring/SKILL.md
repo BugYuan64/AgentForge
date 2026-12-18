@@ -9,7 +9,11 @@ Use for a `shot_coder` worker or a direct `custom` shot (`kind: "custom"`, `shot
 
 ## Start from the contract
 
-Start with the concept and storyboard `styleBible` (the `StyleBible`) and `themeOverrides`. Build a bespoke world with custom TSX or generated art plates plus programmatic layers. Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
+Start with the concept, storyboard `styleBible` (the `StyleBible`), `themeOverrides`, and any locked scene reference (`shot.referenceId` / `context/references.manifest.json`). Match `shot.visualDriver`:
+- `"plate_animated"`: promote the locked scene reference plate (`promote_reference_to_asset`) and animate camera motion, parallax layers (`ParallaxLayerStage`), volumetric lighting (`VolumetricLightBeam`), particles (`AmbientParticleField`), `MicroBreath`, and typography over the plate.
+- `"reference_guided_code"`: treat the scene reference as visual truth for palette, proportions, silhouette, and lighting while authoring bespoke animated SVG/Canvas/Three.js/Remotion code, then verify alignment with `compare_with_reference`.
+- `"code_only"`: pure programmatic graphics for UI demos, charts, math/code explainers, or typographic cards where no pictorial scene reference is needed.
+Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
 
 ## Sandbox contract
 

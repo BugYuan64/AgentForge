@@ -369,6 +369,28 @@ export function resolveExecutorRuntime(
   overrides?: { modelOverride?: string; effortOverride?: ExecutorEffort },
   options: RuntimeInspectOptions = {},
 ): ResolvedWorkerRuntime {
+  const enabled = def.enabled !== false;
+  if (!enabled) {
+    return {
+      executorId,
+      kind: def.kind,
+      enabled,
+      binary: def.binary,
+      tier: def.tier,
+      available: false,
+      configuredModel: def.model,
+      effectiveModel: def.model ?? "disabled",
+      effectiveModelSource: def.model ? "plugin_config" : "builtin",
+      configuredEffort: def.effort,
+      effectiveEffort: def.effort ?? "disabled",
+      effectiveEffortSource: def.effort ? "plugin_config" : "builtin",
+      availableModels: [],
+      maxConcurrency: def.maxConcurrency,
+      capabilities: def.capabilities,
+      recommendedRoles: def.recommendedRoles,
+      notes: def.notes,
+    };
+  }
   const env = options.env ?? process.env;
   const defaults = inspectLocalCliDefaults(def.kind, { ...options, binary: def.binary });
 
@@ -442,6 +464,7 @@ export function resolveExecutorRuntime(
   return {
     executorId,
     kind: def.kind,
+    enabled,
     binary: def.binary,
     tier: def.tier,
     available: def.kind === "agy_cli" ? !reason : isExecutorAvailable(def, env),
@@ -482,7 +505,7 @@ export function buildModelRoutingAdvisory(
       summary: "Optional worker orchestration is disabled (direct external MCP mode).",
     };
   }
-  const llmWorkers = runtimes.filter((r) => r.kind !== "deterministic_local");
+  const llmWorkers = runtimes.filter((r) => r.enabled && r.kind !== "deterministic_local");
   const warnings: string[] = [];
 
   // Warn if any worker is configured below maximum thinking effort.

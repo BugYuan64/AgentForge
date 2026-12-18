@@ -10,8 +10,8 @@ import { CONTROL_BOOTSTRAP_TOOLS, DIRECT_TOOLS } from "../../video/mcp/policy.js
 import * as videoMcp from "../../video/mcp/server.js";
 
 const toolsets = [
-  { toolset: "full", count: 67, names: [...DIRECT_TOOLS, ...PLATFORM_CONTROL_TOOLS] },
-  { toolset: "direct", count: 61, names: DIRECT_TOOLS },
+  { toolset: "full", count: 68, names: [...DIRECT_TOOLS, ...PLATFORM_CONTROL_TOOLS] },
+  { toolset: "direct", count: 62, names: DIRECT_TOOLS },
   { toolset: "control", count: 9, names: [...PLATFORM_CONTROL_TOOLS, ...CONTROL_BOOTSTRAP_TOOLS] },
   { toolset: "worker", count: 4, names: PLATFORM_WORKER_TOOLS },
 ] as const;

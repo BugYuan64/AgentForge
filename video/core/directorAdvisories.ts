@@ -8,7 +8,8 @@ export interface DirectorAdvisory {
     | "long_cinema_subtitle"
     | "missing_opening_hook"
     | "robotic_uniform_durations"
-    | "missing_visual_world_bible";
+    | "missing_visual_world_bible"
+    | "missing_scene_reference";
   severity: "warning" | "suggestion";
   shotIds: string[];
   message: string;
@@ -16,6 +17,12 @@ export interface DirectorAdvisory {
 }
 
 const narrativeCategories = new Set(["narrative_story", "cultural_explainer", "cinematic_short"]);
+const sceneReferenceCategories = new Set([
+  ...narrativeCategories,
+  "product_promo",
+  "motion_poster",
+  "marketing_batch",
+]);
 const cjkCharacter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 const latinCharacter = /\p{Script=Latin}/u;
 
@@ -41,7 +48,17 @@ function isLongCinemaSubtitle(text: string): boolean {
   return cjkLength > 22 || (latinCharacter.test(text) && [...text].length - cjkLength > 55);
 }
 
-export function analyzeStoryboardDirection(storyboard: Storyboard): DirectorAdvisory[] {
+export function analyzeStoryboardDirection(
+  storyboard: Storyboard,
+  options?: {
+    projectReferences?: ReadonlyArray<{
+      id: string;
+      scope?: string;
+      shotId?: string;
+      mediaKind?: string;
+    }>;
+  },
+): DirectorAdvisory[] {
   const { shots, fps } = storyboard;
   const advisories: DirectorAdvisory[] = [];
   const narrative = narrativeCategories.has(storyboard.category);
@@ -145,6 +162,36 @@ export function analyzeStoryboardDirection(storyboard: Storyboard): DirectorAdvi
       message: "The storyboard has no styleBible to carry the visual world across cuts.",
       suggestedFix: "Lock worldMedium, semanticColorPairs, and recurringSymbols in styleBible.",
     });
+  }
+
+  const references = options?.projectReferences;
+  if (references && sceneReferenceCategories.has(storyboard.category)) {
+    const knownIds = new Set(references.map(({ id }) => id));
+    const shotsWithImages = new Set(
+      references
+        .filter(
+          (ref) => (ref.scope === "shot" || ref.scope === undefined) && ref.mediaKind !== "video",
+        )
+        .map(({ shotId }) => shotId),
+    );
+    const missingIds = shots
+      .filter(
+        (shot) =>
+          shot.visualDriver !== "code_only" &&
+          (!shot.referenceId || !knownIds.has(shot.referenceId)) &&
+          !shotsWithImages.has(shot.id),
+      )
+      .map(({ id }) => id);
+    if (missingIds.length > 0) {
+      advisories.push({
+        code: "missing_scene_reference",
+        severity: "suggestion",
+        shotIds: missingIds,
+        message: "Some shots need scene reference images before animation.",
+        suggestedFix:
+          "Generate or import per-scene reference images using enabled imageProviders, review them together via render_reference_sheet, then animate via plate_animated or reference_guided_code (or set visualDriver='code_only' for pure procedural shots).",
+      });
+    }
   }
 
   return advisories;

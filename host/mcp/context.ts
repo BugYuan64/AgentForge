@@ -12,12 +12,15 @@ import type { PlatformRuntime } from "../../platform/orchestration/index.js";
 import type { WorkerJobStatus } from "../../platform/workers/index.js";
 import {
   type AgentRole,
+  allImageProviders,
   type DirectorMode,
+  DOMAIN_TOOL_POOLS,
   type DynamicOrchestration,
   type DynamicRoleOverride,
   type ExecutorEffort,
   ProjectIdSchema,
   type ProjectState,
+  ResourceEnableApprovalError,
   ShotIdSchema,
   VideoCodecSchema,
   type WorkerRole,
@@ -183,6 +186,13 @@ export const VIDEO_CREATOR_MCP_INSTRUCTIONS = [
   "- Direct Speed (direct tools): fast single-step authoring/rendering; when linked to a CreationProject, direct outputs also register as immutable CAS artifacts and bump project revision.",
   "- Planned Multi-Domain DAG Orchestration (control tools): use platform_capabilities, creation_project, plan_manage, run_control, artifact_manage, and patch_submit (plus videocreator://platform-capabilities and videocreator://plan-templates) for multi-step, parallel, or cross-domain workflows with SQLite resource claims, replanning, and immutable CAS artifact handoffs.",
   "",
+  "Strict Resource Enablement Governance:",
+  "- Resource pools are organized by functional domain, with MCP transport embedded in the relevant pool. Use only resources with enabled=true. Ask the user for explicit confirmation before changing any enabled flag, then pass userApprovedEnableToggle=true and an approvalNote citing the authorization to configure_plugins.",
+  "",
+  "Scene-Reference-First -> Code-Animated Video Workflow:",
+  "- For visual narrative, promo, poster, and cultural videos, lock a project-level style/identity reference and per-scene reference images using only enabled imageProviders. Review whole-film visual consistency with render_reference_sheet before writing TSX.",
+  "- Animate each scene via plate_animated (promote_reference_to_asset, then Remotion parallax, light, particles, and subtitles) or reference_guided_code (verify pixel alignment with compare_with_reference). If all enabled image providers fail, pause and ask the user how to proceed. Never silently mix AI plates with flat SVG scenes.",
+  "",
   "Recommended session workflow:",
   "- Start with get_server_info, get_plugin_registry (summary default), platform_capabilities, and targeted preflight_check({ targets }) to verify candidate workers, companion MCPs, and media tools in ~1-2s.",
   "- Read built-in skills directly over MCP with read_skill({ skillId: 'videocreator-platform' }) and load progressive references on demand via read_skill({ skillId, relativePath }) or browse videocreator://skills before authoring.",
@@ -195,44 +205,101 @@ export const VIDEO_CREATOR_MCP_INSTRUCTIONS = [
 ].join("\n");
 
 export function summarizePluginRegistry(snapshot: PluginRegistrySnapshot) {
-  const probeStatus = (category: string, id: string) =>
-    snapshot.probes.find((p) => p.category === category && p.id === id)?.status ?? "unknown";
+  const { config } = snapshot;
+  const imageProviders = allImageProviders(config);
+  const probeStatus = (category: string, resource: { id: string; enabled: boolean }) =>
+    resource.enabled
+      ? (snapshot.probes.find((p) => p.category === category && p.id === resource.id)?.status ??
+        "unknown")
+      : "disabled";
+  const disabledResources: { category: string; id: string }[] = [];
+  const resourcePools = {
+    brains: config.brains,
+    imageProviders,
+    ...Object.fromEntries(DOMAIN_TOOL_POOLS.map((pool) => [pool, config[pool]])),
+    engines: config.engines,
+    skills: config.skills,
+    assetPacks: config.assetPacks,
+    workers: [
+      { id: "orchestration", enabled: config.workers.enabled },
+      ...Object.entries(config.workers.executors).map(([id, executor]) => ({
+        id,
+        enabled: executor.enabled,
+      })),
+    ],
+  } satisfies Record<string, readonly { id: string; enabled: boolean }[]>;
+  for (const [category, resources] of Object.entries(resourcePools)) {
+    for (const resource of resources) {
+      if (resource.enabled === false) disabledResources.push({ category, id: resource.id });
+    }
+  }
   return {
-    mode: snapshot.config.mode,
+    mode: config.mode,
+    schemaVersion: config.schemaVersion,
     configPath: snapshot.configPath,
     localOverridePath: snapshot.localOverridePath,
     hasLocalOverride: snapshot.hasLocalOverride,
     effectiveWritePath: snapshot.effectiveWritePath,
-    workersEnabled: snapshot.config.workers.enabled,
+    workersEnabled: config.workers.enabled,
     workerRuntimes: snapshot.workerRuntimes,
     modelRoutingAdvisory: snapshot.modelRoutingAdvisory,
-    tools: snapshot.config.tools.map((t) => ({
-      id: t.id,
-      enabled: t.enabled,
-      required: t.required,
-      category: t.category,
-      status: probeStatus("tools", t.id),
-    })),
-    mcps: snapshot.config.mcps.map((m) => ({
-      id: m.id,
-      enabled: m.enabled,
-      transport: m.transport,
-      status: probeStatus("mcps", m.id),
-    })),
-    diffusionProviders: snapshot.config.diffusionProviders.map((p) => ({
+    imageProviders: imageProviders.map((p) => ({
       id: p.id,
       enabled: p.enabled,
       isDefault: p.isDefault,
       kind: p.kind,
+      transport: p.transport,
+      status: probeStatus("imageProviders", p),
     })),
-    assetPacks: snapshot.config.assetPacks.map((p) => ({
+    modelingTools: config.modelingTools.map((t) => ({
+      id: t.id,
+      enabled: t.enabled,
+      category: t.category,
+      transport: t.transport,
+      status: probeStatus("modelingTools", t),
+    })),
+    browserCapture: config.browserCapture.map((t) => ({
+      id: t.id,
+      enabled: t.enabled,
+      category: t.category,
+      transport: t.transport,
+      status: probeStatus("browserCapture", t),
+    })),
+    audioTools: config.audioTools.map((t) => ({
+      id: t.id,
+      enabled: t.enabled,
+      category: t.category,
+      status: probeStatus("audioTools", t),
+    })),
+    mediaTools: config.mediaTools.map((t) => ({
+      id: t.id,
+      enabled: t.enabled,
+      required: t.required,
+      category: t.category,
+      status: probeStatus("mediaTools", t),
+    })),
+    gameTools: config.gameTools.map((t) => ({
+      id: t.id,
+      enabled: t.enabled,
+      category: t.category,
+      status: probeStatus("gameTools", t),
+    })),
+    engines: config.engines.map((engine) => ({
+      id: engine.id,
+      enabled: engine.enabled,
+      kind: engine.kind,
+      status: probeStatus("engines", engine),
+    })),
+    assetPacks: config.assetPacks.map((p) => ({
       id: p.id,
       enabled: p.enabled,
       priority: p.priority,
       categories: p.categories,
     })),
-    enabledSkillCount: snapshot.config.skills.filter((s) => s.enabled).length,
-    totalSkillCount: snapshot.config.skills.length,
+    enabledSkillCount: config.skills.filter((s) => s.enabled).length,
+    totalSkillCount: config.skills.length,
+    disabledResources,
+    approvalHint: "Do NOT toggle any disabled resource without explicit user instruction.",
     detailHint: "Pass detail='full' for raw plugin config and detailed probe entries.",
   };
 }
@@ -449,6 +516,23 @@ export function createHostMcpContext(
             ? toResult(output)
             : { content: [{ type: "text", text: jsonText(output) }] };
         } catch (error) {
+          if (error instanceof ResourceEnableApprovalError) {
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: jsonText({
+                    ok: false,
+                    code: error.code,
+                    tool: name,
+                    message: error.message,
+                    details: { pendingApproval: error.pendingApproval },
+                  }),
+                },
+              ],
+            };
+          }
           return buildMcpErrorResult(error, name);
         }
       });

@@ -65,7 +65,7 @@ function registryFixture() {
   const configPath = path.join(root, "plugins.json");
   const localPath = path.join(root, "plugins.local.json");
   const config = {
-    tools: [
+    mediaTools: [
       { id: "ffmpeg", name: "Fixture FFmpeg", category: "media_processor", enabled: false },
       { id: "ffprobe", name: "Fixture FFprobe", category: "media_probe", enabled: false },
     ],
@@ -77,7 +77,7 @@ function registryFixture() {
     workers: {
       enabled: false,
       notes: "Base worker notes",
-      executors: { base: { kind: "deterministic_local" } },
+      executors: { base: { kind: "deterministic_local", enabled: true } },
     },
   };
   writeJson(configPath, config);
@@ -95,7 +95,7 @@ describe("local plugin registry overrides", () => {
     });
 
     const override = {
-      tools: [
+      mediaTools: [
         { id: "ffmpeg", command: "fixture-ffmpeg" },
         { id: "ffprobe", $remove: true },
       ],
@@ -110,7 +110,7 @@ describe("local plugin registry overrides", () => {
       ],
       workers: {
         enabled: true,
-        executors: { local: { kind: "deterministic_local" } },
+        executors: { local: { kind: "deterministic_local", enabled: true } },
       },
     };
     writeJson(localPath, override);
@@ -121,7 +121,7 @@ describe("local plugin registry overrides", () => {
       effectiveWritePath: localPath,
       localOverridePath: localPath,
     });
-    expect(merged.config.tools).toMatchObject([
+    expect(merged.config.mediaTools).toMatchObject([
       { id: "ffmpeg", name: "Fixture FFmpeg", command: "fixture-ffmpeg", enabled: false },
     ]);
     expect(merged.config.skills).toMatchObject([
@@ -134,14 +134,17 @@ describe("local plugin registry overrides", () => {
     expect(merged.config.workers).toMatchObject({
       enabled: true,
       notes: "Base worker notes",
-      executors: { base: { kind: "deterministic_local" }, local: { kind: "deterministic_local" } },
+      executors: {
+        base: { kind: "deterministic_local", enabled: true },
+        local: { kind: "deterministic_local", enabled: true },
+      },
     });
 
     writeJson(localPath, {
-      tools: [{ id: "ffmpeg", apiKeyEnv: "sk-fixture-fake-value-00000000" }],
+      mediaTools: [{ id: "ffmpeg", apiKeyEnv: "sk-fixture-fake-value-00000000" }],
     });
     expect(() => loadOrCreatePluginRegistry(root, configPath)).toThrow(
-      /Refusing plaintext secret in 'tools\.ffmpeg\.apiKeyEnv'/,
+      /Refusing plaintext secret in 'mediaTools\.ffmpeg\.apiKeyEnv'/,
     );
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
   });
@@ -152,24 +155,28 @@ describe("local plugin registry overrides", () => {
     const created = savePluginRegistry(
       root,
       configPath,
-      { ...config, tools: [] },
+      { ...config, mediaTools: [] },
       { target: "local" },
     );
     expect(created).toMatchObject({ hasLocalOverride: true, effectiveWritePath: localPath });
     expect(JSON.parse(fs.readFileSync(localPath, "utf8"))).toMatchObject({
       mergeStrategy: "replace",
-      tools: [],
+      mediaTools: [],
     });
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
 
     savePluginRegistry(root, configPath, { ...created.config, skills: [] }, { target: "auto" });
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
-    const patched = patchPluginRegistry(root, configPath, { assetPacks: [] });
+    const patched = patchPluginRegistry(root, configPath, {
+      assetPacks: [],
+      userApprovedEnableToggle: true,
+      approvalNote: "test",
+    });
     expect(patched).toMatchObject({ hasLocalOverride: true, effectiveWritePath: localPath });
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
     const reloaded = loadOrCreatePluginRegistry(root, configPath);
     expect(reloaded.config).toEqual(patched.config);
-    expect(reloaded.config).toMatchObject({ tools: [], skills: [], assetPacks: [] });
+    expect(reloaded.config).toMatchObject({ mediaTools: [], skills: [], assetPacks: [] });
   });
 });
 
@@ -305,6 +312,8 @@ describe("external asset packs", () => {
 
     const current = loadOrCreatePluginRegistry(root, configPath);
     patchPluginRegistry(root, configPath, {
+      userApprovedEnableToggle: true,
+      approvalNote: "test",
       assetPacks: current.config.assetPacks.map((pack) =>
         pack.id === priorityPack.id ? { ...pack, enabled: false } : pack,
       ),
@@ -324,6 +333,8 @@ describe("external asset packs", () => {
       items: [{ id: "builtin-project", packId: "builtin-library-top40" }],
     });
     const withoutLibrary = patchPluginRegistry(root, configPath, {
+      userApprovedEnableToggle: true,
+      approvalNote: "test",
       assetPacks: initial.config.assetPacks.map((pack) =>
         pack.id === "builtin-library-top40" ? { ...pack, enabled: false } : pack,
       ),
@@ -336,6 +347,8 @@ describe("external asset packs", () => {
     expect(findPreset(root, "models", "builtin-model").packId).toBe("builtin-production-presets");
 
     patchPluginRegistry(root, configPath, {
+      userApprovedEnableToggle: true,
+      approvalNote: "test",
       assetPacks: withoutLibrary.config.assetPacks.map((pack) =>
         pack.id === "builtin-production-presets" ? { ...pack, enabled: false } : pack,
       ),
@@ -456,13 +469,21 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       expect(routerJson.content).toContain("Track 1");
       expect(routerJson.content).toContain("render_blender_preset");
 
-      // Disabling a skill blocks read_skill unless includeDisabled=true
       const current = loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath);
-      patchPluginRegistry(repoRoot, pluginsConfigPath, {
-        skills: current.config.skills.map((s) =>
-          s.id === "product-promo" ? { ...s, enabled: false } : s,
-        ),
+      const skill = current.config.skills.find((entry) => entry.id === "product-promo")!;
+      const skillPatch = { mergeMode: "merge", skills: [{ ...skill, enabled: false }] };
+      const unapproved = await conn.client.callTool({
+        name: "configure_plugins",
+        arguments: skillPatch,
       });
+      expect(unapproved.isError).toBe(true);
+      const rejection = JSON.parse((unapproved.content as Array<{ text: string }>)[0]!.text);
+      expect(rejection).toMatchObject({ code: "RESOURCE_ENABLE_APPROVAL_REQUIRED" });
+      const approved = await conn.client.callTool({
+        name: "configure_plugins",
+        arguments: { ...skillPatch, userApprovedEnableToggle: true, approvalNote: "test" },
+      });
+      expect(approved.isError).not.toBe(true);
       const disabledRead = await conn.client.callTool({
         name: "read_skill",
         arguments: { skillId: "product-promo" },
@@ -472,7 +493,23 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
         name: "read_skill",
         arguments: { skillId: "product-promo", includeDisabled: true },
       });
-      expect(forcedRead.isError).not.toBe(true);
+      expect(forcedRead.isError).toBe(true);
+      expect(forcedRead.content).toEqual([
+        { type: "text", text: expect.stringContaining("Skill 'product-promo' is disabled") },
+      ]);
+      const includingDisabled = await conn.client.callTool({
+        name: "read_skill",
+        arguments: { includeDisabled: true },
+      });
+      expect(includingDisabled.isError).not.toBe(true);
+      const allSkills = JSON.parse(
+        (includingDisabled.content as Array<{ text: string }>)[0]!.text,
+      ) as {
+        skills: Array<{ id: string; enabled: boolean }>;
+      };
+      const disabledSkill = allSkills.skills.find((entry) => entry.id === "product-promo");
+      expect(disabledSkill).toMatchObject({ enabled: false });
+      expect(disabledSkill).not.toHaveProperty("content");
     } finally {
       await conn.close();
     }

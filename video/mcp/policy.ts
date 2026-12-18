@@ -50,6 +50,7 @@ export const DIRECT_TOOLS = [
   "generate_reference",
   "import_reference",
   "inspect_reference",
+  "render_reference_sheet",
   "compare_with_reference",
   "promote_reference_to_asset",
   "render_shot_still",
@@ -92,6 +93,7 @@ export const ROLE_TOOL_ALLOWLIST: Record<AgentRole, readonly McpToolName[]> = {
     "validate_storyboard",
     "compile_prompt_blueprint",
     "inspect_reference",
+    "render_reference_sheet",
   ],
   template_filler: [
     "get_component_catalog",
@@ -100,6 +102,7 @@ export const ROLE_TOOL_ALLOWLIST: Record<AgentRole, readonly McpToolName[]> = {
     "set_shot_props",
     "compile_prompt_blueprint",
     "inspect_reference",
+    "render_reference_sheet",
   ],
   shot_coder: [
     "get_component_catalog",
@@ -117,6 +120,7 @@ export const ROLE_TOOL_ALLOWLIST: Record<AgentRole, readonly McpToolName[]> = {
     "show_qc",
     "get_keyframes",
     "inspect_reference",
+    "render_reference_sheet",
     "compare_with_reference",
     "submit_review",
   ],

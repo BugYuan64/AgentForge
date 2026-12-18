@@ -46,16 +46,24 @@ export const DiffusionProviderPluginSchema = z.object({
     .array(z.enum(["image", "video"]))
     .min(1)
     .default(["image"]),
-  /** Linked external MCP server ID in `mcps` when `kind === "mcp_tool"` (e.g. `comfy-mcp`). */
+  /** Embedded MCP transport for `kind === "mcp_tool"` (e.g. self-contained `comfyui-mcp`). */
+  transport: z.enum(["stdio", "http"]).optional(),
+  /** Legacy v2 linked external MCP server ID (migrated to embedded `transport`/`command`/`args` in v3). */
   mcpServerId: z.string().optional(),
   /** Tool name exposed by that MCP server (e.g. `generate_image` or `run_workflow`). */
   mcpToolName: z.string().optional(),
   /** JSON argument template supporting placeholders like `{{prompt}}`, `{{width}}`, `{{height}}`, `{{outputPath}}`, `{{seed}}`, `{{model}}`. */
   mcpArgsTemplate: z.record(z.string(), z.unknown()).optional(),
-  /** CLI command for `cli_agent` (reference protocol), `agy_cli` (Antigravity stream JSON), or `codex_cli` (Codex exec JSONL). */
+  /** CLI command for `cli_agent`, `agy_cli`, `codex_cli`, or embedded stdio `mcp_tool`. */
   command: z.string().optional(),
-  /** Extra arguments for `cli_agent`. Antigravity and Codex use a fixed invocation. */
+  /** Extra arguments for `cli_agent` or embedded stdio `mcp_tool`. */
   args: z.array(z.string()).default([]),
+  /** Static non-secret env vars for embedded MCP/CLI processes. */
+  env: z.record(z.string(), z.string()).optional(),
+  /** Explicit host env keys allowed through secret stripping for subprocesses. */
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
+  /** Optional HTTP MCP endpoint URL when `transport === "http"`. */
+  url: z.string().url().optional(),
   /** Environment variable names (never literal secrets) for HTTP/OpenAI-compatible providers. */
   baseUrlEnv: z.string().optional(),
   apiKeyEnv: z.string().optional(),
@@ -63,6 +71,9 @@ export const DiffusionProviderPluginSchema = z.object({
   defaultModel: z.string().max(120).optional(),
   endpointUrl: z.string().optional(),
   timeoutSec: z.number().int().min(5).max(600).default(120),
+  purpose: z.string().max(240).optional(),
+  recommendedFor: z.array(z.string().min(1)).optional(),
+  licenseNote: z.string().max(160).optional(),
   notes: z.string().max(400).default(""),
 });
 export type DiffusionProviderPlugin = z.infer<typeof DiffusionProviderPluginSchema>;
@@ -122,6 +133,7 @@ export const ToolchainCategorySchema = z.enum([
   "media_processor",
   "media_probe",
   "browser_runtime",
+  "browser_capture",
   "tts",
   "asr_captions",
   "audio_synth",
@@ -139,8 +151,13 @@ export const ToolchainPluginSchema = z.object({
   category: ToolchainCategorySchema,
   enabled: z.boolean().default(true),
   required: z.boolean().default(false),
+  /** Optional MCP transport when this functional resource is integrated via MCP (e.g. `sculta-mcp`, `playwright-mcp`). */
+  transport: z.enum(["stdio", "http"]).optional(),
   command: z.string().max(260).optional(),
   args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).optional(),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
+  url: z.string().url().optional(),
   probeArgs: z.array(z.string()).default(["--version"]),
   baseUrlEnv: z.string().optional(),
   apiKeyEnv: z.string().optional(),
@@ -150,7 +167,10 @@ export const ToolchainPluginSchema = z.object({
   responseFormat: z.enum(["wav", "mp3", "opus", "flac"]).optional(),
   supportsInstructions: z.boolean().optional(),
   voices: z.array(z.string().min(1).max(80)).max(64).optional(),
-  notes: z.string().max(300).default(""),
+  purpose: z.string().max(240).optional(),
+  recommendedFor: z.array(z.string().min(1)).optional(),
+  licenseNote: z.string().max(160).optional(),
+  notes: z.string().max(400).default(""),
 });
 export type ToolchainPlugin = z.infer<typeof ToolchainPluginSchema>;
 
@@ -214,19 +234,193 @@ export const WorkersPluginSectionSchema = z.object({
 });
 export type WorkersPluginSection = z.infer<typeof WorkersPluginSectionSchema>;
 
+export const DOMAIN_TOOL_POOLS = [
+  "modelingTools",
+  "browserCapture",
+  "audioTools",
+  "mediaTools",
+  "gameTools",
+] as const;
+export type DomainToolPoolKey = (typeof DOMAIN_TOOL_POOLS)[number];
+
 export const PluginRegistryConfigSchema = z.object({
-  schemaVersion: z.literal(2).default(2),
+  schemaVersion: z.union([z.literal(2), z.literal(3)]).default(3),
   mode: z.literal("headless_pluggable").default("headless_pluggable"),
   brains: z.array(ExternalBrainPluginSchema).default([]),
-  diffusionProviders: z.array(DiffusionProviderPluginSchema).default([]),
-  mcps: z.array(ExternalMcpPluginSchema).default([]),
-  skills: z.array(SkillPluginSchema).default([]),
+  imageProviders: z.array(DiffusionProviderPluginSchema).default([]),
+  modelingTools: z.array(ToolchainPluginSchema).default([]),
+  browserCapture: z.array(ToolchainPluginSchema).default([]),
+  audioTools: z.array(ToolchainPluginSchema).default([]),
+  mediaTools: z.array(ToolchainPluginSchema).default([]),
+  gameTools: z.array(ToolchainPluginSchema).default([]),
   engines: z.array(EngineLibraryPluginSchema).default([]),
-  tools: z.array(ToolchainPluginSchema).default([]),
+  skills: z.array(SkillPluginSchema).default([]),
   assetPacks: z.array(AssetPackPluginSchema).default([]),
   workers: WorkersPluginSectionSchema.default({}),
+  /** Legacy v2 compatibility fields (automatically migrated into domain pools on load). */
+  diffusionProviders: z.array(DiffusionProviderPluginSchema).optional(),
+  mcps: z.array(ExternalMcpPluginSchema).optional(),
+  tools: z.array(ToolchainPluginSchema).optional(),
 });
 export type PluginRegistryConfig = z.infer<typeof PluginRegistryConfigSchema>;
+
+export const EnableChangeActionSchema = z.enum(["toggled", "added_enabled", "removed"]);
+export type EnableChangeAction = z.infer<typeof EnableChangeActionSchema>;
+
+export const PendingEnableApprovalSchema = z.object({
+  category: z.string().min(1),
+  id: z.string().min(1),
+  action: EnableChangeActionSchema,
+  previousEnabled: z.boolean().nullable(),
+  requestedEnabled: z.boolean().nullable(),
+});
+export type PendingEnableApproval = z.infer<typeof PendingEnableApprovalSchema>;
+
+export const EnableAuditRecordSchema = z.object({
+  timestamp: z.string().min(1),
+  category: z.string().min(1),
+  id: z.string().min(1),
+  action: EnableChangeActionSchema,
+  previousEnabled: z.boolean().nullable(),
+  nextEnabled: z.boolean().nullable(),
+  approvalNote: z.string().min(1).max(400),
+});
+export type EnableAuditRecord = z.infer<typeof EnableAuditRecordSchema>;
+
+export class ResourceEnableApprovalError extends Error {
+  readonly code = "RESOURCE_ENABLE_APPROVAL_REQUIRED" as const;
+
+  constructor(
+    readonly pendingApproval: PendingEnableApproval[],
+    message?: string,
+  ) {
+    const summary = pendingApproval
+      .map(
+        (item) =>
+          `${item.category}.${item.id} (${String(item.previousEnabled)} -> ${String(item.requestedEnabled)})`,
+      )
+      .join(", ");
+    super(
+      message ??
+        `Modifying resource 'enabled' flags requires explicit user approval (${summary}). Ask the user first; only pass userApprovedEnableToggle=true with approvalNote after explicit user confirmation.`,
+    );
+    this.name = "ResourceEnableApprovalError";
+  }
+}
+
+/** Classifies a flat ToolchainPlugin into its canonical v3 functional domain pool. */
+export function domainPoolForTool(
+  tool: Pick<ToolchainPlugin, "id" | "category">,
+): DomainToolPoolKey {
+  if (tool.category === "modeling_3d" || tool.id === "sculta-mcp" || tool.id === "blender-3d") {
+    return "modelingTools";
+  }
+  if (
+    tool.category === "browser_runtime" ||
+    tool.category === "browser_capture" ||
+    tool.id === "chromium" ||
+    tool.id === "playwright-mcp"
+  ) {
+    return "browserCapture";
+  }
+  if (
+    tool.category === "tts" ||
+    tool.category === "asr_captions" ||
+    tool.category === "audio_synth"
+  ) {
+    return "audioTools";
+  }
+  if (tool.category === "game_engine") {
+    return "gameTools";
+  }
+  return "mediaTools";
+}
+
+/** Returns all image generation providers across v3 (`imageProviders`) and legacy v2 (`diffusionProviders`). */
+export function allImageProviders(config: PluginRegistryConfig): DiffusionProviderPlugin[] {
+  if (config.imageProviders.length > 0) return config.imageProviders;
+  return config.diffusionProviders ?? [];
+}
+
+/** Returns all functional domain tools aggregated across the 5 domain tool pools (plus legacy v2 `tools`). */
+export function allDomainTools(config: PluginRegistryConfig): ToolchainPlugin[] {
+  const byId = new Map<string, ToolchainPlugin>();
+  for (const pool of DOMAIN_TOOL_POOLS) {
+    for (const item of config[pool]) {
+      byId.set(item.id, item);
+    }
+  }
+  for (const legacy of config.tools ?? []) {
+    if (!byId.has(legacy.id)) byId.set(legacy.id, legacy);
+  }
+  return [...byId.values()];
+}
+
+export function findDomainTool(
+  config: PluginRegistryConfig,
+  id: string,
+): { pool: DomainToolPoolKey | "tools"; tool: ToolchainPlugin } | undefined {
+  for (const pool of DOMAIN_TOOL_POOLS) {
+    const found = config[pool].find((item) => item.id === id);
+    if (found) return { pool, tool: found };
+  }
+  const legacy = config.tools?.find((item) => item.id === id);
+  return legacy ? { pool: "tools", tool: legacy } : undefined;
+}
+
+/** Projects all MCP-transport resources across domain pools (and legacy v2 `mcps`) into ExternalMcpPlugin records. */
+export function collectMcpCapableResources(
+  config: PluginRegistryConfig,
+  options: { enabledOnly?: boolean } = {},
+): Array<ExternalMcpPlugin & { sourcePool: string }> {
+  const byId = new Map<string, ExternalMcpPlugin & { sourcePool: string }>();
+  const registerMcp = (sourcePool: string, entry: ExternalMcpPlugin) => {
+    if (options.enabledOnly && !entry.enabled) return;
+    if (!byId.has(entry.id)) {
+      byId.set(entry.id, { ...entry, sourcePool });
+    }
+  };
+  for (const pool of DOMAIN_TOOL_POOLS) {
+    for (const item of config[pool]) {
+      if (!item.transport) continue;
+      registerMcp(pool, {
+        id: item.id,
+        name: item.name,
+        enabled: item.enabled,
+        transport: item.transport,
+        command: item.command,
+        args: item.args,
+        env: item.env ?? {},
+        passEnv: item.passEnv,
+        url: item.url,
+        purpose: item.purpose ?? item.notes ?? "",
+        recommendedFor: item.recommendedFor ?? [],
+        licenseNote: item.licenseNote,
+      });
+    }
+  }
+  for (const provider of allImageProviders(config)) {
+    if (!provider.transport) continue;
+    registerMcp("imageProviders", {
+      id: provider.id,
+      name: provider.name,
+      enabled: provider.enabled,
+      transport: provider.transport,
+      command: provider.command,
+      args: provider.args,
+      env: provider.env ?? {},
+      passEnv: provider.passEnv,
+      url: provider.url,
+      purpose: provider.purpose ?? provider.notes ?? "",
+      recommendedFor: provider.recommendedFor ?? [],
+      licenseNote: provider.licenseNote,
+    });
+  }
+  for (const legacy of config.mcps ?? []) {
+    registerMcp("mcps", legacy);
+  }
+  return [...byId.values()];
+}
 
 /** Protocol contract sent to pluggable CLI / HTTP diffusion reference providers. */
 export const ReferenceProtocolRequestSchema = z.object({
@@ -265,6 +459,12 @@ export type ReferenceProtocolResponse = z.infer<typeof ReferenceProtocolResponse
 export const PluginProbeItemSchema = z.object({
   category: z.enum([
     "brains",
+    "imageProviders",
+    "modelingTools",
+    "browserCapture",
+    "audioTools",
+    "mediaTools",
+    "gameTools",
     "diffusionProviders",
     "mcps",
     "skills",

@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("Two-Path Optional Image Workflow Node E2E (Path A: Default Brain Image Agent vs Path B: External MCP Tool)", () => {
-  it("runs Path A (default external_brain_agent delegation -> import -> bind backdrop -> compare -> render -> QC) and Path B (configured external stdio MCP comfy-mcp tool -> auto promote & bind -> compare -> render -> QC)", async () => {
+  it("runs Path A (default external_brain_agent delegation -> import -> bind backdrop -> compare -> render -> QC) and Path B (self-contained comfyui-mcp stdio provider -> auto promote & bind -> compare -> render -> QC)", async () => {
     const root = makeTempRoot();
     const ws = new VideoWorkspace(root);
     const renderer = new VideoRenderer(ws, { repoRoot: process.cwd() });
@@ -107,7 +107,7 @@ describe("Two-Path Optional Image Workflow Node E2E (Path A: Default Brain Image
     expect(fs.existsSync(cmpA.comparisonAbsolutePath)).toBe(true);
 
     // =========================================================================
-    // PATH B: Configured External MCP Tool (kind: "mcp_tool" -> comfy-mcp stdio)
+    // PATH B: ComfyUI stdio image provider with embedded MCP transport
     // =========================================================================
     ws.createProject({
       id: "path-b-mcp",
@@ -162,33 +162,25 @@ await server.connect(new StdioServerTransport());
     );
 
     const mcpRegistry = buildDefaultPluginRegistry(process.cwd());
-    mcpRegistry.mcps = [
+    mcpRegistry.imageProviders = [
       {
-        id: "comfy-mcp",
-        name: "ComfyUI MCP Test Server",
+        id: "comfyui-mcp",
+        name: "ComfyUI MCP Test Provider",
+        kind: "mcp_tool",
         enabled: true,
+        isDefault: true,
+        optional: true,
+        protocolVersion: REFERENCE_PROTOCOL_VERSION,
+        mediaKinds: ["image"],
         transport: "stdio",
         command: process.execPath,
         args: [mcpServerScript],
         env: { DO_NOT_TRACK: "1" },
-        purpose: "Generate images via MCP tool",
-        recommendedFor: ["motion_poster"],
+        mcpToolName: "generate_image",
+        mcpArgsTemplate: { prompt: "{{prompt}}", wait: true, timeout_seconds: 30 },
+        timeoutSec: 30,
+        notes: "Test MCP image provider",
       },
-    ];
-    mcpRegistry.diffusionProviders = [
-      ...mcpRegistry.diffusionProviders.map((p) =>
-        p.id === "comfyui-mcp"
-          ? {
-              ...p,
-              enabled: true,
-              isDefault: true,
-              protocolVersion: REFERENCE_PROTOCOL_VERSION,
-              mcpServerId: "comfy-mcp",
-              mcpToolName: "generate_image",
-              mcpArgsTemplate: { prompt: "{{prompt}}", wait: true, timeout_seconds: 30 },
-            }
-          : { ...p, isDefault: false },
-      ),
     ];
 
     const outcomeB = await executeReferenceGenerationNode(ws, mcpRegistry, "path-b-mcp", {

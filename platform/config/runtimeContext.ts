@@ -30,22 +30,56 @@ export interface RuntimeAssetPackRef {
   notes: string;
 }
 
+export class ResourceDisabledError extends Error {
+  readonly code = "RESOURCE_DISABLED" as const;
+
+  constructor(
+    readonly category: string,
+    readonly resourceId: string,
+    detail?: string,
+  ) {
+    super(
+      detail ??
+        `Resource '${category}.${resourceId}' is disabled (enabled=false) by user configuration. Ask the user for explicit approval before enabling it.`,
+    );
+    this.name = "ResourceDisabledError";
+  }
+}
+
 export class PlatformConfigContext {
   private readonly activeTools = new Map<string, RuntimeToolSlot>();
+  private readonly disabledTools = new Set<string>();
   private activeAssetPacks?: { repoRoot: string; packs: RuntimeAssetPackRef[] };
 
-  setActiveTools(tools: readonly RuntimeToolSlot[]): void {
+  setConfiguredTools(tools: readonly RuntimeToolSlot[]): void {
     this.activeTools.clear();
+    this.disabledTools.clear();
     for (const tool of tools) {
-      if (tool.enabled) this.activeTools.set(tool.id, structuredClone(tool));
+      if (tool.enabled) {
+        this.activeTools.set(tool.id, structuredClone(tool));
+      } else {
+        this.disabledTools.add(tool.id);
+      }
     }
   }
 
+  setActiveTools(tools: readonly RuntimeToolSlot[]): void {
+    this.setConfiguredTools(tools);
+  }
+
+  isToolDisabled(id: string): boolean {
+    return this.disabledTools.has(id);
+  }
+
   getActiveToolConfig(id: string): RuntimeToolSlot | undefined {
+    if (this.disabledTools.has(id)) return undefined;
     return this.activeTools.get(id);
   }
 
   resolveRuntimeToolCommand(id: string, fallbackCommand: string): string {
+    if (this.disabledTools.has(id)) {
+      throw new ResourceDisabledError("tools", id);
+    }
     const configured = this.activeTools.get(id)?.command?.trim();
     if (!configured) return fallbackCommand;
 
@@ -56,6 +90,9 @@ export class PlatformConfigContext {
   }
 
   resolveConfiguredBrowserExecutable(): string | undefined {
+    if (this.disabledTools.has("chromium")) {
+      throw new ResourceDisabledError("browserCapture", "chromium");
+    }
     return this.resolveRuntimeToolCommand("chromium", "") || findBrowserExecutable();
   }
 
@@ -79,6 +116,7 @@ export class PlatformConfigContext {
 
   reset(): void {
     this.activeTools.clear();
+    this.disabledTools.clear();
     this.resetActiveAssetPacks();
   }
 }
@@ -88,6 +126,10 @@ export function createPlatformConfigContext(): PlatformConfigContext {
 }
 
 export const defaultPlatformConfigContext = createPlatformConfigContext();
+
+export const isToolDisabled = defaultPlatformConfigContext.isToolDisabled.bind(
+  defaultPlatformConfigContext,
+);
 
 export const getActiveToolConfig = defaultPlatformConfigContext.getActiveToolConfig.bind(
   defaultPlatformConfigContext,

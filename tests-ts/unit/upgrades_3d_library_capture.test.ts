@@ -422,6 +422,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
     process.env.CODEX_HOME = fakeCodexHome;
     try {
       const args = buildCodexExecArgs(req, {
+        enabled: true,
         kind: "codex_cli",
         binary: "codex",
         model: "apc-cpa/GPT-6.2-Sol",
@@ -448,18 +449,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
 
     const reg = loadOrCreatePluginRegistry(process.cwd());
     const testConfig = structuredClone(reg.config);
-    testConfig.mcps.push({
-      id: "remote-http-diff",
-      name: "Remote HTTP MCP",
-      enabled: true,
-      transport: "http",
-      url: "https://example.local/mcp",
-      args: [],
-      env: {},
-      purpose: "test",
-      recommendedFor: [],
-    });
-    testConfig.diffusionProviders.push({
+    testConfig.imageProviders.push({
       id: "http-mcp-diff",
       name: "HTTP MCP Diffusion",
       kind: "mcp_tool",
@@ -468,7 +458,8 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
       optional: true,
       protocolVersion: "videocreator.reference.v1",
       mediaKinds: ["image"],
-      mcpServerId: "remote-http-diff",
+      transport: "http",
+      url: "https://example.local/mcp",
       mcpToolName: "generate",
       args: [],
       timeoutSec: 60,
@@ -476,7 +467,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
     });
     const probes = probePluginRegistry(process.cwd(), testConfig);
     const httpDiffProbe = probes.find(
-      (p) => p.category === "diffusionProviders" && p.id === "http-mcp-diff",
+      (p) => p.category === "imageProviders" && p.id === "http-mcp-diff",
     );
     expect(httpDiffProbe?.available).toBe(false);
     expect(httpDiffProbe?.status).toBe("optional_unconfigured");

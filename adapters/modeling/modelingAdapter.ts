@@ -1,7 +1,11 @@
 import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { resolveRuntimeToolCommand } from "../../platform/config/index.js";
+import {
+  isToolDisabled,
+  ResourceDisabledError,
+  resolveRuntimeToolCommand,
+} from "../../platform/config/index.js";
 import type {
   AdapterEnvironmentProbe,
   AdapterPatchContext,
@@ -643,15 +647,36 @@ export class ModelingDomainAdapter implements DomainAdapter {
   }
 
   probe(): AdapterEnvironmentProbe {
+    const blenderProbe: AdapterToolProbe = isToolDisabled("blender-3d")
+      ? {
+          toolId: "blender-3d",
+          available: false,
+          required: false,
+          detail: "Resource 'blender-3d' is disabled in plugin registry (enabled: false)",
+        }
+      : probeTool("blender-3d", this.blenderCommand());
+    const scultaDisabled = isToolDisabled("sculta-mcp");
+    const scultaCliProbe: AdapterToolProbe = scultaDisabled
+      ? {
+          toolId: "sculta",
+          available: false,
+          required: false,
+          detail: "Resource 'sculta-mcp' is disabled in plugin registry (enabled: false)",
+        }
+      : probeTool("sculta", findToolCommand("sculta"));
+    const scultaMcpProbe: AdapterToolProbe = scultaDisabled
+      ? {
+          toolId: "sculta-mcp",
+          available: false,
+          required: false,
+          detail: "Resource 'sculta-mcp' is disabled in plugin registry (enabled: false)",
+        }
+      : probeTool("sculta-mcp", findToolCommand("sculta-mcp"), true);
     return {
       adapterId: this.id,
       workspaceKind: this.workspaceKind,
       available: true,
-      tools: [
-        probeTool("blender-3d", this.blenderCommand()),
-        probeTool("sculta", findToolCommand("sculta")),
-        probeTool("sculta-mcp", findToolCommand("sculta-mcp"), true),
-      ],
+      tools: [blenderProbe, scultaCliProbe, scultaMcpProbe],
       capabilities: this.capabilities(),
       notes:
         "Preset assembly, material embedding, GLB inspection and procedural meshes run locally.",
@@ -935,6 +960,9 @@ export class ModelingDomainAdapter implements DomainAdapter {
           fs.copyFileSync(this.presetGlb(presetId), temporary, fs.constants.COPYFILE_EXCL);
         }
       } else if (provider === MODELING_PROVIDER_IDS.sculta) {
+        if (isToolDisabled("sculta-mcp")) {
+          throw new ResourceDisabledError("modelingTools", "sculta-mcp");
+        }
         if (!scultaScript) throw new Error("Sculta modeling provider requires scultaScript");
         const command = findToolCommand("sculta");
         if (!probeTool("sculta", command).available)

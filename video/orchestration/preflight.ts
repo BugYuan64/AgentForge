@@ -13,12 +13,14 @@ import {
   syncCodexWorkerProfile,
 } from "../../platform/workers/isolation.js";
 import { killProcessSignal, terminateProcessTree } from "../../platform/workers/processUtils.js";
-import type {
-  DiffusionProviderPlugin,
-  ExecutorDefinition,
-  ExternalMcpPlugin,
-  PluginRegistryConfig,
-  ToolchainPlugin,
+import {
+  allDomainTools,
+  allImageProviders,
+  collectMcpCapableResources,
+  type DiffusionProviderPlugin,
+  type ExecutorDefinition,
+  type ExternalMcpPlugin,
+  type ToolchainPlugin,
 } from "../contracts/index.js";
 import { listAvailableTtsVoices } from "../core/audio.js";
 import {
@@ -30,7 +32,7 @@ import { loadOrCreatePluginRegistry } from "../core/pluginRegistry.js";
 import { agyModelEffort, resolveExecutorRuntime } from "../core/workerRuntime.js";
 import { resolveWorkerCommand, workerCommand, workerProcessEnv } from "./discovery.js";
 
-export type PreflightTargetStatus = "ready" | "degraded" | "blocked";
+export type PreflightTargetStatus = "ready" | "degraded" | "blocked" | "disabled";
 
 export interface PreflightTargetResult {
   target: string;
@@ -59,6 +61,7 @@ export interface PreflightCheckReport {
 
 const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
   "codex-cli": {
+    enabled: true,
     kind: "codex_cli",
     binary: "codex",
     extraArgs: [],
@@ -69,6 +72,7 @@ const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
     notes: "",
   },
   "claude-cli": {
+    enabled: true,
     kind: "claude_cli",
     binary: "claude",
     extraArgs: [],
@@ -79,6 +83,7 @@ const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
     notes: "",
   },
   "gemini-cli": {
+    enabled: true,
     kind: "gemini_cli",
     binary: "gemini",
     extraArgs: [],
@@ -89,6 +94,7 @@ const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
     notes: "",
   },
   "agy-cli": {
+    enabled: true,
     kind: "agy_cli",
     binary: "agy",
     extraArgs: [],
@@ -99,6 +105,7 @@ const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
     notes: "",
   },
   "builtin-api": {
+    enabled: true,
     kind: "builtin_api",
     extraArgs: [],
     tier: "balanced",
@@ -108,6 +115,7 @@ const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
     notes: "",
   },
   "deterministic-local": {
+    enabled: true,
     kind: "deterministic_local",
     extraArgs: [],
     tier: "fast",
@@ -565,7 +573,7 @@ function normalizeGodotMajorVersion(raw: string): string | undefined {
 function probeToolTarget(
   tool: ToolchainPlugin,
   repoRoot: string,
-  config: PluginRegistryConfig,
+  tools: ToolchainPlugin[],
 ): PreflightTargetResult {
   const started = performance.now();
   if (tool.id === "chromium") {
@@ -575,16 +583,14 @@ function probeToolTarget(
     return {
       target: tool.id,
       kind: "tool",
-      status: resolvedPath ? (tool.enabled ? "ready" : "degraded") : "blocked",
+      status: resolvedPath ? "ready" : "blocked",
       resolvedPath,
       detail: resolvedPath
-        ? tool.enabled
-          ? `Browser executable ready at ${resolvedPath}.`
-          : `Browser executable found at ${resolvedPath}, but tool slot '${tool.id}' is disabled.`
+        ? `Browser executable ready at ${resolvedPath}.`
         : "No Chromium/Chrome executable found.",
       fallbackHint: resolvedPath
         ? undefined
-        : "Install Chrome/Edge or configure tools.chromium.command.",
+        : "Install Chrome/Edge or configure browserCapture.chromium.command.",
       latencyMs: Math.round(performance.now() - started),
     };
   }
@@ -594,11 +600,9 @@ function probeToolTarget(
     return {
       target: tool.id,
       kind: "tool",
-      status: tool.enabled && keyConfigured ? "ready" : keyConfigured ? "degraded" : "blocked",
+      status: keyConfigured ? "ready" : "blocked",
       detail: keyConfigured
-        ? tool.enabled
-          ? `OpenAI-compatible TTS configured via ${tool.apiKeyEnv}.`
-          : `API key ${tool.apiKeyEnv} is set, but tool slot '${tool.id}' is disabled in plugin registry.`
+        ? `OpenAI-compatible TTS configured via ${tool.apiKeyEnv}.`
         : `Missing ${tool.apiKeyEnv ?? "VIDEOCREATOR_TTS_API_KEY"} env variable.`,
       fallbackHint: "Use edge-tts (local neural TTS) or deterministic TTS.",
       latencyMs: Math.round(performance.now() - started),
@@ -623,7 +627,7 @@ function probeToolTarget(
       };
     }
     const versions = findGodotTemplateVersions(dir);
-    const godotTool = config.tools.find((entry) => entry.id === "godot");
+    const godotTool = tools.find((entry) => entry.id === "godot" && entry.enabled);
     const godotPath = godotTool?.command
       ? resolveToolCommand(repoRoot, godotTool.command)
       : undefined;
@@ -634,7 +638,7 @@ function probeToolTarget(
     return {
       target: tool.id,
       kind: "tool",
-      status: !matched ? "blocked" : tool.enabled ? "ready" : "degraded",
+      status: matched ? "ready" : "blocked",
       resolvedPath: dir,
       detail: matched
         ? `Export templates ready at ${dir} (versions: ${versions.join(", ")}${godotVersion ? `; matched Godot ${godotVersion}` : ""}).`
@@ -694,16 +698,17 @@ function probeToolTarget(
   return {
     target: tool.id,
     kind: "tool",
-    status: tool.enabled ? "ready" : "degraded",
+    status: "ready",
     resolvedPath,
-    detail: tool.enabled
-      ? `${probe.output || tool.id} ready.`
-      : `${probe.output || tool.id} is installed, but disabled in videocreator.plugins.json.`,
+    detail: `${probe.output || tool.id} ready.`,
     latencyMs: Math.round(performance.now() - started),
   };
 }
 
-async function probeMcpTarget(mcp: ExternalMcpPlugin): Promise<PreflightTargetResult> {
+async function probeMcpTarget(
+  mcp: Pick<ExternalMcpPlugin, "id" | "transport" | "command" | "url">,
+  repoRoot: string,
+): Promise<PreflightTargetResult> {
   const started = performance.now();
   if (mcp.transport === "http") {
     if (!mcp.url) {
@@ -719,9 +724,9 @@ async function probeMcpTarget(mcp: ExternalMcpPlugin): Promise<PreflightTargetRe
     return {
       target: mcp.id,
       kind: "mcp",
-      status: ping.reachable ? (mcp.enabled ? "ready" : "degraded") : "blocked",
+      status: ping.reachable ? "ready" : "blocked",
       detail: ping.reachable
-        ? `HTTP MCP '${mcp.id}' reachable (${ping.detail})${mcp.enabled ? "." : ", but disabled in plugin registry."}`
+        ? `HTTP MCP '${mcp.id}' reachable (${ping.detail}).`
         : `HTTP MCP '${mcp.id}' unreachable at ${mcp.url}: ${ping.detail}`,
       fallbackHint: ping.reachable ? undefined : "Start the remote MCP server or skip this MCP.",
       latencyMs: Math.round(performance.now() - started),
@@ -738,7 +743,7 @@ async function probeMcpTarget(mcp: ExternalMcpPlugin): Promise<PreflightTargetRe
       latencyMs: Math.round(performance.now() - started),
     };
   }
-  const resolvedPath = resolveWorkerCommand(command) ?? resolveCommandOnPath(command);
+  const resolvedPath = resolveToolCommand(repoRoot, command);
   if (!resolvedPath) {
     return {
       target: mcp.id,
@@ -751,7 +756,7 @@ async function probeMcpTarget(mcp: ExternalMcpPlugin): Promise<PreflightTargetRe
   }
 
   // Extra live service heartbeat for local ComfyUI if probing comfy-mcp.
-  if (mcp.id === "comfy-mcp") {
+  if (mcp.id === "comfy-mcp" || mcp.id === "comfyui-mcp") {
     const comfyUrl = `${(process.env.COMFY_URL?.trim() || "http://127.0.0.1:8188").replace(/\/+$/, "")}/system_stats`;
     const ping = await probeHttpReachable(comfyUrl, 1_500);
     if (!ping.reachable) {
@@ -771,11 +776,9 @@ async function probeMcpTarget(mcp: ExternalMcpPlugin): Promise<PreflightTargetRe
   return {
     target: mcp.id,
     kind: "mcp",
-    status: mcp.enabled ? "ready" : "degraded",
+    status: "ready",
     resolvedPath,
-    detail: mcp.enabled
-      ? `Stdio MCP '${mcp.id}' launcher '${command}' ready.`
-      : `Launcher '${command}' found, but MCP '${mcp.id}' is disabled in plugin registry.`,
+    detail: `Stdio MCP '${mcp.id}' launcher '${command}' ready.`,
     latencyMs: Math.round(performance.now() - started),
   };
 }
@@ -783,38 +786,37 @@ async function probeMcpTarget(mcp: ExternalMcpPlugin): Promise<PreflightTargetRe
 async function probeDiffusionTarget(
   provider: DiffusionProviderPlugin,
   repoRoot: string,
-  config: PluginRegistryConfig,
 ): Promise<PreflightTargetResult> {
   const started = performance.now();
-  if (provider.kind === "external_brain_agent") {
+  if (provider.kind === "external_brain_agent" || provider.kind === "external_agent_import") {
     return {
       target: provider.id,
       kind: "diffusion",
-      status: provider.enabled ? "ready" : "degraded",
-      detail: provider.enabled
-        ? "External Brain image generation handoff enabled (import_reference)."
-        : "External Brain image handoff is disabled in plugin registry.",
+      status: "ready",
+      detail: "External image generation handoff enabled (import_reference).",
       latencyMs: Math.round(performance.now() - started),
     };
   }
   if (provider.kind === "mcp_tool") {
-    const mcp = config.mcps.find((entry) => entry.id === provider.mcpServerId);
-    if (!mcp) {
+    if (!provider.transport) {
       return {
         target: provider.id,
         kind: "diffusion",
         status: "blocked",
-        detail: `Referenced MCP server '${provider.mcpServerId ?? "(unset)"}' is missing.`,
+        detail: "MCP image provider has no transport configured.",
         latencyMs: Math.round(performance.now() - started),
       };
     }
-    const mcpResult = await probeMcpTarget(mcp);
+    const mcpResult = await probeMcpTarget(
+      { ...provider, transport: provider.transport },
+      repoRoot,
+    );
     return {
       target: provider.id,
       kind: "diffusion",
-      status: !provider.enabled && mcpResult.status === "ready" ? "degraded" : mcpResult.status,
+      status: mcpResult.status,
       resolvedPath: mcpResult.resolvedPath,
-      detail: `MCP diffusion provider (${mcp.id}/${provider.mcpToolName ?? "default"}): ${mcpResult.detail}`,
+      detail: `MCP diffusion provider (${provider.id}/${provider.mcpToolName ?? "default"}): ${mcpResult.detail}`,
       fallbackHint: mcpResult.fallbackHint,
       latencyMs: Math.round(performance.now() - started),
     };
@@ -824,7 +826,7 @@ async function probeDiffusionTarget(
     return {
       target: provider.id,
       kind: "diffusion",
-      status: !hasKey ? "blocked" : provider.enabled ? "ready" : "degraded",
+      status: hasKey ? "ready" : "blocked",
       detail: hasKey
         ? `OpenAI-compatible image provider configured via ${provider.apiKeyEnv}.`
         : `Missing ${provider.apiKeyEnv ?? "API key"} env variable.`,
@@ -845,7 +847,7 @@ async function probeDiffusionTarget(
     return {
       target: provider.id,
       kind: "diffusion",
-      status: ping.reachable ? (provider.enabled ? "ready" : "degraded") : "blocked",
+      status: ping.reachable ? "ready" : "blocked",
       detail: ping.reachable
         ? `HTTP diffusion endpoint reachable (${ping.detail}).`
         : `HTTP diffusion endpoint unreachable: ${ping.detail}`,
@@ -859,7 +861,7 @@ async function probeDiffusionTarget(
   return {
     target: provider.id,
     kind: "diffusion",
-    status: !resolvedPath ? "blocked" : provider.enabled ? "ready" : "degraded",
+    status: resolvedPath ? "ready" : "blocked",
     resolvedPath,
     detail: resolvedPath
       ? `CLI diffusion provider '${provider.id}' (${provider.kind}) resolved at ${resolvedPath}.`
@@ -869,46 +871,37 @@ async function probeDiffusionTarget(
 }
 
 const DOMAIN_TARGET_GROUPS: Record<string, string[]> = {
-  video: ["ffmpeg", "ffprobe", "chromium", "edge-tts", "asr-whisper"],
-  image: ["chromium", "external-brain-image-gen", "comfy-mcp"],
+  video: ["ffmpeg", "ffprobe", "chromium", "edge-tts", "kokoro-local", "asr-whisper"],
+  image: ["chromium", "external-brain-image-gen", "agy-image", "codex-image", "comfyui-mcp"],
   modeling: ["blender-3d", "sculta-mcp"],
   game: ["godot", "godot-export-templates"],
 };
 
-function expandRequestedTargets(rawTargets: string[], config: PluginRegistryConfig): string[] {
-  const expanded: string[] = [];
-  for (const raw of rawTargets) {
+function expandRequestedTargets(rawTargets: string[], knownIds: ReadonlySet<string>): string[] {
+  const expanded = rawTargets.flatMap((raw) => {
     const token = raw.trim();
-    if (!token) continue;
-    const group = DOMAIN_TARGET_GROUPS[token.toLowerCase()];
-    if (group) {
-      for (const candidate of group) {
-        if (
-          config.tools.some((t) => t.id === candidate) ||
-          config.mcps.some((m) => m.id === candidate) ||
-          config.diffusionProviders.some((d) => d.id === candidate)
-        ) {
-          expanded.push(candidate);
-        }
-      }
-      continue;
-    }
-    expanded.push(token);
-  }
+    if (!token) return [];
+    const group = Object.hasOwn(DOMAIN_TARGET_GROUPS, token.toLowerCase())
+      ? DOMAIN_TARGET_GROUPS[token.toLowerCase()]
+      : undefined;
+    return group ? group.filter((id) => knownIds.has(id)) : [token];
+  });
   return [...new Set(expanded)];
 }
 
-function defaultTargets(config: PluginRegistryConfig): string[] {
-  const targets: string[] = [];
-  if (config.workers.enabled) {
-    targets.push(...Object.keys(config.workers.executors));
-  } else {
-    targets.push("codex-cli", "deterministic-local");
-  }
-  for (const id of ["ffmpeg", "ffprobe", "chromium", "edge-tts"]) {
-    if (config.tools.some((t) => t.id === id)) targets.push(id);
-  }
-  return [...new Set(targets)];
+function disabledTarget(
+  target: string,
+  kind: PreflightTargetResult["kind"],
+): PreflightTargetResult {
+  return {
+    target,
+    kind,
+    status: "disabled",
+    detail: `Resource '${target}' is disabled in the plugin registry.`,
+    fallbackHint:
+      "Resource is disabled (enabled=false). Ask the user for explicit approval before enabling it.",
+    latencyMs: 0,
+  };
 }
 
 export async function runPreflightCheck(options: {
@@ -926,15 +919,37 @@ export async function runPreflightCheck(options: {
     skipProbes: true,
   });
   const { config } = snapshot;
-  const targets =
-    options.targets && options.targets.length > 0
-      ? expandRequestedTargets(options.targets, config)
-      : defaultTargets(config);
+  const tools = allDomainTools(config);
+  const providers = allImageProviders(config);
+  const mcps = collectMcpCapableResources(config);
+  const executors = config.workers.executors;
+  const targets = options.targets?.length
+    ? expandRequestedTargets(
+        options.targets,
+        new Set([
+          ...Object.keys(executors),
+          ...[...tools, ...providers, ...mcps].map(({ id }) => id),
+        ]),
+      )
+    : [
+        ...(config.workers.enabled ? Object.keys(executors) : ["codex-cli", "deterministic-local"]),
+        ...["ffmpeg", "ffprobe", "chromium", "edge-tts"].filter((id) =>
+          tools.some((tool) => tool.id === id),
+        ),
+      ];
 
   const results = await Promise.all(
-    targets.map(async (target): Promise<PreflightTargetResult> => {
-      const def = config.workers.executors[target] ?? KNOWN_EXECUTOR_DEFAULTS[target];
+    [...new Set(targets)].map(async (target): Promise<PreflightTargetResult> => {
+      const tool = tools.find((entry) => entry.id === target);
+      const provider = providers.find((entry) => entry.id === target);
+      const mcp = mcps.find((entry) => entry.id === target);
+      const def = Object.hasOwn(executors, target)
+        ? executors[target]
+        : !tool && !provider && !mcp && Object.hasOwn(KNOWN_EXECUTOR_DEFAULTS, target)
+          ? KNOWN_EXECUTOR_DEFAULTS[target]
+          : undefined;
       if (def) {
+        if (def.enabled === false) return disabledTarget(target, "executor");
         const started = performance.now();
         const runtimeOptions = {
           ...(codexHome && def.kind === "codex_cli"
@@ -968,23 +983,22 @@ export async function runPreflightCheck(options: {
           ? checkLiveHandshake(result, def, model, liveProbeTimeoutMs, codexHome)
           : result;
       }
-      const tool = config.tools.find((t) => t.id === target);
-      if (tool) {
-        return probeToolTarget(tool, options.repoRoot, config);
+      if (provider) {
+        return provider.enabled === false
+          ? disabledTarget(target, "diffusion")
+          : probeDiffusionTarget(provider, options.repoRoot);
       }
-      const mcp = config.mcps.find((m) => m.id === target);
-      if (mcp) {
-        return probeMcpTarget(mcp);
-      }
-      const diffusion = config.diffusionProviders.find((d) => d.id === target);
-      if (diffusion) {
-        return probeDiffusionTarget(diffusion, options.repoRoot, config);
-      }
+      if (tool?.enabled === false) return disabledTarget(target, mcp ? "mcp" : "tool");
+      if (mcp)
+        return mcp.enabled === false
+          ? disabledTarget(target, "mcp")
+          : probeMcpTarget(mcp, options.repoRoot);
+      if (tool) return probeToolTarget(tool, options.repoRoot, tools);
       return {
         target,
         kind: "unknown",
         status: "blocked",
-        detail: `Target '${target}' was not found in executors, tools, diffusionProviders, or companion MCPs.`,
+        detail: `Target '${target}' was not found in executors, image providers, domain tools, or companion MCPs.`,
         latencyMs: 0,
       };
     }),
@@ -992,7 +1006,7 @@ export async function runPreflightCheck(options: {
 
   const includeTtsVoices =
     !options.targets?.length ||
-    targets.some((id) => config.tools.some((tool) => tool.id === id && tool.category === "tts"));
+    targets.some((id) => tools.some((tool) => tool.id === id && tool.category === "tts"));
 
   return {
     ok: results.every((r) => r.status !== "blocked"),

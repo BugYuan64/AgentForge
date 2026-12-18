@@ -2,6 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  collectMcpCapableResources,
+  PluginRegistryConfigSchema,
+} from "../../video/contracts/index.js";
 import { QcVerifier } from "../../video/core/qc.js";
 import { VideoRenderer } from "../../video/core/renderer.js";
 import { ReportBuilder } from "../../video/core/report.js";
@@ -139,6 +143,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     try {
       codexArgs = buildCodexExecArgs(dummyReq, {
         kind: "codex_cli",
+        enabled: true,
         extraArgs: [],
         effort: "xhigh",
         tier: "high",
@@ -156,6 +161,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         { ...dummyReq, modelOverride: "flagship-model", effortOverride: "max" },
         {
           kind: "codex_cli",
+          enabled: true,
           extraArgs: [],
           effort: "max",
           tier: "high",
@@ -172,6 +178,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         { ...dummyReq, effortOverride: "ultra" },
         {
           kind: "codex_cli",
+          enabled: true,
           extraArgs: [],
           effort: "max",
           tier: "high",
@@ -188,6 +195,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         { ...dummyReq, modelOverride: "fast-mini-model", effortOverride: "max" },
         {
           kind: "codex_cli",
+          enabled: true,
           extraArgs: [],
           effort: "max",
           tier: "fast",
@@ -206,6 +214,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
 
     const claudeArgs = buildClaudeCliArgs(dummyReq, {
       kind: "claude_cli",
+      enabled: true,
       extraArgs: [],
       effort: "max",
       tier: "fast",
@@ -221,6 +230,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
 
     const geminiArgs = buildGeminiCliArgs(dummyReq, {
       kind: "gemini_cli",
+      enabled: true,
       extraArgs: [],
       tier: "balanced",
       maxConcurrency: 2,
@@ -329,10 +339,10 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
 
     const config = validateAgentsConfig({
       executors: {
-        "builtin-api": { kind: "builtin_api" },
-        "flaky-primary": { kind: "builtin_api" },
-        "two-round-reviewer": { kind: "deterministic_local" },
-        "deterministic-local": { kind: "deterministic_local" },
+        "builtin-api": { kind: "builtin_api", enabled: true },
+        "flaky-primary": { kind: "builtin_api", enabled: true },
+        "two-round-reviewer": { kind: "deterministic_local", enabled: true },
+        "deterministic-local": { kind: "deterministic_local", enabled: true },
       },
       workers: {
         director: {
@@ -442,15 +452,12 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
 
     ws.createProject({ id: "dyn-orch", name: "Dynamic Orch", templateId: "tpl-product-promo" });
 
-    const registry = {
-      schemaVersion: 2 as const,
-      mode: "headless_pluggable" as const,
-      brains: [],
-      diffusionProviders: [],
-      mcps: [
+    const registry = PluginRegistryConfigSchema.parse({
+      modelingTools: [
         {
           id: "sculta-mcp",
           name: "Sculta MCP",
+          category: "modeling_3d",
           enabled: true,
           transport: "stdio" as const,
           command: "npx",
@@ -462,6 +469,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         {
           id: "disabled-mcp",
           name: "Disabled MCP",
+          category: "modeling_3d",
           enabled: false,
           transport: "stdio" as const,
           command: "npx",
@@ -491,15 +499,13 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           description: "Built-in promo",
         },
       ],
-      engines: [],
-      tools: [],
-      assetPacks: [],
       workers: {
         enabled: true,
         notes: "",
         executors: {
           "claude-cli": {
             kind: "claude_cli" as const,
+            enabled: true,
             binary: "claude",
             extraArgs: [],
             effort: "low" as const,
@@ -511,6 +517,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           },
           "codex-cli": {
             kind: "codex_cli" as const,
+            enabled: true,
             binary: "codex",
             extraArgs: [],
             effort: "medium" as const,
@@ -556,7 +563,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           },
         },
       },
-    };
+    });
     const agentsConfig = validateAgentsConfig({
       executors: registry.workers.executors,
       workers: registry.workers.slots,
@@ -612,13 +619,14 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
             mcpConfigPath: dry.mcpConfigPath,
             mcpArgs: ["tsx", "video/mcp/cli.ts"],
             companionMcpIds: ["sculta-mcp"],
-            companionMcps: [registry.mcps[0]!],
+            companionMcps: collectMcpCapableResources(registry, { enabledOnly: true }),
           },
           timeoutSec: 60,
           round: 1,
         },
         {
           kind: "codex_cli",
+          enabled: true,
           extraArgs: [],
           tier: "balanced",
           maxConcurrency: 3,
@@ -765,6 +773,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       "codex-fast",
       {
         kind: "codex_cli",
+        enabled: true,
         binary: "codex",
         extraArgs: [],
         effort: "max",
@@ -785,6 +794,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       "codex-fast",
       {
         kind: "codex_cli",
+        enabled: true,
         binary: "codex",
         model: "provider/light-flash",
         extraArgs: [],
@@ -806,6 +816,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       {
         "codex-fast": {
           kind: "codex_cli",
+          enabled: true,
           binary: "codex",
           extraArgs: [],
           effort: "low",
@@ -817,6 +828,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         },
         "codex-heavy": {
           kind: "codex_cli",
+          enabled: true,
           binary: "codex",
           extraArgs: [],
           effort: "max",
@@ -839,6 +851,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       {
         "codex-fast": {
           kind: "codex_cli",
+          enabled: true,
           binary: "codex",
           model: "provider/light-flash",
           extraArgs: [],
@@ -851,6 +864,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         },
         "codex-heavy": {
           kind: "codex_cli",
+          enabled: true,
           binary: "codex",
           model: "provider/flagship-codex",
           extraArgs: [],
@@ -873,6 +887,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       {
         "codex-cli": {
           kind: "codex_cli",
+          enabled: true,
           binary: "codex",
           extraArgs: [],
           effort: "max",
@@ -884,6 +899,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         },
         "claude-cli": {
           kind: "claude_cli",
+          enabled: true,
           binary: "claude",
           extraArgs: [],
           effort: "max",
