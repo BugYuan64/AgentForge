@@ -74,13 +74,30 @@ async function main(): Promise<void> {
 
   // Keep console output from rendering dependencies off the JSON-RPC stream.
   globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
-  const { createVideoMcpServer } = await import("./server.js");
+  const { createVideoMcpServer, summarizePluginRegistry } = await import("./server.js");
   const { detectLocalAgents } = await import("../orchestration/discovery.js");
   const { PipelineOrchestrator } = await import("../orchestration/orchestrator.js");
-  const { ControlPlaneStore } = await import("../server/store.js");
+  const { PersistedWorkerJobManager } = await import("../../platform/workers/index.js");
+  const { ControlPlaneStore } = await import("../core/controlStore.js");
   const { rerunTrackedShot, runTrackedPipeline } = await import("../orchestration/trackedRuns.js");
 
   const store = new ControlPlaneStore(dataRoot);
+  const jobManager = new PersistedWorkerJobManager(dataRoot);
+
+  const compactDispatchOutput = <
+    T extends { project?: { revision?: number; contentHash?: string } },
+  >(
+    out: T,
+    compact = true,
+  ) => {
+    if (!compact || !out.project) return out;
+    const { project, ...rest } = out;
+    return {
+      ...rest,
+      projectRevision: project.revision,
+      contentHash: project.contentHash,
+    };
+  };
 
   const requireOptionalWorkers = () => {
     const snapshot = loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath);
@@ -111,27 +128,146 @@ async function main(): Promise<void> {
     boundProjectId,
     boundShotId,
     handlers: {
-      detectAgents: () => {
+      detectAgents: (opts) => {
         // agy starts its own configured MCP servers, including VideoCreator. Only an
         // explicit discovery request may launch it, never a server's registry load.
         const snapshot = loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath, {
           probeAgy: true,
         });
+        if (opts?.detail === "full") {
+          return {
+            detected: detectLocalAgents(),
+            configPath: snapshot.configPath,
+            plugins: snapshot.config,
+            probes: snapshot.probes,
+            workerRuntimes: snapshot.workerRuntimes,
+            modelRoutingAdvisory: snapshot.modelRoutingAdvisory,
+          };
+        }
         return {
           detected: detectLocalAgents(),
           configPath: snapshot.configPath,
-          plugins: snapshot.config,
-          probes: snapshot.probes,
           workerRuntimes: snapshot.workerRuntimes,
           modelRoutingAdvisory: snapshot.modelRoutingAdvisory,
+          pluginSummary: summarizePluginRegistry(snapshot),
         };
+      },
+      workerRun: async (input) => {
+        switch (input.action) {
+          case "status": {
+            if (input.jobId) {
+              const job = jobManager.getJob(input.jobId);
+              if (!job) throw new Error(`Unknown worker job '${input.jobId}'`);
+              return { job };
+            }
+            return {
+              jobs: jobManager.listJobs({
+                projectId: input.projectId,
+                batchId: input.batchId,
+                status: input.statusFilter,
+                limit: input.limit,
+              }),
+            };
+          }
+          case "wait": {
+            const ids = input.jobIds?.length
+              ? input.jobIds
+              : input.jobId
+                ? [input.jobId]
+                : input.batchId
+                  ? jobManager.listJobs({ batchId: input.batchId }).map((j) => j.jobId)
+                  : [];
+            if (ids.length === 0) {
+              throw new Error("worker_run action='wait' requires jobId, jobIds, or batchId.");
+            }
+            return jobManager.waitForJobs(ids, input.timeoutMs ?? 30_000);
+          }
+          case "cancel": {
+            if (!input.jobId) throw new Error("worker_run action='cancel' requires jobId.");
+            return { job: jobManager.cancelJob(input.jobId) };
+          }
+          case "start": {
+            if (!input.projectId || !input.role || !input.brief) {
+              throw new Error("worker_run action='start' requires projectId, role, and brief.");
+            }
+            const orchestrator = requireOptionalWorkers();
+            if (input.async === false || input.dryRun) {
+              const out = await orchestrator.dispatchWorker({
+                projectId: input.projectId,
+                role: input.role,
+                brief: input.brief,
+                shotId: input.shotId,
+                directorMode: input.directorMode,
+                executorId: input.executorId,
+                fallbackExecutorId: input.fallbackExecutorId,
+                model: input.model,
+                effort: input.effort,
+                skills: input.skills,
+                mcps: input.mcps,
+                attachments: input.attachments,
+                includeVideoCreatorMcp: input.includeVideoCreatorMcp,
+                autoApply: input.autoApply,
+                timeoutSec: input.timeoutSec,
+                idleTimeoutSec: input.idleTimeoutSec,
+                dryRun: input.dryRun,
+                triggeredBy: "external_brain",
+              });
+              return compactDispatchOutput(out, input.compact !== false);
+            }
+            const job = orchestrator.startWorkerJob({
+              projectId: input.projectId,
+              role: input.role,
+              brief: input.brief,
+              shotId: input.shotId,
+              directorMode: input.directorMode,
+              executorId: input.executorId,
+              fallbackExecutorId: input.fallbackExecutorId,
+              model: input.model,
+              effort: input.effort,
+              skills: input.skills,
+              mcps: input.mcps,
+              attachments: input.attachments,
+              includeVideoCreatorMcp: input.includeVideoCreatorMcp,
+              autoApply: input.autoApply,
+              timeoutSec: input.timeoutSec,
+              idleTimeoutSec: input.idleTimeoutSec,
+              triggeredBy: "external_brain",
+            });
+            return { async: true, job };
+          }
+          case "batch": {
+            if (!input.projectId || !input.tasks?.length) {
+              throw new Error("worker_run action='batch' requires projectId and tasks.");
+            }
+            const orchestrator = requireOptionalWorkers();
+            if (input.async === false || input.dryRun) {
+              return orchestrator.dispatchWorkers({
+                projectId: input.projectId,
+                tasks: input.tasks,
+                maxConcurrency: input.maxConcurrency,
+                dryRun: input.dryRun,
+                triggeredBy: "external_brain",
+              });
+            }
+            const started = orchestrator.startWorkerBatch({
+              projectId: input.projectId,
+              tasks: input.tasks,
+              maxConcurrency: input.maxConcurrency,
+              triggeredBy: "external_brain",
+            });
+            return { async: true, ...started };
+          }
+          case "probe":
+            throw new Error("probe is handled directly by createVideoMcpServer");
+        }
       },
       dispatchWorker: async (input) => {
         const orchestrator = requireOptionalWorkers();
-        return orchestrator.dispatchWorker({
+        const out = await orchestrator.dispatchWorker({
           ...input,
           triggeredBy: "external_brain",
         });
+        return compactDispatchOutput(out, input.compact !== false);
       },
       dispatchWorkers: async (input) => {
         const orchestrator = requireOptionalWorkers();
@@ -179,14 +315,23 @@ async function main(): Promise<void> {
       },
     },
   });
+  store.attachPlatformMirror(created.platform.store);
 
+  let shuttingDown = false;
   const cleanup = () => {
-    void created.platform.close().catch(() => undefined);
-    try {
-      store.close();
-    } catch {
-      // ignore close errors on shutdown
-    }
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void created.platform
+      .close()
+      .catch(() => undefined)
+      .finally(() => {
+        try {
+          store.close();
+        } catch {
+          // ignore close errors on shutdown
+        }
+        process.exit(0);
+      });
   };
   process.once("SIGINT", cleanup);
   process.once("SIGTERM", cleanup);

@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -32,7 +31,6 @@ import {
   sanitizeWorkerEnv,
   terminateProcessTree,
 } from "../../platform/orchestration/index.js";
-import { createPlatformRouteHandler } from "../../platform/server/planRoutes.js";
 import { QcVerifier } from "../../video/core/qc.js";
 import { VideoRenderer } from "../../video/core/renderer.js";
 import { VideoWorkspace } from "../../video/core/workspace.js";
@@ -58,7 +56,7 @@ async function withRuntime(
   test: (runtime: PlatformRuntime, videoWorkspace: VideoWorkspace) => Promise<void>,
   options: Pick<
     Parameters<typeof createDefaultPlatformRuntime>[0],
-    "workerExecutor" | "godotProbeOptions" | "executorLimits" | "ownerId"
+    "workerExecutor" | "resolveWorkerCommand" | "godotProbeOptions" | "executorLimits" | "ownerId"
   > = {},
   dataRoot = tempDir(),
 ) {
@@ -607,61 +605,69 @@ function mockGodot(diagnostic: string) {
 
 describe("platform worker and recovery hardening", () => {
   it("executes a real external worker over the worker-only MCP CLI and verifies its submission", async () => {
-    await withRuntime(async (runtime) => {
-      const project = createProject(runtime, ["custom"]);
-      const { artifact: input } = runtime.artifacts.registerDirectArtifact({
-        projectId: project.id,
-        kind: "report",
-        filename: "input.txt",
-        buffer: Buffer.from("declared CLI input"),
-      });
-      const worker = task("external-worker", {
-        parameters: { _workerCommand: { command: process.execPath, args: [writeCliWorker()] } },
-        inputArtifacts: [{ artifactId: input.id }],
-        checks: [{ checkerId: "core.artifact_integrity", required: true }],
-      });
-      const plan = createPlan(runtime, project, [worker]);
-      const result = await runtime.coordinator.runPlanUntilSettled(plan.id, {
-        ...runOptions,
-        timeoutMs: 30_000,
-      });
-      expect(result.tasks, result.tasks[0]?.lastError).toMatchObject([
-        { id: worker.id, status: "succeeded" },
-      ]);
-      expect(result.plan.status).toBe("completed");
-      const attempt = runtime.store.listAttempts({ planId: plan.id, taskId: worker.id })[0]!;
-      expect(attempt).toMatchObject({
-        status: "succeeded",
-        inputHashes: { [input.id]: input.sha256 },
-      });
-      expect(attempt.workerPid).toBeUndefined();
-      expect(fs.readFileSync(path.join(attempt.stagingDir, "report.txt"), "utf8")).toBe(
-        "Read: declared CLI input",
-      );
-      expect(fs.readFileSync(attempt.logPath!, "utf8")).toMatch(/Stored worker PID: [1-9]\d*/);
-      expect(
-        WorkerSubmissionSchema.parse(
-          JSON.parse(
-            fs.readFileSync(path.join(path.dirname(attempt.stagingDir), "submission.json"), "utf8"),
+    const cliWorkerScript = writeCliWorker();
+    await withRuntime(
+      async (runtime) => {
+        const project = createProject(runtime, ["custom"]);
+        const { artifact: input } = runtime.artifacts.registerDirectArtifact({
+          projectId: project.id,
+          kind: "report",
+          filename: "input.txt",
+          buffer: Buffer.from("declared CLI input"),
+        });
+        const worker = task("external-worker", {
+          inputArtifacts: [{ artifactId: input.id }],
+          checks: [{ checkerId: "core.artifact_integrity", required: true }],
+        });
+        const plan = createPlan(runtime, project, [worker]);
+        const result = await runtime.coordinator.runPlanUntilSettled(plan.id, {
+          ...runOptions,
+          timeoutMs: 30_000,
+        });
+        expect(result.tasks, result.tasks[0]?.lastError).toMatchObject([
+          { id: worker.id, status: "succeeded" },
+        ]);
+        expect(result.plan.status).toBe("completed");
+        const attempt = runtime.store.listAttempts({ planId: plan.id, taskId: worker.id })[0]!;
+        expect(attempt).toMatchObject({
+          status: "succeeded",
+          inputHashes: { [input.id]: input.sha256 },
+        });
+        expect(attempt.workerPid).toBeUndefined();
+        expect(fs.readFileSync(path.join(attempt.stagingDir, "report.txt"), "utf8")).toBe(
+          "Read: declared CLI input",
+        );
+        expect(fs.readFileSync(attempt.logPath!, "utf8")).toMatch(/Stored worker PID: [1-9]\d*/);
+        expect(
+          WorkerSubmissionSchema.parse(
+            JSON.parse(
+              fs.readFileSync(
+                path.join(path.dirname(attempt.stagingDir), "submission.json"),
+                "utf8",
+              ),
+            ),
           ),
-        ),
-      ).toMatchObject({
-        attemptId: attempt.attemptId,
-        taskId: worker.id,
-        outputs: [{ stagedRelativePath: "report.txt", kind: "report" }],
-      });
-      expect(result.checks).toContainEqual(
-        expect.objectContaining({
-          checkerId: "core.artifact_integrity",
-          verdict: "passed",
-          blocking: true,
-        }),
-      );
-      expect(result.artifacts).toMatchObject([{ status: "verified", verified: true }]);
-      expect(
-        fs.readFileSync(runtime.artifacts.resolveCasAbsolutePath(result.artifacts[0]!), "utf8"),
-      ).toBe("Read: declared CLI input");
-    });
+        ).toMatchObject({
+          attemptId: attempt.attemptId,
+          taskId: worker.id,
+          outputs: [{ stagedRelativePath: "report.txt", kind: "report" }],
+        });
+        expect(result.checks).toContainEqual(
+          expect.objectContaining({
+            checkerId: "core.artifact_integrity",
+            verdict: "passed",
+            blocking: true,
+          }),
+        );
+        expect(result.artifacts).toMatchObject([{ status: "verified", verified: true }]);
+        expect(
+          fs.readFileSync(runtime.artifacts.resolveCasAbsolutePath(result.artifacts[0]!), "utf8"),
+        ).toBe("Read: declared CLI input");
+      },
+      {
+        resolveWorkerCommand: () => ({ command: process.execPath, args: [cliWorkerScript] }),
+      },
+    );
   });
 
   it("serializes overlapping patches from independent runtimes sharing file-backed SQLite", async () => {
@@ -1277,7 +1283,7 @@ describe("platform audit closure", () => {
     });
   });
 
-  it("reports enforced and advisory budgets consistently across MCP and HTTP", async () => {
+  it("reports enforced and advisory budgets consistently across MCP tool and resource", async () => {
     const conn = await connectControlMcp(tempDir());
     try {
       const expected = {
@@ -1293,19 +1299,6 @@ describe("platform audit closure", () => {
       if (!resource || !("text" in resource))
         throw new Error("Expected a JSON capability resource");
       expect(JSON.parse(resource.text).budgets).toEqual(expected);
-
-      const handle = createPlatformRouteHandler(conn.platform);
-      const url = new URL("http://localhost/api/platform/capabilities");
-      const response = { writeHead: vi.fn(), end: vi.fn<(body: string) => void>() };
-      expect(
-        await handle(
-          { method: "GET" } as IncomingMessage,
-          response as unknown as ServerResponse,
-          url,
-        ),
-      ).toBe(true);
-      expect(response.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
-      expect(JSON.parse(response.end.mock.calls[0]![0]).budgets).toEqual(expected);
     } finally {
       await conn.close();
     }
@@ -1360,29 +1353,32 @@ describe("platform audit closure", () => {
       vi.stubEnv("CODEX_HOME", configRoot);
       try {
         const codex = command("codex");
-        expect(codex.command).toBe("codex");
-        expect(codex.args).toEqual(
-          expect.arrayContaining(["--ephemeral", "--skip-git-repo-check", "--json"]),
-        );
-        expect(codex.args[codex.args.indexOf("-s") + 1]).toBe("workspace-write");
-        const config = codex.args.flatMap((arg, index) =>
-          arg === "-c" ? [codex.args[index + 1]!] : [],
-        );
-        expect(config).toEqual(
-          expect.arrayContaining([
-            'approval_policy="never"',
-            "features.memories=false",
-            "mcp_servers.videocreator_worker.enabled=true",
-            "mcp_servers.unrelated.enabled=false",
-            'mcp_servers."extra.tools".enabled=false',
-          ]),
-        );
-        expect(config.filter((entry) => entry.includes(".approval_mode=")).sort()).toEqual(
-          workerTools
-            .map((name) => `mcp_servers.videocreator_worker.tools.${name}.approval_mode="approve"`)
-            .sort(),
-        );
-        expect(config).not.toContain("mcp_servers.videocreator_worker.enabled=false");
+        try {
+          expect(codex.command).toBe("codex");
+          expect(codex.args).toEqual(
+            expect.arrayContaining(["--ephemeral", "--skip-git-repo-check", "--json"]),
+          );
+          expect(codex.args[codex.args.indexOf("-s") + 1]).toBe("workspace-write");
+          const profileName = codex.args[codex.args.indexOf("-p") + 1]!;
+          expect(profileName).toMatch(/^vc-worker-[a-f0-9]{10}$/);
+          expect(codex.args).not.toContain('approval_policy="never"');
+          const profilePath = path.join(configRoot, `${profileName}.config.toml`);
+          const profileToml = fs.readFileSync(profilePath, "utf8");
+          expect(profileToml).toContain('approval_policy = "never"');
+          expect(profileToml).toContain("memories = false");
+          expect(profileToml).toContain("omit_skill_descriptions = true");
+          expect(profileToml).toContain("[mcp_servers.unrelated]\nenabled = false");
+          expect(profileToml).toContain('[mcp_servers."extra.tools"]\nenabled = false');
+          expect(profileToml).toContain("[mcp_servers.videocreator_worker]\nenabled = true");
+          for (const name of workerTools) {
+            expect(profileToml).toContain(
+              `[mcp_servers.videocreator_worker.tools.${name}]\napproval_mode = "approve"`,
+            );
+          }
+          expect(profileToml).not.toContain("[mcp_servers.videocreator_worker]\nenabled = false");
+        } finally {
+          codex.cleanup?.();
+        }
       } finally {
         vi.unstubAllEnvs();
       }
@@ -1398,7 +1394,7 @@ describe("platform audit closure", () => {
       );
       for (const [flag, value] of Object.entries({
         "--output-format": "json",
-        "--mcp-config": bundle.mcpConfigPath,
+        "--mcp-config": path.join(bundle.workDir, "claude-mcp-config.json"),
         "--tools": "",
         "--permission-mode": "dontAsk",
         "--effort": "max",

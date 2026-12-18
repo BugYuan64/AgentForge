@@ -1,16 +1,20 @@
 import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { resolveRuntimeToolCommand } from "../../platform/config/index.js";
 import type {
   AdapterEnvironmentProbe,
+  AdapterPatchContext,
   AdapterTaskContext,
   AdapterTaskExecutionResult,
   AdapterToolProbe,
   CapabilityDeclaration,
   CheckResult,
   CheckScope,
+  CommittedTaskArtifact,
   CreationProject,
   DomainAdapter,
+  DomainPatchOperation,
   PlanTaskRecord,
   StagedOutputFile,
 } from "../../platform/contracts/index.js";
@@ -22,8 +26,7 @@ import {
   resolveContainedPlatformPath,
 } from "../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../platform/core/workspaceRegistry.js";
-import { embedMaterial } from "../../video/core/modelMaterial.js";
-import { resolveRuntimeToolCommand } from "../../video/core/pluginRegistry.js";
+import { embedMaterial, embedMaterialBuffer } from "../../video/core/modelMaterial.js";
 import { findPreset, resolvePresetFile } from "../../video/core/presetCatalog.js";
 import {
   MODELING_PROVIDER_IDS,
@@ -35,14 +38,21 @@ import {
 type Vector3 = [number, number, number];
 
 type ScenePatchModel = {
-  relativePath?: string;
-  materialId?: string;
+  artifactId: string;
+  relativePath: string;
+  materialId: string | null;
   scale?: Vector3;
   notes?: string;
 };
 
 type ScenePatchPayload = {
-  models?: Record<string, ScenePatchModel>;
+  models: Record<string, ScenePatchModel>;
+  copyModelArtifacts: Array<{
+    artifactId: string;
+    modelKey: string;
+    relativePath: string;
+    sha256: string;
+  }>;
   renderSettings?: {
     engine?: string;
     samples?: number;
@@ -549,39 +559,41 @@ export class ModelingDomainAdapter implements DomainAdapter {
   }
 
   private scenePatch(
-    context: AdapterTaskContext,
-    filename: string,
-  ): { patch: import("../../platform/contracts/index.js").DomainPatchOperation; modelKey: string } {
+    context: Pick<AdapterPatchContext, "project" | "task">,
+    artifact: CommittedTaskArtifact,
+  ): DomainPatchOperation {
     const { project, task } = context;
     const workspaceId = this.workspaceId(project, task);
     const modelKey = this.modelKey(task);
     const params = task.parameters;
-    const payload: ScenePatchPayload = {
-      models: {
-        [modelKey]: {
-          relativePath: normalizePlatformRelativePath(filename),
-        },
-      },
+    // Each version owns a content-addressed path, so a scene update can retain old GLBs.
+    const relativePath = normalizePlatformRelativePath(
+      `assets/models/${artifact.sha256}/${artifact.filename}`,
+    );
+    const model: ScenePatchModel = {
+      relativePath,
+      artifactId: artifact.id,
+      materialId: stringParameter(params, "materialId") ?? null,
     };
-    const materialId = stringParameter(params, "materialId");
+    const payload: ScenePatchPayload = {
+      models: { [modelKey]: model },
+      copyModelArtifacts: [
+        { artifactId: artifact.id, modelKey, relativePath, sha256: artifact.sha256 },
+      ],
+    };
     const scale = params.scale;
-    if (materialId) payload.models![modelKey]!.materialId = materialId;
     if (
       Array.isArray(scale) &&
       scale.length === 3 &&
       scale.every((value) => typeof value === "number" && Number.isFinite(value))
     ) {
-      payload.models![modelKey]!.scale = [
-        scale[0] as number,
-        scale[1] as number,
-        scale[2] as number,
-      ] as Vector3;
+      model.scale = [scale[0] as number, scale[1] as number, scale[2] as number] as Vector3;
     }
     const notes =
       typeof params.notes === "string" && params.notes.trim()
         ? params.notes.slice(0, 500)
         : undefined;
-    if (notes) payload.models![modelKey]!.notes = notes;
+    if (notes) model.notes = notes;
 
     const renderSettings: NonNullable<ScenePatchPayload["renderSettings"]> = {};
     if (typeof params.engine === "string" && params.engine.trim())
@@ -605,16 +617,29 @@ export class ModelingDomainAdapter implements DomainAdapter {
     if (Object.keys(renderSettings).length > 0) payload.renderSettings = renderSettings;
 
     return {
-      modelKey,
-      patch: {
-        workspaceKind: this.workspaceKind,
-        workspaceId,
-        patchKind: "modeling_scene_patch",
-        baseRevision: this.workspaceBaseRevision(project, workspaceId),
-        payload,
-        summary: `Register ${modelKey} in modeling workspace`,
-      },
+      workspaceKind: this.workspaceKind,
+      workspaceId,
+      patchKind: "modeling_scene_patch",
+      baseRevision: this.workspaceBaseRevision(project, workspaceId),
+      payload,
+      summary: `Register ${modelKey} in modeling workspace`,
     };
+  }
+
+  finalizeSubmissionPatches(input: AdapterPatchContext): DomainPatchOperation[] {
+    const { project, task, artifacts } = input;
+    if (
+      task.capability !== "modeling.generate_glb" &&
+      task.capability !== "modeling.apply_material"
+    ) {
+      return [];
+    }
+    const artifact = artifacts.find((entry) => entry.kind === "model_3d");
+    if (!artifact) throw new Error("Modeling task did not produce a model_3d artifact");
+    if (!/\.glb$/i.test(artifact.filename)) {
+      throw new Error(`Modeling task output '${artifact.filename}' is not a GLB artifact`);
+    }
+    return [this.scenePatch({ project, task }, artifact)];
   }
 
   probe(): AdapterEnvironmentProbe {
@@ -670,7 +695,7 @@ export class ModelingDomainAdapter implements DomainAdapter {
         ...defaults,
         capability: "modeling.apply_material",
         description:
-          "Embed a catalog PBR material in a preset GLB and bind it in the modeling scene.",
+          "Embed a catalog PBR material into an upstream staged GLB artifact or catalog preset GLB and bind it in the modeling scene.",
         outputKinds: ["model_3d"],
         mutatesWorkspace: true,
       },
@@ -711,13 +736,12 @@ export class ModelingDomainAdapter implements DomainAdapter {
         const result = await this.generateGlb(context, root, filename);
         logs = result.logs;
         metadata = { inspection: result.report };
-        const scene = this.scenePatch(context, filename);
-        patches = [scene.patch];
         metadata = {
           ...metadata,
-          modelKey: scene.modelKey,
-          modelingWorkspaceId: scene.patch.workspaceId,
+          modelKey: this.modelKey(context.task),
+          modelingWorkspaceId: this.workspaceId(context.project, context.task),
         };
+        patches = [];
         break;
       }
       case "modeling.render_still":
@@ -854,10 +878,27 @@ export class ModelingDomainAdapter implements DomainAdapter {
         `Selected modeling provider '${provider}' cannot run parameters intended for '${inferredProvider}'; add requiredFeatures or request the matching provider`,
       );
     }
-    if (capability === "modeling.apply_material" && (!presetId || !materialId)) {
-      throw new Error("modeling.apply_material requires presetModelId and materialId");
+    const stagedInputGlb =
+      capability === "modeling.apply_material" && !presetId
+        ? (() => {
+            try {
+              return this.inputGlb(context);
+            } catch {
+              return undefined;
+            }
+          })()
+        : undefined;
+    if (
+      capability === "modeling.apply_material" &&
+      (!materialId || (!presetId && !stagedInputGlb))
+    ) {
+      throw new Error(
+        "modeling.apply_material requires materialId and either a staged .glb input artifact or presetModelId",
+      );
     }
-    if (materialId && !presetId) throw new Error("materialId requires presetModelId");
+    if (capability !== "modeling.apply_material" && materialId && !presetId) {
+      throw new Error("materialId requires presetModelId");
+    }
     if (
       capability === "modeling.generate_glb" &&
       provider === MODELING_PROVIDER_IDS.blender &&
@@ -874,7 +915,18 @@ export class ModelingDomainAdapter implements DomainAdapter {
     const temporary = resolveContainedPlatformPath(root, `${platformShortId("model")}.glb`);
     let logs: string | undefined;
     try {
-      if (presetId) {
+      if (stagedInputGlb && materialId) {
+        const material = findPreset(repoRoot, "materials", materialId);
+        const bodyMaterialName = stringParameter(parameters, "bodyMaterialName");
+        fs.writeFileSync(
+          temporary,
+          embedMaterialBuffer(fs.readFileSync(stagedInputGlb), repoRoot, material, {
+            bodyMaterialName,
+            label: path.basename(stagedInputGlb),
+          }),
+          { flag: "wx" },
+        );
+      } else if (presetId) {
         if (materialId) {
           const model = findPreset(repoRoot, "models", presetId);
           const material = findPreset(repoRoot, "materials", materialId);

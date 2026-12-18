@@ -41,15 +41,13 @@ export function resolveContainedPath(rootDir: string, relativePath: string): str
   if (rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new PathSecurityError(`Path escapes workspace root: ${relativePath}`);
   }
-  // Ensure no existing ancestor inside root is a symlink
+  // Ensure no existing ancestor inside root is a symlink (including dangling symlinks)
   let cursor = resolvedRoot;
   for (const seg of safeRel.split("/")) {
     cursor = path.join(cursor, seg);
-    if (fs.existsSync(cursor)) {
-      const stat = fs.lstatSync(cursor);
-      if (stat.isSymbolicLink()) {
-        throw new PathSecurityError(`Symlink traversal rejected: ${relativePath}`);
-      }
+    const stat = fs.lstatSync(cursor, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+      throw new PathSecurityError(`Symlink traversal rejected: ${relativePath}`);
     }
   }
   return target;

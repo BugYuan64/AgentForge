@@ -25,7 +25,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "b83ab82353ed4fcbf6db5dcfd91c1ec1b97a5eeb5c7f4e536c073d8d31737e64"
+      "sha256": "b83ab82353ed4fcbf6db5dcfd91c1ec1b97a5eeb5c7f4e536c073d8d31737e64",
+      "summary": "A WebGL fragment shader layers blue-green aurora ribbons over a dark grid.",
+      "whyGood": "An ordered grid gives moving light a spatial anchor for technology titles and game menus.",
+      "tagsZh": [
+        "极光光幕",
+        "科技网格",
+        "深色背景"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "silk-fluid",
@@ -45,7 +57,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "bf0c65ad7f660bdb0a977cb98040b5f173070ac90ff93ddced1e334fa1fa91be"
+      "sha256": "bf0c65ad7f660bdb0a977cb98040b5f173070ac90ff93ddced1e334fa1fa91be",
+      "summary": "A WebGL fragment shader animates silk-like folds in violet, coral, and gold.",
+      "whyGood": "Moving rim highlights give product typography a sense of fabric depth without requiring a rendered cloth simulation.",
+      "tagsZh": [
+        "流体渐变",
+        "丝绸波纹",
+        "暖色背景"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "holo-foil",
@@ -65,7 +89,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "af70abd5d698ae896b9a02d43669efd04b6f5b552da6120c135f4752d3a94dce"
+      "sha256": "af70abd5d698ae896b9a02d43669efd04b6f5b552da6120c135f4752d3a94dce",
+      "summary": "A WebGL fragment shader renders rainbow diffraction, fine grain, and glints like holographic foil.",
+      "whyGood": "Time-varying color makes a packshot or title card feel like foil catching a moving light.",
+      "tagsZh": [
+        "全息箔",
+        "彩虹色散",
+        "包装光泽"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "halftone-field",
@@ -85,7 +121,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "fa381aad0487e7fde4512642eef000f30a2cd3605e314b921d348c45e6019e30"
+      "sha256": "fa381aad0487e7fde4512642eef000f30a2cd3605e314b921d348c45e6019e30",
+      "summary": "A WebGL fragment shader renders navy and red halftone dots on a warm paper-like ground.",
+      "whyGood": "Changing dot coverage gives flat graphics the tonal structure of print and stays legible at widescreen scale.",
+      "tagsZh": [
+        "印刷网点",
+        "丝网印刷",
+        "双色底纹"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "film-halo",
@@ -106,7 +154,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "45a67e5a0d5ca529208ab775fdca1143a2ad22bc409aee4206a0ac894527299c"
+      "sha256": "45a67e5a0d5ca529208ab775fdca1143a2ad22bc409aee4206a0ac894527299c",
+      "summary": "A WebGL fragment shader combines amber halation, grain, and light leaks on a dark field.",
+      "whyGood": "Localized warm glow makes an analog title bed with enough contrast for light-colored type.",
+      "tagsZh": [
+        "胶片光晕",
+        "漏光",
+        "暗部颗粒"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "ocean-caustics",
@@ -126,7 +186,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "c27c4a5b37025fae9a12121e5ed0185bdb761e905ebd4aea536c721de2f4a0f1"
+      "sha256": "c27c4a5b37025fae9a12121e5ed0185bdb761e905ebd4aea536c721de2f4a0f1",
+      "summary": "A WebGL fragment shader traces moving caustic strands across a turquoise water field.",
+      "whyGood": "Intersecting highlights offer a convincing pool-light cue for aquatic menus or titles without water geometry.",
+      "tagsZh": [
+        "水面焦散",
+        "蓝绿波纹",
+        "水下布景"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "terrain-ink",
@@ -146,7 +218,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "418bc427e63f2b7bab005728664fb878e1b2d5da2c86930a2e7218b1fb07ff2c"
+      "sha256": "418bc427e63f2b7bab005728664fb878e1b2d5da2c86930a2e7218b1fb07ff2c",
+      "summary": "A WebGL fragment shader draws green contour lines, red index lines, and subtle paper grain.",
+      "whyGood": "Accent contours organize dense linework for topographic graphics and outdoor route titles.",
+      "tagsZh": [
+        "地形等高线",
+        "地图底图",
+        "印刷纸纹"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "lens-bokeh",
@@ -166,7 +250,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "902804df2e1c4f3f52d50f3b8f558a4c04253e1b3422039f30554e6ec4e87e99"
+      "sha256": "902804df2e1c4f3f52d50f3b8f558a4c04253e1b3422039f30554e6ec4e87e99",
+      "summary": "A WebGL fragment shader floats blue and amber lens-bokeh lights against a dark night palette.",
+      "whyGood": "The soft-edged lights imply a city at night and leave room for prominent type without identifiable scenery.",
+      "tagsZh": [
+        "焦外光斑",
+        "夜景虚化",
+        "冷暖灯光"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "brushed-aluminium",
@@ -186,7 +282,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "e95477b7a625753c84b59041cd5ba108fc64f111621980e9d98a785025047966"
+      "sha256": "e95477b7a625753c84b59041cd5ba108fc64f111621980e9d98a785025047966",
+      "summary": "A WebGL fragment shader simulates cool aluminum with directional grain and shallow scratches.",
+      "whyGood": "Specular bands and fine streaks give hardware cards metallic depth in a single procedural background.",
+      "tagsZh": [
+        "拉丝铝",
+        "工业底纹",
+        "金属划痕"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "solar-eclipse",
@@ -206,7 +314,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "37af00cf938f1656a8590b09817bc2ddfbc068bc34efefe294da837256d13488"
+      "sha256": "37af00cf938f1656a8590b09817bc2ddfbc068bc34efefe294da837256d13488",
+      "summary": "A WebGL fragment shader sets a dark eclipse disc against stars and a warm corona.",
+      "whyGood": "The concentrated rim creates a built-in focal point for space titles or a dramatic menu reveal.",
+      "tagsZh": [
+        "日食",
+        "日冕",
+        "宇宙背景"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "signal-weave",
@@ -226,7 +346,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "4b32c2649faf2f59c4f68582281ca1402b21e34f5de96aa0072bcd1fc4aba2bd"
+      "sha256": "4b32c2649faf2f59c4f68582281ca1402b21e34f5de96aa0072bcd1fc4aba2bd",
+      "summary": "A WebGL fragment shader weaves cyan and gold oscillating signal lines on a dark background.",
+      "whyGood": "Layered waves read as an abstract audio or telemetry motif for scenes without a live data feed.",
+      "tagsZh": [
+        "信号波形",
+        "声波线条",
+        "青金配色"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "sumi-ridges",
@@ -247,7 +379,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "b29eac7cf55a27b18c62685272731d2a5603147fdd5fe6e3e11c9a95e6a27908"
+      "sha256": "b29eac7cf55a27b18c62685272731d2a5603147fdd5fe6e3e11c9a95e6a27908",
+      "summary": "A WebGL fragment shader builds misty ink-colored ridgelines over softly textured paper.",
+      "whyGood": "Layered silhouettes establish atmospheric depth for opening titles or painted landscape backdrops.",
+      "tagsZh": [
+        "水墨远山",
+        "薄雾",
+        "宣纸肌理"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "prism-split",
@@ -269,7 +413,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "0abea79af38116a5c96f4ba087a88e81afedd62c2ac93d70994c2a9afe8ba9eb"
+      "sha256": "0abea79af38116a5c96f4ba087a88e81afedd62c2ac93d70994c2a9afe8ba9eb",
+      "summary": "A two-input WebGL transition slides between frames with a chromatic prism split.",
+      "whyGood": "Color-channel displacement concentrates the visual accent around the wipe while the endpoints preserve both source frames.",
+      "tagsZh": [
+        "棱镜色散",
+        "通道错位",
+        "滑动转场"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ]
     },
     {
       "id": "ink-bleed",
@@ -291,7 +446,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "6bc710361d156c2d823996c104b576bd6f8d307a94cc9c4ac2789f1187a85028"
+      "sha256": "6bc710361d156c2d823996c104b576bd6f8d307a94cc9c4ac2789f1187a85028",
+      "summary": "A two-input WebGL transition reveals the next frame through an irregular ink-bleed mask.",
+      "whyGood": "The spreading boundary gives chapter changes an organic edge suited to paper, maps, and ink imagery.",
+      "tagsZh": [
+        "墨迹扩散",
+        "水墨转场",
+        "有机溶解"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ]
     },
     {
       "id": "cell-flip",
@@ -313,7 +479,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "892e33325cdb9f5709dd85d0afea24624962f9a453c5acb20b9ff19ffd77d941"
+      "sha256": "892e33325cdb9f5709dd85d0afea24624962f9a453c5acb20b9ff19ffd77d941",
+      "summary": "A two-input WebGL transition flips a mosaic of shaded tiles to reveal the next frame.",
+      "whyGood": "Staggered cell flips give modular UI or gallery scenes a cut that follows their tiled structure.",
+      "tagsZh": [
+        "马赛克翻转",
+        "网格转场",
+        "卡片翻面"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ]
     },
     {
       "id": "film-burn",
@@ -335,7 +512,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "6e04499a17ab2df53557038248f67d67e38a399547eb2f43be64b97a33896d7e"
+      "sha256": "6e04499a17ab2df53557038248f67d67e38a399547eb2f43be64b97a33896d7e",
+      "summary": "A two-input WebGL transition moves a warm, overexposed film burn across the cut.",
+      "whyGood": "Brightness swells during the transition and wanes toward its endpoints, giving vintage footage a clear edit accent.",
+      "tagsZh": [
+        "胶片灼烧",
+        "过曝边缘",
+        "复古转场"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ]
     },
     {
       "id": "scan-glitch",
@@ -357,7 +545,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "f3dacfb2265da7413284f0b8b737b4d05e45d040afc72229598ac2c36aee460b"
+      "sha256": "f3dacfb2265da7413284f0b8b737b4d05e45d040afc72229598ac2c36aee460b",
+      "summary": "A two-input WebGL transition briefly breaks the frame into digitally offset scan lines.",
+      "whyGood": "Localized line displacement sells a signal interruption in cyber or terminal sequences before the next image resolves.",
+      "tagsZh": [
+        "扫描错行",
+        "数字故障",
+        "信号转场"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ]
     }
   ]
 }

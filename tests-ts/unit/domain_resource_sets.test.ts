@@ -3,20 +3,29 @@ import { gameResourceSets } from "../../adapters/game/gameProviders.js";
 import {
   modelingGenerateProviderFromParameters,
   modelingGenerateResourceSet,
+  modelingResourceSets,
 } from "../../adapters/modeling/modelingProviders.js";
 import { videoResourceSets } from "../../adapters/video/videoProviders.js";
 
 describe("domain capability resource sets", () => {
-  it("publishes interchangeable providers for video and game capabilities", () => {
+  it("publishes interchangeable providers for video, modeling, and game capabilities", () => {
     expect(videoResourceSets().map((set) => set.id)).toEqual([
       "video.generate_clip",
       "video.render_output",
       "video.image",
       "video.compose",
+      "image.typeset",
+      "video.audio_analysis",
+      "video.manim",
     ]);
     expect(videoResourceSets().find((set) => set.id === "video.render_output")?.providers).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: "remotion-render-final" })]),
     );
+    expect(modelingResourceSets().map((set) => set.id)).toEqual([
+      "modeling.generate_model",
+      "modeling.apply_material",
+      "modeling.render_still",
+    ]);
     expect(gameResourceSets().map((set) => set.id)).toEqual([
       "game.scaffold",
       "game.import_asset",

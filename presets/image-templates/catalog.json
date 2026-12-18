@@ -30,7 +30,18 @@
         "brand": "FORM / AUDIO",
         "detail": "2026 · 秋季发布会"
       },
-      "sha256": "fd21837fbcd69db923572b23dbd2a00ce7d66c7eb129642f54324edf8030aefb"
+      "sha256": "fd21837fbcd69db923572b23dbd2a00ce7d66c7eb129642f54324edf8030aefb",
+      "summary": "A widescreen product-launch layout pairs Chinese headline typography with a warm ceramic speaker image.",
+      "whyGood": "Reserved copy space keeps the launch title and event details readable alongside the product silhouette.",
+      "tagsZh": [
+        "发布会主视觉",
+        "声学产品",
+        "工业极简"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "clay-market",
@@ -61,7 +72,17 @@
         "date": "04.18 — 04.19",
         "place": "河畔公园 · 温室广场"
       },
-      "sha256": "cf5ed3a59d641be945d955325348a50b62b7b15152dd75b5a12067d929cac574"
+      "sha256": "cf5ed3a59d641be945d955325348a50b62b7b15152dd75b5a12067d929cac574",
+      "summary": "A 3:4 market announcement sets playful Chinese display type above a pastel clay garden.",
+      "whyGood": "Distinct date and venue fields preserve the practical event information within an illustration-led card.",
+      "tagsZh": [
+        "小红书市集",
+        "黏土手作",
+        "竖版活动卡"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "creative-summit",
@@ -93,7 +114,18 @@
         "time": "14:00 — 18:00",
         "place": "东岸剧场 · 主厅"
       },
-      "sha256": "3824ea222a70fb135cb3c4fbe34ce7cf2b4852477b88b80500cf6e30f499a99d"
+      "sha256": "3824ea222a70fb135cb3c4fbe34ce7cf2b4852477b88b80500cf6e30f499a99d",
+      "summary": "A widescreen summit invitation pairs a blue pearl-metal visual with coordinated event typography.",
+      "whyGood": "Dedicated date, time, and venue slots turn the same design into an immediately usable event slide.",
+      "tagsZh": [
+        "科技峰会",
+        "会议邀请函",
+        "宽屏会场"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "amber-fragrance",
@@ -123,7 +155,18 @@
         "brand": "TERRE  D’OR",
         "detail": "琥珀调淡香精  /  50 mL"
       },
-      "sha256": "932316178989ee2923f0010a8a5e9685c22b0985297d064fee25f58c6b027307"
+      "sha256": "932316178989ee2923f0010a8a5e9685c22b0985297d064fee25f58c6b027307",
+      "summary": "A 9:16 fragrance ad layers serif typography over an amber bottle and diagonal afternoon light.",
+      "whyGood": "A clear upper copy area preserves the bottle and plinth for a legible product-first vertical composition.",
+      "tagsZh": [
+        "香水广告",
+        "琥珀玻璃",
+        "竖屏海报"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "jelly-class",
@@ -154,7 +197,18 @@
         "label": "Blender 材质课",
         "detail": "4 个参数控制通透度"
       },
-      "sha256": "3ab190657508eebf9c19068ecfa7d8c167a0ed629bcc897e49eebbc0ff66aa26"
+      "sha256": "3ab190657508eebf9c19068ecfa7d8c167a0ed629bcc897e49eebbc0ff66aa26",
+      "summary": "A widescreen Blender tutorial cover uses mint translucent forms and a bold Chinese headline.",
+      "whyGood": "Separate lesson and takeaway fields state the technique and its payoff at thumbnail scale.",
+      "tagsZh": [
+        "建模教程",
+        "果冻材质",
+        "视频封面"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "courtyard-journal",
@@ -185,7 +239,17 @@
         "issue": "第 08 期   ·   夏",
         "feature": "空间观察"
       },
-      "sha256": "70ff9aed7d553905a70644671f6713700895fe215c4880b75212dc82953e2c67"
+      "sha256": "70ff9aed7d553905a70644671f6713700895fe215c4880b75212dc82953e2c67",
+      "summary": "A portrait architectural magazine cover uses warm courtyard imagery and Chinese serif typography.",
+      "whyGood": "A masthead, issue line, and feature title establish an editorial hierarchy around the architectural image.",
+      "tagsZh": [
+        "建筑杂志",
+        "回廊光影",
+        "竖版刊物"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "silicon-compare",
@@ -228,7 +292,18 @@
         "firstD": "18 W",
         "secondD": "35 W"
       },
-      "sha256": "82c9ca2f5d980c86b2ed50c26cdca014c7b59b6eed6fd75386caf2e317008dcb"
+      "sha256": "82c9ca2f5d980c86b2ed50c26cdca014c7b59b6eed6fd75386caf2e317008dcb",
+      "summary": "A widescreen CPU comparison card combines purple hardware imagery with four paired specification rows.",
+      "whyGood": "Row-wise alignment keeps the two products directly comparable even when their values use different units.",
+      "tagsZh": [
+        "芯片对比",
+        "参数表",
+        "硬件评测"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "ink-folio",
@@ -259,7 +334,18 @@
         "date": "三月初八 至 四月初六",
         "venue": "溪山美术馆"
       },
-      "sha256": "8619669c8080e741d2ee0434a5aa17f4a0dccc83fa75b0a71de1ac6bb97c2c3e"
+      "sha256": "8619669c8080e741d2ee0434a5aa17f4a0dccc83fa75b0a71de1ac6bb97c2c3e",
+      "summary": "A tall cultural poster pairs vertical WenKai text with pale paper and layered ink mountains.",
+      "whyGood": "Vertical lettering can sit in the reference's reserved paper area while dates and venue stay independently replaceable.",
+      "tagsZh": [
+        "水墨海报",
+        "竖排书名",
+        "国风展览"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "swiss-press",
@@ -290,7 +376,17 @@
         "venue": "西岸设计馆 · 二层",
         "hours": "10:00 — 18:00"
       },
-      "sha256": "72eaa52b276210ca046ae1707f29b83cf8d5d43766b437ebef34a175efc29b3f"
+      "sha256": "72eaa52b276210ca046ae1707f29b83cf8d5d43766b437ebef34a175efc29b3f",
+      "summary": "A 3:4 exhibition design sets strong grid typography against red and black geometric print artwork.",
+      "whyGood": "Fixed positions for dates, opening hours, and location retain a clear reading order around the busy geometry.",
+      "tagsZh": [
+        "瑞士网格",
+        "几何印刷",
+        "展览排版"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "coastal-issue",
@@ -321,7 +417,18 @@
         "series": "海岸漫游记",
         "issue": "意大利 · 利古里亚"
       },
-      "sha256": "28fe652827354b924f2dacecc71a3969f9e752e1c9f3ac199f3b1a8715a9d851"
+      "sha256": "28fe652827354b924f2dacecc71a3969f9e752e1c9f3ac199f3b1a8715a9d851",
+      "summary": "A widescreen travel cover combines retro coast artwork with Chinese serif headline, series, and issue labels.",
+      "whyGood": "The quiet sea area gives title typography usable space and lets repeat episodes share a recognizable layout.",
+      "tagsZh": [
+        "海岸旅行",
+        "复古插画",
+        "横版封面"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "blueprint-cut",
@@ -355,7 +462,18 @@
         "partB": "二层楼板",
         "partC": "基础底板"
       },
-      "sha256": "2a00553c1afc55074090a3e614e4d30a56eba5b6d130e5f0cf1ce9ac1f47816a"
+      "sha256": "2a00553c1afc55074090a3e614e4d30a56eba5b6d130e5f0cf1ce9ac1f47816a",
+      "summary": "A widescreen engineering cover pairs an exploded building diagram with three named components.",
+      "whyGood": "Named part slots help connect a structural explainer to its diagram without preparing a separate legend layout.",
+      "tagsZh": [
+        "建筑蓝图",
+        "轴测分解",
+        "构件标注"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "telemetry-report",
@@ -389,7 +507,18 @@
         "altitude": "420 km",
         "period": "周期约 93 分钟"
       },
-      "sha256": "402e63b8b1f29e915a19039620875314f8e33e555a506c75948803fed9918842"
+      "sha256": "402e63b8b1f29e915a19039620875314f8e33e555a506c75948803fed9918842",
+      "summary": "A widescreen infographic places a prominent flight-speed readout beside an amber orbital visual.",
+      "whyGood": "Speed, altitude, and period have separate levels of emphasis, helping the audience identify the lead measurement quickly.",
+      "tagsZh": [
+        "轨道遥测",
+        "暗黑仪表",
+        "卫星科普"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "frequency-record",
@@ -419,7 +548,18 @@
         "artist": "午后乐团",
         "label": "HARMONICS"
       },
-      "sha256": "a84a5d4becb6935f8c76b2fcc5687c856a44c72f240bb133506c702f8f9242aa"
+      "sha256": "a84a5d4becb6935f8c76b2fcc5687c856a44c72f240bb133506c702f8f9242aa",
+      "summary": "A square music cover pairs radial silk-wave art with Chinese serif typography and an artist credit.",
+      "whyGood": "Names and credits have their own positions around the central wave, keeping the art intact at small cover sizes.",
+      "tagsZh": [
+        "专辑封面",
+        "放射声波",
+        "方形排版"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "platform-layers",
@@ -456,7 +596,18 @@
         "layerD": "资产层",
         "bodyD": "保存模型、字体和媒体文件"
       },
-      "sha256": "eefa6fb8d47c1367a29e8f8d0c215f4bbdfc352e491a12e3187d79503f4fa178"
+      "sha256": "eefa6fb8d47c1367a29e8f8d0c215f4bbdfc352e491a12e3187d79503f4fa178",
+      "summary": "A widescreen diagram presents a four-tier software stack with a named role and description for each layer.",
+      "whyGood": "The layer-by-layer mapping makes it easy to explain responsibilities while keeping spatial order apparent.",
+      "tagsZh": [
+        "系统架构",
+        "等距分层",
+        "技术图解"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "fern-notes",
@@ -487,7 +638,17 @@
         "collection": "自然观察手记",
         "place": "林下 · 雨后"
       },
-      "sha256": "accfa888fec272b84263e6621e7aef8658c6dffd5d082037cc35c2b095b1583f"
+      "sha256": "accfa888fec272b84263e6621e7aef8658c6dffd5d082037cc35c2b095b1583f",
+      "summary": "A square reading card combines cyanotype fern imagery with handwritten Chinese observation text.",
+      "whyGood": "A dedicated multiline copy field accommodates a short field note while the collection and place remain separate.",
+      "tagsZh": [
+        "蓝晒蕨叶",
+        "自然笔记",
+        "方形图文"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "trail-guide",
@@ -524,7 +685,18 @@
         "timeLabel": "预计用时",
         "notice": "虚构线路示例 · 仅作版式演示"
       },
-      "sha256": "a4aab31793bb80c9eda0ae523f6818efc2725f0364e673b7acee694120fba8be"
+      "sha256": "a4aab31793bb80c9eda0ae523f6818efc2725f0364e673b7acee694120fba8be",
+      "summary": "A vertical route guide centers a topographic map with fields for distance, ascent, and duration.",
+      "whyGood": "The three metric slots support fast route comparison on mobile while the map keeps its own visual space.",
+      "tagsZh": [
+        "徒步攻略",
+        "等高线路线",
+        "竖屏信息图"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "type-workshop",
@@ -557,7 +729,17 @@
         "venue": "工艺馆 · 版画室",
         "label": "周日工作坊"
       },
-      "sha256": "875698635f2aa60aa2c863673eba40414fe651d8d5a91dfef2ac6b58210fad55"
+      "sha256": "875698635f2aa60aa2c863673eba40414fe651d8d5a91dfef2ac6b58210fad55",
+      "summary": "A square workshop poster balances Bauhaus geometry with the title and scheduling information.",
+      "whyGood": "The geometric side and reserved copy side can be reused across classes with different titles and durations.",
+      "tagsZh": [
+        "包豪斯",
+        "构成课程",
+        "方形活动海报"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "desk-preview",
@@ -590,7 +772,18 @@
         "stepB": "比较渠道",
         "stepC": "定位流失环节"
       },
-      "sha256": "a6b44251ec16829427f4d020c73583f2fede27b8f6913ac842fe57affa271d8c"
+      "sha256": "a6b44251ec16829427f4d020c73583f2fede27b8f6913ac842fe57affa271d8c",
+      "summary": "A widescreen software demo cover combines a dashboard preview with three named tutorial steps.",
+      "whyGood": "Replaceable UI imagery and short step labels show both the interface and the lesson sequence in one frame.",
+      "tagsZh": [
+        "软件演示",
+        "截图封面",
+        "看板教程"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     }
   ]
 }

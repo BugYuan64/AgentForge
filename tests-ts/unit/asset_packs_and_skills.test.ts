@@ -27,7 +27,6 @@ import {
 } from "../../video/core/resourceLibrary.js";
 import { VideoWorkspace } from "../../video/core/workspace.js";
 import { createVideoMcpServer } from "../../video/mcp/server.js";
-import { createControlPlaneServer } from "../../video/server/app.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const tempDirs: string[] = [];
@@ -363,45 +362,29 @@ describe("external asset packs", () => {
     ).toEqual(glb);
   });
 
-  it("serves pack-filtered style anchors and PNG previews while rejecting catalog traversal", async () => {
+  it("resolves pack-filtered style anchors and PNG previews while rejecting catalog traversal", () => {
     const { root, configPath, multiPack, priorityPack, preview } = assetPackFixture();
     loadOrCreatePluginRegistry(root, configPath);
     expect(resolvePresetPreviewFile(root, "style-anchors", "external-anchor")).toBe(preview);
     expect(resolvePresetPreviewFile(root, "style-anchors", "traversal-anchor")).toBeUndefined();
-
-    const server = createControlPlaneServer({
-      repoRoot: root,
-      dataRoot: path.join(root, "workspace"),
-      pluginsConfigPath: configPath,
-      port: 0,
+    const multiFiltered = searchPresets(root, {
+      source: "style-anchors",
+      packId: multiPack.id,
+      assetPacks: [multiPack, priorityPack],
     });
-    const baseUrl = await server.listen();
-    try {
-      const catalogUrl = `${baseUrl}/api/presets?source=style-anchors`;
-      const catalog = await fetch(`${catalogUrl}&packId=${multiPack.id}`);
-      expect(catalog.status).toBe(200);
-      expect(await catalog.json()).toMatchObject({
-        matchedCount: 2,
-        items: [
-          { id: "external-anchor", packId: multiPack.id, packName: multiPack.name },
-          { id: "traversal-anchor", packId: multiPack.id, packName: multiPack.name },
-        ],
-      });
-      const otherPack = await fetch(`${catalogUrl}&packId=${priorityPack.id}`);
-      expect(otherPack.status).toBe(200);
-      expect(await otherPack.json()).toMatchObject({ matchedCount: 0, items: [] });
-
-      const previewUrl = `${baseUrl}/api/preset-preview/style-anchors`;
-      const image = await fetch(`${previewUrl}/external-anchor`);
-      expect(image.status).toBe(200);
-      expect(image.headers.get("content-type")).toBe("image/png");
-      expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
-      const traversal = await fetch(`${previewUrl}/traversal-anchor`);
-      expect(traversal.status).toBe(404);
-      await traversal.text();
-    } finally {
-      await server.close();
-    }
+    expect(multiFiltered).toMatchObject({
+      matchedCount: 2,
+      items: [
+        { id: "external-anchor", packId: multiPack.id, packName: multiPack.name },
+        { id: "traversal-anchor", packId: multiPack.id, packName: multiPack.name },
+      ],
+    });
+    const priorityFiltered = searchPresets(root, {
+      source: "style-anchors",
+      packId: priorityPack.id,
+      assetPacks: [multiPack, priorityPack],
+    });
+    expect(priorityFiltered).toMatchObject({ matchedCount: 0, items: [] });
   });
 });
 

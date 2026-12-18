@@ -23,6 +23,7 @@ import {
 import { platformShortId } from "../core/hash.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
 import type { PlatformRuntime } from "../orchestration/index.js";
+import { buildMcpErrorResult } from "./errorEnvelope.js";
 import { PLATFORM_CONTROL_TOOLS, type PlatformControlToolName } from "./policy.js";
 
 const optionalId = EntityIdSchema.optional();
@@ -34,14 +35,14 @@ function required<T>(value: T | undefined, field: string): T {
   return value;
 }
 
-async function respond(action: () => unknown): Promise<CallToolResult> {
+async function respond(
+  toolName: PlatformControlToolName,
+  action: () => unknown,
+): Promise<CallToolResult> {
   try {
     return { content: [{ type: "text", text: JSON.stringify(await action(), null, 2) }] };
   } catch (error) {
-    return {
-      isError: true,
-      content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
-    };
+    return buildMcpErrorResult(error, toolName);
   }
 }
 
@@ -83,8 +84,7 @@ export function registerPlatformControlTools(
   function events(filter: Parameters<typeof store.listPlatformEvents>[0] = {}) {
     const { afterSeq, limit = 100, ...scope } = filter;
     if (afterSeq !== undefined) return store.listPlatformEvents({ ...scope, afterSeq, limit });
-    // The store orders events from oldest to newest. An unbounded query lets us take the tail.
-    return store.listPlatformEvents({ ...scope, limit: -1 }).slice(-limit);
+    return store.listPlatformEvents({ ...scope, limit, order: "desc" }).reverse();
   }
 
   function planForProject(planId: string, projectId?: string) {
@@ -132,7 +132,7 @@ export function registerPlatformControlTools(
     action: (input: z.output<z.ZodObject<Shape>>) => unknown,
   ) {
     server.registerTool(name, { description, inputSchema: z.object(inputSchema) }, (input) =>
-      respond(() => action(input)),
+      respond(name, () => action(input)),
     );
     registered.push(name);
     options?.onToolRegistered?.(name);
@@ -159,7 +159,10 @@ export function registerPlatformControlTools(
   register(
     PLATFORM_CONTROL_TOOLS[0],
     "Inspect supported workspace capabilities, adapter probes and active execution leases.",
-    { workspaceKind: WorkspaceKindSchema.optional(), includeTemplates: z.boolean().optional() },
+    {
+      workspaceKind: WorkspaceKindSchema.optional().describe("Filter by workspace kind."),
+      includeTemplates: z.boolean().optional().describe("Include reusable plan templates."),
+    },
     ({ workspaceKind, includeTemplates }) => {
       const snapshot = capabilities();
       return {
@@ -194,12 +197,23 @@ export function registerPlatformControlTools(
     PLATFORM_CONTROL_TOOLS[1],
     "Create or retrieve a creation project and manage its deliverables.",
     {
-      action: z.enum(["create", "get", "list", "update_deliverables"]),
-      projectId: optionalId,
-      name: CreationProjectSchema.shape.name.optional(),
-      goal: CreationProjectSchema.shape.goal.optional(),
-      workspaceKinds: CreationProjectSchema.shape.workspaceKinds.optional(),
-      deliverables: z.array(DeliverableSpecSchema).optional(),
+      action: z
+        .enum(["create", "get", "list", "update_deliverables"])
+        .describe("Project operation."),
+      projectId: optionalId.describe("Project ID. Generated on create when omitted."),
+      name: CreationProjectSchema.shape.name
+        .optional()
+        .describe("Project name required on create."),
+      goal: CreationProjectSchema.shape.goal
+        .optional()
+        .describe("Project goal required on create."),
+      workspaceKinds: CreationProjectSchema.shape.workspaceKinds
+        .optional()
+        .describe("Workspace kinds to initialize on create."),
+      deliverables: z
+        .array(DeliverableSpecSchema)
+        .optional()
+        .describe("Complete deliverable list."),
       status: CreationProjectStatusSchema.optional(),
     },
     (input) => {
@@ -274,32 +288,42 @@ export function registerPlatformControlTools(
     PLATFORM_CONTROL_TOOLS[2],
     "Manage plans, task revisions and reusable plan templates.",
     {
-      action: z.enum([
-        "create",
-        "get",
-        "list",
-        "append_tasks",
-        "replace_pending",
-        "cancel_task",
-        "retry_task",
-        "save_template",
-        "instantiate_template",
-      ]),
-      projectId: optionalId,
-      planId: optionalId,
-      title: PlanSchema.shape.title.optional(),
-      tasks: z.array(PlanTaskInputSchema).optional(),
-      taskId: optionalId,
+      action: z
+        .enum([
+          "create",
+          "get",
+          "list",
+          "append_tasks",
+          "replace_pending",
+          "cancel_task",
+          "retry_task",
+          "save_template",
+          "instantiate_template",
+        ])
+        .describe("Plan, task, or template operation."),
+      projectId: optionalId.describe("Project scope. Required to create or instantiate a plan."),
+      planId: optionalId.describe("Plan ID. Generated on create when omitted."),
+      title: PlanSchema.shape.title.optional().describe("Plan title required on create."),
+      tasks: z
+        .array(PlanTaskInputSchema)
+        .optional()
+        .describe("Tasks to create, append, or replace."),
+      taskId: optionalId.describe("Task to cancel or retry."),
       author: PlanRevisionSchema.shape.author.optional(),
       reason: PlanRevisionSchema.shape.reason.optional(),
       basedOnCheckIds: PlanRevisionSchema.shape.basedOnCheckIds.optional(),
       cancelRunningReplaced: z.boolean().optional(),
-      templateId: optionalId,
-      templateName: PlanTemplateSchema.shape.name.optional(),
+      templateId: optionalId.describe("Template to use or ID of the new template."),
+      templateName: PlanTemplateSchema.shape.name
+        .optional()
+        .describe("Name required when saving a template."),
       description: PlanTemplateSchema.shape.description.optional(),
       tags: PlanTemplateSchema.shape.tags.optional(),
-      parameterOverrides: z.record(z.string(), objectRecord).optional(),
-      activate: z.boolean().optional(),
+      parameterOverrides: z
+        .record(z.string(), objectRecord)
+        .optional()
+        .describe("Task parameters to override when instantiating a template, keyed by task ID."),
+      activate: z.boolean().optional().describe("Activate the created or instantiated plan."),
     },
     async (input) => {
       const { action, projectId, title, author, reason, basedOnCheckIds, templateId, activate } =
@@ -380,23 +404,37 @@ export function registerPlatformControlTools(
     PLATFORM_CONTROL_TOOLS[3],
     "Start, advance, inspect, cancel or recover platform execution.",
     {
-      action: z.enum([
-        "start",
-        "tick",
-        "run_until_settled",
-        "status",
-        "cancel_plan",
-        "cancel_task",
-        "recover",
-      ]),
-      planId: optionalId,
-      projectId: optionalId,
-      taskId: optionalId,
-      reason: PlanRevisionSchema.shape.reason.optional(),
-      detach: z.boolean().optional(),
-      timeoutMs: positiveInteger.max(2_147_483_647).optional(),
-      afterSeq: z.number().int().nonnegative().safe().optional(),
-      limit: positiveInteger.optional(),
+      action: z
+        .enum([
+          "start",
+          "tick",
+          "run_until_settled",
+          "status",
+          "cancel_plan",
+          "cancel_task",
+          "recover",
+        ])
+        .describe("Execution operation."),
+      planId: optionalId.describe("Plan to operate on."),
+      projectId: optionalId.describe("Project scope. Uses its active plan if planId is omitted."),
+      taskId: optionalId.describe("Task to cancel."),
+      reason: PlanRevisionSchema.shape.reason.optional().describe("Reason for cancellation."),
+      detach: z
+        .boolean()
+        .optional()
+        .describe("Start a detached coordinator when starting the plan."),
+      timeoutMs: positiveInteger
+        .max(2_147_483_647)
+        .optional()
+        .describe("Wait limit for run_until_settled in milliseconds."),
+      afterSeq: z
+        .number()
+        .int()
+        .nonnegative()
+        .safe()
+        .optional()
+        .describe("Return events after this sequence number."),
+      limit: positiveInteger.optional().describe("Maximum number of events to return."),
     },
     async ({ action, planId, projectId, taskId, reason, detach, timeoutMs, afterSeq, limit }) => {
       if (action === "recover") return coordinator.recoverOrphanedState();
@@ -444,33 +482,40 @@ export function registerPlatformControlTools(
     PLATFORM_CONTROL_TOOLS[4],
     "Inspect or decide on artifacts, record reviews, and register direct deliverables.",
     {
-      action: z.enum([
-        "list",
-        "get",
-        "inspect",
-        "accept",
-        "reject",
-        "record_review",
-        "register_direct",
-      ]),
-      projectId: optionalId,
-      artifactId: optionalId,
-      kind: ArtifactSchema.shape.kind.optional(),
-      status: ArtifactStatusSchema.optional(),
-      expectedPlanRevision: positiveInteger.optional(),
-      expectedInputHashes: z.record(EntityIdSchema, Sha256Schema).optional(),
-      deliverableId: optionalId,
+      action: z
+        .enum(["list", "get", "inspect", "accept", "reject", "record_review", "register_direct"])
+        .describe("Artifact or review operation."),
+      projectId: optionalId.describe("Project scope. Required for direct registration."),
+      artifactId: optionalId.describe("Artifact to retrieve, inspect, review, or decide on."),
+      kind: ArtifactSchema.shape.kind.optional().describe("Artifact kind to filter or register."),
+      status: ArtifactStatusSchema.optional().describe("Filter listed artifacts by status."),
+      expectedPlanRevision: positiveInteger
+        .optional()
+        .describe("Plan revision required for acceptance, if supplied."),
+      expectedInputHashes: z
+        .record(EntityIdSchema, Sha256Schema)
+        .optional()
+        .describe("Expected SHA-256 digests by input artifact ID when accepting."),
+      deliverableId: optionalId.describe("Deliverable to associate with the accepted artifact."),
       note: ArtifactSchema.shape.decisionNote,
       reviewer: z.string().min(1).max(80).optional(),
-      verdict: z.enum(["passed", "failed"]).optional(),
-      summary: CheckResultSchema.shape.summary.optional(),
+      verdict: z.enum(["passed", "failed"]).optional().describe("Result of the recorded review."),
+      summary: CheckResultSchema.shape.summary
+        .optional()
+        .describe("Summary of the recorded review."),
       blocking: z.boolean().optional(),
       planId: optionalId,
       taskId: optionalId,
       attemptId: optionalId,
       metrics: objectRecord.optional(),
-      sourcePath: z.string().min(1).optional(),
-      filename: ArtifactSchema.shape.filename.optional(),
+      sourcePath: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Local file to register as a direct artifact."),
+      filename: ArtifactSchema.shape.filename
+        .optional()
+        .describe("Artifact filename. Defaults to the source basename."),
       metadata: objectRecord.optional(),
     },
     (input) => {
@@ -537,7 +582,12 @@ export function registerPlatformControlTools(
   register(
     PLATFORM_CONTROL_TOOLS[5],
     "Apply an optimistic-lock domain patch to a project workspace.",
-    { projectId: EntityIdSchema, patch: DomainPatchOperationSchema },
+    {
+      projectId: EntityIdSchema.describe("Project that owns the target workspace."),
+      patch: DomainPatchOperationSchema.describe(
+        "Domain patch with the workspace ID and base revision.",
+      ),
+    },
     async ({ projectId, patch }) => {
       const result = await workspaces.applyDomainPatch(projectId, patch);
       return result.ok

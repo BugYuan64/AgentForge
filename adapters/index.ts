@@ -1,9 +1,11 @@
 import path from "node:path";
 import {
+  type CliWorkerCommandResolver,
   createPlatformRuntime,
   type ExternalWorkerExecutor,
   type PlatformRuntime,
 } from "../platform/orchestration/index.js";
+import { seedBuiltInPlanTemplates } from "../platform/orchestration/planTemplates.js";
 import type { QcVerifier } from "../video/core/qc.js";
 import type { VideoRenderer } from "../video/core/renderer.js";
 import type { VideoWorkspace } from "../video/core/workspace.js";
@@ -11,7 +13,7 @@ import { GameDomainAdapter, type GodotProbeOptions } from "./game/gameAdapter.js
 import { gameResourceSets } from "./game/gameProviders.js";
 import { GameDomainWorkspaceHandler } from "./game/gameWorkspace.js";
 import { ModelingDomainAdapter } from "./modeling/modelingAdapter.js";
-import { modelingGenerateResourceSet } from "./modeling/modelingProviders.js";
+import { modelingResourceSets } from "./modeling/modelingProviders.js";
 import { ModelingDomainWorkspaceHandler } from "./modeling/modelingWorkspace.js";
 import { VideoDomainAdapter } from "./video/videoAdapter.js";
 import { videoResourceSets } from "./video/videoProviders.js";
@@ -35,13 +37,14 @@ export function createDefaultPlatformRuntime(options: {
   qcVerifier: QcVerifier;
   godotProbeOptions?: GodotProbeOptions;
   workerExecutor?: ExternalWorkerExecutor;
+  resolveWorkerCommand?: CliWorkerCommandResolver;
   executorLimits?: Record<string, number>;
   ownerId?: string;
 }): PlatformRuntime {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = path.resolve(options.dataRoot);
   const { videoWorkspace, renderer, qcVerifier } = options;
-  return createPlatformRuntime({
+  const runtime = createPlatformRuntime({
     repoRoot,
     dataRoot,
     workspaceHandlers: [
@@ -55,9 +58,12 @@ export function createDefaultPlatformRuntime(options: {
       new GameDomainAdapter({ repoRoot, dataRoot, probeOptions: options.godotProbeOptions }),
     ],
     daemonScriptPath: path.resolve(repoRoot, "adapters/daemon.ts"),
-    resourceSets: [modelingGenerateResourceSet(), ...videoResourceSets(), ...gameResourceSets()],
+    resourceSets: [...modelingResourceSets(), ...videoResourceSets(), ...gameResourceSets()],
     workerExecutor: options.workerExecutor,
+    resolveWorkerCommand: options.resolveWorkerCommand,
     executorLimits: options.executorLimits,
     ownerId: options.ownerId,
   });
+  seedBuiltInPlanTemplates(runtime.store);
+  return runtime;
 }

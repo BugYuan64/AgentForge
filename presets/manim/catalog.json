@@ -19,7 +19,18 @@
       "relativePath": "presets/manim/gradient-descent.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "10e4bcfe161ec9391d41553c568979e416c3804725cfc7ad1e2ddfc014299c4b"
+      "sha256": "10e4bcfe161ec9391d41553c568979e416c3804725cfc7ad1e2ddfc014299c4b",
+      "summary": "A Manim explainer animates gradient descent as successive updates on a plotted objective.",
+      "whyGood": "Showing the updates against the loss curve makes it easier to connect step direction with decreasing loss.",
+      "tagsZh": [
+        "梯度下降",
+        "最优化",
+        "损失曲线"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "binary-search",
@@ -35,7 +46,18 @@
       "relativePath": "presets/manim/binary-search.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "677f058c7ed0e5e2dccf3ea3878ed1cf00bb2c548eee4b43c7a31f36c412e1bc"
+      "sha256": "677f058c7ed0e5e2dccf3ea3878ed1cf00bb2c548eee4b43c7a31f36c412e1bc",
+      "summary": "A Manim scene animates binary search through a sorted row of array cells.",
+      "whyGood": "Successive interval changes show exactly which half is discarded after a comparison.",
+      "tagsZh": [
+        "二分查找",
+        "有序数组",
+        "算法可视化"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "riemann-sum",
@@ -51,7 +73,18 @@
       "relativePath": "presets/manim/riemann-sum.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "463f2d297f97e53d34dd88ec0332be2fa50e9ecb193ce101eb817dc73851b2ae"
+      "sha256": "463f2d297f97e53d34dd88ec0332be2fa50e9ecb193ce101eb817dc73851b2ae",
+      "summary": "A Manim calculus scene approximates area beneath a curve with midpoint rectangles.",
+      "whyGood": "Going from coarse to finer subdivisions makes the improvement in the approximation visible.",
+      "tagsZh": [
+        "黎曼和",
+        "中点法",
+        "定积分"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "softmax",
@@ -68,7 +101,18 @@
       "relativePath": "presets/manim/softmax.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "2d1d9c60492c14b91d0da3824cf858b7f31fc7e9f0f41b52a249e9cbd8a2e566"
+      "sha256": "2d1d9c60492c14b91d0da3824cf858b7f31fc7e9f0f41b52a249e9cbd8a2e566",
+      "summary": "A Manim explainer uses changing probability bars to visualize softmax temperature.",
+      "whyGood": "Keeping logits fixed while changing temperature isolates the effect on the probability distribution.",
+      "tagsZh": [
+        "温度参数",
+        "概率分布",
+        "大模型科普"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "vector-projection",
@@ -85,7 +129,18 @@
       "relativePath": "presets/manim/vector-projection.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "2be82302e0d1d20d9ce6ea948aea7e981c58c7900024b9b7ef640f0932192054"
+      "sha256": "2be82302e0d1d20d9ce6ea948aea7e981c58c7900024b9b7ef640f0932192054",
+      "summary": "A Manim geometry scene draws a vector and its projection onto another direction.",
+      "whyGood": "The visible projection construction connects the computed component to its geometric meaning.",
+      "tagsZh": [
+        "向量投影",
+        "点积",
+        "线性代数"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "breadth-first",
@@ -101,7 +156,18 @@
       "relativePath": "presets/manim/breadth-first.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "c475f25d032ee4c516e04e383324d01cd2e238b8568d5c04097316cb16cecd76"
+      "sha256": "c475f25d032ee4c516e04e383324d01cd2e238b8568d5c04097316cb16cecd76",
+      "summary": "A Manim graph animation steps through breadth-first search in visit order.",
+      "whyGood": "Watching nodes expand by distance makes the level-order behavior of an unweighted traversal easy to follow.",
+      "tagsZh": [
+        "广度优先",
+        "图遍历",
+        "算法动画"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "unit-circle",
@@ -117,7 +183,18 @@
       "relativePath": "presets/manim/unit-circle.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "9bcaa45433d93a35817ce5a73153f21d95b230f712b1b31cd91cdf465dd5e188"
+      "sha256": "9bcaa45433d93a35817ce5a73153f21d95b230f712b1b31cd91cdf465dd5e188",
+      "summary": "A Manim scene relates a moving point on a unit circle to a plotted sine wave.",
+      "whyGood": "Showing the two constructions together connects the wave height to the point's vertical coordinate.",
+      "tagsZh": [
+        "单位圆",
+        "正弦函数",
+        "三角函数动画"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "convolution",
@@ -134,7 +211,18 @@
       "relativePath": "presets/manim/convolution.py",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "215675a9d3facb9f2e5403ce3327f75232e1471750af8277aec18176eab71a85"
+      "sha256": "215675a9d3facb9f2e5403ce3327f75232e1471750af8277aec18176eab71a85",
+      "summary": "A Manim animation shows a convolution kernel moving across an input grid.",
+      "whyGood": "Stepwise kernel movement ties each output position to its contributing input neighborhood.",
+      "tagsZh": [
+        "滑动卷积",
+        "卷积核",
+        "神经网络科普"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     }
   ]
 }

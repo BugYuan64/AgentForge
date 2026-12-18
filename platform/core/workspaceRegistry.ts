@@ -12,6 +12,7 @@ import {
   DomainPatchResultSchema,
   type DomainWorkspaceHandler,
   EntityIdSchema,
+  type WorkspaceArtifactResolver,
   type WorkspaceCommitRecord,
   type WorkspaceKind,
   WorkspaceKindSchema,
@@ -116,6 +117,8 @@ type PatchBatchInput = PatchOptions & {
   projectId: string;
   patches: DomainPatchOperation[];
   preCommitCheck?: (candidateWorkspaceRoots: Record<string, string>) => Promise<void> | void;
+  /** Optional immutable artifact resolver used by domain patches that copy CAS objects into workspaces. */
+  resolveArtifact?: WorkspaceArtifactResolver;
 };
 
 type WorkspaceHandler = DomainWorkspaceHandler & {
@@ -645,7 +648,14 @@ export class WorkspaceRegistry {
           if ((candidateRoot !== undefined) !== candidateMode) continue;
           const { handler } = targets.get(key)!;
           const previous = refs.get(key)!;
-          const result = await this.applyPatch(handler, project, patch, previous, candidateRoot);
+          const result = await this.applyPatch(
+            handler,
+            project,
+            patch,
+            previous,
+            candidateRoot,
+            input.resolveArtifact,
+          );
           if (!result.ok) return { index, result };
           refs.set(key, { ...previous, revision: result.newRevision });
           project = this.withWorkspaceRefs(project, refs);
@@ -959,6 +969,7 @@ export class WorkspaceRegistry {
     patch: DomainPatchOperation,
     previous: WorkspaceRef,
     candidateRoot?: string,
+    resolveArtifact?: WorkspaceArtifactResolver,
   ): Promise<DomainPatchResult> {
     const revision = candidateRoot
       ? (handler.getRevisionAtRoot?.(project, patch.workspaceId, candidateRoot) ??
@@ -966,7 +977,7 @@ export class WorkspaceRegistry {
       : handler.getRevision(project, patch.workspaceId);
     if (patch.baseRevision !== revision) return revisionConflict(patch, revision);
     const resultAtRoot = candidateRoot
-      ? await handler.applyPatchAtRoot!(project, patch, candidateRoot)
+      ? await handler.applyPatchAtRoot!(project, patch, candidateRoot, resolveArtifact)
       : await handler.applyPatch(project, patch);
     const parsed = DomainPatchResultSchema.safeParse(resultAtRoot);
     if (!parsed.success) {

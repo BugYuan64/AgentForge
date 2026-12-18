@@ -1,7 +1,10 @@
 import fs from "node:fs";
+import path from "node:path";
+import { auditWorkerRun, type WorkerAuditSummary } from "../../../platform/workers/index.js";
 import {
   ASPECT_DIMENSIONS,
   COMPONENT_CATALOG,
+  CreativeProposalBundleSchema,
   type ExecutorDefinition,
   ProjectIdSchema,
   type ProjectState,
@@ -28,31 +31,87 @@ const reviewSchema = VisualReviewReportSchema.pick({
 });
 const outputInstructions: Record<WorkerRole, string> = {
   director:
-    'Return {"summary":"...","storyboard":{...}} with the complete storyboard, using valid template props and preserving authored shots when revising.',
+    'Return {"summary":"...","storyboard":{...}} with the complete storyboard, using valid template props and preserving authored shots when revising. Vary shot scale and camera angle deliberately; keep every shot consistent with the styleBible.',
   template_filler:
     'Return {"summary":"...","shotPropsPatch":{...}} with schema-valid props for the assigned template shot.',
   shot_coder:
     'Return {"summary":"...","customShotCode":"..."} containing a complete TSX component exported as `export const CustomShot: React.FC<{ shot: any; theme: any; assetDataUris?: Record<string, string> }>`. Allowed imports: react, remotion, videocreator/primitives, @remotion/transitions, @remotion/captions, @remotion/shapes, @remotion/paths, @remotion/noise, @remotion/media-utils, lucide-react, three, @remotion/three, @react-three/fiber. Drive all motion deterministically by frame (no CSS transition/keyframes).',
   visual_reviewer:
-    'Return {"review":{"verdict":"approve or revise","summary":"...","issues":[],"affectedShotIds":[]}}. Each issue has shotId, severity (blocking or suggestion), category (layout, legibility, timing, brand, content, or other), message and suggestedFix. Use only existing shot IDs. Failed machine QC requires revision.',
+    'Return {"review":{"verdict":"approve or revise","summary":"...","issues":[],"affectedShotIds":[]}}. Each issue has shotId, severity (blocking or suggestion), category (layout, legibility, timing, brand, content, or other), message and suggestedFix. Use only existing shot IDs. Judge frame/metric evidence against legibility, material/surface craft, shot variation, and reference/spec alignment; never invent unsupported defects. Failed machine QC requires revision.',
 };
 
-export function buildRolePrompt(req: RoleExecutionRequest, localFiles = false): string {
+const ideationInstructions = [
+  "Create a CreativeProposalBundleSchema-compliant bundle with schemaVersion 1, domain (video, image, modeling, or game), and briefSummary.",
+  "Provide 3 to 6 proposals with unique IDs and genuinely distinct styleDirection and flowStructure. Each option has id, title, styleDirection, flowStructure (2 to 16 steps), differentiators (2 to 8 items), toolingAndAssets (1 to 12 items), tradeoffs, and optional estimatedEffort (low, medium, or high).",
+  "Require thematicLens, visualWorld, and authoringMode in every proposal. Root one or two options in a relevant cultural tradition, historical setting, or physical object world to give the concepts concrete visual anchors.",
+  "Specify visualWorld.medium, semanticColorPairs (hex colors or two-stop gradients), typographyVoice, and recurringSymbols. Choose preset_accelerated, hybrid_ai_plus_code, or bespoke_custom_world for authoringMode. Include at least one hybrid or bespoke option with a look independent of existing template skins.",
+  "Concept-First, Library-Second (anti-template-gravity). Never force a cultural myth, historical scroll, or bespoke diorama into dark SaaS cards because presets lean that way. For video, carry the original world through themeOverrides and StyleBible, with custom TSX or hybrid AI art animated with Remotion parallax. Borrow transferable craft from the library.",
+  "Set recommendedProposalId to the ID of one option and compare the options in comparisonSummary.",
+  "Include 0 to 3 concise openQuestions for the user, each with id, question, and whyItMatters. A question may include defaultChoice and 2 to 6 options.",
+].join(" ");
+
+export function buildRolePrompt(
+  req: RoleExecutionRequest,
+  localFiles = false,
+  inlineStoryboard = !localFiles || !req.bundle.snapshotPath,
+): string {
   const { role, projectId, shotId, round, brief, project, qcReport, previousIssues } = req;
   const { shots, ...storyboard } = project.storyboard;
+  const ideation = role === "director" && req.directorMode === "ideation";
+  const output = ideation
+    ? `${ideationInstructions} ${
+        localFiles && !inlineStoryboard
+          ? 'Write the bundle to output/proposals.json and return {"summary":"...","outputFile":"output/proposals.json"}.'
+          : 'Return {"summary":"...","proposals":{...}} with the complete bundle.'
+      }`
+    : outputInstructions[role];
+  const fileTarget =
+    role === "shot_coder"
+      ? "output/shot.tsx"
+      : role === "director"
+        ? "output/storyboard.json"
+        : role === "template_filler"
+          ? "output/props-patch.json"
+          : "output/review.json";
   return [
     `Role ${role}, project ${projectId}, round ${round}${shotId ? `, shot ${shotId}` : ""}.`,
     ...(localFiles
       ? [
           "Read AGENTS.md and TASK_BRIEF.md in the worker directory.",
+          ...(req.bundle.snapshotPath
+            ? [
+                "Read staged context in context/storyboard.snapshot.json and context/assets.manifest.json.",
+              ]
+            : []),
+          ...(req.bundle.previousShotPath
+            ? ["Revise the existing custom shot staged at context/previous-shot.tsx."]
+            : []),
           ...req.bundle.skillPaths.map((filename) => `Read the assigned skill at ${filename}.`),
           ...(req.contactSheetPath ? [`Review the contact sheet at ${req.contactSheetPath}.`] : []),
-          "Return proposed changes in your final response. The orchestrator applies them; use project tools only for inspection.",
+          ...(req.bundle.stagedAttachmentPaths?.length
+            ? [
+                `Inspect staged attachments: ${req.bundle.stagedAttachmentPaths.map((p) => path.relative(req.bundle.workerDir, p).replaceAll("\\", "/")).join(", ")}.`,
+              ]
+            : []),
+          ...(ideation
+            ? []
+            : [
+                inlineStoryboard
+                  ? "Return proposed changes in your final JSON response. The orchestrator applies them centrally."
+                  : `Write your deliverable to ${fileTarget} (for shot_coder verify with \`npx tsc --noEmit -p tsconfig.worker.json\`) and return concise JSON confirming completion.`,
+              ]),
         ]
       : []),
-    `Respond with a single JSON object. ${outputInstructions[role]}`,
+    `Respond with a single JSON object. ${output}`,
     `Brief: ${brief}`,
-    `Storyboard: ${JSON.stringify({ ...storyboard, shots: shotId ? shots.filter(({ id }) => id === shotId) : shots })}`,
+    ...(project.storyboard.styleBible
+      ? [`Style Bible: ${JSON.stringify(project.storyboard.styleBible)}`]
+      : []),
+    ...(inlineStoryboard
+      ? [
+          `Storyboard: ${JSON.stringify({ ...storyboard, shots: shotId ? shots.filter(({ id }) => id === shotId) : shots })}`,
+        ]
+      : []),
     ...(role === "director" || role === "template_filler"
       ? [`Component catalog: ${JSON.stringify(COMPONENT_CATALOG)}`]
       : []),
@@ -99,7 +158,14 @@ export function parseRoleOutput(
   };
   switch (req.role) {
     case "director":
-      result.storyboard = StoryboardSchema.parse(output.storyboard ?? output);
+      if (req.directorMode === "ideation") {
+        // A bare bundle has a proposals array, while the response envelope has a bundle object.
+        result.proposals = CreativeProposalBundleSchema.parse(
+          Array.isArray(output.proposals) ? output : (output.proposals ?? output),
+        );
+      } else {
+        result.storyboard = StoryboardSchema.parse(output.storyboard ?? output);
+      }
       break;
     case "template_filler": {
       const shot = req.project.storyboard.shots.find(({ id }) => id === req.shotId);
@@ -196,15 +262,22 @@ export class BuiltinApiExecutor implements IRoleExecutor {
             ? "https://api.anthropic.com/v1"
             : (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1")),
       );
-      const prompt = buildRolePrompt(req);
-      const image = req.role === "visual_reviewer" ? contactSheetDataUri(req) : undefined;
+      const prompt = buildRolePrompt(req, false, true);
+      const imageUris = collectImageDataUris(req);
       const timeout = AbortSignal.timeout(Math.max(1, Math.floor(req.timeoutSec * 1_000)));
+      const configuredModel =
+        this.def.model && this.def.model.toLowerCase() !== "inherit" ? this.def.model : undefined;
+      const overrideModel =
+        req.modelOverride && req.modelOverride.toLowerCase() !== "inherit"
+          ? req.modelOverride
+          : undefined;
       const response = await fetch(`${baseUrl}/chat/completions`, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           model:
-            this.def.model ??
+            overrideModel ??
+            configuredModel ??
             process.env.VIDEOCREATOR_API_MODEL ??
             process.env.AGENTFORGE_API_MODEL ??
             (anthropic ? "claude-sonnet-4-6" : "gpt-4o-mini"),
@@ -212,12 +285,13 @@ export class BuiltinApiExecutor implements IRoleExecutor {
           messages: [
             {
               role: "user",
-              content: image
-                ? [
-                    { type: "text", text: prompt },
-                    { type: "image_url", image_url: { url: image } },
-                  ]
-                : prompt,
+              content:
+                imageUris.length > 0
+                  ? [
+                      { type: "text", text: prompt },
+                      ...imageUris.map((url) => ({ type: "image_url", image_url: { url } })),
+                    ]
+                  : prompt,
             },
           ],
         }),
@@ -226,21 +300,90 @@ export class BuiltinApiExecutor implements IRoleExecutor {
       if (!response.ok) throw new Error(`Chat completion failed (HTTP ${response.status})`);
       const body = (await response.json()) as {
         choices?: Array<{ message?: { content?: unknown } }>;
+        usage?: Record<string, unknown>;
       };
-      return parseRoleOutput(
-        body.choices?.[0]?.message?.content,
-        req,
-        this.id,
-        performance.now() - started,
-      );
+      const durationMs = performance.now() - started;
+      const rawContent = body.choices?.[0]?.message?.content;
+      const audit = buildApiAudit(durationMs, 0, rawContent, body.usage);
+      return {
+        ...parseRoleOutput(rawContent, req, this.id, durationMs),
+        audit,
+      };
     } catch (error) {
-      return executionFailure(
-        this.id,
-        performance.now() - started,
-        error instanceof Error ? error.message : String(error),
-      );
+      const durationMs = performance.now() - started;
+      return {
+        ...executionFailure(
+          this.id,
+          durationMs,
+          error instanceof Error ? error.message : String(error),
+        ),
+        audit: buildApiAudit(durationMs, 1),
+      };
     }
   }
+}
+
+function buildApiAudit(
+  durationMs: number,
+  exitCode: number,
+  content?: unknown,
+  usage?: Record<string, unknown>,
+): WorkerAuditSummary {
+  const num = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : 0);
+  const promptDetails =
+    usage?.prompt_tokens_details && typeof usage.prompt_tokens_details === "object"
+      ? (usage.prompt_tokens_details as Record<string, unknown>)
+      : undefined;
+  const completionDetails =
+    usage?.completion_tokens_details && typeof usage.completion_tokens_details === "object"
+      ? (usage.completion_tokens_details as Record<string, unknown>)
+      : undefined;
+  const base = auditWorkerRun({
+    kind: "builtin_api",
+    stdout: typeof content === "string" ? content : "",
+    exitCode,
+    durationMs,
+  });
+  return {
+    ...base,
+    inputTokens: num(usage?.prompt_tokens ?? usage?.input_tokens),
+    cachedInputTokens: num(promptDetails?.cached_tokens ?? usage?.cache_read_input_tokens),
+    outputTokens: num(usage?.completion_tokens ?? usage?.output_tokens),
+    reasoningTokens: num(completionDetails?.reasoning_tokens ?? usage?.reasoning_tokens),
+  };
+}
+
+function fileToImageDataUri(filename: string): string | undefined {
+  if (!fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
+  const ext = path.extname(filename).toLowerCase();
+  const mime =
+    ext === ".jpg" || ext === ".jpeg"
+      ? "image/jpeg"
+      : ext === ".webp"
+        ? "image/webp"
+        : ext === ".png"
+          ? "image/png"
+          : undefined;
+  if (!mime) return undefined;
+  return `data:${mime};base64,${fs.readFileSync(filename).toString("base64")}`;
+}
+
+function collectImageDataUris(req: RoleExecutionRequest): string[] {
+  const uris: string[] = [];
+  if (req.role === "visual_reviewer") {
+    const sheet = contactSheetDataUri(req);
+    if (sheet) uris.push(sheet);
+  }
+  const extraPaths = [...(req.bundle.stagedAttachmentPaths ?? []), ...(req.attachments ?? [])];
+  const seen = new Set<string>();
+  for (const p of extraPaths) {
+    const resolved = path.resolve(p);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    const uri = fileToImageDataUri(resolved);
+    if (uri) uris.push(uri);
+  }
+  return uris;
 }
 
 function contactSheetDataUri(req: RoleExecutionRequest): string | undefined {
@@ -530,26 +673,40 @@ export class DeterministicLocalExecutor implements IRoleExecutor {
   }
 
   async execute(req: RoleExecutionRequest): Promise<RoleExecutionResult> {
+    const started = performance.now();
+    const mkAudit = (exitCode: number) =>
+      auditWorkerRun({
+        kind: "deterministic_local",
+        stdout: "",
+        exitCode,
+        durationMs: performance.now() - started,
+      });
     const result = { ok: true, executorId: this.id, durationMs: 0 };
     try {
       switch (req.role) {
         case "director":
+          if (req.directorMode === "ideation") {
+            throw new Error("Director ideation requires a creative worker executor");
+          }
           return {
             ...result,
             summary: "Refined the storyboard locally",
             storyboard: refineStoryboard(req),
+            audit: mkAudit(0),
           };
         case "template_filler":
           return {
             ...result,
             summary: "Validated and adjusted template props",
             shotPropsPatch: fillTemplate(req),
+            audit: mkAudit(0),
           };
         case "shot_coder":
           return {
             ...result,
             summary: "Generated a frame-driven custom shot",
             customShotCode: customShot(req),
+            audit: mkAudit(0),
           };
         case "visual_reviewer": {
           const qc = req.qcReport;
@@ -573,11 +730,15 @@ export class DeterministicLocalExecutor implements IRoleExecutor {
               issues,
               affectedShotIds: [...new Set(issues.map(({ shotId }) => shotId))],
             },
+            audit: mkAudit(0),
           };
         }
       }
     } catch (error) {
-      return executionFailure(this.id, 0, error instanceof Error ? error.message : String(error));
+      return {
+        ...executionFailure(this.id, 0, error instanceof Error ? error.message : String(error)),
+        audit: mkAudit(1),
+      };
     }
   }
 }

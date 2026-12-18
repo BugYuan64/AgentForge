@@ -8,9 +8,14 @@ export class PlatformPathError extends Error {
   }
 }
 
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
 export function normalizePlatformRelativePath(raw: string): string {
   const cleaned = raw.trim().replaceAll("\\", "/");
   if (!cleaned) throw new PlatformPathError("Relative path must not be empty");
+  if (cleaned.includes("\0") || cleaned.includes(":")) {
+    throw new PlatformPathError(`Disallowed characters in relative path: ${raw}`);
+  }
   if (cleaned.startsWith("/") || /^[A-Za-z]:/.test(cleaned)) {
     throw new PlatformPathError(`Absolute path rejected: ${raw}`);
   }
@@ -18,8 +23,13 @@ export function normalizePlatformRelativePath(raw: string): string {
   if (normalized === "." || normalized === ".." || normalized.startsWith("../")) {
     throw new PlatformPathError(`Path traversal rejected: ${raw}`);
   }
-  if (normalized.split("/").some((segment) => segment === "..")) {
-    throw new PlatformPathError(`Path traversal rejected: ${raw}`);
+  for (const segment of normalized.split("/")) {
+    if (!segment || segment === ".." || segment === ".") {
+      throw new PlatformPathError(`Path traversal rejected: ${raw}`);
+    }
+    if (WINDOWS_RESERVED_NAME.test(segment) || /[. ]$/.test(segment)) {
+      throw new PlatformPathError(`Invalid path segment '${segment}': ${raw}`);
+    }
   }
   return normalized;
 }

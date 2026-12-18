@@ -7,6 +7,7 @@ import { type Artifact, EntityIdSchema, WorkerSubmissionSchema } from "../contra
 import { platformShortId, sha256Buffer } from "../core/hash.js";
 import { resolveContainedPlatformPath } from "../core/paths.js";
 import type { PlatformRuntime } from "../orchestration/index.js";
+import { buildMcpErrorResult } from "./errorEnvelope.js";
 import {
   assertTaskCapabilityAccess,
   assertTaskInputAccess,
@@ -108,22 +109,17 @@ export function registerPlatformWorkerTools(
   function register<Shape extends z.ZodRawShape>(
     name: PlatformWorkerToolName,
     description: string,
-    inputSchema: Shape,
+    inputSchema: z.ZodObject<Shape>,
     action: (input: z.output<z.ZodObject<Shape>>) => unknown,
   ) {
     server.registerTool(
       name,
-      { description, inputSchema: z.object(inputSchema).strict() },
+      { description, inputSchema: inputSchema.strict() },
       (input): CallToolResult => {
         try {
           return { content: [{ type: "text", text: JSON.stringify(action(input), null, 2) }] };
         } catch (error) {
-          return {
-            isError: true,
-            content: [
-              { type: "text", text: error instanceof Error ? error.message : String(error) },
-            ],
-          };
+          return buildMcpErrorResult(error, name);
         }
       },
     );
@@ -134,7 +130,7 @@ export function registerPlatformWorkerTools(
   register(
     PLATFORM_WORKER_TOOLS[0],
     "Read the bound task, attempt, allowed input metadata and output requirements.",
-    {},
+    z.object({}).describe("Uses the task and attempt bound to this session."),
     () => {
       const { task, attempt } = taskContext();
       const inputArtifacts = [...allowedInputIds].flatMap((artifactId) => {
@@ -171,11 +167,20 @@ export function registerPlatformWorkerTools(
   register(
     PLATFORM_WORKER_TOOLS[1],
     "Read a declared input artifact after verifying its immutable content.",
-    {
-      artifactId: EntityIdSchema,
-      encoding: z.enum(["utf8", "base64", "metadata_only"]).optional(),
-      maxBytes: z.number().int().nonnegative().safe().optional(),
-    },
+    z.object({
+      artifactId: EntityIdSchema.describe("A declared input artifact ID from the task contract."),
+      encoding: z
+        .enum(["utf8", "base64", "metadata_only"])
+        .optional()
+        .describe("Response format. Defaults to UTF-8."),
+      maxBytes: z
+        .number()
+        .int()
+        .nonnegative()
+        .safe()
+        .optional()
+        .describe("Maximum content bytes to read. Defaults to 512 KiB."),
+    }),
     ({ artifactId, encoding = "utf8", maxBytes = DEFAULT_MAX_INPUT_BYTES }) => {
       const artifact = scopedInput(artifactId);
       const { attempt } = taskContext();
@@ -207,11 +212,22 @@ export function registerPlatformWorkerTools(
   register(
     PLATFORM_WORKER_TOOLS[2],
     "Write one UTF-8 or base64-encoded file into the bound attempt staging directory.",
-    {
-      stagedRelativePath: z.string().min(1).max(260),
-      contentUtf8: z.string().optional(),
-      contentBase64: z.string().base64().optional(),
-    },
+    z.object({
+      stagedRelativePath: z
+        .string()
+        .min(1)
+        .max(260)
+        .describe("File path relative to the attempt staging directory."),
+      contentUtf8: z
+        .string()
+        .optional()
+        .describe("Text content. Supply exactly one content field."),
+      contentBase64: z
+        .string()
+        .base64()
+        .optional()
+        .describe("Binary content as base64. Supply exactly one content field."),
+    }),
     ({ stagedRelativePath, contentUtf8, contentBase64 }) => {
       if ((contentUtf8 === undefined) === (contentBase64 === undefined)) {
         throw new Error("Provide exactly one of 'contentUtf8' or 'contentBase64'");
@@ -236,7 +252,20 @@ export function registerPlatformWorkerTools(
   register(
     PLATFORM_WORKER_TOOLS[3],
     "Record a result manifest for the bound attempt for coordinator validation.",
-    WorkerSubmissionSchema.omit({ attemptId: true, taskId: true }).shape,
+    WorkerSubmissionSchema.omit({ attemptId: true, taskId: true }).extend({
+      summary: WorkerSubmissionSchema.shape.summary.describe(
+        "Brief summary of the attempt result.",
+      ),
+      outputs: WorkerSubmissionSchema.shape.outputs.describe(
+        "Files already written to the attempt staging directory.",
+      ),
+      patches: WorkerSubmissionSchema.shape.patches.describe(
+        "Domain patches for the coordinator to validate.",
+      ),
+      selfChecks: WorkerSubmissionSchema.shape.selfChecks.describe(
+        "Checks performed by the worker.",
+      ),
+    }),
     (input) => {
       taskContext();
       const workDir = attemptWorkDir();

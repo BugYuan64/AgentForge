@@ -1,8 +1,21 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import {
+  auditWorkerRun,
+  buildAgyIsolationSettings,
+  buildClaudeIsolationBundle,
+  buildCodexProfileExecArgs,
+  classifyUpstreamWorkerFailure,
+  diffWorkDirFiles,
+  readCodexUserConfigMeta,
+  snapshotWorkDirFiles,
+  syncCodexWorkerProfile,
+  type WorkerAuditSummary,
+  type WorkerMcpSpec,
+} from "../../../platform/workers/index.js";
 import type { ExecutorDefinition } from "../../contracts/index.js";
+import { resolveContainedPath } from "../../core/paths.js";
 import {
   agyModelEffort,
   inspectLocalCliDefaults,
@@ -10,6 +23,7 @@ import {
   resolveExecutorRuntime,
 } from "../../core/workerRuntime.js";
 import { resolveWorkerCommand, workerCommand, workerProcessEnv } from "../discovery.js";
+import type { IsolatedWorkerBundle } from "../injector.js";
 import { buildRolePrompt, executionFailure, parseRoleOutput } from "./apiAdapter.js";
 import type { IRoleExecutor, RoleExecutionRequest, RoleExecutionResult } from "./types.js";
 
@@ -20,167 +34,145 @@ const orchestratorTools = [
   "submit_review",
 ];
 
+function resolveModel(def: ExecutorDefinition, req: RoleExecutionRequest): string | undefined {
+  const raw = (req.modelOverride ?? def.model)?.trim();
+  if (!raw || raw.toLowerCase() === "inherit") return undefined;
+  return raw;
+}
+
 function modelArgs(def: ExecutorDefinition, req: RoleExecutionRequest): string[] {
-  const model = req.modelOverride ?? def.model;
+  const model = resolveModel(def, req);
   return model ? ["--model", model] : [];
 }
 
-function codexEffortValue(effort: NonNullable<ExecutorDefinition["effort"]>): string {
-  // Pass all Codex reasoning effort levels directly (never downgrade max/ultra).
-  return effort;
+function buildWorkerMcpSpecs(bundle: IsolatedWorkerBundle): WorkerMcpSpec[] {
+  const specs: WorkerMcpSpec[] = [];
+  if (bundle.includeVideoCreatorMcp) {
+    const entry = bundle.mcpArgs[1];
+    specs.push({
+      id: "videocreator",
+      transport: "stdio",
+      command: process.execPath,
+      args: bundle.mcpArgs,
+      cwd: entry ? path.resolve(path.dirname(entry), "../..") : undefined,
+      disabledTools: orchestratorTools,
+    });
+  }
+  for (const mcp of bundle.companionMcps) {
+    if (mcp.transport === "http" && mcp.url) {
+      specs.push({ id: mcp.id, transport: "http", url: mcp.url });
+    } else if (mcp.command) {
+      specs.push({
+        id: mcp.id,
+        transport: "stdio",
+        command: mcp.command,
+        args: mcp.args,
+        env: mcp.env,
+      });
+    }
+  }
+  return specs;
 }
 
-function cappedEffortValue(effort: NonNullable<ExecutorDefinition["effort"]>): string {
-  switch (effort) {
-    case "low":
-    case "medium":
-    case "high":
-    case "xhigh":
-    case "max":
-      return effort;
-    case "ultra":
-      return "max";
+function collectCodexImageAttachments(req: RoleExecutionRequest): string[] {
+  const candidates = [
+    ...(req.bundle.stagedAttachmentPaths ?? []),
+    ...(req.contactSheetPath ? [req.contactSheetPath] : []),
+    ...(req.attachments ?? []),
+  ];
+  const seen = new Set<string>();
+  const images: string[] = [];
+  for (const raw of candidates) {
+    const resolved = path.resolve(raw);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    if (
+      /\.(?:png|jpe?g|webp|gif)$/i.test(resolved) &&
+      fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()
+    ) {
+      images.push(resolved);
+    }
   }
+  return images;
 }
 
 export function readCodexUserMcpIds(): string[] {
-  const codexHome = process.env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex");
-  let config: string;
-  try {
-    config = fs.readFileSync(path.join(codexHome, "config.toml"), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
-  }
-
-  const ids = new Set<string>();
-  for (const line of config.split(/\r?\n/)) {
-    const header = /^\s*\[mcp_servers\.([^\]]+)\]\s*$/.exec(line);
-    if (!header) continue;
-    const key = header[1]!.trim();
-    // Ignore nested tables such as [mcp_servers.server.env].
-    const id = /^[\w-]+$/.test(key)
-      ? key
-      : /^(?:"([^"\\]+)"|'([^']+)')$/.exec(key)?.slice(1).find(Boolean);
-    if (id) ids.add(id);
-  }
-  return [...ids];
+  return readCodexUserConfigMeta().mcpServers.map((s) => s.id);
 }
 
-export function buildCodexExecArgs(req: RoleExecutionRequest, def: ExecutorDefinition): string[] {
-  const name = "mcp_servers.videocreator";
-  const entry = req.bundle.mcpArgs[1];
-  const allowedMcpIds = new Set(["videocreator", ...req.bundle.companionMcpIds]);
-  const isolationArgs = ["-c", "features.memories=false"];
-  for (const id of readCodexUserMcpIds()) {
-    if (allowedMcpIds.has(id)) continue;
-    const key = /^[\w-]+$/.test(id) ? id : JSON.stringify(id);
-    isolationArgs.push("-c", `mcp_servers.${key}.enabled=false`);
-  }
-  const companionArgs: string[] = [];
-  for (const mcp of req.bundle.companionMcps) {
-    const key = `mcp_servers.${JSON.stringify(mcp.id)}`;
-    if (mcp.transport === "http" && mcp.url) {
-      companionArgs.push("-c", `${key}.url=${JSON.stringify(mcp.url)}`);
-    } else if (mcp.command) {
-      companionArgs.push("-c", `${key}.command=${JSON.stringify(mcp.command)}`);
-      companionArgs.push("-c", `${key}.args=${JSON.stringify(mcp.args)}`);
-      for (const [envKey, envVal] of Object.entries(mcp.env)) {
-        companionArgs.push("-c", `${key}.env.${JSON.stringify(envKey)}=${JSON.stringify(envVal)}`);
-      }
-    }
-  }
-  return [
-    "exec",
-    "--ephemeral",
-    "--skip-git-repo-check",
-    "-C",
-    req.bundle.workerDir,
-    "-s",
-    "workspace-write",
-    "-c",
-    'approval_policy="never"',
-    "--json",
-    "-c",
-    `${name}.command=${JSON.stringify(process.execPath)}`,
-    "-c",
-    `${name}.args=${JSON.stringify(req.bundle.mcpArgs)}`,
-    ...(entry
-      ? ["-c", `${name}.cwd=${JSON.stringify(path.resolve(path.dirname(entry), "../.."))}`]
-      : []),
-    "-c",
-    `${name}.disabled_tools=${JSON.stringify(orchestratorTools)}`,
-    ...companionArgs,
-    ...modelArgs(def, req),
-    ...(() => {
-      const effort = req.effortOverride ?? def.effort;
-      return effort
-        ? ["-c", `model_reasoning_effort=${JSON.stringify(codexEffortValue(effort))}`]
-        : [];
-    })(),
-    ...def.extraArgs,
-    ...isolationArgs,
-    "-",
-  ];
+export function buildCodexExecArgs(
+  req: RoleExecutionRequest,
+  def: ExecutorDefinition,
+  options?: { profileName?: string; outputLastMessagePath?: string },
+): string[] {
+  const profileName =
+    options?.profileName ??
+    syncCodexWorkerProfile({
+      profileBaseName: "vc-worker",
+      memories: false,
+      omitSkillDescriptions: true,
+      approvalPolicy: "never",
+      allowedMcps: buildWorkerMcpSpecs(req.bundle),
+    }).profileName;
+
+  return buildCodexProfileExecArgs({
+    workDir: req.bundle.workerDir,
+    profileName,
+    sandbox: "workspace-write",
+    model: resolveModel(def, req),
+    effort: req.effortOverride ?? def.effort,
+    attachments: collectCodexImageAttachments(req),
+    extraArgs: def.extraArgs,
+    outputLastMessagePath: options?.outputLastMessagePath,
+  });
 }
 
 export function buildClaudeCliArgs(req: RoleExecutionRequest, def: ExecutorDefinition): string[] {
   const effort = req.effortOverride ?? def.effort;
-  return [
-    "-p",
-    "--output-format",
-    "json",
-    "--mcp-config",
-    req.bundle.mcpConfigPath,
-    "--strict-mcp-config",
-    "--disallowedTools",
-    orchestratorTools.map((tool) => `mcp__videocreator__${tool}`).join(","),
-    ...modelArgs(def, req),
-    ...(effort ? ["--effort", cappedEffortValue(effort)] : []),
-    ...def.extraArgs,
-  ];
+  const bundle = buildClaudeIsolationBundle(
+    {
+      model: resolveModel(def, req),
+      effort,
+      extraArgs: def.extraArgs,
+      allowedMcps: buildWorkerMcpSpecs(req.bundle),
+    },
+    req.bundle.workerDir,
+    {
+      disallowedTools: req.bundle.includeVideoCreatorMcp
+        ? orchestratorTools.map((tool) => `mcp__videocreator__${tool}`)
+        : undefined,
+    },
+  );
+  return bundle.args;
 }
 
 export function buildGeminiCliArgs(req: RoleExecutionRequest, def: ExecutorDefinition): string[] {
-  const allowedMcps = ["videocreator", ...req.bundle.companionMcpIds].join(",");
+  const allowedMcps = [
+    ...(req.bundle.includeVideoCreatorMcp ? ["videocreator"] : []),
+    ...req.bundle.companionMcpIds,
+  ];
   return [
     "--prompt",
     "Follow the task supplied on stdin.",
     "--output-format",
     "json",
-    "--allowed-mcp-server-names",
-    allowedMcps,
+    ...(allowedMcps.length > 0 ? ["--allowed-mcp-server-names", allowedMcps.join(",")] : []),
     ...modelArgs(def, req),
     ...def.extraArgs,
   ];
 }
 
 export function buildAgyCliArgs(req: RoleExecutionRequest, def: ExecutorDefinition): string[] {
-  // agy merges workspace MCPs with user servers. Use only the staged files and
-  // storyboard snapshot so the worker cannot mutate the project or call other MCPs.
-  const settings = {
-    toolPermission: "request-review",
-    allowNonWorkspaceAccess: false,
-    useG1Credits: false,
-    permissions: {
-      deny: ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"],
+  const model = resolveModel(def, req);
+  const effort = req.effortOverride ?? def.effort ?? "max";
+  return buildAgyIsolationSettings(
+    {
+      model,
+      effort,
+      extraArgs: def.extraArgs,
     },
-  };
-  const model = req.modelOverride ?? def.model;
-  const effort = cappedEffortValue(req.effortOverride ?? def.effort ?? "max");
-  return [
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--sandbox",
-    "--disable-slash-commands",
-    "--settings",
-    JSON.stringify(settings),
-    ...modelArgs(def, req),
-    ...(model && agyModelEffort(model) ? [] : ["--effort", effort]),
-    ...def.extraArgs,
-  ];
+    { modelHasEmbeddedEffort: Boolean(model && agyModelEffort(model)) },
+  ).args;
 }
 
 function outputObject(value: unknown): Record<string, unknown> | undefined {
@@ -217,6 +209,106 @@ function jsonResponse(stdout: string, field: "result" | "response"): unknown {
   return body?.structured_output ?? body?.[field] ?? body;
 }
 
+function extractOutputMetadata(extracted: unknown): { summary?: string; outputFile?: string } {
+  try {
+    const parsed: unknown =
+      typeof extracted === "string"
+        ? JSON.parse(extracted.trim().replace(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i, "$1"))
+        : extracted;
+    const obj = outputObject(parsed);
+    return {
+      summary: typeof obj?.summary === "string" ? obj.summary.trim() || undefined : undefined,
+      outputFile:
+        typeof obj?.outputFile === "string" ? obj.outputFile.trim() || undefined : undefined,
+    };
+  } catch {
+    if (typeof extracted === "string" && extracted.trim()) {
+      return { summary: extracted.trim().slice(0, 400) };
+    }
+    return {};
+  }
+}
+
+function readRoleOutputFromDisk(
+  req: RoleExecutionRequest,
+  extracted?: unknown,
+): { payload: unknown; outputFilePath: string } | undefined {
+  const { summary: extractedSummary, outputFile } = extractOutputMetadata(extracted);
+  const outputDir = req.bundle.outputDir ?? path.join(req.bundle.workerDir, "output");
+  switch (req.role) {
+    case "shot_coder": {
+      const file = path.join(outputDir, "shot.tsx");
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+      const code = fs.readFileSync(file, "utf8");
+      if (!code.trim()) return undefined;
+      return {
+        outputFilePath: file,
+        payload: {
+          summary: extractedSummary ?? `Authored custom shot via output/shot.tsx`,
+          customShotCode: code,
+        },
+      };
+    }
+    case "director": {
+      if (req.directorMode === "ideation") {
+        const { workerDir } = req.bundle;
+        const file = resolveContainedPath(
+          workerDir,
+          outputFile ?? path.relative(workerDir, path.join(outputDir, "proposals.json")),
+        );
+        const relative = path.relative(outputDir, file);
+        if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+          throw new Error(
+            "Director proposal outputFile must be inside the worker output directory",
+          );
+        }
+        if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+        const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+        return {
+          outputFilePath: file,
+          payload: {
+            ...outputObject(parsed),
+            summary: extractedSummary ?? "Authored creative proposals",
+          },
+        };
+      }
+      const file = path.join(outputDir, "storyboard.json");
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      return {
+        outputFilePath: file,
+        payload: {
+          summary: extractedSummary ?? "Authored storyboard via output/storyboard.json",
+          storyboard: outputObject(parsed)?.storyboard ?? parsed,
+        },
+      };
+    }
+    case "template_filler": {
+      const file = path.join(outputDir, "props-patch.json");
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      return {
+        outputFilePath: file,
+        payload: {
+          summary: extractedSummary ?? "Authored template props patch via output/props-patch.json",
+          shotPropsPatch: outputObject(parsed)?.shotPropsPatch ?? parsed,
+        },
+      };
+    }
+    case "visual_reviewer": {
+      const file = path.join(outputDir, "review.json");
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      return {
+        outputFilePath: file,
+        payload: {
+          review: outputObject(parsed)?.review ?? parsed,
+        },
+      };
+    }
+  }
+}
+
 interface ChildOutput {
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -231,12 +323,43 @@ function runChild(
   req: RoleExecutionRequest,
   prompt: string,
   agyChild: boolean,
+  logPath: string,
+  def: ExecutorDefinition,
 ): Promise<ChildOutput> {
   return new Promise((resolve) => {
     const launch = workerCommand(binary, args);
     const windows = process.platform === "win32";
-    const env = workerProcessEnv();
-    if (agyChild) env.VIDEOCREATOR_AGY_CHILD = "1";
+    const env = workerProcessEnv(agyChild ? { VIDEOCREATOR_AGY_CHILD: "1" } : undefined, {
+      passEnv: def.passEnv,
+    });
+    let logFd: number | undefined;
+    try {
+      logFd = fs.openSync(logPath, "w");
+    } catch {
+      logFd = undefined;
+    }
+    const writeLogChunk = (tag: "stdout" | "stderr", chunk: Buffer) => {
+      if (logFd === undefined) return;
+      try {
+        fs.writeSync(logFd, `[${tag}] `);
+        fs.writeSync(logFd, chunk);
+        if (chunk.length > 0 && chunk[chunk.length - 1] !== 0x0a) {
+          fs.writeSync(logFd, "\n");
+        }
+      } catch {
+        // Ignore transient log stream errors so execution audit continues.
+      }
+    };
+    const closeLogFd = () => {
+      if (logFd === undefined) return;
+      try {
+        fs.closeSync(logFd);
+      } catch {
+        // ignore close errors
+      }
+      logFd = undefined;
+    };
+
     const child = spawn(launch.command, launch.args, {
       cwd: req.bundle.workerDir,
       env,
@@ -245,6 +368,7 @@ function runChild(
       detached: !windows,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    req.onPid?.(child.pid);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let error: string | undefined;
@@ -276,10 +400,34 @@ function runChild(
       stop(req.signal?.reason instanceof Error ? req.signal.reason.message : "Worker cancelled");
     const timer = setTimeout(
       () => stop(`Worker timed out after ${req.timeoutSec} seconds`),
-      req.timeoutSec * 1_000,
+      Math.max(1, req.timeoutSec * 1_000),
     );
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    const effectiveIdleSec =
+      req.idleTimeoutSec !== undefined
+        ? Math.min(req.timeoutSec, Math.max(0.05, req.idleTimeoutSec))
+        : Math.min(req.timeoutSec, 240);
+    let idleTimer: NodeJS.Timeout | undefined;
+    const armIdleTimer = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(
+        () => stop(`Worker idle timeout after ${effectiveIdleSec} seconds without output`),
+        Math.max(50, effectiveIdleSec * 1_000),
+      );
+    };
+    armIdleTimer();
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout.push(chunk);
+      writeLogChunk("stdout", chunk);
+      req.onActivity?.();
+      armIdleTimer();
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr.push(chunk);
+      writeLogChunk("stderr", chunk);
+      req.onActivity?.();
+      armIdleTimer();
+    });
     child.stdin.on("error", () => {
       /* A child may close stdin before exiting. */
     });
@@ -288,13 +436,23 @@ function runChild(
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
+      if (idleTimer) clearTimeout(idleTimer);
       req.signal?.removeEventListener("abort", cancel);
+      req.onPid?.(undefined);
+      closeLogFd();
       resolve({ code, signal, error, stdout, stderr });
     });
     req.signal?.addEventListener("abort", cancel, { once: true });
     if (req.signal?.aborted) cancel();
     child.stdin.end(prompt);
   });
+}
+
+interface PreparedCliExecution {
+  args: string[];
+  profileName?: string;
+  allowedMcpIds: string[];
+  cleanup?: () => void;
 }
 
 export abstract class CliAdapter implements IRoleExecutor {
@@ -314,6 +472,17 @@ export abstract class CliAdapter implements IRoleExecutor {
 
   protected setup(_req: RoleExecutionRequest): void {}
 
+  protected prepareExecution(req: RoleExecutionRequest): PreparedCliExecution {
+    const args = this.buildArgs(req, this.def);
+    return {
+      args,
+      allowedMcpIds: [
+        ...(req.bundle.includeVideoCreatorMcp ? ["videocreator"] : []),
+        ...req.bundle.companionMcpIds,
+      ],
+    };
+  }
+
   protected input(req: RoleExecutionRequest): string {
     return buildRolePrompt(req, true);
   }
@@ -321,6 +490,7 @@ export abstract class CliAdapter implements IRoleExecutor {
   async execute(req: RoleExecutionRequest): Promise<RoleExecutionResult> {
     const started = performance.now();
     const logPath = path.join(req.bundle.workerDir, "worker.log");
+    let prepared: PreparedCliExecution | undefined;
     try {
       const binary = resolveWorkerCommand(this.def.binary ?? this.defaultBinary);
       if (!binary)
@@ -330,37 +500,86 @@ export abstract class CliAdapter implements IRoleExecutor {
           `${this.def.binary ?? this.defaultBinary} is unavailable`,
         );
       this.setup(req);
+      prepared = this.prepareExecution(req);
+      const beforeFiles = snapshotWorkDirFiles(req.bundle.workerDir);
       const output = await runChild(
         binary,
-        this.buildArgs(req, this.def),
+        prepared.args,
         req,
         this.input(req),
         this.kind === "agy_cli",
+        logPath,
+        this.def,
+      );
+      const changedFiles = diffWorkDirFiles(beforeFiles, req.bundle.workerDir).filter(
+        (file) => file !== "worker.log",
       );
       const stdout = Buffer.concat(output.stdout);
-      fs.writeFileSync(
-        logPath,
-        Buffer.concat([
-          Buffer.from("[stdout]\n"),
-          stdout,
-          Buffer.from("\n[stderr]\n"),
-          ...output.stderr,
-        ]),
-      );
+      const stderr = Buffer.concat(output.stderr);
+      const stdoutStr = stdout.toString("utf8");
+      const stderrStr = stderr.toString("utf8");
+      if (!fs.existsSync(logPath)) {
+        fs.writeFileSync(
+          logPath,
+          Buffer.concat([Buffer.from("[stdout]\n"), stdout, Buffer.from("\n[stderr]\n"), stderr]),
+        );
+      }
       const durationMs = performance.now() - started;
+      const audit: WorkerAuditSummary = auditWorkerRun({
+        kind: this.kind,
+        stdout: stdoutStr,
+        stderr: stderrStr,
+        exitCode: output.code,
+        durationMs,
+        allowedMcpIds: prepared.allowedMcpIds,
+        changedFiles,
+        allowedWritePrefixes: ["output"],
+      });
       if (output.error || output.code !== 0) {
+        const upstream = classifyUpstreamWorkerFailure(`${stderrStr}\n${stdoutStr}`);
         return {
           ...executionFailure(
             this.id,
             durationMs,
-            output.error ?? `CLI exited with ${output.signal ?? output.code}`,
+            upstream.shouldTripCircuit
+              ? upstream.reason
+              : (output.error ?? `CLI exited with ${output.signal ?? output.code}`),
           ),
           logPath,
+          audit,
+          profileName: prepared.profileName,
+        };
+      }
+      let extracted: unknown;
+      try {
+        extracted = this.extract(stdoutStr);
+      } catch (extractError) {
+        // If the worker wrote its artifact file to output/* cleanly, tolerate non-JSON chatter.
+        const fromDisk = readRoleOutputFromDisk(req);
+        if (!fromDisk) throw extractError;
+        return {
+          ...parseRoleOutput(fromDisk.payload, req, this.id, durationMs),
+          logPath,
+          audit,
+          profileName: prepared.profileName,
+          outputFilePath: fromDisk.outputFilePath,
+        };
+      }
+      const fromDisk = readRoleOutputFromDisk(req, extracted);
+      if (fromDisk) {
+        return {
+          ...parseRoleOutput(fromDisk.payload, req, this.id, durationMs),
+          logPath,
+          audit,
+          profileName: prepared.profileName,
+          outputFilePath: fromDisk.outputFilePath,
         };
       }
       return {
-        ...parseRoleOutput(this.extract(stdout.toString("utf8")), req, this.id, durationMs),
+        ...parseRoleOutput(extracted, req, this.id, durationMs),
         logPath,
+        audit,
+        profileName: prepared.profileName,
       };
     } catch (error) {
       return {
@@ -370,7 +589,10 @@ export abstract class CliAdapter implements IRoleExecutor {
           error instanceof Error ? error.message : String(error),
         ),
         logPath: fs.existsSync(logPath) ? logPath : undefined,
+        profileName: prepared?.profileName,
       };
+    } finally {
+      prepared?.cleanup?.();
     }
   }
 }
@@ -380,6 +602,31 @@ export class CodexCliAdapter extends CliAdapter {
   protected readonly defaultBinary = "codex";
   protected readonly buildArgs = buildCodexExecArgs;
   protected readonly extract = codexResponse;
+
+  protected override prepareExecution(req: RoleExecutionRequest): PreparedCliExecution {
+    const mcpSpecs = buildWorkerMcpSpecs(req.bundle);
+    const synced = syncCodexWorkerProfile({
+      profileBaseName: "vc-worker",
+      memories: false,
+      omitSkillDescriptions: true,
+      approvalPolicy: "never",
+      allowedMcps: mcpSpecs,
+    });
+    const outputLastMessagePath = path.join(
+      req.bundle.outputDir ?? path.join(req.bundle.workerDir, "output"),
+      "last-message.txt",
+    );
+    const args = buildCodexExecArgs(req, this.def, {
+      profileName: synced.profileName,
+      outputLastMessagePath,
+    });
+    return {
+      args,
+      profileName: synced.profileName,
+      allowedMcpIds: Object.values(synced.effectiveMcpIds),
+      cleanup: synced.cleanup,
+    };
+  }
 }
 
 export class ClaudeCodeCliAdapter extends CliAdapter {
@@ -402,8 +649,12 @@ export class GeminiCliAdapter extends CliAdapter {
   protected setup(req: RoleExecutionRequest): void {
     const settingsDir = path.join(req.bundle.workerDir, ".gemini");
     fs.mkdirSync(settingsDir, { recursive: true });
-    const config = JSON.parse(fs.readFileSync(req.bundle.mcpConfigPath, "utf8"));
-    config.mcpServers.videocreator.excludeTools = orchestratorTools;
+    const config = JSON.parse(fs.readFileSync(req.bundle.mcpConfigPath, "utf8")) as {
+      mcpServers?: Record<string, Record<string, unknown>>;
+    };
+    if (config.mcpServers?.videocreator) {
+      config.mcpServers.videocreator.excludeTools = orchestratorTools;
+    }
     fs.writeFileSync(
       path.join(settingsDir, "settings.json"),
       JSON.stringify(config, null, 2),
@@ -441,7 +692,7 @@ export class AgyCliAdapter extends CliAdapter {
     // NDJSON preserves a single prompt even for multiline TSX and large component catalogs.
     const content = [
       "Use only the supplied storyboard and staged files. MCP and command tools are disabled for this read-only task.",
-      super.input(req),
+      buildRolePrompt(req, true, true),
     ].join("\n\n");
     return `${JSON.stringify({ event: "user", message: { content } })}\n`;
   }

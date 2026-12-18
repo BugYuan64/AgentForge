@@ -7,6 +7,7 @@ import {
   type ReferenceProtocolRequest,
   ReferenceProtocolResponseSchema,
 } from "../contracts/plugins.js";
+import { type DroppedReference, DroppedReferenceSchema } from "../contracts/promptBlueprint.js";
 import { agyModelEffort, parseAgyResult } from "./workerRuntime.js";
 
 // Antigravity creates generated images in its own per-conversation artifact directory.
@@ -55,6 +56,12 @@ export async function generateAgyImage(
       avoid: request.negativePrompt,
       width: request.width,
       height: request.height,
+      referenceImages: (request.referenceImages ?? []).map((entry) => ({
+        role: entry.role,
+        label: entry.label,
+        gridCell: entry.gridCell,
+        notes: entry.notes,
+      })),
     }),
   ].join("\n");
   const stdout = await new Promise<string>((resolve, reject) => {
@@ -92,9 +99,18 @@ export async function generateAgyImage(
   );
   if (!source) throw new Error("Antigravity completed without a single new image artifact");
   fs.copyFileSync(source, request.outputPath, fs.constants.COPYFILE_EXCL);
+  const droppedReferences: DroppedReference[] = (request.referenceImages ?? []).map((entry) => ({
+    role: entry.role,
+    ...(entry.label ? { label: entry.label } : {}),
+    reason: "agy_cli text-only invocation does not natively attach local image files",
+  }));
   return ReferenceProtocolResponseSchema.parse({
     ok: true,
     outputPath: request.outputPath,
     model: request.model,
+    metadata: {
+      appliedReferences: [],
+      droppedReferences: DroppedReferenceSchema.array().parse(droppedReferences),
+    },
   });
 }

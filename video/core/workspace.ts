@@ -34,6 +34,7 @@ const CONTENT_HASH_IGNORES = [
   "qc",
   "reports",
   "reviews",
+  "audio-analysis",
   ".cache",
   ".tmp",
   "state.json",
@@ -152,9 +153,18 @@ export class VideoWorkspace implements IVideoWorkspace {
       storyboard = StoryboardSchema.parse(options.storyboard);
     } else {
       const category = options.category ?? "product_promo";
+      const fallbackCategory =
+        category === "cultural_explainer"
+          ? "tech_explainer"
+          : category === "narrative_story" || category === "cinematic_short"
+            ? "motion_poster"
+            : undefined;
       const preset =
         templateId === undefined
-          ? TEMPLATE_PRESETS.find((entry) => entry.category === category)
+          ? (TEMPLATE_PRESETS.find((entry) => entry.category === category) ??
+            (fallbackCategory
+              ? TEMPLATE_PRESETS.find((entry) => entry.category === fallbackCategory)
+              : undefined))
           : TEMPLATE_PRESETS.find((entry) => entry.id === templateId);
       if (!preset) {
         throw new Error(
@@ -164,12 +174,19 @@ export class VideoWorkspace implements IVideoWorkspace {
         );
       }
       templateId = preset.id;
+      const isNarrativeCategory =
+        category === "narrative_story" ||
+        category === "cultural_explainer" ||
+        category === "cinematic_short";
       storyboard = StoryboardSchema.parse({
         title: options.name,
-        category: preset.category,
+        category: options.category ?? preset.category,
         theme: options.theme ?? preset.theme,
         fps: options.fps ?? preset.fps,
         ...ASPECT_DIMENSIONS[options.aspect ?? preset.aspect],
+        ...(isNarrativeCategory
+          ? { subtitleStyle: { mode: "cinema_clean", fontFamily: "serif" } }
+          : {}),
         shots: preset.sampleShots.map((shot) => ({ ...shot, kind: "template" })),
       });
     }
@@ -452,12 +469,16 @@ export class VideoWorkspace implements IVideoWorkspace {
     addRef(project.storyboard.backgroundAudioAssetId);
     addRef(project.storyboard.fontAssetId);
     addRef(project.storyboard.monoFontAssetId);
+    for (const track of project.storyboard.musicTracks ?? []) {
+      addRef(track.assetId);
+    }
     for (const cue of project.storyboard.sfxCues ?? []) {
       addRef(cue.assetId);
     }
     for (const shot of project.storyboard.shots) {
       addRef(shot.audioAssetId);
       addRef(shot.captionAssetId);
+      addRef(shot.voiceConfig?.referenceAudioAssetId);
       if (shot.kind === "template") {
         for (const key of TEMPLATE_ASSET_PROP_KEYS) {
           addRef(shot.props[key]);

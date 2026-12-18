@@ -1,0 +1,221 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "description": "Spatial composition skeletons separated from visual skin. Coordinates are approximate fractions of the final canvas and are expressed independently of style, palette, and material.",
+  "families": [
+    {
+      "id": "subject-led",
+      "name": "Subject-led",
+      "description": "The subject drives the hierarchy; protected type and support areas are shaped around its silhouette."
+    },
+    {
+      "id": "type-led",
+      "name": "Type-led",
+      "description": "A large, protected typography field determines the reading order before the image fills a complementary area."
+    },
+    {
+      "id": "scene-space",
+      "name": "Scene-space",
+      "description": "Depth, place, horizon, and environmental geometry establish the composition."
+    },
+    {
+      "id": "concept-graphic",
+      "name": "Concept-graphic",
+      "description": "Diagram, modular, radial, or map-like logic explains an idea through structure."
+    }
+  ],
+  "skeletons": [
+    {
+      "id": "subject-anchor-right",
+      "family": "subject-led",
+      "name": "Right-anchored subject",
+      "subjectPlacement": "Place the complete primary subject in the right 50–58% of the canvas, with its visual weight near the vertical center and its silhouette held clear of all four edges.",
+      "titleZone": "Reserve the left 30–42% from the upper-middle to lower-middle for left-aligned title and supporting type; keep this field calm in value and free of high-frequency detail.",
+      "supportingZone": "Use the lower-left corner for one short accent, index, or caption, aligned to the title column and separated from the main type block.",
+      "bestFor": "Single portraits, isolated products, profile shots, and wide-format editorial banners.",
+      "pitfallGuard": "Do not shrink the subject just to create white space; the empty title field must balance deliberate subject scale and must not contain decorative filler."
+    },
+    {
+      "id": "centered-hero",
+      "family": "subject-led",
+      "name": "Centered hero with crown space",
+      "subjectPlacement": "Center the hero horizontally and anchor it to the lower 60–74% of the canvas; allow one secondary overlap only if it reinforces scale or depth.",
+      "titleZone": "Reserve the top 20–28% as a clean, uninterrupted crown for a headline; protect a roughly symmetrical central clearance above the subject.",
+      "supportingZone": "Use the bottom 8–12% for a quiet caption strip or align minimal evidence to the hero's vertical axis.",
+      "bestFor": "Iconic products, character introductions, covers, square posts, and vertical posters.",
+      "pitfallGuard": "Avoid a rigid bullseye or dead symmetry: introduce controlled asymmetry through pose, light, prop placement, shadow, or crop while retaining a stable visual axis."
+    },
+    {
+      "id": "portrait-offset-left",
+      "family": "subject-led",
+      "name": "Left-offset portrait field",
+      "subjectPlacement": "Place the subject in the left 48–60%, with the gaze, gesture, or primary axis directing attention into the right-side open field.",
+      "titleZone": "Reserve the upper-right 34–42% for title and short deck; align the typography to a clear margin rather than centering it in every row.",
+      "supportingZone": "Use the lower-right for metadata, a small object, or a secondary portrait vignette, keeping it subordinate to the gaze-led negative space.",
+      "bestFor": "Portraits, interviews, people-led campaigns, and numbered editorial series.",
+      "pitfallGuard": "Do not let props or texture invade the gaze corridor; the open space must connect the subject to the reserved type field rather than feel like an unused remainder."
+    },
+    {
+      "id": "silhouette-overlap",
+      "family": "subject-led",
+      "name": "Large silhouette with layered type pocket",
+      "subjectPlacement": "Scale one primary subject or group to occupy 58–78% of the canvas height, cropped only at a non-critical edge, with a highly readable outer silhouette.",
+      "titleZone": "Reserve an uncluttered pocket across the upper-left or lower-left 28–36% of the frame; let the silhouette define its irregular boundary without touching the actual type box.",
+      "supportingZone": "Use one narrow secondary band along the opposite edge for supporting marks or a small human-scale detail.",
+      "bestFor": "Hero portraits, action poses, fashion, dramatic products, and bold cover art.",
+      "pitfallGuard": "Do not allow hair, limbs, props, or highlight edges to cross the protected type pocket; scale should create drama, not accidental collision or an unreadable silhouette."
+    },
+    {
+      "id": "stacked-headline-column",
+      "family": "type-led",
+      "name": "Stacked headline column",
+      "subjectPlacement": "Place the image subject in the right 48–58%, cropped around its strongest gesture and separated from the type column by a deliberate value or colour break.",
+      "titleZone": "Reserve the left 38–48% for a tall, stacked headline system with two or three distinct size levels and generous inter-line rhythm.",
+      "supportingZone": "Use a slim footer or lower sidebar for one caption line, index, and small metadata group; keep all supporting items on the same grid.",
+      "bestFor": "Campaign posters, opinion pieces, talks, product launches, and quote-driven social cards.",
+      "pitfallGuard": "Do not pre-render fake letters inside the artwork; use an abstract calm field and let the HTML or design layer place exact typography."
+    },
+    {
+      "id": "oversized-title-cut",
+      "family": "type-led",
+      "name": "Oversized title field with lower vignette",
+      "subjectPlacement": "Place a compact but decisive subject in the lower 38–46%, centered or offset, with its top edge cleanly related to the reserved headline zone.",
+      "titleZone": "Reserve the upper 45–55% for one monumental title line or tightly stacked pair, with a margin that prevents the title from feeling cramped.",
+      "supportingZone": "Use a narrow band directly below the title for one subtitle or rule, and keep the subject's ground plane simple.",
+      "bestFor": "Event key art, bold social announcements, workshop covers, and concise visual statements.",
+      "pitfallGuard": "Do not let a large subject compete with the oversized title; keep the background low-frequency and prevent stray highlights from crossing the protected typography block."
+    },
+    {
+      "id": "editorial-masthead-grid",
+      "family": "type-led",
+      "name": "Editorial masthead above-and-below",
+      "subjectPlacement": "Place the main image through the central 52–62% band, allowing one controlled horizontal crop and maintaining a calm internal focal point.",
+      "titleZone": "Reserve the top 12–18% for a masthead or narrow header and the lower 20–28% for the main title, subtitle, and one metadata cluster.",
+      "supportingZone": "Use small corner fields for issue markers, credits, or a single secondary detail that echoes the central image.",
+      "bestFor": "Magazine covers, newsletters, architectural features, profile pages, and photo-led carousels.",
+      "pitfallGuard": "Do not reduce the piece to generic cards or stacked rounded containers; preserve a strong editorial grid with at least one deliberate crop or crossing alignments."
+    },
+    {
+      "id": "quiet-type-sidebar",
+      "family": "type-led",
+      "name": "Quiet type sidebar",
+      "subjectPlacement": "Give the subject the larger right-hand field, centred slightly low, with a crisp contour or shadow against the sidebar boundary.",
+      "titleZone": "Reserve a disciplined left rail of 26–34% for a small overline, main title, and short subtitle, with ample space between each block.",
+      "supportingZone": "Use the bottom of the rail for one index, date, or micro-caption; avoid spreading supporting copy across the image field.",
+      "bestFor": "Product stills, interviews, cultural programmes, luxury posters, and minimal nine-image series.",
+      "pitfallGuard": "Do not make the sidebar a default UI panel; it should be a protected blank field defined by alignment, scale, and calm value rather than a filled box or card."
+    },
+    {
+      "id": "horizon-wide",
+      "family": "scene-space",
+      "name": "Wide horizon with open sky",
+      "subjectPlacement": "Set the horizon in the lower 46–60% and place the narrative subject between the lower third and the horizon; keep scale cues clear.",
+      "titleZone": "Reserve the upper-left or upper-right 30–38% of open sky for a headline, avoiding cloud edges or high-contrast detail inside the protected box.",
+      "supportingZone": "Use the lower foreground or a quiet side rail for route, date, or human-scale counterpoint without filling the foreground.",
+      "bestFor": "Landscapes, travel posters, architecture in context, documentaries, and establishing scenes.",
+      "pitfallGuard": "Do not split the canvas into two equal bands; use an uneven sky-to-ground ratio and a directional lead-in, light path, or foreground shape to create depth."
+    },
+    {
+      "id": "aerial-top-title",
+      "family": "scene-space",
+      "name": "Aerial field with top title reserve",
+      "subjectPlacement": "Treat the scene as a top-down or high-oblique field; arrange the strongest motif or route in the central-lower 60% with clear directional movement.",
+      "titleZone": "Reserve the top 18–25% as a calm aerial or atmospheric strip for a headline; choose a low-detail surface beneath it.",
+      "supportingZone": "Use one side or the lower-left for a compact key, route marker, or caption; avoid placing equal labels in all corners.",
+      "bestFor": "Maps, travel guides, architectural masterplans, environmental stories, and diagonal action scenes.",
+      "pitfallGuard": "Do not scatter tiny labels or landmarks uniformly across the field; the aerial view needs one dominant route or cluster and a readable entry-to-exit flow."
+    },
+    {
+      "id": "doorway-frame",
+      "family": "scene-space",
+      "name": "Foreground frame with depth reveal",
+      "subjectPlacement": "Place the principal subject beyond a partial foreground frame (doorway, arch, foliage, curtain, or object edge) in the central-lower 55–65% of the view.",
+      "titleZone": "Reserve a solid, dark or calm 22–32% frame edge—usually left or top—as a separate type field rather than writing over the revealed scene.",
+      "supportingZone": "Use a small foreground cue or threshold detail to establish scale, leaving the center line of sight unobstructed.",
+      "bestFor": "Narrative portraits, interiors, mystery, cultural venues, travel arrivals, and cinematic posters.",
+      "pitfallGuard": "Do not let the frame close into a centered tunnel or obscure the subject's identifying feature; the opening must remain asymmetric enough to feel intentional."
+    },
+    {
+      "id": "split-diagonal-world",
+      "family": "scene-space",
+      "name": "Diagonal two-world split",
+      "subjectPlacement": "Place the lead subject near the crossing point of a 55–65% diagonal division, so the body, product, or gesture bridges two spatial conditions.",
+      "titleZone": "Reserve the calmer triangular region in the upper-left or upper-right for a compact title stack; keep the opposite diagonal edge visually active.",
+      "supportingZone": "Use the quieter bottom triangle for one supporting caption or comparison cue, with no extra text embedded near the seam.",
+      "bestFor": "Before/after stories, comparisons, transformations, campaigns, and concept posters.",
+      "pitfallGuard": "Do not make a perfect 50/50 wallpaper split or place the focal subject away from the seam; the diagonal must do narrative work and preserve one clear reading path."
+    },
+    {
+      "id": "radial-center",
+      "family": "concept-graphic",
+      "name": "Radial concept core",
+      "subjectPlacement": "Place the core concept or primary object in the central 32–42% of the canvas, with concentric or radial cues orbiting it at no more than three scale levels.",
+      "titleZone": "Reserve a clean outer quadrant or a top-and-bottom pair of calm bands for title and subtitle; do not run text through radial marks.",
+      "supportingZone": "Use a small set of satellite nodes along one arc for evidence, sequence, or category accents, leaving at least one quadrant breathing.",
+      "bestFor": "Science explainers, ecosystems, audio and signal concepts, strategy diagrams, and technology posters.",
+      "pitfallGuard": "Do not create a cluttered dashboard of rings, chips, arrows, and labels; radial structure must clarify one central idea and leave a dominant entry point."
+    },
+    {
+      "id": "isometric-exploded",
+      "family": "concept-graphic",
+      "name": "Axonometric exploded assembly",
+      "subjectPlacement": "Place the exploded system on one side or through the center as a vertical or diagonal stack of 3–6 separated components, with consistent axonometric axes.",
+      "titleZone": "Reserve the opposite 28–38% as a clean explanatory column for title, deck, and a short ordered key.",
+      "supportingZone": "Use slim leader or guide alignments toward the reserved column, but keep annotations outside the artwork and avoid fake micro-text.",
+      "bestFor": "Architecture, product internals, platform stacks, workflows, manufacturing, and training covers.",
+      "pitfallGuard": "Do not let disconnected parts float without a shared axis or spacing rhythm; every component must belong to one assembly and project consistently in perspective."
+    },
+    {
+      "id": "modular-panel",
+      "family": "concept-graphic",
+      "name": "Asymmetric modular panel field",
+      "subjectPlacement": "Build the image from 4–7 unequal modules, with one dominant 45–60% visual cell and smaller supporting cells linked by a shared grid and one crossing element.",
+      "titleZone": "Reserve one quiet module or a continuous outer band for the title; align its edge once and avoid boxing every text group separately.",
+      "supportingZone": "Use two or three secondary cells for detail, comparison, or sequence; keep the remaining field open so the composition does not read as a dashboard.",
+      "bestFor": "Nine-page explainers, feature roundups, architecture boards, data stories, and collage-led campaigns.",
+      "pitfallGuard": "Do not collapse into equal rounded cards, uniform table rows, or a SaaS dashboard; vary cell scale, introduce overlap or crop, and let one line cross module boundaries."
+    },
+    {
+      "id": "orbit-map",
+      "family": "concept-graphic",
+      "name": "Orbital map with indexed ribbon",
+      "subjectPlacement": "Place the mapped system or route across the central 55–70%, using one curved path, orbit, or topography with clear start, objective, and end markers.",
+      "titleZone": "Reserve the top 18–24% and one bottom corner for title and a compact data ribbon; protect these zones from contour or grid marks.",
+      "supportingZone": "Use one controlled strip for 2–4 key numbers or stops, aligned to the map logic rather than repeated around the frame.",
+      "bestFor": "Travel routes, telemetry, timelines, space stories, geography, and journey-oriented explainers.",
+      "pitfallGuard": "Do not turn the map into wallpaper or invent meaningless symbols; a single dominant route, restrained node hierarchy, and calm data margins must make the structure immediately legible."
+    }
+  ],
+  "assetRoutingHints": {
+    "single_portrait": [
+      "subject-anchor-right",
+      "centered-hero",
+      "portrait-offset-left",
+      "quiet-type-sidebar"
+    ],
+    "environment_only": [
+      "horizon-wide",
+      "aerial-top-title",
+      "doorway-frame",
+      "split-diagonal-world"
+    ],
+    "product_object": [
+      "subject-anchor-right",
+      "centered-hero",
+      "quiet-type-sidebar",
+      "isometric-exploded"
+    ],
+    "multi_photo_series": [
+      "editorial-masthead-grid",
+      "split-diagonal-world",
+      "modular-panel",
+      "centered-hero"
+    ],
+    "quote_or_concept": [
+      "stacked-headline-column",
+      "oversized-title-cut",
+      "radial-center",
+      "orbit-map"
+    ]
+  }
+}

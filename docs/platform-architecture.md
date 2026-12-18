@@ -6,10 +6,10 @@ VideoCreator is a multi-domain external-agent creative orchestration platform fo
 
 | Layer | Responsibility |
 | --- | --- |
-| `platform/` | Universal kernel for project and task contracts, SQLite state, scheduling, artifact and check registries, and transport bindings. It resolves domain behavior through adapter interfaces. |
+| `host/` | Composition root and modular MCP surface (`host/mcp/`). Composes domain tool registrars (`catalogTools`, `projectTools`, `resourceTools`, `authoringTools`, `renderAndReviewTools`, `workerDispatchTools`), resource bindings, and `PlatformRuntime` behind `createVideoMcpServer`. |
+| `platform/` | Universal kernel for project and task contracts, domain-agnostic configuration/environment (`platform/config/`), worker resilience & isolation primitives (`platform/workers/`), SQLite state, scheduling, artifact and check registries, and transport bindings. It resolves domain behavior through adapter interfaces. |
 | `adapters/` | Unidirectional domain integrations for `video`, `modeling`, and `game`. Adapters implement the platform contracts and call their domain runtimes. Host entry points compose adapters with the kernel. |
-| `video/` | Existing VideoCreator engine for Remotion rendering, media, workspace management, QC, and legacy CLI/MCP workflows. The video adapter reuses it to preserve compatibility. |
-| `studio/` | Web Studio preview, QC, batch rendering, resource management, and the **计划编排 (Plans)** workbench. |
+| `video/` | Existing VideoCreator engine for Remotion rendering, media, workspace management, QC, and headless CLI/MCP entry shims (`video/mcp/server.ts` re-exports `host/mcp/server.ts`). The video adapter reuses it to preserve compatibility. |
 
 ## Engineering invariants
 
@@ -34,8 +34,10 @@ A plan task may set `resourceSetId`, `providerId`, `requiredFeatures`, `preferre
 
 ## Coordinator and worker execution
 
-- For MCP, `run_control({ action: "start" })` launches or reuses the detached coordinator in `adapters/daemon.ts` by default. It returns after confirming an active lease in SQLite `coordinator_leases`, so a short-lived MCP host can exit after the coordinator is ready. The daemon exits when idle. Studio defaults to its in-process loop and reuses any healthy external lease.
+- For MCP, `run_control({ action: "start" })` launches or reuses the detached coordinator in `adapters/daemon.ts` by default. It returns after confirming an active lease in SQLite `coordinator_leases`, so a short-lived MCP host can exit after the coordinator is ready. The daemon exits when idle.
 - The default worker runtime, `createCliWorkerExecutor`, validates `submission.json` and terminates worker process trees on abort. `cancelTask` and `cancelPlan` use persisted `workerPid` and `ownerHostname` to terminate same-host worker process trees directly. Heartbeat polling carries cancellation as a fallback, including across hosts. If a cross-host worker cannot be reached through polling, lease expiry is the fallback.
+- **Worker resilience & environment isolation.** `platform/workers/circuitBreaker.ts` (`WorkerCircuitBreaker`) classifies upstream HTTP 403 / 429 / auth-block failures and trips immediately to skip blind retries and switch to `fallbackExecutorId`; `preflight_check({ targets, probeMode: "live" })` optionally runs a bounded read-only CLI handshake to detect upstream blocks before batch dispatch. `sanitizeWorkerEnv` strips sensitive host secret env vars (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, etc.) by default across CLI workers and external MCP subprocesses unless explicitly forwarded via per-executor or per-plugin `passEnv`.
+- **Dual-store convergence & shared config.** `platform/config/` (`PlatformConfigContext`, `loadProjectEnv`, `runEnvChecks`) holds domain-agnostic configuration and runtime context so `adapters/` no longer leak into `video/` for config state. Legacy `ControlPlaneStore` pipeline events mirror into `PlatformStore` (`platform_events`, `legacy_video.*`) via `attachPlatformMirror`.
 - Codex runs in an isolated, ephemeral session with the dedicated `videocreator_worker` MCP key to avoid collisions with user `config.toml`. It disables unrelated user MCP servers and explicitly approves only `worker_get_task_contract`, `worker_read_input_artifact`, `worker_stage_output`, and `worker_submit_result` on that server. Claude runs with `--strict-mcp-config`, `--tools ""`, and `--permission-mode dontAsk`. Its `--allowedTools` list contains only those same four tools with the `mcp__videocreator__` prefix.
 - `platform_capabilities` reports `enforced: ["timeoutSec", "maxAttempts", "maxOutputBytes"]` and `advisory: ["maxMemoryMb"]`. `maxMemoryMb` is reserved for future OS enforcement and remains advisory in v1.
 

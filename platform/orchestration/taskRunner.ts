@@ -239,18 +239,44 @@ export class TaskRunner {
         outcome.artifacts.find(({ kind }) => kind === task.outputSpec.kind) ?? outcome.artifacts[0];
       await this.runChecks(unit, outcome, primary, signal, "artifact");
       assertFence();
+      const finalizedPatches = unit.adapter?.finalizeSubmissionPatches
+        ? await unit.adapter.finalizeSubmissionPatches({
+            repoRoot,
+            dataRoot: store.dataRoot,
+            project,
+            task,
+            attempt,
+            artifacts: outcome.artifacts.map((artifact) => ({
+              id: artifact.id,
+              kind: artifact.kind,
+              filename: artifact.filename,
+              relativePath: artifact.relativePath,
+              casRelativePath: artifact.casRelativePath,
+              sha256: artifact.sha256,
+              size: artifact.size,
+              mimeType: artifact.mimeType,
+              metadata: artifact.metadata,
+            })),
+          })
+        : [];
+      assertFence();
+      const patches = [...submission.patches, ...finalizedPatches];
       const checkWorkspace = async (candidateRoots?: Record<string, string>) => {
         await this.runChecks(unit, outcome, primary, signal, "workspace", candidateRoots);
         assertFence();
       };
-      if (submission.patches.length > 0) {
+      if (patches.length > 0) {
         const batch = await workspaces.applyDomainPatchBatch({
           projectId: project.id,
-          patches: submission.patches,
+          patches,
           attemptId: attempt.attemptId,
           ownerId: attempt.ownerId,
           verifyAttemptClaims: true,
           preCommitCheck: checkWorkspace,
+          resolveArtifact:
+            unit.executionMode === "adapter"
+              ? (artifactId) => outcome.artifacts.find(({ id }) => id === artifactId)
+              : undefined,
         });
         if (!batch.ok) {
           const error = new TaskPatchConflictError(

@@ -18,7 +18,6 @@ import { buildDefaultAgentsConfig } from "../../video/orchestration/discovery.js
 import { buildAgyCliArgs } from "../../video/orchestration/executors/cliAdapters.js";
 import { ExecutorFactory } from "../../video/orchestration/executors/factory.js";
 import { prepareIsolatedWorkerBundle } from "../../video/orchestration/injector.js";
-import { createControlPlaneServer } from "../../video/server/app.js";
 
 const modelProbe = vi.hoisted(() => vi.fn());
 const imageCommand = vi.hoisted(() => vi.fn());
@@ -121,37 +120,6 @@ describe("Antigravity CLI worker", () => {
     expect(live.available).toBe(true);
     expect(loadOrCreatePluginRegistry(root).workerRuntimes[0]).toEqual(live);
     expect(modelProbe).toHaveBeenCalledExactlyOnceWith(fresh.binary, "1");
-  });
-
-  it("refreshes an MCP-configured agy worker in an already running Studio", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "videocreator-agy-studio-"));
-    dirs.push(root);
-    const pluginsConfigPath = path.join(root, "plugins.json");
-    fs.writeFileSync(pluginsConfigPath, JSON.stringify({ workers: { executors: {} } }));
-    const server = createControlPlaneServer({
-      repoRoot: process.cwd(),
-      dataRoot: root,
-      pluginsConfigPath,
-      port: 0,
-    });
-    try {
-      const base = await server.listen();
-      const worker = { ...definition, binary: path.join(root, "studio.exe") };
-      const workers = { enabled: true, executors: { "agy-cli": worker } };
-      fs.writeFileSync(pluginsConfigPath, JSON.stringify({ workers }));
-      expect(modelProbe).not.toHaveBeenCalled();
-      const response = await fetch(`${base}/api/plugins/probe`, { method: "POST" });
-      expect(response.status).toBe(200);
-      const result = await response.json();
-      expect(result.workerRuntimes).toMatchObject([
-        { executorId: "agy-cli", available: true, effectiveModel: "worker-test" },
-      ]);
-      const persisted = await (await fetch(`${base}/api/plugins`)).json();
-      expect(persisted.workerRuntimes).toEqual(result.workerRuntimes);
-      expect(modelProbe).toHaveBeenCalledExactlyOnceWith(worker.binary, "1");
-    } finally {
-      await server.close();
-    }
   });
 
   it("keeps the live catalog distinct from configured IDs and logged-out installations", () => {

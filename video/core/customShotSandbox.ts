@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +19,26 @@ export interface CustomShotWriteResult {
   sha256?: string;
   diagnostics: string[];
   project?: ProjectState;
+}
+
+export interface CustomShotBatchEntry {
+  shotId: string;
+  tsxCode: string;
+  presetShot?: CustomShot;
+}
+
+export interface CustomShotBatchWriteResult {
+  ok: boolean;
+  results: CustomShotWriteResult[];
+  diagnostics: string[];
+  project?: ProjectState;
+}
+
+interface CustomShotBatchOptions {
+  repoRoot?: string;
+  skipTypecheck?: boolean;
+  allowedImports?: string[];
+  expectedRevision?: number;
 }
 
 export interface SharedModuleWriteResult {
@@ -250,70 +269,210 @@ function listSharedShotFiles(projectDir: string): string[] {
     .sort((a, b) => a.localeCompare(b));
 }
 
-function typecheckShot(
+// Reuse installed dependency syntax trees across programs. Each program reads authored files afresh.
+const dependencySources = new Map<string, Map<string, ts.SourceFile>>();
+
+function isWithin(directory: string, filename: string): boolean {
+  const relative = path.relative(directory, filename);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+export function typecheckFilesInProcess(
   projectDir: string,
-  shotPath: string,
-  configKey: string,
+  targetFiles: string[],
   repoRoot: string,
-): string[] {
-  const safeKey = configKey.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const configPath = resolveContainedPath(
-    projectDir,
-    `.tmp/typecheck-${safeKey}-${randomUUID()}.json`,
-  );
+): Map<string, string[]> {
+  projectDir = path.resolve(projectDir);
+  repoRoot = path.resolve(repoRoot);
   const nodeModules = path.join(repoRoot, "node_modules");
-  const tscPath = path.join(nodeModules, "typescript", "bin", "tsc");
-  const files = Array.from(new Set([shotPath, ...listSharedShotFiles(projectDir)]));
-  const config = {
-    compilerOptions: {
-      target: "ES2023",
-      module: "ESNext",
-      moduleResolution: "Bundler",
-      allowImportingTsExtensions: true,
-      jsx: "react-jsx",
-      strict: true,
-      skipLibCheck: true,
-      noEmit: true,
-      baseUrl: nodeModules,
-      typeRoots: [path.join(nodeModules, "@types")],
-      types: ["react"],
-      paths: {
-        "videocreator/primitives": [
-          path.join(repoRoot, "video", "remotion", "primitives", "index.tsx"),
-        ],
-        react: ["@types/react/index.d.ts"],
-        "react/*": ["@types/react/*", "react/*"],
-        "react-dom": ["@types/react-dom/index.d.ts"],
-        "react-dom/*": ["@types/react-dom/*", "react-dom/*"],
-        three: ["@types/three/index.d.ts"],
-        "three/*": ["@types/three/*", "three/*"],
-        "*": ["*"],
-      },
+  const compilerOptions: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2023,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    allowImportingTsExtensions: true,
+    jsx: ts.JsxEmit.ReactJSX,
+    strict: true,
+    skipLibCheck: true,
+    noEmit: true,
+    baseUrl: nodeModules,
+    typeRoots: [path.join(nodeModules, "@types")],
+    types: ["react"],
+    paths: {
+      "videocreator/primitives": [
+        path.join(repoRoot, "video", "remotion", "primitives", "index.tsx"),
+      ],
+      react: ["@types/react/index.d.ts"],
+      "react/*": ["@types/react/*", "react/*"],
+      "react-dom": ["@types/react-dom/index.d.ts"],
+      "react-dom/*": ["@types/react-dom/*", "react-dom/*"],
+      three: ["@types/three/index.d.ts"],
+      "three/*": ["@types/three/*", "three/*"],
+      "*": ["*"],
     },
-    files,
   };
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, JSON.stringify(config), { flag: "wx" });
-  try {
-    const result = spawnSync(
-      process.execPath,
-      [tscPath, "--noEmit", "--pretty", "false", "--project", configPath],
-      {
-        cwd: repoRoot,
-        encoding: "utf8",
-        timeout: 30_000,
-        windowsHide: true,
-      },
-    );
-    if (result.status === 0) {
-      return [];
+  const host = ts.createCompilerHost(compilerOptions, true);
+  host.getCurrentDirectory = () => repoRoot;
+  const canonicalPath = (filename: string) => host.getCanonicalFileName(path.resolve(filename));
+  const normalizeTarget = (filename: string) => path.resolve(projectDir, filename);
+  const targetPaths = new Map(
+    targetFiles.map((filename) => [
+      canonicalPath(normalizeTarget(filename)),
+      normalizeTarget(filename),
+    ]),
+  );
+  const sharedFiles = listSharedShotFiles(projectDir);
+  const sharedPaths = new Set(sharedFiles.map(canonicalPath));
+  const files = [...new Set([...targetPaths.values(), ...sharedFiles])];
+  const cacheKey = canonicalPath(repoRoot);
+  let sources = dependencySources.get(cacheKey);
+  if (!sources) {
+    sources = new Map();
+    dependencySources.set(cacheKey, sources);
+  }
+  const sourceCache = sources;
+  const compilerLibDir = path.dirname(host.getDefaultLibFileName(compilerOptions));
+  const getSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (filename, languageVersion, onError, shouldCreateNewSourceFile) => {
+    if (
+      isWithin(projectDir, filename) ||
+      (!isWithin(nodeModules, filename) && !isWithin(compilerLibDir, filename))
+    ) {
+      return getSourceFile(filename, languageVersion, onError, shouldCreateNewSourceFile);
     }
-    const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.trim();
-    return output
-      ? output.split(/\r?\n/)
-      : [result.error?.message ?? `TypeScript exited with ${result.status ?? result.signal}`];
-  } finally {
-    fs.rmSync(configPath, { force: true });
+    const key = canonicalPath(filename);
+    const cached = sourceCache.get(key);
+    if (cached && !shouldCreateNewSourceFile) return cached;
+    const source = getSourceFile(filename, languageVersion, onError, shouldCreateNewSourceFile);
+    if (source) sourceCache.set(key, source);
+    return source;
+  };
+
+  const program = ts.createProgram(files, compilerOptions, host);
+  const result = new Map<string, string[]>();
+  for (const diagnostic of ts.getPreEmitDiagnostics(program)) {
+    const filename = diagnostic.file && canonicalPath(diagnostic.file.fileName);
+    const bucket =
+      filename && !sharedPaths.has(filename)
+        ? (targetPaths.get(filename) ?? "__shared__")
+        : "__shared__";
+    const formatted = ts.formatDiagnostic(diagnostic, host).trimEnd();
+    const messages = result.get(bucket);
+    if (messages) messages.push(formatted);
+    else result.set(bucket, [formatted]);
+  }
+  return result;
+}
+
+export async function writeCustomShotsBatch(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  entries: CustomShotBatchEntry[],
+  options?: CustomShotBatchOptions,
+): Promise<CustomShotBatchWriteResult> {
+  const results: CustomShotWriteResult[] = entries.map(({ shotId }) => ({
+    ok: false,
+    shotId,
+    diagnostics: [],
+  }));
+  const failure = (
+    diagnostics = results.flatMap((result) => result.diagnostics),
+  ): CustomShotBatchWriteResult => ({ ok: false, results, diagnostics });
+  try {
+    if (entries.length === 0) return failure(["At least one custom shot is required"]);
+    const current = workspace.loadProject(projectId);
+    if (options?.expectedRevision !== undefined && current.revision !== options.expectedRevision) {
+      return failure([
+        `Revision conflict: expected ${options.expectedRevision}, found ${current.revision}`,
+      ]);
+    }
+    const project = {
+      ...current,
+      storyboard: { ...current.storyboard, shots: [...current.storyboard.shots] },
+    };
+    const { projectDir } = workspace.getProjectPaths(projectId);
+    const seen = new Set<string>();
+    const staged = entries.flatMap(({ shotId, tsxCode, presetShot }, index) => {
+      const result = results[index]!;
+      try {
+        ShotIdSchema.parse(shotId);
+        if (seen.has(shotId)) throw new Error(`Duplicate shot id: ${shotId}`);
+        seen.add(shotId);
+        const relativePath = assertShotCodePath(shotId, `shots/${shotId}.tsx`);
+        const shots = project.storyboard.shots;
+        const shotIndex = shots.findIndex((shot) => shot.id === shotId);
+        const shot = shots[shotIndex];
+        if (presetShot && (!shot || shot.kind === "custom")) {
+          if (presetShot.id !== shotId) throw new Error("Preset shot id mismatch");
+          shots[shotIndex < 0 ? shots.length : shotIndex] = presetShot;
+        } else if (shot?.kind !== "custom") {
+          throw new Error(
+            shot ? `Shot '${shotId}' is not a custom shot` : `Unknown shot '${shotId}'`,
+          );
+        }
+        result.diagnostics = validateCustomShotSource(tsxCode, {
+          allowedImports: options?.allowedImports,
+        });
+        if (result.diagnostics.length) return [];
+        const target = resolveContainedPath(projectDir, relativePath);
+        const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+        if (existing && !existing.isFile())
+          throw new Error(`Custom shot path '${relativePath}' must be a regular file`);
+        const previous = existing ? fs.readFileSync(target) : undefined;
+        return [{ shotId, tsxCode, relativePath, target, previous, result }];
+      } catch (error) {
+        result.diagnostics.push(error instanceof Error ? error.message : String(error));
+        return [];
+      }
+    });
+    if (staged.length !== entries.length) return failure();
+    project.storyboard = StoryboardSchema.parse(project.storyboard);
+
+    const written: typeof staged = [];
+    let batchDiagnostics: string[] = [];
+    try {
+      for (const entry of staged) {
+        fs.mkdirSync(path.dirname(entry.target), { recursive: true });
+        atomicWriteFile(projectDir, entry.target, entry.tsxCode);
+        written.push(entry);
+      }
+      if (!options?.skipTypecheck) {
+        const diagnostics = typecheckFilesInProcess(
+          projectDir,
+          staged.map(({ target }) => target),
+          options?.repoRoot ?? process.cwd(),
+        );
+        for (const { target, result } of staged) result.diagnostics = diagnostics.get(target) ?? [];
+        batchDiagnostics = [...diagnostics.values()].flat();
+      }
+
+      if (batchDiagnostics.length === 0) {
+        project.customShots = { ...project.customShots };
+        const updatedAt = new Date().toISOString();
+        for (const { shotId, relativePath, tsxCode } of staged) {
+          project.customShots[shotId] = { relativePath, sha256: sha256String(tsxCode), updatedAt };
+        }
+        const saved = workspace.saveProject(project, true);
+        for (const { shotId, result } of staged) {
+          const { relativePath, sha256 } = project.customShots[shotId]!;
+          Object.assign(result, { ok: true, relativePath, sha256 });
+        }
+        return { ok: true, results, diagnostics: [], project: saved };
+      }
+    } catch (error) {
+      batchDiagnostics.push(error instanceof Error ? error.message : String(error));
+    }
+
+    for (const { target, previous, relativePath } of written.reverse()) {
+      try {
+        if (previous !== undefined) atomicWriteFile(projectDir, target, previous);
+        else fs.rmSync(target, { force: true });
+      } catch (error) {
+        batchDiagnostics.push(`Could not restore ${relativePath}: ${String(error)}`);
+      }
+    }
+    return failure(batchDiagnostics);
+  } catch (error) {
+    return failure([error instanceof Error ? error.message : String(error)]);
   }
 }
 
@@ -322,83 +481,20 @@ export async function writeCustomShot(
   projectId: string,
   shotId: string,
   tsxCode: string,
-  options?: {
-    repoRoot?: string;
-    skipTypecheck?: boolean;
-    allowedImports?: string[];
-    presetShot?: CustomShot;
-    expectedRevision?: number;
-  },
+  options?: CustomShotBatchOptions & { presetShot?: CustomShot },
 ): Promise<CustomShotWriteResult> {
-  const failure = (diagnostics: string[]): CustomShotWriteResult => ({
-    ok: false,
-    shotId,
-    diagnostics,
-  });
-  try {
-    ShotIdSchema.parse(shotId);
-    const relativePath = assertShotCodePath(shotId, `shots/${shotId}.tsx`);
-    const project = workspace.loadProject(projectId);
-    if (options?.expectedRevision !== undefined && project.revision !== options.expectedRevision) {
-      return failure([
-        `Revision conflict: expected ${options.expectedRevision}, found ${project.revision}`,
-      ]);
-    }
-    const shots = project.storyboard.shots;
-    const index = shots.findIndex((entry) => entry.id === shotId);
-    const shot = shots[index];
-    // Parse the candidate storyboard in memory. Persist it only after the TSX typecheck succeeds.
-    if (options?.presetShot && (!shot || shot.kind === "custom")) {
-      if (options.presetShot.id !== shotId) return failure(["Preset shot id mismatch"]);
-      shots[index < 0 ? shots.length : index] = options.presetShot;
-      project.storyboard = StoryboardSchema.parse(project.storyboard);
-    } else if (shot?.kind !== "custom") {
-      return failure([shot ? `Shot '${shotId}' is not a custom shot` : `Unknown shot '${shotId}'`]);
-    }
-    const diagnostics = validateCustomShotSource(tsxCode, options);
-    if (diagnostics.length > 0) {
-      return failure(diagnostics);
-    }
-
-    const { projectDir } = workspace.getProjectPaths(projectId);
-    const target = resolveContainedPath(projectDir, relativePath);
-    const existing = fs.lstatSync(target, { throwIfNoEntry: false });
-    if (existing && !existing.isFile()) {
-      return failure([`Custom shot path '${relativePath}' must be a regular file`]);
-    }
-    const previous = existing ? fs.readFileSync(target) : undefined;
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    let committed = false;
-    try {
-      atomicWriteFile(projectDir, target, tsxCode);
-      if (!options?.skipTypecheck) {
-        const repoRoot = path.resolve(options?.repoRoot ?? process.cwd());
-        const typeErrors = typecheckShot(projectDir, target, shotId, repoRoot);
-        if (typeErrors.length > 0) {
-          return failure(typeErrors);
-        }
-      }
-
-      const sha256 = sha256String(tsxCode);
-      project.customShots = {
-        ...project.customShots,
-        [shotId]: { relativePath, sha256, updatedAt: new Date().toISOString() },
-      };
-      const saved = workspace.saveProject(project, true);
-      committed = true;
-      return { ok: true, shotId, relativePath, sha256, diagnostics: [], project: saved };
-    } finally {
-      if (!committed) {
-        if (previous !== undefined) {
-          atomicWriteFile(projectDir, target, previous);
-        } else {
-          fs.rmSync(target, { force: true });
-        }
-      }
-    }
-  } catch (error) {
-    return failure([error instanceof Error ? error.message : String(error)]);
-  }
+  const batch = await writeCustomShotsBatch(
+    workspace,
+    projectId,
+    [{ shotId, tsxCode, presetShot: options?.presetShot }],
+    options,
+  );
+  const result = batch.results[0]!;
+  return {
+    ...result,
+    diagnostics: batch.diagnostics,
+    ...(batch.project && { project: batch.project }),
+  };
 }
 
 export async function writeSharedShotModule(
@@ -440,14 +536,9 @@ export async function writeSharedShotModule(
       atomicWriteFile(projectDir, target, tsxCode);
       if (!options?.skipTypecheck) {
         const repoRoot = path.resolve(options?.repoRoot ?? process.cwd());
-        const typeErrors = typecheckShot(
-          projectDir,
-          target,
-          `shared-${path.posix.basename(relativePath)}`,
-          repoRoot,
-        );
-        if (typeErrors.length > 0) {
-          return failure(typeErrors);
+        const diagnostics = typecheckFilesInProcess(projectDir, [target], repoRoot);
+        if (diagnostics.size > 0) {
+          return failure([...diagnostics.values()].flat());
         }
       }
 

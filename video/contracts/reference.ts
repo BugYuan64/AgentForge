@@ -1,7 +1,22 @@
 import { z } from "zod";
 import { ShotIdSchema } from "./ids.js";
+import {
+  AppliedReferenceSchema,
+  DroppedReferenceSchema,
+  PromptLintIssueSchema,
+  ReferenceImageRoleSchema,
+} from "./promptBlueprint.js";
 
-export const ReferenceRoleSchema = z.enum(["style_anchor", "motion_anchor", "backdrop_candidate"]);
+export const ReferenceScopeSchema = z.enum(["project", "shot"]);
+export type ReferenceScope = z.infer<typeof ReferenceScopeSchema>;
+
+/** Unified reference role combining canonical PromptBlueprint roles with legacy roles for backward compatibility. */
+export const ReferenceRoleSchema = z.enum([
+  ...ReferenceImageRoleSchema.options,
+  "style_anchor",
+  "motion_anchor",
+  "backdrop_candidate",
+]);
 export type ReferenceRole = z.infer<typeof ReferenceRoleSchema>;
 
 export const MotionSampleSchema = z.object({
@@ -49,36 +64,55 @@ export const VisualTokenSummarySchema = z.object({
 });
 export type VisualTokenSummary = z.infer<typeof VisualTokenSummarySchema>;
 
-export const ReferenceArtifactSchema = z.object({
-  id: z.string().min(1).max(64),
-  shotId: ShotIdSchema,
-  role: ReferenceRoleSchema.default("style_anchor"),
-  mediaKind: z.enum(["image", "video"]),
-  providerId: z.string().min(1).max(64),
-  model: z.string().max(120).optional(),
-  prompt: z.string().max(2000).optional(),
-  revisedPrompt: z.string().max(2000).optional(),
-  seed: z.number().int().optional(),
-  relativePath: z.string().min(1),
-  previewImageRelativePath: z.string().min(1),
-  keyframeRelativePaths: z.array(z.string().min(1)).default([]),
-  sha256: z.string().length(64),
-  bytes: z.number().int().nonnegative(),
-  visualTokens: VisualTokenSummarySchema,
-  promotedAssetId: z.string().min(1).optional(),
-  boundShotProp: z.string().min(1).optional(),
-  notes: z.string().max(400).optional(),
-  createdAt: z.string(),
-});
+export const ReferenceArtifactSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    scope: ReferenceScopeSchema.default("shot"),
+    shotId: ShotIdSchema.optional(),
+    role: ReferenceRoleSchema.default("style_anchor"),
+    mediaKind: z.enum(["image", "video"]),
+    providerId: z.string().min(1).max(64),
+    model: z.string().max(120).optional(),
+    prompt: z.string().max(8000).optional(),
+    revisedPrompt: z.string().max(8000).optional(),
+    seed: z.number().int().optional(),
+    appliedReferences: z.array(AppliedReferenceSchema).optional(),
+    droppedReferences: z.array(DroppedReferenceSchema).optional(),
+    lintIssues: z.array(PromptLintIssueSchema).optional(),
+    relativePath: z.string().min(1),
+    previewImageRelativePath: z.string().min(1),
+    keyframeRelativePaths: z.array(z.string().min(1)).default([]),
+    sha256: z.string().length(64),
+    bytes: z.number().int().nonnegative(),
+    visualTokens: VisualTokenSummarySchema,
+    promotedAssetId: z.string().min(1).optional(),
+    boundShotProp: z.string().min(1).optional(),
+    notes: z.string().max(400).optional(),
+    createdAt: z.string(),
+  })
+  .superRefine((artifact, ctx) => {
+    if (artifact.scope === "shot" && !artifact.shotId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["shotId"],
+        message:
+          "Shot-scoped references require a shotId (set scope='project' for project-level references).",
+      });
+    }
+  });
 export type ReferenceArtifact = z.infer<typeof ReferenceArtifactSchema>;
 
 export const ReferenceDelegationSchema = z.object({
   status: z.literal("delegate_to_brain"),
   path: z.literal("brain_builtin_agent"),
   providerId: z.string().min(1),
-  shotId: ShotIdSchema,
+  scope: ReferenceScopeSchema.default("shot"),
+  shotId: ShotIdSchema.optional(),
   instruction: z.string().min(1),
   request: z.record(z.string(), z.unknown()),
+  appliedReferences: z.array(AppliedReferenceSchema).optional(),
+  droppedReferences: z.array(DroppedReferenceSchema).optional(),
+  lintIssues: z.array(PromptLintIssueSchema).optional(),
   nextTool: z.literal("import_reference"),
   nextArgumentsTemplate: z.record(z.string(), z.unknown()),
 });

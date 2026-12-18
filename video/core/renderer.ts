@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -9,7 +9,9 @@ import { promisify } from "node:util";
 import { bundle } from "@remotion/bundler";
 import {
   type CancelSignal,
+  type HeadlessBrowser,
   makeCancelSignal,
+  openBrowser,
   renderMedia,
   renderStill,
   selectComposition,
@@ -22,6 +24,7 @@ import {
   RenderJobSchema,
   type Shot,
   type StillImageFormat,
+  type Storyboard,
   stripOpaqueLightSvgBackgrounds,
   totalStoryboardFrames,
   type VideoCodec,
@@ -38,9 +41,13 @@ export interface RenderProgressUpdate {
   progress: number;
   renderedFrames: number;
   totalFrames: number;
+  segmented?: boolean;
+  cachedSegments?: number;
+  totalSegments?: number;
 }
 
 export interface RenderOptions {
+  segmented?: boolean | "auto";
   force?: boolean;
   scale?: number;
   browserExecutablePath?: string;
@@ -52,6 +59,192 @@ export interface RenderOptions {
   transparent?: boolean;
   onProgress?: (update: RenderProgressUpdate) => void;
   cancelSignal?: CancelSignal;
+}
+
+export interface AsyncRenderJobOptions extends RenderOptions {
+  /** Runs once after a newly started job completes and its output path is persisted. */
+  onJobCompleted?: (job: RenderJob) => void;
+}
+
+export interface PlannedRenderSegment {
+  index: number;
+  kind: "shot_core" | "transition_seam";
+  startFrame: number;
+  endFrame: number;
+  frameCount: number;
+  shotIds: string[];
+}
+
+// Both endpoints are inclusive, just like Remotion's frameRange. Each seam belongs
+// to the incoming shot and replaces the overlapping frames of both cores.
+export function planRenderSegments(storyboard: Storyboard): PlannedRenderSegment[] {
+  const timeline = computeShotTimeline(storyboard);
+  const segments: PlannedRenderSegment[] = [];
+  const append = (
+    kind: PlannedRenderSegment["kind"],
+    startFrame: number,
+    endFrame: number,
+    shotIds: string[],
+  ) => {
+    segments.push({
+      index: segments.length,
+      kind,
+      startFrame,
+      endFrame,
+      frameCount: endFrame - startFrame + 1,
+      shotIds,
+    });
+  };
+  for (const [i, { shot, startFrame, overlapWithPrev }] of timeline.entries()) {
+    const coreStart = startFrame + overlapWithPrev;
+    if (overlapWithPrev > 0) {
+      append("transition_seam", startFrame, coreStart - 1, [timeline[i - 1]!.shot.id, shot.id]);
+    }
+    const nextOverlap = timeline[i + 1]?.overlapWithPrev ?? 0;
+    const coreEnd = startFrame + shot.durationInFrames - nextOverlap - 1;
+    if (coreEnd >= coreStart) append("shot_core", coreStart, coreEnd, [shot.id]);
+  }
+  if (storyboard.shots.length <= 24) return segments;
+
+  // Fast-cut projects would otherwise launch Chromium per shot core. Coalesce
+  // contiguous non-seam cores into bounded chunks while keeping transition
+  // seams exact and untouched.
+  const coalesced: PlannedRenderSegment[] = [];
+  let chunk: PlannedRenderSegment | undefined;
+  const maxChunkFrames = 360;
+  const flushChunk = () => {
+    if (!chunk) return;
+    chunk.index = coalesced.length;
+    coalesced.push(chunk);
+    chunk = undefined;
+  };
+  for (const segment of segments) {
+    if (segment.kind === "transition_seam") {
+      flushChunk();
+      segment.index = coalesced.length;
+      coalesced.push(segment);
+      continue;
+    }
+    if (
+      chunk &&
+      segment.startFrame === chunk.endFrame + 1 &&
+      segment.frameCount <= maxChunkFrames - chunk.frameCount
+    ) {
+      chunk.endFrame = segment.endFrame;
+      chunk.frameCount = chunk.endFrame - chunk.startFrame + 1;
+      chunk.shotIds.push(...segment.shotIds);
+      continue;
+    }
+    flushChunk();
+    chunk = { ...segment, shotIds: [...segment.shotIds] };
+  }
+  flushChunk();
+  return coalesced;
+}
+
+export function computeSegmentCachePayload(
+  storyboard: Storyboard,
+  segment: PlannedRenderSegment,
+  scale: number,
+  dependencies?: {
+    assetHashes?: ReadonlyArray<{ id: string; sha256: string | null }>;
+    customShotHashes?: ReadonlyArray<{ id: string; sha256: string }>;
+    sharedModulesHash?: string;
+  },
+) {
+  const timeline = computeShotTimeline(storyboard);
+  const entries = segment.shotIds.map((id) => timeline.find(({ shot }) => shot.id === id)!);
+  const last = timeline.at(-1);
+  const showProgressBar = storyboard.showProgressBar !== false;
+  const timing =
+    !showProgressBar && segment.kind === "shot_core" && entries.length === 1
+      ? {
+          localStartOffset: segment.startFrame - entries[0]!.startFrame,
+          frameCount: segment.frameCount,
+        }
+      : {
+          startFrame: segment.startFrame,
+          endFrame: segment.endFrame,
+          totalFrames: last ? last.startFrame + last.shot.durationInFrames : 0,
+        };
+  const { theme, width, height, fps, fontAssetId, monoFontAssetId, subtitleStyle } = storyboard;
+  return {
+    version: 2,
+    segmentKind: segment.kind,
+    showProgressBar,
+    ...timing,
+    scale,
+    theme,
+    width,
+    height,
+    fps,
+    fontAssetId,
+    monoFontAssetId,
+    subtitleStyle,
+    shots: entries.map(({ shot }) => shot),
+    ...dependencies,
+  };
+}
+
+export interface PreviewSheetOptions {
+  sampleMode?: "mid" | "tri";
+  scale?: number;
+  columns?: number;
+  maxShots?: number;
+  force?: boolean;
+  browserExecutablePath?: string;
+  repoRoot?: string;
+}
+
+interface PreviewSheetTarget {
+  shotId: string;
+  title: string;
+  localFrame: number;
+  globalFrame: number;
+  tag: "open" | "mid" | "end";
+}
+
+export function planPreviewSheetTargets(
+  storyboard: Storyboard,
+  options?: Pick<PreviewSheetOptions, "sampleMode" | "maxShots">,
+): PreviewSheetTarget[] {
+  const maxShots = options?.maxShots ?? 24;
+  if (!Number.isSafeInteger(maxShots) || maxShots < 1) {
+    throw new RangeError("Preview sheet maxShots must be a positive integer");
+  }
+  const timeline = computeShotTimeline(storyboard);
+  return timeline.slice(0, maxShots).flatMap(({ shot, startFrame, overlapWithPrev }, i) => {
+    const lastFrame = shot.durationInFrames - 1;
+    const mid = Math.floor(shot.durationInFrames / 2);
+    const nextOverlap = timeline[i + 1]?.overlapWithPrev ?? 0;
+    // Sample outside cross-shot transitions and let standalone fades settle.
+    const edge =
+      shot.transition === "cut" ? 0 : Math.ceil(Math.min(storyboard.fps * 0.23, lastFrame / 4));
+    const open = Math.min(mid, overlapWithPrev || edge);
+    const end = Math.max(mid, lastFrame - (nextOverlap || edge));
+    const target = (localFrame: number, tag: PreviewSheetTarget["tag"]): PreviewSheetTarget => ({
+      shotId: shot.id,
+      title: shot.title,
+      localFrame,
+      globalFrame: startFrame + localFrame,
+      tag,
+    });
+    return options?.sampleMode === "tri"
+      ? [target(open, "open"), target(mid, "mid"), target(end, "end")]
+      : [target(mid, "mid")];
+  });
+}
+
+interface PreviewSheetResult {
+  absolutePath: string;
+  relativePath: string;
+  width: number;
+  height: number;
+  columns: number;
+  rows: number;
+  tiles: PreviewSheetTarget[];
+  durationMs: number;
+  cacheHit: boolean;
 }
 
 export interface RenderStillOptions {
@@ -78,8 +271,11 @@ export interface AudioClip {
   durationInFrames: number;
   volume: number;
   loop?: boolean;
+  fadeInSec?: number;
+  fadeOutSec?: number;
   duckUnderWindowsSec?: Array<{ startSec: number; endSec: number }>;
   duckFactor?: number;
+  duckCuesSec?: Array<{ startSec: number; endSec: number; gainDb: number }>;
   trimDurationSec?: number;
 }
 
@@ -162,6 +358,23 @@ function renderFormat(options?: RenderOptions) {
   };
 }
 
+export function shouldSegment(
+  storyboard: Storyboard,
+  totalFrames: number,
+  options?: RenderOptions,
+  shot?: Shot,
+): boolean {
+  const { codec, transparent } = renderFormat(options);
+  return (
+    !shot &&
+    codec === "h264" &&
+    !transparent &&
+    !storyboard.enableCompositionAudio &&
+    storyboard.shots.length >= 2 &&
+    (options?.segmented === true || (options?.segmented !== false && totalFrames >= 120))
+  );
+}
+
 function renderScale(scale = 1): number {
   if (!Number.isFinite(scale) || scale <= 0 || scale > 16) {
     throw new Error("Render scale must be greater than 0 and at most 16");
@@ -239,16 +452,17 @@ function buildDuckedVolumeFilter(
   baseVolume: number,
   duckFactor: number,
   windows: Array<{ startSec: number; endSec: number }>,
+  duckCuesSec: Array<{ startSec: number; endSec: number; gainDb: number }> = [],
 ): string {
-  if (windows.length === 0 || duckFactor >= 0.999) {
+  const hasLegacy = windows.length > 0 && duckFactor < 0.999;
+  const cueBands = duckCuesSec.filter((cue) => cue.gainDb < 0 && cue.endSec > cue.startSec);
+  if (!hasLegacy && cueBands.length === 0) {
     return `volume=${fmtNum(baseVolume)}`;
   }
-  const merged = mergeTimeWindows(windows);
-  const ramp = 0.12;
-  const duckTerms = merged.map(({ startSec, endSec }) => {
+  const maskExpr = (startSec: number, endSec: number): string => {
     const s = Math.max(0, startSec);
     const e = Math.max(s + 0.02, endSec);
-    const r = Math.min(ramp, (e - s) / 3);
+    const r = Math.min(0.12, (e - s) / 3);
     const sIn = fmtNum(s);
     const sHold = fmtNum(s + r);
     const eHold = fmtNum(e - r);
@@ -257,11 +471,35 @@ function buildDuckedVolumeFilter(
       return `between(t,${sIn},${eOut})`;
     }
     return `if(between(t,${sIn},${sHold}),(t-${sIn})/${fmtNum(r)},if(between(t,${sHold},${eHold}),1,if(between(t,${eHold},${eOut}),(${eOut}-t)/${fmtNum(r)},0)))`;
-  });
-  const maskExpr = duckTerms.length === 1 ? duckTerms[0]! : `min(1,${duckTerms.join("+")})`;
-  const depth = fmtNum(1 - duckFactor);
-  const base = fmtNum(baseVolume);
-  return `volume='${base}*(1-${depth}*${maskExpr})':eval=frame`;
+  };
+  const attenuationTerms: string[] = [];
+  if (hasLegacy) {
+    const merged = mergeTimeWindows(windows);
+    const duckTerms = merged.map(({ startSec, endSec }) => maskExpr(startSec, endSec));
+    const legacyMask = duckTerms.length === 1 ? duckTerms[0]! : `min(1,${duckTerms.join("+")})`;
+    attenuationTerms.push(`(1-${fmtNum(1 - duckFactor)}*${legacyMask})`);
+  }
+  for (const cue of cueBands) {
+    const linear = 10 ** (Math.max(-60, cue.gainDb) / 20);
+    const depth = 1 - linear;
+    attenuationTerms.push(`(1-${fmtNum(depth)}*${maskExpr(cue.startSec, cue.endSec)})`);
+  }
+  const product = attenuationTerms.length === 1 ? attenuationTerms[0]! : attenuationTerms.join("*");
+  return `volume='${fmtNum(baseVolume)}*${product}':eval=frame`;
+}
+
+function projectClipWindow(
+  window: { startSec: number; endSec: number },
+  clipStartSec: number,
+  trimSec: number,
+): { startSec: number; endSec: number } | undefined {
+  const startSec = window.startSec - clipStartSec;
+  const endSec = window.endSec - clipStartSec;
+  if (endSec <= 0 || startSec >= trimSec) return undefined;
+  return {
+    startSec: Math.max(0, startSec),
+    endSec: Math.min(trimSec, endSec),
+  };
 }
 
 export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip[] {
@@ -304,6 +542,12 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
     }
   }
 
+  const globalDuckCuesSec = (storyboard.audioDuckingCues ?? []).map((cue) => ({
+    startSec: cue.startFrame / fps,
+    endSec: cue.endFrame / fps,
+    gainDb: cue.gainDb,
+  }));
+
   if (storyboard.backgroundAudioAssetId) {
     const duckDb = storyboard.backgroundAudioDuckingDb ?? -10;
     const duckFactor = duckDb < 0 ? 10 ** (duckDb / 20) : 1;
@@ -316,6 +560,28 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
       loop: storyboard.backgroundAudioLoop ?? true,
       duckUnderWindowsSec: narrationWindows,
       duckFactor,
+      duckCuesSec: globalDuckCuesSec,
+    });
+  }
+
+  for (const track of storyboard.musicTracks ?? []) {
+    if (track.startFrame >= totalFrames) continue;
+    const endFrame = Math.min(totalFrames, track.endFrame ?? totalFrames);
+    if (endFrame <= track.startFrame) continue;
+    const duckDb = storyboard.backgroundAudioDuckingDb ?? -10;
+    const duckFactor = duckDb < 0 ? 10 ** (duckDb / 20) : 1;
+    clips.push({
+      kind: "bgm",
+      assetId: track.assetId,
+      startFrame: track.startFrame,
+      durationInFrames: endFrame - track.startFrame,
+      volume: track.volume ?? 0.22,
+      loop: track.loop ?? true,
+      fadeInSec: track.fadeInFrames ? track.fadeInFrames / fps : undefined,
+      fadeOutSec: track.fadeOutFrames ? track.fadeOutFrames / fps : undefined,
+      duckUnderWindowsSec: narrationWindows,
+      duckFactor,
+      duckCuesSec: globalDuckCuesSec,
     });
   }
 
@@ -351,6 +617,29 @@ function videoEncoding(lutPath?: string) {
   ];
 }
 
+const filterComplexFileFlagCache = new Map<string, "-/filter_complex" | "-filter_complex_script">();
+
+function resolveFilterComplexFileFlag(
+  ffmpegPath: string,
+): "-/filter_complex" | "-filter_complex_script" {
+  const cached = filterComplexFileFlagCache.get(ffmpegPath);
+  if (cached) return cached;
+  const probe = spawnSync(ffmpegPath, ["-hide_banner", "-h", "long"], {
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 5_000,
+  });
+  const helpText = `${probe.stdout ?? ""}\n${probe.stderr ?? ""}`;
+  // FFmpeg 8.x removed `-filter_complex_script` in favor of universal `-/filter_complex <file>`.
+  const flag: "-/filter_complex" | "-filter_complex_script" = /\bfilter_complex_script\b/.test(
+    helpText,
+  )
+    ? "-filter_complex_script"
+    : "-/filter_complex";
+  filterComplexFileFlagCache.set(ffmpegPath, flag);
+  return flag;
+}
+
 export function buildMuxAudioArgs(params: {
   source: string;
   destination: string;
@@ -362,6 +651,8 @@ export function buildMuxAudioArgs(params: {
   codec?: keyof typeof MUX_AUDIO_CODECS;
   normalizeLoudness?: boolean;
   lutPath?: string;
+  filterScriptPath?: string;
+  filterScriptFlag?: "-/filter_complex" | "-filter_complex_script";
   loudnessPass?:
     | "measure"
     | { inputI: number; inputTp: number; inputLra: number; threshold: number; offset: number };
@@ -403,39 +694,85 @@ export function buildMuxAudioArgs(params: {
       mixLabels.push("[acomp]");
     }
 
+    let nextInputIdx = 1;
+    // Keep looping BGM inputs isolated, but open repeated non-looping SFX/narration
+    // files once and split their streams into per-cue filter chains.
+    const sourceInputIndices = new Map<string, number>();
+    const clipInputIndices = new Map<number, number>();
     clips.forEach((clip, index) => {
+      const resolved = resolveAsset(clip.assetId);
       if (clip.kind === "bgm" && clip.loop) {
-        args.push("-stream_loop", "-1");
+        args.push("-stream_loop", "-1", "-i", resolved);
+        clipInputIndices.set(index, nextInputIdx);
+        nextInputIdx += 1;
+        return;
       }
-      args.push("-i", resolveAsset(clip.assetId));
-      const inputIdx = index + 1;
-      const delaySamples = Math.round((clip.startFrame * sampleRate) / fps);
-      const trimSec =
-        clip.trimDurationSec !== undefined
-          ? Math.min(clip.trimDurationSec, clip.durationInFrames / fps)
-          : clip.durationInFrames / fps;
-      const chain: string[] = [
-        `aformat=sample_rates=${sampleRate}:channel_layouts=stereo`,
-        "asetpts=PTS-STARTPTS",
-        `atrim=duration=${fmtNum(trimSec)}`,
-      ];
-      if (clip.kind === "bgm") {
-        chain.push(
-          buildDuckedVolumeFilter(
-            clip.volume,
-            clip.duckFactor ?? 1,
-            clip.duckUnderWindowsSec ?? [],
-          ),
-        );
-      } else if (Math.abs(clip.volume - 1) > 1e-4) {
-        chain.push(`volume=${fmtNum(clip.volume)}`);
+      const existing = sourceInputIndices.get(resolved);
+      if (existing !== undefined) {
+        clipInputIndices.set(index, existing);
+        return;
       }
-      if (delaySamples > 0) {
-        chain.push(`adelay=${delaySamples}S:all=1`);
-      }
-      filters.push(`[${inputIdx}:a:0]${chain.join(",")}[a${index}]`);
-      mixLabels.push(`[a${index}]`);
+      args.push("-i", resolved);
+      sourceInputIndices.set(resolved, nextInputIdx);
+      clipInputIndices.set(index, nextInputIdx);
+      nextInputIdx += 1;
     });
+
+    const clipsByInput = new Map<number, Array<{ clip: AudioClip; index: number }>>();
+    clips.forEach((clip, index) => {
+      const inputIdx = clipInputIndices.get(index)!;
+      const entries = clipsByInput.get(inputIdx) ?? [];
+      entries.push({ clip, index });
+      clipsByInput.set(inputIdx, entries);
+    });
+
+    for (const [inputIdx, entries] of clipsByInput) {
+      const splitLabels = entries.map(({ index }) => `[split_${index}]`);
+      if (entries.length > 1) {
+        filters.push(`[${inputIdx}:a:0]asplit=${entries.length}${splitLabels.join("")}`);
+      }
+      for (const [entryIndex, { clip, index }] of entries.entries()) {
+        const delaySamples = Math.round((clip.startFrame * sampleRate) / fps);
+        const trimSec =
+          clip.trimDurationSec !== undefined
+            ? Math.min(clip.trimDurationSec, clip.durationInFrames / fps)
+            : clip.durationInFrames / fps;
+        const clipStartSec = clip.startFrame / fps;
+        const chain: string[] = [
+          `aformat=sample_rates=${sampleRate}:channel_layouts=stereo`,
+          "asetpts=PTS-STARTPTS",
+          `atrim=duration=${fmtNum(trimSec)}`,
+        ];
+        if (clip.fadeInSec !== undefined && clip.fadeInSec > 0) {
+          chain.push(`afade=t=in:st=0:d=${fmtNum(clip.fadeInSec)}`);
+        }
+        if (clip.fadeOutSec !== undefined && clip.fadeOutSec > 0) {
+          const fadeOutStart = Math.max(0, trimSec - clip.fadeOutSec);
+          chain.push(`afade=t=out:st=${fmtNum(fadeOutStart)}:d=${fmtNum(clip.fadeOutSec)}`);
+        }
+        if (clip.kind === "bgm") {
+          const duckWindows = (clip.duckUnderWindowsSec ?? [])
+            .map((window) => projectClipWindow(window, clipStartSec, trimSec))
+            .filter((window): window is { startSec: number; endSec: number } => Boolean(window));
+          const duckCuesSec: Array<{ startSec: number; endSec: number; gainDb: number }> = [];
+          for (const cue of clip.duckCuesSec ?? []) {
+            const window = projectClipWindow(cue, clipStartSec, trimSec);
+            if (window) duckCuesSec.push({ ...window, gainDb: cue.gainDb });
+          }
+          chain.push(
+            buildDuckedVolumeFilter(clip.volume, clip.duckFactor ?? 1, duckWindows, duckCuesSec),
+          );
+        } else if (Math.abs(clip.volume - 1) > 1e-4) {
+          chain.push(`volume=${fmtNum(clip.volume)}`);
+        }
+        if (delaySamples > 0) {
+          chain.push(`adelay=${delaySamples}S:all=1`);
+        }
+        const sourceLabel = entries.length > 1 ? splitLabels[entryIndex]! : `[${inputIdx}:a:0]`;
+        filters.push(`${sourceLabel}${chain.join(",")}[a${index}]`);
+        mixLabels.push(`[a${index}]`);
+      }
+    }
 
     const pass = params.loudnessPass;
     let loudness = "loudnorm=I=-14:TP=-1.5:LRA=11";
@@ -456,7 +793,15 @@ export function buildMuxAudioArgs(params: {
         `${mixLabels.join("")}amix=inputs=${mixLabels.length}:normalize=0,${masterFilters}`,
       );
     }
-    args.push("-filter_complex", filters.join(";"));
+    if (params.filterScriptPath) {
+      fs.writeFileSync(params.filterScriptPath, filters.join(";"), "utf8");
+      const flag =
+        params.filterScriptFlag ??
+        resolveFilterComplexFileFlag(resolveRuntimeToolCommand("ffmpeg", "ffmpeg"));
+      args.push(flag, params.filterScriptPath);
+    } else {
+      args.push("-filter_complex", filters.join(";"));
+    }
     if (pass === "measure") {
       args.push("-loglevel", "info", "-nostats", "-map", "[audio]", "-f", "null", "-");
       return args;
@@ -477,44 +822,101 @@ async function finishVideo(
   mixAudio: boolean,
 ): Promise<void> {
   const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
-  if (params.normalizeLoudness && (params.clips.length || params.includeSourceAudio)) {
-    // Measure the mixed timeline, including narration ducking, before encoding the delivery file.
-    const firstPass = buildMuxAudioArgs({ ...params, loudnessPass: "measure" });
-    const { stderr } = await runFile(ffmpeg, firstPass, { windowsHide: true });
-    const report = stderr.match(/\{\s*"input_i"[^}]+\}/)?.[0];
-    if (!report) throw new Error("Missing FFmpeg loudness measurement");
-    const measured = JSON.parse(report);
-    const values = {
-      inputI: Number(measured.input_i),
-      inputTp: Number(measured.input_tp),
-      inputLra: Number(measured.input_lra),
-      threshold: Number(measured.input_thresh),
-      offset: Number(measured.target_offset),
+  const cleanupPaths: string[] = [];
+  const runWithFilterScript = async (
+    buildArgs: (filterScriptPath: string) => string[],
+    hash: string,
+    runOptions: { windowsHide: boolean; cwd?: string },
+  ): Promise<{ stdout: string; stderr: string }> => {
+    const filterScriptPath = path.join(
+      path.dirname(params.destination),
+      `${path.parse(params.destination).name}.filter-${hash}.txt`,
+    );
+    cleanupPaths.push(filterScriptPath);
+    return runFile(ffmpeg, buildArgs(filterScriptPath), runOptions);
+  };
+  const absoluteGraph = buildMuxAudioArgs(params);
+  const filterIdx = absoluteGraph.indexOf("-filter_complex");
+  const filterGraph = filterIdx >= 0 ? (absoluteGraph[filterIdx + 1] ?? "") : "";
+  const filterPrefixes = absoluteGraph
+    .slice(0, filterIdx)
+    .reduce((sum, arg) => sum + arg.length + 1, 0);
+  const filterSuffixes = absoluteGraph
+    .slice(filterIdx + 2)
+    .reduce((sum, arg) => sum + arg.length + 1, 0);
+  const filterCommandLength = filterPrefixes + filterGraph.length + filterSuffixes;
+  const useScript = mixAudio && (params.clips.length > 16 || filterCommandLength > 24_000);
+  try {
+    if (params.normalizeLoudness && (params.clips.length || params.includeSourceAudio)) {
+      // Measure the mixed timeline, including narration ducking, before encoding the delivery file.
+      let stderr = "";
+      if (useScript) {
+        const result = await runWithFilterScript(
+          (filterScriptPath) =>
+            buildMuxAudioArgs({ ...params, loudnessPass: "measure", filterScriptPath }),
+          `measure-${randomBytes(6).toString("hex")}`,
+          { windowsHide: true },
+        );
+        stderr = result.stderr;
+      } else {
+        const result = await runFile(
+          ffmpeg,
+          buildMuxAudioArgs({ ...params, loudnessPass: "measure" }),
+          { windowsHide: true },
+        );
+        stderr = result.stderr;
+      }
+      const report = stderr.match(/\{\s*"input_i"[^}]+\}/)?.[0];
+      if (!report) throw new Error("Missing FFmpeg loudness measurement");
+      const measured = JSON.parse(report);
+      const values = {
+        inputI: Number(measured.input_i),
+        inputTp: Number(measured.input_tp),
+        inputLra: Number(measured.input_lra),
+        threshold: Number(measured.input_thresh),
+        offset: Number(measured.target_offset),
+      };
+      // Silence and clips shorter than an EBU gating interval may return -inf.
+      if (Object.values(values).every(Number.isFinite)) params.loudnessPass = values;
+    }
+    const runOptions = {
+      windowsHide: true,
+      cwd: params.lutPath ? path.dirname(params.lutPath) : undefined,
     };
-    // Silence and clips shorter than an EBU gating interval may return -inf.
-    if (Object.values(values).every(Number.isFinite)) params.loudnessPass = values;
+    if (mixAudio) {
+      if (useScript) {
+        await runWithFilterScript(
+          (filterScriptPath) => buildMuxAudioArgs({ ...params, filterScriptPath }),
+          randomBytes(6).toString("hex"),
+          runOptions,
+        );
+      } else {
+        await runFile(ffmpeg, buildMuxAudioArgs(params), runOptions);
+      }
+    } else {
+      await runFile(
+        ffmpeg,
+        [
+          "-y",
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-nostdin",
+          "-i",
+          params.source,
+          ...videoEncoding(params.lutPath),
+          "-c:a",
+          "copy",
+          "-movflags",
+          "+faststart",
+          params.destination,
+        ],
+        runOptions,
+      );
+    }
+  } finally {
+    for (const cleanupPath of cleanupPaths) fs.rmSync(cleanupPath, { force: true });
   }
-  const args = mixAudio
-    ? buildMuxAudioArgs(params)
-    : [
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-i",
-        params.source,
-        ...videoEncoding(params.lutPath),
-        "-c:a",
-        "copy",
-        "-movflags",
-        "+faststart",
-        params.destination,
-      ];
-  await runFile(ffmpeg, args, {
-    windowsHide: true,
-    cwd: params.lutPath ? path.dirname(params.lutPath) : undefined,
-  });
 }
 
 function scaledH264Dimension(dimension: number, scale: number): number {
@@ -731,6 +1133,91 @@ function computeSharedModulesHash(projectDir: string): string | undefined {
   return computeDirectoryHash(sharedDir);
 }
 
+function writeAtomicJson(filename: string, value: unknown): void {
+  const temp = `${filename}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(value), { flag: "wx" });
+    fs.renameSync(temp, filename);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+function readJson(filename: string): unknown {
+  if (!fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
+  try {
+    return JSON.parse(fs.readFileSync(filename, "utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
+interface SegmentProgress {
+  segmented: true;
+  cachedSegments: number;
+  totalSegments: number;
+}
+
+function hasCachedSegment(
+  videoPath: string,
+  metadataPath: string,
+  expected: { frameCount: number; width: number; height: number; fps: number },
+): boolean {
+  const meta = readJson(metadataPath) as
+    | (Partial<typeof expected> & { sha256?: string })
+    | undefined;
+  return (
+    meta?.frameCount === expected.frameCount &&
+    meta.width === expected.width &&
+    meta.height === expected.height &&
+    meta.fps === expected.fps &&
+    fs.lstatSync(videoPath, { throwIfNoEntry: false })?.isFile() === true &&
+    sha256File(videoPath).sha256 === meta.sha256
+  );
+}
+
+async function concatSegments(
+  projectDir: string,
+  files: string[],
+  destination: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const dir = resolveContainedPath(projectDir, ".tmp");
+  fs.mkdirSync(dir, { recursive: true });
+  const list = resolveContainedPath(dir, `${shortId("concat")}.txt`);
+  // FFmpeg resolves relative paths against the list, avoiding Windows drive letters.
+  const lines = files.map((file) => {
+    const relative = path.relative(dir, file).split(path.sep).join("/");
+    return `file '${relative.replaceAll("'", "'\\''")}'\n`;
+  });
+  try {
+    fs.writeFileSync(list, lines.join(""), { flag: "wx" });
+    await runFile(
+      resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        list,
+        "-c:v",
+        "copy",
+        destination,
+      ],
+      { windowsHide: true, signal },
+    );
+  } finally {
+    fs.rmSync(list, { force: true });
+  }
+}
+
 export class VideoRenderer {
   private readonly bundles = new Map<string, Promise<string>>();
   private readonly jobs = new Map<string, ActiveRenderJobEntry>();
@@ -740,21 +1227,65 @@ export class VideoRenderer {
     private readonly options: { repoRoot?: string; browserExecutablePath?: string } = {},
   ) {}
 
-  startFinalRenderJob(projectId: string, options?: RenderOptions): RenderJob {
+  startFinalRenderJob(projectId: string, options?: AsyncRenderJobOptions): RenderJob {
     return this.startRenderJob(projectId, "final", undefined, options);
   }
 
-  startShotPreviewJob(projectId: string, shotId: string, options?: RenderOptions): RenderJob {
+  startShotPreviewJob(
+    projectId: string,
+    shotId: string,
+    options?: AsyncRenderJobOptions,
+  ): RenderJob {
     return this.startRenderJob(projectId, "shot_preview", shotId, options);
+  }
+
+  private get jobsDir(): string {
+    return resolveContainedPath(this.workspace.dataRoot, "render-jobs");
+  }
+
+  private persistJob(job: RenderJob): void {
+    const dir = this.jobsDir;
+    fs.mkdirSync(dir, { recursive: true });
+    writeAtomicJson(resolveContainedPath(dir, `${job.jobId}.json`), job);
+  }
+
+  private readPersistedJob(jobId: string): RenderJob | undefined {
+    if (!/^[\w-]+$/.test(jobId)) return undefined;
+    const filename = resolveContainedPath(this.jobsDir, `${jobId}.json`);
+    const parsed = RenderJobSchema.safeParse(readJson(filename));
+    if (!parsed.success || parsed.data.jobId !== jobId) return undefined;
+    const job = parsed.data;
+    if (job.status === "queued" || job.status === "running") {
+      const now = new Date().toISOString();
+      job.status = "failed";
+      job.phase = "failed";
+      job.updatedAt = now;
+      job.completedAt = now;
+      job.etaSec = undefined;
+      job.error =
+        "Render process interrupted before completion; cached shot segments (if any) are preserved for resume";
+      this.persistJob(job);
+    }
+    return job;
   }
 
   getRenderJob(jobId: string): RenderJob | undefined {
     const entry = this.jobs.get(jobId);
-    return entry ? { ...entry.job } : undefined;
+    return entry ? { ...entry.job } : this.readPersistedJob(jobId);
   }
 
   listRenderJobs(projectId?: string): RenderJob[] {
     const all = Array.from(this.jobs.values(), ({ job }) => ({ ...job }));
+    const dir = this.jobsDir;
+    if (fs.existsSync(dir)) {
+      for (const file of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!file.isFile() || !file.name.endsWith(".json")) continue;
+        const id = file.name.slice(0, -5);
+        if (this.jobs.has(id)) continue;
+        const job = this.readPersistedJob(id);
+        if (job) all.push(job);
+      }
+    }
     const filtered = projectId ? all.filter((job) => job.projectId === projectId) : all;
     return filtered.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   }
@@ -779,6 +1310,8 @@ export class VideoRenderer {
   cancelRenderJob(jobId: string): RenderJob {
     const entry = this.jobs.get(jobId);
     if (!entry) {
+      const job = this.readPersistedJob(jobId);
+      if (job) return job;
       throw new Error(`Unknown render job '${jobId}'`);
     }
     if (entry.job.status === "queued" || entry.job.status === "running") {
@@ -797,6 +1330,7 @@ export class VideoRenderer {
       } catch {
         // Ignore cancellation signal errors if already terminated.
       }
+      this.persistJob(entry.job);
     }
     return { ...entry.job };
   }
@@ -805,7 +1339,7 @@ export class VideoRenderer {
     projectId: string,
     kind: "final" | "shot_preview",
     shotId: string | undefined,
-    options?: RenderOptions,
+    options?: AsyncRenderJobOptions,
   ): RenderJob {
     const project = this.workspace.loadProject(projectId);
     const shot = shotId ? project.storyboard.shots.find((s) => s.id === shotId) : undefined;
@@ -813,9 +1347,12 @@ export class VideoRenderer {
       throw new Error(`Shot ${shotId} does not exist in project ${projectId}`);
     }
 
+    const totalFrames = shot ? shot.durationInFrames : totalStoryboardFrames(project.storyboard);
+    const segmented = shouldSegment(project.storyboard, totalFrames, options, shot);
     // Deduplicate concurrent active renders for the same target and output format.
     const formatKey = sha256Json({
       ...renderFormat(options),
+      segmented,
       scale: options?.scale ?? 1,
       ensureAudioTrack: !!options?.ensureAudioTrack,
     });
@@ -831,13 +1368,14 @@ export class VideoRenderer {
       }
     }
 
-    const totalFrames = shot ? shot.durationInFrames : totalStoryboardFrames(project.storyboard);
     const now = new Date().toISOString();
     const jobId = shortId("rjob");
     const { cancelSignal, cancel } = makeCancelSignal();
     const entry: ActiveRenderJobEntry = {
       job: RenderJobSchema.parse({
         jobId,
+        pid: process.pid,
+        segmented,
         projectId,
         kind,
         shotId,
@@ -853,16 +1391,22 @@ export class VideoRenderer {
       cancelled: false,
       formatKey,
     };
+    this.persistJob(entry.job);
     this.jobs.set(jobId, entry);
 
     const renderStartedMs = Date.now();
+    let lastPersistedMs = renderStartedMs;
+    const { onJobCompleted, ...renderOptions } = options ?? {};
     const mergedOptions: RenderOptions = {
-      ...options,
+      ...renderOptions,
       cancelSignal,
       onProgress: (update) => {
         options?.onProgress?.(update);
-        if (entry.cancelled) return;
-        const elapsedSec = (Date.now() - renderStartedMs) / 1000;
+        // Persist completion together with its artifact in the success handler.
+        if (entry.cancelled || update.phase === "completed") return;
+        const nowMs = Date.now();
+        const phaseChanged = entry.job.phase !== update.phase;
+        const elapsedSec = (nowMs - renderStartedMs) / 1000;
         const etaSec =
           update.phase === "rendering" && update.progress > 0.02 && update.progress < 1
             ? Math.max(0, Math.round((elapsedSec * (1 - update.progress)) / update.progress))
@@ -871,12 +1415,19 @@ export class VideoRenderer {
           ...entry.job,
           status: "running",
           phase: update.phase,
+          segmented: update.segmented ?? entry.job.segmented,
+          cachedSegments: update.cachedSegments ?? entry.job.cachedSegments,
+          totalSegments: update.totalSegments ?? entry.job.totalSegments,
           progress: Math.min(1, Math.max(0, update.progress)),
           renderedFrames: update.renderedFrames,
           totalFrames: update.totalFrames,
           etaSec,
-          updatedAt: new Date().toISOString(),
+          updatedAt: new Date(nowMs).toISOString(),
         });
+        if (phaseChanged || nowMs - lastPersistedMs >= 2000) {
+          this.persistJob(entry.job);
+          lastPersistedMs = nowMs;
+        }
       },
     };
 
@@ -892,6 +1443,7 @@ export class VideoRenderer {
         entry.job = RenderJobSchema.parse({
           ...entry.job,
           status: "completed",
+          ...result.artifact.segmentStats,
           phase: "completed",
           progress: 1,
           renderedFrames: totalFrames,
@@ -902,6 +1454,14 @@ export class VideoRenderer {
           artifact: result.artifact,
           absolutePath: result.absolutePath,
         });
+        this.persistJob(entry.job);
+        if (entry.job.status === "completed" && entry.job.absolutePath) {
+          try {
+            onJobCompleted?.(structuredClone(entry.job));
+          } catch {
+            // A completion callback must not affect the completed render job.
+          }
+        }
       },
       (error: unknown) => {
         if (entry.cancelled) return;
@@ -915,6 +1475,7 @@ export class VideoRenderer {
           completedAt: finished,
           error: error instanceof Error ? error.message : String(error),
         });
+        this.persistJob(entry.job);
       },
     );
 
@@ -1061,6 +1622,144 @@ export class VideoRenderer {
     }
   }
 
+  async renderStoryboardPreviewSheet(
+    projectId: string,
+    options?: PreviewSheetOptions,
+  ): Promise<PreviewSheetResult> {
+    const started = Date.now();
+    const project = this.workspace.loadProject(projectId);
+    const { storyboard } = project;
+    const tiles = planPreviewSheetTargets(storyboard, options);
+    if (tiles.length === 0) throw new Error("The storyboard has no preview frames");
+    const columns =
+      options?.columns ??
+      (options?.sampleMode === "tri"
+        ? 3
+        : Math.min(4, Math.max(2, Math.ceil(Math.sqrt(tiles.length)))));
+    if (!Number.isSafeInteger(columns) || columns < 1) {
+      throw new RangeError("Preview sheet columns must be a positive integer");
+    }
+    const rows = Math.ceil(tiles.length / columns);
+    const scale = renderScale(options?.scale ?? 0.5);
+    const tileWidth = Math.round(storyboard.width * scale);
+    const tileHeight = Math.round(storyboard.height * scale);
+    if (tileWidth < 1 || tileHeight < 1)
+      throw new Error("The scaled tile must be at least 1 x 1 pixel");
+    const padding = 8;
+    const margin = 8;
+    const width = columns * tileWidth + (columns - 1) * padding + 2 * margin;
+    const height = rows * tileHeight + (rows - 1) * padding + 2 * margin;
+    const repoRoot = this.resolveRepoRoot(options);
+    const { projectDir } = this.workspace.getProjectPaths(projectId);
+    const browserExecutablePath = this.resolveBrowserExecutable(options);
+    const contentHash = this.workspace.computeLiveContentHash(projectId);
+    const inputHash = sha256Json({
+      version: 1,
+      storyboard,
+      contentHash,
+      assets: project.assets.map(({ id, kind, relativePath }) => ({ id, kind, relativePath })),
+      customShots: Object.fromEntries(
+        Object.entries(project.customShots).map(([id, { relativePath }]) => [id, relativePath]),
+      ),
+      tiles,
+      scale,
+      columns,
+      browserExecutablePath,
+      remotion: computeDirectoryHash(path.join(repoRoot, "video", "remotion")),
+      contracts: computeDirectoryHash(path.join(repoRoot, "video", "contracts")),
+    });
+    const relativePath = `renders/stills/preview-sheet-${inputHash.slice(0, 12)}.png`;
+    const absolutePath = resolveContainedPath(projectDir, relativePath);
+    const result = (cacheHit: boolean): PreviewSheetResult => ({
+      absolutePath,
+      relativePath,
+      width,
+      height,
+      columns,
+      rows,
+      tiles,
+      durationMs: Date.now() - started,
+      cacheHit,
+    });
+    if (!options?.force && fs.statSync(absolutePath, { throwIfNoEntry: false })?.isFile()) {
+      return result(true);
+    }
+
+    const sources = this.getCustomSources(project, storyboard.shots);
+    const sharedModulesHash = computeSharedModulesHash(projectDir);
+    const outputDir = path.dirname(absolutePath);
+    fs.mkdirSync(outputDir, { recursive: true });
+    const tempDir = fs.mkdtempSync(path.join(outputDir, ".preview-sheet-"));
+    let assetServer: LoopbackAssetServer | undefined;
+    let browser: HeadlessBrowser | undefined;
+    try {
+      assetServer = await startLoopbackAssetServer(this.workspace, project, repoRoot);
+      const chromiumOptions = { gl: "angle" } as const;
+      browser = await openBrowser("chrome", {
+        browserExecutable: browserExecutablePath,
+        chromiumOptions,
+        forceDeviceScaleFactor: scale,
+      });
+      const setup = await this.prepareRender(
+        project,
+        sources,
+        sharedModulesHash,
+        assetServer.assetUrls,
+        { repoRoot, browserExecutablePath },
+        undefined,
+        browser,
+      );
+      for (const [i, { globalFrame }] of tiles.entries()) {
+        await renderStill({
+          ...setup,
+          frame: globalFrame,
+          scale,
+          imageFormat: "png",
+          output: path.join(tempDir, `frame-${i}.png`),
+          chromiumOptions,
+          puppeteerInstance: browser,
+        });
+      }
+      const staged = path.join(tempDir, "sheet.png");
+      await runFile(
+        resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-nostdin",
+          "-start_number",
+          "0",
+          "-i",
+          "frame-%d.png",
+          "-filter_complex",
+          `scale=${tileWidth}:${tileHeight},format=rgb24,tile=${columns}x${rows}:padding=${padding}:margin=${margin}:color=0x111318`,
+          "-frames:v",
+          "1",
+          "-update",
+          "1",
+          staged,
+        ],
+        { cwd: tempDir, windowsHide: true },
+      );
+      if (this.workspace.computeLiveContentHash(projectId) !== contentHash) {
+        throw new Error(`Project ${projectId} changed during rendering`);
+      }
+      fs.renameSync(staged, absolutePath);
+      return result(false);
+    } finally {
+      try {
+        await browser?.close({ silent: true });
+      } finally {
+        try {
+          await assetServer?.close();
+        } finally {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }
+    }
+  }
+
   private shotInputs(
     project: ProjectState,
     shot: Shot,
@@ -1090,6 +1789,7 @@ export class VideoRenderer {
       fps,
       scale,
       subtitleStyle,
+      showProgressBar: project.storyboard.showProgressBar === false ? false : undefined,
       enableCompositionAudio,
       assetHashes,
       customShotHash: sources.find(({ id }) => id === shot.id)?.sha256,
@@ -1101,6 +1801,14 @@ export class VideoRenderer {
     return path.resolve(options?.repoRoot ?? this.options.repoRoot ?? defaultRepoRoot);
   }
 
+  private resolveBrowserExecutable(options?: { browserExecutablePath?: string }) {
+    return (
+      options?.browserExecutablePath ??
+      this.options.browserExecutablePath ??
+      resolveConfiguredBrowserExecutable()
+    );
+  }
+
   private async prepareRender(
     project: ProjectState,
     sources: CustomShotSource[],
@@ -1108,13 +1816,11 @@ export class VideoRenderer {
     assetDataUris: Record<string, string>,
     options?: RenderOptions,
     shot?: Shot,
+    puppeteerInstance?: HeadlessBrowser,
   ) {
     const { storyboard } = project;
     const repoRoot = this.resolveRepoRoot(options);
-    const browserExecutable =
-      options?.browserExecutablePath ??
-      this.options.browserExecutablePath ??
-      resolveConfiguredBrowserExecutable();
+    const browserExecutable = this.resolveBrowserExecutable(options);
     const serveUrl = await this.getServeUrl(repoRoot, sources, sharedModulesHash);
     const inputProps = {
       storyboard,
@@ -1126,6 +1832,7 @@ export class VideoRenderer {
       id: shot ? "SingleShotPreview" : "StoryboardVideo",
       inputProps,
       browserExecutable,
+      puppeteerInstance,
       chromiumOptions: { gl: "angle" },
     });
     return { serveUrl, inputProps, browserExecutable, composition };
@@ -1243,6 +1950,119 @@ export class VideoRenderer {
     return pending;
   }
 
+  private async renderSegments(params: {
+    project: ProjectState;
+    setup: Awaited<ReturnType<VideoRenderer["prepareRender"]>>;
+    sources: CustomShotSource[];
+    sharedModulesHash?: string;
+    scale: number;
+    totalFrames: number;
+    width: number;
+    height: number;
+    destination: string;
+    segments: PlannedRenderSegment[];
+    stats: SegmentProgress;
+    options?: RenderOptions;
+    signal: AbortSignal;
+  }): Promise<void> {
+    const {
+      project,
+      setup,
+      sources,
+      sharedModulesHash,
+      scale,
+      totalFrames,
+      width,
+      height,
+      destination,
+      segments,
+      stats,
+      options,
+      signal,
+    } = params;
+    const { projectDir } = this.workspace.getProjectPaths(project.id);
+    const cacheDir = resolveContainedPath(projectDir, ".cache/segments");
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const { storyboard } = project;
+    const { fps } = storyboard;
+    const shotsById = new Map(storyboard.shots.map((shot) => [shot.id, shot]));
+    // Hash live bytes once per asset. Custom shots can access the full asset map.
+    const assets = project.assets
+      .map(({ id, relativePath }) => {
+        const filename = resolveContainedPath(projectDir, relativePath);
+        const exists = fs.statSync(filename, { throwIfNoEntry: false })?.isFile();
+        return { id, sha256: exists ? sha256File(filename).sha256 : null };
+      })
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const files: string[] = [];
+    const report = (renderedFrames: number, progressFrames: number) =>
+      options?.onProgress?.({
+        phase: "rendering",
+        progress: (0.95 * progressFrames) / totalFrames,
+        renderedFrames,
+        totalFrames,
+        ...stats,
+      });
+    for (const segment of segments) {
+      signal.throwIfAborted();
+      const { startFrame, endFrame, frameCount, shotIds } = segment;
+      const shots = shotIds.map((id) => shotsById.get(id)!);
+      const scopes = shots.map((shot) => collectScopedAssetIds(storyboard, shot));
+      const assetHashes = assets.filter(({ id }) =>
+        scopes.some((scope) => !scope || scope.has(id)),
+      );
+      const customShotHashes = sources
+        .filter(({ id }) => shotIds.includes(id))
+        .map(({ id, sha256 }) => ({ id, sha256 }));
+      const hash = sha256Json(
+        computeSegmentCachePayload(storyboard, segment, scale, {
+          assetHashes,
+          customShotHashes,
+          sharedModulesHash: customShotHashes.length ? sharedModulesHash : undefined,
+        }),
+      );
+      const videoPath = resolveContainedPath(cacheDir, `${hash}.mp4`);
+      const metadataPath = resolveContainedPath(cacheDir, `${hash}.json`);
+      const metadata = { frameCount, width, height, fps };
+      if (hasCachedSegment(videoPath, metadataPath, metadata)) {
+        stats.cachedSegments++;
+      } else {
+        const temp = resolveContainedPath(
+          cacheDir,
+          `${hash}.${randomBytes(6).toString("hex")}.tmp.mp4`,
+        );
+        try {
+          await renderMedia({
+            ...setup,
+            scale,
+            codec: "h264",
+            crf: 14,
+            pixelFormat: "yuv420p",
+            frameRange: [startFrame, endFrame],
+            muted: true,
+            chromiumOptions: { gl: "angle" },
+            cancelSignal: options?.cancelSignal,
+            outputLocation: temp,
+            onProgress: ({ renderedFrames, progress }) =>
+              report(
+                startFrame + Math.min(frameCount, renderedFrames),
+                startFrame + frameCount * Math.min(1, Math.max(0, progress)),
+              ),
+          });
+          const { sha256 } = sha256File(temp);
+          fs.renameSync(temp, videoPath);
+          writeAtomicJson(metadataPath, { sha256, ...metadata });
+        } finally {
+          fs.rmSync(temp, { force: true });
+        }
+      }
+      files.push(videoPath);
+      report(endFrame + 1, endFrame + 1);
+    }
+    signal.throwIfAborted();
+    await concatSegments(projectDir, files, destination, signal);
+  }
+
   private async render(
     project: ProjectState,
     options?: RenderOptions,
@@ -1289,6 +2109,7 @@ export class VideoRenderer {
           probeMedia(absolutePath).hasAudio)
       ) {
         options?.onProgress?.({
+          ...previous.segmentStats,
           phase: "completed",
           progress: 1,
           renderedFrames: totalFrames,
@@ -1298,7 +2119,16 @@ export class VideoRenderer {
       }
     }
 
+    const segments = shouldSegment(storyboard, totalFrames, options, shot)
+      ? planRenderSegments(storyboard)
+      : undefined;
+    const stats: SegmentProgress | undefined = segments
+      ? { segmented: true, cachedSegments: 0, totalSegments: segments.length }
+      : undefined;
+    const controller = new AbortController();
+    if (segments) options?.cancelSignal?.(() => controller.abort());
     options?.onProgress?.({
+      ...stats,
       phase: "bundling",
       progress: 0,
       renderedFrames: 0,
@@ -1353,39 +2183,60 @@ export class VideoRenderer {
       }
 
       options?.onProgress?.({
+        ...stats,
         phase: "rendering",
         progress: 0,
         renderedFrames: 0,
         totalFrames: composition.durationInFrames,
       });
 
-      await renderMedia({
-        ...setup,
-        scale,
-        chromiumOptions: { gl: "angle" },
-        codec,
-        ...(codec === "vp9" && { audioCodec: "opus" }),
-        ...(codec === "vp9" && transparent && { imageFormat: "png", pixelFormat: "yuva420p" }),
-        ...(codec === "prores" && { proResProfile: "4444", audioCodec: "pcm-16" }),
-        ...(codec === "prores" &&
-          transparent && { imageFormat: "png", pixelFormat: "yuva444p10le" }),
-        muted: !enableCompositionAudio,
-        cancelSignal: options?.cancelSignal,
-        onProgress: ({ renderedFrames, progress }) => {
-          options?.onProgress?.({
-            phase: "rendering",
-            progress: Math.min(0.95, Math.max(0, progress * 0.95)),
-            renderedFrames,
-            totalFrames: composition.durationInFrames,
-          });
-        },
-        outputLocation: needsMux ? tempPath : absolutePath,
-      });
+      const destination = needsMux ? tempPath : absolutePath;
+      if (segments && stats) {
+        await this.renderSegments({
+          project,
+          setup,
+          sources,
+          sharedModulesHash,
+          scale,
+          totalFrames,
+          width: renderWidth,
+          height: renderHeight,
+          destination,
+          segments,
+          stats,
+          options,
+          signal: controller.signal,
+        });
+      } else {
+        await renderMedia({
+          ...setup,
+          scale,
+          chromiumOptions: { gl: "angle" },
+          codec,
+          ...(codec === "vp9" && { audioCodec: "opus" }),
+          ...(codec === "vp9" && transparent && { imageFormat: "png", pixelFormat: "yuva420p" }),
+          ...(codec === "prores" && { proResProfile: "4444", audioCodec: "pcm-16" }),
+          ...(codec === "prores" &&
+            transparent && { imageFormat: "png", pixelFormat: "yuva444p10le" }),
+          muted: !enableCompositionAudio,
+          cancelSignal: options?.cancelSignal,
+          onProgress: ({ renderedFrames, progress }) => {
+            options?.onProgress?.({
+              phase: "rendering",
+              progress: Math.min(0.95, Math.max(0, progress * 0.95)),
+              renderedFrames,
+              totalFrames: composition.durationInFrames,
+            });
+          },
+          outputLocation: destination,
+        });
+      }
 
       if (needsMux) {
         const includeSourceAudio = enableCompositionAudio && probeMedia(tempPath).hasAudio;
         if (includeSourceAudio || needsAudioTrack || lutPath) {
           options?.onProgress?.({
+            ...stats,
             phase: "muxing",
             progress: 0.96,
             renderedFrames: composition.durationInFrames,
@@ -1411,6 +2262,7 @@ export class VideoRenderer {
         }
       }
 
+      controller.signal.throwIfAborted();
       if (this.workspace.computeLiveContentHash(project.id) !== contentHash) {
         throw new Error(`Project ${project.id} changed during rendering`);
       }
@@ -1426,11 +2278,13 @@ export class VideoRenderer {
         width: renderWidth,
         height: renderHeight,
         fps,
+        ...(stats && { segmentStats: stats }),
         createdAt: new Date().toISOString(),
       };
       if (shot) this.workspace.recordShotRender(project.id, artifact);
       else this.workspace.recordFinalRender(project.id, artifact);
       options?.onProgress?.({
+        ...stats,
         phase: "completed",
         progress: 1,
         renderedFrames: totalFrames,

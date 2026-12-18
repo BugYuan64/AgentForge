@@ -1,0 +1,1005 @@
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  classifyUpstreamWorkerFailure,
+  defaultWorkerCircuitBreaker,
+} from "../../platform/workers/circuitBreaker.js";
+import {
+  buildAgyIsolationSettings,
+  buildClaudeIsolationBundle,
+  readCodexUserConfigMeta,
+  syncCodexWorkerProfile,
+} from "../../platform/workers/isolation.js";
+import { killProcessSignal, terminateProcessTree } from "../../platform/workers/processUtils.js";
+import type {
+  DiffusionProviderPlugin,
+  ExecutorDefinition,
+  ExternalMcpPlugin,
+  PluginRegistryConfig,
+  ToolchainPlugin,
+} from "../contracts/index.js";
+import { listAvailableTtsVoices } from "../core/audio.js";
+import {
+  findBrowserExecutable,
+  findGodotTemplateVersions,
+  resolveCommandOnPath,
+} from "../core/envCheck.js";
+import { loadOrCreatePluginRegistry } from "../core/pluginRegistry.js";
+import { agyModelEffort, resolveExecutorRuntime } from "../core/workerRuntime.js";
+import { resolveWorkerCommand, workerCommand, workerProcessEnv } from "./discovery.js";
+
+export type PreflightTargetStatus = "ready" | "degraded" | "blocked";
+
+export interface PreflightTargetResult {
+  target: string;
+  kind: "executor" | "tool" | "mcp" | "diffusion" | "unknown";
+  status: PreflightTargetStatus;
+  detail: string;
+  resolvedPath?: string;
+  effectiveModel?: string;
+  effectiveEffort?: string;
+  profileName?: string;
+  disabledUserMcps?: number;
+  fallbackHint?: string;
+  circuitState?: { open: boolean; kind?: string; cooldownUntil?: string; reason?: string };
+  liveHandshake?: { attempted: boolean; ok: boolean; detail: string; latencyMs: number };
+  latencyMs: number;
+}
+
+export interface PreflightCheckReport {
+  ok: boolean;
+  checkedAt: string;
+  totalLatencyMs: number;
+  probeMode: "fast" | "live";
+  results: PreflightTargetResult[];
+  ttsVoices?: ReturnType<typeof listAvailableTtsVoices>;
+}
+
+const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
+  "codex-cli": {
+    kind: "codex_cli",
+    binary: "codex",
+    extraArgs: [],
+    tier: "high",
+    maxConcurrency: 4,
+    capabilities: [],
+    recommendedRoles: [],
+    notes: "",
+  },
+  "claude-cli": {
+    kind: "claude_cli",
+    binary: "claude",
+    extraArgs: [],
+    tier: "balanced",
+    maxConcurrency: 4,
+    capabilities: [],
+    recommendedRoles: [],
+    notes: "",
+  },
+  "gemini-cli": {
+    kind: "gemini_cli",
+    binary: "gemini",
+    extraArgs: [],
+    tier: "balanced",
+    maxConcurrency: 2,
+    capabilities: [],
+    recommendedRoles: [],
+    notes: "",
+  },
+  "agy-cli": {
+    kind: "agy_cli",
+    binary: "agy",
+    extraArgs: [],
+    tier: "high",
+    maxConcurrency: 1,
+    capabilities: [],
+    recommendedRoles: [],
+    notes: "",
+  },
+  "builtin-api": {
+    kind: "builtin_api",
+    extraArgs: [],
+    tier: "balanced",
+    maxConcurrency: 4,
+    capabilities: [],
+    recommendedRoles: [],
+    notes: "",
+  },
+  "deterministic-local": {
+    kind: "deterministic_local",
+    extraArgs: [],
+    tier: "fast",
+    maxConcurrency: 8,
+    capabilities: [],
+    recommendedRoles: [],
+    notes: "",
+  },
+};
+
+function runVersionProbe(
+  command: string,
+  args: string[],
+  timeoutMs = 4_000,
+  env = workerProcessEnv(),
+): { ok: boolean; output: string; stderr: string } {
+  try {
+    const launch = workerCommand(command, args);
+    const probe = spawnSync(launch.command, launch.args, {
+      encoding: "utf8",
+      timeout: timeoutMs,
+      windowsHide: true,
+      windowsVerbatimArguments: launch.windowsVerbatimArguments,
+      stdio: ["ignore", "pipe", "pipe"],
+      env,
+    });
+    const stdout = (probe.stdout ?? "").trim();
+    const stderr = (probe.stderr ?? "").trim();
+    const firstLine = (stdout || stderr)
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    return {
+      ok: !probe.error && probe.status === 0,
+      output: firstLine ?? "",
+      stderr,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      output: "",
+      stderr: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+async function probeHttpReachable(
+  url: string,
+  timeoutMs = 1_500,
+): Promise<{ reachable: boolean; status?: number; detail: string }> {
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return {
+      reachable: res.status < 500,
+      status: res.status,
+      detail: `HTTP ${res.status}`,
+    };
+  } catch (error) {
+    return {
+      reachable: false,
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function probeExecutorTarget(
+  target: string,
+  def: ExecutorDefinition,
+  runtime: ReturnType<typeof resolveExecutorRuntime>,
+  codexHome?: string,
+): PreflightTargetResult {
+  const started = performance.now();
+  const env = workerProcessEnv(
+    codexHome && def.kind === "codex_cli" ? { CODEX_HOME: codexHome } : undefined,
+    {
+      passEnv: def.passEnv,
+    },
+  );
+
+  if (def.kind === "deterministic_local") {
+    return {
+      target,
+      kind: "executor",
+      status: "ready",
+      detail: "Deterministic local fallback executor is always available.",
+      effectiveModel: runtime.effectiveModel,
+      effectiveEffort: runtime.effectiveEffort,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  if (def.kind === "builtin_api") {
+    return {
+      target,
+      kind: "executor",
+      status: runtime.available ? "ready" : "blocked",
+      detail: runtime.available
+        ? `API key configured for builtin-api (${runtime.effectiveModel}).`
+        : `API key missing (${def.apiKeyEnv ?? "VIDEOCREATOR_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY"}).`,
+      effectiveModel: runtime.effectiveModel,
+      effectiveEffort: runtime.effectiveEffort,
+      fallbackHint: runtime.available
+        ? undefined
+        : "Set API key in .env or switch to an available CLI worker (e.g. codex-cli).",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  const binaryName =
+    def.binary?.trim() ||
+    (def.kind === "codex_cli"
+      ? "codex"
+      : def.kind === "claude_cli"
+        ? "claude"
+        : def.kind === "agy_cli"
+          ? "agy"
+          : "gemini");
+  const resolvedPath = resolveWorkerCommand(binaryName);
+  if (!resolvedPath) {
+    return {
+      target,
+      kind: "executor",
+      status: "blocked",
+      detail: `Binary '${binaryName}' not found on PATH.`,
+      effectiveModel: runtime.effectiveModel,
+      effectiveEffort: runtime.effectiveEffort,
+      fallbackHint: "Install the CLI binary or route tasks to another ready executor.",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  if (def.kind === "codex_cli") {
+    const version = runVersionProbe(resolvedPath, ["--version"], undefined, env);
+    if (!version.ok) {
+      return {
+        target,
+        kind: "executor",
+        status: "blocked",
+        resolvedPath,
+        detail: `codex --version failed: ${version.stderr || version.output || "unknown error"}`,
+        effectiveModel: runtime.effectiveModel,
+        effectiveEffort: runtime.effectiveEffort,
+        fallbackHint: "Verify Codex CLI installation or fall back to claude-cli / builtin-api.",
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+
+    const userMeta = readCodexUserConfigMeta(codexHome);
+    const synced = syncCodexWorkerProfile({
+      profileBaseName: "vc-worker",
+      codexHome,
+      memories: false,
+      omitSkillDescriptions: true,
+      approvalPolicy: "never",
+    });
+
+    // Verify `codex exec -p vc-worker --help` exits cleanly without config.toml transport errors.
+    const helpProbe = runVersionProbe(
+      resolvedPath,
+      ["exec", "-p", synced.profileName, "--help"],
+      undefined,
+      env,
+    );
+    if (!helpProbe.ok || /Error loading config\.toml/i.test(helpProbe.stderr)) {
+      return {
+        target,
+        kind: "executor",
+        status: "blocked",
+        resolvedPath,
+        profileName: synced.profileName,
+        disabledUserMcps: synced.disabledUserMcps,
+        effectiveModel: runtime.effectiveModel,
+        effectiveEffort: runtime.effectiveEffort,
+        detail: `Codex profile '${synced.profileName}' validation failed: ${helpProbe.stderr || helpProbe.output}`,
+        fallbackHint: "Inspect ~/.codex/config.toml syntax or switch to another ready executor.",
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+
+    return {
+      target,
+      kind: "executor",
+      status: "ready",
+      resolvedPath,
+      effectiveModel: runtime.effectiveModel,
+      effectiveEffort: runtime.effectiveEffort,
+      profileName: synced.profileName,
+      disabledUserMcps: synced.disabledUserMcps,
+      detail: `${version.output || "codex"} ready (${runtime.effectiveModel} via ${runtime.effectiveModelSource}, effort=${runtime.effectiveEffort}); profile '${synced.profileName}' (${synced.state}, ${synced.disabledUserMcps}/${userMeta.mcpServers.length} user MCPs disabled, ${synced.disabledUserPlugins} plugins disabled).`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  if (def.kind === "agy_cli") {
+    return {
+      target,
+      kind: "executor",
+      status: runtime.available ? "ready" : "blocked",
+      resolvedPath,
+      effectiveModel: runtime.effectiveModel,
+      effectiveEffort: runtime.effectiveEffort,
+      detail: runtime.available
+        ? `agy ready (${runtime.effectiveModel}, effort=${runtime.effectiveEffort}).`
+        : runtime.notes || "agy CLI unavailable or not signed in.",
+      fallbackHint: runtime.available
+        ? undefined
+        : "Sign in to Antigravity CLI or use codex-cli / claude-cli.",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  const probe = runVersionProbe(resolvedPath, ["--version"], undefined, env);
+  return {
+    target,
+    kind: "executor",
+    status: probe.ok ? "ready" : "blocked",
+    resolvedPath,
+    effectiveModel: runtime.effectiveModel,
+    effectiveEffort: runtime.effectiveEffort,
+    detail: probe.ok
+      ? `${probe.output || binaryName} ready (${runtime.effectiveModel} via ${runtime.effectiveModelSource}, effort=${runtime.effectiveEffort}).`
+      : `${binaryName} --version failed: ${probe.stderr || probe.output || "unknown error"}`,
+    fallbackHint: probe.ok
+      ? undefined
+      : "Verify CLI authentication/installation or route to another ready executor.",
+    latencyMs: Math.round(performance.now() - started),
+  };
+}
+
+function circuitStatus(kind?: string): PreflightTargetStatus {
+  return kind === "http_403_auth" ? "blocked" : "degraded";
+}
+
+function circuitFallbackHint(kind?: string): string {
+  return kind === "http_403_auth"
+    ? "Verify the worker credentials and upstream client access, or route to another ready executor."
+    : "Use another ready executor or retry after the cooldown expires.";
+}
+
+function probeLiveHandshake(
+  binary: string,
+  args: string[],
+  input: string | undefined,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+): Promise<{ ok: boolean; stdout: string; stderr: string; error?: string }> {
+  const launch = workerCommand(binary, args);
+  return new Promise((resolve) => {
+    const child = spawn(launch.command, launch.args, {
+      cwd,
+      env,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      windowsVerbatimArguments: launch.windowsVerbatimArguments,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let error: string | undefined;
+    const timeout = setTimeout(() => {
+      error = `Live handshake timed out after ${timeoutMs} ms`;
+      if (child.pid !== undefined) {
+        try {
+          if (process.platform === "win32") terminateProcessTree(child.pid);
+          else killProcessSignal(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+    }, timeoutMs);
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout = (stdout + chunk).slice(-16_384);
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-16_384);
+    });
+    child.stdin.on("error", () => {
+      // A CLI may exit before reading the prompt.
+    });
+    child.once("error", (failure) => {
+      error ??= failure.message;
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(timeout);
+      resolve({ ok: !error && code === 0, stdout, stderr, error: error ?? (signal || undefined) });
+    });
+    child.stdin.end(input);
+  });
+}
+
+async function checkLiveHandshake(
+  result: PreflightTargetResult,
+  def: ExecutorDefinition,
+  model: string | undefined,
+  timeoutMs: number,
+  codexHome?: string,
+): Promise<PreflightTargetResult> {
+  if (result.status !== "ready" || !result.resolvedPath) return result;
+  const started = performance.now();
+  const tempRoot = path.resolve(os.tmpdir());
+  let cwd: string | undefined;
+  try {
+    cwd = fs.mkdtempSync(path.join(tempRoot, "vc-preflight-"));
+    const prompt = "Reply with OK";
+    const extraEnv: Record<string, string> = {};
+    const modelArgs = model ? ["--model", model] : [];
+    let args: string[];
+    let input: string | undefined;
+    switch (def.kind) {
+      case "codex_cli":
+        if (codexHome) extraEnv.CODEX_HOME = codexHome;
+        args = [
+          "exec",
+          "--profile",
+          result.profileName ?? "vc-worker",
+          "--sandbox",
+          "read-only",
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "--color",
+          "never",
+          ...modelArgs,
+          "-",
+        ];
+        input = prompt;
+        break;
+      case "claude_cli": {
+        const { mcpConfigPath } = buildClaudeIsolationBundle({}, cwd);
+        args = [
+          "-p",
+          "--output-format",
+          "text",
+          "--permission-mode",
+          "plan",
+          "--no-session-persistence",
+          "--disable-slash-commands",
+          "--strict-mcp-config",
+          "--mcp-config",
+          mcpConfigPath,
+          "--tools",
+          "",
+          ...modelArgs,
+        ];
+        input = prompt;
+        break;
+      }
+      case "gemini_cli":
+        // The CLI allowlist supersedes user and project MCP settings. No server has this name.
+        args = [
+          "-p",
+          prompt,
+          "--approval-mode",
+          "plan",
+          "--allowed-mcp-server-names",
+          path.basename(cwd),
+          ...modelArgs,
+        ];
+        break;
+      case "agy_cli": {
+        const isolated = buildAgyIsolationSettings(
+          { model },
+          { modelHasEmbeddedEffort: Boolean(model && agyModelEffort(model)) },
+        );
+        args = isolated.args;
+        input = `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
+        extraEnv.VIDEOCREATOR_AGY_CHILD = "1";
+        break;
+      }
+      default:
+        return result;
+    }
+    const probe = await probeLiveHandshake(
+      result.resolvedPath,
+      args,
+      input,
+      cwd,
+      workerProcessEnv(extraEnv, { passEnv: def.passEnv }),
+      timeoutMs,
+    );
+    const output = `${probe.stderr}\n${probe.stdout}`.trim();
+    const detail =
+      [probe.error, output].filter(Boolean).join("\n") ||
+      (probe.ok ? "Live handshake completed." : "CLI exited unsuccessfully without output.");
+    const latencyMs = Math.round(performance.now() - started);
+    const liveHandshake = { attempted: true, ok: probe.ok, detail, latencyMs };
+    const updated = { ...result, liveHandshake, latencyMs: result.latencyMs + latencyMs };
+    if (probe.ok) {
+      defaultWorkerCircuitBreaker.recordSuccess(result.target, model);
+      return updated;
+    }
+    const classification = classifyUpstreamWorkerFailure(output);
+    if (classification.shouldTripCircuit) {
+      defaultWorkerCircuitBreaker.recordFailure(result.target, output, model);
+      const { open, kind, cooldownUntil, reason } = defaultWorkerCircuitBreaker.check(
+        result.target,
+        model,
+      );
+      return {
+        ...updated,
+        status: circuitStatus(kind),
+        detail: classification.reason,
+        circuitState: { open, kind, cooldownUntil, reason },
+        fallbackHint: circuitFallbackHint(kind),
+      };
+    }
+    return {
+      ...updated,
+      status: "degraded",
+      detail: "Live handshake failed.",
+      fallbackHint:
+        "Verify the CLI and its upstream connection, or route to another ready executor.",
+    };
+  } catch (error) {
+    const latencyMs = Math.round(performance.now() - started);
+    return {
+      ...result,
+      status: "degraded",
+      detail: "Live handshake could not complete.",
+      latencyMs: result.latencyMs + latencyMs,
+      liveHandshake: { attempted: true, ok: false, detail: String(error), latencyMs },
+      fallbackHint: "Verify the CLI installation, or route to another ready executor.",
+    };
+  } finally {
+    if (cwd && path.dirname(cwd) === tempRoot) {
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+}
+
+function resolveToolCommand(repoRoot: string, command: string): string | undefined {
+  const trimmed = command.trim();
+  if (!trimmed) return undefined;
+  if (path.isAbsolute(trimmed)) {
+    return fs.statSync(trimmed, { throwIfNoEntry: false })?.isFile() ? trimmed : undefined;
+  }
+  if (trimmed.startsWith(".") || /[\\/]/.test(trimmed)) {
+    const resolved = path.resolve(repoRoot, trimmed);
+    return fs.statSync(resolved, { throwIfNoEntry: false })?.isFile() ? resolved : undefined;
+  }
+  return resolveWorkerCommand(trimmed) ?? resolveCommandOnPath(trimmed);
+}
+
+function normalizeGodotMajorVersion(raw: string): string | undefined {
+  return /^\s*(4\.\d+(?:\.\d+)?\.(?:stable|dev\d+|alpha\d+|beta\d+|rc\d+))(?=\.|\s|$)/im
+    .exec(raw)?.[1]
+    ?.toLowerCase();
+}
+
+function probeToolTarget(
+  tool: ToolchainPlugin,
+  repoRoot: string,
+  config: PluginRegistryConfig,
+): PreflightTargetResult {
+  const started = performance.now();
+  if (tool.id === "chromium") {
+    const customCmd = tool.command?.trim();
+    const resolvedPath =
+      (customCmd ? resolveToolCommand(repoRoot, customCmd) : undefined) ?? findBrowserExecutable();
+    return {
+      target: tool.id,
+      kind: "tool",
+      status: resolvedPath ? (tool.enabled ? "ready" : "degraded") : "blocked",
+      resolvedPath,
+      detail: resolvedPath
+        ? tool.enabled
+          ? `Browser executable ready at ${resolvedPath}.`
+          : `Browser executable found at ${resolvedPath}, but tool slot '${tool.id}' is disabled.`
+        : "No Chromium/Chrome executable found.",
+      fallbackHint: resolvedPath
+        ? undefined
+        : "Install Chrome/Edge or configure tools.chromium.command.",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  if (tool.id === "openai-tts") {
+    const keyConfigured = Boolean(tool.apiKeyEnv && process.env[tool.apiKeyEnv]?.trim());
+    return {
+      target: tool.id,
+      kind: "tool",
+      status: tool.enabled && keyConfigured ? "ready" : keyConfigured ? "degraded" : "blocked",
+      detail: keyConfigured
+        ? tool.enabled
+          ? `OpenAI-compatible TTS configured via ${tool.apiKeyEnv}.`
+          : `API key ${tool.apiKeyEnv} is set, but tool slot '${tool.id}' is disabled in plugin registry.`
+        : `Missing ${tool.apiKeyEnv ?? "VIDEOCREATOR_TTS_API_KEY"} env variable.`,
+      fallbackHint: "Use edge-tts (local neural TTS) or deterministic TTS.",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  if (tool.id === "godot-export-templates") {
+    const rawDir = tool.command?.trim();
+    const dir = rawDir
+      ? path.isAbsolute(rawDir)
+        ? rawDir
+        : path.resolve(repoRoot, rawDir)
+      : undefined;
+    const exists = Boolean(dir && fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory());
+    if (!exists || !dir) {
+      return {
+        target: tool.id,
+        kind: "tool",
+        status: "blocked",
+        detail: "Godot export templates root directory not configured or missing.",
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+    const versions = findGodotTemplateVersions(dir);
+    const godotTool = config.tools.find((entry) => entry.id === "godot");
+    const godotPath = godotTool?.command
+      ? resolveToolCommand(repoRoot, godotTool.command)
+      : undefined;
+    const godotVersion = godotPath
+      ? normalizeGodotMajorVersion(runVersionProbe(godotPath, ["--version"]).output)
+      : undefined;
+    const matched = godotVersion ? versions.includes(godotVersion) : versions.length > 0;
+    return {
+      target: tool.id,
+      kind: "tool",
+      status: !matched ? "blocked" : tool.enabled ? "ready" : "degraded",
+      resolvedPath: dir,
+      detail: matched
+        ? `Export templates ready at ${dir} (versions: ${versions.join(", ")}${godotVersion ? `; matched Godot ${godotVersion}` : ""}).`
+        : godotVersion
+          ? `Export templates at ${dir} have [${versions.join(", ")}], expected exact match for Godot '${godotVersion}'.`
+          : `No non-empty Godot export templates found under ${dir}.`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  const command = tool.command?.trim();
+  if (!command) {
+    return {
+      target: tool.id,
+      kind: "tool",
+      status: "blocked",
+      detail: `Tool '${tool.id}' has no command configured.`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  const resolvedPath = resolveToolCommand(repoRoot, command);
+  if (!resolvedPath) {
+    return {
+      target: tool.id,
+      kind: "tool",
+      status: "blocked",
+      detail: `Command '${command}' for tool '${tool.id}' not found on PATH or repo root.`,
+      fallbackHint:
+        tool.id === "edge-tts"
+          ? "Install edge-tts (`pip install edge-tts`) or fall back to deterministic TTS."
+          : undefined,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  const probeArgs = tool.probeArgs?.length ? tool.probeArgs : ["--version"];
+  const scriptArgs =
+    tool.id === "asr-whisper" && tool.args.length > 0
+      ? tool.args.map((arg) =>
+          arg.endsWith(".py") && !path.isAbsolute(arg) ? path.resolve(repoRoot, arg) : arg,
+        )
+      : [];
+  const effectiveProbeArgs = [...scriptArgs, ...probeArgs];
+  const probe = runVersionProbe(resolvedPath, effectiveProbeArgs);
+  if (!probe.ok) {
+    return {
+      target: tool.id,
+      kind: "tool",
+      status: "blocked",
+      resolvedPath,
+      detail: `'${command} ${effectiveProbeArgs.join(" ")}' failed: ${probe.stderr || probe.output || "non-zero exit"}`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  return {
+    target: tool.id,
+    kind: "tool",
+    status: tool.enabled ? "ready" : "degraded",
+    resolvedPath,
+    detail: tool.enabled
+      ? `${probe.output || tool.id} ready.`
+      : `${probe.output || tool.id} is installed, but disabled in videocreator.plugins.json.`,
+    latencyMs: Math.round(performance.now() - started),
+  };
+}
+
+async function probeMcpTarget(mcp: ExternalMcpPlugin): Promise<PreflightTargetResult> {
+  const started = performance.now();
+  if (mcp.transport === "http") {
+    if (!mcp.url) {
+      return {
+        target: mcp.id,
+        kind: "mcp",
+        status: "blocked",
+        detail: `HTTP MCP '${mcp.id}' has no url configured.`,
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+    const ping = await probeHttpReachable(mcp.url);
+    return {
+      target: mcp.id,
+      kind: "mcp",
+      status: ping.reachable ? (mcp.enabled ? "ready" : "degraded") : "blocked",
+      detail: ping.reachable
+        ? `HTTP MCP '${mcp.id}' reachable (${ping.detail})${mcp.enabled ? "." : ", but disabled in plugin registry."}`
+        : `HTTP MCP '${mcp.id}' unreachable at ${mcp.url}: ${ping.detail}`,
+      fallbackHint: ping.reachable ? undefined : "Start the remote MCP server or skip this MCP.",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  const command = mcp.command?.trim();
+  if (!command) {
+    return {
+      target: mcp.id,
+      kind: "mcp",
+      status: "blocked",
+      detail: `Stdio MCP '${mcp.id}' has no command configured.`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+  const resolvedPath = resolveWorkerCommand(command) ?? resolveCommandOnPath(command);
+  if (!resolvedPath) {
+    return {
+      target: mcp.id,
+      kind: "mcp",
+      status: "blocked",
+      detail: `Command '${command}' for MCP '${mcp.id}' not found on PATH.`,
+      fallbackHint: "Install the companion CLI or proceed without this optional MCP.",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  // Extra live service heartbeat for local ComfyUI if probing comfy-mcp.
+  if (mcp.id === "comfy-mcp") {
+    const comfyUrl = `${(process.env.COMFY_URL?.trim() || "http://127.0.0.1:8188").replace(/\/+$/, "")}/system_stats`;
+    const ping = await probeHttpReachable(comfyUrl, 1_500);
+    if (!ping.reachable) {
+      return {
+        target: mcp.id,
+        kind: "mcp",
+        status: "degraded",
+        resolvedPath,
+        detail: `CLI '${command}' found, but local ComfyUI endpoint (${comfyUrl}) is not reachable (${ping.detail}).`,
+        fallbackHint:
+          "Start local ComfyUI, use external Brain image generation (maxConcurrency<=2), or fall back to procedural SVG/Remotion.",
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+  }
+
+  return {
+    target: mcp.id,
+    kind: "mcp",
+    status: mcp.enabled ? "ready" : "degraded",
+    resolvedPath,
+    detail: mcp.enabled
+      ? `Stdio MCP '${mcp.id}' launcher '${command}' ready.`
+      : `Launcher '${command}' found, but MCP '${mcp.id}' is disabled in plugin registry.`,
+    latencyMs: Math.round(performance.now() - started),
+  };
+}
+
+async function probeDiffusionTarget(
+  provider: DiffusionProviderPlugin,
+  repoRoot: string,
+  config: PluginRegistryConfig,
+): Promise<PreflightTargetResult> {
+  const started = performance.now();
+  if (provider.kind === "external_brain_agent") {
+    return {
+      target: provider.id,
+      kind: "diffusion",
+      status: provider.enabled ? "ready" : "degraded",
+      detail: provider.enabled
+        ? "External Brain image generation handoff enabled (import_reference)."
+        : "External Brain image handoff is disabled in plugin registry.",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+  if (provider.kind === "mcp_tool") {
+    const mcp = config.mcps.find((entry) => entry.id === provider.mcpServerId);
+    if (!mcp) {
+      return {
+        target: provider.id,
+        kind: "diffusion",
+        status: "blocked",
+        detail: `Referenced MCP server '${provider.mcpServerId ?? "(unset)"}' is missing.`,
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+    const mcpResult = await probeMcpTarget(mcp);
+    return {
+      target: provider.id,
+      kind: "diffusion",
+      status: !provider.enabled && mcpResult.status === "ready" ? "degraded" : mcpResult.status,
+      resolvedPath: mcpResult.resolvedPath,
+      detail: `MCP diffusion provider (${mcp.id}/${provider.mcpToolName ?? "default"}): ${mcpResult.detail}`,
+      fallbackHint: mcpResult.fallbackHint,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+  if (provider.kind === "openai_compatible_image") {
+    const hasKey = Boolean(provider.apiKeyEnv && process.env[provider.apiKeyEnv]?.trim());
+    return {
+      target: provider.id,
+      kind: "diffusion",
+      status: !hasKey ? "blocked" : provider.enabled ? "ready" : "degraded",
+      detail: hasKey
+        ? `OpenAI-compatible image provider configured via ${provider.apiKeyEnv}.`
+        : `Missing ${provider.apiKeyEnv ?? "API key"} env variable.`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+  if (provider.kind === "http_protocol") {
+    if (!provider.endpointUrl) {
+      return {
+        target: provider.id,
+        kind: "diffusion",
+        status: "blocked",
+        detail: "HTTP diffusion provider has no endpointUrl configured.",
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+    const ping = await probeHttpReachable(provider.endpointUrl, 1_500);
+    return {
+      target: provider.id,
+      kind: "diffusion",
+      status: ping.reachable ? (provider.enabled ? "ready" : "degraded") : "blocked",
+      detail: ping.reachable
+        ? `HTTP diffusion endpoint reachable (${ping.detail}).`
+        : `HTTP diffusion endpoint unreachable: ${ping.detail}`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+  const binary =
+    provider.command?.trim() ||
+    (provider.kind === "codex_cli" ? "codex" : provider.kind === "agy_cli" ? "agy" : "");
+  const resolvedPath = binary ? resolveToolCommand(repoRoot, binary) : undefined;
+  return {
+    target: provider.id,
+    kind: "diffusion",
+    status: !resolvedPath ? "blocked" : provider.enabled ? "ready" : "degraded",
+    resolvedPath,
+    detail: resolvedPath
+      ? `CLI diffusion provider '${provider.id}' (${provider.kind}) resolved at ${resolvedPath}.`
+      : `CLI command '${binary || "(unset)"}' not found for diffusion provider '${provider.id}'.`,
+    latencyMs: Math.round(performance.now() - started),
+  };
+}
+
+const DOMAIN_TARGET_GROUPS: Record<string, string[]> = {
+  video: ["ffmpeg", "ffprobe", "chromium", "edge-tts", "asr-whisper"],
+  image: ["chromium", "external-brain-image-gen", "comfy-mcp"],
+  modeling: ["blender-3d", "sculta-mcp"],
+  game: ["godot", "godot-export-templates"],
+};
+
+function expandRequestedTargets(rawTargets: string[], config: PluginRegistryConfig): string[] {
+  const expanded: string[] = [];
+  for (const raw of rawTargets) {
+    const token = raw.trim();
+    if (!token) continue;
+    const group = DOMAIN_TARGET_GROUPS[token.toLowerCase()];
+    if (group) {
+      for (const candidate of group) {
+        if (
+          config.tools.some((t) => t.id === candidate) ||
+          config.mcps.some((m) => m.id === candidate) ||
+          config.diffusionProviders.some((d) => d.id === candidate)
+        ) {
+          expanded.push(candidate);
+        }
+      }
+      continue;
+    }
+    expanded.push(token);
+  }
+  return [...new Set(expanded)];
+}
+
+function defaultTargets(config: PluginRegistryConfig): string[] {
+  const targets: string[] = [];
+  if (config.workers.enabled) {
+    targets.push(...Object.keys(config.workers.executors));
+  } else {
+    targets.push("codex-cli", "deterministic-local");
+  }
+  for (const id of ["ffmpeg", "ffprobe", "chromium", "edge-tts"]) {
+    if (config.tools.some((t) => t.id === id)) targets.push(id);
+  }
+  return [...new Set(targets)];
+}
+
+export async function runPreflightCheck(options: {
+  repoRoot: string;
+  pluginsConfigPath?: string;
+  targets?: string[];
+  codexHome?: string;
+  probeMode?: "fast" | "live";
+  liveProbeTimeoutMs?: number;
+}): Promise<PreflightCheckReport> {
+  const started = performance.now();
+  const { probeMode = "fast", liveProbeTimeoutMs = 20_000 } = options;
+  const codexHome = options.codexHome ? path.resolve(options.codexHome) : undefined;
+  const snapshot = loadOrCreatePluginRegistry(options.repoRoot, options.pluginsConfigPath, {
+    skipProbes: true,
+  });
+  const { config } = snapshot;
+  const targets =
+    options.targets && options.targets.length > 0
+      ? expandRequestedTargets(options.targets, config)
+      : defaultTargets(config);
+
+  const results = await Promise.all(
+    targets.map(async (target): Promise<PreflightTargetResult> => {
+      const def = config.workers.executors[target] ?? KNOWN_EXECUTOR_DEFAULTS[target];
+      if (def) {
+        const started = performance.now();
+        const runtimeOptions = {
+          ...(codexHome && def.kind === "codex_cli"
+            ? { env: { ...process.env, CODEX_HOME: codexHome } }
+            : {}),
+          probeAgy: def.kind === "agy_cli" ? ("if_missing" as const) : false,
+        };
+        const runtime = resolveExecutorRuntime(target, def, undefined, runtimeOptions);
+        const { open, kind, reason, cooldownUntil } = defaultWorkerCircuitBreaker.check(
+          target,
+          runtime.effectiveModel,
+        );
+        if (open) {
+          return {
+            target,
+            kind: "executor",
+            status: circuitStatus(kind),
+            detail: `Worker circuit is open (${kind}) until ${cooldownUntil}. ${reason}`,
+            effectiveModel: runtime.effectiveModel,
+            effectiveEffort: runtime.effectiveEffort,
+            circuitState: { open, kind, reason, cooldownUntil },
+            fallbackHint: circuitFallbackHint(kind),
+            latencyMs: Math.round(performance.now() - started),
+          };
+        }
+        const result = probeExecutorTarget(target, def, runtime, codexHome);
+        result.latencyMs = Math.round(performance.now() - started);
+        const model =
+          runtime.effectiveModelSource === "cli_default" ? undefined : runtime.effectiveModel;
+        return probeMode === "live"
+          ? checkLiveHandshake(result, def, model, liveProbeTimeoutMs, codexHome)
+          : result;
+      }
+      const tool = config.tools.find((t) => t.id === target);
+      if (tool) {
+        return probeToolTarget(tool, options.repoRoot, config);
+      }
+      const mcp = config.mcps.find((m) => m.id === target);
+      if (mcp) {
+        return probeMcpTarget(mcp);
+      }
+      const diffusion = config.diffusionProviders.find((d) => d.id === target);
+      if (diffusion) {
+        return probeDiffusionTarget(diffusion, options.repoRoot, config);
+      }
+      return {
+        target,
+        kind: "unknown",
+        status: "blocked",
+        detail: `Target '${target}' was not found in executors, tools, diffusionProviders, or companion MCPs.`,
+        latencyMs: 0,
+      };
+    }),
+  );
+
+  const includeTtsVoices =
+    !options.targets?.length ||
+    targets.some((id) => config.tools.some((tool) => tool.id === id && tool.category === "tts"));
+
+  return {
+    ok: results.every((r) => r.status !== "blocked"),
+    checkedAt: new Date().toISOString(),
+    probeMode,
+    totalLatencyMs: Math.round(performance.now() - started),
+    results,
+    ...(includeTtsVoices ? { ttsVoices: listAvailableTtsVoices(config) } : {}),
+  };
+}

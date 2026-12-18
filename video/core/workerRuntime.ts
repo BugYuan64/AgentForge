@@ -372,8 +372,14 @@ export function resolveExecutorRuntime(
   const env = options.env ?? process.env;
   const defaults = inspectLocalCliDefaults(def.kind, { ...options, binary: def.binary });
 
-  const overrideModel = overrides?.modelOverride?.trim() || undefined;
-  const configuredModel = def.model?.trim() || undefined;
+  const rawOverrideModel = overrides?.modelOverride?.trim();
+  const overrideModel =
+    rawOverrideModel && rawOverrideModel.toLowerCase() !== "inherit" ? rawOverrideModel : undefined;
+  const rawConfiguredModel = def.model?.trim();
+  const configuredModel =
+    rawConfiguredModel && rawConfiguredModel.toLowerCase() !== "inherit"
+      ? rawConfiguredModel
+      : undefined;
   let effectiveModel: string;
   let effectiveModelSource: EffectiveValueSource;
   if (overrideModel) {

@@ -28,7 +28,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "7dd95b71701c6fd86f0b44f3d79da346e8a3717c877cfcdfd40868b935e6def2"
+      "sha256": "7dd95b71701c6fd86f0b44f3d79da346e8a3717c877cfcdfd40868b935e6def2",
+      "summary": "A navy SVG outline frames a portrait smartphone screen with rounded device corners.",
+      "whyGood": "The open portrait area frames mobile captures cleanly and the outline can be traced as a device reveal.",
+      "tagsZh": [
+        "手机描边",
+        "竖屏样机",
+        "界面截图"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "laptop-frame",
@@ -53,7 +64,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "b8d4b532f5353711064214ff8cb68ba9dcedf09b4788a0c4890f90c7c6f27f23"
+      "sha256": "b8d4b532f5353711064214ff8cb68ba9dcedf09b4788a0c4890f90c7c6f27f23",
+      "summary": "A navy SVG line drawing frames an open laptop display above its broad base.",
+      "whyGood": "The visible base establishes a laptop silhouette around a screen capture without needing a rendered 3D mockup.",
+      "tagsZh": [
+        "笔记本描边",
+        "软件截图",
+        "横屏样机"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "browser-window",
@@ -78,7 +100,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "3028537490140fa78b7b094802b10b0558aa2855f20db13edcc6428a955b12a8"
+      "sha256": "3028537490140fa78b7b094802b10b0558aa2855f20db13edcc6428a955b12a8",
+      "summary": "A navy SVG frame depicts a wide browser window with a separate top chrome region.",
+      "whyGood": "The chrome gives a cropped web capture enough context to read as a browser demonstration.",
+      "tagsZh": [
+        "浏览器窗口",
+        "网页截图",
+        "线框组件"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "terminal-window",
@@ -103,7 +136,19 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "011613cffba81f62e17ee34560b76db9c9341c32abcbecca28f312892792a57d"
+      "sha256": "011613cffba81f62e17ee34560b76db9c9341c32abcbecca28f312892792a57d",
+      "summary": "A wide navy SVG outline depicts a terminal window with spare interior space.",
+      "whyGood": "Its outlined shell gives code or commands a clear container that stays lightweight over a moving background.",
+      "tagsZh": [
+        "终端线框",
+        "命令行演示",
+        "控制台"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "tablet-frame",
@@ -128,7 +173,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "faca655284ff7d16b644943e1bd8ed19230dda67abc0d7f0ed038b1400c3b60f"
+      "sha256": "faca655284ff7d16b644943e1bd8ed19230dda67abc0d7f0ed038b1400c3b60f",
+      "summary": "A navy SVG landscape frame depicts a rounded tablet outline and display area.",
+      "whyGood": "The compact landscape silhouette provides device context for touch interfaces and tablet screenshots.",
+      "tagsZh": [
+        "平板线框",
+        "横屏触控",
+        "界面样机"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "desktop-frame",
@@ -152,7 +208,18 @@
       },
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "ce3399cf281397ca5d87e2b41c2483fb056dd25233f6e17777fdba78927e43ac"
+      "sha256": "ce3399cf281397ca5d87e2b41c2483fb056dd25233f6e17777fdba78927e43ac",
+      "summary": "A navy SVG frame depicts a desktop monitor with a recognizable stand.",
+      "whyGood": "The stand distinguishes desktop software and wide dashboard screenshots from browser-only mockups.",
+      "tagsZh": [
+        "桌面显示器",
+        "屏幕线框",
+        "软件演示"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "arrow-loop",
@@ -170,7 +237,18 @@
       "stroke": "#E84519",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "503fd653b30b4e714964d71b5daef40428624d0d2594998e5f1b7e98b2cc3972"
+      "sha256": "503fd653b30b4e714964d71b5daef40428624d0d2594998e5f1b7e98b2cc3972",
+      "summary": "An orange SVG annotation loops before ending in a hand-drawn arrowhead.",
+      "whyGood": "The loop makes a repeated action, return, or revision read as a gesture when drawn on screen.",
+      "tagsZh": [
+        "回环箭头",
+        "手绘指示",
+        "复盘流程"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "arrow-swoop",
@@ -188,7 +266,18 @@
       "stroke": "#E84519",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "dcd88528afff0339f461c894b0b25b72078218989cf6c84eb8749a67dcdc6f4b"
+      "sha256": "dcd88528afff0339f461c894b0b25b72078218989cf6c84eb8749a67dcdc6f4b",
+      "summary": "An orange SVG annotation sweeps across the frame in a broad curved arrow.",
+      "whyGood": "The curved approach can steer attention around intervening UI or text on the way to a target.",
+      "tagsZh": [
+        "弧线箭头",
+        "手绘引导",
+        "画面导视"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "marker-circle",
@@ -206,7 +295,18 @@
       "stroke": "#E84519",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "9c6be500eba9a56e898a9d5819b64b430dc8f1296c7f53505f885343ab0e32b1"
+      "sha256": "9c6be500eba9a56e898a9d5819b64b430dc8f1296c7f53505f885343ab0e32b1",
+      "summary": "An orange SVG annotation uses two loose oval strokes to circle a wide area.",
+      "whyGood": "The repeated stroke emphasizes a phrase or interface control while leaving the selected content fully visible.",
+      "tagsZh": [
+        "手绘圈选",
+        "双线椭圆",
+        "重点标记"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "marker-underline",
@@ -224,7 +324,18 @@
       "stroke": "#E84519",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "cadddb7394c35e9eca7230c86b7ccd567a64c2a22bd46bd19e98c47bbf8e91af"
+      "sha256": "cadddb7394c35e9eca7230c86b7ccd567a64c2a22bd46bd19e98c47bbf8e91af",
+      "summary": "An orange SVG underline marks a horizontal region with two loose strokes.",
+      "whyGood": "Its low profile adds handwritten emphasis under a title while keeping the area above free of marks.",
+      "tagsZh": [
+        "双笔下划线",
+        "手写标注",
+        "文案强调"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "marker-burst",
@@ -242,7 +353,18 @@
       "stroke": "#E84519",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "b3f226d6a80d3e84dc13122c25576026e8c4f8d503437c4093163fb9f362405a"
+      "sha256": "b3f226d6a80d3e84dc13122c25576026e8c4f8d503437c4093163fb9f362405a",
+      "summary": "An orange SVG accent uses short hand-drawn rays in a burst.",
+      "whyGood": "The separated rays can sit beside an icon or callout and mark a reveal without covering the subject itself.",
+      "tagsZh": [
+        "强调射线",
+        "手绘爆点",
+        "视觉重音"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "marker-brackets",
@@ -260,7 +382,18 @@
       "stroke": "#E84519",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "93d0404c344b1ffb1813a86abbe620dc80c7618e1ec25fe0ae0827b9c7bdc4ab"
+      "sha256": "93d0404c344b1ffb1813a86abbe620dc80c7618e1ec25fe0ae0827b9c7bdc4ab",
+      "summary": "An orange SVG annotation marks the corners of a loose rectangular selection.",
+      "whyGood": "Open edges distinguish the selected UI region while leaving both its content and adjacent context visible.",
+      "tagsZh": [
+        "手绘框选",
+        "角标标注",
+        "区域聚焦"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "focus-hud",
@@ -278,7 +411,19 @@
       "stroke": "#149FBB",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "5061bb8368be41b2286fceab3f749fe14421ba317a8e73a9bfb0e3e1295eb376"
+      "sha256": "5061bb8368be41b2286fceab3f749fe14421ba317a8e73a9bfb0e3e1295eb376",
+      "summary": "A cyan SVG HUD uses camera-style corner brackets as a focus frame.",
+      "whyGood": "The open center keeps a target visible and the corners provide distinct anchor points for focus animation.",
+      "tagsZh": [
+        "取景对焦",
+        "角括号",
+        "摄像界面"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "aperture-hud",
@@ -296,7 +441,19 @@
       "stroke": "#149FBB",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "0a813a6c5ae2f1d7e926c8dd2dfe860d4b3dd72011bd850b40b80345e40ae700"
+      "sha256": "0a813a6c5ae2f1d7e926c8dd2dfe860d4b3dd72011bd850b40b80345e40ae700",
+      "summary": "A cyan SVG optical graphic depicts a lens aperture in a square viewport.",
+      "whyGood": "Its centered geometry creates a clear lens motif for a camera tutorial or viewfinder interface.",
+      "tagsZh": [
+        "镜头光圈",
+        "光学界面",
+        "圆形HUD"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "dial-hud",
@@ -314,7 +471,19 @@
       "stroke": "#149FBB",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "992e63479e1453b921dcc2cf3cc92806db829a580a4efed0c1af7a8850497d2c"
+      "sha256": "992e63479e1453b921dcc2cf3cc92806db829a580a4efed0c1af7a8850497d2c",
+      "summary": "A cyan SVG HUD draws the arc and tick marks of a radial gauge.",
+      "whyGood": "The scale provides a legible foundation for an independently animated value or needle.",
+      "tagsZh": [
+        "径向仪表",
+        "刻度盘",
+        "遥测叠层"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "chip-trace",
@@ -333,7 +502,18 @@
       "stroke": "#149FBB",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "08adc1b38a89fefbac639612209eeb0473b5736d5eb2d451fe4d3f5b764adfa8"
+      "sha256": "08adc1b38a89fefbac639612209eeb0473b5736d5eb2d451fe4d3f5b764adfa8",
+      "summary": "A cyan SVG schematic routes traces outward from a stylized central chip package.",
+      "whyGood": "Grouped traces can be drawn progressively to introduce a component and then show its connections.",
+      "tagsZh": [
+        "芯片引线",
+        "电路板",
+        "工程描边"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "scan-hud",
@@ -351,7 +531,19 @@
       "stroke": "#149FBB",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "4dab76674486cdc3f2d8cf0597551154f559d7797a33cf1241778c07f32693c8"
+      "sha256": "4dab76674486cdc3f2d8cf0597551154f559d7797a33cf1241778c07f32693c8",
+      "summary": "A cyan SVG scanner overlay frames a wide recognition area.",
+      "whyGood": "The outline establishes a defined detection region without obscuring the image being scanned.",
+      "tagsZh": [
+        "扫描框",
+        "识别界面",
+        "科幻叠层"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "branch-flow",
@@ -369,7 +561,18 @@
       "stroke": "#234776",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "1e231af4418c34a7701a3d0bca07a986ef9dbd958489acdbb69bc7167433436f"
+      "sha256": "1e231af4418c34a7701a3d0bca07a986ef9dbd958489acdbb69bc7167433436f",
+      "summary": "A navy SVG flow diagram fans a single input into three branches.",
+      "whyGood": "The fixed three-way geometry makes parallel outputs easy to compare in software or process diagrams.",
+      "tagsZh": [
+        "三向分支",
+        "扇出",
+        "流程图"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "feedback-flow",
@@ -387,7 +590,18 @@
       "stroke": "#234776",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "01450e71d54c1bfa41273e1939d3d6239293d6115792347d6bff91298d488982"
+      "sha256": "01450e71d54c1bfa41273e1939d3d6239293d6115792347d6bff91298d488982",
+      "summary": "A navy SVG diagram connects stages through a visible return loop.",
+      "whyGood": "A dedicated return path makes iteration or feedback direction readable in a quick explainer.",
+      "tagsZh": [
+        "反馈回路",
+        "循环箭头",
+        "系统流程"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "pipeline-flow",
@@ -405,7 +619,18 @@
       "stroke": "#234776",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "e8bfb6ae8b004228d973b5bbe3e88fcd10dbd86099dd712427d8e13364de75bb"
+      "sha256": "e8bfb6ae8b004228d973b5bbe3e88fcd10dbd86099dd712427d8e13364de75bb",
+      "summary": "A wide navy SVG diagram organizes a pipeline into three successive stages.",
+      "whyGood": "The consistent left-to-right spacing gives three stage labels and animated handoffs predictable positions.",
+      "tagsZh": [
+        "三级管线",
+        "横向流程",
+        "系统架构"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "database-flow",
@@ -423,7 +648,18 @@
       "stroke": "#234776",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "f667a558bd429e37f84853a1fa42b7d961e5fe1689424965a82ce1356e9394f0"
+      "sha256": "f667a558bd429e37f84853a1fa42b7d961e5fe1689424965a82ce1356e9394f0",
+      "summary": "A navy SVG diagram represents a data store as a stacked cylinder.",
+      "whyGood": "The conventional database silhouette helps viewers identify storage immediately in a larger system diagram.",
+      "tagsZh": [
+        "数据库圆柱",
+        "数据存储",
+        "架构组件"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "dimension-line",
@@ -441,7 +677,19 @@
       "stroke": "#234776",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "211f50e8a228bd04dfd9062fb7777b0b411d1c5e4721b8d26ec05f5bc8a7494f"
+      "sha256": "211f50e8a228bd04dfd9062fb7777b0b411d1c5e4721b8d26ec05f5bc8a7494f",
+      "summary": "A navy SVG dimension mark spans two extension lines with directional endpoints.",
+      "whyGood": "It gives technical images a clean span marker that can be paired with a separately supplied measurement.",
+      "tagsZh": [
+        "尺寸线",
+        "工程制图",
+        "双向箭头"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "modeling"
+      ]
     },
     {
       "id": "callout-line",
@@ -459,7 +707,19 @@
       "stroke": "#234776",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "8676b7a29050ed40af36aed2d8cbf7cf5d1f017f74c0157b21742cca6b68cda0"
+      "sha256": "8676b7a29050ed40af36aed2d8cbf7cf5d1f017f74c0157b21742cca6b68cda0",
+      "summary": "A navy SVG leader connects a component point to an offset annotation region.",
+      "whyGood": "The offset route puts text in spare space while maintaining a precise visual connection to the part.",
+      "tagsZh": [
+        "引出线",
+        "部件标注",
+        "工程图解"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "modeling"
+      ]
     },
     {
       "id": "stack-layers",
@@ -477,7 +737,18 @@
       "stroke": "#234776",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "65b68e620741678ae32f009004b306830aa77c6c56b8ef846b619650dbf4b6b2"
+      "sha256": "65b68e620741678ae32f009004b306830aa77c6c56b8ef846b619650dbf4b6b2",
+      "summary": "A navy SVG schematic shows separated layers in a perspective stack.",
+      "whyGood": "Visible gaps between plates make hierarchy easier to label and let layers appear one at a time.",
+      "tagsZh": [
+        "架构堆栈",
+        "层级图",
+        "等距板件"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     }
   ]
 }

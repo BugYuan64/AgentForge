@@ -116,7 +116,7 @@ export function gameResourceSets(): ResourceSet[] {
           ["godot"],
           100,
           "medium",
-          ["check_report"],
+          ["godot_check_report", "check_report"],
         ),
       ],
     },

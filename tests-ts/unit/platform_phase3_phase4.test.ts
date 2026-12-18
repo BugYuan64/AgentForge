@@ -3,10 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultPlatformRuntime,
+  GameDomainAdapter,
   type GodotProbeOptions,
+  gameResourceSets,
   probeGodotEnvironment,
 } from "../../adapters/index.js";
 import {
@@ -25,10 +27,11 @@ import type {
   ExternalWorkerExecutor,
   PlatformRuntime,
 } from "../../platform/orchestration/index.js";
+import { ResourceSetRegistry } from "../../platform/orchestration/resourceSetRegistry.js";
 import { QcVerifier } from "../../video/core/qc.js";
 import { VideoRenderer } from "../../video/core/renderer.js";
 import { VideoWorkspace } from "../../video/core/workspace.js";
-import { DIRECT_TOOLS } from "../../video/mcp/policy.js";
+import { CONTROL_BOOTSTRAP_TOOLS, DIRECT_TOOLS } from "../../video/mcp/policy.js";
 import { createVideoMcpServer, type VideoMcpServerOptions } from "../../video/mcp/server.js";
 
 const repoRoot = process.cwd();
@@ -566,14 +569,22 @@ describe("Phase 3 orchestration and MCP", () => {
 
   it("exposes the exact control, direct, and full toolsets and drives a plan over control MCP", async () => {
     const options = { repoRoot, dataRoot: tempDir(), role: "external_brain" } as const;
-    expect(DIRECT_TOOLS).toHaveLength(54);
+    expect(DIRECT_TOOLS).toHaveLength(61);
     expect(PLATFORM_CONTROL_TOOLS).toHaveLength(6);
     await withMcp({ ...options, toolset: "direct" }, (client) => expectTools(client, DIRECT_TOOLS));
     await withMcp({ ...options, toolset: "full" }, (client) =>
       expectTools(client, [...DIRECT_TOOLS, ...PLATFORM_CONTROL_TOOLS]),
     );
     await withMcp({ ...options, toolset: "control" }, async (client) => {
-      await expectTools(client, PLATFORM_CONTROL_TOOLS);
+      await expectTools(client, [...PLATFORM_CONTROL_TOOLS, ...CONTROL_BOOTSTRAP_TOOLS]);
+      const serverInfo = await callJson<{ registeredToolCount: number; role: string }>(
+        client,
+        "get_server_info",
+      );
+      expect(serverInfo.role).toBe("external_brain");
+      expect(serverInfo.registeredToolCount).toBe(
+        PLATFORM_CONTROL_TOOLS.length + CONTROL_BOOTSTRAP_TOOLS.length,
+      );
       expect(
         await callJson(client, "platform_capabilities", { workspaceKind: "modeling" }),
       ).toMatchObject({
@@ -872,6 +883,10 @@ describe("Phase 4 cross-domain orchestration and Godot boundaries", () => {
     const options = mockGodot();
     const templates = options.exportTemplatesDir;
     fs.mkdirSync(path.join(templates, "4.2.2.stable"));
+    fs.writeFileSync(
+      path.join(templates, "4.2.2.stable", "windows_release_x86_64.exe"),
+      "template",
+    );
     await withGodotChecks(options, async (runCheck) => {
       expect(probeGodotEnvironment(options)).toMatchObject({
         godot: { available: true, version: "4.3.stable" },
@@ -885,6 +900,15 @@ describe("Phase 4 cross-domain orchestration and Godot boundaries", () => {
         ),
       });
       fs.mkdirSync(path.join(templates, "4.3.stable"));
+      expect(probeGodotEnvironment(options).exportTemplates.available).toBe(false);
+      const template = path.join(templates, "4.3.stable", "windows_release_x86_64.exe");
+      fs.writeFileSync(template, "");
+      fs.writeFileSync(path.join(templates, "4.3.stable", "notes.txt"), "unrelated");
+      expect(probeGodotEnvironment(options).exportTemplates.available).toBe(false);
+      expect(await runCheck("game.godot.export_readiness")).toMatchObject({
+        verdict: "unavailable",
+      });
+      fs.writeFileSync(template, "template");
       expect(probeGodotEnvironment(options)).toMatchObject({
         versionMatch: true,
         exportTemplates: { available: true, version: "4.3.stable" },
@@ -912,5 +936,34 @@ describe("Phase 4 cross-domain orchestration and Godot boundaries", () => {
         summary: expect.stringMatching(/missing graphics display session/i),
       });
     });
+  });
+
+  it("selects ordinary game tasks without a graphics probe and rechecks graphics for visual tasks", () => {
+    const options = mockGodot();
+    const graphics = vi.fn(() => ({ available: true, detail: "Verified graphics context" }));
+    const adapter = new GameDomainAdapter({
+      repoRoot,
+      dataRoot: tempDir(),
+      probeOptions: { ...options, hasDisplaySession: true, probeGraphicalContext: graphics },
+    });
+    const registry = new ResourceSetRegistry(() => adapter, gameResourceSets());
+    for (const capability of [
+      "game.godot.scaffold",
+      "game.godot.import_asset",
+      "game.godot.write_script",
+      "game.godot.headless_check",
+    ]) {
+      expect(registry.resolve({ capability }).adapter).toBe(adapter);
+    }
+    expect(graphics).not.toHaveBeenCalled();
+    expect(registry.resolve({ capability: "game.godot.visual_capture" }).provider.id).toBe(
+      "godot4-visual",
+    );
+    expect(graphics).toHaveBeenCalledTimes(1);
+    graphics.mockReturnValue({ available: false, detail: "Graphics session disconnected" });
+    expect(() => registry.resolve({ capability: "game.godot.visual_capture" })).toThrow(
+      /No eligible provider/,
+    );
+    expect(graphics).toHaveBeenCalledTimes(2);
   });
 });

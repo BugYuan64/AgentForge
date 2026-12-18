@@ -113,6 +113,7 @@ describe("V5 Role-Scoped MCP Server", () => {
         "videocreator://skills",
         "videocreator://style-anchors-presets",
         "videocreator://templates",
+        "videocreator://tts-voices",
         "videocreator://vectors-presets",
         "videocreator://workflows-presets",
       ]);

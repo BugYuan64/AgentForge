@@ -1,5 +1,6 @@
 import {
   type AdapterEnvironmentProbe,
+  type AdapterProbeOptions,
   CapabilityNameSchema,
   type DomainAdapter,
   type ResourceCandidate,
@@ -42,12 +43,13 @@ const costRank = { low: 0, medium: 1, high: 2 } as const;
 function probeFor(
   adapter: DomainAdapter,
   probes?: AdapterEnvironmentProbe[],
+  options?: AdapterProbeOptions,
 ): AdapterEnvironmentProbe {
   return (
     probes?.find((probe) => probe.adapterId === adapter.id) ??
     (() => {
       try {
-        return adapter.probe();
+        return adapter.probe(options);
       } catch (error) {
         return {
           adapterId: adapter.id,
@@ -99,11 +101,16 @@ export class ResourceSetRegistry {
   }
 
   describe(probes?: AdapterEnvironmentProbe[]) {
-    return this.list().map((set) => ({
+    const sets = this.list();
+    const snapshot = this.probeProviders(
+      sets.flatMap((set) => set.providers),
+      probes,
+    );
+    return sets.map((set) => ({
       ...set,
       providers: set.providers.map((provider) => {
         const adapter = this.resolveAdapter(provider);
-        const probe = adapter ? probeFor(adapter, probes) : undefined;
+        const probe = adapter ? snapshot.get(adapter.id) : undefined;
         const toolAvailability = Object.fromEntries(
           provider.requiredTools.map((toolId) => [
             toolId,
@@ -141,6 +148,19 @@ export class ResourceSetRegistry {
       candidate: ResourceCandidate;
       sortKey: [number, number, number, number, string];
     }> = [];
+    const snapshot = this.probeProviders(
+      sets
+        .filter(
+          (set) =>
+            set.capability === capability &&
+            (!input.workspaceKind ||
+              !set.workspaceKind ||
+              set.workspaceKind === input.workspaceKind),
+        )
+        .flatMap((set) => set.providers),
+      input.probeSnapshot,
+      true,
+    );
 
     for (const set of sets) {
       if (set.capability !== capability) continue;
@@ -152,7 +172,7 @@ export class ResourceSetRegistry {
         const missingFeatures = request.requiredFeatures.filter(
           (feature) => !provider.features.includes(feature),
         );
-        const probe = adapter ? probeFor(adapter, input.probeSnapshot) : undefined;
+        const probe = adapter ? snapshot.get(adapter.id) : undefined;
         const adaptedCapabilities = adapter?.capabilities() ?? [];
         const declares = adaptedCapabilities.some((item) => item.capability === capability);
         const probeTools = new Map((probe?.tools ?? []).map((tool) => [tool.toolId, tool]));
@@ -274,6 +294,29 @@ export class ResourceSetRegistry {
       candidates: candidates.map(({ candidate }) => candidate),
     };
     return { provider: chosen.provider, adapter: chosen.adapter!, decision };
+  }
+
+  private probeProviders(
+    providers: ResourceProvider[],
+    probes?: AdapterEnvironmentProbe[],
+    scoped = false,
+  ): Map<string, AdapterEnvironmentProbe> {
+    const targets = new Map<string, { adapter: DomainAdapter; tools: Set<string> }>();
+    for (const provider of providers) {
+      const adapter = this.resolveAdapter(provider);
+      if (!adapter) continue;
+      const target = targets.get(adapter.id) ?? { adapter, tools: new Set<string>() };
+      if (provider.enabled) {
+        for (const tool of provider.requiredTools) target.tools.add(tool);
+      }
+      targets.set(adapter.id, target);
+    }
+    return new Map(
+      [...targets].map(([id, { adapter, tools }]) => [
+        id,
+        probeFor(adapter, probes, scoped ? { requiredTools: [...tools] } : undefined),
+      ]),
+    );
   }
 }
 

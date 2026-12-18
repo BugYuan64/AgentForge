@@ -42,6 +42,7 @@ import {
 } from "./reference.js";
 import { VideoRenderer } from "./renderer.js";
 import { ReportBuilder } from "./report.js";
+import { scaffoldResourceEntry, validateResourceLibrary } from "./resourceValidator.js";
 import { compareShotWithReference } from "./visualCompare.js";
 import { VideoWorkspace } from "./workspace.js";
 
@@ -116,6 +117,9 @@ Global options:
 Commands:
   doctor                     Check Node, FFmpeg, ffprobe, Chromium, SQLite, and local CLIs
   plugins                    Inspect pluggable resources (brains, diffusion, MCPs, skills, engines, workers)
+  resource-validate          Run the 6-gate resource & preset validator across built-in and external packs
+  resource-scaffold          Generate a compliant Tier 1/2 resource directory & metadata template
+  preview-sheet <projectId>  Render a fast whole-storyboard PNG contact sheet in one pass
   list-templates             List built-in video & 3D template presets
   list-components            List built-in Remotion & Three.js shot components & props
   list-primitives            List built-in animation primitives importable in custom shots
@@ -728,6 +732,68 @@ export async function runCli(argv: string[]): Promise<number> {
         });
         printJson(res);
         return res.attempt.status === "succeeded" ? 0 : 1;
+      }
+
+      case "resource-validate": {
+        const snapshot = loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath, { skipProbes: true });
+        const strict = !boolFlag(flags, "non-strict");
+        const packId = strFlag(flags, "pack");
+        const report = validateResourceLibrary(REPO_ROOT, {
+          assetPacks: snapshot.config.assetPacks,
+          strict,
+          packId,
+        });
+        printJson(report);
+        return report.ok ? 0 : 1;
+      }
+
+      case "resource-scaffold": {
+        const tierRaw = strFlag(flags, "tier") ?? "library";
+        if (tierRaw !== "library" && tierRaw !== "preset") {
+          throw new Error("--tier must be 'library' or 'preset'");
+        }
+        const category = strFlag(flags, "category");
+        const id = strFlag(flags, "id");
+        const title = strFlag(flags, "title");
+        if (!category || !id || !title) {
+          throw new Error(
+            "Usage: resource-scaffold --tier <library|preset> --category <cat> --id <id> --title <title> [--license MIT] [--creator Name] [--dry-run]",
+          );
+        }
+        const result = scaffoldResourceEntry(REPO_ROOT, {
+          tier: tierRaw,
+          category,
+          id,
+          title,
+          license: strFlag(flags, "license"),
+          creator: strFlag(flags, "creator"),
+          dryRun: boolFlag(flags, "dry-run"),
+        });
+        printJson(result);
+        return result.ok ? 0 : 1;
+      }
+
+      case "preview-sheet": {
+        const [pid] = positionals;
+        if (!pid) {
+          throw new Error(
+            "Usage: preview-sheet <projectId> [--sample-mode mid|tri] [--scale 0.5] [--columns 3] [--force]",
+          );
+        }
+        const sampleRaw = strFlag(flags, "sample-mode");
+        const sampleMode = sampleRaw === "tri" ? "tri" : "mid";
+        const ws = new VideoWorkspace(dataRoot);
+        const renderer = new VideoRenderer(ws, { repoRoot: REPO_ROOT });
+        const out = await renderer.renderStoryboardPreviewSheet(pid, {
+          sampleMode,
+          scale: numFlag(flags, "scale"),
+          columns: numFlag(flags, "columns"),
+          maxShots: numFlag(flags, "max-shots"),
+          force: boolFlag(flags, "force"),
+          repoRoot: REPO_ROOT,
+        });
+        printJson(out);
+        return 0;
       }
 
       case "benchmark": {

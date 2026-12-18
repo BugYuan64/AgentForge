@@ -7,7 +7,9 @@ import {
   type DomainPatchResult,
   type DomainWorkspaceHandler,
   EntityIdSchema,
+  type WorkspaceArtifactResolver,
 } from "../../platform/contracts/index.js";
+import { sha256FileStream } from "../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   normalizePlatformRelativePath,
@@ -47,10 +49,39 @@ const sceneSchema = z.object({
 });
 const patchSchema = z
   .object({
-    models: z.record(z.string().min(1), modelSchema.partial().strict()).optional(),
+    models: z
+      .record(
+        z.string().min(1),
+        modelSchema
+          .extend({ materialId: modelSchema.shape.materialId.nullable() })
+          .partial()
+          .strict(),
+      )
+      .optional(),
     renderSettings: renderSettingsSchema.partial().strict().optional(),
+    copyModelArtifacts: z
+      .array(
+        z
+          .object({
+            artifactId: EntityIdSchema,
+            modelKey: z.string().min(1).max(120),
+            relativePath: z.string().min(1).max(260),
+            sha256: z.string().regex(/^[a-f0-9]{64}$/),
+          })
+          .strict(),
+      )
+      .optional(),
   })
   .strict();
+
+const artifactCopySchema = z.object({
+  id: EntityIdSchema,
+  casRelativePath: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  size: z.number().int().nonnegative(),
+  filename: z.string().min(1),
+  kind: z.string().min(1),
+});
 
 type Scene = z.infer<typeof sceneSchema>;
 
@@ -106,6 +137,7 @@ export class ModelingDomainWorkspaceHandler implements DomainWorkspaceHandler {
     _project: CreationProject,
     patch: DomainPatchOperation,
     rootAbsolutePath: string,
+    resolveArtifact?: WorkspaceArtifactResolver,
   ): DomainPatchResult {
     const { baseRevision } = patch;
     const workspaceId = EntityIdSchema.parse(patch.workspaceId);
@@ -146,9 +178,85 @@ export class ModelingDomainWorkspaceHandler implements DomainWorkspaceHandler {
 
     const models = new Map(Object.entries(scene.models));
     for (const [id, update] of Object.entries(payload.data.models ?? {})) {
-      const model = modelSchema.safeParse({ ...models.get(id), ...update });
+      const previous = models.get(id);
+      const next = { ...previous, ...update };
+      if (update.materialId === null) delete next.materialId;
+      if (
+        previous &&
+        update.relativePath &&
+        update.relativePath !== previous.relativePath &&
+        !update.artifactId
+      ) {
+        delete next.artifactId;
+      }
+      const model = modelSchema.safeParse(next);
       if (!model.success) return failure("schema_invalid", `Model '${id}': ${model.error.message}`);
       models.set(id, model.data);
+    }
+    const copiedPaths: string[] = [];
+    for (const copy of payload.data.copyModelArtifacts ?? []) {
+      const model = models.get(copy.modelKey);
+      if (!model) {
+        return failure(
+          "schema_invalid",
+          `Cannot copy artifact for unknown model '${copy.modelKey}'`,
+        );
+      }
+      const artifact = resolveArtifact?.(copy.artifactId);
+      const parsedArtifact = artifactCopySchema.safeParse(artifact);
+      if (!parsedArtifact.success) {
+        return failure(
+          "schema_invalid",
+          `Artifact '${copy.artifactId}' is not available in the immutable CAS`,
+        );
+      }
+      if (parsedArtifact.data.id !== copy.artifactId || parsedArtifact.data.kind !== "model_3d") {
+        return failure("schema_invalid", `Artifact '${copy.artifactId}' must be a model_3d output`);
+      }
+      if (parsedArtifact.data.sha256 !== copy.sha256) {
+        return failure(
+          "schema_invalid",
+          `Artifact '${copy.artifactId}' SHA-256 does not match the patch binding`,
+        );
+      }
+      if (model.artifactId !== copy.artifactId || model.relativePath !== copy.relativePath) {
+        return failure(
+          "schema_invalid",
+          `Artifact copy for '${copy.modelKey}' must match the scene model binding`,
+        );
+      }
+      if (!/\.(?:glb)$/i.test(copy.relativePath)) {
+        return failure("schema_invalid", `Model copy '${copy.relativePath}' must be a GLB file`);
+      }
+      const source = resolveContainedPlatformPath(
+        this.dataRoot,
+        parsedArtifact.data.casRelativePath,
+      );
+      const destination = resolveContainedPlatformPath(rootAbsolutePath, copy.relativePath);
+      const actual = sha256FileStream(source);
+      if (
+        actual.sha256 !== parsedArtifact.data.sha256 ||
+        actual.size !== parsedArtifact.data.size
+      ) {
+        return failure(
+          "schema_invalid",
+          `Artifact '${copy.artifactId}' failed CAS integrity verification before workspace copy`,
+        );
+      }
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      try {
+        fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      const copied = sha256FileStream(destination);
+      if (copied.sha256 !== actual.sha256 || copied.size !== actual.size) {
+        return failure(
+          "revision_conflict",
+          `Workspace file at '${copy.relativePath}' differs from its CAS artifact`,
+        );
+      }
+      copiedPaths.push(copy.relativePath);
     }
     const newRevision = scene.revision + 1;
     this.writeScene(filename, {
@@ -163,7 +271,7 @@ export class ModelingDomainWorkspaceHandler implements DomainWorkspaceHandler {
       workspaceKind: this.kind,
       workspaceId,
       newRevision,
-      changedPaths: ["scene.json"],
+      changedPaths: ["scene.json", ...copiedPaths],
       summary: patch.summary,
     };
   }

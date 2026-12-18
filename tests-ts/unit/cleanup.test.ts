@@ -13,7 +13,6 @@ import { sha256String } from "../../video/core/hash.js";
 import { VideoWorkspace } from "../../video/core/workspace.js";
 import { ROLE_TOOL_ALLOWLIST } from "../../video/mcp/policy.js";
 import { createVideoMcpServer } from "../../video/mcp/server.js";
-import { createControlPlaneServer } from "../../video/server/app.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const tempDirs: string[] = [];
@@ -474,59 +473,6 @@ describe("cleanupProjectBuild", () => {
     } finally {
       await client.close();
       await created.server.close();
-    }
-
-    // HTTP Control Plane endpoints
-    writeFile(
-      path.join(fakeRepo, "node_modules", ".cache", "webpack", "http-w", "0.pack"),
-      Buffer.alloc(220, 4),
-    );
-    const cp = createControlPlaneServer({
-      repoRoot: fakeRepo,
-      dataRoot: fakeData,
-      pluginsConfigPath,
-      port: 0,
-    });
-    const baseUrl = await cp.listen();
-    try {
-      const { projectDir } = cp.workspace.getProjectPaths("mcp-clean");
-      writeFile(path.join(projectDir, "renders", "shots", "intro.mp4"), Buffer.alloc(110, 5));
-
-      const cleanupRes = await fetch(`${baseUrl}/api/projects/mcp-clean/cleanup-build`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dryRun: false, webpackCache: false }),
-      });
-      expect(cleanupRes.status).toBe(200);
-      const cleanupJson = (await cleanupRes.json()) as { freedBytes: number; scope: string };
-      expect(cleanupJson.scope).toBe("project_build");
-      expect(cleanupJson.freedBytes).toBe(110);
-
-      const cacheRes = await fetch(`${baseUrl}/api/cache/clear`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dryRun: false }),
-      });
-      expect(cacheRes.status).toBe(200);
-      const cacheJson = (await cacheRes.json()) as { freedBytes: number; scope: string };
-      expect(cacheJson.scope).toBe("cache");
-      expect(cacheJson.freedBytes).toBe(220);
-
-      writeFile(path.join(projectDir, ".tmp", "after-report.tmp"), Buffer.alloc(50, 6));
-      const reportRes = await fetch(`${baseUrl}/api/projects/mcp-clean/report`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cleanupBuild: true }),
-      });
-      expect(reportRes.status).toBe(200);
-      const reportJson = (await reportRes.json()) as {
-        report: { reportId: string };
-        buildCleanup?: { freedBytes: number };
-      };
-      expect(reportJson.report.reportId).toMatch(/^report_/);
-      expect(reportJson.buildCleanup?.freedBytes).toBe(50);
-    } finally {
-      await cp.close();
     }
   });
 });

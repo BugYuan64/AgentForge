@@ -1,0 +1,344 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { CreativeProposalBundleSchema } from "../../platform/contracts/proposals.js";
+import { type Shot, type Storyboard, StoryboardSchema } from "../../video/contracts/project.js";
+import { analyzeStoryboardDirection } from "../../video/core/directorAdvisories.js";
+import { searchResourceLibrary } from "../../video/core/resourceLibrary.js";
+import { VideoWorkspace } from "../../video/core/workspace.js";
+import { buildRolePrompt } from "../../video/orchestration/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../video/orchestration/injector.js";
+
+const tempRoot = fs.realpathSync(os.tmpdir());
+const fixturePrefix = "videocreator-phase3-";
+const fixtures: string[] = [];
+
+function fixtureRoot() {
+  const root = fs.mkdtempSync(path.join(tempRoot, fixturePrefix));
+  fixtures.push(root);
+  return root;
+}
+
+function writeFixture(root: string, relativePath: string, content: string) {
+  const filename = path.join(root, relativePath);
+  fs.mkdirSync(path.dirname(filename), { recursive: true });
+  fs.writeFileSync(filename, content);
+  return filename;
+}
+
+afterEach(() => {
+  for (const root of fixtures.splice(0)) {
+    if (path.dirname(root) !== tempRoot || !path.basename(root).startsWith(fixturePrefix)) {
+      throw new Error("Unexpected Phase 3 fixture cleanup path");
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function makeStoryboard(shots: Partial<Shot>[], overrides: Partial<Storyboard> = {}): Storyboard {
+  return StoryboardSchema.parse({
+    title: "The tidal clock",
+    category: "narrative_story",
+    fps: 30,
+    subtitleStyle: { mode: "cinema_clean" },
+    shots: shots.map((shot, index) => {
+      const id = `beat-${index + 1}`;
+      return {
+        id,
+        title: `Beat ${index + 1}`,
+        durationInFrames: 90,
+        kind: "custom",
+        customFile: `shots/${id}.tsx`,
+        transition: "cut",
+        ...shot,
+      };
+    }),
+    ...overrides,
+  });
+}
+
+describe("storyboard direction advisories", () => {
+  it("detects all six advisory codes without repeating a scale run", () => {
+    const storyboard = makeStoryboard(
+      Array.from({ length: 5 }, (_, index) => ({
+        durationInFrames: 210,
+        shotScale: "medium",
+        beatIntent: index === 1 ? "freeze" : "setup",
+        ...(index === 0 ? { subtitle: `[gold:${"潮".repeat(23)}]` } : {}),
+      })),
+    );
+    const advisories = analyzeStoryboardDirection(storyboard);
+    expect([...new Set(advisories.map(({ code }) => code))].sort()).toEqual([
+      "long_cinema_subtitle",
+      "long_static_hold",
+      "missing_opening_hook",
+      "missing_visual_world_bible",
+      "monotonous_shot_scale",
+      "robotic_uniform_durations",
+    ]);
+    expect(advisories.filter(({ code }) => code === "monotonous_shot_scale")).toMatchObject([
+      { severity: "suggestion", shotIds: storyboard.shots.map(({ id }) => id) },
+    ]);
+    expect(advisories.filter(({ code }) => code === "long_static_hold")).toHaveLength(4);
+    expect(advisories.find(({ code }) => code === "missing_opening_hook")).toMatchObject({
+      severity: "warning",
+      shotIds: ["beat-1"],
+    });
+  });
+
+  it("finds missing scale metadata in longer stories and stays quiet on simple boards", () => {
+    const shots = [{ beatIntent: "hook" as const }, {}, {}, {}, {}];
+    expect(analyzeStoryboardDirection(makeStoryboard(shots))).toContainEqual(
+      expect.objectContaining({ code: "monotonous_shot_scale", severity: "warning" }),
+    );
+    expect(analyzeStoryboardDirection(makeStoryboard([{}, {}]))).toEqual([]);
+    expect(analyzeStoryboardDirection(makeStoryboard(shots.slice(0, 1)))).toEqual([]);
+  });
+
+  it("checks both cue representations and ignores markup, hidden fallback copy, and exact limits", () => {
+    const storyboard = makeStoryboard([
+      {
+        subtitle: "A".repeat(56),
+        subtitleCues: [{ startFrame: 0, endFrame: 45, text: `[gold:${"A".repeat(55)}]` }],
+      },
+      {
+        subtitleCues: [
+          {
+            startFrame: 0,
+            endFrame: 45,
+            spans: [{ text: "潮".repeat(12) }, { text: "汐".repeat(11) }],
+          },
+        ],
+      },
+      {
+        beatIntent: "hook",
+        transition: "fade",
+        transitionDurationInFrames: 15,
+        subtitleCues: [{ startFrame: 0, endFrame: 45, text: "A".repeat(56) }],
+      },
+    ]);
+    expect(analyzeStoryboardDirection(storyboard)).toMatchObject([
+      { code: "long_cinema_subtitle", severity: "warning", shotIds: ["beat-2"] },
+      { code: "long_cinema_subtitle", severity: "warning", shotIds: ["beat-3"] },
+    ]);
+  });
+
+  it("emits no advisories for a hook-opened, scale-varied narrative with caption progression", () => {
+    const storyboard = makeStoryboard(
+      [
+        {
+          shotScale: "extreme_wide",
+          beatIntent: "hook",
+          durationInFrames: 105,
+          subtitle: "潮汐时钟",
+        },
+        { shotScale: "closeup", durationInFrames: 45, subtitle: "The float rises" },
+        {
+          shotScale: "medium",
+          durationInFrames: 200,
+          subtitleCues: [
+            { startFrame: 0, endFrame: 97, text: "The dial turns" },
+            { startFrame: 97, endFrame: 200, text: "High tide" },
+          ],
+        },
+        { shotScale: "top_down", durationInFrames: 180 },
+        { shotScale: "wide", beatIntent: "payoff", durationInFrames: 135 },
+      ],
+      { styleBible: { worldMedium: "Etched brass", recurringSymbols: ["Tide dial"] } },
+    );
+    expect(analyzeStoryboardDirection(storyboard)).toEqual([]);
+  });
+});
+
+describe("craft-only resource library search", () => {
+  it("projects craft fields and preserves search filters, source, and requested previews", () => {
+    const root = fixtureRoot();
+    const relativeDir = "3d-modeling/02-methalox-engine-tour";
+    const projectDir = path.join(root, "presets/library", relativeDir);
+    const craft = {
+      whyItShines: ["Staggered reveals make dense assemblies legible"],
+      moduleMap: [{ module: "Camera", role: "Frames the assembly", files: ["source/index.html"] }],
+      extractablePatterns: ["Alternate wide context with close details"],
+      reuseModes: ["inspect_pattern"],
+      searchKeywordsZh: ["爆炸图"],
+      domains: ["video"],
+    };
+    const project = {
+      id: "02-methalox-engine-tour",
+      rank: 2,
+      category: "3d-modeling",
+      title: "Assembly tour",
+      license: "MIT",
+      relativeDir,
+      entryPoint: "source/index.html",
+      previewImage: "preview/cover.png",
+      priorityScore: { total: 20 },
+      videoCreatorIntegration: { recommendedUse: "record", notes: "Use the original look" },
+      ...craft,
+    };
+    writeFixture(root, "presets/library/catalog.json", JSON.stringify({ projects: [project] }));
+    const readme = "# Assembly pacing";
+    const content = "<main>Assembly</main>";
+    writeFixture(projectDir, "README.md", readme);
+    writeFixture(projectDir, "source/index.html", content);
+    const previewAbsolutePath = writeFixture(projectDir, "preview/cover.png", "fixture preview");
+    const filters = {
+      viewMode: "craft_only",
+      itemId: project.id,
+      query: "爆炸图 camera",
+      domain: "video",
+      reuseMode: "inspect_pattern",
+    } as const;
+    const details = searchResourceLibrary(root, {
+      ...filters,
+      includeSource: true,
+      sourceFile: "index.html",
+      includePreview: true,
+    });
+    expect(details.items).toStrictEqual([
+      {
+        ...craft,
+        id: project.id,
+        rank: project.rank,
+        category: project.category,
+        title: project.title,
+        license: project.license,
+        commercialSafe: true,
+        priorityScore: 20,
+        readme,
+        sourceFiles: ["index.html"],
+        selectedSource: { path: "index.html", content, truncated: false },
+        previewAbsolutePath,
+      },
+    ]);
+    const [basic] = searchResourceLibrary(root, filters).items;
+    expect(basic).not.toHaveProperty("previewAbsolutePath");
+    expect(basic).not.toHaveProperty("sourceFiles");
+    expect(searchResourceLibrary(root, { ...filters, domain: "game" }).items).toEqual([]);
+    expect(searchResourceLibrary(root, { ...filters, reuseMode: "reference_style" }).items).toEqual(
+      [],
+    );
+    expect(searchResourceLibrary(root, { ...filters, query: "no match" }).items).toEqual([]);
+    expect(searchResourceLibrary(root, { itemId: project.id }).items[0]).toMatchObject({
+      entryPoint: "source/index.html",
+      recommendedUse: "record",
+      recording: { libraryItemId: project.id, clean: true },
+      previewAbsolutePath,
+    });
+  });
+});
+
+describe("concept-first director ideation", () => {
+  it("preserves thematic lenses, visual worlds with gradients, and authoring modes", () => {
+    const proposals = [
+      {
+        id: "scroll",
+        title: "The tidal scroll",
+        thematicLens: "A Song-era river scroll reveals how water travels through the town",
+        visualWorld: {
+          medium: "Ink on silk",
+          semanticColorPairs: { current: ["#284A60", "#90C2D2"] },
+          typographyVoice: "Hand-lettered annotations",
+          recurringSymbols: ["River bend", "Ferry"],
+        },
+        authoringMode: "hybrid_ai_plus_code",
+        styleDirection: "Slow lateral ink landscape unfolding by parallax",
+        flowStructure: ["Reveal the ferry", "Track the river inland"],
+      },
+      {
+        id: "clock",
+        title: "The tide clock",
+        thematicLens: "A brass tide clock explains opposing forces through visible gears",
+        visualWorld: {
+          medium: "Etched brass diorama",
+          semanticColorPairs: { gear: "#AE7F37" },
+          typographyVoice: "Stamped dial numerals",
+          recurringSymbols: ["Escapement gear"],
+        },
+        authoringMode: "bespoke_custom_world",
+        styleDirection: "Macro photography with hard reflections on brass",
+        flowStructure: ["Open inside the escapement", "Pull back to read the dial"],
+      },
+      {
+        id: "diagram",
+        title: "Tide diagram",
+        thematicLens: "Make the tide predictable through a repeating visual cycle",
+        visualWorld: {
+          medium: "Printed vector diagram",
+          semanticColorPairs: { water: "#3A749B" },
+          typographyVoice: "Geometric sans labels",
+          recurringSymbols: ["Arrow", "Moon"],
+        },
+        authoringMode: "preset_accelerated",
+        styleDirection: "Flat vector geometry with incremental reveals",
+        flowStructure: ["Present the cycle at full scale", "Step through the phases"],
+      },
+    ].map((proposal) => ({
+      ...proposal,
+      differentiators: ["Establish a recurring symbol", "Reveal a change with a cut"],
+      toolingAndAssets: ["Frame-driven animation"],
+      tradeoffs: "Requires a dedicated visual pass for clarity.",
+    }));
+    const bundle = {
+      schemaVersion: 1,
+      domain: "video",
+      briefSummary: "Explain the rhythm of the tides.",
+      proposals,
+      recommendedProposalId: "scroll",
+      comparisonSummary: "Follow the river, inspect the clock, or trace the cycle.",
+      openQuestions: [],
+    };
+    expect(CreativeProposalBundleSchema.parse(bundle)).toEqual(bundle);
+  });
+
+  it("stages the concept-first requirements for file-based and inline workers", () => {
+    const dataRoot = fixtureRoot();
+    const project = new VideoWorkspace(dataRoot).createProject({
+      id: "tide-clock",
+      name: "Tide Clock",
+      templateId: "tpl-product-promo",
+    });
+    const brief = "Explain tides through a clock.";
+    const role = "director";
+    const directorMode = "ideation";
+    const bundle = prepareIsolatedWorkerBundle({
+      repoRoot: process.cwd(),
+      dataRoot,
+      runId: "phase3-ideation",
+      projectId: project.id,
+      role,
+      directorMode,
+      project,
+      skills: [],
+      taskBrief: brief,
+    });
+    const taskBrief = fs.readFileSync(path.join(bundle.workerDir, "TASK_BRIEF.md"), "utf8");
+    const prompt = buildRolePrompt({
+      role,
+      directorMode,
+      projectId: project.id,
+      project,
+      brief,
+      bundle,
+      timeoutSec: 10,
+      round: 1,
+    });
+    for (const instructions of [taskBrief, prompt]) {
+      for (const term of [
+        "thematicLens",
+        "visualWorld",
+        "semanticColorPairs",
+        "authoringMode",
+        "bespoke_custom_world",
+        "Concept-First, Library-Second",
+        "anti-template-gravity",
+        "themeOverrides",
+        "StyleBible",
+        "Remotion parallax",
+      ]) {
+        expect(instructions).toContain(term);
+      }
+    }
+  });
+});

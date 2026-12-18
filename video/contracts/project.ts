@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProjectIdSchema, ShotIdSchema } from "./ids.js";
+import { StyleBibleSchema } from "./promptBlueprint.js";
 import { ReferenceArtifactSchema, VisualComparisonReportSchema } from "./reference.js";
 import {
   ComponentIdSchema,
@@ -19,28 +20,181 @@ export const ASPECT_DIMENSIONS: Record<AspectPreset, { width: number; height: nu
   "1:1": { width: 1080, height: 1080 },
 };
 
-export const TransitionTypeSchema = z.enum(["cut", "fade", "slide_left", "zoom"]);
+export const TransitionTypeSchema = z.enum([
+  "cut",
+  "fade",
+  "slide_left",
+  "zoom",
+  "whip_pan",
+  "flash_cut",
+  "wipe_ink",
+]);
 export type TransitionType = z.infer<typeof TransitionTypeSchema>;
 
-export const SfxCueSchema = z.object({
+export const TimingModeSchema = z.enum(["narration", "music_beats", "manual"]);
+export type TimingMode = z.infer<typeof TimingModeSchema>;
+
+export const ShotScaleSchema = z.enum([
+  "extreme_wide",
+  "wide",
+  "medium",
+  "closeup",
+  "extreme_closeup",
+  "top_down",
+]);
+export type ShotScale = z.infer<typeof ShotScaleSchema>;
+
+export const BeatIntentSchema = z.enum([
+  "hook",
+  "setup",
+  "escalation",
+  "twist",
+  "freeze",
+  "drop",
+  "payoff",
+]);
+export type BeatIntent = z.infer<typeof BeatIntentSchema>;
+
+const SfxCueObjectSchema = z.object({
   id: z.string().min(1).max(64).optional(),
   assetId: z.string().min(1),
   frame: z.number().int().nonnegative(),
   volume: z.number().min(0).max(2).optional(),
   durationSec: z.number().positive().max(30).optional(),
 });
+
+export const SfxCueSchema = z.preprocess((raw) => {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (obj.frame === undefined && obj.startFrame !== undefined) {
+      const { startFrame, ...rest } = obj;
+      return { ...rest, frame: startFrame };
+    }
+  }
+  return raw;
+}, SfxCueObjectSchema);
 export type SfxCue = z.infer<typeof SfxCueSchema>;
 
+export const MusicTrackSchema = z.object({
+  id: z.string().min(1).max(64).optional(),
+  assetId: z.string().min(1),
+  startFrame: z.number().int().nonnegative().default(0),
+  endFrame: z.number().int().positive().optional(),
+  volume: z.number().min(0).max(2).optional(),
+  fadeInFrames: z.number().int().nonnegative().max(600).optional(),
+  fadeOutFrames: z.number().int().nonnegative().max(600).optional(),
+  loop: z.boolean().optional(),
+});
+export type MusicTrack = z.infer<typeof MusicTrackSchema>;
+
+export const AudioDuckingCueSchema = z.object({
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().positive(),
+  gainDb: z.number().min(-60).max(0),
+});
+export type AudioDuckingCue = z.infer<typeof AudioDuckingCueSchema>;
+
+export const AudioSilenceRangeSchema = z.object({
+  startSec: z.number().nonnegative(),
+  endSec: z.number().nonnegative(),
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().nonnegative(),
+});
+export type AudioSilenceRange = z.infer<typeof AudioSilenceRangeSchema>;
+
+export const AudioAnalysisSchema = z.object({
+  assetId: z.string().min(1),
+  durationSec: z.number().positive(),
+  fps: z.number().int().min(15).max(60),
+  estimatedBpm: z.number().nonnegative(),
+  beatFrames: z.array(z.number().int().nonnegative()),
+  dropFrames: z.array(z.number().int().nonnegative()),
+  silenceRanges: z.array(AudioSilenceRangeSchema),
+  analysisRelativePath: z.string().min(1),
+});
+export type AudioAnalysis = z.infer<typeof AudioAnalysisSchema>;
+
+const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const ColorGradientPairSchema = z.tuple([HexColorSchema, HexColorSchema]);
+
+export const SubtitleSpanSchema = z.object({
+  text: z.string().min(1).max(240),
+  tone: z.string().min(1).max(32).optional(),
+  color: HexColorSchema.optional(),
+  gradient: ColorGradientPairSchema.optional(),
+  scale: z.number().min(0.75).max(2.2).optional(),
+  bold: z.boolean().optional(),
+});
+export type SubtitleSpan = z.infer<typeof SubtitleSpanSchema>;
+
+export const SubtitleCueSchema = z.object({
+  startFrame: z.number().int().nonnegative(),
+  endFrame: z.number().int().positive(),
+  text: z.string().max(360).optional(),
+  spans: z.array(SubtitleSpanSchema).min(1).max(24).optional(),
+  position: z.enum(["bottom", "center", "top"]).optional(),
+  scale: z.number().min(0.75).max(2.2).optional(),
+  kicker: z.string().max(160).optional(),
+});
+export type SubtitleCue = z.infer<typeof SubtitleCueSchema>;
+
+export const VoiceConfigSchema = z.object({
+  toolId: z.string().min(1).max(64).optional(),
+  voice: z.string().min(1).max(120).optional(),
+  rate: z.string().max(16).optional(),
+  pitch: z.string().max(16).optional(),
+  speed: z.number().min(0.25).max(4).optional(),
+  instructions: z.string().max(400).optional(),
+  style: z.string().max(80).optional(),
+  referenceAudioAssetId: z.string().min(1).max(64).optional(),
+});
+export type VoiceConfig = z.infer<typeof VoiceConfigSchema>;
+
 export const SubtitleStyleSchema = z.object({
-  mode: z.enum(["bar", "overlay", "hidden"]).optional(),
+  mode: z.enum(["bar", "overlay", "cinema_clean", "hidden"]).optional(),
   fontSize: z.number().min(14).max(72).optional(),
+  fontFamily: z.string().min(1).max(160).optional(),
   bottomOffset: z.number().min(0).max(240).optional(),
-  highlightColor: z
-    .string()
-    .regex(/^#[0-9a-fA-F]{6}$/)
-    .optional(),
+  highlightColor: HexColorSchema.optional(),
+  baseColor: HexColorSchema.optional(),
+  emphasisPalette: z.record(z.string().min(1).max(32), HexColorSchema).optional(),
+  emphasisGradients: z.record(z.string().min(1).max(32), ColorGradientPairSchema).optional(),
+  position: z.enum(["bottom", "center", "top"]).optional(),
+  strokeWidth: z.number().min(0).max(8).optional(),
+  strokeColor: HexColorSchema.optional(),
+  textShadow: z.string().max(200).optional(),
+  fontWeight: z.number().int().min(300).max(900).optional(),
 });
 export type SubtitleStyle = z.infer<typeof SubtitleStyleSchema>;
+
+const CssColorValueSchema = z.string().min(3).max(48);
+
+export const ThemeOverridesSchema = z.object({
+  bg: CssColorValueSchema.optional(),
+  bgAlt: CssColorValueSchema.optional(),
+  surface: CssColorValueSchema.optional(),
+  surfaceMuted: CssColorValueSchema.optional(),
+  border: CssColorValueSchema.optional(),
+  text: CssColorValueSchema.optional(),
+  textMuted: CssColorValueSchema.optional(),
+  accent: CssColorValueSchema.optional(),
+  accentSoft: CssColorValueSchema.optional(),
+  accentText: CssColorValueSchema.optional(),
+  success: CssColorValueSchema.optional(),
+  warning: CssColorValueSchema.optional(),
+  gridColor: CssColorValueSchema.optional(),
+  fontDisplay: z.string().min(1).max(200).optional(),
+  fontSans: z.string().min(1).max(200).optional(),
+  fontMono: z.string().min(1).max(200).optional(),
+});
+export type ThemeOverrides = z.infer<typeof ThemeOverridesSchema>;
+
+export const ShotLayerPlanSchema = z.object({
+  foreground: z.string().max(180).optional(),
+  midground: z.string().max(180).optional(),
+  background: z.string().max(180).optional(),
+});
+export type ShotLayerPlan = z.infer<typeof ShotLayerPlanSchema>;
 
 const ShotBaseSchema = z.object({
   id: ShotIdSchema,
@@ -49,7 +203,17 @@ const ShotBaseSchema = z.object({
   audioAssetId: z.string().min(1).optional(),
   captionAssetId: z.string().min(1).optional(),
   narrationText: z.string().max(600).optional(),
-  subtitle: z.string().max(180).optional(),
+  subtitle: z.string().max(360).optional(),
+  subtitleCues: z.array(SubtitleCueSchema).max(40).optional(),
+  voiceConfig: VoiceConfigSchema.optional(),
+  timingMode: TimingModeSchema.optional(),
+  sceneGroup: z.string().min(1).max(64).optional(),
+  shotScale: ShotScaleSchema.optional(),
+  beatIntent: BeatIntentSchema.optional(),
+  continuityProps: z.array(z.string().min(1).max(120)).max(16).optional(),
+  layerPlan: ShotLayerPlanSchema.optional(),
+  lightingMood: z.string().max(160).optional(),
+  visualMetaphor: z.string().max(240).optional(),
   transition: TransitionTypeSchema.default("fade"),
   transitionDurationInFrames: z.number().int().min(0).max(60).optional(),
   notes: z.string().max(400).optional(),
@@ -80,6 +244,7 @@ export const StoryboardSchema = z
     title: z.string().min(1).max(120),
     category: VideoCategorySchema,
     theme: ThemeIdSchema.default("obsidian-editorial"),
+    themeOverrides: ThemeOverridesSchema.optional(),
     fps: z.number().int().min(15).max(60).default(30),
     width: z.number().int().min(320).max(3840).default(1920),
     height: z.number().int().min(320).max(3840).default(1080),
@@ -89,10 +254,15 @@ export const StoryboardSchema = z
     backgroundAudioLoop: z.boolean().optional(),
     backgroundAudioVolume: z.number().min(0).max(2).optional(),
     backgroundAudioDuckingDb: z.number().min(-40).max(0).optional(),
-    sfxCues: z.array(SfxCueSchema).max(120).optional(),
+    timingMode: TimingModeSchema.optional(),
+    musicTracks: z.array(MusicTrackSchema).max(16).optional(),
+    audioDuckingCues: z.array(AudioDuckingCueSchema).max(64).optional(),
+    sfxCues: z.array(SfxCueSchema).max(300).optional(),
     enableCompositionAudio: z.boolean().optional(),
+    showProgressBar: z.boolean().optional(),
     subtitleStyle: SubtitleStyleSchema.optional(),
-    shots: z.array(ShotSchema).min(1).max(40),
+    styleBible: StyleBibleSchema.optional(),
+    shots: z.array(ShotSchema).min(1).max(120),
   })
   .superRefine((sb, ctx) => {
     const seen = new Set<string>();
@@ -196,12 +366,23 @@ export const RenderArtifactRecordSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   fps: z.number().int().positive(),
+  segmentStats: z
+    .object({
+      segmented: z.boolean(),
+      cachedSegments: z.number().int().nonnegative(),
+      totalSegments: z.number().int().positive(),
+    })
+    .optional(),
   createdAt: z.string(),
 });
 export type RenderArtifactRecord = z.infer<typeof RenderArtifactRecordSchema>;
 
 export const RenderJobSchema = z.object({
   jobId: z.string().min(1),
+  pid: z.number().int().positive().optional(),
+  segmented: z.boolean().optional(),
+  cachedSegments: z.number().int().nonnegative().optional(),
+  totalSegments: z.number().int().nonnegative().optional(),
   projectId: ProjectIdSchema,
   kind: z.enum(["final", "shot_preview"]),
   shotId: ShotIdSchema.optional(),

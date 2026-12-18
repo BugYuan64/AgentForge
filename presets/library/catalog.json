@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "generatedAt": "2026-12-14T02:28:00+08:00",
   "totalProjects": 40,
   "totalSourceFiles": 9310,
@@ -130,7 +130,71 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=182653, canvas=1, svg=0, text=196, errs=1"
-      }
+      },
+      "whyItShines": [
+        "城市按投影深度绘制楼群，三套共享色板同时切换建筑、灯轨与夜景背景。",
+        "高山以面片平均深度排序并提供线框观察，心形以固定粒子云的整体脉动表现体积。",
+        "体素岛为全部块体叠加一致的浮动偏移，用 Canvas 2D 面片保留方块轮廓。"
+      ],
+      "moduleMap": [
+        {
+          "module": "城市与轨道仪",
+          "role": "两个 Canvas 入口分别处理城市光轨与天体轨道投影。",
+          "files": [
+            "source/demos/cyber-city-orbit/index.html",
+            "source/demos/solar-orrery-3d/index.html"
+          ]
+        },
+        {
+          "module": "地形与体素岛",
+          "role": "生成高度网格与体素面片，按投影深度调整绘制顺序。",
+          "files": [
+            "source/demos/fractal-terrain-3d/index.html",
+            "source/demos/voxel-island-3d/index.html"
+          ]
+        },
+        {
+          "module": "粒子场景",
+          "role": "按时间计算心形脉动和黑洞吸积盘的旋转。",
+          "files": [
+            "source/demos/beating-heart-3d/index.html",
+            "source/demos/blackhole-lensing-3d/index.html"
+          ]
+        },
+        {
+          "module": "画廊索引",
+          "role": "记录场景、模型归属及上游预览引用。",
+          "files": [
+            "source/data/interactive-3d.json"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "让投影函数同时返回屏幕坐标和相机深度，在 Canvas 上从远到近绘制面片或粒子。",
+        "先将心跳曲线作为整体尺度乘到固定粒子坐标，再做透视投影。以帧时间驱动可重复取帧。",
+        "把主色、强调色与背景收进同一主题表，使场景与光轨同步换色。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "霓虹城市",
+        "太阳系轨道",
+        "高山地形",
+        "体素岛",
+        "黑洞吸积盘",
+        "心跳粒子",
+        "深度排序",
+        "画布透视"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     },
     {
       "rank": 2,
@@ -188,7 +252,53 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=735733, canvas=1, svg=17, text=469, errs=1"
-      }
+      },
+      "whyItShines": [
+        "全景、局部和分解机位平滑衔接，部件移动时 SVG 引线继续跟随三维锚点。",
+        "着色器用蓝紫发光层与重复亮斑表现展品尾焰，工况变化同时更新图例与观察手记。"
+      ],
+      "moduleMap": [
+        {
+          "module": "三维展品与展台",
+          "role": "单页内置程序化展品网格、材质、机位、分离滑杆和 SVG 引线。",
+          "files": [
+            "source/index.html"
+          ]
+        },
+        {
+          "module": "采集署名",
+          "role": "记录公开演示与创作者来源。",
+          "files": [
+            "source/ATTRIBUTION.md"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "将标签锚点依次经过部件局部坐标、世界坐标和相机投影，再于屏幕空间布置引线。",
+        "为自制装配展品维护独立的机位状态和分离进度，以 1 − exp(−7Δt) 平滑追踪目标构图。",
+        "用同一展示状态同步色板、图例和观察手记，使画面变化与说明一致。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "爆炸图",
+        "液氧甲烷",
+        "工程剖视",
+        "火箭展陈",
+        "硬表面",
+        "屏幕空间标注",
+        "相机预设",
+        "Three.js"
+      ],
+      "domains": [
+        "modeling",
+        "video"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 3,
@@ -246,7 +356,57 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=1054548, canvas=1, svg=4, text=180, errs=1"
-      }
+      },
+      "whyItShines": [
+        "桥、柱、栏杆和飞檐围绕殿门组织取景，重复构件按几何与材质批次实例化。",
+        "云层采样随时间偏移的三维噪声并读取场景深度，高亮区域再交给辉光通道。",
+        "朝霞、星夜和青墨共用宫殿几何，天空、雾与发光细节随天候过渡。"
+      ],
+      "moduleMap": [
+        {
+          "module": "建筑与云海",
+          "role": "将程序化建筑、实例化、深度感知体积云与辉光串入同一页面。",
+          "files": [
+            "source/index.html"
+          ]
+        },
+        {
+          "module": "展台界面与署名",
+          "role": "提供天候、共鸣、机位和隐藏界面控件，并记录原始演示。",
+          "files": [
+            "source/index.html",
+            "source/ATTRIBUTION.md"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "在桥中心线的两端插值上叠加 4u(1−u) 的竖向拱度，再沿中心线布置护栏。",
+        "先渲染可写深度的宫殿，再用深度纹理限制体积云合成，最后做发光细节的辉光。",
+        "将相机位置、目标点和 FOV 成组补间，使玉桥与飞檐特写的过渡保持连续。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "昆仑天宫",
+        "国风建筑",
+        "云海",
+        "体积云",
+        "飞檐",
+        "玉桥",
+        "水墨辉光",
+        "实例化网格",
+        "深度合成"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 4,
@@ -305,7 +465,62 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "渲染协议要求保留提交的几何、材质与灯光，并为每项任务生成八个自适应 Cycles 视角。",
+        "提交 ZIP、场景与附件清单、二元验收量规和视觉评分各自形成可查证的记录。"
+      ],
+      "moduleMap": [
+        {
+          "module": "任务与提交",
+          "role": "解析 CLI 命令，准备任务及输入附件，管理提交 ZIP。",
+          "files": [
+            "source/blenderworld/__main__.py",
+            "source/blenderworld/cli.py",
+            "source/blenderworld/data.py",
+            "source/blenderworld/submissions.py"
+          ]
+        },
+        {
+          "module": "渲染取证",
+          "role": "约束 Cycles 渲染交付，并检查场景和附件。",
+          "files": [
+            "source/blenderworld/render_agent.py",
+            "source/blenderworld/evaluators/evidence_checks.py"
+          ]
+        },
+        {
+          "module": "分项评价",
+          "role": "编排评估并计算量规与视觉维度。",
+          "files": [
+            "source/blenderworld/evaluation.py",
+            "source/blenderworld/evaluators/judge_blender_binary_rubrics.py",
+            "source/blenderworld/evaluators/judge_blender_agent.py"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "为 Blender 展品预设覆盖整体轮廓与细节的验收机位，按镜头独立保存证据。",
+        "把几何、材质与附件的要求拆成二元判定项，并保留独立视觉维度。",
+        "基于提交的原始场景另设检视相机，使评价渲染可追溯到提交版本。"
+      ],
+      "reuseModes": [
+        "inspect_pattern"
+      ],
+      "searchKeywordsZh": [
+        "Blender评测",
+        "程序化建模",
+        "多视角验收",
+        "场景证据",
+        "二元量规",
+        "Cycles渲染",
+        "创作基准"
+      ],
+      "domains": [
+        "modeling",
+        "image",
+        "video"
+      ]
     },
     {
       "rank": 5,
@@ -366,7 +581,76 @@
         "mode": "vite_source_project",
         "passed": true,
         "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
-      }
+      },
+      "whyItShines": [
+        "334 个部件按其包围盒在机位平面的投影排版，细小饰件也有可辨识的间距。",
+        "分解进度联动相机目标、观察距离及展台淡出，从整车平滑过渡到单件检查。",
+        "三维选取和说明面板通过 GLB 标识与清单共享部件身份。"
+      ],
+      "moduleMap": [
+        {
+          "module": "交互和部件索引",
+          "role": "管理分解、隔离、指针选择和侧栏状态。",
+          "files": [
+            "source/app/page.tsx",
+            "source/app/parts.ts",
+            "source/app/pointer-tap.ts"
+          ]
+        },
+        {
+          "module": "三维展台与分解排版",
+          "role": "载入模型并建立灯光相机，以投影包围盒为部件排版。",
+          "files": [
+            "source/app/vehicle-scene.tsx",
+            "source/app/explosion-layout.ts"
+          ]
+        },
+        {
+          "module": "模型、清单和验证",
+          "role": "保存车辆几何与 ID 清单，验证脚本检查布局。",
+          "files": [
+            "source/public/models/model-x.glb",
+            "source/public/models/model-x-manifest.json",
+            "source/scripts/validate-explosion.mjs"
+          ]
+        },
+        {
+          "module": "静态构建入口",
+          "role": "Vite 构建展台入口以便静态部署。",
+          "files": [
+            "source/vercel-app/index.html",
+            "source/vercel-app/main.tsx",
+            "source/vite.vercel.config.ts"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "投影每个 AABB 的八个角，将外接矩形分行打包，再把格位中心反算为世界空间位移。",
+        "用固定 ID 连接 GLB 网格、信息清单和点击反馈，维护重排与隔离后的选择。",
+        "分解进度达到 40% 后以 smoothstep 渐进展开单件，同步调整机位目标与距离。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "extract_glb_or_svg",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "汽车爆炸图",
+        "三维展台",
+        "零件清单",
+        "包围盒投影",
+        "网格排版",
+        "零件拾取",
+        "GLB",
+        "Three.js"
+      ],
+      "domains": [
+        "modeling",
+        "video"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 6,
@@ -424,7 +708,53 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=346893, canvas=1, svg=0, text=204, errs=0"
-      }
+      },
+      "whyItShines": [
+        "内嵌地图轮廓转换为场景底板，再用共享几何的建筑实例建立真实城市尺度。",
+        "世界空间落脚点驱动腿部关节，与地面尘雾、冲击环和跟拍镜头共同表现重量。"
+      ],
+      "moduleMap": [
+        {
+          "module": "地图和建筑",
+          "role": "buildMap 与 streetTexture 将内嵌轮廓和绘制纹理组成城市。",
+          "files": [
+            "source/yonkers-rises.html"
+          ]
+        },
+        {
+          "module": "角色、步态和镜头",
+          "role": "同一入口包含关节层级、落脚求解、粒子反馈、相机与重播控件。",
+          "files": [
+            "source/yonkers-rises.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "以世界坐标记录脚踝目标，摆腿时移动目标，支撑时锁定落脚点，再求解关节。",
+        "用同一落脚时间触发尘雾和冲击环，并让运镜响应步态节拍。",
+        "把地图轮廓变成底板形状，用 InstancedMesh 复用建筑几何并保留独立变换。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "城市底板",
+        "步行动画",
+        "双足机甲",
+        "逆向运动学",
+        "落脚尘雾",
+        "城市轮廓",
+        "关键帧镜头",
+        "实例化建筑"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
+      ]
     },
     {
       "rank": 7,
@@ -486,7 +816,68 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=10285, canvas=2, svg=9, text=238, errs=3"
-      }
+      },
+      "whyItShines": [
+        "把压扁与椭圆拉伸转成指数轴向缩放，三轴乘积保持为一，拖拽时果冻仍有体积感。",
+        "TSL 调节视角相关的透射厚度，柔影、接触阴影和染色投影随离地高度变化。",
+        "独立的 Calm Match 路由分离棋盘规则、果冻网格及点击反馈。"
+      ],
+      "moduleMap": [
+        {
+          "module": "入口与抓取",
+          "role": "动态加载路由，通过指针射线建立抓取目标。",
+          "files": [
+            "source/src/app.js",
+            "source/src/main.js"
+          ]
+        },
+        {
+          "module": "形变与布光",
+          "role": "计算阻尼弹簧形变，更新网格法线，并绘制果冻地面投影。",
+          "files": [
+            "source/src/physics.js",
+            "source/src/slime.js",
+            "source/src/studio.js"
+          ]
+        },
+        {
+          "module": "棋盘与矢量布景",
+          "role": "棋盘规则与果冻材质独立实现，云花园 SVG 为静态布景。",
+          "files": [
+            "source/src/games/calm-match/model.js",
+            "source/src/games/calm-match/jelly-board.js",
+            "source/src/games/calm-match/gel-material.js",
+            "source/public/games/calm-match/cloud-garden.svg"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "以竖向压缩 q 和侧向椭圆偏移 o 计算 exp(q)、exp(−q/2+o)、exp(−q/2−o)，保持三轴尺度乘积为一。",
+        "将抓取目标输入固定步长阻尼弹簧，渲染时更新变形网格及其法线。",
+        "分别设置柔影、接触阴影和染色投影的高度衰减，清楚表现物体离地。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "extract_glb_or_svg",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "果冻材质",
+        "软体拖拽",
+        "体积保持",
+        "阻尼弹簧",
+        "视角透射",
+        "染色投影",
+        "三消棋盘",
+        "WebGPU"
+      ],
+      "domains": [
+        "modeling",
+        "game",
+        "video"
+      ]
     },
     {
       "rank": 8,
@@ -551,7 +942,71 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=1368896, canvas=1, svg=2, text=271, errs=0"
-      }
+      },
+      "whyItShines": [
+        "从同一 Blender 场景分别导出广场网格和 COL_* 碰撞代理，使渲染细节与寻路碰撞可独立管理。",
+        "傍晚预设联动天空、雾、阳光、街灯和发光材质，并用辉光突出灯点。",
+        "海鸥把屋顶与道具碰撞体用作停栖候选，丰富城市漫游的行为细节。"
+      ],
+      "moduleMap": [
+        {
+          "module": "Blender 生成与导出",
+          "role": "程序化构建广场和纹理，并保存可见几何和碰撞盒。",
+          "files": [
+            "source/model/build_fischerbrunnen.py",
+            "source/model/make_textures.py",
+            "source/model/fischerbrunnen.glb",
+            "source/model/fischerbrunnen_colliders.glb"
+          ]
+        },
+        {
+          "module": "漫游和昼夜布光",
+          "role": "加载 GLB 并控制漫游、天空、雾和后期。",
+          "files": [
+            "source/app/index.html",
+            "source/app/main.js"
+          ]
+        },
+        {
+          "module": "海鸥与部件编辑",
+          "role": "包含独立海鸥行为和网格，并以层级与补丁记录场景调整。",
+          "files": [
+            "source/app/seagulls.js",
+            "source/model/seagull.glb",
+            "source/app/parts.js",
+            "source/app/editor.js",
+            "source/model/edits.json"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "从同一坐标系导出渲染 GLB 和低复杂度碰撞 GLB，在 Godot 以命名前缀识别碰撞代理。",
+        "让日夜开关同步更新天空、雾、方向光、局部灯与自发光材质。",
+        "从碰撞盒的高度与类别生成停栖点，再过滤已被邻近角色占用的位置。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "extract_glb_or_svg",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "历史街区",
+        "渔夫喷泉",
+        "程序化建筑",
+        "碰撞代理",
+        "傍晚布光",
+        "海鸥停栖",
+        "城市漫游",
+        "Blender",
+        "GLB"
+      ],
+      "domains": [
+        "modeling",
+        "game",
+        "video"
+      ]
     },
     {
       "rank": 9,
@@ -611,7 +1066,64 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "湿珐琅灯的划痕与水滴贴在转动百叶的局部坐标上，局部表面斜率变换到世界空间后再参与照明。",
+        "逐帧 CPU 渲染器把八个子像素样本与半帧宽的时间样本错开，减轻转动百叶与高光的锯齿。",
+        "风格配方与独立渲染入口分开，雨夜电车条目把路面湿反射、霓虹与移动光源写成可检索资料。"
+      ],
+      "moduleMap": [
+        {
+          "module": "灯具与湿珐琅",
+          "role": "在百叶局部坐标采样划痕、水珠与涂层，并验证材质随叶片转动。",
+          "files": [
+            "source/examples/wet-enamel/enamel.hpp",
+            "source/examples/wet-enamel/lamp.hpp",
+            "source/examples/wet-enamel/test.cpp"
+          ]
+        },
+        {
+          "module": "CPU 帧渲染",
+          "role": "按帧号分派多线程扫描线，累积光照样本并输出 PPM。",
+          "files": [
+            "source/examples/wet-enamel/main.cpp"
+          ]
+        },
+        {
+          "module": "风格索引与剪辑表",
+          "role": "把风格配方编入 SQLite 索引，另以影片剪辑表描述镜头组织。",
+          "files": [
+            "source/styles.py",
+            "source/tools/index.py",
+            "source/skills/code-to-video-cpp/library/recipes/503.json",
+            "source/films/twelve-steps-from-the-sea/cut.json"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "在 Blender 物体坐标中采样划痕和水滴，再将扰动后的法线变换到世界空间贴合动态灯光。",
+        "把快门区间分层成八个等宽时间槽，打乱与子像素位置的配对，先求线性色平均再做色调映射。",
+        "为样式索引分别记录镜头、光照、运动与表面特征，使自然语言可定位到具体构建配方。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "程序化短片",
+        "湿珐琅",
+        "局部材质",
+        "划痕水珠",
+        "雨夜反射",
+        "CPU渲染",
+        "快门采样",
+        "风格检索"
+      ],
+      "domains": [
+        "video",
+        "modeling",
+        "image"
+      ]
     },
     {
       "rank": 10,
@@ -674,7 +1186,63 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=100607, canvas=0, svg=3, text=5339, errs=0"
-      }
+      },
+      "whyItShines": [
+        "24 秒内的 36 个硬切围绕同一个 50.5% 画高的主体弧顶，异质素材在接缝保持视觉连续。",
+        "弧线检测、帧级剪辑表和重取景渲染分离，能在调整一个镜头时复用前序定位结果。"
+      ],
+      "moduleMap": [
+        {
+          "module": "弧线检测与重取景",
+          "role": "从图像边缘拟合抛物线，并保存各素材的定位和尺寸。",
+          "files": [
+            "source/china-v5-claude/lock.py",
+            "source/china-v5-claude/lock.json"
+          ]
+        },
+        {
+          "module": "定剪与输出",
+          "role": "V9.15 镜头调度在主渲染器上驱动素材重取景和视觉处理，导出脚本组装成片。",
+          "files": [
+            "source/china-v5-claude/cut_v915.py",
+            "source/china-v5-claude/v98.py",
+            "source/china-v5-claude/export8.sh"
+          ]
+        },
+        {
+          "module": "制作图解与接触表",
+          "role": "静态工作流页面介绍混合媒介流程，接触表用于研究各镜头的构图锚。",
+          "files": [
+            "source/docs/workflow-general-en.html",
+            "source/docs/contact-sheet.jpg",
+            "source/EXCLUDED.md"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "把不同镜头的主轮廓拟合为 y=c+tu+su²，取顶点为裁切锚点，平移并缩放到统一的画面位置。",
+        "从弧度约束、覆盖画幅与素材最小缩放中取最大缩放系数，再用目标点减去缩放后的锚点得到偏移。",
+        "把镜头边界存在独立帧表中，按相邻尾帧与首帧检查轮廓高度，再检视节拍。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "中国风短片",
+        "匹配剪辑",
+        "几何硬切",
+        "弧顶锁定",
+        "重取景",
+        "帧级剪辑",
+        "混合媒介",
+        "接触表"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "rank": 11,
@@ -735,7 +1303,76 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=124439, canvas=1, svg=0, text=136, errs=0"
-      }
+      },
+      "whyItShines": [
+        "龙身各段围绕沿路径的切向、法向与副法向构成骨架，动作可直接按影片时间求值。",
+        "将光线步进云层烘焙后漂移，再以近镜雨线和风暴照明加强深度。",
+        "湖面以平面反射、扰动和尾流衔接水上与入水段，后期用 HDR、环境光遮蔽与辉光串联。"
+      ],
+      "moduleMap": [
+        {
+          "module": "浏览器入口与构建",
+          "role": "页面内联影片与 Three.js，构建器将 JS 模块组装进 HTML。",
+          "files": [
+            "source/index.html",
+            "source/tools/build.py",
+            "source/src/90_main.js"
+          ]
+        },
+        {
+          "module": "时间线与龙身运动",
+          "role": "90 秒时间线定义镜头、天气和明珠路径，龙身模块求值各段运动。",
+          "files": [
+            "source/src/88_film.js",
+            "source/src/60_dragon.js",
+            "source/src/58_dlook.js"
+          ]
+        },
+        {
+          "module": "天空、湖面与后期",
+          "role": "处理云与雨、尾流、平面反射、HDR 合成和光效。",
+          "files": [
+            "source/src/20_sky.js",
+            "source/src/66_wake.js",
+            "source/src/68_water.js",
+            "source/src/80_post.js"
+          ]
+        },
+        {
+          "module": "声音",
+          "role": "合成音乐和效果声并交由播放器调度。",
+          "files": [
+            "source/src/85_audio.js"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "以连续影片时间统一驱动镜头、风暴、角色和水面，让任意帧可独立取样。",
+        "沿路径取样距离与局部坐标架，限制连续体节间的滚转变化以稳定长条角色轮廓。",
+        "将昂贵的云纹理预计算，再用基于时间的纹理位移和镜前雨层保持动态。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "赤龙",
+        "白龙",
+        "长条角色动画",
+        "喀斯特山水",
+        "体积云",
+        "湖面反射",
+        "程序化短片",
+        "平行移动坐标架"
+      ],
+      "domains": [
+        "video",
+        "modeling",
+        "image"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 12,
@@ -795,7 +1432,74 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "七台相机分别沿位置与目标样条取样，以音乐重音切换远景、瀑布上升、池边低掠和尖塔空拍。",
+        "泳池、溢流与瀑布使用分开的几何和材质模块，波纹共享帧时间。",
+        "城堡造型、悬崖雾景与双层流云独立构建，辉光、颗粒与暗角在合成端调节。"
+      ],
+      "moduleMap": [
+        {
+          "module": "场景装配",
+          "role": "以模块开关和预览参数组装 Blender 场景。",
+          "files": [
+            "source/build.py",
+            "source/scene/setup.py",
+            "source/scene/layout.py"
+          ]
+        },
+        {
+          "module": "建筑与地貌",
+          "role": "构建哥特窗饰、城堡几何、悬崖和地面雾。",
+          "files": [
+            "source/scene/gothic.py",
+            "source/scene/mods/castle.py",
+            "source/scene/mods/landscape_cliff.py",
+            "source/scene/mods/landscape_mist.py"
+          ]
+        },
+        {
+          "module": "水景与天空",
+          "role": "分离池水波纹、溢流与天空云层。",
+          "files": [
+            "source/scene/mods/water.py",
+            "source/scene/mods/sky.py"
+          ]
+        },
+        {
+          "module": "运镜、合成与帧输出",
+          "role": "镜头表生成逐帧相机关键帧，后期与离线 EEVEE 帧渲染独立。",
+          "files": [
+            "source/scene/mods/cameras.py",
+            "source/scene/mods/comp.py",
+            "source/render_frames.py"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "独立存相机位置与注视点控制点，分别采样 Catmull–Rom 样条，再用镜头边界绑定相机。",
+        "Blender 材质驱动可共用 t=frame/24，为池面波纹、溢流和瀑布设置独立倍速。",
+        "先在短片首、中、尾帧检查路径遮挡，再生成可续跑的全分辨率 PNG 序列。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "哥特城堡",
+        "悬崖瀑布",
+        "无边泳池",
+        "样条运镜",
+        "日落薄雾",
+        "程序化场景",
+        "Blender",
+        "EEVEE"
+      ],
+      "domains": [
+        "video",
+        "modeling",
+        "image"
+      ]
     },
     {
       "rank": 13,
@@ -859,7 +1563,69 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "root-mounted CDP capture bytes=7533, pageErrors=1"
-      }
+      },
+      "whyItShines": [
+        "有种子控制的被褥、藤蔓与树冠几何使室内场景重建后仍可使用同一份顶点光照。",
+        "CPU 路径追踪把方向性间接光写到顶点，在 Vite 浏览器预览中沿用离线烘焙的清晨色调。",
+        "影片渲染对子帧和薄透镜孔径采样，将快门模糊和景深纳入同一帧累积。"
+      ],
+      "moduleMap": [
+        {
+          "module": "房间与物件",
+          "role": "组装房间、用种子生成褶皱和植被，并绘制材质贴图。",
+          "files": [
+            "source/src/scene/index.js",
+            "source/src/scene/parts/bed.js",
+            "source/src/scene/parts/plants.js",
+            "source/src/core/tex.js"
+          ]
+        },
+        {
+          "module": "GI 烘焙与载入",
+          "role": "浏览器 Worker 用 BVH 路径追踪，烘焙器分配任务并记录顶点方向光。",
+          "files": [
+            "source/src/bake/baker.js",
+            "source/src/bake/worker.js",
+            "source/src/core/gi.js"
+          ]
+        },
+        {
+          "module": "相机和渲染",
+          "role": "定义逐镜头相机状态、离线子样本累积与实时后期。",
+          "files": [
+            "source/src/render/cams.js",
+            "source/src/render/film.js",
+            "source/src/render/pipeline.js",
+            "source/src/render/look.js"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "以固定种子和稳定顶点顺序隔离建模与间接光烘焙，使场景重建可复用逐顶点缓存。",
+        "先低样本路径追踪并平滑结果，再用第二遍 final gather 为顶点计算更稳定的间接光。",
+        "同一输出帧对快门时间和透镜孔径采多个样本，累积后再编码输出。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "清晨卧室",
+        "室内电影感",
+        "顶点光照",
+        "BVH路径追踪",
+        "薄透镜景深",
+        "快门模糊",
+        "程序化布料",
+        "Three.js"
+      ],
+      "domains": [
+        "video",
+        "modeling",
+        "image"
+      ]
     },
     {
       "rank": 14,
@@ -922,7 +1688,69 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "Logo 在缓存画布上裁出圆角色带，以五个间隔 72° 的擦除矩形塑造旋转星形，色带以一秒或两秒循环。",
+        "Smooth Parallax 将层、采样与放大拆成多个演示镜头，逐步说明像素画视差。",
+        "Deferred Lighting 以不同 GLSL pass 暴露法线、光照和阴影缓冲，可在编辑器分阶段观察。"
+      ],
+      "moduleMap": [
+        {
+          "module": "Logo 与遮罩",
+          "role": "注册示例并通过缓存布局、合成操作和并行动画组织循环。",
+          "files": [
+            "source/examples/logo/src/project.ts",
+            "source/examples/logo/src/scenes/logo.tsx"
+          ]
+        },
+        {
+          "module": "像素画视差",
+          "role": "讲解层级、视差和采样，并包含可提取的 SVG 网格。",
+          "files": [
+            "source/examples/smooth-parallax/src/scenes/layers.tsx",
+            "source/examples/smooth-parallax/src/scenes/parallax.tsx",
+            "source/examples/smooth-parallax/src/scenes/rasterization.tsx",
+            "source/examples/smooth-parallax/src/images/grid.svg"
+          ]
+        },
+        {
+          "module": "延迟光照",
+          "role": "使用 Three.js 缓冲和 GLSL 法线、光照与阴影模块。",
+          "files": [
+            "source/examples/deferred-lighting/src/project.ts",
+            "source/examples/deferred-lighting/src/shaders/normal.fragment.glsl",
+            "source/examples/deferred-lighting/src/shaders/light.fragment.glsl",
+            "source/examples/deferred-lighting/src/shaders/shadow.fragment.glsl"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "在缓存层用 destination-in 将各色带裁成圆角槽，再以绕中心每隔 72° 的 destination-out 矩形切出星形负空间。",
+        "在 Remotion 以模帧序号驱动色带周期，把循环运动与星形缓动并行采样。",
+        "先输出用于解释的法线缓冲，再依次引入光照和阴影，以逐步合成展示原理。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "extract_glb_or_svg",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "动态图形",
+        "循环标志",
+        "星形遮罩",
+        "色带循环",
+        "像素视差",
+        "延迟光照",
+        "GLSL",
+        "MotionCanvas"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "rank": 15,
@@ -983,7 +1811,68 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "root-mounted CDP capture bytes=1014799, pageErrors=0"
-      }
+      },
+      "whyItShines": [
+        "固定种子噪声、压感线条与纸纹复现石墨笔触，分层水粉背景支持镜头推拉和横移。",
+        "18 个镜头在 60 fps 切点上调度，角色以 12 张每秒重绘而镜头连续采样，保留手绘节奏。",
+        "自行车位移、轮转、脚踏和音效沿用同一运动记录。"
+      ],
+      "moduleMap": [
+        {
+          "module": "绘画与场景层",
+          "role": "共同定义噪声、石墨线条、纸纹、水粉颜色和分层布景。",
+          "files": [
+            "source/src/00-core.js",
+            "source/src/18-paintkit.js",
+            "source/src/20-bg-a.js",
+            "source/src/22-bg-b.js"
+          ]
+        },
+        {
+          "module": "分镜与表演",
+          "role": "保存切点与动作节拍，驱动角色骨架、自行车和各镜头的焦点与层序。",
+          "files": [
+            "source/src/05-stage.js",
+            "source/src/10-rig.js",
+            "source/src/30-act-hero.js",
+            "source/src/40-shots.js"
+          ]
+        },
+        {
+          "module": "声音与播放器",
+          "role": "合成音效并提供自包含 HTML、定帧取样及播放控制。",
+          "files": [
+            "source/src/50-sound.js",
+            "source/src/90-player.js",
+            "source/pelican.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "只对角色动作使用 floor(shotTime×12)/12，把连续时间留给相机，保持停格笔触与平滑视差。",
+        "按纸纹、颜料和角色部位固定种子，使同一绘图时间重复采样时稳定。",
+        "从统一行进曲线派生轮转角和动作声效，并在硬切处重用上一镜头的运动状态。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "手绘短片",
+        "石墨笔触",
+        "水粉场景",
+        "逐格绘制",
+        "分层视差",
+        "自行车动作",
+        "程序化声音",
+        "Canvas"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "rank": 16,
@@ -1047,7 +1936,70 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "原版发布片的八段动效共享帧表、录屏裁入点和声音触发位置，六次滑动衔接各重叠 14 帧。",
+        "录屏生成整页与细节层，把斜向屏幕的整体运动和焦点裁切存为镜头参数。",
+        "文字改写测量文字范围并逐词插值选区，海报循环按椭圆轨道深度联动层序和模糊。"
+      ],
+      "moduleMap": [
+        {
+          "module": "Remotion 入口",
+          "role": "注册四个合成，准备画幅和帧率。",
+          "files": [
+            "source/apps/videos/src/index.ts",
+            "source/apps/videos/src/Root.tsx"
+          ]
+        },
+        {
+          "module": "节奏与文字组件",
+          "role": "使用共享帧表安排滑动转场与音效，文字改写模块控制选区和替换。",
+          "files": [
+            "source/apps/videos/src/launch/timeline.ts",
+            "source/apps/videos/src/launch/MotionVideoLaunch.tsx",
+            "source/apps/videos/src/components/snap-cn/text-rewrite.tsx"
+          ]
+        },
+        {
+          "module": "捕获与镜头合成",
+          "role": "记录整页及局部屏幕帧，用镜头表为捕获层添加构图变换。",
+          "files": [
+            "source/apps/videos/scripts/capture-film.mjs",
+            "source/apps/videos/src/film/shots.json",
+            "source/apps/videos/src/film/LaunchFilm.tsx"
+          ]
+        },
+        {
+          "module": "封面动效",
+          "role": "沿椭圆轨道排列海报并按深度排序。",
+          "files": [
+            "source/apps/videos/src/og/OgVideo.tsx"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "从同一帧表派生镜头起点、录屏裁入点和音效 cue，并显式扣除重叠转场帧。",
+        "测量每个词在原文与替换文中的屏幕范围，再按帧补间选区、游标和字墨。",
+        "将整页和焦点两个录屏层分别保存，让画面裁切与界面交互可单独迭代。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "产品发布片",
+        "动态排版",
+        "逐词选区",
+        "弹簧转场",
+        "UI录屏",
+        "音效帧点",
+        "椭圆海报",
+        "Remotion"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "rank": 17,
@@ -1110,7 +2062,71 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "Z-Image Turbo 用单个子图封装编码、采样与解码，默认以 8 步采样生成 1024×1024 图像。",
+        "Qwen Image 2.1 将两张输入送进参考条件，外层用 ImageCompare 核对编辑结果。",
+        "Recraft 将双色板控制接到矢量模型，RMBG 同时暴露遮罩预览和透明前景供合成检查。"
+      ],
+      "moduleMap": [
+        {
+          "module": "文生图",
+          "role": "封装 Z-Image Turbo 与 Krea 的提示词、模型、采样与解码流程。",
+          "files": [
+            "source/workflows/image_z_image_turbo.json",
+            "source/workflows/image_krea2_turbo_t2i.json",
+            "source/workflows/image_ideogram_4_6_text_to_image.json"
+          ]
+        },
+        {
+          "module": "参考图编辑",
+          "role": "以双图条件或参考潜变量指导编辑，并提供原图与输出对照。",
+          "files": [
+            "source/workflows/image_qwen_image_2_1_image_edit.json",
+            "source/workflows/image_ideogram_4_6_image_edit.json"
+          ]
+        },
+        {
+          "module": "生成矢量",
+          "role": "通过托管节点生成或转换 SVG，Recraft 另带显式色板。",
+          "files": [
+            "source/workflows/api_recraft_v4_1_text_to_vector.json",
+            "source/workflows/api_ideogram_vector_1_image_to_svg.json",
+            "source/workflows/api_openai_gpt_image_26_sunburst_svg.json"
+          ]
+        },
+        {
+          "module": "遮罩与超分",
+          "role": "将遮罩和透明图层分开输出，另提供超分前后对比。",
+          "files": [
+            "source/workflows/utility_rmbg3_remove_background.json",
+            "source/workflows/utility_seedvr2_image_upscale.json"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "把模型、编码器、采样和解码封进子图，外层只暴露提示词和需要调整的构图参数。",
+        "为双图编辑分别提供主体和风格参考，并把输入与结果接入同一对比节点，检查编辑区域。",
+        "保留独立遮罩预览，在阈值与边缘明暗确定后将遮罩接回 RGBA 前景，再按实际镜头尺寸检查边缘。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "run_workflow"
+      ],
+      "searchKeywordsZh": [
+        "文生图",
+        "双参考编辑",
+        "遮罩抠图",
+        "透明前景",
+        "矢量生成",
+        "色板约束",
+        "图像超分",
+        "ComfyUI"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "rank": 18,
@@ -1172,7 +2188,72 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "九宫格工作流把一张商品图生成的 3×3 广告板拆成独立 PNG，并将选中格与原商品参考一起提交 4K 分支。",
+        "全景模板用 2048×1024 潜空间生成宽高比 2:1 的底图，通过 SeedVR2 放大并保留两套 PNG。",
+        "商品换景将四格裁剪、去背景和深度估计串成条件，再交给 Wan VACE 合成片段。"
+      ],
+      "moduleMap": [
+        {
+          "module": "九宫格与海报样机",
+          "role": "初次生成网格广告或版式样机，子图按尺寸和内缩参数切出独立画面。",
+          "files": [
+            "source/workflows/templates-9grid_social_media-v2.0.json",
+            "source/workflows/templates-poster_to_2x2_mockups-v2.0.json"
+          ]
+        },
+        {
+          "module": "全景背景",
+          "role": "使用 Qwen、360° LoRA 与 SeedVR2 生成 2K 和 4K 全景 PNG。",
+          "files": [
+            "source/workflows/templates_text_prompt_to_360hdr.app.json"
+          ]
+        },
+        {
+          "module": "换景与商品镜头",
+          "role": "结合裁剪、深度、背景遮罩或提示词模板编排商品动图。",
+          "files": [
+            "source/workflows/templates_product_scene_transformation.json",
+            "source/workflows/templates_rob_kling3_0_multishot_llm_product.json",
+            "source/workflows/templates-car_product.json"
+          ]
+        },
+        {
+          "module": "平面与贴图变体",
+          "role": "包括样机刀模、图形重排、游戏物件贴图和单图精灵切片。",
+          "files": [
+            "source/workflows/templates-assemble_dieline.json",
+            "source/workflows/templates_graphic_design_recomposer.json",
+            "source/workflows/templates_3d_match_game_art_style.app.json",
+            "source/workflows/template_purz_nb2_single_image_sprite_sheet.json"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "先生成低成本多格构图并按实测宽高切片，再将获选格和原商品参考成对提供给高分辨率精修。",
+        "在选格 UI 使用从 1 开始的编号，进入批处理前减一，避免导出错误版式。",
+        "将商品主体遮罩与背景深度分别保留，方便为换景动画重做条件或在 Remotion 中叠加。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "run_workflow"
+      ],
+      "searchKeywordsZh": [
+        "商品广告",
+        "九宫格",
+        "海报样机",
+        "电商主图",
+        "选格精修",
+        "全景背景",
+        "商品换景",
+        "深度条件",
+        "ComfyUI"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "rank": 19,
@@ -1237,7 +2318,73 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "Wan 2.2 将同一首帧条件传给高噪声与低噪声采样阶段，默认以 16 fps 组装视频。",
+        "LTX 2.5 联合处理音频和视频潜变量，空间放大后分别解码并封装为视频。",
+        "Hunyuan3D 将视觉条件解码为体素并用 surface net 取网格，Trellis 2 进一步组织 UV 和材质贴图烘焙。"
+      ],
+      "moduleMap": [
+        {
+          "module": "首帧驱动视频",
+          "role": "包含 Wan 双噪声段和联合音视频的 LTX 图，另有 MiniMax H3。",
+          "files": [
+            "source/workflows/video_wan2_2_14B_i2v.json",
+            "source/workflows/video_ltx2_5_i2v.json",
+            "source/workflows/video_ltx2_3_i2v.json",
+            "source/workflows/video_minimax_h3_i2v.json"
+          ]
+        },
+        {
+          "module": "单图和多视图几何",
+          "role": "将一个或四个视图编码为条件，采样、解码体素并导出网格。",
+          "files": [
+            "source/workflows/3d_hunyuan3d-v2.1.json",
+            "source/workflows/3d_hunyuan3d_multiview_to_model.json"
+          ]
+        },
+        {
+          "module": "纹理与网格输出",
+          "role": "Trellis 2 分阶段完成形状、纹理、UV 和烘焙，Seed3D 提供托管图像转网格。",
+          "files": [
+            "source/workflows/3d_pixal3d_trellis2_image_to_model.json",
+            "source/workflows/3d_seed3d_3_0_image_to_mesh.json"
+          ]
+        },
+        {
+          "module": "点图与高斯泼溅",
+          "role": "MoGe 全景点图转网格；TripoSplat 图分设渲染、文件输出和实验网格。",
+          "files": [
+            "source/workflows/3d_moge_panorama_to_mesh.json",
+            "source/workflows/3d_idol_image_to_gaussian_splat.json"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "按照约定的步数边界把高噪声阶段的剩余潜变量交给低噪声阶段，后段关闭重新加噪。",
+        "多视图重建将正、背、左、右四张同尺度图分别编码，先核对朝向和主体占比再送入条件节点。",
+        "先确认轮廓和面数，再处理 UV 展开、法线与环境遮蔽烘焙，便于定位几何或贴图问题。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "run_workflow"
+      ],
+      "searchKeywordsZh": [
+        "首帧图生视频",
+        "双段去噪",
+        "音视频潜变量",
+        "多视图重建",
+        "全景网格",
+        "高斯泼溅",
+        "UV烘焙",
+        "GLB",
+        "ComfyUI"
+      ],
+      "domains": [
+        "video",
+        "modeling",
+        "image"
+      ]
     },
     {
       "rank": 20,
@@ -1301,7 +2448,67 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=24278, canvas=1, svg=0, text=341, errs=0"
-      }
+      },
+      "whyItShines": [
+        "将顶、侧和正背视图的轮廓约束交集雕成体素，再把结果输出为从地面向上排列的 PNG 切片条。",
+        "Canvas 软件光栅化查看器支持逐层检查、旋转与 16 方向导出，可借侧向层偏移保留像素风格。",
+        "同一流水线支持独立法线及发光条，像素场景可通过光照和发光遮罩展示昼夜变化。"
+      ],
+      "moduleMap": [
+        {
+          "module": "图像归一化与切片",
+          "role": "清理背景、检查视图对齐、雕刻体素并导出 PNG 或嵌入式查看器。",
+          "files": [
+            "source/skills/sprite-stacking/scripts/views_to_slices.py"
+          ]
+        },
+        {
+          "module": "查看与方向图导出",
+          "role": "独立 Canvas 查看器提供像素光照、拆层、转台和方向精灵导出。",
+          "files": [
+            "source/skills/sprite-stacking/scripts/viewer.html",
+            "source/media/showcase.gif"
+          ]
+        },
+        {
+          "module": "关节运行时与特效",
+          "role": "程序化部件和关节变换独立于种子特效条的生成。",
+          "files": [
+            "source/skills/sprite-stacking/scripts/articulate.py",
+            "source/skills/sprite-stacking/scripts/runtime.js",
+            "source/skills/sprite-stacking/scripts/rig_viewer.html",
+            "source/skills/sprite-stacking/scripts/vfx.py"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "把同尺度正交轮廓按高度对齐，逐层将顶视遮罩与侧向、正背向的占据范围相交。",
+        "从底到顶水平打包切片，在 Godot 中对各层做同角度旋转并按层高偏移，纹理采用最近邻采样。",
+        "同一角度、层数和裁剪范围同步生成颜色、法线、发光条，供着色器分别采样。"
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "像素画",
+        "伪三维",
+        "精灵堆栈",
+        "正交四视图",
+        "体素雕刻",
+        "切片条",
+        "十六向精灵",
+        "法线发光",
+        "Godot"
+      ],
+      "domains": [
+        "image",
+        "game",
+        "video",
+        "modeling"
+      ]
     },
     {
       "rank": 21,
@@ -1369,7 +2576,68 @@
         "mode": "non_html_or_cli",
         "passed": null,
         "note": "Verified via static JSON/Python/C++/TS checks."
-      }
+      },
+      "whyItShines": [
+        "Card-space view vectors shift the subject and background samples independently, while typography stays registered to the printed surface.",
+        "The holographic front layers a noise-warped spectral sweep, alpha-masked contour glints and sparse view-dependent stars over the artwork.",
+        "The lenticular viewer blends a matched image pair by local view angle and attenuates stripe contrast at small screen sizes with fwidth."
+      ],
+      "moduleMap": [
+        {
+          "module": "Card build",
+          "role": "Dispatches the configured route, validates the PNG layers and exports Blender card geometry for the generated viewer.",
+          "files": [
+            "source/scripts/run_pipeline.py",
+            "source/scripts/holographic/validate_assets.py",
+            "source/scripts/holographic/build_card.py",
+            "source/scripts/lenticular/run_pipeline.py"
+          ]
+        },
+        {
+          "module": "Holographic viewer",
+          "role": "Composites subject, background, line art and type, with foil and camera controls driven by the view in card space.",
+          "files": [
+            "source/assets/web-holographic/app.js",
+            "source/assets/web-holographic/index.html"
+          ]
+        },
+        {
+          "module": "Lenticular viewer",
+          "role": "Prepares an aligned image pair and applies separate shaders to the front, foil, lines and particles.",
+          "files": [
+            "source/scripts/lenticular/prepare_pair.py",
+            "source/scripts/lenticular/prepare_fx.py",
+            "source/assets/web-lenticular/app.js"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "For a Three.js or Godot layered card, offset each art UV by V.xy / max(abs(V.z), 0.35) × depth × 0.14 using the card-space view vector. Sample the type layer at the original UV.",
+        "Use a noise-warped sinusoid to index a foil palette. Raise a separate positive sine sweep to power 12 and mask line glints by subject alpha before bloom.",
+        "For a two-state print, normalize the absolute view angle by the flip angle and smoothstep around 0.5. Fade fine stripe contrast as fwidth(U × pitch) rises."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style",
+        "run_workflow"
+      ],
+      "searchKeywordsZh": [
+        "全息收藏卡",
+        "镭射烫膜",
+        "双图光栅",
+        "视角切图",
+        "图层视差",
+        "卡面着色器",
+        "Blender卡片"
+      ],
+      "domains": [
+        "image",
+        "modeling",
+        "video"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 22,
@@ -1437,7 +2705,70 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=208779, canvas=1, svg=0, text=184, errs=70"
-      }
+      },
+      "whyItShines": [
+        "The layout drives 570 camera-facing painted peaks and a 24 fps camera track, giving flat illustrations layered parallax across the flight.",
+        "Three world-space distance fronts spread blue-green, splashed colour and night through the landscape with noise-frayed pigment edges.",
+        "Mountain feet dissolve into altitude-based haze, and the film compositor adds ink-drop effects and silk texture over the Cycles render."
+      ],
+      "moduleMap": [
+        {
+          "module": "Shared shot layout",
+          "role": "Stores peak placement, film lens and camera samples for the browser and Blender scene.",
+          "files": [
+            "source/layout/ink-then-mountains.json"
+          ]
+        },
+        {
+          "module": "Browser flight",
+          "role": "Rebuilds the camera and camera-facing cards and applies pigment fronts and atmospheric haze in GLSL.",
+          "files": [
+            "source/examples/web/index.html"
+          ]
+        },
+        {
+          "module": "Film render",
+          "role": "Renders the Cycles flight, composites the ink and silk effects, then assembles the ending and delivery.",
+          "files": [
+            "source/flight.py",
+            "source/comp.py",
+            "source/endcard.py",
+            "source/render.sh"
+          ]
+        },
+        {
+          "module": "Bundled references",
+          "role": "Includes a blue-green film still and SVG navigation badges from the upstream documentation.",
+          "files": [
+            "source/docs/stills/still-9.5s.jpg",
+            "source/docs/btn-fly.svg"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Sample a baked camera at t × source fps. Lerp positions and focal length, slerp orientation, and apply the source-to-target axis transform before playback.",
+        "Drive palette transitions with smoothstep(-1, 1, (frontRadius − distanceToOrigin − noiseOffset) / edgeWidth). Sample the noise in world space to anchor the ink boundary.",
+        "Build a 2.5D Remotion or Blender flythrough with camera-facing RGBA peak cards, depth haze and a noisy altitude fade that softens the transition into low cloud."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "水墨山水",
+        "青绿山水",
+        "泼墨晕染",
+        "飞行镜头",
+        "相机朝向贴片",
+        "空间雾化",
+        "绢纹合成",
+        "程序化短片"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "modeling"
+      ]
     },
     {
       "rank": 23,
@@ -1516,7 +2847,67 @@
         "mode": "vite_source_project",
         "passed": true,
         "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
-      }
+      },
+      "whyItShines": [
+        "Horizontal text layout measures styled tokens and adjusts CJK punctuation pairs, preserving rhythm through mixed text and Markdown emphasis.",
+        "The vertical compositor classifies glyphs and carries a preceding glyph forward when punctuation would otherwise start a new column.",
+        "PNG export embeds a Joka recipe in an iTXt chunk so a finished poster can carry its editable state back into the studio."
+      ],
+      "moduleMap": [
+        {
+          "module": "Editor and preview",
+          "role": "Hosts the React studio, renders the editable stage and coordinates poster export.",
+          "files": [
+            "source/index.html",
+            "source/src/studio/App.tsx",
+            "source/src/components/PosterPreview.tsx",
+            "source/src/studio/usePosterExport.ts"
+          ]
+        },
+        {
+          "module": "Typesetting and drawing",
+          "role": "Parses Markdown, measures styled text, constructs vertical columns and renders logical-size poster layouts to Canvas 2D.",
+          "files": [
+            "source/src/core/markdown.ts",
+            "source/src/core/typography.ts",
+            "source/src/core/verticalLayout.ts",
+            "source/src/core/renderer.ts"
+          ]
+        },
+        {
+          "module": "Slides and editable PNG",
+          "role": "Splits text into slides, stores slide-specific settings and encodes or recovers the recipe from PNG bytes.",
+          "files": [
+            "source/src/core/paginator.ts",
+            "source/src/core/slideState.ts",
+            "source/src/lib/pngRecipe.ts"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "In a Remotion text card, measure styled runs before wrapping. Sum glyph advances with tracking and adjacent punctuation kerning so Markdown emphasis preserves line breaks.",
+        "For a vertical CJK quote, cap glyphs per column and move the trailing glyph to the next column when the next character belongs to the no-column-start punctuation set.",
+        "Lay out on a logical canvas and scale the raster transform for high-resolution output. Store a versioned edit recipe separately from the rendered pixels, such as in PNG iTXt."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "文字海报",
+        "杂志排版",
+        "中文竖排",
+        "标点避头",
+        "引文卡片",
+        "分镜分页",
+        "高清导出",
+        "可编辑PNG"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "rank": 24,
@@ -1580,7 +2971,70 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=886731, canvas=4, svg=0, text=175, errs=0"
-      }
+      },
+      "whyItShines": [
+        "Poster modules cache expensive static painting in init and composite time-driven smoke, sparks and glows during draw.",
+        "Starry Breath uses a noisy direction field and tapered, curved brush marks to give a luminous plume a painted surface.",
+        "The capture route accepts a poster number, exact time and pixel width, allowing repeatable samples of the beam and particle effects."
+      ],
+      "moduleMap": [
+        {
+          "module": "Gallery and frame sampling",
+          "role": "Switches posters and supports a capture view with an explicit poster index, time and width.",
+          "files": [
+            "source/index.html"
+          ]
+        },
+        {
+          "module": "Shared Canvas primitives",
+          "role": "Provides seeded random values, noise, grain, glow and particle envelopes for the poster modules.",
+          "files": [
+            "source/pieces/common.js"
+          ]
+        },
+        {
+          "module": "Four poster compositions",
+          "role": "Defines the static art and per-frame effects for Red Ash, Violet Beam, Starry Breath and Blue Plume.",
+          "files": [
+            "source/pieces/p1.js",
+            "source/pieces/p2.js",
+            "source/pieces/p3.js",
+            "source/pieces/p4.js"
+          ]
+        },
+        {
+          "module": "Offline page",
+          "role": "Builds and stores a standalone HTML document with the poster scripts inlined.",
+          "files": [
+            "source/tools/build.py",
+            "source/dist/godzilla-nights.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Prepaint static layers to offscreen canvases per composition size. In Remotion derive t from frame / fps and evaluate animated layers from t and a fixed seed.",
+        "Fade individual sparks through sin(π × normalizedLife). Use distinct seeded size, phase and trajectory values to avoid visible spawning or uniform motion.",
+        "For a brush-painted plume, construct a curved spine and place tapered strokes along local tangents with noise-perturbed orientation and radial falloff."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "动态海报",
+        "竖版构图",
+        "怪兽剪影",
+        "能量光束",
+        "程序化笔触",
+        "灰烬粒子",
+        "确定性渲染"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "rank": 25,
@@ -1642,7 +3096,64 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=81504, canvas=1, svg=0, text=798, errs=0"
-      }
+      },
+      "whyItShines": [
+        "Three wave cascades at 180 m, 28 m and 4.5 m carry broad swell and fine crests through the same WebGPU ocean model.",
+        "A camera-local FLIP/PIC shoreline volume feeds a screen-space fluid pass for breaking foam and spray where the spectral ocean meets the beach.",
+        "Walk, dive and fly modes reveal the same authored viewpoints, while time and weather change HDR lighting and the appearance of the water."
+      ],
+      "moduleMap": [
+        {
+          "module": "Browser and camera",
+          "role": "Contains the ready-to-serve bundle and the editable WebGPU application controller.",
+          "files": [
+            "source/index.html",
+            "source/source/app.js"
+          ]
+        },
+        {
+          "module": "Island generation",
+          "role": "Builds island terrain and procedural world geometry for the exploration route.",
+          "files": [
+            "source/source/island.js",
+            "source/source/world-gen.js"
+          ]
+        },
+        {
+          "module": "Water simulation and optics",
+          "role": "Transforms wave spectra into displacements and slopes, simulates near-shore particles and shades the coupled water surfaces.",
+          "files": [
+            "source/source/ocean.js",
+            "source/source/shore.js",
+            "source/source/shaders.js"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "In Three.js WebGPU or Blender, sum independent large, middle and fine wave bands. Transform each spectrum along rows and columns, then use its slope and crest data for normals and foam.",
+        "Scope breaking-water simulation to a volume that follows nearby shore anchors. Use a signed shore distance and shared wave phase to blend into the cheaper offshore field."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "程序化海岛",
+        "海洋频谱",
+        "逆快速傅里叶变换",
+        "近岸浪沫",
+        "粒子流体",
+        "水下潜行",
+        "海岛飞行",
+        "地形生成"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "video"
+      ]
     },
     {
       "rank": 26,
@@ -1706,7 +3217,65 @@
         "mode": "vite_source_project",
         "passed": true,
         "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
-      }
+      },
+      "whyItShines": [
+        "The pencil shader uses tonal and directional marks with gradual stroke thinning to preserve the coloured-pencil read as the camera pulls back.",
+        "A WebGL 2 post-pass combines depth-derived creases and wobbled edge and mark buffers with paper shading.",
+        "The procedural world blends elevation, climate, moisture and slope into recognizable beaches, roads and snowy uplands using a shared seed."
+      ],
+      "moduleMap": [
+        {
+          "module": "Bootstrap and interface",
+          "role": "Starts the WebGL 2 world and mounts the Preact character creation and gameplay screens.",
+          "files": [
+            "source/index.html",
+            "source/src/main.ts",
+            "source/src/ui/screens.tsx"
+          ]
+        },
+        {
+          "module": "Pencil render pipeline",
+          "role": "Draws world and entities, evaluates pencil strokes and composites outlines and paper texture.",
+          "files": [
+            "source/src/gfx/renderer.js",
+            "source/src/gfx/glsl/pencil.js",
+            "source/src/gfx/passes/post.js"
+          ]
+        },
+        {
+          "module": "Terrain fields and game state",
+          "role": "Generates elevation and biome placement from a seed and advances the RPG systems.",
+          "files": [
+            "source/src/world/worldgen.js",
+            "source/src/game/game.ts"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "For Godot hatching, thin alternating strokes with 1 − mod(strokeIndex, 2) × smoothstep(0.2, 0.95, lodFade). Blend the surviving marks with a paper-tooth mask.",
+        "Construct creases from the relative difference between center depth and neighboring mean depth, then composite the edge and pencil marks using a small noise-driven UV wobble.",
+        "Derive separate material masks from slope, elevation and distance to a path. For example, attenuate path coverage on steeper slopes with 1 − smoothstep(0.55, 0.8, slope)."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "彩铅渲染",
+        "铅笔排线",
+        "纸纹后处理",
+        "墨线轮廓",
+        "程序化世界",
+        "开放世界RPG",
+        "地形材质掩模"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "video"
+      ]
     },
     {
       "rank": 27,
@@ -1770,7 +3339,67 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=277189, canvas=1, svg=2, text=213, errs=1"
-      }
+      },
+      "whyItShines": [
+        "Concentric bands and radial roads organize the canal city, with villas, harbour works, and plantings distributed over procedural lots.",
+        "WGSL groups visible instances into indirect draws by mesh and varies LOD thresholds per instance so detail changes do not roll across a whole grove.",
+        "Two independently transformed caustic layers animate the submerged city while depth attenuation softens distant detail."
+      ],
+      "moduleMap": [
+        {
+          "module": "City and terrain",
+          "role": "Defines rings, radial routes and lot heights, places buildings and registers generated mesh instances.",
+          "files": [
+            "source/source/src/layout.js",
+            "source/source/src/city.js",
+            "source/source/src/world.js"
+          ]
+        },
+        {
+          "module": "Visibility and underwater shading",
+          "role": "Culls instances, selects LOD and shades surfaces with moving caustics and water effects.",
+          "files": [
+            "source/source/src/sh_scene.js",
+            "source/source/src/sh_light.js",
+            "source/source/src/sh_fx.js"
+          ]
+        },
+        {
+          "module": "Entry and bundle",
+          "role": "Ships the standalone demo and the JavaScript bootstrap and build script used to generate it.",
+          "files": [
+            "source/index.html",
+            "source/source/src/main.js",
+            "source/source/build.mjs"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Generate an island from concentric rings and radial sectors, then assign lots by both radial band and local elevation before selecting procedural building modules.",
+        "For a Three.js WebGPU flythrough, scatter LOD switch distances by a stable per-instance factor in the ±13% range and dither the overlap at higher quality.",
+        "Project two warped caustic textures at different angles and scales. Reduce intensity below the surface and choose mip level from pixel footprint to limit shimmer."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "亚特兰蒂斯",
+        "水下城市",
+        "同心环城市",
+        "海底飞行",
+        "水体焦散",
+        "GPU视锥裁剪",
+        "实例细节层级",
+        "程序化建筑"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "video"
+      ]
     },
     {
       "rank": 28,
@@ -1835,7 +3464,66 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=1457809, canvas=2, svg=0, text=0, errs=0"
-      }
+      },
+      "whyItShines": [
+        "Seeded Catmull–Rom roads are resampled by distance, and build pads are ranked by road coverage and distributed across all three route segments.",
+        "The orthographic camera follows weighted combat activity, then widens and recenters during the board collapse and rise.",
+        "The miniature renderer reconstructs scene position from depth for low mist and layers depth blur, bloom and ordered dither over a pixel-aligned camera."
+      ],
+      "moduleMap": [
+        {
+          "module": "Layout and board",
+          "role": "Generates road and stream curves, selects tower pads and dresses the terrain by biome.",
+          "files": [
+            "source/src/29-biome.js",
+            "source/src/30-layout.js",
+            "source/src/31-terrain.js"
+          ]
+        },
+        {
+          "module": "Combat and camera",
+          "role": "Advances waves and the automatic commander, then drives the orthographic camera and board transitions.",
+          "files": [
+            "source/src/62-game.js",
+            "source/src/90-main.js"
+          ]
+        },
+        {
+          "module": "Post-processing and standalone build",
+          "role": "Draws the miniature treatment and joins the numbered modules with vendored Three.js.",
+          "files": [
+            "source/src/20-post.js",
+            "source/tools/build.py",
+            "source/index.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Resample the road at uniform arc distance. Score a candidate pad by the total length of samples within range, then enforce minimum pad spacing and early, middle and late coverage.",
+        "For an automated Godot camera, compute a weighted center from enemy progress, boss presence and recent tower output. Smooth twice and widen during board transitions.",
+        "Snap the orthographic view-plane target to world units per render pixel. Carry the fractional remainder into the composite to keep the image stable during slow pans."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "塔防",
+        "等距视角",
+        "微缩战场",
+        "自动导播",
+        "种子关卡",
+        "样条道路",
+        "像素对齐",
+        "景深后处理"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "video"
+      ]
     },
     {
       "rank": 29,
@@ -1898,7 +3586,69 @@
         "mode": "static_browser_verified",
         "passed": false,
         "note": "root-mounted CDP capture bytes=4258, pageErrors=1"
-      }
+      },
+      "whyItShines": [
+        "Deterministic border sockets connect roads and rivers across independently generated 8×8 Wave Function Collapse chunks.",
+        "Nearby cutouts rise on damped hinges as the traveller approaches, and the paper material shades fine fibres and transmitted light.",
+        "The water shader reads the book’s flat print to anchor shoreline and river motion, keeping the water integrated with the paper page."
+      ],
+      "moduleMap": [
+        {
+          "module": "Chunk generation and page",
+          "role": "Agrees on edge sockets, solves the tile grid and manages the book and its visible tile batches.",
+          "files": [
+            "source/src/world/wfc.js",
+            "source/src/world/world.js",
+            "source/src/world/book.js"
+          ]
+        },
+        {
+          "module": "Paper articulation and shading",
+          "role": "Raises cutouts with fixed-step hinges and shades paper, printed water and miniature depth cues.",
+          "files": [
+            "source/src/world/fold.js",
+            "source/src/render/materials.js",
+            "source/src/render/water.js",
+            "source/src/render/post.js"
+          ]
+        },
+        {
+          "module": "Model assets and loading",
+          "role": "Loads the bundled tile and traveller geometry used by the world and player.",
+          "files": [
+            "source/src/assets/loader.js",
+            "source/public/models/tiles.glb",
+            "source/public/models/traveller.glb"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Hash a chunk edge from its canonical coordinates and seed before solving its interior. Then collapse the lowest-entropy cell, propagate sockets and backtrack on contradictions.",
+        "For a Blender pop-up book, solve p″ = k(1 − p) − c·p′ at fixed substeps and use p as the hinge progress. Vary stiffness by flap size and bake the curve for video.",
+        "Render flat page marks as a shoreline mask and derive water motion from flow sockets in a shader. Reuse the map mask to align ripples with the printed banks."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "extract_glb_or_svg",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "立体折纸",
+        "纸艺绘本",
+        "铰链动画",
+        "程序化地图",
+        "波函数坍缩",
+        "拼块约束",
+        "纸纤维材质",
+        "微缩景深"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "video"
+      ]
     },
     {
       "rank": 30,
@@ -1961,7 +3711,65 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=74699, canvas=11, svg=12, text=797, errs=0"
-      }
+      },
+      "whyItShines": [
+        "Instanced voxel bodies and weapons share geometry while per-soldier poses, palette and wind-up glints distinguish large groups in motion.",
+        "Scripted Musou moves place contacts, animation clips, camera beats, effects and sound on the same frame-indexed timeline.",
+        "HDR colour and depth feed haze, bokeh, source-tinted bloom and a pixel-grid dither for a miniature battlefield look."
+      ],
+      "moduleMap": [
+        {
+          "module": "Simulation and campaign",
+          "role": "Advances input, combat and campaign objectives at a fixed rate and resets seeded state per battle.",
+          "files": [
+            "source/src/main.js",
+            "source/src/combat/combat.js",
+            "source/src/story/index.js"
+          ]
+        },
+        {
+          "module": "Crowd presentation",
+          "role": "Builds reusable voxel body and weapon geometry and writes animated transforms to instances.",
+          "files": [
+            "source/src/crowd/crowd.js",
+            "source/src/crowd/view.js"
+          ]
+        },
+        {
+          "module": "Move choreography and post",
+          "role": "Evaluates frame-authored action cues and renders depth-dependent and pixel-grid effects.",
+          "files": [
+            "source/src/musou/scripted.js",
+            "source/src/post/post.js"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "In Godot or Remotion, author attack clips and camera, contact, sound and effect events on a shared 60 Hz tick. Reset both game and visual seeds when starting a take.",
+        "Render a crowd with separate batches for shared body and prop geometry. Encode palette, pose and attack telegraph per instance to make state legible from a distance.",
+        "Render HDR colour and depth once. Drive bokeh with depth and use each highlight’s colour for bloom before applying ordered screen-grid dither."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "体素动作",
+        "无双玩法",
+        "群众实例化",
+        "逐帧演出",
+        "攻击预警",
+        "像素抖动",
+        "移轴景深",
+        "网页游戏"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "video"
+      ]
     },
     {
       "rank": 31,
@@ -2022,7 +3830,65 @@
         "mode": "vite_source_project",
         "passed": true,
         "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
-      }
+      },
+      "whyItShines": [
+        "The gallery feeds the same resolved geometry and dressing to the town renderer and the life simulation, tying walkers and boats to the authored town.",
+        "The harbour scenario pairs a fixed seed and terrain generator with authored camera presets and day, dusk and night holds for consistent art review.",
+        "The bundled art notes specify stepped lighting, mesh-aligned hatching, world-space ink wobble and an ink-ID depth offset to reduce crawling outlines."
+      ],
+      "moduleMap": [
+        {
+          "module": "Gallery controller",
+          "role": "Builds a selected scenario, resolves shape and dressing, and drives both the view and actor runtime from one clock.",
+          "files": [
+            "source/gallery/main.ts",
+            "source/gallery/specimens.ts"
+          ]
+        },
+        {
+          "module": "Harbour scenario",
+          "role": "Defines a reproducible harbour composition and documents its seed and terrain generation.",
+          "files": [
+            "source/scenarios/core/grown-harbour.scenario.ts",
+            "source/docs/readme/welcome.jpg"
+          ]
+        },
+        {
+          "module": "Rendering contracts",
+          "role": "Records what the missing renderer consumes and how ink lines are stabilized during camera motion.",
+          "files": [
+            "source/docs/swarm/CONTRACTS.md",
+            "source/docs/swarm/ART.md",
+            "source/docs/swarm/steady-ink.md"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Design a deterministic scene fixture as a seed, terrain version and camera poses. Evaluate shape and decorative dressing separately and share the resolved result with the actors.",
+        "In a Three.js or Godot ink shader, sample pen wobble in 3D world coordinates and vary depth bias by stable ink group ID to stabilize layered strokes during an orbit.",
+        "Add contact shadows from a top-down height field under bridges and eaves, and quantize lighting by surface normal before overlaying pencil hatching."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "沙盒建城",
+        "海港小镇",
+        "手绘三维",
+        "彩铅排线",
+        "墨线抗闪烁",
+        "建筑积木",
+        "固定种子",
+        "昼夜对照"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "image",
+        "video"
+      ]
     },
     {
       "rank": 32,
@@ -2088,7 +3954,71 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "root-mounted CDP capture bytes=19591, pageErrors=1"
-      }
+      },
+      "whyItShines": [
+        "Pressing the soft filling transfers estimated volume into a surrounding ring, with drag direction biasing the bulge and leaving a persistent dent.",
+        "Shell chips hinge on their current deformed cut edge before breaking away, and small decorative fragments share a dynamic mesh.",
+        "Separate shell and filling shaders combine cut-edge cracks, indentation darkening and a window-shaped highlight that follows the changed normals."
+      ],
+      "moduleMap": [
+        {
+          "module": "Gesture and stage",
+          "role": "Raycasts against current geometry, interprets tap, hold and pinch, and coordinates the toy and coating choices.",
+          "files": [
+            "source/src/stage.js",
+            "source/src/toys.js",
+            "source/src/coatings.js"
+          ]
+        },
+        {
+          "module": "Deformation",
+          "role": "Manages plastic volume transfer, temporary jelly motion and hinged shell fractures.",
+          "files": [
+            "source/src/plastic.js",
+            "source/src/jelly.js",
+            "source/src/fracture.js"
+          ]
+        },
+        {
+          "module": "Lighting and authored models",
+          "role": "Renders the toy with Galacean and includes the Blender generator and representative bundled GLB meshes.",
+          "files": [
+            "source/src/engine-renderer.js",
+            "source/src/engine-shaders.js",
+            "source/tools/make-toys.py",
+            "source/public/models/peach.glb",
+            "source/public/models/custard.glb"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "For Godot soft filling, weight nearby vertices by triangle volume. Transfer a clamped amount from the press kernel into a receiving ring and scale each radial vertex by cbrt(1 + volumeChange).",
+        "Store the lasting dent as rest state, overlay transient motion and decay its drag lag by exp(−Δt / 0.088 s) to settle back onto the sculpted surface.",
+        "On a Three.js breakable shell, calculate the peel pivot from the deformed boundary and offset the transformed chip by hinge − rotation(hinge) to keep the hinge fixed during lift."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "extract_glb_or_svg",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "脆皮捏捏",
+        "软体玩具",
+        "塑性指印",
+        "体积重分配",
+        "剥壳碎片",
+        "局部铰链",
+        "触觉音效",
+        "Blender玩具模型"
+      ],
+      "domains": [
+        "game",
+        "modeling",
+        "video"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 33,
@@ -2148,7 +4078,67 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=85921, canvas=39, svg=0, text=5501, errs=0"
-      }
+      },
+      "whyItShines": [
+        "The Confirm button layers squash and rebound with impact streaks, smoke puffs and hand-lettered vector art around a native control.",
+        "A 43-frame sprite sheet plays the toggle’s dash, splash and settle at 30 fps, with a reduced-motion route to the final pose.",
+        "A shared Canvas effects clock manages front and back particle layers with normalized lifetimes, so the same motion primitives fit multiple controls."
+      ],
+      "moduleMap": [
+        {
+          "module": "Shared effects",
+          "role": "Provides the Canvas layer loop, reusable effects, lettering and reduced-motion handling.",
+          "files": [
+            "source/core.js",
+            "source/tools/build.mjs"
+          ]
+        },
+        {
+          "module": "Button and toggle",
+          "role": "Wires the button burst and the frame-animated toggle into independent browser demos.",
+          "files": [
+            "source/button/index.html",
+            "source/button/button.js",
+            "source/toggle/index.html",
+            "source/toggle/toggle.js",
+            "source/toggle/frames.webp"
+          ]
+        },
+        {
+          "module": "Gallery",
+          "role": "Provides the landing page and gallery for trying the control variants.",
+          "files": [
+            "source/index.html",
+            "source/gallery/index.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "In Remotion or Canvas, split transient effects into behind-control and in-front layers. Evaluate each particle with age / lifetime so smoke, streaks and letters can settle independently.",
+        "Store painted toggle frames in an eight-column atlas at 300 × 325 pixels per cell. Step through state-specific index lists at 30 fps, with a direct jump to the end pose for reduced motion.",
+        "Stage a UI hit as anticipation, a short accent frame, then rebound. Attach the commit event to the control and drive decorative particles from that event."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "作画特效",
+        "二次元UI",
+        "交互动效",
+        "冲击帧",
+        "手绘拟声字",
+        "挤压回弹",
+        "精灵图序列",
+        "减少动态效果"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "rank": 34,
@@ -2210,7 +4200,55 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=1048082, canvas=8, svg=7, text=289, errs=0"
-      }
+      },
+      "whyItShines": [
+        "Ink lines and shaded timber follow one articulated pose, letting a draggable divider transition between sketch and mechanism on the parchment.",
+        "Diagram lines emerge by increasing dash length, with the quill and the appearance of hatched surfaces following the same reveal value.",
+        "Cinematic scrubbing evaluates tabulated integrated motion, while the workbench holds user-controlled crank and explosion states for close inspection."
+      ],
+      "moduleMap": [
+        {
+          "module": "Notebook, mechanisms and timeline",
+          "role": "Builds the three machine assemblies, shared ink and solid poses, cinematic timeline, and workbench controls in one HTML entry.",
+          "files": [
+            "source/index.html"
+          ]
+        },
+        {
+          "module": "Optional packaging and voting",
+          "role": "Minifies the standalone page and offers a separate backend for shared tally storage.",
+          "files": [
+            "source/build.mjs",
+            "source/api/vote.js"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "For a Three.js technical illustration, drive both line meshes and solid geometry from the same pose. Use a shared split coordinate for shaded and ink regions.",
+        "Animate a quill along the drawing path and reveal the trace with a growing dash length. Fade in each shaded hatch surface after 45% of that part’s reveal interval.",
+        "For deterministic Remotion scrubbing, tabulate integrated speed at 1/120 s and evaluate crank phase at the requested time. Add the part-specific explode displacement to the articulated pose."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "达芬奇手稿",
+        "机械爆炸图",
+        "羊皮纸",
+        "线稿转实体",
+        "羽毛笔绘制",
+        "机构运动",
+        "时间轴回放",
+        "三维展品"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     },
     {
       "rank": 35,
@@ -2272,7 +4310,66 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=150182, canvas=1, svg=0, text=170, errs=1"
-      }
+      },
+      "whyItShines": [
+        "A three-cascade ocean feeds both above-water rendering and a wave-following interface pass, preserving continuity as the camera crosses the moving waterline.",
+        "Channel-dependent attenuation takes the scene from shallow reef caustics to deep vents picked out by the dive lamps.",
+        "Deterministic camera-local biome tiles and fixed-step animal motion populate the continuous seafloor with terrain-aware wildlife."
+      ],
+      "moduleMap": [
+        {
+          "module": "Frame and ocean orchestration",
+          "role": "Coordinates passes and generates wave displacement and crest data from GPU inverse FFT cascades.",
+          "files": [
+            "source/src/core/App.js",
+            "source/src/ocean/OceanFFT.js"
+          ]
+        },
+        {
+          "module": "Water crossing and visibility",
+          "role": "Composites the moving air–water boundary and shades submerged surfaces by distance and wavelength.",
+          "files": [
+            "source/src/underwater/WaterInterface.js",
+            "source/src/underwater/UnderwaterMaterial.js",
+            "source/src/underwater/UnderwaterWorld.js"
+          ]
+        },
+        {
+          "module": "Biome layout and life",
+          "role": "Builds seeded habitat weights and scenery tiles and advances wildlife steering and obstacle avoidance.",
+          "files": [
+            "source/src/underwater/BiomeLayout.js",
+            "source/src/underwater/BiomeScenery.js",
+            "source/src/underwater/AnimalMotion.js"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Share one wave field between water geometry and camera compositing. Blend by smoothstep(−0.075, 0.075, signedWaterDistance) and add a tight meniscus term exp(−26 × abs(distance)).",
+        "In a Blender or Three.js underwater shot, apply per-channel transmission exp(−extinction × waterDistance). Drive extinction independently with clarity and suspended sediment.",
+        "Hash procedural habitat cells by world coordinates and seed, then keep wildlife motion on a 1/30 s update so simulation is independent of render cadence."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "水下生态",
+        "连续海洋",
+        "频谱海浪",
+        "水线合成",
+        "分波长衰减",
+        "深海热液",
+        "鱼群避障",
+        "种子地形"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
+      ]
     },
     {
       "rank": 36,
@@ -2332,7 +4429,48 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=666145, canvas=1, svg=14, text=489, errs=1"
-      }
+      },
+      "whyItShines": [
+        "A cream studio, orthographic orbit and four palette presets make the procedural pufferfish read like a small product model.",
+        "The 120 Hz simulation drives inflation, floor contact and rebound, expanding the side axes as the body squashes vertically.",
+        "The body shader combines a procedural atlas, an off-centre refractive bladder and an optional triangle overlay for inspecting the mesh."
+      ],
+      "moduleMap": [
+        {
+          "module": "Standalone application",
+          "role": "Bundles renderer and controls with the fg simulation, Sg body material, procedural geometry, bubble sprites and sound.",
+          "files": [
+            "source/index.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Use a time accumulator with a fixed 1/120 s step for the squash and bounce, then render the current pose. For vertical scale s, use transverse scales 1 / sqrt(s) to keep the scale product at 1.",
+        "For a jelly creature in Three.js, offset a refractive bladder within the volume and sample a procedural texture atlas for surface detail. Keep rigid eye and fin shading separate.",
+        "Expose a shader uniform such as meshOn to blend a triangle overlay into a live deformation study. Record the same pose with the overlay off and on."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "果冻河豚",
+        "软体回弹",
+        "挤压拉伸",
+        "体积保持",
+        "程序纹理图集",
+        "折射气囊",
+        "正交产品棚",
+        "网格调试"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 37,
@@ -2396,7 +4534,67 @@
         "mode": "vite_source_project",
         "passed": true,
         "note": "TypeScript/Vite source project (requires npm install && npm run dev/build); skipped raw static HTML execution."
-      }
+      },
+      "whyItShines": [
+        "The boot sequence samples separate brand, lettering, scanner and orbit tracks against one application clock.",
+        "A diagonal scan pinned to model space closes from both ends before retracting, then a top-down clarity front clears the glass and cues the document reveal.",
+        "The model viewer combines orbit controls and a staged six-part disassembly for close inspection of the archive object."
+      ],
+      "moduleMap": [
+        {
+          "module": "Boot choreography",
+          "role": "Samples authored tracks and applies timed logo, lettering and scanner states during the opening.",
+          "files": [
+            "source/src/boot.ts",
+            "source/src/boot-motion.ts",
+            "source/src/boot-logo-tracks.ts"
+          ]
+        },
+        {
+          "module": "Shared reveal state",
+          "role": "Interpolates measured curve knots and supplies one reveal frame to glass and document effects.",
+          "files": [
+            "source/src/decryption.ts",
+            "source/src/document-decryption.ts",
+            "source/src/document-decryption.css"
+          ]
+        },
+        {
+          "module": "Model view and build prerequisites",
+          "role": "Manages archive lighting and orbit inspection, with Blender builders and Vite configuration for the required assets.",
+          "files": [
+            "source/src/model-viewer.ts",
+            "source/art/build_archive.py",
+            "source/art/build_assembly.py",
+            "source/vite.config.ts"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "In Remotion, evaluate model, scanning line and text masks from one time value. Use monotone cubic Hermite knots with zero end slopes for a reveal that stays within its measured range.",
+        "Anchor scanner endpoints in model coordinates and project them through the current camera. Draw [0, g/2] and [1−g/2, 1] during the joining phase.",
+        "Stagger document covers from the glass reveal clock, staggering delays by field and translating the mask horizontally while keeping the underlying text fixed."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "科幻档案终端",
+        "开机动画",
+        "磨砂玻璃解密",
+        "对角扫描",
+        "同步时间轴",
+        "单调三次插值",
+        "模型拆解",
+        "莱茵生命"
+      ],
+      "domains": [
+        "video",
+        "modeling",
+        "image"
+      ]
     },
     {
       "rank": 38,
@@ -2455,7 +4653,55 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=79990, canvas=1, svg=0, text=849, errs=1"
-      }
+      },
+      "whyItShines": [
+        "A programmatically built tropical spaceport uses cutaway limestone, coral and tiny launch hardware to give the jelly cube a clear physical scale.",
+        "The fixed-step launch and recovery sequence uses shape-preserving Hermite tracks, keeping vehicle motion continuous through intermediate waypoints.",
+        "WebGPU combines opaque scene colour, distance and a back-face buffer so refraction and tint respond to the local thickness of the jelly."
+      ],
+      "moduleMap": [
+        {
+          "module": "Diorama and mission",
+          "role": "LaunchWorld builds the cutaway geometry, LaunchSim sequences the mission and LaunchActors animates vehicles, wildlife and particles.",
+          "files": [
+            "source/index.html"
+          ]
+        },
+        {
+          "module": "Water and renderer",
+          "role": "LaunchSea updates staggered flow velocities and foam, and Renderer runs the WGSL lighting, refraction and output passes.",
+          "files": [
+            "source/index.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Run a miniature mission as fixed-step events and interpolate positions with shape-preserving cubic Hermite tracks. Set a tangent to zero where adjacent secant slopes reverse direction.",
+        "For Three.js WebGPU jelly, sample a separate copy of the scene colour. Estimate thickness from the nearer of the back face and opaque depth minus front distance, then use it for UV bend and exponential absorption.",
+        "For interactive harbour ripples, keep surface height and obstacle masks in cells and store horizontal flow on their faces. Inject hull or downwash disturbance into the local solver."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "果冻微缩景观",
+        "岛屿发射场",
+        "可视化倒计时",
+        "截面地形",
+        "厚度折射",
+        "浅水方程",
+        "交错网格",
+        "三次轨迹"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 39,
@@ -2514,7 +4760,55 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=293354, canvas=1, svg=0, text=421, errs=0"
-      }
+      },
+      "whyItShines": [
+        "Static mangrove timber and roots are batched by material, with instanced canopy and fish providing detail around the tidal cutaway.",
+        "A spatial grid blends local and global phase coupling for as many as 1,600 fireflies. Additive sprites use the same pulse values for their water reflections.",
+        "The water shader refracts the opaque scene with depth where available and uses a ping-pong ripple field with an analytic fallback."
+      ],
+      "moduleMap": [
+        {
+          "module": "Terrain and geometry batching",
+          "role": "Generates the plinth, tidal terrain and mangrove structures, then merges static geometry and instances repeated forms.",
+          "files": [
+            "source/index.html"
+          ]
+        },
+        {
+          "module": "Water and firefly simulation",
+          "role": "Implements water compositing, ripple simulation, phase-coupled sprites and shared day and tide controls in the inline module.",
+          "files": [
+            "source/index.html"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Bucket phase oscillators in 1.3-unit cells. Combine neighbour sine and cosine sums at 72% with global sums at 28% to steer flash timing without all-pairs comparisons.",
+        "For a Three.js firefly reflection, reuse the sprite glow buffer, mirror position with y′ = 2 × tide − y and clip reflected points to the water bounds.",
+        "Update a 256 × 256 ripple field by alternating read and write render targets. Use an analytic damped ripple when floating-point colour targets are unavailable."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "红树林微缩景观",
+        "潮汐切面",
+        "萤火虫同步",
+        "空间网格",
+        "加色粒子",
+        "水面倒影",
+        "涟漪模拟",
+        "昼夜调色"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ],
+      "commercialSafe": false
     },
     {
       "rank": 40,
@@ -2577,7 +4871,66 @@
         "mode": "static_browser_verified",
         "passed": true,
         "note": "bytes=31287, canvas=1, svg=0, text=197, errs=1"
-      }
+      },
+      "whyItShines": [
+        "A Blender-authored core and two orbital rings ship as GLB meshes, with a named emission material replaced at load for the blue WebGL look.",
+        "The viewer fits the model by its longest bounding-box dimension and stages it with a pulsing rim light, exponential fog and thin floor rings.",
+        "Orbit, pulse and still modes share the same model and instrumentation, with light intensity and readout driven by one oscillator."
+      ],
+      "moduleMap": [
+        {
+          "module": "Blender and glTF model",
+          "role": "Contains the authored model, export script and bundled geometry for direct import.",
+          "files": [
+            "source/blender_test.blend",
+            "source/export_model.py",
+            "source/public/model.glb"
+          ]
+        },
+        {
+          "module": "Three.js viewer",
+          "role": "Loads and fits the model, replaces its emission material and runs orbit, pulse and still render modes.",
+          "files": [
+            "source/src/main.js"
+          ]
+        },
+        {
+          "module": "Instrument panel",
+          "role": "Provides the interface shell, live readout and mode controls styled for desktop and smaller screens.",
+          "files": [
+            "source/index.html",
+            "source/src/style.css"
+          ]
+        }
+      ],
+      "extractablePatterns": [
+        "Fit display models by scaling to target size / max(bounds.x, bounds.y, bounds.z), using 3.45 as the target here. Attach a presentation-specific material to a stable material name.",
+        "For a Remotion showcase, use p = (sin(ωt) + 1)/2 for both the numeric readout and rim light. The viewer sets light intensity to 17 + 11p and frequency to 48.2 + 1.3p.",
+        "Add a separate pulse-mode scale of 1 + 0.042 × sin(4.8t), keeping camera orbit, spin and the light/readout oscillator independently controllable."
+      ],
+      "reuseModes": [
+        "inspect_pattern",
+        "extract_glb_or_svg",
+        "record_web_scene",
+        "capture_ui_page",
+        "reference_style"
+      ],
+      "searchKeywordsZh": [
+        "轨道能量核心",
+        "科幻展品",
+        "发光材质",
+        "包围盒缩放",
+        "模型环绕",
+        "脉冲读数",
+        "Blender导出",
+        "GLB模型"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     }
-  ]
+  ],
+  "updatedAt": "2026-12-18T04:05:34.806Z"
 }

@@ -1,13 +1,15 @@
-﻿import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  computeShotTimeline,
   type MediaProbe,
   MediaProbeSchema,
   type QcCheckResult,
   type QcReport,
   QcReportSchema,
   type QcShowResult,
+  type Storyboard,
   totalStoryboardFrames,
 } from "../contracts/index.js";
 import { sha256File, shortId } from "./hash.js";
@@ -146,15 +148,74 @@ export function extractKeyframesAndContactSheet(
   if (!Number.isFinite(durationSec) || durationSec <= 0)
     throw new Error("Keyframes require a positive video duration");
 
+  const fps = probeMedia(videoPath).fps;
+  const lastFrame = fps > 0 ? Math.max(0, Math.floor(durationSec * fps + 0.001) - 1) : undefined;
+  const timestamps = Array.from({ length: count }, (_, index) => {
+    const fraction = (index + 0.5) / count;
+    return lastFrame === undefined
+      ? fraction * durationSec
+      : Math.round(fraction * lastFrame) / fps;
+  });
+  // For counts above six, choose representative frames across the whole sequence.
+  const selection =
+    count > 6
+      ? Array.from(
+          { length: 6 },
+          (_, index) => `eq(n\\,${Math.round((index * (count - 1)) / 5)})`,
+        ).join("+")
+      : undefined;
+  return extractFramesAndSheet(videoPath, outDir, timestamps, 3, 2, selection);
+}
+
+export type QcSampleMode = "even" | "per_shot";
+
+export function computePerShotSampleTimestamps(
+  storyboard: Storyboard,
+  maxDurationSec?: number,
+): number[] {
+  const timeline = computeShotTimeline(storyboard);
+  const maxSafeSec = Math.max(0, (maxDurationSec ?? Infinity) - 1 / storyboard.fps);
+  return timeline.map((entry, i) => {
+    const nextOverlap = timeline[i + 1]?.overlapWithPrev ?? 0;
+    const visibleStart = entry.startFrame + entry.overlapWithPrev;
+    const visibleEnd = Math.max(
+      visibleStart,
+      entry.startFrame + entry.shot.durationInFrames - nextOverlap,
+    );
+    const frame = visibleStart + Math.floor((visibleEnd - visibleStart) * 0.55);
+    return Math.max(0, Math.min(frame / storyboard.fps, maxSafeSec));
+  });
+}
+
+export function extractKeyframesAtTimestamps(
+  videoPath: string,
+  outDir: string,
+  timestampsSec: number[],
+  options?: { maxCols?: number },
+): { keyframePaths: string[]; contactSheetPath: string } {
+  const count = timestampsSec.length;
+  if (!count || timestampsSec.some((time) => !Number.isFinite(time) || time < 0))
+    throw new RangeError("Keyframes require finite nonnegative timestamps");
+  const maxCols = options?.maxCols ?? 3;
+  if (!Number.isSafeInteger(maxCols) || maxCols < 1)
+    throw new RangeError("maxCols must be a positive integer");
+  const cols = Math.min(maxCols, count);
+  return extractFramesAndSheet(videoPath, outDir, timestampsSec, cols, Math.ceil(count / cols));
+}
+
+function extractFramesAndSheet(
+  videoPath: string,
+  outDir: string,
+  timestampsSec: number[],
+  cols: number,
+  rows: number,
+  selection?: string,
+) {
   const input = path.resolve(videoPath);
   const outputDir = path.resolve(outDir);
   fs.mkdirSync(outputDir, { recursive: true });
-  const fps = probeMedia(input).fps;
-  const lastFrame = fps > 0 ? Math.max(0, Math.floor(durationSec * fps + 0.001) - 1) : undefined;
-  const keyframePaths = Array.from({ length: count }, (_, index) => {
-    const fraction = (index + 0.5) / count;
-    const timestamp =
-      lastFrame === undefined ? fraction * durationSec : Math.round(fraction * lastFrame) / fps;
+  const count = timestampsSec.length;
+  const keyframePaths = timestampsSec.map((timestamp, index) => {
     const seekTime = (Math.floor(timestamp * 1_000_000) / 1_000_000).toFixed(6);
     const filename = `keyframe-${String(index + 1).padStart(2, "0")}.png`;
     runFfmpeg(
@@ -180,15 +241,11 @@ export function extractKeyframesAndContactSheet(
     return absolutePath;
   });
   const sheetName = "contact-sheet.png";
-  // For counts above six, choose representative frames across the whole sequence.
-  const selection =
-    count > 6
-      ? Array.from(
-          { length: 6 },
-          (_, index) => `eq(n\\,${Math.round((index * (count - 1)) / 5)})`,
-        ).join("+")
-      : undefined;
-  const filters = [selection && `select=${selection}`, "scale=640:-1:flags=lanczos", "tile=3x2"]
+  const filters = [
+    selection && `select=${selection}`,
+    "scale=640:-1:flags=lanczos",
+    `tile=${cols}x${rows}`,
+  ]
     .filter(Boolean)
     .join(",");
   runFfmpeg(
@@ -227,6 +284,52 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function selectStratifiedShotIndices(storyboard: Storyboard, count: number): number[] {
+  const maxSamples = 18;
+  const chosen = new Set<number>();
+  if (count <= 0) return [];
+  const target = Math.min(maxSamples, count);
+  chosen.add(0);
+  chosen.add(count - 1);
+
+  // Prioritize beat changes and scene-group transitions, then fill evenly.
+  const priority: number[] = [];
+  for (let index = 1; index < count - 1; index++) {
+    const shot = storyboard.shots[index];
+    if (!shot) continue;
+    const previous = storyboard.shots[index - 1];
+    const hasBeat = Boolean(shot.beatIntent);
+    const sceneChanged = Boolean(shot.sceneGroup && shot.sceneGroup !== previous?.sceneGroup);
+    if (hasBeat || sceneChanged) priority.push(index);
+  }
+  for (const index of priority) {
+    if (chosen.size >= target - 1) break;
+    chosen.add(index);
+  }
+  if (chosen.size < target && count > 2) {
+    const remaining = target - chosen.size;
+    for (let step = 1; step <= remaining; step++) {
+      const index = Math.round((step * (count - 1)) / (remaining + 1));
+      if (index > 0 && index < count - 1) chosen.add(index);
+    }
+  }
+  if (chosen.size < target) {
+    const remaining = [...chosen].sort((a, b) => a - b);
+    for (let i = 0; i < remaining.length - 1 && chosen.size < target; i++) {
+      for (let index = remaining[i]! + 1; index < remaining[i + 1]!; index++) {
+        if (chosen.size < target) chosen.add(index);
+        else break;
+      }
+    }
+  }
+  if (chosen.size < target) {
+    for (let index = 0; index < count && chosen.size < target; index++) {
+      chosen.add(index);
+    }
+  }
+  return [...chosen].sort((a, b) => a - b).slice(0, target);
+}
+
 function relativeVideoPath(projectDir: string, filename: string): string {
   const relative = path.relative(projectDir, filename);
   const outside =
@@ -244,6 +347,7 @@ export class QcVerifier {
       requireAudio?: boolean;
       maxBlackFrameRatio?: number;
       durationToleranceSec?: number;
+      sampleMode?: QcSampleMode;
     },
   ): QcReport {
     const project = this.workspace.loadProject(projectId);
@@ -404,7 +508,34 @@ export class QcVerifier {
     let keyframeRelativePaths: string[] = [];
     if (!probeError && probe.width > 0 && probe.durationSec > 0) {
       try {
-        const evidence = extractKeyframesAndContactSheet(videoPath, outDir, probe.durationSec);
+        let evidence: { keyframePaths: string[]; contactSheetPath: string };
+        if (options?.sampleMode === "per_shot") {
+          const allTimestamps = computePerShotSampleTimestamps(storyboard, probe.durationSec);
+          if (allTimestamps.length <= 18) {
+            evidence = extractKeyframesAtTimestamps(videoPath, outDir, allTimestamps);
+          } else {
+            const sampledIndices = selectStratifiedShotIndices(storyboard, allTimestamps.length);
+            const sampledTimestamps = sampledIndices.map((index) => allTimestamps[index]!);
+            evidence = extractKeyframesAtTimestamps(videoPath, outDir, sampledTimestamps, {
+              maxCols: 6,
+            });
+            fs.writeFileSync(
+              path.join(outDir, "per-shot-sampling.json"),
+              `${JSON.stringify(
+                {
+                  totalShots: allTimestamps.length,
+                  sampledShotIndices: sampledIndices,
+                  sampledTimestampsSec: sampledTimestamps,
+                },
+                null,
+                2,
+              )}\n`,
+              "utf8",
+            );
+          }
+        } else {
+          evidence = extractKeyframesAndContactSheet(videoPath, outDir, probe.durationSec);
+        }
         contactSheetSha256 = sha256File(evidence.contactSheetPath).sha256;
         keyframeRelativePaths = evidence.keyframePaths.map((filename) =>
           relativeVideoPath(projectDir, filename),

@@ -1,9 +1,12 @@
 import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { ContentBlock } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { sanitizeWorkerEnv } from "../../platform/workers/processUtils.js";
 import {
   type DiffusionProviderPlugin,
   type PluginRegistryConfig,
@@ -15,12 +18,25 @@ import {
 } from "../contracts/plugins.js";
 import type { AssetRecord, ProjectState } from "../contracts/project.js";
 import {
+  type AppliedReference,
+  AppliedReferenceSchema,
+  type DroppedReference,
+  DroppedReferenceSchema,
+  type PromptBlueprintInput,
+  type PromptLintIssue,
+  type ReferenceImageInput,
+  type ReferenceImageRole,
+  ReferenceImageRoleSchema,
+  type TargetModelMode,
+} from "../contracts/promptBlueprint.js";
+import {
   type MotionSample,
   type ReferenceArtifact,
   ReferenceArtifactSchema,
   type ReferenceDelegation,
   ReferenceDelegationSchema,
   type ReferenceRole,
+  type ReferenceScope,
   type VisualTokenSummary,
   VisualTokenSummarySchema,
 } from "../contracts/reference.js";
@@ -32,6 +48,8 @@ import { sha256File, shortId } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
 import { resolveContainedPath } from "./paths.js";
 import { resolveDiffusionEnvCredentials, resolveRuntimeToolCommand } from "./pluginRegistry.js";
+import { findPreset, resolvePresetFile } from "./presetCatalog.js";
+import { compilePromptBlueprint } from "./promptCompiler/registry.js";
 import { probeMedia } from "./qc.js";
 
 const SIDE = 64;
@@ -323,7 +341,9 @@ export function analyzeVideoReference(
 }
 
 export interface ImportReferenceInput {
-  shotId: string;
+  /** Reference scope; defaults to `shot` when `shotId` is supplied, otherwise `project`. */
+  scope?: ReferenceScope;
+  shotId?: string;
   sourcePath: string;
   providerId?: string;
   role?: ReferenceRole;
@@ -337,8 +357,14 @@ export interface ImportReferenceInput {
 }
 
 export interface GenerateReferenceInput extends Omit<ImportReferenceInput, "sourcePath"> {
-  prompt: string;
+  prompt?: string;
   negativePrompt?: string;
+  blueprint?: PromptBlueprintInput;
+  referenceImages?: ReferenceImageInput[];
+  inheritStyleBible?: boolean;
+  /** Append project-scoped image references after explicit `referenceImages` (default false). */
+  inheritProjectReferences?: boolean;
+  targetModelMode?: TargetModelMode;
   mediaKind?: "image" | "video";
   width?: number;
   height?: number;
@@ -351,6 +377,59 @@ function loadShotProject(workspace: IVideoWorkspace, projectId: string, shotId: 
     throw new Error(`Shot '${shotId}' not found in project '${projectId}'`);
   }
   return project;
+}
+
+/** Resolves reference scope/owner; an omitted `shotId` defaults to project scope. */
+function resolveReferenceScope(input: { scope?: ReferenceScope; shotId?: string }): {
+  scope: ReferenceScope;
+  shotId: string | undefined;
+} {
+  const shotId = input.shotId?.trim() || undefined;
+  if (input.scope !== undefined && input.scope !== "project" && input.scope !== "shot") {
+    throw new Error(`Invalid reference scope '${String(input.scope)}'. Use 'project' or 'shot'.`);
+  }
+  if (input.scope === "project") return { scope: "project", shotId: undefined };
+  if (input.scope === "shot") {
+    if (!shotId) {
+      throw new Error(
+        "Shot-scoped references require a shotId (set scope='project' for project-level references).",
+      );
+    }
+    return { scope: "shot", shotId };
+  }
+  return shotId ? { scope: "shot", shotId } : { scope: "project", shotId: undefined };
+}
+
+function loadScopedProject(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  scope: ReferenceScope,
+  shotId?: string,
+) {
+  const project = workspace.loadProject(projectId);
+  if (scope === "shot") {
+    if (!shotId) {
+      throw new Error(
+        "Shot-scoped references require a shotId (set scope='project' for project-level references).",
+      );
+    }
+    if (project.id !== projectId || !project.storyboard.shots.some((shot) => shot.id === shotId)) {
+      throw new Error(`Shot '${shotId}' not found in project '${projectId}'`);
+    }
+  }
+  return project;
+}
+
+/**
+ * Canonical roles accepted by prompt compilation. Legacy pre-unification roles
+ * (`style_anchor`, `motion_anchor`, `backdrop_candidate`) are not emitted except
+ * `style_anchor`, which upgrades to `style_reference`.
+ */
+function canonicalPromptRole(role: ReferenceRole | undefined): ReferenceImageRole | undefined {
+  if (!role) return "style_reference";
+  const canonical = ReferenceImageRoleSchema.safeParse(role);
+  if (canonical.success) return canonical.data;
+  return role === "style_anchor" ? "style_reference" : undefined;
 }
 
 function mediaKindOf(filename: string): ReferenceArtifact["mediaKind"] {
@@ -408,11 +487,28 @@ function requireFile(filename: string) {
   return filename;
 }
 
-function referenceLocation(workspace: IVideoWorkspace, projectId: string, shotId: string) {
+function referenceLocation(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  scope: ReferenceScope = "project",
+  shotId?: string,
+) {
+  if (scope !== "project" && scope !== "shot") {
+    throw new Error(`Invalid reference scope '${String(scope)}'. Use 'project' or 'shot'.`);
+  }
+  const effectiveScope: ReferenceScope = scope === "project" || !shotId ? "project" : "shot";
+  loadScopedProject(workspace, projectId, effectiveScope, shotId);
   const { projectDir } = workspace.getProjectPaths(projectId);
   const id = shortId("ref");
-  const directory = resolveContainedPath(projectDir, `references/${shotId}/${id}`);
-  return { projectDir, directory, id };
+  const subdir = effectiveScope === "project" ? `_project/${id}` : `${shotId}/${id}`;
+  const directory = resolveContainedPath(projectDir, `references/${subdir}`);
+  return {
+    projectDir,
+    directory,
+    id,
+    scope: effectiveScope,
+    shotId: effectiveScope === "shot" ? shotId : undefined,
+  };
 }
 
 function recordMedia(
@@ -420,9 +516,18 @@ function recordMedia(
   projectId: string,
   location: ReturnType<typeof referenceLocation>,
   filename: string,
-  input: Omit<ImportReferenceInput, "sourcePath"> & { revisedPrompt?: string },
+  input: Omit<ImportReferenceInput, "sourcePath"> & {
+    revisedPrompt?: string;
+    appliedReferences?: AppliedReference[];
+    droppedReferences?: DroppedReference[];
+    lintIssues?: PromptLintIssue[];
+  },
 ): ReferenceArtifact {
   const { projectDir, directory, id } = location;
+  const { scope, shotId } = resolveReferenceScope({
+    scope: input.scope ?? location.scope,
+    shotId: input.shotId ?? location.shotId,
+  });
   const relative = (file: string) => path.relative(projectDir, file).replaceAll("\\", "/");
   const relativePath = relative(filename);
   requireFile(resolveContainedPath(projectDir, relativePath));
@@ -430,7 +535,8 @@ function recordMedia(
   const video = mediaKind === "video" ? analyzeVideoReference(filename, directory) : undefined;
   const artifact = ReferenceArtifactSchema.parse({
     id,
-    shotId: input.shotId,
+    scope,
+    shotId,
     role: input.role,
     mediaKind,
     providerId: input.providerId ?? "external-brain-image-gen",
@@ -438,6 +544,9 @@ function recordMedia(
     prompt: input.prompt,
     revisedPrompt: input.revisedPrompt,
     seed: input.seed,
+    ...(input.appliedReferences ? { appliedReferences: input.appliedReferences } : {}),
+    ...(input.droppedReferences ? { droppedReferences: input.droppedReferences } : {}),
+    ...(input.lintIssues ? { lintIssues: input.lintIssues } : {}),
     notes: input.notes,
     relativePath,
     previewImageRelativePath: relative(video?.previewImagePath ?? filename),
@@ -448,9 +557,11 @@ function recordMedia(
   });
   workspace.recordReference(projectId, artifact);
   if (input.promoteToAsset) {
+    const targetShotId = shotId ?? (input.shotId?.trim() || undefined);
     return promoteReferenceToAsset(workspace, projectId, artifact.id, {
       assetId: input.assetId,
       bindToShotProp: input.bindToShotProp,
+      targetShotId,
     }).reference;
   }
   return artifact;
@@ -461,17 +572,22 @@ export function importReference(
   projectId: string,
   input: ImportReferenceInput,
 ): ReferenceArtifact {
-  loadShotProject(workspace, projectId, input.shotId);
+  const { scope, shotId } = resolveReferenceScope(input);
+  loadScopedProject(workspace, projectId, scope, shotId);
   const source = requireFile(path.resolve(input.sourcePath));
   mediaKindOf(source);
-  const location = referenceLocation(workspace, projectId, input.shotId);
+  const location = referenceLocation(workspace, projectId, scope, shotId);
   fs.mkdirSync(location.directory, { recursive: true });
   const filename = resolveContainedPath(
     location.directory,
     `source${path.extname(source).toLowerCase()}`,
   );
   fs.copyFileSync(source, filename, fs.constants.COPYFILE_EXCL);
-  return recordMedia(workspace, projectId, location, filename, input);
+  return recordMedia(workspace, projectId, location, filename, {
+    ...input,
+    scope,
+    shotId,
+  });
 }
 
 const providerHelp =
@@ -518,52 +634,336 @@ export type ReferenceNodeResult =
     }
   | ReferenceDelegation;
 
+const LOCAL_REFERENCE_IMAGE = /\.(?:png|jpe?g|webp)$/i;
+
+function repositoryRootFromModule(): string {
+  return fileURLToPath(new URL("../../", import.meta.url));
+}
+
+type PreparedReferenceGeneration = {
+  prompt: string;
+  negativePrompt: string;
+  referenceImages: ReferenceImageInput[];
+  resolvedReferenceImages: ReferenceImageInput[];
+  appliedReferences: AppliedReference[];
+  droppedReferences: DroppedReference[];
+  lintIssues: PromptLintIssue[];
+  targetModelMode?: TargetModelMode;
+};
+
+function resolvedReferenceFile(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  project: ProjectState,
+  entry: ReferenceImageInput,
+  repoRoot: string,
+): string | undefined {
+  const projectDir = workspace.getProjectPaths(projectId).projectDir;
+  const attempts: Array<() => string | undefined> = [];
+  if (entry.sourcePath?.trim()) {
+    const source = entry.sourcePath.trim();
+    attempts.push(() => {
+      const candidates = path.isAbsolute(source)
+        ? [path.resolve(source)]
+        : [path.resolve(projectDir, source), path.resolve(repoRoot, source)];
+      return candidates.find((candidate) =>
+        fs.lstatSync(candidate, { throwIfNoEntry: false })?.isFile(),
+      );
+    });
+  }
+  if (entry.assetId?.trim()) {
+    const assetId = entry.assetId.trim();
+    attempts.push(() => {
+      if (!project.assets.some((asset) => asset.id === assetId)) return undefined;
+      return workspace.resolveAssetAbsolutePath(projectId, assetId);
+    });
+  }
+  if (entry.styleAnchorId?.trim()) {
+    const styleAnchorId = entry.styleAnchorId.trim();
+    attempts.push(() =>
+      resolvePresetFile(
+        repoRoot,
+        "style-anchors",
+        findPreset(repoRoot, "style-anchors", styleAnchorId),
+      ),
+    );
+  }
+  if (entry.referenceId?.trim()) {
+    const referenceId = entry.referenceId.trim();
+    attempts.push(() => {
+      const ref = project.references.find((item) => item.id === referenceId);
+      if (!ref) return undefined;
+      return resolveContainedPath(projectDir, ref.previewImageRelativePath || ref.relativePath);
+    });
+  }
+  for (const attempt of attempts) {
+    try {
+      const candidate = attempt();
+      if (candidate && fs.lstatSync(candidate, { throwIfNoEntry: false })?.isFile())
+        return path.resolve(candidate);
+    } catch {
+      // Try the next identity supplied by the blueprint.
+    }
+  }
+  return undefined;
+}
+
+function prepareReferenceGeneration(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  project: ProjectState,
+  input: GenerateReferenceInput,
+  repoRoot: string,
+): PreparedReferenceGeneration {
+  let prompt = input.prompt?.trim() ?? "";
+  let negativePrompt = input.negativePrompt ?? "";
+  let referenceImages = input.referenceImages ?? [];
+  let lintIssues: PromptLintIssue[] = [];
+  let targetModelMode = input.targetModelMode;
+  if (input.blueprint) {
+    const styleBible =
+      input.inheritStyleBible !== false ? project.storyboard.styleBible : undefined;
+    const compiled = compilePromptBlueprint(input.blueprint, {
+      repoRoot,
+      ...(styleBible ? { styleBible } : {}),
+    });
+    prompt = compiled.prompt;
+    negativePrompt = compiled.negativePrompt;
+    // When a blueprint is supplied, its compiled reference list is authoritative;
+    // explicit `referenceImages` from the request are not merged on top of it.
+    referenceImages = compiled.referenceImages;
+    lintIssues = compiled.lintIssues;
+    targetModelMode = compiled.targetModelMode;
+  }
+  const baseReferenceImages = referenceImages;
+  if (!prompt) throw new Error("prompt is required unless blueprint is provided");
+
+  if (input.inheritProjectReferences) {
+    const explicitPaths = new Set(
+      baseReferenceImages
+        .map((entry) => {
+          const resolved = resolvedReferenceFile(workspace, projectId, project, entry, repoRoot);
+          return resolved ? path.resolve(resolved) : undefined;
+        })
+        .filter((value): value is string => Boolean(value)),
+    );
+    const inherited: ReferenceImageInput[] = [];
+    const projectDir = workspace.getProjectPaths(projectId).projectDir;
+    for (const ref of project.references) {
+      if ((ref.scope ?? (ref.shotId ? "shot" : "project")) !== "project") continue;
+      if (ref.mediaKind !== "image") continue;
+      const role = canonicalPromptRole(ref.role);
+      if (!role) continue;
+      let resolved: string;
+      try {
+        resolved = resolveContainedPath(
+          projectDir,
+          ref.previewImageRelativePath || ref.relativePath,
+        );
+      } catch {
+        continue;
+      }
+      if (explicitPaths.has(path.resolve(resolved))) continue;
+      explicitPaths.add(path.resolve(resolved));
+      inherited.push({
+        sourcePath: resolved,
+        role,
+        referenceId: ref.id,
+        ...(ref.notes ? { notes: ref.notes } : {}),
+      });
+    }
+    referenceImages = [...baseReferenceImages, ...inherited];
+  }
+
+  const resolvedReferenceImages: ReferenceImageInput[] = [];
+  const appliedReferences: AppliedReference[] = [];
+  const droppedReferences: DroppedReference[] = [];
+  for (const entry of referenceImages) {
+    const resolvedPath = resolvedReferenceFile(workspace, projectId, project, entry, repoRoot);
+    const label =
+      entry.label ?? entry.assetId ?? entry.styleAnchorId ?? entry.referenceId ?? entry.sourcePath;
+    if (!resolvedPath || !LOCAL_REFERENCE_IMAGE.test(resolvedPath)) {
+      droppedReferences.push({
+        role: entry.role,
+        ...(label ? { label } : {}),
+        reason: resolvedPath
+          ? "reference is not a supported local PNG, JPEG, or WebP image"
+          : "reference could not be resolved to an existing local image file",
+      });
+      continue;
+    }
+    resolvedReferenceImages.push({ ...entry, sourcePath: resolvedPath });
+    appliedReferences.push({
+      role: entry.role,
+      resolvedPath,
+      ...(entry.label ? { label: entry.label } : {}),
+      ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
+    });
+  }
+  return {
+    prompt,
+    negativePrompt,
+    referenceImages,
+    resolvedReferenceImages,
+    appliedReferences,
+    droppedReferences,
+    lintIssues,
+    targetModelMode,
+  };
+}
+
+function providerReferenceReport(
+  provider: DiffusionProviderPlugin,
+  request: ReferenceProtocolRequest,
+  metadata: Record<string, unknown>,
+  resolvedReferences: ReferenceImageInput[],
+  unresolvedDropped: DroppedReference[],
+): { appliedReferences: AppliedReference[]; droppedReferences: DroppedReference[] } {
+  if (!request.referenceImages?.length) {
+    return { appliedReferences: [], droppedReferences: [...unresolvedDropped] };
+  }
+  const parsedApplied = z.array(AppliedReferenceSchema).safeParse(metadata.appliedReferences);
+  const parsedDropped = z.array(DroppedReferenceSchema).safeParse(metadata.droppedReferences);
+  const resolvedPaths = new Set(
+    resolvedReferences.map((entry) => path.resolve(entry.sourcePath ?? "")),
+  );
+  const applied = parsedApplied.success
+    ? parsedApplied.data.filter((entry) => resolvedPaths.has(path.resolve(entry.resolvedPath)))
+    : [];
+  const dropped = parsedDropped.success ? parsedDropped.data : [];
+  if (!parsedApplied.success) {
+    if (provider.kind === "cli_agent" || provider.kind === "http_protocol") {
+      return {
+        appliedReferences: resolvedReferences.map((entry) => ({
+          role: entry.role,
+          resolvedPath: path.resolve(entry.sourcePath ?? ""),
+          ...(entry.label ? { label: entry.label } : {}),
+          ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
+        })),
+        droppedReferences: [...unresolvedDropped, ...dropped],
+      };
+    }
+    if (provider.kind === "mcp_tool") {
+      const template = JSON.stringify(provider.mcpArgsTemplate ?? {});
+      const forwardsAll = template.includes("{{referenceImages}}");
+      const forwardsPrimary = template.includes("{{primaryReferencePath}}");
+      if (forwardsAll) {
+        return {
+          appliedReferences: resolvedReferences.map((entry) => ({
+            role: entry.role,
+            resolvedPath: path.resolve(entry.sourcePath ?? ""),
+            ...(entry.label ? { label: entry.label } : {}),
+            ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
+          })),
+          droppedReferences: [...unresolvedDropped, ...dropped],
+        };
+      }
+      if (forwardsPrimary && resolvedReferences[0]?.sourcePath) {
+        const primary = resolvedReferences[0];
+        return {
+          appliedReferences: [
+            {
+              role: primary.role,
+              resolvedPath: path.resolve(primary.sourcePath ?? ""),
+              ...(primary.label ? { label: primary.label } : {}),
+              ...(primary.gridCell ? { gridCell: primary.gridCell } : {}),
+            },
+          ],
+          droppedReferences: [
+            ...unresolvedDropped,
+            ...resolvedReferences.slice(1).map(
+              (entry): DroppedReference => ({
+                role: entry.role,
+                ...(entry.label ? { label: entry.label } : {}),
+                reason: "mcp_tool template only forwards primaryReferencePath",
+              }),
+            ),
+            ...dropped,
+          ],
+        };
+      }
+      return {
+        appliedReferences: [],
+        droppedReferences: [
+          ...unresolvedDropped,
+          ...resolvedReferences.map(
+            (entry): DroppedReference => ({
+              role: entry.role,
+              ...(entry.label ? { label: entry.label } : {}),
+              reason:
+                "mcp_tool arguments template does not include {{referenceImages}} or {{primaryReferencePath}}",
+            }),
+          ),
+          ...dropped,
+        ],
+      };
+    }
+  }
+  return { appliedReferences: applied, droppedReferences: [...unresolvedDropped, ...dropped] };
+}
+
 export async function executeReferenceGenerationNode(
   workspace: IVideoWorkspace,
   registry: PluginRegistryConfig,
   projectId: string,
   input: GenerateReferenceInput,
+  repoRoot = repositoryRootFromModule(),
 ): Promise<ReferenceNodeResult> {
-  const { storyboard } = loadShotProject(workspace, projectId, input.shotId);
+  const owner = resolveReferenceScope(input);
+  const project = loadScopedProject(workspace, projectId, owner.scope, owner.shotId);
+  const { storyboard } = project;
   const provider = resolveActiveDiffusionProvider(registry, input);
   if (delegatesToBrain(provider)) {
-    const { shotId, prompt, role = "style_anchor" } = input;
+    const prepared = prepareReferenceGeneration(workspace, projectId, project, input, repoRoot);
+    const { shotId } = owner;
+    const delegatedRole = input.role ?? "style_anchor";
     return ReferenceDelegationSchema.parse({
       status: "delegate_to_brain",
       path: "brain_builtin_agent",
       providerId: provider.id,
+      scope: owner.scope,
       shotId,
       instruction:
         "Use the external Brain's built-in image generation model/agent to generate this image, then call import_reference with the saved file path.",
       request: {
-        prompt,
-        negativePrompt: input.negativePrompt,
-        role,
+        prompt: prepared.prompt,
+        negativePrompt: prepared.negativePrompt || undefined,
+        role: delegatedRole,
         width: input.width ?? storyboard.width,
         height: input.height ?? storyboard.height,
         model: input.model,
         seed: input.seed,
+        referenceImages: prepared.resolvedReferenceImages,
+        targetModelMode: prepared.targetModelMode,
       },
+      appliedReferences: prepared.appliedReferences,
+      droppedReferences: prepared.droppedReferences,
+      lintIssues: prepared.lintIssues,
       nextTool: "import_reference",
       nextArgumentsTemplate: {
         projectId,
+        scope: owner.scope,
         shotId,
         sourcePath: "<path-to-generated-image>",
         providerId: provider.id,
-        role,
-        prompt,
+        role: delegatedRole,
+        prompt: prepared.prompt,
         promoteToAsset: input.promoteToAsset ?? false,
         ...(input.assetId ? { assetId: input.assetId } : {}),
         ...(input.bindToShotProp ? { bindToShotProp: input.bindToShotProp } : {}),
+        ...(shotId ? { targetShotId: shotId } : {}),
       },
     });
   }
 
-  const reference = await generateReference(workspace, registry, projectId, {
-    ...input,
-    providerId: provider.id,
-  });
-  const project = workspace.loadProject(projectId);
+  const reference = await generateReference(
+    workspace,
+    registry,
+    projectId,
+    { ...input, providerId: provider.id },
+    repoRoot,
+  );
+  const updatedProject = workspace.loadProject(projectId);
   return {
     status: "completed",
     path:
@@ -576,9 +976,9 @@ export async function executeReferenceGenerationNode(
           : "external_http",
     providerId: provider.id,
     reference,
-    asset: project.assets.find((asset) => asset.id === reference.promotedAssetId),
+    asset: updatedProject.assets.find((asset) => asset.id === reference.promotedAssetId),
     boundShotProp: reference.boundShotProp,
-    project,
+    project: updatedProject,
   };
 }
 
@@ -610,18 +1010,46 @@ async function openAiImage(
           ? "1536x1024"
           : "1024x1536";
   const base = normalizeApiBaseUrl(baseUrl.replace(/\/chat\/completions\/*$/i, ""));
-  const referenceImagePath = request.extra?.referenceImagePath;
-  const referencePath =
-    typeof referenceImagePath === "string" &&
-    referenceImagePath.trim() &&
-    !referenceImagePath.includes("\0") &&
-    !/^[\\/]{2}/.test(referenceImagePath)
-      ? path.resolve(referenceImagePath)
-      : undefined;
-  const referenceExt =
-    referencePath && fs.lstatSync(referencePath, { throwIfNoEntry: false })?.isFile()
-      ? imageExtension(readImageHeader(referencePath))
-      : undefined;
+  const suppliedReferences = request.referenceImages ?? [];
+  const legacyPath = request.extra?.referenceImagePath;
+  const primaryIndex = Math.max(
+    0,
+    suppliedReferences.findIndex((entry) => entry.role === "edit_target"),
+  );
+  const primaryEntry = suppliedReferences[primaryIndex];
+  const orderedCandidates: Array<{ path: string; entry?: ReferenceImageInput }> = [
+    ...(primaryEntry?.sourcePath ? [{ path: primaryEntry.sourcePath, entry: primaryEntry }] : []),
+    ...suppliedReferences
+      .filter((_, index) => index !== primaryIndex)
+      .filter((entry) => Boolean(entry.sourcePath))
+      .map((entry) => ({ path: entry.sourcePath!, entry })),
+    ...(typeof legacyPath === "string" && legacyPath.trim() ? [{ path: legacyPath.trim() }] : []),
+  ];
+  const validCandidates = orderedCandidates.flatMap((candidate) => {
+    if (candidate.path.includes("\0") || /^[\\/]{2}/.test(candidate.path)) return [];
+    const resolvedPath = path.resolve(candidate.path);
+    if (!fs.lstatSync(resolvedPath, { throwIfNoEntry: false })?.isFile()) return [];
+    const ext = imageExtension(readImageHeader(resolvedPath));
+    return ext ? [{ ...candidate, resolvedPath, ext }] : [];
+  });
+  const primary = validCandidates[0];
+  const referencePath = primary?.resolvedPath;
+  const referenceExt = primary?.ext;
+  const appliedReferences: AppliedReference[] = primary
+    ? [
+        {
+          role: primary.entry?.role ?? "style_reference",
+          resolvedPath: primary.resolvedPath,
+          ...(primary.entry?.label ? { label: primary.entry.label } : {}),
+          ...(primary.entry?.gridCell ? { gridCell: primary.entry.gridCell } : {}),
+        },
+      ]
+    : [];
+  const droppedReferences: DroppedReference[] = validCandidates.slice(1).map((candidate) => ({
+    role: candidate.entry?.role ?? "style_reference",
+    ...(candidate.entry?.label ? { label: candidate.entry.label } : {}),
+    reason: "openai_compatible_image /images/edits accepts a single primary image",
+  }));
   let response: Response;
   if (referencePath && referenceExt) {
     const form = new FormData();
@@ -671,6 +1099,7 @@ async function openAiImage(
     imageBase64: image.b64_json || undefined,
     mimeType,
     revisedPrompt: image.revised_prompt,
+    metadata: { appliedReferences, droppedReferences },
   });
 }
 
@@ -684,6 +1113,9 @@ async function cliResponse(provider: DiffusionProviderPlugin, request: Reference
       provider.args,
       {
         windowsHide: true,
+        env: sanitizeWorkerEnv(undefined, {
+          passEnv: provider.apiKeyEnv ? [provider.apiKeyEnv] : undefined,
+        }),
         timeout: provider.timeoutSec * 1000,
         maxBuffer: 64 * 1024 * 1024,
         encoding: "utf8",
@@ -711,7 +1143,10 @@ async function cliResponse(provider: DiffusionProviderPlugin, request: Reference
 }
 
 function mcpToolArguments(provider: DiffusionProviderPlugin, request: ReferenceProtocolRequest) {
-  const variables: Record<string, string | number | undefined> = {
+  const primaryReferencePath =
+    request.referenceImages?.find((entry) => entry.role === "edit_target")?.sourcePath ??
+    request.referenceImages?.[0]?.sourcePath;
+  const variables: Record<string, unknown> = {
     prompt: request.prompt,
     negativePrompt: request.negativePrompt,
     width: request.width,
@@ -721,6 +1156,8 @@ function mcpToolArguments(provider: DiffusionProviderPlugin, request: ReferenceP
     model: request.model,
     shotId: request.shotId,
     projectId: request.projectId,
+    referenceImages: request.referenceImages ?? [],
+    primaryReferencePath,
   };
   function expand(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(expand).filter((item) => item !== undefined);
@@ -833,7 +1270,7 @@ async function callMcpToolProvider(
   const transport = new StdioClientTransport({
     command: mcp.command,
     args: mcp.args,
-    env: { ...process.env, ...mcp.env } as Record<string, string>,
+    env: sanitizeWorkerEnv(mcp.env, { passEnv: mcp.passEnv }) as Record<string, string>,
     stderr: "pipe",
     maxBufferSize: 64 * 1024 * 1024,
   });
@@ -964,8 +1401,11 @@ export async function generateReference(
   registry: PluginRegistryConfig,
   projectId: string,
   input: GenerateReferenceInput,
+  repoRoot = repositoryRootFromModule(),
 ): Promise<ReferenceArtifact> {
-  const { storyboard } = loadShotProject(workspace, projectId, input.shotId);
+  const owner = resolveReferenceScope(input);
+  const project = loadScopedProject(workspace, projectId, owner.scope, owner.shotId);
+  const { storyboard } = project;
   const provider = resolveActiveDiffusionProvider(registry, input);
   if (delegatesToBrain(provider)) {
     throw new Error(
@@ -975,15 +1415,22 @@ export async function generateReference(
   if (provider.kind === "openai_compatible_image" && input.mediaKind === "video") {
     throw new Error(`Provider '${provider.id}' does not support video.`);
   }
-  const location = referenceLocation(workspace, projectId, input.shotId);
+  const prepared = prepareReferenceGeneration(workspace, projectId, project, input, repoRoot);
+  const location = referenceLocation(workspace, projectId, owner.scope, owner.shotId);
   const outputPath = resolveContainedPath(
     location.directory,
     input.mediaKind === "video" ? "source.mp4" : "source.png",
   );
   const request = ReferenceProtocolRequestSchema.parse({
     ...input,
+    scope: owner.scope,
+    prompt: prepared.prompt,
+    negativePrompt: prepared.negativePrompt || undefined,
+    referenceImages: prepared.resolvedReferenceImages,
+    targetModelMode: prepared.targetModelMode,
     protocol: REFERENCE_PROTOCOL_VERSION,
     projectId,
+    ...(owner.shotId ? { shotId: owner.shotId } : {}),
     outputPath,
     width: input.width ?? storyboard.width,
     height: input.height ?? storyboard.height,
@@ -996,12 +1443,23 @@ export async function generateReference(
   fs.mkdirSync(location.directory, { recursive: true });
   const response = await callProvider(registry, provider, request);
   const filename = providerOutput(request, response);
+  const providerReport = providerReferenceReport(
+    provider,
+    request,
+    response.metadata,
+    prepared.resolvedReferenceImages,
+    prepared.droppedReferences,
+  );
   return recordMedia(workspace, projectId, location, filename, {
     ...input,
+    prompt: prepared.prompt,
     providerId: provider.id,
     model: response.model ?? request.model,
     seed: response.seed ?? request.seed,
     revisedPrompt: response.revisedPrompt,
+    appliedReferences: providerReport.appliedReferences,
+    droppedReferences: providerReport.droppedReferences,
+    lintIssues: prepared.lintIssues,
   });
 }
 
@@ -1046,7 +1504,12 @@ export function promoteReferenceToAsset(
   workspace: IVideoWorkspace,
   projectId: string,
   referenceId: string,
-  options?: { assetId?: string; filename?: string; bindToShotProp?: string },
+  options?: {
+    assetId?: string;
+    filename?: string;
+    bindToShotProp?: string;
+    targetShotId?: string;
+  },
 ): {
   project: ProjectState;
   asset: AssetRecord;
@@ -1055,9 +1518,15 @@ export function promoteReferenceToAsset(
 } {
   const { reference, previewAbsolutePath } = inspectReference(workspace, projectId, referenceId);
   let boundShotProp = options?.bindToShotProp?.trim() || undefined;
+  const effectiveShotId = options?.targetShotId?.trim() || reference.shotId;
   if (boundShotProp) {
-    const { storyboard } = loadShotProject(workspace, projectId, reference.shotId);
-    const shot = storyboard.shots.find((item) => item.id === reference.shotId);
+    if (!effectiveShotId) {
+      throw new Error(
+        `Binding project-level reference '${reference.id}' to a shot prop requires 'targetShotId'.`,
+      );
+    }
+    const { storyboard } = loadShotProject(workspace, projectId, effectiveShotId);
+    const shot = storyboard.shots.find((item) => item.id === effectiveShotId);
     if (boundShotProp === "auto") {
       boundShotProp = shot?.kind === "template" ? resolveAutoShotProp(shot.componentId) : undefined;
     } else if (
@@ -1065,7 +1534,7 @@ export function promoteReferenceToAsset(
       !Object.hasOwn(COMPONENT_PROP_SCHEMAS[shot.componentId].shape, boundShotProp) ||
       !/assetId$/i.test(boundShotProp)
     ) {
-      throw new Error(`Invalid asset prop '${boundShotProp}' for shot '${reference.shotId}'`);
+      throw new Error(`Invalid asset prop '${boundShotProp}' for shot '${effectiveShotId}'`);
     }
   }
   const { width, height } = reference.visualTokens;
@@ -1077,7 +1546,7 @@ export function promoteReferenceToAsset(
     height,
   });
   if (boundShotProp) {
-    workspace.setShotProps(projectId, reference.shotId, { [boundShotProp]: asset.id });
+    workspace.setShotProps(projectId, effectiveShotId!, { [boundShotProp]: asset.id });
   }
   const updated = ReferenceArtifactSchema.parse({
     ...reference,

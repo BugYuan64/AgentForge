@@ -7,6 +7,12 @@ import {
   type ReferenceProtocolRequest,
   ReferenceProtocolResponseSchema,
 } from "../contracts/plugins.js";
+import {
+  type AppliedReference,
+  AppliedReferenceSchema,
+  type DroppedReference,
+  DroppedReferenceSchema,
+} from "../contracts/promptBlueprint.js";
 import { resolveWorkerCommand, workerCommand } from "../orchestration/discovery.js";
 
 function codexHome(): string {
@@ -17,6 +23,13 @@ function codexHome(): string {
 
 function isImageFile(filename: string): boolean {
   return /\.(?:png|jpe?g|webp)$/i.test(filename);
+}
+
+function localImagePath(filename: string | undefined): string | undefined {
+  if (!filename?.trim()) return undefined;
+  const resolved = path.resolve(filename.trim());
+  const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
+  return stat?.isFile() && isImageFile(resolved) ? resolved : undefined;
 }
 
 // Codex writes built-in image_gen artifacts under $CODEX_HOME/generated_images/<id>/<name>.png.
@@ -88,6 +101,33 @@ export async function generateCodexImage(
     throw new Error("Codex image generation requires an image request");
   const directory = path.dirname(request.outputPath);
   const started = Date.now();
+  const requestedReferences = request.referenceImages ?? [];
+  const appliedCandidates: Array<{
+    entry: (typeof requestedReferences)[number];
+    resolvedPath: string;
+  }> = [];
+  for (const entry of requestedReferences) {
+    const resolved = localImagePath(entry.sourcePath);
+    if (resolved) appliedCandidates.push({ entry, resolvedPath: resolved });
+  }
+  const legacyReference = localImagePath(
+    typeof request.extra?.referenceImagePath === "string"
+      ? request.extra.referenceImagePath
+      : undefined,
+  );
+  const imagePaths = [
+    ...new Set([
+      ...appliedCandidates.map(({ resolvedPath }) => resolvedPath),
+      ...(legacyReference ? [legacyReference] : []),
+    ]),
+  ];
+  const droppedReferences: DroppedReference[] = requestedReferences
+    .filter((entry) => !localImagePath(entry.sourcePath))
+    .map((entry) => ({
+      role: entry.role,
+      ...(entry.label ? { label: entry.label } : {}),
+      reason: "reference was not an existing local PNG, JPEG, or WebP image",
+    }));
   const args = [
     "exec",
     "--ephemeral",
@@ -102,10 +142,7 @@ export async function generateCodexImage(
     "-C",
     directory,
     ...(request.model ? ["--model", request.model] : []),
-    ...(typeof request.extra?.referenceImagePath === "string" &&
-    request.extra.referenceImagePath.trim()
-      ? ["--image", request.extra.referenceImagePath.trim()]
-      : []),
+    ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
     ...(provider.args ?? []),
     "-",
   ];
@@ -117,6 +154,18 @@ export async function generateCodexImage(
       width: request.width,
       height: request.height,
       seed: request.seed,
+      referenceRoles: [
+        ...appliedCandidates.map(({ entry, resolvedPath }) => ({
+          role: entry.role,
+          sourcePath: resolvedPath,
+          ...(entry.label ? { label: entry.label } : {}),
+          ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
+        })),
+        ...(legacyReference &&
+        !appliedCandidates.some(({ resolvedPath }) => resolvedPath === legacyReference)
+          ? [{ role: "style_reference", sourcePath: legacyReference }]
+          : []),
+      ],
     }),
   ].join("\n");
   const stdout = await new Promise<string>((resolve, reject) => {
@@ -172,9 +221,25 @@ export async function generateCodexImage(
       `Codex completed without a single new image artifact${threadId ? ` for thread ${threadId}` : ""}`,
     );
   fs.copyFileSync(source, request.outputPath, fs.constants.COPYFILE_EXCL);
+  const appliedReferences: AppliedReference[] = [
+    ...appliedCandidates.map(({ entry, resolvedPath }) => ({
+      role: entry.role,
+      resolvedPath,
+      ...(entry.label ? { label: entry.label } : {}),
+      ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
+    })),
+    ...(legacyReference &&
+    !appliedCandidates.some(({ resolvedPath }) => resolvedPath === legacyReference)
+      ? [{ role: "style_reference" as const, resolvedPath: legacyReference }]
+      : []),
+  ];
   return ReferenceProtocolResponseSchema.parse({
     ok: true,
     outputPath: request.outputPath,
     model: request.model,
+    metadata: {
+      appliedReferences: AppliedReferenceSchema.array().parse(appliedReferences),
+      droppedReferences: DroppedReferenceSchema.array().parse(droppedReferences),
+    },
   });
 }

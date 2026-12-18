@@ -1,0 +1,482 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult, ImageContent } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import {
+  buildMcpErrorResult,
+  type PlatformToolSet,
+  type TaskScopeContext,
+} from "../../platform/mcp/index.js";
+import type { PlatformRuntime } from "../../platform/orchestration/index.js";
+import type { WorkerJobStatus } from "../../platform/workers/index.js";
+import {
+  type AgentRole,
+  type DirectorMode,
+  type DynamicOrchestration,
+  type DynamicRoleOverride,
+  type ExecutorEffort,
+  ProjectIdSchema,
+  type ProjectState,
+  ShotIdSchema,
+  VideoCodecSchema,
+  type WorkerRole,
+} from "../../video/contracts/index.js";
+import { resolveContainedPath } from "../../video/core/paths.js";
+import {
+  loadOrCreatePluginRegistry,
+  type PluginRegistrySnapshot,
+} from "../../video/core/pluginRegistry.js";
+import type { QcVerifier } from "../../video/core/qc.js";
+import type { VideoRenderer } from "../../video/core/renderer.js";
+import type { ReportBuilder } from "../../video/core/report.js";
+import type { VideoWorkspace } from "../../video/core/workspace.js";
+import {
+  assertScopeAccess,
+  DIRECT_TOOLS,
+  isToolAllowedForSession,
+  type McpScopeContext,
+  type McpToolName,
+  ScopeViolationError,
+} from "../../video/mcp/policy.js";
+
+export interface WorkerRunTaskInput {
+  taskId?: string;
+  role: WorkerRole;
+  brief: string;
+  shotId?: string;
+  directorMode?: DirectorMode;
+  executorId?: string;
+  fallbackExecutorId?: string | null;
+  model?: string;
+  effort?: ExecutorEffort;
+  skills?: string[];
+  mcps?: string[];
+  attachments?: string[];
+  includeVideoCreatorMcp?: boolean;
+  autoApply?: boolean;
+  timeoutSec?: number;
+  idleTimeoutSec?: number;
+}
+
+export interface WorkerRunInput {
+  action: "probe" | "start" | "batch" | "status" | "wait" | "cancel";
+  projectId?: string;
+  role?: WorkerRole;
+  brief?: string;
+  shotId?: string;
+  directorMode?: DirectorMode;
+  executorId?: string;
+  fallbackExecutorId?: string | null;
+  model?: string;
+  effort?: ExecutorEffort;
+  skills?: string[];
+  mcps?: string[];
+  attachments?: string[];
+  includeVideoCreatorMcp?: boolean;
+  autoApply?: boolean;
+  timeoutSec?: number;
+  idleTimeoutSec?: number;
+  async?: boolean;
+  dryRun?: boolean;
+  tasks?: WorkerRunTaskInput[];
+  maxConcurrency?: number;
+  jobId?: string;
+  jobIds?: string[];
+  batchId?: string;
+  statusFilter?: WorkerJobStatus;
+  limit?: number;
+  timeoutMs?: number;
+  targets?: string[];
+  compact?: boolean;
+}
+
+export interface VideoMcpServerOptions {
+  role: AgentRole;
+  toolset?: PlatformToolSet;
+  taskScope?: TaskScopeContext;
+  dataRoot: string;
+  repoRoot: string;
+  pluginsConfigPath?: string;
+  boundProjectId?: string;
+  boundShotId?: string;
+  handlers?: {
+    detectAgents?: (options?: { detail?: "summary" | "full" }) => unknown;
+    workerRun?: (input: WorkerRunInput) => Promise<unknown> | unknown;
+    dispatchWorker?: (input: {
+      projectId: string;
+      role: WorkerRole;
+      brief: string;
+      shotId?: string;
+      directorMode?: DirectorMode;
+      executorId?: string;
+      fallbackExecutorId?: string | null;
+      model?: string;
+      effort?: ExecutorEffort;
+      skills?: string[];
+      mcps?: string[];
+      attachments?: string[];
+      includeVideoCreatorMcp?: boolean;
+      autoApply?: boolean;
+      timeoutSec?: number;
+      idleTimeoutSec?: number;
+      dryRun?: boolean;
+      compact?: boolean;
+    }) => Promise<unknown>;
+    dispatchWorkers?: (input: {
+      projectId: string;
+      tasks: WorkerRunTaskInput[];
+      maxConcurrency?: number;
+      dryRun?: boolean;
+    }) => Promise<unknown>;
+    dispatchPipeline?: (input: {
+      projectId: string;
+      brief: string;
+      triggeredBy: "external_brain";
+      orchestration?: DynamicOrchestration;
+      skipDirector?: boolean;
+      skipRender?: boolean;
+      renderScale?: number;
+    }) => Promise<unknown>;
+    rerunShot?: (input: {
+      projectId: string;
+      shotId: string;
+      instruction: string;
+      override?: DynamicRoleOverride;
+      skipRender?: boolean;
+      renderScale?: number;
+    }) => Promise<unknown>;
+    getRunStatus?: (runId: string) => unknown;
+  };
+}
+
+export const fpsSchema = z.number().int().min(15).max(60);
+export const scaleSchema = z.number().positive().max(16);
+export const propsSchema = z.record(z.string(), z.unknown());
+export const renderOptions = {
+  force: z.boolean().optional(),
+  scale: scaleSchema.optional(),
+  ensureAudioTrack: z.boolean().optional(),
+  codec: VideoCodecSchema.optional(),
+  normalizeLoudness: z.boolean().optional(),
+  lutId: z.string().min(1).max(120).optional(),
+  segmented: z.union([z.boolean(), z.literal("auto")]).optional(),
+  async: z.boolean().optional(),
+};
+export const captureWaitSchema = z.number().min(0).max(10_000);
+export const captureActionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("click"), selector: z.string().min(1) }),
+  z.object({ type: z.literal("fill"), selector: z.string().min(1), text: z.string() }),
+  z.object({ type: z.literal("wait"), ms: captureWaitSchema.optional() }),
+]);
+const maxImageBytes = 6 * 1024 * 1024;
+export const maxSkillBytes = 256 * 1024;
+
+export const VIDEO_CREATOR_MCP_INSTRUCTIONS = [
+  "VideoCreator is a headless, protocol-driven multi-domain creative orchestration platform for external AI Agents covering four tracks:",
+  "1. 3D Modeling, Material Assembly & Studio Stills: pair external 3D companions (sculta-mcp / blender-3d) with local models, PBR materials, HDRIs, render_blender_preset, modeling.generate_glb, and model_3d_showcase WebGL shots.",
+  "2. Precision & Diffusion Imaging: use compile_prompt_blueprint (Track A static_visual / Track B cinematic_motion), render_image_template (exact auto-fit typography), render_shader(output='image'), capture_ui_page, style-anchors (import_reference + compare_with_reference), and optional generate_reference providers with role-isolated referenceImages.",
+  "3. Programmatic Video, Web Recording & Audio: author projects with templates, 8 components, apply_shot_preset (TSX recipes), sandboxed write_custom_shot / write_shared_module, render_manim_scene, record_web_scene, sync_audio_timeline, LUT grading, and -14 LUFS loudness normalization.",
+  "4. Interactive Games (Godot 4.x / GDScript): scaffold projects, ingest immutable GLB models from modeling tasks, run headless import/script/logic checks, and keep graphical capture & version-matched export strictly verified (never fabricate passed when unavailable).",
+  "",
+  "Dual-Speed Control Surface:",
+  "- Direct Speed (direct tools): fast single-step authoring/rendering; when linked to a CreationProject, direct outputs also register as immutable CAS artifacts and bump project revision.",
+  "- Planned Multi-Domain DAG Orchestration (control tools): use platform_capabilities, creation_project, plan_manage, run_control, artifact_manage, and patch_submit (plus videocreator://platform-capabilities and videocreator://plan-templates) for multi-step, parallel, or cross-domain workflows with SQLite resource claims, replanning, and immutable CAS artifact handoffs.",
+  "",
+  "Recommended session workflow:",
+  "- Start with get_server_info, get_plugin_registry (summary default), platform_capabilities, and targeted preflight_check({ targets }) to verify candidate workers, companion MCPs, and media tools in ~1-2s.",
+  "- Read built-in skills directly over MCP with read_skill({ skillId: 'videocreator-platform' }) and load progressive references on demand via read_skill({ skillId, relativePath }) or browse videocreator://skills before authoring.",
+  "- Delegate isolated parallel work through worker_run (persisted async jobs, Codex -p vc-worker Zero-MCP default, controlled context snapshot, tsconfig.worker.json, file-based output/* delivery, and unified audit).",
+  "- Mandatory ≥3-Proposal Creative Ideation & Thematic World Lens: for every new creative kickoff or structural plan across video, image, 3D modeling, or game (whether authored by the external Brain or delegated via worker_run role='director', directorMode='ideation'), produce at least 3 stylistically and structurally distinct proposals specifying thematicLens, visualWorld, and authoringMode plus 1–3 concise clarifying questions for user lock-in before full production (bypass only for single-shot tweaks, bug fixes, asset imports, or an already user-locked direction). Follow Concept-First, Library-Second: never collapse original cultural/narrative worlds into SaaS cards—use storyboard.themeOverrides, StyleBible, gradient serif subtitles (emphasisGradients + fontFamily='serif'), volumetric/parallax primitives, or hybrid AI+code layering.",
+  "- Discover assets via videocreator://production-presets, videocreator://asset-packs, and search_resource_library (bilingual tokenized weighted search, viewMode='craft_only' for pure craft inspiration without template lock-in, includeSource=true for L2 README/source craft breakdowns, includePreview=true for real PNG image blocks). Validate custom/built-in packs with validate_resource_pack.",
+  "- Iterate visually in seconds with validate_storyboard (returns non-blocking directorAdvisories), render_storyboard_preview_sheet (whole-film contact sheet), and render_shot_still before running render_final (per-shot segment cache auto-enables on ≥120 frames; set showProgressBar=false for duration-shift-resilient segment caching; use write_custom_shots_batch for shared-program TSX validation; sync_audio_timeline supports generateCaptions=true, generateSubtitleCues=true, edge-tts, cloud TTS, and optional offline kokoro-local).",
+  "- Acceptance rule: NEVER claim a video, model, or game check passed without running automatic verification (e.g. verify_qc({ sampleMode: 'per_shot' }) + get_keyframes contact sheet for video, modeling.glb_verify for 3D, or honest Godot checks) and inspecting evidence.",
+  "- After completion, reclaim build artifacts safely with build_report({ projectId, cleanupBuild: true }), cleanup_project_build, or clear_cache.",
+].join("\n");
+
+export function summarizePluginRegistry(snapshot: PluginRegistrySnapshot) {
+  const probeStatus = (category: string, id: string) =>
+    snapshot.probes.find((p) => p.category === category && p.id === id)?.status ?? "unknown";
+  return {
+    mode: snapshot.config.mode,
+    configPath: snapshot.configPath,
+    localOverridePath: snapshot.localOverridePath,
+    hasLocalOverride: snapshot.hasLocalOverride,
+    effectiveWritePath: snapshot.effectiveWritePath,
+    workersEnabled: snapshot.config.workers.enabled,
+    workerRuntimes: snapshot.workerRuntimes,
+    modelRoutingAdvisory: snapshot.modelRoutingAdvisory,
+    tools: snapshot.config.tools.map((t) => ({
+      id: t.id,
+      enabled: t.enabled,
+      required: t.required,
+      category: t.category,
+      status: probeStatus("tools", t.id),
+    })),
+    mcps: snapshot.config.mcps.map((m) => ({
+      id: m.id,
+      enabled: m.enabled,
+      transport: m.transport,
+      status: probeStatus("mcps", m.id),
+    })),
+    diffusionProviders: snapshot.config.diffusionProviders.map((p) => ({
+      id: p.id,
+      enabled: p.enabled,
+      isDefault: p.isDefault,
+      kind: p.kind,
+    })),
+    assetPacks: snapshot.config.assetPacks.map((p) => ({
+      id: p.id,
+      enabled: p.enabled,
+      priority: p.priority,
+      categories: p.categories,
+    })),
+    enabledSkillCount: snapshot.config.skills.filter((s) => s.enabled).length,
+    totalSkillCount: snapshot.config.skills.length,
+    detailHint: "Pass detail='full' for raw plugin config and detailed probe entries.",
+  };
+}
+
+export function jsonText(result: unknown): string {
+  return JSON.stringify(result ?? null, null, 2);
+}
+
+export function unavailable(tool: McpToolName, service: "orchestrator" | "discovery") {
+  return {
+    ok: false,
+    code: "handler_unavailable",
+    tool,
+    message: `The optional ${service} plugin is unavailable or disabled in videocreator.plugins.json.`,
+  };
+}
+
+export function projectShotView(project: ProjectState, shotId: string) {
+  const {
+    storyboard,
+    customShots,
+    shotRenders,
+    shotStills,
+    references,
+    comparisons,
+    latestFinalRender,
+    latestQcId,
+    latestReportId,
+    ...metadata
+  } = project;
+  const shot = storyboard.shots.find((entry) => entry.id === shotId);
+  if (!shot) throw new Error(`Unknown shot '${shotId}' in project '${project.id}'.`);
+  return {
+    ...metadata,
+    storyboard: { ...storyboard, shots: [shot] },
+    customShots: Object.hasOwn(customShots, shotId) ? { [shotId]: customShots[shotId] } : {},
+    shotRenders: Object.hasOwn(shotRenders, shotId) ? { [shotId]: shotRenders[shotId] } : {},
+    shotStills: Object.hasOwn(shotStills, shotId) ? { [shotId]: shotStills[shotId] } : {},
+    references: references.filter((entry) => entry.shotId === shotId),
+    comparisons: comparisons.filter((entry) => entry.shotId === shotId),
+  };
+}
+
+export function readImageFile(filename: string): ImageContent | undefined {
+  if (!fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return;
+  const ext = path.extname(filename).toLowerCase();
+  const mimeType =
+    ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : ext === ".webp" ? "image/webp" : "image/png";
+  try {
+    const descriptor = fs.openSync(filename, "r");
+    try {
+      if (fs.fstatSync(descriptor).size > maxImageBytes) return;
+      const buffer = Buffer.allocUnsafe(maxImageBytes + 1);
+      let bytes = 0;
+      while (bytes < buffer.length) {
+        const read = fs.readSync(descriptor, buffer, bytes, buffer.length - bytes, null);
+        if (read === 0) break;
+        bytes += read;
+      }
+      if (bytes === 0 || bytes > maxImageBytes) return;
+      return {
+        type: "image",
+        data: buffer.subarray(0, bytes).toString("base64"),
+        mimeType,
+      };
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+export function readContainedImage(
+  projectDir: string,
+  relativePath: string,
+): ImageContent | undefined {
+  return readImageFile(resolveContainedPath(projectDir, relativePath));
+}
+
+export interface HostMcpContext {
+  server: McpServer;
+  role: AgentRole;
+  effectiveToolset: PlatformToolSet;
+  ctx: McpScopeContext;
+  boundProjectId?: string;
+  boundShotId?: string;
+  dataRoot: string;
+  repoRoot: string;
+  pluginsConfigPath?: string;
+  handlers?: VideoMcpServerOptions["handlers"];
+  workspace: VideoWorkspace;
+  renderer: VideoRenderer;
+  qcVerifier: QcVerifier;
+  reportBuilder: ReportBuilder;
+  platform: PlatformRuntime;
+  registeredTools: McpToolName[];
+  serverVersion: string;
+  startedAt: string;
+  startSourceFingerprint: string;
+  computeSourceFingerprint: () => string;
+  getRegistry: () => PluginRegistrySnapshot;
+  getRegistryConfig: () => PluginRegistrySnapshot;
+  trackDirectArtifact: (
+    videoProjectId: string,
+    absolutePath: string | undefined,
+    kind: string,
+    metadata?: Record<string, unknown>,
+  ) => void;
+  register: <Shape extends z.ZodRawShape, Output>(
+    name: McpToolName,
+    description: string,
+    shape: Shape,
+    invoke: (input: z.output<z.ZodObject<Shape>>) => Output,
+    toResult?: (output: Awaited<Output>) => CallToolResult,
+  ) => void;
+  assertShotMutationAccess: (projectId: string, shotId: string) => void;
+  projectInput: typeof projectInput;
+  shotInput: typeof shotInput;
+}
+
+const projectInput = { projectId: ProjectIdSchema };
+const shotInput = { ...projectInput, shotId: ShotIdSchema };
+
+// Keep the legacy listTools order even when related tools live in separate modules.
+const directRegistrationOrder = DIRECT_TOOLS.filter((name) => name !== "apply_shot_preset");
+const legacyDirectRegistrationOrder: McpToolName[] = directRegistrationOrder.flatMap<McpToolName>(
+  (name) => (name === "render_manim_scene" ? [name, "apply_shot_preset"] : [name]),
+);
+
+type DirectToolContext = Pick<
+  HostMcpContext,
+  | "getRegistry"
+  | "getRegistryConfig"
+  | "trackDirectArtifact"
+  | "register"
+  | "assertShotMutationAccess"
+  | "projectInput"
+  | "shotInput"
+>;
+
+export function createHostMcpContext(
+  base: Omit<HostMcpContext, keyof DirectToolContext>,
+): HostMcpContext & { registerDirectTools: () => void } {
+  const {
+    server,
+    role,
+    effectiveToolset,
+    ctx,
+    boundProjectId,
+    boundShotId,
+    repoRoot,
+    pluginsConfigPath,
+    platform,
+    registeredTools,
+  } = base;
+  const pendingRegistrations = new Map<McpToolName, () => void>();
+  const getRegistry = () => loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath);
+  const getRegistryConfig = () =>
+    loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath, { skipProbes: true });
+  // Sync configured toolchain paths (ffmpeg / ffprobe / chromium / tts) on server init without blocking on full probes.
+  try {
+    getRegistryConfig();
+  } catch {
+    // Allow server startup even if custom plugins config needs repair via configure_plugins.
+  }
+
+  function resolveLinkedCreationProjectId(videoProjectId: string): string | undefined {
+    const direct = platform.store.getCreationProject(videoProjectId);
+    if (direct) return direct.id;
+    const linked = platform.store
+      .listCreationProjects()
+      .find((entry) =>
+        entry.workspaceRefs.some(
+          (ref) => ref.kind === "video" && ref.workspaceId === videoProjectId,
+        ),
+      );
+    return linked?.id;
+  }
+
+  function trackDirectArtifact(
+    videoProjectId: string,
+    absolutePath: string | undefined,
+    kind: string,
+    metadata: Record<string, unknown> = {},
+  ): void {
+    if (!absolutePath || !fs.existsSync(absolutePath)) return;
+    const creationProjectId = resolveLinkedCreationProjectId(videoProjectId);
+    if (!creationProjectId) return;
+    platform.artifacts.registerDirectArtifact({
+      projectId: creationProjectId,
+      sourcePath: absolutePath,
+      kind,
+      filename: path.basename(absolutePath),
+      metadata: { videoProjectId, ...metadata },
+    });
+  }
+
+  function register<Shape extends z.ZodRawShape, Output>(
+    name: McpToolName,
+    description: string,
+    shape: Shape,
+    invoke: (input: z.output<z.ZodObject<Shape>>) => Output,
+    toResult?: (output: Awaited<Output>) => CallToolResult,
+  ): void {
+    if (!isToolAllowedForSession(role, effectiveToolset, name)) return;
+    if (pendingRegistrations.has(name)) throw new Error(`Duplicate direct tool '${name}'`);
+    pendingRegistrations.set(name, () => {
+      const inputSchema = z.object(shape);
+      server.registerTool(name, { description, inputSchema }, async (input) => {
+        try {
+          const output = await invoke(input);
+          return toResult
+            ? toResult(output)
+            : { content: [{ type: "text", text: jsonText(output) }] };
+        } catch (error) {
+          return buildMcpErrorResult(error, name);
+        }
+      });
+      registeredTools.push(name);
+    });
+  }
+
+  function assertShotMutationAccess(projectId: string, shotId: string): void {
+    assertScopeAccess(ctx, projectId, shotId);
+    if (role === "shot_coder" && (boundProjectId === undefined || boundShotId === undefined)) {
+      throw new ScopeViolationError(
+        "The shot_coder role requires a bound project and shot to write or render custom shots.",
+      );
+    }
+  }
+
+  return {
+    ...base,
+    getRegistry,
+    getRegistryConfig,
+    trackDirectArtifact,
+    register,
+    assertShotMutationAccess,
+    projectInput,
+    shotInput,
+    registerDirectTools: () => {
+      for (const name of legacyDirectRegistrationOrder) pendingRegistrations.get(name)?.();
+      pendingRegistrations.clear();
+    },
+  };
+}

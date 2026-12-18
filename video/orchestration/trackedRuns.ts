@@ -9,8 +9,8 @@ import {
   ThemeIdSchema,
   WorkerAttemptRecordSchema,
 } from "../contracts/index.js";
+import type { ControlPlaneStore } from "../core/controlStore.js";
 import { RevisionConflictError } from "../core/workspace.js";
-import type { ControlPlaneStore } from "../server/store.js";
 import type { PipelineOrchestrator } from "./orchestrator.js";
 
 const text = z.string().trim().min(1);

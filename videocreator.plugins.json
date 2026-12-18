@@ -333,6 +333,51 @@
         "review"
       ],
       "description": "Stateless multimodal contact-sheet review checklist for catching visual, layout, and timing defects."
+    },
+    {
+      "id": "visual-series-designer",
+      "name": "visual-series-designer",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "presets/skills/visual-series-designer/SKILL.md",
+      "tags": [
+        "visual",
+        "series",
+        "cover",
+        "poster",
+        "static"
+      ],
+      "description": "Track A progressive designer for multi-page visual series, social cards, and covers with two-stage contact-sheet gating, role-isolated references, and exact HTML Safe-Zone typography."
+    },
+    {
+      "id": "cinematic-action-prompt",
+      "name": "cinematic-action-prompt",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "presets/skills/cinematic-action-prompt/SKILL.md",
+      "tags": [
+        "cinematic",
+        "action",
+        "prompt",
+        "i2v",
+        "storyboard"
+      ],
+      "description": "Track B director skill for high-tension AI video, action, and epic short films using 3-block prompt compilation, 6-level impact macros across 5 skins, and locked-camera fast-slow-fast tension-keyframe I2V."
+    },
+    {
+      "id": "narrative-storytelling",
+      "name": "narrative-storytelling",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "presets/skills/narrative-storytelling/SKILL.md",
+      "tags": [
+        "narrative",
+        "storytelling",
+        "fast-cut",
+        "beat-sync",
+        "cinema-subtitles"
+      ],
+      "description": "Director skill for 60-180s fast-cut micro-narrative short films with 6s Cold Open hooks, project-level reference/beat pre-import, multi-color cinema_clean subtitles, prop continuity, and silence-before-drop climax rhythm."
     }
   ],
   "engines": [

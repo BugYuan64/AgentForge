@@ -3,11 +3,17 @@ import path from "node:path";
 import { z } from "zod";
 import type { AssetPackPlugin } from "../contracts/plugins.js";
 import type { AssetRecord, ProjectState } from "../contracts/project.js";
+import type {
+  ResourceDomain,
+  ResourceModuleMapEntry,
+  ResourceReuseMode,
+} from "../contracts/resourceCatalog.js";
 import { probeAudioDurationSec } from "./audio.js";
 import type { IVideoWorkspace } from "./interfaces.js";
 import { embedMaterial } from "./modelMaterial.js";
 import { normalizeSafeRelativePath, PathSecurityError, resolveContainedPath } from "./paths.js";
 import {
+  createResourceQuery,
   findPreset,
   isCommercialSafe,
   type LibraryImportOptions,
@@ -33,6 +39,12 @@ export interface ResourceLibrarySearchOptions extends LibraryOptions {
   limit?: number;
   offset?: number;
   itemId?: string;
+  includeSource?: boolean;
+  sourceFile?: string;
+  includePreview?: boolean;
+  reuseMode?: ResourceReuseMode;
+  domain?: ResourceDomain;
+  viewMode?: "full" | "craft_only";
 }
 
 export interface ResourceLibrarySummaryItem {
@@ -63,6 +75,51 @@ export interface ResourceLibrarySummaryItem {
   svgFiles: string[];
   browserQa?: { mode?: string; passed?: boolean | null };
   notes?: string;
+  whyItShines?: string[];
+  moduleMap?: ResourceModuleMapEntry[];
+  extractablePatterns?: string[];
+  reuseModes?: ResourceReuseMode[];
+  searchKeywordsZh?: string[];
+  domains?: ResourceDomain[];
+  tags?: string[];
+  techStack?: string[];
+  readme?: string;
+  sourceFiles?: string[];
+  selectedSource?: { path: string; content: string; truncated: boolean };
+  previewAbsolutePath?: string;
+}
+
+export type ResourceLibraryCraftViewItem = Pick<
+  ResourceLibrarySummaryItem,
+  | "id"
+  | "rank"
+  | "category"
+  | "title"
+  | "license"
+  | "commercialSafe"
+  | "priorityScore"
+  | "readme"
+  | "sourceFiles"
+  | "selectedSource"
+  | "previewAbsolutePath"
+> &
+  Required<
+    Pick<
+      ResourceLibrarySummaryItem,
+      | "whyItShines"
+      | "moduleMap"
+      | "extractablePatterns"
+      | "reuseModes"
+      | "searchKeywordsZh"
+      | "domains"
+    >
+  >;
+
+interface ResourceLibrarySearchResult<Item> {
+  totalProjects: number;
+  matchedCount: number;
+  items: Item[];
+  nextOffset: number | undefined;
 }
 
 type ImportableFiles = Pick<ResourceLibrarySummaryItem, "glbFiles" | "svgFiles">;
@@ -76,12 +133,14 @@ type LibraryProject = Omit<
   | "packId"
   | "packName"
   | "installed"
+  | "readme"
+  | "sourceFiles"
+  | "selectedSource"
+  | "previewAbsolutePath"
 > & {
   commercialSafe?: boolean;
   priorityScore: { total: number };
   videoCreatorIntegration: { recommendedUse: string; notes?: string };
-  tags?: string[];
-  techStack?: string[];
 };
 type PackedLibraryProject = LibraryProject &
   Required<Pick<ResourceLibrarySummaryItem, "packId" | "packName">>;
@@ -204,24 +263,34 @@ export function builtScene(repoRoot: string, id: string) {
   return { entry, options };
 }
 
-function discoverFiles(directory: string): ImportableFiles {
-  const glbFiles: string[] = [];
-  const svgFiles: string[] = [];
-  function walk(relativeDir: string): void {
-    const target = resolveContainedPath(directory, relativeDir);
+function* walkSourceFiles(directory: string): Generator<string> {
+  function* walk(relativeDir: string): Generator<string> {
+    const target = resolveContainedPath(directory, safeFilePath(relativeDir));
     if (!fileStat(target)?.isDirectory()) return;
     for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
       const relativeFile = `${relativeDir}/${entry.name}`;
       if (entry.isDirectory()) {
-        walk(relativeFile);
+        yield* walk(relativeFile);
       } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if (ext === ".glb" || ext === ".gltf") glbFiles.push(relativeFile);
-        if (ext === ".svg") svgFiles.push(relativeFile);
+        yield relativeFile;
       }
     }
   }
-  walk("source");
+  try {
+    yield* walk("source");
+  } catch (error) {
+    if (!(error instanceof PathSecurityError)) throw error;
+  }
+}
+
+function discoverFiles(directory: string | undefined): ImportableFiles {
+  const glbFiles: string[] = [];
+  const svgFiles: string[] = [];
+  for (const relativeFile of directory ? walkSourceFiles(directory) : []) {
+    const ext = path.extname(relativeFile).toLowerCase();
+    if (ext === ".glb" || ext === ".gltf") glbFiles.push(relativeFile);
+    if (ext === ".svg") svgFiles.push(relativeFile);
+  }
   return { glbFiles: glbFiles.sort(), svgFiles: svgFiles.sort() };
 }
 
@@ -264,12 +333,116 @@ function fileStat(filename: string) {
   }
 }
 
+const readmeLimit = 24 * 1024;
+const sourceLimit = 16 * 1024;
+const readmeTruncationNote = "\n\n[README truncated at 24 KiB.]";
+const primaryTextFile = /\.(html|ts|tsx|js|glsl|py|json|css|gd)$/i;
+
+function readBoundedText(filename: string, limit: number, truncationNote = "") {
+  const stat = fileStat(filename);
+  if (!stat?.isFile()) return undefined;
+  const fd = fs.openSync(filename, "r");
+  try {
+    const buffer = Buffer.alloc(limit + 1);
+    let bytesRead = 0;
+    while (bytesRead < buffer.length) {
+      const read = fs.readSync(fd, buffer, bytesRead, buffer.length - bytesRead, null);
+      if (read === 0) break;
+      bytesRead += read;
+    }
+    const truncated = bytesRead > limit;
+    const byteEnd = truncated ? limit - Buffer.byteLength(truncationNote) : bytesRead;
+    const bytes = buffer.subarray(0, byteEnd);
+    if (bytes.includes(0)) return undefined;
+    try {
+      // A streaming decode discards a partial UTF-8 character at the truncation boundary.
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes, {
+        stream: truncated,
+      });
+      return { content: content + (truncated ? truncationNote : ""), truncated };
+    } catch {
+      return undefined;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function optionalLibraryFile<T>(resolve: () => T): T | undefined {
+  try {
+    return resolve();
+  } catch (error) {
+    if (
+      !(error instanceof PathSecurityError) &&
+      !["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+    )
+      throw error;
+    return undefined;
+  }
+}
+
+function projectRelativeFile(project: PackedLibraryProject, file: string): string {
+  const relativeDir = libraryRelativePath(project.relativeDir);
+  const relativeFile = libraryRelativePath(file);
+  if (relativeFile.startsWith(`${relativeDir}/`)) return relativeFile.slice(relativeDir.length + 1);
+  if (/^presets\/library\//i.test(file.replaceAll("\\", "/"))) {
+    throw new PathSecurityError("File is outside the library project directory");
+  }
+  return relativeFile;
+}
+
+function librarySourceDetails(
+  project: PackedLibraryProject,
+  directory: string,
+  sourceFile?: string,
+): Pick<ResourceLibrarySummaryItem, "readme" | "sourceFiles" | "selectedSource"> {
+  const readme = optionalLibraryFile(() =>
+    readBoundedText(
+      resolveContainedPath(directory, "README.md"),
+      readmeLimit,
+      readmeTruncationNote,
+    ),
+  )?.content;
+  const sourceFiles = [...walkSourceFiles(directory)]
+    .map((file) => file.slice("source/".length))
+    .sort()
+    .slice(0, 80);
+  const selectedSource = optionalLibraryFile(() => {
+    if (sourceFile !== undefined) {
+      const relativeFile = safeFilePath(sourceFile);
+      const filename = resolveContainedPath(directory, `source/${relativeFile}`);
+      const text = readBoundedText(filename, sourceLimit);
+      return text && { path: relativeFile, ...text };
+    }
+    if (!project.entryPoint || !primaryTextFile.test(project.entryPoint)) return undefined;
+    const relativeFile = projectRelativeFile(project, project.entryPoint);
+    const filename = resolveContainedPath(directory, relativeFile);
+    if ((fileStat(filename)?.size ?? 0) > sourceLimit) return undefined;
+    const text = readBoundedText(filename, sourceLimit);
+    if (!text || text.truncated) return undefined;
+    return { path: relativeFile.replace(/^source\//, ""), ...text };
+  });
+  return { readme, sourceFiles, selectedSource };
+}
+
+export function searchResourceLibrary(
+  repoRoot: string,
+  options: ResourceLibrarySearchOptions & { viewMode: "craft_only" },
+): ResourceLibrarySearchResult<ResourceLibraryCraftViewItem>;
+export function searchResourceLibrary(
+  repoRoot: string,
+  options?: ResourceLibrarySearchOptions & { viewMode?: "full" },
+): ResourceLibrarySearchResult<ResourceLibrarySummaryItem>;
+export function searchResourceLibrary(
+  repoRoot: string,
+  options: ResourceLibrarySearchOptions,
+): ResourceLibrarySearchResult<ResourceLibrarySummaryItem | ResourceLibraryCraftViewItem>;
 export function searchResourceLibrary(
   repoRoot: string,
   options: ResourceLibrarySearchOptions = {},
-) {
+): ResourceLibrarySearchResult<ResourceLibrarySummaryItem | ResourceLibraryCraftViewItem> {
   const { projects, totalProjects } = loadLibrary(repoRoot, options);
-  const query = options.query?.trim().toLowerCase();
+  const scoreQuery = createResourceQuery(options.query, false);
   const category = options.category?.trim().toLowerCase();
   const license = options.license?.trim().toLowerCase();
   const use = options.recommendedUse?.trim().toLowerCase();
@@ -277,91 +450,171 @@ export function searchResourceLibrary(
   const limit = Number.isNaN(requestedLimit)
     ? 12
     : Math.max(0, Math.min(40, Math.trunc(requestedLimit)));
-  let matchedCount = 0;
-  const items: ResourceLibrarySummaryItem[] = [];
   const offset = options.offset ?? 0;
   const selected =
     options.itemId && projects.length ? selectLibraryProject(projects, options.itemId) : undefined;
-  for (const project of projects) {
-    if (selected && project !== selected) continue;
+  const matches = [];
+  for (const project of selected ? [selected] : projects) {
     const { recommendedUse = "", notes } = project.videoCreatorIntegration ?? {};
     const commercialSafe = isCommercialSafe(project);
     if (category && category !== project.category?.toLowerCase()) continue;
     if (license && license !== project.license?.toLowerCase()) continue;
     if (use && use !== recommendedUse.toLowerCase()) continue;
     if (options.commercialSafeOnly && !commercialSafe) continue;
-    if (
-      query &&
-      ![
-        project.id,
-        project.title,
+    if (options.reuseMode && !project.reuseModes?.includes(options.reuseMode)) continue;
+    if (options.domain && !project.domains?.includes(options.domain)) continue;
+    const score = scoreQuery?.([
+      [12, project.id, ...(project.searchKeywordsZh ?? [])],
+      [6, project.title, ...(project.whyItShines ?? []), ...(project.extractablePatterns ?? [])],
+      [
+        3,
+        ...(project.moduleMap ?? []).flatMap(({ module, role, files }) => [module, role, ...files]),
+        ...(project.tags ?? []),
+        ...(project.techStack ?? []),
         project.creator,
         project.category,
         project.modelOrigin,
         recommendedUse,
-        notes,
-        ...(project.tags ?? []),
-        ...(project.techStack ?? []),
-      ].some((field) => field?.toLowerCase().includes(query))
-    )
+        ...(project.reuseModes ?? []),
+      ],
+      [1, notes],
+    ]);
+    if (scoreQuery && score === undefined) continue;
+    const checkedFiles =
+      options.hasGlb === undefined
+        ? undefined
+        : (() => {
+            const directory = installedLibraryProjectDir(project);
+            return { directory, importable: discoverFiles(directory) };
+          })();
+    if (checkedFiles && Boolean(checkedFiles.importable.glbFiles.length) !== options.hasGlb)
       continue;
-    const withinPage = matchedCount >= offset && items.length < limit;
-    const shouldDiscover = options.hasGlb !== undefined || withinPage;
-    const directory = shouldDiscover ? installedLibraryProjectDir(project) : undefined;
-    const importable = directory ? discoverFiles(directory) : { glbFiles: [], svgFiles: [] };
-    if (options.hasGlb !== undefined && Boolean(importable.glbFiles.length) !== options.hasGlb)
-      continue;
-    matchedCount++;
-    if (!withinPage) continue;
-    const {
-      rank,
-      id,
-      title,
-      creator,
-      modelOrigin,
-      entryPoint,
-      previewImage,
-      relativeDir,
-      packId,
-      packName,
-      browserQa,
-    } = project;
-    const builtin = libraryLocations.get(project)?.source === "builtin_library";
-    const built = builtin ? builtScene(repoRoot, id) : undefined;
-    items.push({
-      rank,
-      id,
-      category: project.category,
-      title,
-      creator,
-      modelOrigin,
-      license: project.license,
+    matches.push({
+      project,
       commercialSafe,
-      priorityScore: project.priorityScore?.total ?? 0,
       recommendedUse,
-      entryPoint,
-      previewImage,
-      relativeDir,
-      packId,
-      packName,
-      installed: directory !== undefined,
-      recording:
-        builtin && Object.hasOwn(cleanSceneCanvases, id)
-          ? { libraryItemId: id, clean: true, frameMode: "renderAt" }
-          : built
-            ? { libraryItemId: id, built: true, ...built.options }
-            : undefined,
-      glbFiles: importable.glbFiles,
-      svgFiles: importable.svgFiles,
-      browserQa: browserQa && { mode: browserQa.mode, passed: browserQa.passed },
       notes,
+      score: score ?? 0,
+      checkedFiles,
     });
   }
+  if (scoreQuery) {
+    matches.sort(
+      (a, b) =>
+        b.score - a.score ||
+        (b.project.priorityScore?.total ?? 0) - (a.project.priorityScore?.total ?? 0) ||
+        (a.project.rank ?? Infinity) - (b.project.rank ?? Infinity),
+    );
+  }
+  const craftOnly = options.viewMode === "craft_only";
+  const items = matches
+    .slice(Math.max(0, offset), Math.max(0, offset) + limit)
+    .map<ResourceLibrarySummaryItem | ResourceLibraryCraftViewItem>(
+      ({ project, commercialSafe, recommendedUse, notes, checkedFiles }) => {
+        const directory = checkedFiles
+          ? checkedFiles.directory
+          : installedLibraryProjectDir(project);
+        const {
+          rank,
+          id,
+          title,
+          creator,
+          modelOrigin,
+          entryPoint,
+          previewImage,
+          relativeDir,
+          packId,
+          packName,
+          browserQa,
+          whyItShines,
+          moduleMap,
+          extractablePatterns,
+          reuseModes,
+          searchKeywordsZh,
+          domains,
+          tags,
+          techStack,
+        } = project;
+        const previewAbsolutePath =
+          directory && previewImage && (options.includePreview || (!craftOnly && selected))
+            ? optionalLibraryFile(() => {
+                const filename = resolveContainedPath(
+                  directory,
+                  projectRelativeFile(project, previewImage),
+                );
+                return fileStat(filename)?.isFile() ? filename : undefined;
+              })
+            : undefined;
+        const sourceDetails =
+          directory && selected && options.includeSource
+            ? librarySourceDetails(project, directory, options.sourceFile)
+            : undefined;
+        if (craftOnly) {
+          return {
+            id,
+            rank,
+            category: project.category,
+            title,
+            license: project.license,
+            commercialSafe,
+            priorityScore: project.priorityScore?.total ?? 0,
+            whyItShines: whyItShines ?? [],
+            moduleMap: moduleMap ?? [],
+            extractablePatterns: extractablePatterns ?? [],
+            reuseModes: reuseModes ?? [],
+            searchKeywordsZh: searchKeywordsZh ?? [],
+            domains: domains ?? [],
+            ...(previewAbsolutePath && { previewAbsolutePath }),
+            ...sourceDetails,
+          };
+        }
+        const importable = checkedFiles?.importable ?? discoverFiles(directory);
+        const builtin = libraryLocations.get(project)?.source === "builtin_library";
+        const built = builtin ? builtScene(repoRoot, id) : undefined;
+        return {
+          rank,
+          id,
+          category: project.category,
+          title,
+          creator,
+          modelOrigin,
+          license: project.license,
+          commercialSafe,
+          priorityScore: project.priorityScore?.total ?? 0,
+          recommendedUse,
+          entryPoint,
+          previewImage,
+          relativeDir,
+          packId,
+          packName,
+          installed: directory !== undefined,
+          recording:
+            builtin && Object.hasOwn(cleanSceneCanvases, id)
+              ? { libraryItemId: id, clean: true, frameMode: "renderAt" }
+              : built
+                ? { libraryItemId: id, built: true, ...built.options }
+                : undefined,
+          ...importable,
+          browserQa: browserQa && { mode: browserQa.mode, passed: browserQa.passed },
+          notes,
+          whyItShines,
+          moduleMap,
+          extractablePatterns,
+          reuseModes,
+          searchKeywordsZh,
+          domains,
+          tags,
+          techStack,
+          ...(previewAbsolutePath && { previewAbsolutePath }),
+          ...sourceDetails,
+        };
+      },
+    );
   return {
     totalProjects,
-    matchedCount,
+    matchedCount: matches.length,
     items,
-    nextOffset: offset + items.length < matchedCount ? offset + items.length : undefined,
+    nextOffset: offset + items.length < matches.length ? offset + items.length : undefined,
   };
 }
 

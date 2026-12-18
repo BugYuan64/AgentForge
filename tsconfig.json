@@ -18,19 +18,17 @@
     "types": ["node"]
   },
   "include": [
+    "host/**/*.ts",
     "platform/**/*.ts",
     "adapters/**/*.ts",
     "video/**/*.ts",
     "video/**/*.tsx",
-    "studio/src/**/*.ts",
-    "studio/src/**/*.tsx",
     "tests-ts/**/*.ts",
     "tests-ts/**/*.tsx"
   ],
   "exclude": [
     "node_modules",
     "dist",
-    "studio/dist",
     ".local",
     ".venv",
     "src",

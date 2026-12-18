@@ -3,7 +3,8 @@ import path from "node:path";
 import { z } from "zod";
 import type { AssetPackPlugin } from "../contracts/plugins.js";
 import { AssetRecordSchema } from "../contracts/project.js";
-import { resolveContainedPath } from "./paths.js";
+import type { AudioEnergyCurve, ResourceDomain } from "../contracts/resourceCatalog.js";
+import { PathSecurityError, resolveContainedPath } from "./paths.js";
 import { buildDefaultAssetPacks, getActiveAssetPacks } from "./pluginRegistry.js";
 
 // Binary media becomes a project asset. Recipes are read or rendered by their dedicated tools.
@@ -113,6 +114,15 @@ export interface ProductionPreset {
   plugins?: { cnr_id?: string; aux_id?: string; nodeTypes: string[] }[];
   sha256?: string;
   commercialSafe?: boolean;
+  summary?: string;
+  whyGood?: string;
+  tags?: string[];
+  tagsZh?: string[];
+  domains?: ResourceDomain[];
+  previewImage?: string;
+  bpm?: number;
+  mood?: string[];
+  energyCurve?: AudioEnergyCurve;
 }
 
 export const commercialLicenses = new Set(["MIT", "Apache-2.0", "CC0-1.0", "OFL-1.1"]);
@@ -259,6 +269,96 @@ export function presetInventory(repoRoot: string, options?: AssetPackOptions) {
   }));
 }
 
+// Keep CJK phrases together while splitting words at punctuation and script boundaries.
+const cjkRun = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
+const searchWords = /[\p{L}\p{N}\p{M}]+/gu;
+const normalizeSearchText = (text: string) => text.normalize("NFKC").trim().toLowerCase();
+
+function tokenizeSearch(text: string): string[] {
+  return text.replace(cjkRun, " $& ").match(searchWords) ?? [];
+}
+
+function cjkBigrams(text: string): string[] {
+  return [...text.matchAll(cjkRun)].flatMap(([run]) => {
+    const characters = [...run];
+    return characters.slice(1).map((character, index) => characters[index] + character);
+  });
+}
+
+export function createResourceQuery(query?: string, splitOnPunctuation = true) {
+  const phrase = normalizeSearchText(query ?? "");
+  const words = splitOnPunctuation ? tokenizeSearch(phrase) : phrase.split(/\s+/).filter(Boolean);
+  const terms = [...new Set(words)].map((text) => ({ text, bigrams: cjkBigrams(text) }));
+  if (!terms.length) return undefined;
+
+  return (fields: ReadonlyArray<readonly [number, ...(string | undefined)[]]>) => {
+    const scores = terms.map(() => 0);
+    const secondary = terms.map(() => 0);
+    let phraseScore = 0;
+    for (const [weight, ...values] of fields) {
+      const tierBest = terms.map(() => 0);
+      for (const value of values) {
+        if (typeof value !== "string") continue;
+        const text = normalizeSearchText(value);
+        const fieldWords = tokenizeSearch(text);
+        const bigrams = cjkBigrams(text);
+        if (terms.length > 1 && text === phrase) phraseScore = Math.max(phraseScore, weight * 4);
+        for (const [index, term] of terms.entries()) {
+          let score = 0;
+          if (text === term.text) score = weight * 4;
+          else if (fieldWords.includes(term.text)) score = weight * 3;
+          else if (text.includes(term.text)) score = weight * 2;
+          else if (
+            term.bigrams.length > 0 &&
+            term.bigrams.every((bigram) => bigrams.includes(bigram))
+          )
+            score = weight;
+          if (score > 0) {
+            if (score > (scores[index] ?? 0)) {
+              if ((scores[index] ?? 0) > 0) {
+                secondary[index] = Math.min(
+                  weight,
+                  (secondary[index] ?? 0) + Math.max(1, Math.floor((scores[index] ?? 0) * 0.1)),
+                );
+              }
+              scores[index] = score;
+            } else if (score > (tierBest[index] ?? 0) || (tierBest[index] ?? 0) > 0) {
+              secondary[index] = Math.min(
+                12,
+                (secondary[index] ?? 0) + Math.max(1, Math.floor(score * 0.08)),
+              );
+            }
+            tierBest[index] = Math.max(tierBest[index] ?? 0, score);
+          }
+        }
+      }
+    }
+    return scores.every((score) => score > 0)
+      ? scores.reduce((sum, score, index) => sum + score + (secondary[index] ?? 0), phraseScore)
+      : undefined;
+  };
+}
+
+function resolvePresetSearchPreview(
+  repoRoot: string,
+  source: PresetSource,
+  item: ProductionPreset,
+) {
+  const image = item.previewImage?.replaceAll("\\", "/");
+  if (!image || /[. ](?:\/|$)|[<>"|?*\x00-\x1f]/.test(image)) return undefined;
+  try {
+    const filename = resolvePresetFile(repoRoot, source, item, image);
+    return fs.statSync(filename, { throwIfNoEntry: false })?.isFile() ? filename : undefined;
+  } catch (error) {
+    if (
+      !(error instanceof PathSecurityError) &&
+      (error as NodeJS.ErrnoException).code !== "ENOTDIR"
+    )
+      throw error;
+    return undefined;
+  }
+}
+
 export function searchPresets(
   repoRoot: string,
   options: AssetPackOptions & {
@@ -274,51 +374,64 @@ export function searchPresets(
     hasGlb?: boolean;
     recommendedUse?: string;
     includeSource?: boolean;
+    includePreview?: boolean;
+    domain?: ResourceDomain;
+    mood?: string;
   },
 ) {
   const { source, itemId, limit = 12, offset = 0 } = options;
-  const terms = options.query?.toLowerCase().trim().split(/\s+/) ?? [];
+  const scoreQuery = createResourceQuery(options.query);
+  const mood = normalizeSearchText(options.mood ?? "");
   const sources = source === "all" ? presetSources : [source];
-  const matches = sources.flatMap((category) =>
-    loadPresets(repoRoot, category, options)
-      .filter((item) => {
-        if (options.packId && item.packId !== options.packId) return false;
-        if (itemId && item.id !== itemId) return false;
-        if (options.commercialSafeOnly && !item.commercialSafe) return false;
-        if (options.hasGlb !== undefined && options.hasGlb !== item.relativePath.endsWith(".glb"))
-          return false;
-        if (options.license && item.license.toLowerCase() !== options.license.toLowerCase())
-          return false;
-        if (options.category && ![category, item.category, item.kind].includes(options.category))
-          return false;
-        const text = [
-          category,
-          item.id,
-          item.name,
-          item.creator,
-          item.provider,
-          item.family,
-          item.category,
-          item.kind,
-          item.origin,
-          ...(item.models ?? []).map((model) => model.name),
-          ...(item.undeclaredModels ?? []).map((model) => model.name),
-          ...(item.plugins ?? []).flatMap((plugin) => [
-            plugin.cnr_id,
-            plugin.aux_id,
-            ...plugin.nodeTypes,
-          ]),
-          ...item.useCases,
-        ]
-          .join(" ")
-          .toLowerCase();
-        return (
-          terms.every((term) => text.includes(term)) &&
-          (!options.recommendedUse || text.includes(options.recommendedUse.toLowerCase()))
-        );
-      })
-      .map((item) => ({ category, item })),
-  );
+  const matches: { category: PresetSource; item: ProductionPreset; score: number }[] = [];
+  for (const category of sources) {
+    for (const item of loadPresets(repoRoot, category, options)) {
+      if (options.packId && item.packId !== options.packId) continue;
+      if (itemId && item.id !== itemId) continue;
+      if (options.commercialSafeOnly && !item.commercialSafe) continue;
+      if (options.hasGlb !== undefined && options.hasGlb !== item.relativePath.endsWith(".glb"))
+        continue;
+      if (options.license && item.license.toLowerCase() !== options.license.toLowerCase()) continue;
+      if (options.category && ![category, item.category, item.kind].includes(options.category))
+        continue;
+      if (options.domain && !item.domains?.includes(options.domain)) continue;
+      if (mood && !item.mood?.some((value) => normalizeSearchText(value).includes(mood))) continue;
+      const standard = [
+        item.creator,
+        item.provider,
+        item.family,
+        item.category,
+        item.kind,
+        item.origin,
+        ...(item.models ?? []).map((model) => model.name),
+        ...(item.undeclaredModels ?? []).map((model) => model.name),
+        ...(item.plugins ?? []).flatMap((plugin) => [
+          plugin.cnr_id,
+          plugin.aux_id,
+          ...(plugin.nodeTypes ?? []),
+        ]),
+      ];
+      if (options.recommendedUse) {
+        const text = [category, item.id, item.name, ...standard, ...item.useCases].join(" ");
+        if (!text.toLowerCase().includes(options.recommendedUse.toLowerCase())) continue;
+      }
+      const score = scoreQuery?.([
+        [12, item.id, ...(item.tags ?? []), ...(item.tagsZh ?? [])],
+        [6, item.name, item.summary, item.whyGood, ...item.useCases, ...(item.mood ?? [])],
+        [3, category, ...standard],
+      ]);
+      if (scoreQuery && score === undefined) continue;
+      matches.push({ category, item, score: score ?? 0 });
+    }
+  }
+  if (scoreQuery) {
+    matches.sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.category.localeCompare(b.category) ||
+        a.item.id.localeCompare(b.item.id),
+    );
+  }
   const items = matches.slice(offset, offset + limit).map(({ category, item }) => {
     const summary = {
       source: category,
@@ -336,6 +449,14 @@ export function searchPresets(
       license: item.license,
       commercialSafe: item.commercialSafe,
       useCases: item.useCases,
+      summary: item.summary,
+      whyGood: item.whyGood,
+      tagsZh: item.tagsZh,
+      domains: item.domains,
+      bpm: item.bpm,
+      mood: item.mood,
+      energyCurve: item.energyCurve,
+      previewImage: item.previewImage,
       action: actions[category],
     };
     if (!itemId) return summary;
@@ -346,7 +467,10 @@ export function searchPresets(
         (category === "workflows" && path.extname(recipe) === ".json"))
         ? fs.readFileSync(resolvePresetFile(repoRoot, category, item, recipe), "utf8")
         : undefined;
-    return { ...item, ...summary, code };
+    const previewAbsolutePath = options.includePreview
+      ? resolvePresetSearchPreview(repoRoot, category, item)
+      : undefined;
+    return { ...item, ...summary, code, ...(previewAbsolutePath && { previewAbsolutePath }) };
   });
   return {
     matchedCount: matches.length,

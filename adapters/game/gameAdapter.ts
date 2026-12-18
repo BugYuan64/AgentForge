@@ -2,8 +2,14 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  findGodotTemplateVersions,
+  getActiveToolConfig,
+  resolveRuntimeToolCommand,
+} from "../../platform/config/index.js";
 import type {
   AdapterEnvironmentProbe,
+  AdapterProbeOptions,
   AdapterTaskContext,
   AdapterTaskExecutionResult,
   AdapterToolProbe,
@@ -19,7 +25,7 @@ import type {
 import { sha256Buffer } from "../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../platform/core/workspaceRegistry.js";
-import { getActiveToolConfig, resolveRuntimeToolCommand } from "../../video/core/pluginRegistry.js";
+import { buildSafeSpawnInvocation } from "../../platform/workers/processUtils.js";
 import {
   buildGodotProjectConfig,
   type GodotProjectPatch,
@@ -64,14 +70,13 @@ function defaultTemplatesDir(): string {
 const missingGodot = "Godot 4.x binary not configured or not found on PATH";
 const noDisplaySession = "No display session available";
 
-function resolveGodotSpawn(command: string, args: string[]): { file: string; args: string[] } {
-  if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(command)) {
-    return {
-      file: process.env.ComSpec || "cmd.exe",
-      args: ["/d", "/c", command, ...args],
-    };
-  }
-  return { file: command, args };
+function resolveGodotSpawn(command: string, args: string[]) {
+  const invocation = buildSafeSpawnInvocation(command, args);
+  return {
+    file: invocation.command,
+    args: invocation.args,
+    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+  };
 }
 
 function probeGodot(options: GodotProbeOptions): AdapterToolProbe {
@@ -84,6 +89,7 @@ function probeGodot(options: GodotProbeOptions): AdapterToolProbe {
     const result = spawnSync(invocation.file, invocation.args, {
       encoding: "utf8",
       windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       timeout: 10_000,
     });
     if (result.error || result.status !== 0) continue;
@@ -149,6 +155,12 @@ func _initialize() -> void:
     const invocation = resolveGodotSpawn(command, [
       "--path",
       root,
+      "--position",
+      "-32000,-32000",
+      "--resolution",
+      "1x1",
+      "--audio-driver",
+      "Dummy",
       "--quit-after",
       "1",
       "--script",
@@ -157,6 +169,7 @@ func _initialize() -> void:
     const run = spawnSync(invocation.file, invocation.args, {
       encoding: "utf8",
       windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       timeout: 10_000,
     });
     const result = summarizeGraphicalRun(
@@ -201,30 +214,13 @@ function probeExportTemplates(options: GodotProbeOptions, godot = probeGodot(opt
       configured ||
       defaultTemplatesDir(),
   );
-  let versions: string[] = [];
-  let directoryDetail = "";
-  try {
-    versions = fs
-      .readdirSync(templatesDir, { withFileTypes: true })
-      .filter(
-        (entry) =>
-          entry.isDirectory() ||
-          (entry.isSymbolicLink() &&
-            fs
-              .statSync(path.join(templatesDir, entry.name), { throwIfNoEntry: false })
-              ?.isDirectory()),
-      )
-      .map((entry) => entry.name)
-      .sort();
-  } catch (error) {
-    directoryDetail = `Export templates directory unavailable at '${templatesDir}': ${error instanceof Error ? error.message : String(error)}`;
-  }
+  const versions = findGodotTemplateVersions(templatesDir);
   const versionMatch = godot.version !== undefined && versions.includes(godot.version);
   const detail = versionMatch
-    ? `Found exact Godot export template '${godot.version}'`
+    ? `Found non-empty Godot export templates for '${godot.version}'; the export preset must match an installed platform and architecture`
     : godot.version
-      ? `Expected template '${godot.version}', found [${versions.join(", ")}]. ${directoryDetail}`.trim()
-      : `Cannot match export templates without a Godot 4.x version. ${directoryDetail}`.trim();
+      ? `Expected template '${godot.version}', found [${versions.join(", ")}]. Install non-empty export templates under '${templatesDir}'.`
+      : "Cannot match export templates without a Godot 4.x version";
   return {
     godot,
     exportTemplates: {
@@ -455,6 +451,7 @@ function runGodot(
     const child = spawn(invocation.file, invocation.args, {
       signal,
       windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -613,20 +610,42 @@ export class GameDomainAdapter implements DomainAdapter {
     private readonly deps: { repoRoot: string; dataRoot: string; probeOptions?: GodotProbeOptions },
   ) {}
 
-  probe(): AdapterEnvironmentProbe {
-    const probe = probeGodotEnvironment(this.deps.probeOptions);
+  probe(request?: AdapterProbeOptions): AdapterEnvironmentProbe {
+    const requiredTools = request?.requiredTools;
+    const needs = (toolId: string) => requiredTools === undefined || requiredTools.includes(toolId);
+    const options = this.deps.probeOptions ?? {};
+    const godot =
+      needs("godot") || needs("godot-export-templates") || needs("godot-graphics-session")
+        ? probeGodot(options)
+        : {
+            toolId: "godot",
+            required: false,
+            available: false,
+            detail: "Not probed for this task",
+          };
+    const templates = needs("godot-export-templates")
+      ? probeExportTemplates(options, godot).exportTemplates
+      : {
+          toolId: "godot-export-templates",
+          required: false,
+          available: false,
+          detail: "Not probed for this task",
+        };
+    const graphics = needs("godot-graphics-session")
+      ? probeGraphicalSession(godot, options)
+      : { available: false, detail: "Graphics context not probed for this task" };
     return {
       adapterId: this.id,
       workspaceKind: this.workspaceKind,
       available: true,
       tools: [
-        probe.godot,
-        probe.exportTemplates,
+        godot,
+        templates,
         {
           toolId: "godot-graphics-session",
           required: false,
-          available: probe.hasGraphicalSession,
-          detail: probe.graphicsDetail,
+          available: graphics.available,
+          detail: graphics.detail,
         },
       ],
       capabilities: this.capabilities(),
@@ -1029,6 +1048,7 @@ export class GameDomainAdapter implements DomainAdapter {
     const run = spawnSync(invocation.file, invocation.args, {
       encoding: "utf8",
       windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       timeout: 30_000,
     });
     return summarizeRun(
@@ -1132,7 +1152,11 @@ export class GameDomainAdapter implements DomainAdapter {
     const preset = optionalString(params, "preset");
     const filename = optionalString(params, "filename");
     if (!preset || !filename) throw new Error("Godot export requires a preset and output filename");
-    const target = resolveGamePath(staging, filenameOnly(filename));
+    if (/[\r\n\0]/.test(preset) || preset.length > 120) {
+      throw new Error(`Invalid Godot export preset '${preset}'`);
+    }
+    const safeFilename = filenameOnly(filename);
+    const target = resolveGamePath(staging, safeFilename);
     fs.mkdirSync(staging, { recursive: true });
     if (fs.existsSync(target)) throw new Error("Export output already exists in this attempt");
     const signal = AbortSignal.any([
@@ -1149,7 +1173,7 @@ export class GameDomainAdapter implements DomainAdapter {
     if (!isFile(target) || fs.statSync(target).size === 0)
       throw new Error("Godot export did not produce a package");
     return submission(context, result.summary, [
-      output(filename, "godot_export", "application/octet-stream"),
+      output(safeFilename, "godot_export", "application/octet-stream"),
     ]);
   }
 }

@@ -1,4 +1,38 @@
 import { z } from "zod";
+import {
+  type CreativeAuthoringMode,
+  CreativeAuthoringModeSchema,
+  type CreativeDomain,
+  CreativeDomainSchema,
+  type CreativeProposalBundle,
+  CreativeProposalBundleSchema,
+  type CreativeProposalOption,
+  CreativeProposalOptionSchema,
+  type CreativeProposalQuestion,
+  CreativeProposalQuestionSchema,
+  type CreativeProposalVisualWorld,
+  CreativeProposalVisualWorldSchema,
+  type DirectorMode,
+  DirectorModeSchema,
+} from "../../platform/contracts/proposals.js";
+import { WorkerAuditSummarySchema } from "../../platform/workers/schema.js";
+
+export {
+  type CreativeAuthoringMode,
+  CreativeAuthoringModeSchema,
+  type CreativeDomain,
+  CreativeDomainSchema,
+  type CreativeProposalBundle,
+  CreativeProposalBundleSchema,
+  type CreativeProposalOption,
+  CreativeProposalOptionSchema,
+  type CreativeProposalQuestion,
+  CreativeProposalQuestionSchema,
+  type CreativeProposalVisualWorld,
+  CreativeProposalVisualWorldSchema,
+  type DirectorMode,
+  DirectorModeSchema,
+};
 
 export const WorkerRoleSchema = z.enum([
   "director",
@@ -98,6 +132,7 @@ export const ExecutorDefinitionSchema = z.object({
   model: z.string().optional(),
   apiBaseUrl: z.string().optional(),
   apiKeyEnv: z.string().optional(),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
   extraArgs: z.array(z.string()).default([]),
   effort: ExecutorEffortSchema.optional(),
   tier: ExecutorTierSchema.default("balanced"),
@@ -125,7 +160,10 @@ export const DynamicRoleOverrideSchema = z.object({
   effort: ExecutorEffortSchema.optional(),
   skills: z.array(z.string().min(1)).optional(),
   mcps: z.array(z.string().min(1)).optional(),
+  attachments: z.array(z.string().min(1)).optional(),
+  includeVideoCreatorMcp: z.boolean().optional(),
   timeoutSec: z.number().int().min(10).max(900).optional(),
+  idleTimeoutSec: z.number().finite().positive().max(900).optional(),
 });
 export type DynamicRoleOverride = z.infer<typeof DynamicRoleOverrideSchema>;
 
@@ -205,6 +243,7 @@ export const WorkerAttemptRecordSchema = z.object({
   summary: z.string(),
   isolatedWorkDir: z.string(),
   logPath: z.string().optional(),
+  audit: WorkerAuditSummarySchema.optional(),
   startedAt: z.string(),
   finishedAt: z.string().optional(),
 });

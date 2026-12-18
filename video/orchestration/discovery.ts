@@ -2,6 +2,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  buildSafeSpawnInvocation,
+  sanitizeWorkerEnv,
+} from "../../platform/workers/processUtils.js";
+import {
   type AgentsConfig,
   AgentsConfigSchema,
   type DetectedAgent,
@@ -30,16 +34,11 @@ export class AgentsConfigError extends Error {
 
 const windowsApps = /(?:^|[\\/])WindowsApps(?:[\\/]|$)/i;
 
-export function workerProcessEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  if (process.platform === "win32") {
-    const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "Path";
-    env[pathKey] = env[pathKey]
-      ?.split(path.delimiter)
-      .filter((entry) => !windowsApps.test(entry.replaceAll('"', "")))
-      .join(path.delimiter);
-  }
-  return env;
+export function workerProcessEnv(
+  extraEnv?: Record<string, string>,
+  options?: { passEnv?: readonly string[]; stripSecrets?: boolean },
+): NodeJS.ProcessEnv {
+  return sanitizeWorkerEnv(extraEnv, options);
 }
 
 export function resolveWorkerCommand(binary: string): string | undefined {
@@ -78,22 +77,7 @@ export function resolveWorkerCommand(binary: string): string | undefined {
 }
 
 export function workerCommand(binary: string, args: string[]) {
-  if (process.platform !== "win32" || !/\.(cmd|bat)$/i.test(binary)) {
-    return { command: binary, args, windowsVerbatimArguments: false };
-  }
-  // Keep quoting balanced across cmd.exe and the batch shim's argument forwarding.
-  function quote(value: string): string {
-    if (/[\r\n\0]/.test(value)) throw new Error("Windows batch arguments must fit on one line");
-    return `"${value
-      .replace(/(\\*)"/g, '$1$1""')
-      .replace(/(\\*)$/, "$1$1")
-      .replace(/%/g, "%%cd:~,%")}"`;
-  }
-  return {
-    command: process.env.ComSpec ?? "cmd.exe",
-    args: ["/d", "/v:off", "/s", "/c", `"${[binary, ...args].map(quote).join(" ")}"`],
-    windowsVerbatimArguments: true,
-  };
+  return buildSafeSpawnInvocation(binary, args);
 }
 
 export function detectLocalAgents(): DetectedAgent[] {

@@ -7,6 +7,9 @@ export const VideoCategorySchema = z.enum([
   "data_viz",
   "motion_poster",
   "marketing_batch",
+  "narrative_story",
+  "cultural_explainer",
+  "cinematic_short",
 ]);
 export type VideoCategory = z.infer<typeof VideoCategorySchema>;
 

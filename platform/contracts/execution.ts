@@ -137,6 +137,18 @@ export const AdapterEnvironmentProbeSchema = z.object({
 });
 export type AdapterEnvironmentProbe = z.infer<typeof AdapterEnvironmentProbeSchema>;
 
+/** Immutable artifact metadata exposed to workspace handlers during patch evaluation. */
+export interface WorkspaceArtifact {
+  id: string;
+  casRelativePath: string;
+  sha256: string;
+  size: number;
+  filename: string;
+  kind: string;
+}
+
+export type WorkspaceArtifactResolver = (artifactId: string) => WorkspaceArtifact | undefined;
+
 export interface DomainWorkspaceHandler {
   readonly kind: WorkspaceKind;
   ensureWorkspace(
@@ -165,6 +177,7 @@ export interface DomainWorkspaceHandler {
     project: CreationProject,
     patch: DomainPatchOperation,
     rootAbsolutePath: string,
+    resolveArtifact?: WorkspaceArtifactResolver,
   ): Promise<DomainPatchResult> | DomainPatchResult;
 }
 
@@ -191,6 +204,33 @@ export interface AdapterTaskContext {
   signal: AbortSignal;
 }
 
+/** Immutable artifact committed to the platform CAS for a task output before workspace patches run. */
+export interface CommittedTaskArtifact {
+  id: string;
+  kind: string;
+  filename: string;
+  relativePath: string;
+  casRelativePath: string;
+  sha256: string;
+  size: number;
+  mimeType?: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface AdapterPatchContext {
+  repoRoot: string;
+  dataRoot: string;
+  project: CreationProject;
+  task: PlanTaskRecord;
+  attempt: TaskAttempt;
+  artifacts: CommittedTaskArtifact[];
+}
+
+/** Resource selection can limit probes to the tools required by its candidates. */
+export interface AdapterProbeOptions {
+  requiredTools: string[];
+}
+
 export interface AdapterTaskExecutionResult {
   submission: WorkerSubmission;
   logs?: string;
@@ -199,7 +239,7 @@ export interface AdapterTaskExecutionResult {
 export interface DomainAdapter {
   readonly id: string;
   readonly workspaceKind: WorkspaceKind;
-  probe(): AdapterEnvironmentProbe;
+  probe(options?: AdapterProbeOptions): AdapterEnvironmentProbe;
   capabilities(): CapabilityDeclaration[];
   /**
    * Derives mandatory write-claim keys from capability, workspace target, and task parameters.
@@ -211,6 +251,13 @@ export interface DomainAdapter {
   /** Classifies whether an adapter checker operates on raw candidate artifacts or requires the merged workspace. */
   getCheckScope?(checkerId: string): CheckScope;
   executeTask(context: AdapterTaskContext): Promise<AdapterTaskExecutionResult>;
+  /**
+   * Optional post-commit patch derivation. Called after staged outputs have immutable CAS IDs so
+   * adapters can bind committed artifacts and copy their bytes into a workspace patch.
+   */
+  finalizeSubmissionPatches?(
+    input: AdapterPatchContext,
+  ): Promise<DomainPatchOperation[]> | DomainPatchOperation[];
   runCheck?(input: {
     checkerId: string;
     project: CreationProject;

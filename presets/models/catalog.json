@@ -36,7 +36,20 @@
       ],
       "meshCount": 29,
       "triangles": 14474,
-      "sha256": "fd48796a509f9d0755b2cfdc0355c8e68389bd9ef7bf1519ad3752cfea51cded"
+      "sha256": "fd48796a509f9d0755b2cfdc0355c8e68389bd9ef7bf1519ad3752cfea51cded",
+      "summary": "A GLB phone model pairs a dual-lens handset body with a separate portrait screen mesh.",
+      "whyGood": "The named 1080 × 2340 capture target makes mobile UI replacement repeatable across product angles.",
+      "tagsZh": [
+        "双摄手机",
+        "竖屏换屏",
+        "设备样机"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "tablet",
@@ -70,7 +83,20 @@
       ],
       "meshCount": 57,
       "triangles": 13562,
-      "sha256": "3cbd38f42286041a42b06db9bc65a8b2f941763b2b8da72e5b81ba8700717409"
+      "sha256": "3cbd38f42286041a42b06db9bc65a8b2f941763b2b8da72e5b81ba8700717409",
+      "summary": "A landscape tablet GLB has a replaceable 4:3 display surface.",
+      "whyGood": "The dedicated 1600 × 1200 capture target makes it straightforward to frame tablet dashboards at their intended aspect ratio.",
+      "tagsZh": [
+        "横屏平板",
+        "触屏界面",
+        "产品样机"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "laptop",
@@ -106,7 +132,20 @@
       ],
       "meshCount": 107,
       "triangles": 31698,
-      "sha256": "84255d6eb619b6e305feef4af85f09b51a6d0694dc98c68302332fd6469519d7"
+      "sha256": "84255d6eb619b6e305feef4af85f09b51a6d0694dc98c68302332fd6469519d7",
+      "summary": "An open notebook GLB has a modeled keyboard section and a separate 16:10 screen.",
+      "whyGood": "The 1600 × 1000 display target lets desktop app captures sit on the model without stretching the image.",
+      "tagsZh": [
+        "笔记本电脑",
+        "软件截图",
+        "桌面样机"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "pedestal",
@@ -134,7 +173,20 @@
       ],
       "meshCount": 5,
       "triangles": 6700,
-      "sha256": "89dc72cdb25d94db06300ff2a00551dc7add4e253924b9f6b1025500407bb90f"
+      "sha256": "89dc72cdb25d94db06300ff2a00551dc7add4e253924b9f6b1025500407bb90f",
+      "summary": "A low, round reveal pedestal GLB provides a centered product display surface.",
+      "whyGood": "Its circular footprint keeps the stage silhouette consistent as the camera travels around the display.",
+      "tagsZh": [
+        "圆形展台",
+        "产品底座",
+        "转台展示"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "plinths",
@@ -162,7 +214,20 @@
       ],
       "meshCount": 5,
       "triangles": 3436,
-      "sha256": "68f5729cd63a299977a27d4c146a495182b95ebe753c4c97eaaf93fd6a69a389"
+      "sha256": "68f5729cd63a299977a27d4c146a495182b95ebe753c4c97eaaf93fd6a69a389",
+      "summary": "A set of stepped gallery plinths provides geometric display surfaces at different heights.",
+      "whyGood": "Multiple elevations help stage a product family with distinct silhouettes in the same frame.",
+      "tagsZh": [
+        "阶梯展台",
+        "多件陈列",
+        "几何底座"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "chip",
@@ -191,7 +256,20 @@
       ],
       "meshCount": 196,
       "triangles": 36272,
-      "sha256": "8584c7aaf6e9568ad2ca40bb456606af3930cad826a3e2e50db5286fbcd3c73a"
+      "sha256": "8584c7aaf6e9568ad2ca40bb456606af3930cad826a3e2e50db5286fbcd3c73a",
+      "summary": "A detailed GLB of a thin eight-die semiconductor package for hardware visuals.",
+      "whyGood": "The repeated dies and layered package make a chiplet layout legible in a macro shot.",
+      "tagsZh": [
+        "八芯粒",
+        "芯片封装",
+        "半导体模型"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "server",
@@ -219,7 +297,20 @@
       ],
       "meshCount": 107,
       "triangles": 42772,
-      "sha256": "86eda8ddbfbafebbf2c9a42ae3711005a110a40be05f04dc85f0b156b9348ed0"
+      "sha256": "86eda8ddbfbafebbf2c9a42ae3711005a110a40be05f04dc85f0b156b9348ed0",
+      "summary": "A 2U rack server GLB presents six drive bays on its detailed front face.",
+      "whyGood": "The defined bays and low 2U silhouette make storage hardware recognizable in rack-level and close-up views.",
+      "tagsZh": [
+        "机架服务器",
+        "六盘位",
+        "数据中心"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "bottle",
@@ -248,7 +339,20 @@
       ],
       "meshCount": 7,
       "triangles": 6988,
-      "sha256": "d21ee59ed0ee4eb254d11f1871e92fed70c1eccc84f8ca3b4370552ad83adc84"
+      "sha256": "d21ee59ed0ee4eb254d11f1871e92fed70c1eccc84f8ca3b4370552ad83adc84",
+      "summary": "A pump bottle GLB pairs a compact packaging body with a distinct dispenser head.",
+      "whyGood": "The recognizable pump silhouette identifies a lotion or wash package before any label is applied.",
+      "tagsZh": [
+        "按压泵瓶",
+        "洗护包装",
+        "护肤样机"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "can",
@@ -276,7 +380,20 @@
       ],
       "meshCount": 8,
       "triangles": 8104,
-      "sha256": "8cfb7cbc00af56530a5a3961447431df60d726fb4a6d17420a6e62c0af1a5a79"
+      "sha256": "8cfb7cbc00af56530a5a3961447431df60d726fb4a6d17420a6e62c0af1a5a79",
+      "summary": "A beverage can GLB includes a pull-tab lid and a cylindrical body.",
+      "whyGood": "The modeled top holds up when an orbit or overhead composition shows both lid detail and branding space.",
+      "tagsZh": [
+        "易拉罐",
+        "拉环",
+        "饮料包装"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "jar",
@@ -304,7 +421,20 @@
       ],
       "meshCount": 100,
       "triangles": 13936,
-      "sha256": "18ee6b0d7c7f515888145257f4fba4afd65552dccafa2c4b105fefa7aa125e24"
+      "sha256": "18ee6b0d7c7f515888145257f4fba4afd65552dccafa2c4b105fefa7aa125e24",
+      "summary": "A squat cosmetic jar GLB features a cap with repeated ribbing.",
+      "whyGood": "Ribbed edges pick up side light and help distinguish cap from jar in beauty close-ups.",
+      "tagsZh": [
+        "面霜罐",
+        "条纹瓶盖",
+        "美妆包装"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "box",
@@ -332,7 +462,20 @@
       ],
       "meshCount": 5,
       "triangles": 3052,
-      "sha256": "c349da19eb0d89f642e39f79dfd835d9cfdcd990646c55d3d859acce119c3efa"
+      "sha256": "c349da19eb0d89f642e39f79dfd835d9cfdcd990646c55d3d859acce119c3efa",
+      "summary": "A presentation box GLB depicts a box with a distinct outer sleeve.",
+      "whyGood": "Separate sleeve and box forms make packaging construction visible in an unboxing or assembly view.",
+      "tagsZh": [
+        "套封礼盒",
+        "纸盒包装",
+        "开箱展示"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "sample-cube",
@@ -360,7 +503,19 @@
       ],
       "meshCount": 1,
       "triangles": 1084,
-      "sha256": "a14e80eb0387a525f6887df11e84c7d24bc7a2a83eb0af0078c5f81e2ff04436"
+      "sha256": "a14e80eb0387a525f6887df11e84c7d24bc7a2a83eb0af0078c5f81e2ff04436",
+      "summary": "A 100 mm rounded cube GLB combines flat faces with curved bevels for material preview.",
+      "whyGood": "On the same object, flats expose texture scale while bevels reveal the shape and softness of highlights.",
+      "tagsZh": [
+        "倒角方块",
+        "材质样板",
+        "反射测试"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     },
     {
       "id": "gear",
@@ -389,7 +544,20 @@
       ],
       "meshCount": 1,
       "triangles": 1280,
-      "sha256": "74c3490421c93a42d0ea8c8a1194a807b5a53bd297f255eaa90d89844c49bb8f"
+      "sha256": "74c3490421c93a42d0ea8c8a1194a807b5a53bd297f255eaa90d89844c49bb8f",
+      "summary": "A spur gear GLB comes with editable Sculta geometry for its toothed profile.",
+      "whyGood": "The parametric source supports matching companion parts, and the GLB provides an immediately usable visual prop.",
+      "tagsZh": [
+        "直齿轮",
+        "参数化机械",
+        "传动零件"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "flange",
@@ -418,7 +586,20 @@
       ],
       "meshCount": 1,
       "triangles": 3096,
-      "sha256": "f9df17fcf906faf445610a9e41f5cabf35d7de95188dde5497737ba9fbb38012"
+      "sha256": "f9df17fcf906faf445610a9e41f5cabf35d7de95188dde5497737ba9fbb38012",
+      "summary": "A six-hole mechanical flange GLB includes its editable Sculta source.",
+      "whyGood": "The visible bolt circle makes mounting orientation easy to explain in an exploded diagram.",
+      "tagsZh": [
+        "六孔法兰",
+        "安装座",
+        "参数化机械"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "enclosure",
@@ -447,7 +628,20 @@
       ],
       "meshCount": 1,
       "triangles": 284,
-      "sha256": "e31fdef5c1e2340d6c6c716cffd1f368a1bf6d9b641d1b98beaa617581e710c4"
+      "sha256": "e31fdef5c1e2340d6c6c716cffd1f368a1bf6d9b641d1b98beaa617581e710c4",
+      "summary": "A compact machined tray GLB models an open enclosure and includes a Sculta source.",
+      "whyGood": "The visible cavity makes it useful for assembly diagrams where component placement inside a housing matters.",
+      "tagsZh": [
+        "机加工托盘",
+        "机械外壳",
+        "硬表面"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     }
   ]
 }

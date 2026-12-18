@@ -7,6 +7,9 @@ description: Headless Blender 5.x 3D modeling, PBR/HDRI Cycles & EEVEE rendering
 
 Use this skill when a 3D task goes beyond hard-surface CAD (`sculta-3d`) — including organic/architectural scenes, multi-material PBR shading, Cycles photorealistic stills, procedural Geometry Nodes / `bpy` scripting, skeletal/keyframe animations, or converting `.blend` / `.obj` / `.fbx` / `.stl` assets into clean `.glb` for VideoCreator.
 
+## Creative kickoff (≥3 proposals)
+For a new 3D modeling or scene brief (unless the user already locked exact specs), present **≥3 distinct proposals** differing in visual/material aesthetic, geometry/staging workflow (e.g., studio hero product vs exploded cutaway vs environmental diorama), and render engine/polycount trade-offs, asking 1–3 concise clarifying questions on target format/platform before executing.
+
 ## Complementary 3D Modeling Stack
 - **Parametric Hard-Surface & CAD (`sculta` MCP / `sculta-3d`)**: Instant watertight mechanical parts, enclosures, gears, threads, and 3-view `.svg` blueprints.
 - **General / Organic / Photoreal 3D (`blender --background`)**: Complex sculpting, procedural worlds, UV/PBR texture baking, skeletal rigs, physics, and EEVEE/Cycles rendering.
@@ -43,8 +46,6 @@ blender --background --python video/tools/blender_helper.py -- render --input ou
 blender --background --python video/tools/blender_helper.py -- turntable --input out/model.glb --out-dir out/tt --frames 60 --engine EEVEE --hdri presets/hdri/dramatic-rim.hdr
 ```
 
-## Importing into VideoCreator
-1. Import `.glb` via `import_asset(kind="model_3d")` (or `import_library_asset` for curated library models).
-2. Import a studio HDRI via `import_library_asset({ projectId, source: "hdri", itemId: "photostudio-softbox" })`. Search `source: "hdri", query: "photographic"` for eight 2K maps. Six lightweight procedural alternatives are also available.
-3. Bind `modelAssetId`, `hdriAssetId`, `enableShadows: true`, and optional `animationClip`/`animationSpeed` on a `model_3d_showcase` shot, then inspect via `render_shot_still`.
-4. For Cycles-rendered movies or turntables, encode to H.264 MP4 via FFmpeg, import via `import_asset(kind="video")`, and bind to a `video_clip` shot.
+## Importing into VideoCreator & Modeling DAG
+1. **Direct video track**: import `.glb` (`import_asset(kind="model_3d")`) and HDRI (`import_library_asset(source="hdri", itemId="photostudio-softbox")`), bind on `model_3d_showcase`, inspect via `render_shot_still`; or encode Cycles turntables to H.264 MP4 and bind to `video_clip`.
+2. **Planned Modeling DAG**: start from `dag-3d-product-studio` or `dag-cross-domain-3d-to-video-and-game` using `modeling.generate_glb` (+ `modeling.glb_verify`), `modeling.apply_material` (supports any upstream staged `.glb` or catalog preset), and `modeling.render_still` before parallel fan-out to `video.import_model_showcase` and `game.godot.import_asset`.

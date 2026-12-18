@@ -92,7 +92,25 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     expect(fs.existsSync(bundle.mcpConfigPath)).toBe(true);
 
     const mcpJson = JSON.parse(fs.readFileSync(bundle.mcpConfigPath, "utf8"));
-    const args: string[] = mcpJson.mcpServers.videocreator.args;
+    // Zero-MCP by default unless includeVideoCreatorMcp or companionMcps are explicitly enabled.
+    expect(mcpJson.mcpServers).toEqual({});
+    expect(bundle.tsconfigPath && fs.existsSync(bundle.tsconfigPath)).toBe(true);
+    expect(bundle.outputDir && fs.existsSync(bundle.outputDir)).toBe(true);
+
+    const optInBundle = prepareIsolatedWorkerBundle({
+      repoRoot: process.cwd(),
+      dataRoot: root,
+      runId: "run_test1",
+      workerId: "w_coder_01_mcp",
+      role: "shot_coder",
+      projectId: "proj-alpha",
+      shotId: "custom-01",
+      skills: ["ui-demo"],
+      includeVideoCreatorMcp: true,
+      taskBrief: "Implement custom chart shot with explicit VideoCreator MCP.",
+    });
+    const optInMcp = JSON.parse(fs.readFileSync(optInBundle.mcpConfigPath, "utf8"));
+    const args: string[] = optInMcp.mcpServers.videocreator.args;
     expect(args).toContain("--role");
     expect(args).toContain("shot_coder");
     expect(args).toContain("--project");
@@ -111,68 +129,80 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       round: 1,
     } satisfies RoleExecutionRequest;
 
-    const codexArgs = buildCodexExecArgs(dummyReq, {
-      kind: "codex_cli",
-      extraArgs: [],
-      effort: "xhigh",
-      tier: "high",
-      maxConcurrency: 2,
-      capabilities: [],
-      recommendedRoles: [],
-      notes: "",
-    });
-    expect(codexArgs).toContain("exec");
-    expect(codexArgs).toContain("--ephemeral");
-    expect(codexArgs).toContain("--json");
-    expect(codexArgs).toContain('model_reasoning_effort="xhigh"');
-
-    const codexMaxArgs = buildCodexExecArgs(
-      { ...dummyReq, modelOverride: "flagship-model", effortOverride: "max" },
-      {
+    const fakeCodexHome = makeTempRoot();
+    const prevCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = fakeCodexHome;
+    let codexArgs: string[];
+    let codexMaxArgs: string[];
+    let codexUltraArgs: string[];
+    let codexFastArgs: string[];
+    try {
+      codexArgs = buildCodexExecArgs(dummyReq, {
         kind: "codex_cli",
         extraArgs: [],
-        effort: "max",
+        effort: "xhigh",
         tier: "high",
         maxConcurrency: 2,
         capabilities: [],
         recommendedRoles: [],
         notes: "",
-      },
-    );
-    expect(codexMaxArgs).toContain('model_reasoning_effort="max"');
-    expect(codexMaxArgs).toContain("flagship-model");
+      });
+      expect(codexArgs).toContain("exec");
+      expect(codexArgs).toContain("--ephemeral");
+      expect(codexArgs).toContain("--json");
+      expect(codexArgs).toContain('model_reasoning_effort="xhigh"');
 
-    const codexUltraArgs = buildCodexExecArgs(
-      { ...dummyReq, effortOverride: "ultra" },
-      {
-        kind: "codex_cli",
-        extraArgs: [],
-        effort: "max",
-        tier: "high",
-        maxConcurrency: 2,
-        capabilities: [],
-        recommendedRoles: [],
-        notes: "",
-      },
-    );
-    expect(codexUltraArgs).toContain('model_reasoning_effort="ultra"');
+      codexMaxArgs = buildCodexExecArgs(
+        { ...dummyReq, modelOverride: "flagship-model", effortOverride: "max" },
+        {
+          kind: "codex_cli",
+          extraArgs: [],
+          effort: "max",
+          tier: "high",
+          maxConcurrency: 2,
+          capabilities: [],
+          recommendedRoles: [],
+          notes: "",
+        },
+      );
+      expect(codexMaxArgs).toContain('model_reasoning_effort="max"');
+      expect(codexMaxArgs).toContain("flagship-model");
 
-    // Per-call low override still works if explicitly requested, while max passes through directly
-    const codexFastArgs = buildCodexExecArgs(
-      { ...dummyReq, modelOverride: "fast-mini-model", effortOverride: "max" },
-      {
-        kind: "codex_cli",
-        extraArgs: [],
-        effort: "max",
-        tier: "fast",
-        maxConcurrency: 4,
-        capabilities: [],
-        recommendedRoles: [],
-        notes: "",
-      },
-    );
-    expect(codexFastArgs).toContain('model_reasoning_effort="max"');
-    expect(codexFastArgs).toContain("fast-mini-model");
+      codexUltraArgs = buildCodexExecArgs(
+        { ...dummyReq, effortOverride: "ultra" },
+        {
+          kind: "codex_cli",
+          extraArgs: [],
+          effort: "max",
+          tier: "high",
+          maxConcurrency: 2,
+          capabilities: [],
+          recommendedRoles: [],
+          notes: "",
+        },
+      );
+      expect(codexUltraArgs).toContain('model_reasoning_effort="ultra"');
+
+      // Per-call low override still works if explicitly requested, while max passes through directly
+      codexFastArgs = buildCodexExecArgs(
+        { ...dummyReq, modelOverride: "fast-mini-model", effortOverride: "max" },
+        {
+          kind: "codex_cli",
+          extraArgs: [],
+          effort: "max",
+          tier: "fast",
+          maxConcurrency: 4,
+          capabilities: [],
+          recommendedRoles: [],
+          notes: "",
+        },
+      );
+      expect(codexFastArgs).toContain('model_reasoning_effort="max"');
+      expect(codexFastArgs).toContain("fast-mini-model");
+    } finally {
+      if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodexHome;
+    }
 
     const claudeArgs = buildClaudeCliArgs(dummyReq, {
       kind: "claude_cli",
@@ -186,7 +216,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     });
     expect(claudeArgs).toContain("-p");
     expect(claudeArgs).toContain("--strict-mcp-config");
-    expect(claudeArgs).toContain(bundle.mcpConfigPath);
+    expect(claudeArgs).toContain(path.join(bundle.workerDir, "claude-mcp-config.json"));
     expect(claudeArgs).toContain("max");
 
     const geminiArgs = buildGeminiCliArgs(dummyReq, {
@@ -403,7 +433,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     expect(["budget_exhausted", "succeeded"]).toContain(exhaustedRun.status);
   });
 
-  it("supports real-time dynamic worker, external skill pool, and companion MCP selection via dispatchWorker", async () => {
+  it("supports real-time dynamic worker, built-in skill selection, and companion MCP selection via dispatchWorker", async () => {
     const root = makeTempRoot();
     const ws = new VideoWorkspace(root);
     const renderer = new VideoRenderer(ws, { repoRoot: process.cwd() });
@@ -411,11 +441,6 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     const reports = new ReportBuilder(ws);
 
     ws.createProject({ id: "dyn-orch", name: "Dynamic Orch", templateId: "tpl-product-promo" });
-
-    // Create a custom external skill file outside presets/skills/
-    const extSkillPath = path.join(root, "ext-skills", "custom-motion", "SKILL.md");
-    fs.mkdirSync(path.dirname(extSkillPath), { recursive: true });
-    fs.writeFileSync(extSkillPath, "# Custom Motion Skill\nUse crisp springs.\n", "utf8");
 
     const registry = {
       schemaVersion: 2 as const,
@@ -448,13 +473,13 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       ],
       skills: [
         {
-          id: "custom-motion",
-          name: "custom-motion",
+          id: "custom-shot-authoring",
+          name: "custom-shot-authoring",
           enabled: true,
-          source: "external_path" as const,
-          path: extSkillPath,
-          tags: ["motion"],
-          description: "External test skill",
+          source: "builtin_preset" as const,
+          path: "presets/skills/custom-shot-authoring/SKILL.md",
+          tags: ["custom", "shot"],
+          description: "Built-in custom shot authoring",
         },
         {
           id: "product-promo",
@@ -553,7 +578,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       brief: "Build custom motion shot with Sculta MCP",
       triggeredBy: "external_brain",
       executorId: "codex-cli",
-      skills: ["custom-motion", "product-promo"],
+      skills: ["custom-shot-authoring", "product-promo"],
       mcps: ["sculta-mcp"],
       dryRun: true,
     });
@@ -565,41 +590,56 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     const mcpJson = JSON.parse(fs.readFileSync(dry.mcpConfigPath, "utf8"));
     expect(mcpJson.mcpServers["sculta-mcp"].command).toBe("npx");
 
-    // Codex CLI args must also forward the selected companion MCP
-    const codexArgs = buildCodexExecArgs(
-      {
-        role: "shot_coder",
-        projectId: "dyn-orch",
-        shotId: "intro",
-        brief: "test",
-        project: ws.loadProject("dyn-orch"),
-        bundle: {
-          workerId: "w1",
+    // Codex CLI args must use a layered -p vc-worker-* profile containing the selected companion MCP.
+    const fakeCodexHome = makeTempRoot();
+    const prevCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = fakeCodexHome;
+    let codexArgs: string[];
+    try {
+      codexArgs = buildCodexExecArgs(
+        {
           role: "shot_coder",
-          workerDir: dry.isolatedWorkDir,
-          agentsMdPath: path.join(dry.isolatedWorkDir, "AGENTS.md"),
-          skillPaths: dry.stagedSkillPaths,
-          mcpConfigPath: dry.mcpConfigPath,
-          mcpArgs: ["tsx", "video/mcp/cli.ts"],
-          companionMcpIds: ["sculta-mcp"],
-          companionMcps: [registry.mcps[0]!],
+          projectId: "dyn-orch",
+          shotId: "intro",
+          brief: "test",
+          project: ws.loadProject("dyn-orch"),
+          bundle: {
+            workerId: "w1",
+            role: "shot_coder",
+            workerDir: dry.isolatedWorkDir,
+            agentsMdPath: path.join(dry.isolatedWorkDir, "AGENTS.md"),
+            skillPaths: dry.stagedSkillPaths,
+            mcpConfigPath: dry.mcpConfigPath,
+            mcpArgs: ["tsx", "video/mcp/cli.ts"],
+            companionMcpIds: ["sculta-mcp"],
+            companionMcps: [registry.mcps[0]!],
+          },
+          timeoutSec: 60,
+          round: 1,
         },
-        timeoutSec: 60,
-        round: 1,
-      },
-      {
-        kind: "codex_cli",
-        extraArgs: [],
-        tier: "balanced",
-        maxConcurrency: 3,
-        capabilities: [],
-        recommendedRoles: [],
-        notes: "",
-      },
-    );
-    expect(codexArgs.some((arg) => arg.includes('mcp_servers."sculta-mcp".command="npx"'))).toBe(
-      true,
-    );
+        {
+          kind: "codex_cli",
+          extraArgs: [],
+          tier: "balanced",
+          maxConcurrency: 3,
+          capabilities: [],
+          recommendedRoles: [],
+          notes: "",
+        },
+      );
+      const profileName = codexArgs[codexArgs.indexOf("-p") + 1]!;
+      expect(profileName).toMatch(/^vc-worker-[a-f0-9]{10}$/);
+      const profileToml = fs.readFileSync(
+        path.join(fakeCodexHome, `${profileName}.config.toml`),
+        "utf8",
+      );
+      expect(profileToml).toContain("[mcp_servers.sculta-mcp]");
+      expect(profileToml).toContain('command = "npx"');
+      expect(profileToml).toContain("memories = false");
+    } finally {
+      if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodexHome;
+    }
 
     // Parallel multi-instance fan-out across disjoint shots succeeds; duplicate shotId fails fast
     const fanout = await orch.dispatchWorkers({

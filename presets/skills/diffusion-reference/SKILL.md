@@ -1,43 +1,34 @@
 ---
 name: diffusion-reference
-description: >-
-  Use when an optional style anchor or generated image helps a VideoCreator
-  shot. Choose an available external Brain image tool, OpenAI-compatible image
-  endpoint, or ComfyUI MCP workflow. Compare the result to the shot and typeset
-  final copy with local image templates.
+description: Route optional visual generation and multi-reference workflows across static visual, poster, and cinematic tracks while preserving exact copy and honest reference accounting.
 ---
 
-# Optional visual references and image generation
+# Diffusion & Multi-Reference Protocol
 
-Use `get_plugin_registry` to inspect enabled `diffusionProviders`, linked `mcps`, and their probes. Choose a provider that supports the requested media kind. Provider IDs below are defaults or examples from the registry. Continue with a local anchor or programmatic assets when image generation adds little to the shot or the provider is unavailable.
+Use this skill when a visual reference, style anchor, generated still, or multi-image prompt can improve a shot. Start with `compile_prompt_blueprint` before `generate_reference` when the brief is structured; use the compiled prompt and lint issues instead of composing a blind prompt.
 
-## Local style anchors and exact typography
+## Language / 语言
 
-1. Browse `search_resource_library({ source: "style-anchors" })`, then pass an `itemId` such as `ceramic-orbit` to inspect its palette, layout, and prompt. Replace `{{subject}}` with the intended subject when adapting the prompt.
-2. Import the selected anchor with `import_reference({ projectId, shotId, styleAnchorId })`. A generated or supplied file uses `sourcePath` in place of `styleAnchorId`. Use the returned reference `id` in comparisons.
-3. For exact copy, browse `image-templates` and inspect the selected template's `defaultProps`. Call `render_image_template({ projectId, presetId: "launch-orbit", props: { title, subtitle } })` with string values. Optionally supply `imageAssetId` from a project image and `fontId` from the font catalog. The template supplies its own image and font defaults when those fields are omitted. Use the returned `asset.id` for the rendered PNG.
+Respond in the user's conversation language, preserve exact names and brands, respect no-text requests, and verify rendered text against the actual image rather than assuming the model followed it.
 
-## 1. External Brain image tool
+## Reference isolation
 
-Use a host's image generator when available, such as Antigravity's Nano Banana integration or an image-generation tool exposed to Claude, Codex, or Cursor. The registry's `external_brain_agent` provider normally handles this path.
+Declare a separate `ReferenceImageInput` role for each image. Do not blur roles in one caption: `edit_target` is changed, `style_reference` guides palette/light, `layout_skeleton` guides placement, `identity_truth` locks person/product identity, `prop_sheet` and `texture_anchor` lock props/materials, `pacing_video` guides cut rhythm, and `first_frame` / `last_frame` / `tension_keyframe` anchor temporal I2V beats. Use `gridCell` when a 3x3 gallery cell is the source.
 
-1. Call `generate_reference({ projectId, shotId, prompt, providerId })` using the configured provider ID, typically `external-brain-image-gen`. The `delegate_to_brain` result contains the image brief and `nextArgumentsTemplate` for `import_reference`.
-2. Generate and save the image through the host's available tool, then call `import_reference` with the returned handoff arguments and the real `sourcePath` accessible to VideoCreator. If the Brain generated the image directly, call `import_reference({ projectId, shotId, sourcePath, providerId })`.
+For pre-creation setup before shots exist, call `import_reference({ projectId, scope: "project", role, sourcePath })` (omit `shotId`) and reference stored anchors by `referenceId` in `generate_reference`; project-scoped references are automatically staged into `context/references.manifest.json` for workers.
 
-## 2. OpenAI-compatible image endpoint
+After generation or import, inspect `appliedReferences` and `droppedReferences` in the returned result. State which roles were honored and why any were dropped; never tell the user a reference was applied when the provider did not accept it. If a critical role was dropped, revise the request, split the job, or choose another provider instead of silently degrading.
 
-Use an enabled `openai_compatible_image` provider when an endpoint is configured. The shipped slot is `openai-compatible-image`. Configure `VIDEOCREATOR_DIFFUSION_BASE_URL`, `VIDEOCREATOR_DIFFUSION_API_KEY`, and optionally `VIDEOCREATOR_DIFFUSION_MODEL` in the gitignored `.env`. The default model is `gpt-image-1`. Keep environment variable names in the registry and confirm that the chosen endpoint supports the selected model.
+## Route by artifact
 
-Use `configure_plugins` to enable or update the provider if needed, carrying forward other `diffusionProviders` entries. Then call `generate_reference({ projectId, shotId, prompt, providerId: "openai-compatible-image" })`. Review the returned `reference` before using its image in a shot, or supply `promoteToAsset: true` when generation should also register a project asset.
+- Static series, covers, contact sheets, and posters: `read_skill({ skillId: "visual-series-designer" })` or `motion-poster`, and compile with `track: "static_visual"`. Use `imageTemplateId` so `[data-fit]` safe zones are reserved before generation.
+- High-tension action, cinematic motion, and tension-keyframe I2V: `read_skill({ skillId: "cinematic-action-prompt" })`, then compile with `track: "cinematic_motion"`. Use `first_frame`, `last_frame`, or `tension_keyframe` only for their temporal roles.
+- Exact copy, legal text, logos, charts, UI, and final typography stay programmatic: call `render_image_template` and compare with `compare_with_reference`. Never ask diffusion to redraw approved typography.
 
-## 3. ComfyUI MCP workflow
+## Provider setup
 
-1. Browse `search_resource_library({ source: "workflows" })`. Inspect a selected recipe with `itemId` and `includeSource: true`, for example `comfy-image-z-image-turbo`. Check `execution`, `runtimeStatus`, graph format, model files and licenses, undeclared dependencies, node and plugin versions, subgraphs, and API or cloud dependencies. Validate the recipe against the selected local or cloud runtime.
-2. When provisioning is in scope, use `configure_plugins` to enable the ComfyUI MCP and the linked `mcp_tool` provider. The shipped entries use `comfy-mcp` and `comfyui-mcp`. Set `mcpServerId`, `mcpToolName`, and `mcpArgsTemplate` using the MCP server's actual tool schema. Check whether the chosen `generate_image` or `run_workflow` accepts the frontend graph directly or requires a converted API-format prompt.
-3. For a configured workflow provider, call `generate_reference({ projectId, shotId, prompt, providerId })`. Put the workflow-specific arguments in the provider's `mcpArgsTemplate`. For a workflow run by the Brain through a companion MCP, save the output to a file accessible to VideoCreator and call `import_reference`.
+For provider discovery, external Brain handoff, local Codex/Agy CLI, OpenAI-compatible endpoints, and ComfyUI MCP workflow inspection, read `references/providers-and-comfy.md` on demand. Use `get_plugin_registry` and `preflight_check` before choosing a provider; keep credentials in `.env` and reference only variable names in plugin configuration. Do not mount external skill directories; the built-in skill pool is `presets/skills/`.
 
 ## Compare and reuse
 
-1. Read `visualTokens` for `dominantColors`, `suggestedBackgroundHex`, `suggestedAccentHex`, `meanLuma`, `focalRegion`, and `compositionGrid3x3`. Use them to guide palette, focal placement, and contrast.
-2. Call `compare_with_reference({ projectId, shotId, referenceId, frame })` for a side-by-side of the reference and the current code render. Pick a shot-local frame that shows the intended composition. Adjust the shot and inspect the comparison again. Keep final typography, charts, UI captures, and 3D elements under programmatic control.
-3. To reuse an image in the project, call `promote_reference_to_asset({ projectId, referenceId })`, or pass `promoteToAsset: true` during generation or import. Use `bindToShotProp: "auto"` when the component's default image slot fits the task. It maps `title_card` and `motion_poster` to `backdropAssetId`, `ui_demo` to `assetId`, `marketing_card` to `productAssetId`, and `model_3d_showcase` to `screenAssetId`. Check `boundShotProp` and use the returned asset ID for manual binding when needed.
+Use `inspect_reference` for tokens, `compare_with_reference` for side-by-side alignment, and `promote_reference_to_asset({ projectId, referenceId, targetShotId })` when promoting a project- or shot-level image into the project. Bind by returned asset ID; check `boundShotProp` and bind manually when the automatic mapping is not the intended slot.

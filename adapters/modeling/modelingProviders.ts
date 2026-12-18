@@ -79,6 +79,62 @@ export function modelingGenerateResourceSet(): ResourceSet {
   };
 }
 
+export function modelingResourceSets(): ResourceSet[] {
+  return [
+    modelingGenerateResourceSet(),
+    {
+      id: "modeling.apply_material",
+      name: "GLB PBR material embedding",
+      description: "Embed catalog PBR maps into an upstream staged GLB or preset GLB.",
+      capability: "modeling.apply_material",
+      workspaceKind: "modeling",
+      providers: [
+        {
+          id: "builtin-pbr-embed",
+          resourceSetId: "modeling.apply_material",
+          name: "Built-in GLB PBR embedder",
+          description: "Embeds baseColor, normal, and ORM textures directly into a GLB 2.0 buffer.",
+          kind: "adapter",
+          adapterId: "modeling",
+          features: ["pbr", "glb", "deterministic", "fast"],
+          outputKinds: ["model_3d"],
+          requiredTools: [],
+          optionalTools: [],
+          priority: 100,
+          estimatedCost: "low",
+          enabled: true,
+          notes: "",
+        },
+      ],
+    },
+    {
+      id: "modeling.render_still",
+      name: "3D studio still rendering",
+      description: "Render transparent Cycles studio stills from a GLB model.",
+      capability: "modeling.render_still",
+      workspaceKind: "modeling",
+      providers: [
+        {
+          id: "blender-cycles-still",
+          resourceSetId: "modeling.render_still",
+          name: "Blender Cycles studio still",
+          description: "Renders a photoreal transparent PNG still with HDRI studio lighting.",
+          kind: "adapter",
+          adapterId: "modeling",
+          features: ["cycles", "hdri", "transparent", "photoreal"],
+          outputKinds: ["image", "image_png"],
+          requiredTools: ["blender-3d"],
+          optionalTools: [],
+          priority: 110,
+          estimatedCost: "high",
+          enabled: true,
+          notes: "",
+        },
+      ],
+    },
+  ];
+}
+
 export function modelingGenerateProviderFromParameters(
   parameters: Record<string, unknown>,
 ): ModelingGenerateProviderId {

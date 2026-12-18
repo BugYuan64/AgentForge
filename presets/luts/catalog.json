@@ -20,7 +20,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/film-print.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "198e6e206d85aec923b059f4b63786df7a2e46d241565108cb6e8efae82a1cf5"
+      "sha256": "198e6e206d85aec923b059f4b63786df7a2e46d241565108cb6e8efae82a1cf5",
+      "summary": "A Rec.709 print-look LUT gives footage a honey-warm film palette.",
+      "whyGood": "Its warmth works across skin and set highlights, helping unify a portrait sequence under one print look.",
+      "tagsZh": [
+        "暖色胶片",
+        "人像肤色",
+        "电影印片"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "teal-orange",
@@ -38,7 +49,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/teal-orange.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "d5c432b95da1e8a4be7065fb321bda9fff8039df1deafb7c631285fe4d2c655d"
+      "sha256": "d5c432b95da1e8a4be7065fb321bda9fff8039df1deafb7c631285fe4d2c655d",
+      "summary": "A Rec.709 LUT separates cool teal tones from warm ember tones.",
+      "whyGood": "The cool–warm split keeps lit subjects distinct against blue-green night backgrounds.",
+      "tagsZh": [
+        "青橙分色",
+        "赛博夜景",
+        "霓虹调色"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "ink-editorial",
@@ -55,7 +77,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/ink-editorial.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "4ba79532dd423c80ca6315ad428b5b2f19f65f3dc99e9ee7eec049bda88fba77"
+      "sha256": "4ba79532dd423c80ca6315ad428b5b2f19f65f3dc99e9ee7eec049bda88fba77",
+      "summary": "A Rec.709 LUT leans into low-key tones and deep ink-like shadows.",
+      "whyGood": "Dense dark tones concentrate attention on fabric sheen and lit edges in a fashion frame.",
+      "tagsZh": [
+        "暗调编辑",
+        "时装大片",
+        "墨黑阴影"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "silver-bw",
@@ -72,7 +105,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/silver-bw.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "0babd98c0e448ccada4dea5a346ae97f216c88791912457e4248b9fca1543b36"
+      "sha256": "0babd98c0e448ccada4dea5a346ae97f216c88791912457e4248b9fca1543b36",
+      "summary": "A Rec.709 LUT renders colors as a high-contrast monochrome image.",
+      "whyGood": "Committing to luminance contrast makes it easier to cut together documentary footage with mixed source colors.",
+      "tagsZh": [
+        "高反差黑白",
+        "纪实摄影",
+        "黑白胶片"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "amber-hour",
@@ -89,7 +133,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/amber-hour.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "78f53ae9b52ce2f3e89cd8e53212f8ba1507b55adfc8c582478e4e78b1327544"
+      "sha256": "78f53ae9b52ce2f3e89cd8e53212f8ba1507b55adfc8c582478e4e78b1327544",
+      "summary": "A Rec.709 LUT pushes scenery toward the golden tones of late sunlight.",
+      "whyGood": "It helps neighboring landscape shots share a late-day warmth across changing sunlight.",
+      "tagsZh": [
+        "黄金时刻",
+        "暖日落",
+        "风光调色"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "porcelain",
@@ -107,7 +162,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/porcelain.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "1506057412ffc1811d8d0fa2f9c5da30f0b7c3e005fd60f6e5ab5351b59409d3"
+      "sha256": "1506057412ffc1811d8d0fa2f9c5da30f0b7c3e005fd60f6e5ab5351b59409d3",
+      "summary": "A clean, high-key Rec.709 LUT evokes pale porcelain and white-studio lighting.",
+      "whyGood": "Use it when background whites and light packaging need to share a clean, bright finish across a product set.",
+      "tagsZh": [
+        "高调白棚",
+        "陶瓷白",
+        "产品调色"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "moss-matte",
@@ -124,7 +190,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/moss-matte.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "9ef06a579e322e2b3ee01c98929f5e3f82414b0b93dffac1c0f4b1b305b5ec90"
+      "sha256": "9ef06a579e322e2b3ee01c98929f5e3f82414b0b93dffac1c0f4b1b305b5ec90",
+      "summary": "A Rec.709 LUT gives foliage and outdoor scenes a matte, moss-green cast.",
+      "whyGood": "Its subdued greens suit forest footage where vivid foliage would distract from the foreground.",
+      "tagsZh": [
+        "苔绿",
+        "森林风光",
+        "哑光调色"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "midnight-violet",
@@ -142,7 +219,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/midnight-violet.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "d8e2487bee3df3fe5fc863064eeee49b9ed7e1fd624285eaf60881114ebf4043"
+      "sha256": "d8e2487bee3df3fe5fc863064eeee49b9ed7e1fd624285eaf60881114ebf4043",
+      "summary": "A Rec.709 LUT gives night imagery a blue-violet ultraviolet palette.",
+      "whyGood": "A coherent cool palette links night exteriors and music visuals with similarly colored practical lights.",
+      "tagsZh": [
+        "蓝紫霓虹",
+        "合成波",
+        "音乐视频"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "faded-stock",
@@ -159,7 +247,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/faded-stock.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "7a1b640edcb2999577e213e83bbd5291391430ee8eb85a2cc26eb71516958a92"
+      "sha256": "7a1b640edcb2999577e213e83bbd5291391430ee8eb85a2cc26eb71516958a92",
+      "summary": "A Rec.709 LUT gives images a faded vintage-stock look with soft pastel tones.",
+      "whyGood": "It provides a consistent aged color treatment for combining stills, titles, and live-action material.",
+      "tagsZh": [
+        "褪色胶片",
+        "复古杂志",
+        "柔和粉彩"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "arctic-steel",
@@ -177,7 +276,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/arctic-steel.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "a7959723d8709ed151ea99cf380078be1b4f7320869c4a0de0486752e420bf2f"
+      "sha256": "a7959723d8709ed151ea99cf380078be1b4f7320869c4a0de0486752e420bf2f",
+      "summary": "A Rec.709 LUT places metallic and industrial imagery in a cold steel-blue palette.",
+      "whyGood": "Its cool bias reinforces a machined finish and helps establish a consistent mood across hardware close-ups.",
+      "tagsZh": [
+        "钢蓝",
+        "工业硬件",
+        "冷色调色"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "rose-clay",
@@ -194,7 +304,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/rose-clay.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "06213b20a59c07d1ef9b1d402a68df09f2acbb51f538a3d494c583e796e6495a"
+      "sha256": "06213b20a59c07d1ef9b1d402a68df09f2acbb51f538a3d494c583e796e6495a",
+      "summary": "A Rec.709 LUT gives beauty imagery a soft rose-clay color treatment.",
+      "whyGood": "It helps blush-toned props, skin, and cosmetics share a cohesive palette in a close-up series.",
+      "tagsZh": [
+        "柔粉陶土",
+        "美妆人像",
+        "暖粉调色"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     },
     {
       "id": "bleach-sand",
@@ -211,7 +332,18 @@
       "ffmpegFilter": "lut3d=file=presets/luts/bleach-sand.cube:interp=tetrahedral",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "3e52e8b2bb2db45dfd02c2268d76124fdc3a5ce2b19179afab91fcba90e6d3eb"
+      "sha256": "3e52e8b2bb2db45dfd02c2268d76124fdc3a5ce2b19179afab91fcba90e6d3eb",
+      "summary": "A Rec.709 LUT gives desert and architectural footage a dry, bleach-bypass-inspired palette.",
+      "whyGood": "Muted sand tones keep attention on architectural masses and shadow patterns in sunlit scenes.",
+      "tagsZh": [
+        "沙漠漂白",
+        "建筑风光",
+        "低饱和沙色"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ]
     }
   ]
 }

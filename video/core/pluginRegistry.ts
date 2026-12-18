@@ -2,6 +2,13 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  defaultPlatformConfigContext,
+  findBrowserExecutable,
+  findGodotTemplateVersions,
+  loadProjectEnv,
+  resolveCommandOnPath,
+} from "../../platform/config/index.js";
+import {
   type AgentsConfig,
   type AssetPackPlugin,
   type DetectedAgent,
@@ -15,9 +22,8 @@ import {
   type ToolchainPlugin,
   WorkerRoleSchema,
 } from "../contracts/index.js";
-import { findBrowserExecutable, resolveCommandOnPath } from "./envCheck.js";
-import { loadProjectEnv } from "./envLoader.js";
 import { shortId } from "./hash.js";
+import { resolveContainedPath } from "./paths.js";
 import {
   buildModelRoutingAdvisory,
   resolveAllWorkerRuntimes,
@@ -130,6 +136,41 @@ function discoverPresetSkills(repoRoot: string): SkillPlugin[] {
   }
   return skills.sort((a, b) => a.id.localeCompare(b.id));
 }
+
+const DEFAULT_KOKORO_TOOL: ToolchainPlugin = {
+  id: "kokoro-local",
+  name: "Kokoro Multi-Lang Offline Neural TTS (sherpa-onnx)",
+  category: "tts",
+  enabled: false,
+  required: false,
+  command: "python",
+  args: [
+    "video/tools/kokoro_tts.py",
+    "--text",
+    "{{text}}",
+    "--output",
+    "{{output}}",
+    "--voice",
+    "{{voice}}",
+    "--speed",
+    "{{speed}}",
+    "--captions-output",
+    "{{captionsOutput}}",
+  ],
+  probeArgs: ["video/tools/kokoro_tts.py", "--probe"],
+  defaultVoice: "zh-female-warm",
+  voices: [
+    "zh-female-warm",
+    "zh-female-clear",
+    "zh-female-gentle",
+    "zh-male-steady",
+    "zh-male-deep",
+    "en-female-heart",
+    "en-male-adam",
+  ],
+  notes:
+    "Optional offline Kokoro-82M multi-language TTS via sherpa-onnx. Auto-discovers .local/kokoro-multi-lang-v1_1 or .local/atelier/kokoro-multi-lang-v1_1 (or KOKORO_MODEL_DIR). Enable in videocreator.plugins.local.json when local model is installed.",
+};
 
 export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConfig {
   const presetSkills = discoverPresetSkills(repoRoot);
@@ -266,7 +307,7 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         supportedAssetKinds: ["image", "svg_blueprint"],
         allowedCustomShotImports: ["videocreator/primitives"],
         notes:
-          "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, spring hooks.",
+          "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, spring hooks. Science and cinematic primitives: OrbitDiagram, MetricCompareBar, TimelineTrack, RuleMatrixCard, VolumetricLightBloom, AtmosphericParticles, ParallaxStage, ProceduralBorderFrame.",
       },
       {
         id: "remotion-motion-ecosystem",
@@ -397,6 +438,7 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         notes:
           "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env.",
       },
+      DEFAULT_KOKORO_TOOL,
       {
         id: "asr-whisper",
         name: "Faster-Whisper ASR & Word-Level Captions CLI",
@@ -538,7 +580,7 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
 }
 
 const secretLiteralPattern =
-  /(?:^|\b)(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
+  /(?:(?:^|\b)(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{20,}|r8_[A-Za-z0-9]{20,})|\bBearer\s+[A-Za-z0-9._-]{20,}|https?:\/\/[^/\s:@]+:[^/\s@]{6,}@)/;
 
 function assertNoPlaintextSecrets(config: PluginRegistryConfig): void {
   const checkField = (label: string, value: string | undefined) => {
@@ -548,23 +590,28 @@ function assertNoPlaintextSecrets(config: PluginRegistryConfig): void {
       );
     }
   };
-  for (const p of config.diffusionProviders) {
-    checkField(`diffusionProviders.${p.id}.apiKeyEnv`, p.apiKeyEnv);
-    checkField(`diffusionProviders.${p.id}.baseUrlEnv`, p.baseUrlEnv);
-    checkField(`diffusionProviders.${p.id}.endpointUrl`, p.endpointUrl);
-  }
-  for (const m of config.mcps) {
-    for (const [k, v] of Object.entries(m.env)) {
-      checkField(`mcps.${m.id}.env.${k}`, v);
+  const scanValue = (label: string, value: unknown): void => {
+    if (typeof value === "string") {
+      checkField(label, value);
+      return;
     }
-  }
-  for (const [id, exec] of Object.entries(config.workers.executors)) {
-    checkField(`workers.executors.${id}.apiKeyEnv`, exec.apiKeyEnv);
-  }
-  for (const tool of config.tools) {
-    checkField(`tools.${tool.id}.apiKeyEnv`, tool.apiKeyEnv);
-    checkField(`tools.${tool.id}.baseUrlEnv`, tool.baseUrlEnv);
-  }
+    if (Array.isArray(value)) {
+      for (const [index, entry] of value.entries()) {
+        const entryId =
+          entry && typeof entry === "object" && "id" in entry && typeof entry.id === "string"
+            ? entry.id
+            : String(index);
+        scanValue(`${label}.${entryId}`, entry);
+      }
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const [key, nested] of Object.entries(value)) {
+        scanValue(label ? `${label}.${key}` : key, nested);
+      }
+    }
+  };
+  scanValue("", config);
 }
 
 export function validatePluginRegistryConfig(raw: unknown): PluginRegistryConfig {
@@ -585,6 +632,19 @@ export function validatePluginRegistryConfig(raw: unknown): PluginRegistryConfig
   }
   const config = parsed.data;
   assertNoPlaintextSecrets(config);
+  for (const skill of config.skills) {
+    const normalizedPath = skill.path.replaceAll("\\", "/").trim();
+    if (
+      path.isAbsolute(skill.path) ||
+      /^[A-Za-z]:/.test(normalizedPath) ||
+      normalizedPath.startsWith("/") ||
+      normalizedPath.split("/").includes("..")
+    ) {
+      throw new PluginRegistryError(
+        `External or absolute skill path is not allowed for '${skill.id}': '${skill.path}'. Platform skills must reside inside the repository's built-in skill directory.`,
+      );
+    }
+  }
   if (config.workers.slots) {
     for (const role of WorkerRoleSchema.options) {
       const binding = config.workers.slots[role];
@@ -707,7 +767,7 @@ export function probePluginRegistry(
           : linked.transport !== "stdio"
             ? `MCP diffusion currently supports stdio transport only (got ${linked.transport})`
             : !linked.enabled
-              ? `Linked MCP server '${linked.id}' is disabled — enable it in External MCP tab`
+              ? `Linked MCP server '${linked.id}' is disabled — enable it via configure_plugins (mcps)`
               : !toolOk
                 ? "Missing mcpToolName (e.g. generate_image)"
                 : cmdOk
@@ -799,15 +859,20 @@ export function probePluginRegistry(
   }
 
   for (const skill of config.skills) {
-    const resolved = path.isAbsolute(skill.path) ? skill.path : path.resolve(repoRoot, skill.path);
-    const exists = fs.existsSync(resolved);
+    let resolved: string | undefined;
+    try {
+      resolved = resolveContainedPath(repoRoot, skill.path);
+    } catch {
+      resolved = undefined;
+    }
+    const exists = Boolean(resolved && fs.existsSync(resolved));
     probes.push({
       category: "skills",
       id: skill.id,
       enabled: skill.enabled,
       available: exists,
       status: !skill.enabled ? "disabled" : exists ? "ready" : "unavailable",
-      detail: exists ? skill.path : `Skill file not found: ${skill.path}`,
+      detail: exists ? skill.path : `Built-in skill file not found: ${skill.path}`,
     });
   }
 
@@ -889,9 +954,8 @@ export function probePluginRegistry(
           ? configured
           : path.resolve(repoRoot, configured)
         : undefined;
-      const available = Boolean(
-        resolvedDir && fs.statSync(resolvedDir, { throwIfNoEntry: false })?.isDirectory(),
-      );
+      const versions = resolvedDir ? findGodotTemplateVersions(resolvedDir) : [];
+      const available = versions.length > 0;
       probes.push({
         category: "tools",
         id: tool.id,
@@ -899,8 +963,8 @@ export function probePluginRegistry(
         available,
         status: available ? "ready" : "optional_unconfigured",
         detail: available
-          ? `Export templates directory ready: ${resolvedDir}`
-          : "Optional: set command to the local Godot export_templates directory matching your Godot binary version",
+          ? `Installed export templates [${versions.join(", ")}]; game.export checks the exact Godot version and selected export preset`
+          : "Optional: set command to a Godot export_templates directory containing non-empty official export templates matching your binary version",
       });
     } else {
       const cmd = toolCommand(repoRoot, tool);
@@ -918,7 +982,12 @@ export function probePluginRegistry(
           available = false;
           detail = `Tool script not found: ${script}`;
         } else if (tool.probeArgs.length > 0) {
-          const probed = spawnSync(cmd, [scriptPath, ...tool.probeArgs], {
+          const [firstProbeArg, ...remainingProbeArgs] = tool.probeArgs;
+          const probeArgs =
+            firstProbeArg && path.resolve(repoRoot, firstProbeArg) === scriptPath
+              ? remainingProbeArgs
+              : tool.probeArgs;
+          const probed = spawnSync(cmd, [scriptPath, ...probeArgs], {
             encoding: "utf8",
             windowsHide: true,
             timeout: 8000,
@@ -1137,24 +1206,18 @@ function writeRegistryAtomic(filename: string, payload: unknown, createOnly = fa
   }
 }
 
-const activeToolchain = new Map<string, ToolchainPlugin>();
-let activeAssetPackState: { repoRoot: string; packs: AssetPackPlugin[] } | undefined;
-
 export function syncActiveAssetPacks(packs: AssetPackPlugin[], repoRoot = process.cwd()): void {
-  activeAssetPackState = {
-    repoRoot: path.resolve(repoRoot),
-    packs: packs.map((pack) => ({ ...pack, categories: [...pack.categories] })),
-  };
+  defaultPlatformConfigContext.setActiveAssetPacks(repoRoot, packs);
 }
 
 export function getActiveAssetPacks(repoRoot?: string): AssetPackPlugin[] | undefined {
-  if (!activeAssetPackState) return undefined;
-  if (repoRoot && path.resolve(repoRoot) !== activeAssetPackState.repoRoot) return undefined;
-  return activeAssetPackState.packs;
+  return defaultPlatformConfigContext.getActiveAssetPacks(repoRoot) as
+    | AssetPackPlugin[]
+    | undefined;
 }
 
 export function resetActiveAssetPacks(): void {
-  activeAssetPackState = undefined;
+  defaultPlatformConfigContext.resetActiveAssetPacks();
 }
 
 function mergeArrayById<T extends { id: string }>(
@@ -1246,27 +1309,54 @@ export function mergePluginRegistryConfigs(
 }
 
 export function syncActiveToolchain(tools: ToolchainPlugin[], repoRoot = process.cwd()): void {
-  activeToolchain.clear();
-  for (const tool of tools) {
-    if (tool.enabled)
-      activeToolchain.set(tool.id, { ...tool, command: toolCommand(repoRoot, tool) });
-  }
+  defaultPlatformConfigContext.setActiveTools(
+    tools
+      .filter((tool) => tool.enabled)
+      .map((tool) => ({ ...tool, command: toolCommand(repoRoot, tool) })),
+  );
 }
 
 export function resolveRuntimeToolCommand(toolId: string, fallback: string): string {
-  const configured = activeToolchain.get(toolId)?.command?.trim();
-  if (configured && isCommandAvailable(configured)) return configured;
-  return fallback;
+  return defaultPlatformConfigContext.resolveRuntimeToolCommand(toolId, fallback);
 }
 
 export function resolveConfiguredBrowserExecutable(): string | undefined {
-  const configured = activeToolchain.get("chromium")?.command?.trim();
-  if (configured && isCommandAvailable(configured)) return configured;
-  return findBrowserExecutable();
+  return defaultPlatformConfigContext.resolveConfiguredBrowserExecutable();
 }
 
 export function getActiveToolConfig(toolId: string): ToolchainPlugin | undefined {
-  return activeToolchain.get(toolId);
+  return defaultPlatformConfigContext.getActiveToolConfig(toolId) as ToolchainPlugin | undefined;
+}
+
+function reconcileBuiltInSkills(repoRoot: string, configured: SkillPlugin[]): SkillPlugin[] {
+  const discovered = discoverPresetSkills(repoRoot);
+  if (discovered.length === 0) return configured;
+  const byId = new Map(configured.map((skill) => [skill.id, skill]));
+  const merged: SkillPlugin[] = [];
+  for (const preset of discovered) {
+    const existing = byId.get(preset.id);
+    merged.push(
+      existing
+        ? {
+            ...preset,
+            enabled: existing.enabled,
+            tags: existing.tags.length > 0 ? existing.tags : preset.tags,
+          }
+        : preset,
+    );
+    byId.delete(preset.id);
+  }
+  for (const extra of byId.values()) {
+    try {
+      const resolved = resolveContainedPath(repoRoot, extra.path);
+      if (fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+        merged.push(extra);
+      }
+    } catch {
+      // Drop stale or out-of-tree skill entries cleanly.
+    }
+  }
+  return merged.sort((a, b) => a.id.localeCompare(b.id));
 }
 
 export function loadOrCreatePluginRegistry(
@@ -1286,6 +1376,15 @@ export function loadOrCreatePluginRegistry(
       config = validatePluginRegistryConfig(
         JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, "")),
       );
+      if (
+        config.tools.some((tool) => tool.id === "openai-tts" || tool.id === "edge-tts") &&
+        !config.tools.some((tool) => tool.id === DEFAULT_KOKORO_TOOL.id)
+      ) {
+        // Make the built-in slot available to ID-only local overrides on existing TTS-configured registries.
+        const openAiIndex = config.tools.findIndex((tool) => tool.id === "openai-tts");
+        const insertAt = openAiIndex === -1 ? config.tools.length : openAiIndex + 1;
+        config.tools.splice(insertAt, 0, structuredClone(DEFAULT_KOKORO_TOOL));
+      }
     } else {
       config = buildDefaultPluginRegistry(repoRoot);
       writeRegistryAtomic(filename, config, true);
@@ -1296,6 +1395,10 @@ export function loadOrCreatePluginRegistry(
       );
       config = mergePluginRegistryConfigs(config, localRaw);
     }
+    config = {
+      ...config,
+      skills: reconcileBuiltInSkills(repoRoot, config.skills),
+    };
   } catch (error) {
     throw new PluginRegistryError(
       `Could not load plugin registry '${filename}': ${error instanceof Error ? error.message : String(error)}`,
@@ -1329,6 +1432,27 @@ export interface PluginRegistryPatch {
   assetPacks?: PluginRegistryConfig["assetPacks"];
   workers?: Partial<PluginRegistryConfig["workers"]>;
   target?: PluginSaveTarget;
+  /**
+   * Controls how array sections (`tools`, `mcps`, `skills`, etc.) are applied:
+   * - `"replace"` (default for legacy callers): replaces the entire array when provided.
+   * - `"merge"`: merges items by `id` (preserving untouched entries) and merges `workers.executors`/`slots` by key.
+   */
+  mergeMode?: "replace" | "merge";
+}
+
+function mergeTypedArrayById<T extends { id: string }>(base: T[], incoming?: T[]): T[] {
+  if (!incoming) return base;
+  const order: string[] = [];
+  const byId = new Map<string, T>();
+  for (const item of base) {
+    order.push(item.id);
+    byId.set(item.id, item);
+  }
+  for (const item of incoming) {
+    if (!byId.has(item.id)) order.push(item.id);
+    byId.set(item.id, item);
+  }
+  return order.map((id) => byId.get(id)!);
 }
 
 export function patchPluginRegistry(
@@ -1336,25 +1460,49 @@ export function patchPluginRegistry(
   configPath: string | undefined,
   patch: PluginRegistryPatch,
 ): PluginRegistrySnapshot {
-  const current = loadOrCreatePluginRegistry(repoRoot, configPath);
+  const current = loadOrCreatePluginRegistry(repoRoot, configPath, { skipProbes: true });
+  const isMerge = patch.mergeMode === "merge";
   const mergedWorkers = patch.workers
     ? {
         ...current.config.workers,
         ...patch.workers,
-        executors: patch.workers.executors ?? current.config.workers.executors,
+        executors:
+          patch.workers.executors !== undefined
+            ? isMerge
+              ? { ...current.config.workers.executors, ...patch.workers.executors }
+              : patch.workers.executors
+            : current.config.workers.executors,
         slots:
-          patch.workers.slots !== undefined ? patch.workers.slots : current.config.workers.slots,
+          patch.workers.slots !== undefined
+            ? isMerge
+              ? { ...current.config.workers.slots, ...patch.workers.slots }
+              : patch.workers.slots
+            : current.config.workers.slots,
       }
     : current.config.workers;
   const nextConfig = {
     ...current.config,
-    brains: patch.brains ?? current.config.brains,
-    diffusionProviders: patch.diffusionProviders ?? current.config.diffusionProviders,
-    mcps: patch.mcps ?? current.config.mcps,
-    skills: patch.skills ?? current.config.skills,
-    engines: patch.engines ?? current.config.engines,
-    tools: patch.tools ?? current.config.tools,
-    assetPacks: patch.assetPacks ?? current.config.assetPacks,
+    brains: isMerge
+      ? mergeTypedArrayById(current.config.brains, patch.brains)
+      : (patch.brains ?? current.config.brains),
+    diffusionProviders: isMerge
+      ? mergeTypedArrayById(current.config.diffusionProviders, patch.diffusionProviders)
+      : (patch.diffusionProviders ?? current.config.diffusionProviders),
+    mcps: isMerge
+      ? mergeTypedArrayById(current.config.mcps, patch.mcps)
+      : (patch.mcps ?? current.config.mcps),
+    skills: isMerge
+      ? mergeTypedArrayById(current.config.skills, patch.skills)
+      : (patch.skills ?? current.config.skills),
+    engines: isMerge
+      ? mergeTypedArrayById(current.config.engines, patch.engines)
+      : (patch.engines ?? current.config.engines),
+    tools: isMerge
+      ? mergeTypedArrayById(current.config.tools, patch.tools)
+      : (patch.tools ?? current.config.tools),
+    assetPacks: isMerge
+      ? mergeTypedArrayById(current.config.assetPacks, patch.assetPacks)
+      : (patch.assetPacks ?? current.config.assetPacks),
     workers: mergedWorkers,
   };
   return savePluginRegistry(repoRoot, current.configPath, nextConfig, {

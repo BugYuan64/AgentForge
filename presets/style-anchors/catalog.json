@@ -42,7 +42,20 @@
       "exampleSubject": "a compact tabletop speaker with a turned dial and staggered perforation grid",
       "prompt": "Photograph {{subject}} in warm unglazed ceramic, champagne aluminum trim and a single amber indicator on a seamless cool gray sweep. Elevated three-quarter view through a 58 mm lens. Light with a broad neutral key and a long side strip. Show fine material grain and a soft contact shadow. Place the complete silhouette in the right 47% of a wide frame.",
       "negativePrompt": "Text, letters, branding, watermarks, heavy vignetting, clutter, hard seams, cropped edges.",
-      "sha256": "b6775c640318edb5372d50fd8434f29b70aada9078685e35745f2c518be9b69e"
+      "sha256": "b6775c640318edb5372d50fd8434f29b70aada9078685e35745f2c518be9b69e",
+      "summary": "A wide studio reference sets warm ceramic and champagne-toned metal against a cool gray sweep.",
+      "whyGood": "The off-center subject and broad key light give launch layouts usable copy space and a clear guide for separating matte and metallic finishes.",
+      "tagsZh": [
+        "温白陶瓷",
+        "工业极简",
+        "商拍布光"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/ceramic-orbit.png"
     },
     {
       "id": "clay-garden",
@@ -82,7 +95,20 @@
       "exampleSubject": "a tiny garden of two round-petal flowers and colorful clay marbles",
       "prompt": "Model {{subject}} from softly pinched matte modeling clay with warm pink, butter yellow, leaf green and lilac. Ground the playful silhouette on a low lavender plinth. Peach studio wall, gentle contact shadows, slightly elevated camera. Keep the upper quarter of the portrait composition clear for a title.",
       "negativePrompt": "Text, letters, branding, watermarks, metal reflections, floating shadows, hard black outlines.",
-      "sha256": "d9d7abb8a4bc99bd77eae3400a69757a9c5c8c6fa446285f16ab717ec844e225"
+      "sha256": "d9d7abb8a4bc99bd77eae3400a69757a9c5c8c6fa446285f16ab717ec844e225",
+      "summary": "A portrait reference shows rounded matte clay flowers in a playful peach and lilac setting.",
+      "whyGood": "An open upper quarter and grounded contact shadows make it a strong guide for a title-led craft poster.",
+      "tagsZh": [
+        "彩泥雕塑",
+        "手作市集",
+        "粉彩插画"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/clay-garden.png"
     },
     {
       "id": "pearl-fold",
@@ -123,7 +149,20 @@
       "exampleSubject": "a wide folded satin ribbon tracing a continuous loop",
       "prompt": "Sculpt {{subject}} as one continuous pearl-metal surface. Polished blue edges catch a narrow ice-white strip light and violet rim. Place the object on the right against a deep cobalt cyclorama with gentle falloff to midnight blue at the left. Landscape frame with a compact silhouette and a clean left margin.",
       "negativePrompt": "Text, letters, branding, watermarks, noise, texturing seams, harsh bloom, flat cutouts.",
-      "sha256": "021587e24e886326c90fdd1b7ed54b0d26a4c3ec6e9e6f5e7894df8bd1d4100f"
+      "sha256": "021587e24e886326c90fdd1b7ed54b0d26a4c3ec6e9e6f5e7894df8bd1d4100f",
+      "summary": "A widescreen reference shows a folded pearl-metal ribbon with white and violet reflections on cobalt.",
+      "whyGood": "The bright right-hand fold and dark left margin give white event typography a quiet area alongside a vivid focal point.",
+      "tagsZh": [
+        "冷蓝珠光",
+        "金属绸带",
+        "科技主视觉"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/pearl-fold.png"
     },
     {
       "id": "resin-sun",
@@ -163,7 +202,20 @@
       "exampleSubject": "a rectangular faceted amber fragrance bottle with a ribbed dark cap",
       "prompt": "Compose {{subject}} on a circular terracotta plinth against a warm limewash wall. Low afternoon light through broad shutters paints diagonal bands across the background. Maintain a strong dark cap and clear warm-edged glass, natural microtexture, soft reflected light. Vertical 9:16 framing, centered in the lower half with generous space above.",
       "negativePrompt": "Text, letters, branding, watermarks, labels, lettering, props, blown highlights, cold lighting.",
-      "sha256": "cd019b2c3da918606f7cb7538101476a5a21ac3c8053544a5ef7ccf6682582cd"
+      "sha256": "cd019b2c3da918606f7cb7538101476a5a21ac3c8053544a5ef7ccf6682582cd",
+      "summary": "A vertical fragrance reference pairs faceted amber glass and a dark cap with terracotta and diagonal sunlight.",
+      "whyGood": "The low product position gives campaign headlines room above while showing how to keep the warm glass edge readable.",
+      "tagsZh": [
+        "琥珀香氛",
+        "斜窗光",
+        "竖屏静物"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/resin-sun.png"
     },
     {
       "id": "mint-jelly",
@@ -203,7 +255,20 @@
       "exampleSubject": "a stack of rounded candy tiles with scattered spheres",
       "prompt": "Build {{subject}} from translucent aqua jelly, frosted lemon, mint and tangerine resin. Use candy-polished fillets, broad softbox reflections and delicate refraction on a cyan seamless surface. Center the full stack in a square crop with its cast shadow visible. Slight overhead view and pressed contact between layers.",
       "negativePrompt": "Text, letters, branding, watermarks, clipping, black contour lines, textile surface.",
-      "sha256": "0e5668242d2b23933fcda1f0be7372a05f3a0d8aa73b77b89ef5b853bdae1328"
+      "sha256": "0e5668242d2b23933fcda1f0be7372a05f3a0d8aa73b77b89ef5b853bdae1328",
+      "summary": "A square style reference stacks rounded translucent gels in aqua, lemon, mint, and tangerine.",
+      "whyGood": "The clear cast shadow and varied transparency provide a direct target for tuning fillets, surface reflections, and refraction.",
+      "tagsZh": [
+        "薄荷果冻",
+        "透明积木",
+        "折射材质"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/mint-jelly.png"
     },
     {
       "id": "travertine-court",
@@ -243,7 +308,20 @@
       "exampleSubject": "two receding arches, a staircase and a polished oxide-red sphere",
       "prompt": "Build {{subject}} as a quiet architectural model made of sand-colored plaster and terracotta. Frame the nested void from just right of center. Fine stone texture, hard diagonal sunlight through vertical fins, long warm shadows. Use a 3:4 portrait, an uninterrupted floor and strong vertical masses.",
       "negativePrompt": "Text, letters, branding, watermarks, people, foliage, signage, busy furnishings.",
-      "sha256": "f219c584b7f98b7ca5fc435b3f1b3a22bd36674c1d3a2635ebe8e4351775d384"
+      "sha256": "f219c584b7f98b7ca5fc435b3f1b3a22bd36674c1d3a2635ebe8e4351775d384",
+      "summary": "A portrait architectural reference combines receding sand-colored arches, a staircase, and an oxide-red sphere.",
+      "whyGood": "Hard diagonal light across nested voids gives a concrete guide for staging depth in architectural models.",
+      "tagsZh": [
+        "暖砂建筑",
+        "嵌套拱门",
+        "斜射光"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/travertine-court.png"
     },
     {
       "id": "violet-core",
@@ -284,7 +362,20 @@
       "exampleSubject": "an exposed chip die on a layered silicon package",
       "prompt": "Capture {{subject}} on a deep blue-black circuit board with machined traces. Cool violet strip reflections on the wafer, cyan rim and sparse glowing signal rails. High oblique 64 mm macro view. Anchor the hardware in the right two-thirds and keep the left border dark.",
       "negativePrompt": "Text, letters, branding, watermarks, printed part numbers, cluttered overlays, excessive bloom.",
-      "sha256": "41e5beef64c52cb63b0368622c5925765b8c42827ca5647054ab1548979c6a4f"
+      "sha256": "41e5beef64c52cb63b0368622c5925765b8c42827ca5647054ab1548979c6a4f",
+      "summary": "A wide hardware reference shows layered silicon and circuit traces under violet and cyan strip reflections.",
+      "whyGood": "The oblique crop and left-side dark margin let a launch layout feature the die and retain room for a technical headline.",
+      "tagsZh": [
+        "芯片微距",
+        "蓝紫硬件",
+        "青色轮廓光"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/violet-core.png"
     },
     {
       "id": "ink-ridge",
@@ -325,7 +416,19 @@
       "exampleSubject": "layered mountain ridges above a lone fishing boat",
       "prompt": "Paint {{subject}} in a tall Chinese ink-wash scroll. Leave the top third as untreated ivory paper. Build three tonal planes of distant ridges using wet charcoal-green washes and dry stippled edges. A single vermilion sun sits to the upper left, still water below, dark pine silhouettes at the foreground edge.",
       "negativePrompt": "Text, letters, branding, watermarks, calligraphy, stamps, neon colors, rendered 3D surfaces.",
-      "sha256": "31d8381d3e5bc7ffffc039c459bdc592652dce43ea9b943e632a54b3391eb81d"
+      "sha256": "31d8381d3e5bc7ffffc039c459bdc592652dce43ea9b943e632a54b3391eb81d",
+      "summary": "A vertical ink-scroll reference layers charcoal-green ridges under a vermilion sun on pale paper.",
+      "whyGood": "Tonal depth and an upper paper reserve support both landscape storytelling and vertical Chinese type.",
+      "tagsZh": [
+        "朱砂日轮",
+        "水墨山水",
+        "竖排标题"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/ink-ridge.png"
     },
     {
       "id": "kinetic-red",
@@ -365,7 +468,19 @@
       "exampleSubject": "an abstract composition of interlocking offset rings and bars",
       "prompt": "Reduce {{subject}} to bold flat Swiss poster geometry using vermilion and near-black ink on toothy warm stock. A diagonal axis, overlapping discs and precise parallel hatching drive the middle two-thirds. Leave the top quarter clear and a quiet strip below. Slight paper grain, crisp edges.",
       "negativePrompt": "Text, letters, branding, watermarks, shadows, gradients, glossy reflections.",
-      "sha256": "326f1b3241022a2d98d2eb8368a701ddf5a79ec7b8161f5769ef2e514cdcebaf"
+      "sha256": "326f1b3241022a2d98d2eb8368a701ddf5a79ec7b8161f5769ef2e514cdcebaf",
+      "summary": "A Swiss-print reference uses offset circles, parallel hatch lines, and red-black geometry on warm stock.",
+      "whyGood": "The concentrated lower composition leaves a strong top alignment for a title while preserving the geometry's diagonal motion.",
+      "tagsZh": [
+        "瑞士网格",
+        "红黑印刷",
+        "几何海报"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/kinetic-red.png"
     },
     {
       "id": "riviera-sun",
@@ -406,7 +521,19 @@
       "exampleSubject": "a sailboat approaching a cliff village under a setting sun",
       "prompt": "Illustrate {{subject}} as a mid-century lithographed travel plate with flat teal sea, dusty green sky, warm stucco and a butter-yellow sun. Stack small houses and tall cypresses along the right coast. Use thin glints on the water, minimal grain and a wide calm horizon with clear space at left.",
       "negativePrompt": "Text, letters, branding, watermarks, typography, photoreal textures, complex perspective.",
-      "sha256": "ab729729dbc5ca296c86634028484c32a32be9d35abfa64e6bd337b3521f5264"
+      "sha256": "ab729729dbc5ca296c86634028484c32a32be9d35abfa64e6bd337b3521f5264",
+      "summary": "A wide retro travel reference pairs a cliffside village and warm setting sun with quiet teal sea and sky.",
+      "whyGood": "Its asymmetric land and water blocks provide a ready composition for an editorial headline over the open sea.",
+      "tagsZh": [
+        "海岸落日",
+        "复古旅行",
+        "杂志插画"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/riviera-sun.png"
     },
     {
       "id": "cyan-blueprint",
@@ -448,7 +575,20 @@
       "exampleSubject": "a modular two-story courtyard house with a ribbed roof",
       "prompt": "Draw an exploded axonometric blueprint of {{subject}} on dark navy drafting paper. Separate roof, floors and foundation vertically. Fine cyan edges, pale dimension ticks, dashed guides, a restrained square grid and technical line weights. Position the complete diagram to the right with an open left column.",
       "negativePrompt": "Text, letters, branding, watermarks, random symbols, annotations, filled black silhouettes, perspective distortion.",
-      "sha256": "82f4004b8805b91a1d98ee98b981b190cdca46bb750d3e6c417fd5d5dea45833"
+      "sha256": "82f4004b8805b91a1d98ee98b981b190cdca46bb750d3e6c417fd5d5dea45833",
+      "summary": "A widescreen blueprint reference presents an axonometric exploded modular house in cyan linework.",
+      "whyGood": "The graphic collects structure at the right and reserves a clean index area at left for component explanations.",
+      "tagsZh": [
+        "建筑蓝图",
+        "轴测拆解",
+        "构件索引"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "modeling"
+      ],
+      "previewImage": "presets/style-anchors/cyan-blueprint.png"
     },
     {
       "id": "amber-scope",
@@ -489,7 +629,20 @@
       "exampleSubject": "an orbiting satellite trace around a sampled globe",
       "prompt": "Visualize {{subject}} as a precise amber instrument readout. A luminous point cloud over near-black, concentric tick marks, a thin tilted orbit and a dark orthogonal measurement grid. Use off-white highlight dots. Confine the readout to the right half and keep a dark left column.",
       "negativePrompt": "Text, letters, branding, watermarks, pseudo text, illegible labels, strong chromatic aberration.",
-      "sha256": "1ef2a212c157c8e36698a5d73f10850f5fdd291fd9e3eb93f69fbbfe3414a1dd"
+      "sha256": "1ef2a212c157c8e36698a5d73f10850f5fdd291fd9e3eb93f69fbbfe3414a1dd",
+      "summary": "A dark telemetry reference draws a globe and satellite trajectory in bright amber.",
+      "whyGood": "The glow is concentrated around the orbit, leaving a defined dark region for units and supporting measurements.",
+      "tagsZh": [
+        "琥珀仪表",
+        "卫星轨道",
+        "科幻HUD"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "game"
+      ],
+      "previewImage": "presets/style-anchors/amber-scope.png"
     },
     {
       "id": "silk-waveform",
@@ -530,7 +683,19 @@
       "exampleSubject": "a closed radial waveform of hundreds of silk strands",
       "prompt": "Trace {{subject}} with hundreds of translucent warm copper hairlines on deep plum. Vary each contour smoothly in phase to produce an airy moiré rosette. A soft warm ember glows beneath it. Center the full structure in a square and leave a quiet dark margin on all four sides.",
       "negativePrompt": "Text, letters, branding, watermarks, thick bands, jagged edges, opaque fill, hard vignette.",
-      "sha256": "1f36d437332eaf150bda1175227c14fbe62bf567dfe4e18ea1c3530e93543082"
+      "sha256": "1f36d437332eaf150bda1175227c14fbe62bf567dfe4e18ea1c3530e93543082",
+      "summary": "A square generative-art reference forms a closed radial waveform from glowing silk-like strands.",
+      "whyGood": "Symmetry gives album art a strong center while the dark upper and lower edges accommodate credits and title type.",
+      "tagsZh": [
+        "丝线声波",
+        "放射构成",
+        "专辑封面"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/silk-waveform.png"
     },
     {
       "id": "layer-stack",
@@ -570,7 +735,19 @@
       "exampleSubject": "a four-tier software stack with a tiled surface",
       "prompt": "Illustrate {{subject}} as four separated isometric plates with slim navy outlines. Use lavender, mint, lemon and slate blocks on a warm white dot grid. Place the stack on the left. Add four elbow leader lines running to the right and leave the right two-fifths open for typesetting.",
       "negativePrompt": "Text, letters, branding, watermarks, embedded labels, glossy gradients, perspective convergence.",
-      "sha256": "f95952081925020a3528f8b97aa68a6807476c0dd3172dff74a85353ef137429"
+      "sha256": "f95952081925020a3528f8b97aa68a6807476c0dd3172dff74a85353ef137429",
+      "summary": "A wide isometric reference stacks four tiled layers and extends a leader line from each.",
+      "whyGood": "Evenly ordered callouts make the graphic easy to annotate in a systems architecture explainer.",
+      "tagsZh": [
+        "架构分层",
+        "等距板件",
+        "四层信息图"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/layer-stack.png"
     },
     {
       "id": "cyanotype-fern",
@@ -611,7 +788,19 @@
       "exampleSubject": "thin fern fronds entering from the right and lower left",
       "prompt": "Create a botanical cyanotype of {{subject}} on a deep indigo emulsion. Pair sharp pale fronds with softly defocused silhouettes and sparse paper specks. Leave the upper left and center clear. Square framing with a teal glow at the paper center.",
       "negativePrompt": "Text, letters, branding, watermarks, photographic backgrounds, yellow tint, heavy borders.",
-      "sha256": "7c4e45ba88b27759c034cff0bd457f546b90670aabd75450c7d151cffd980480"
+      "sha256": "7c4e45ba88b27759c034cff0bd457f546b90670aabd75450c7d151cffd980480",
+      "summary": "A cyanotype reference places pale fern fronds along the edges of a deep-blue field.",
+      "whyGood": "The fronds frame a usable dark center for notebook copy while retaining the character of a botanical print.",
+      "tagsZh": [
+        "蓝晒植物",
+        "蕨叶剪影",
+        "自然手记"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/cyanotype-fern.png"
     },
     {
       "id": "island-trail",
@@ -652,7 +841,20 @@
       "exampleSubject": "an abstract contour island crossed by a highlighted trail",
       "prompt": "Map {{subject}} with densely spaced contour lines, terraced sage and pine-green fills, a single chartreuse path with circular stops and a small compass. Deep blue gridded margins above and below. Tall illustrative cartography, imaginary terrain, clean print contrast.",
       "negativePrompt": "Text, letters, branding, watermarks, place names, real-world landmarks, photographic textures.",
-      "sha256": "9a0e897d167d9098222c46967ad490198bc855be6732a436bbdf89aae94234a5"
+      "sha256": "9a0e897d167d9098222c46967ad490198bc855be6732a436bbdf89aae94234a5",
+      "summary": "A vertical outdoor-map reference centers an island made of contours and an accented trail.",
+      "whyGood": "Dark bands above and below keep route titles and hike metrics clear of the detailed terrain drawing.",
+      "tagsZh": [
+        "等高线地图",
+        "徒步路线",
+        "地形示意"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "game"
+      ],
+      "previewImage": "presets/style-anchors/island-trail.png"
     },
     {
       "id": "bauhaus-columns",
@@ -692,7 +894,19 @@
       "exampleSubject": "a column of circles, diagonals and quarter arcs",
       "prompt": "Arrange {{subject}} as a two-column modular print on the left 40% of a square. Use matte scarlet, primary blue, ochre and dark navy with clean cutouts, touching edges and no gutters. Keep the right side uninterrupted warm ivory stock.",
       "negativePrompt": "Text, letters, branding, watermarks, shadows, dimensional extrusion, textural clutter.",
-      "sha256": "8e38efffe7d70968f18120b0965753a3fe151fb3e3e3fdc3194ac7d1178a04b5"
+      "sha256": "8e38efffe7d70968f18120b0965753a3fe151fb3e3e3fdc3194ac7d1178a04b5",
+      "summary": "A Bauhaus print reference organizes circles, quarter arcs, and diagonals into a narrow graphic column.",
+      "whyGood": "The open right side supports course titles and practical details with minimal interference from the geometric forms.",
+      "tagsZh": [
+        "包豪斯几何",
+        "原色印刷",
+        "课程海报"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/bauhaus-columns.png"
     },
     {
       "id": "vector-desk",
@@ -732,7 +946,19 @@
       "exampleSubject": "a desktop analytics dashboard with line and donut charts",
       "prompt": "Compose {{subject}} as a straight-on flat UI illustration. A narrow sidebar, paired chart panels and aligned bar rows on a soft white canvas. Use violet controls, a pale lime panel and crisp dark navy graph lines. Use simple rules for labels. Preserve the complete rectangular dashboard.",
       "negativePrompt": "Text, letters, branding, watermarks, words, numbers, perspective distortion, monitor mockup.",
-      "sha256": "c59b9604b9677ed6b4aa8e58f4b6ea5dd317270b240ab89081bb3d6fdd8b8acb"
+      "sha256": "c59b9604b9677ed6b4aa8e58f4b6ea5dd317270b240ab89081bb3d6fdd8b8acb",
+      "summary": "A flat desktop dashboard reference depicts line and donut charts in a complete 3:2 screen layout.",
+      "whyGood": "It establishes proportion and chart density for a software demo template before a real capture is available.",
+      "tagsZh": [
+        "数据看板",
+        "界面参考",
+        "扁平截图"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ],
+      "previewImage": "presets/style-anchors/vector-desk.png"
     }
   ]
 }

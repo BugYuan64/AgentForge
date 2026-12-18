@@ -166,7 +166,7 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
       expect(dispatched.selectedSkills).toEqual(["product-promo", "3d-sculta-showcase"]);
       expect(dispatched.selectedMcps).toEqual(["sculta-mcp"]);
       const stagedMcp = JSON.parse(fs.readFileSync(dispatched.mcpConfigPath, "utf8"));
-      expect(Object.keys(stagedMcp.mcpServers).sort()).toEqual(["sculta-mcp", "videocreator"]);
+      expect(Object.keys(stagedMcp.mcpServers).sort()).toEqual(["sculta-mcp"]);
 
       // Test parallel multi-instance fan-out across disjoint shots (2 simultaneous codex-cli instances)
       const batchRes = await client.callTool({

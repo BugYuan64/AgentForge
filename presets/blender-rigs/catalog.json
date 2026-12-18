@@ -12,7 +12,20 @@
       "creator": "VideoCreator",
       "license": "CC0-1.0",
       "useCases": ["三点布光", "影棚", "柔光箱", "环境光", "HDRI", "studio", "lighting"],
-      "example": "from lighting import studio\nlights = studio(center=(0,0,0), radius=0.1, hdri='presets/hdri/photostudio-softbox.hdr')"
+      "example": "from lighting import studio\nlights = studio(center=(0,0,0), radius=0.1, hdri='presets/hdri/photostudio-softbox.hdr')",
+      "summary": "A Blender rig wraps the subject in three softbox lights with optional HDRI fill.",
+      "whyGood": "Separate key, fill, and edge lights scale with the product radius, giving glossy objects consistent reflection shapes across different model sizes.",
+      "tagsZh": [
+        "三点布光",
+        "柔光箱",
+        "产品商拍",
+        "HDRI"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     },
     {
       "id": "product-turntable",
@@ -22,7 +35,18 @@
       "creator": "VideoCreator",
       "license": "CC0-1.0",
       "useCases": ["产品", "转盘", "运镜", "环绕", "orbit", "camera", "turntable"],
-      "example": "from orbit import turntable\ncamera = turntable(center=(0,0,0), radius=0.1, frames=120, elevation=18, angle=360)"
+      "example": "from orbit import turntable\ncamera = turntable(center=(0,0,0), radius=0.1, frames=120, elevation=18, angle=360)",
+      "summary": "A Blender camera rig orbits the product at a constant angular speed and frames it from a specified radius.",
+      "whyGood": "Automatic framing keeps the orbit reusable when you switch to products of different sizes.",
+      "tagsZh": [
+        "产品转台",
+        "环绕运镜",
+        "自动构图"
+      ],
+      "domains": [
+        "modeling",
+        "video"
+      ]
     },
     {
       "id": "exploded-section",
@@ -32,7 +56,19 @@
       "creator": "VideoCreator",
       "license": "CC0-1.0",
       "useCases": ["爆炸图", "剖视", "拆解", "装配", "CAD", "explode", "cutaway"],
-      "example": "import bpy\nfrom explode import explode, cutaway\n# After importing pedestal.glb\nexplode({'Dais': (0,0,0.08), 'Upper': (0,0,0.04)}, start=1, end=40, reassemble=80)\ncutaway([bpy.data.objects['Lower']], (0,0,0.025), 0.13, start=80, end=120)"
+      "example": "import bpy\nfrom explode import explode, cutaway\n# After importing pedestal.glb\nexplode({'Dais': (0,0,0.08), 'Upper': (0,0,0.04)}, start=1, end=40, reassemble=80)\ncutaway([bpy.data.objects['Lower']], (0,0,0.025), 0.13, start=80, end=120)",
+      "summary": "A Blender rig separates named parts and animates reassembly or a cutaway through selected geometry.",
+      "whyGood": "Per-part offsets and separate cutaway timing make it possible to show assembly order and hidden interiors in one sequence.",
+      "tagsZh": [
+        "爆炸图",
+        "装配动画",
+        "剖视图"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     },
     {
       "id": "principled-finishes",
@@ -42,7 +78,19 @@
       "creator": "VideoCreator",
       "license": "CC0-1.0",
       "useCases": ["玻璃", "拉丝金属", "程序化", "节点", "glass", "metal", "material"],
-      "example": "from procedural import glass, metal\ncoating = metal(anisotropy=0.65)\nfrosted = glass(roughness=0.32, grain=0.12)"
+      "example": "from procedural import glass, metal\ncoating = metal(anisotropy=0.65)\nfrosted = glass(roughness=0.32, grain=0.12)",
+      "summary": "Blender material builders create anisotropic brushed metal and softly grained glass.",
+      "whyGood": "Adjustable anisotropy, roughness, and grain make it easy to tune close-up reflections without preparing texture maps.",
+      "tagsZh": [
+        "程序化材质",
+        "拉丝金属",
+        "磨砂玻璃"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     },
     {
       "id": "library-pbr",
@@ -52,7 +100,20 @@
       "creator": "VideoCreator",
       "license": "CC0-1.0",
       "useCases": ["材质库", "贴图", "法线", "PBR", "texture", "material", "UV"],
-      "example": "import bpy\nfrom pbr import load_material\n# After importing sample-cube.glb\nbpy.data.objects['Block'].data.materials[0] = load_material('american-walnut', repeats=(2,2))"
+      "example": "import bpy\nfrom pbr import load_material\n# After importing sample-cube.glb\nbpy.data.objects['Block'].data.materials[0] = load_material('american-walnut', repeats=(2,2))",
+      "summary": "A Blender loader turns cataloged PBR textures into ready-to-use Principled materials.",
+      "whyGood": "The same loader resolves library maps and applies UV repeat settings, so finish comparisons use a consistent node setup.",
+      "tagsZh": [
+        "材质库",
+        "贴图导入",
+        "法线贴图",
+        "PBR"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     }
   ]
 }

@@ -5,6 +5,12 @@
 } from "../../platform/mcp/policy.js";
 import type { AgentRole } from "../contracts/index.js";
 
+export const CONTROL_BOOTSTRAP_TOOLS = [
+  "read_skill",
+  "get_server_info",
+  "preflight_check",
+] as const;
+
 export const DIRECT_TOOLS = [
   "list_templates",
   "get_component_catalog",
@@ -24,10 +30,12 @@ export const DIRECT_TOOLS = [
   "prune_unused_assets",
   "clear_cache",
   "cleanup_project_build",
+  "analyze_audio_track",
   "sync_audio_timeline",
   "capture_ui_page",
   "record_web_scene",
   "search_resource_library",
+  "validate_resource_pack",
   "import_library_asset",
   "apply_shot_preset",
   "render_blender_preset",
@@ -36,13 +44,16 @@ export const DIRECT_TOOLS = [
   "render_manim_scene",
   "set_shot_props",
   "write_custom_shot",
+  "write_custom_shots_batch",
   "write_shared_module",
+  "compile_prompt_blueprint",
   "generate_reference",
   "import_reference",
   "inspect_reference",
   "compare_with_reference",
   "promote_reference_to_asset",
   "render_shot_still",
+  "render_storyboard_preview_sheet",
   "render_shot_preview",
   "render_final",
   "get_render_status",
@@ -55,6 +66,8 @@ export const DIRECT_TOOLS = [
   "show_report",
   "batch_render",
   "detect_agents",
+  "preflight_check",
+  "worker_run",
   "dispatch_worker",
   "dispatch_workers",
   "dispatch_pipeline",
@@ -77,6 +90,7 @@ export const ROLE_TOOL_ALLOWLIST: Record<AgentRole, readonly McpToolName[]> = {
     "get_project_state",
     "search_resource_library",
     "validate_storyboard",
+    "compile_prompt_blueprint",
     "inspect_reference",
   ],
   template_filler: [
@@ -84,6 +98,7 @@ export const ROLE_TOOL_ALLOWLIST: Record<AgentRole, readonly McpToolName[]> = {
     "get_project_state",
     "search_resource_library",
     "set_shot_props",
+    "compile_prompt_blueprint",
     "inspect_reference",
   ],
   shot_coder: [
@@ -133,7 +148,7 @@ export function getAllowedToolsForSession(
     return PLATFORM_WORKER_TOOLS;
   }
   if (role === "external_brain") {
-    if (toolset === "control") return PLATFORM_CONTROL_TOOLS;
+    if (toolset === "control") return [...PLATFORM_CONTROL_TOOLS, ...CONTROL_BOOTSTRAP_TOOLS];
     if (toolset === "direct") return DIRECT_TOOLS;
   }
   return ROLE_TOOL_ALLOWLIST[role];

@@ -1,0 +1,48 @@
+---
+name: narrative-storytelling
+description: >-
+  Plan 60–180s fast-cut micro-narratives, myths, historical shorts and documentaries with a cold open, recurring props, multicolor captions and a silence-before-drop climax.
+---
+
+# Narrative Storytelling
+
+Use for a short film driven by a question, a visible change and a payoff. Aim for a 2–4s average shot cadence across up to 120 shots.
+Route individual 2–3s high-tension I2V action shots and six-level impact macros to `cinematic-action-prompt`. Route commercial launch promos to `product-promo`.
+
+## Language / 语言
+
+Follow the requested language or the conversation language. Preserve approved names, quotations and titles. Honor requests for no text. Keep documented facts distinct from dramatized events.
+
+## Read by task
+
+Use `read_skill({ skillId: "narrative-storytelling", relativePath })` with the linked path for the decision at hand.
+
+| Decision | Reference |
+| --- | --- |
+| Opening question, narration and cut density | [Hook and pacing](references/hook-and-pacing-formula.md) |
+| Recurring objects, light and labels | [Prop continuity and visual world](references/prop-continuity-and-visual-world.md) |
+| Freeze, music cutout and final callback | [Silence and climax rhythm](references/silence-and-climax-rhythm.md) |
+
+## MCP workflow
+
+1. **Ideate ≥3 treatments, then lock references and sound.** For a new story brief (unless the user already locked one direction), present **at least 3 distinct narrative proposals** differing in visual medium/aesthetic, narrative arc & cold-open structure, and narration vs music-only cadence—asking 1–3 concise clarifying questions on any open gaps—before locking `storyboard.styleBible`. Pre-import visual anchors with `import_reference` (`scope: "project"`) and music with `import_asset`, then run `analyze_audio_track` and audition `beatFrames`, `dropFrames` and `silenceRanges`.
+
+2. **Build the cut.** Use `update_storyboard` to plan `shots` around a six-second cold open, escalation, reversal and payoff.
+   Choose `timingMode: "music_beats" | "narration" | "manual"`. Give each shot a `sceneGroup`, `shotScale`, `beatIntent` and any `continuityProps`.
+   Default to `transition: "cut"`. Reserve `whip_pan` for redirected motion, `flash_cut` for impact and `wipe_ink` for a change of chapter.
+
+3. **Time the words.** Set `subtitleStyle: { mode: "cinema_clean", baseColor, emphasisPalette }` and emphasize a clue with `[gold:...]`, `[danger:...]` or `[#HEX:...]`.
+   For music alone, time `subtitleCues` to the reveal and use `kicker` for a short location or date. For narration, set per-shot `voiceConfig` and run `sync_audio_timeline` before pinning effects.
+
+4. **Stage the reveal.** Use `TextureOverlay` for a shared surface, `MicroBreath` for held figures and `CameraKeyframeRig` to lead the eye.
+   Anchor `DiegeticLabel` to the evidence. Pair `SpotlightFreeze` with a brief pre-drop reduction in `musicTracks` via `audioDuckingCues`. Align `sfxCues` to the impact frame.
+
+5. **Review the film.** Run `verify_qc({ projectId, sampleMode: "per_shot" })` and inspect every page. Sampling auto-paginates above 18 shots.
+   Watch the opening, peaks and closing callback at playback speed. Record the shot and frame of each missed cue, revise and recheck the adjoining cuts.
+
+## Pacing rubric
+
+- Can a viewer name the mystery or conflict by 6s, before the title or setup?
+- Does each cut reveal something new? Review unchanged scale lasting over 6s and justify any deliberate hold.
+- Does the same prop carry its latest damage across scene changes? Can the viewer read each caption without losing sight of the clue?
+- Does the quiet interval end on the visible impact? Does the last image answer the opening question?

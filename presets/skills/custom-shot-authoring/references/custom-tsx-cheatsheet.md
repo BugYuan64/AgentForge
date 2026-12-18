@@ -1,0 +1,93 @@
+# Custom TSX cheatsheet
+
+## Entry point and frame contract
+
+- Register `kind: "custom"` with `customFile: "shots/<shotId>.tsx"`. The path must match the shot ID.
+- Import `type { CustomShotProps }` from `"videocreator/primitives"` and provide the named `export const CustomShot: React.FC<CustomShotProps>`.
+- The host provides `shot` (including `shot.props`), `theme`, and `assetDataUris?: Record<string, string>`.
+
+```tsx
+import React from "react";
+import { AbsoluteFill, Img } from "remotion";
+import type { CustomShotProps } from "videocreator/primitives";
+
+export const CustomShot: React.FC<CustomShotProps> = ({ shot, theme, assetDataUris }) => {
+  const id = shot.props.plateAssetId;
+  const plate = typeof id === "string" ? assetDataUris?.[id] : undefined;
+  return (
+    <AbsoluteFill style={{ background: theme.bg }}>
+      {plate && <Img src={plate} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+    </AbsoluteFill>
+  );
+};
+```
+
+Drive motion from `useCurrentFrame()` and `useVideoConfig()`. Use `spring` or clamped `interpolate`; derive seconds-to-frames from `fps`. Use the configured import allowlist, resolve assets through supplied IDs, and keep source at or below 64 KiB. CSS keyframes, CSS transitions, runtime fetches and Node APIs are outside the sandbox.
+
+## Core and cinematic primitive props
+
+Import the named exports from `videocreator/primitives`. `?` marks optional props. Frame values are shot-local. `ReactNode` is from `react`.
+
+| Export | Exact arguments or props |
+| --- | --- |
+| `useSpringMotion` | Optional object `{ delay?: number; damping?: number; stiffness?: number; mass?: number; durationInFrames?: number }`, returns `number`. |
+| `useBeatPulse` | `(bpm?: number, intensity?: number): number`. |
+| `KineticText` | `{ lines: string[]; fontSize?: number; color?: string; fontFamily?: string; staggerFrames?: number; delay?: number; align?: "left" \| "center" \| "right" }`. |
+| `CameraRig` | `{ zoomFrom?: number; zoomTo?: number; panX?: [number, number]; panY?: [number, number]; rotateDeg?: [number, number]; children: ReactNode }`. |
+| `CameraKeyframeRig` | `{ keyframes: CameraKeyframe[]; shakes?: Array<{ startFrame: number; durationFrames: number; amplitudePx: number; frequencyHz?: number }>; lagFrames?: number; children: ReactNode }`. |
+| `MicroBreath` | `{ frequencyHz?: number; scaleAmplitude?: number; floatPx?: number; phaseRad?: number; children: ReactNode }`. |
+| `SpotlightFreeze` | `{ triggerFrame: number; durationFrames?: number; flashFrames?: number; focusXPct?: number; focusYPct?: number; radiusPct?: number; dimOpacity?: number; flashColor?: string }`. |
+| `TextureOverlay` | `{ preset?: "film_grain" \| "papyrus" \| "rice_paper" \| "vignette" \| "warm_sweep"; opacity?: number; tint?: string; animateStepFrames?: number }`. |
+| `DiegeticLabel` | `{ text: string; sublabel?: string; xPct: number; yPct: number; startFrame?: number; endFrame?: number; color?: string; accentColor?: string; align?: "left" \| "center" \| "right"; showPointer?: boolean; pointerDirection?: "down" \| "left" \| "right"; fontFamily?: string }`. |
+| `SvgPathDraw` | `{ d: string; viewBox?: string; stroke?: string; strokeWidth?: number; delay?: number; durationInFrames?: number; width?: number \| string; height?: number \| string }`. |
+| `AmbientBackdrop` | `{ theme: ThemeTokens; accentColor?: string; showGrid?: boolean }`. |
+| `BlueprintOverlay` | `{ src?: string; opacity?: number; tintColor?: string; stripLightBackground?: boolean }`. |
+| `MotionStage` | `{ theme: ThemeTokens; padding?: number; children: ReactNode }`. |
+
+`CameraKeyframe` is `{ frame: number; zoom?: number; x?: number; y?: number; rotateDeg?: number; easing?: "linear" | "ease_out" | "ease_in_out" | "overshoot" }`. Pan uses pixels. Omitted pose fields carry forward. Seed the starting pose at frame `0`.
+
+`SpotlightFreeze` draws a timed dim/flash overlay. Hold subject motion separately during an intended freeze. `DiegeticLabel.endFrame` is exclusive. Keep captions outside camera transforms.
+
+## Science and stage primitive props
+
+| Export | Exact props |
+| --- | --- |
+| `OrbitDiagram` | `{ theme: ThemeTokens; bodies: OrbitBody[]; centerLabel?: string; axialTiltDeg?: number; showAngle?: boolean; showTicks?: boolean; eccentricity?: number; orbitCyclesPerShot?: number; speedDegPerFrame?: number; durationInFrames?: number }`. |
+| `MetricCompareBar` | `{ theme: ThemeTokens; items: MetricCompareItem[]; unit?: string; target?: number; durationInFrames?: number }`. |
+| `TimelineTrack` | `{ theme: ThemeTokens; items: TimelineMilestone[]; durationInFrames?: number }`. |
+| `RuleMatrixCard` | `{ theme: ThemeTokens; title: string; subtitle?: string; columns: string[]; rows: RuleMatrixRow[]; durationInFrames?: number }`. |
+| `VolumetricLightBloom` | `{ xPct?: number; yPct?: number; radiusPct?: number; color?: string; secondaryColor?: string; intensity?: number; rays?: number; breathHz?: number }`. |
+| `AtmosphericParticles` | `{ count?: number; preset?: "dust" \| "embers" \| "fireflies" \| "snow"; color?: string; opacity?: number; speed?: number; sizeRange?: [number, number]; seed?: number }`. |
+| `ParallaxStage` | `{ background?: ReactNode; midground?: ReactNode; foreground?: ReactNode; panX?: [number, number]; panY?: [number, number]; zoom?: [number, number]; depthFactors?: [number, number, number]; durationInFrames?: number }`. |
+| `ProceduralBorderFrame` | `{ style?: "mosaic_gold" \| "manuscript" \| "cinema_letterbox" \| "editorial_rule"; accentColor?: string; secondaryColor?: string; borderPx?: number; opacity?: number }`. |
+
+- `OrbitBody` is `{ label: string; angleDeg?: number; radius?: number; color?: string; speedDegPerFrame?: number; orbitCyclesPerShot?: number }`.
+- `MetricCompareItem` is `{ label: string; value: number; highlight?: boolean; delta?: string }`.
+- `TimelineMilestone` is `{ year: string; label: string; detail?: string; highlight?: boolean }`.
+- `RuleMatrixRow` is `{ label: string; cells: string[]; status?: "pass" | "warn" | "fail" | "accent" }`.
+- `depthFactors` follow background, midground, foreground order. Keep the foreground contact anchor attached to its subject.
+
+## 1920 × 1080 safe zones
+
+| Region | Bounds |
+| --- | --- |
+| Top chrome | `y = 24..108` |
+| Stage and readable labels | `x = 88..1832`, `y = 128..850` |
+| Reserved bottom subtitle lane (≈21%) | `y = 855..1080` |
+
+Check translated and zoomed bounds at motion extremes. Let backgrounds bleed full frame and use a controlled scrim behind copy. For other aspect ratios, remap safe areas and inspect at delivery size.
+
+## Hybrid AI + code layering
+
+1. Record medium, palette, typography, recurring symbols and lighting in `storyboard.styleBible`. Set `storyboard.themeOverrides` for the world’s color and font tokens. Keep a valid `storyboard.theme` as the base.
+2. For illustration-heavy subjects, use `generate_reference` for bespoke character cutouts and clean backdrop plates. Ask for alpha where the provider supports it, ample crop margin, coherent perspective, and matching light direction. Verify edges and separate the subject from the plate before compositing.
+3. Promote approved images via `promote_reference_to_asset`; bind returned IDs to shot props. Keep SVG for clean diagrams, rules, masks and vector accents. Build programmatic type, camera moves, lighting and particles around the illustrated subject.
+4. Describe `layerPlan.foreground`, `.midground` and `.background`, plus shot `lightingMood` and `visualMetaphor`. Separate planes in Remotion, pin contact points, and place light and particle drift according to the setting.
+5. Configure gradient serif subtitles at the storyboard level (`subtitleStyle.mode: "cinema_clean"`, `fontFamily: "serif"`, `emphasisGradients`). Check CJK glyphs and contrast over both moving extremes.
+
+## Write and inspect
+
+- Save reusable logic first with `write_shared_module({ projectId, moduleName, tsxCode })`, then import it via `./_shared/<name>`.
+- Submit 1–40 distinct registered custom shots with `write_custom_shots_batch({ projectId, shots: [{ shotId, tsxCode }], expectedRevision })`. The call checks one shared TypeScript program and rolls back the batch on failure. Inspect `results` and `diagnostics`.
+- A scoped worker stages `output/shot.tsx` and typechecks with `npx tsc --noEmit -p tsconfig.worker.json`. The Brain owns batch integration.
+- View opening, focal and settled frames from `render_shot_still`. Play a preview when contact, timing or a seam requires motion evidence.

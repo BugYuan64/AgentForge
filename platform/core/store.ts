@@ -730,12 +730,14 @@ export class PlatformStore {
     taskId,
     afterSeq = 0,
     limit = 100,
+    order = "asc",
   }: {
     projectId?: string;
     planId?: string;
     taskId?: string;
     afterSeq?: number;
     limit?: number;
+    order?: "asc" | "desc";
   } = {}): PlatformEvent[] {
     const { conditions, values } = equalityFilters({
       project_id: projectId,
@@ -743,8 +745,9 @@ export class PlatformStore {
       task_id: taskId,
     });
     const where = ["seq > ?", ...conditions].join(" AND ");
+    const direction = order === "desc" ? "DESC" : "ASC";
     return this.db
-      .prepare(`SELECT * FROM platform_events WHERE ${where} ORDER BY seq LIMIT ?`)
+      .prepare(`SELECT * FROM platform_events WHERE ${where} ORDER BY seq ${direction} LIMIT ?`)
       .all(afterSeq, ...values, limit)
       .map((row) =>
         PlatformEventSchema.parse({

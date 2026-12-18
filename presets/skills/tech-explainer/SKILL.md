@@ -1,43 +1,27 @@
 ---
 name: tech-explainer
-description: Explain technical systems, algorithms, and code with paced chapters, animated diagrams, and synchronized narration.
+description: Explain technical systems, algorithms, and natural science/knowledge topics with paced chapters, bespoke visual metaphors, Manim/SVG diagrams, and synchronized narration.
 ---
 
-# Technical Explainer
+# Technical & Science Explainer
 
-## Plan chapter pacing
+## 1. Propose ≥3 treatments, then lock chapter pacing
+- **Kickoff ideation**: For a new explainer topic (unless the user already locked one style and outline), present **≥3 distinct proposals** varying visual style (e.g., editorial geometric diagram vs cinematic story-led vs code/data benchmark), chapter flow structure, and asset/render route, plus 1–3 clarifying questions on audience depth/duration/voice before authoring shots.
+- **Software/system explainers**: start with `tpl-tech-explainer` (`tech_explainer` with numbered `chapter`, 3–5 concise `diagramNodes`, `<= 12`-line `codeSnippet` + 1–3 `highlightLines`).
+- **Science & knowledge explainers (科普讲解)**: read `references/science-explainer-craft.md` on demand and start from `dag-science-knowledge-explainer` or custom TSX shots (`write_custom_shot` / `write_custom_shots_batch` + `write_shared_module`) using geometric/orbital/timeline metaphors with `CameraKeyframeRig`, `MicroBreath`, `DiegeticLabel`, `SpotlightFreeze`, and `TextureOverlay`.
+- Structure every explainer as **Hook Paradox -> Core Mechanism -> Edge-Case/Correction -> Takeaway Callback**; introduce one idea per shot and reserve the bottom 18–21% strictly for subtitles.
 
-- Start with `tpl-tech-explainer`. Organize the explanation around a question, a model of how the system works, a worked example, and the outcome or trade-off.
-- Use `tech_explainer` with a numbered `chapter` such as `01 / REQUEST PATH`. Introduce one idea per shot. Establish the diagram before revealing the key change, then hold the result through the last line of narration.
-- Use 3–5 concise `diagramNodes` for the main path, with short `label` values and selective `tone` accents. Move alternate paths to a later beat when the main path needs room.
-- Keep `codeSnippet.lines` to about 12 lines and use `highlightLines` (1-based) for 1–3 pivotal lines. Pair the snippet with 2–3 plain-language `bullets` about the behavior the code produces.
+## 2. Choose animations & visual diagrams
+- For math/CS formulas, search `search_resource_library({ source: "manim" })` (`gradient-descent`, `binary-search`, `riemann-sum`, `softmax`, `vector-projection`, `breadth-first`, `unit-circle`, `convolution`), verify `manim` via `preflight_check({ targets: ["manim"] })`, call `render_manim_scene`, and bind to `video_clip` (`fit: "contain"`).
+- For vector flows (`branch-flow`, `pipeline-flow`, `database-flow`, `chip-trace`), use `apply_shot_preset({ presetId: "blueprint-trace" | "exploded-stack" })`.
+- Import `jetbrains-mono` (`storyboard.monoFontAssetId`) for code/numeric columns and `source-han-sans-sc` (`storyboard.fontAssetId`) for crisp CJK typography.
 
-## Choose an animation for the concept
+## 3. Narration, multi-color subtitles & audio sync
+- Query `videocreator://tts-voices` (or `preflight_check({ targets: ["video"] })`) and follow `audio-tts-captions`.
+- Use `subtitleStyle.mode = "cinema_clean"` with inline semantic color tags (`[gold:...]`, `[accent:...]`, `[danger:...]`) for key numbers and terms; `sync_audio_timeline` strips markup automatically before TTS synthesis.
+- Pre-import BGM and run `analyze_audio_track` for rhythmic alignment; pair `musicTracks`, `audioDuckingCues` (brief dips on key reveals), and subtle `sfxCues` at chapter lock-ins.
+- After `sync_audio_timeline`, verify each shot's `durationInFrames` gives diagrams enough settled time to read.
 
-Discover the eight curated clips using `search_resource_library({ source: "manim" })`. Choose a `presetId` for the concept being narrated.
-
-| Concept | `presetId` |
-| --- | --- |
-| Optimization step | `gradient-descent` |
-| Halving a search interval | `binary-search` |
-| Midpoint estimate of area | `riemann-sum` |
-| Conversion from logits to probabilities | `softmax` |
-| Projecting onto a direction | `vector-projection` |
-| Graph traversal by depth | `breadth-first` |
-| Angles and trigonometric coordinates | `unit-circle` |
-| Sliding a kernel over a signal | `convolution` |
-
-Check the local `manim` runtime with `get_plugin_registry`, then call `render_manim_scene({ projectId, presetId, quality: "preview" })`. Use `quality: "high"` for the selected deliverable clip.
-Bind the resulting `asset.id` to `video_clip.props.videoAssetId`. Use `fit: "contain"` to keep axes and labels visible. Check the asset duration and align the shot's time range to the intended part of the animation using `trimStartSec` and `playbackRate` when needed.
-
-## Build diagrams and code views
-
-- Search `vectors` for `branch-flow` to show branches, `pipeline-flow` to show ordered stages, `database-flow` to mark storage, or `chip-trace` to show circuitry. Keep connective arrows and labels consistent with the system being explained.
-- To reveal a vector path, pass the matching `pathData`, `viewBox` and `strokeWidth` as `props` to `apply_shot_preset` with `presetId: "blueprint-trace"`. Use `exploded-stack` with four `labels` in top-to-bottom order when the relationship is layered.
-- Import `jetbrains-mono` from `fonts` with `import_library_asset` and bind the returned `asset.id` to `storyboard.monoFontAssetId` through `update_storyboard`. Check code alignment and font readability in the final aspect.
-
-## Sync narration and review
-
-- Lock `narrationText` and call `sync_audio_timeline` for voiced shots. Follow `audio-tts-captions` for TTS or imported narration, pronunciation checks, and optional timed captions.
-- After audio sync, check the new `durationInFrames` against diagram reveals and Manim clips. Review that each highlight appears on the line that explains it and that captions leave room for labels and code.
-- Inspect key frames with `render_shot_still`, then run `render_final` and review chapter transitions and audio. Run `verify_qc` and inspect the 3×2 contact sheet with `get_keyframes` before accepting the render.
+## 4. Verify & deliver
+- Inspect opening, midpoint, and settled frames with `render_shot_still` before full render (check numeric accuracy and zero subtitle/diagram overlap).
+- Run `render_final({ projectId, normalizeLoudness: true })`, then `verify_qc({ projectId, requireAudio: true, sampleMode: "per_shot" })` and inspect `get_keyframes` `contact-sheet.png` before acceptance.

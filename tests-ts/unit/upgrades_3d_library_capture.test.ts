@@ -22,7 +22,6 @@ import {
 import { VideoWorkspace } from "../../video/core/workspace.js";
 import { buildCodexExecArgs } from "../../video/orchestration/executors/cliAdapters.js";
 import type { RoleExecutionRequest } from "../../video/orchestration/executors/types.js";
-import { createControlPlaneServer } from "../../video/server/app.js";
 
 const tempDirs: string[] = [];
 
@@ -418,19 +417,34 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
       },
     } as unknown as RoleExecutionRequest;
 
-    const args = buildCodexExecArgs(req, {
-      kind: "codex_cli",
-      binary: "codex",
-      model: "apc-cpa/GPT-6.2-Sol",
-      effort: "ultra",
-      tier: "high",
-      maxConcurrency: 6,
-      capabilities: [],
-      recommendedRoles: ["shot_coder"],
-      notes: "",
-      extraArgs: [],
-    });
-    expect(args).toContain("features.memories=false");
+    const fakeCodexHome = makeTempDir();
+    const prevCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = fakeCodexHome;
+    try {
+      const args = buildCodexExecArgs(req, {
+        kind: "codex_cli",
+        binary: "codex",
+        model: "apc-cpa/GPT-6.2-Sol",
+        effort: "ultra",
+        tier: "high",
+        maxConcurrency: 6,
+        capabilities: [],
+        recommendedRoles: ["shot_coder"],
+        notes: "",
+        extraArgs: [],
+      });
+      const profileName = args[args.indexOf("-p") + 1]!;
+      expect(profileName).toMatch(/^vc-worker-[a-f0-9]{10}$/);
+      const profileToml = fs.readFileSync(
+        path.join(fakeCodexHome, `${profileName}.config.toml`),
+        "utf8",
+      );
+      expect(profileToml).toContain("memories = false");
+      expect(profileToml).toContain("omit_skill_descriptions = true");
+    } finally {
+      if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = prevCodexHome;
+    }
 
     const reg = loadOrCreatePluginRegistry(process.cwd());
     const testConfig = structuredClone(reg.config);
@@ -500,48 +514,16 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
     );
   });
 
-  it("serves /api/library, /api/presets, /draco/*, and /media/* asset URLs on Control Plane", async () => {
-    const root = makeTempDir();
-    const cp = createControlPlaneServer({
-      repoRoot: process.cwd(),
-      dataRoot: root,
-      port: 0,
+  it("lists curated library and preset catalogs directly in headless mode", () => {
+    const libRes = searchResourceLibrary(process.cwd(), {
+      hasGlb: true,
+      commercialSafeOnly: true,
     });
-    const baseUrl = await cp.listen();
-    try {
-      const libRes = await (
-        await fetch(`${baseUrl}/api/library?hasGlb=1&commercialSafeOnly=1`)
-      ).json();
-      expect(libRes.totalProjects).toBe(40);
-      expect(libRes.items.length).toBeGreaterThanOrEqual(2);
+    expect(libRes.totalProjects).toBe(40);
+    expect(libRes.items.length).toBeGreaterThanOrEqual(2);
 
-      const presetsRes = await (await fetch(`${baseUrl}/api/presets`)).json();
-      expect(presetsRes.hdri.length).toBeGreaterThanOrEqual(6);
-      expect(presetsRes.audio.length).toBeGreaterThanOrEqual(30);
-
-      const dracoRes = await fetch(`${baseUrl}/draco/draco_decoder.wasm`);
-      expect(dracoRes.status).toBe(200);
-
-      await fetch(`${baseUrl}/api/projects`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: "cp-lib", name: "CP Lib" }),
-      });
-
-      const importRes = await fetch(`${baseUrl}/api/projects/cp-lib/assets/import-library`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: "hdri", itemId: "studio-softbox" }),
-      });
-      expect(importRes.status).toBe(200);
-      const imported = await importRes.json();
-      expect(imported.asset.kind).toBe("env_hdr");
-
-      const detail = await (await fetch(`${baseUrl}/api/projects/cp-lib`)).json();
-      expect(detail.assetDataUris.__draco_decoder_path__).toBe("/draco/");
-      expect(detail.assetDataUris[imported.asset.id]).toMatch(/^\/media\/cp-lib\/assets\//);
-    } finally {
-      await cp.close();
-    }
+    const presetsRes = listPresetCatalogs(process.cwd());
+    expect(presetsRes.hdri.length).toBeGreaterThanOrEqual(6);
+    expect(presetsRes.audio.length).toBeGreaterThanOrEqual(30);
   });
 });

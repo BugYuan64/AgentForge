@@ -39,7 +39,20 @@
         "roughness": "presets/materials/brushed-metal/brushed-metal-roughness.jpg",
         "orm": "presets/materials/brushed-metal/brushed-metal-orm.png"
       },
-      "sha256": "e066e240ad0eaab6a73fb0f40fa7caa94365160770331babc91de2e8ce6a986f"
+      "sha256": "e066e240ad0eaab6a73fb0f40fa7caa94365160770331babc91de2e8ce6a986f",
+      "summary": "A scanned PBR steel finish with a fine, directionally brushed surface.",
+      "whyGood": "Linear streaks give narrow specular highlights a visible orientation on machined panels.",
+      "tagsZh": [
+        "拉丝钢",
+        "银色金属",
+        "硬表面"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "anodized-aluminum",
@@ -68,7 +81,20 @@
         "metalness": "presets/materials/anodized-aluminum/anodized-aluminum-metalness.png",
         "orm": "presets/materials/anodized-aluminum/anodized-aluminum-orm.png"
       },
-      "sha256": "3881bec6ff5f87d9a45b40f29911bce313a5b0a71063c57e277788a6e9503d4f"
+      "sha256": "3881bec6ff5f87d9a45b40f29911bce313a5b0a71063c57e277788a6e9503d4f",
+      "summary": "A procedural blue-gray anodized aluminum finish with a satin surface.",
+      "whyGood": "Its muted color and satin response help distinguish coated device bodies from polished trim.",
+      "tagsZh": [
+        "阳极氧化",
+        "蓝灰铝材",
+        "磨砂外壳"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "smooth-aluminum",
@@ -98,7 +124,20 @@
         "roughness": "presets/materials/smooth-aluminum/smooth-aluminum-roughness.jpg",
         "orm": "presets/materials/smooth-aluminum/smooth-aluminum-orm.png"
       },
-      "sha256": "1cc4a35b2d577a8d62713d4c3b1bd0206d0cb751fb4c97afd5abc3b2ac58c01b"
+      "sha256": "1cc4a35b2d577a8d62713d4c3b1bd0206d0cb751fb4c97afd5abc3b2ac58c01b",
+      "summary": "A clean scanned aluminum PBR finish with a smooth silver appearance.",
+      "whyGood": "It provides a neutral metallic body for showing broad curvature and comparing adjacent finishes.",
+      "tagsZh": [
+        "平滑铝材",
+        "设备外壳",
+        "产品材质"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "radial-aluminum",
@@ -129,7 +168,20 @@
         "roughness": "presets/materials/radial-aluminum/radial-aluminum-roughness.jpg",
         "orm": "presets/materials/radial-aluminum/radial-aluminum-orm.png"
       },
-      "sha256": "2434e887ae2bc9522d649450be6977491a9c9650e9f04b63af3d1c71d2422a01"
+      "sha256": "2434e887ae2bc9522d649450be6977491a9c9650e9f04b63af3d1c71d2422a01",
+      "summary": "A PBR aluminum finish whose brushed pattern runs around a center.",
+      "whyGood": "The circular grain makes a dial or knob read as a turned part under moving highlights.",
+      "tagsZh": [
+        "环形拉丝",
+        "铝合金旋钮",
+        "音响外观"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "polished-gold",
@@ -159,7 +211,20 @@
         "roughness": "presets/materials/polished-gold/polished-gold-roughness.jpg",
         "orm": "presets/materials/polished-gold/polished-gold-orm.png"
       },
-      "sha256": "4e0e8652610853900104071d08bc0b25c833bf5ad2f5512d1b8bb4657b7af424"
+      "sha256": "4e0e8652610853900104071d08bc0b25c833bf5ad2f5512d1b8bb4657b7af424",
+      "summary": "A smooth gold PBR finish with warm, polished metal color.",
+      "whyGood": "It gives small jewelry forms and premium trim a distinct warm reflection against neutral surroundings.",
+      "tagsZh": [
+        "抛光黄金",
+        "珠宝金属",
+        "暖色反射"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "polished-copper",
@@ -189,7 +254,20 @@
         "roughness": "presets/materials/polished-copper/polished-copper-roughness.jpg",
         "orm": "presets/materials/polished-copper/polished-copper-orm.png"
       },
-      "sha256": "3b0a45c61a57299693f362ee8243ffc1763f7026e18fae64f1d6c48642fde9e0"
+      "sha256": "3b0a45c61a57299693f362ee8243ffc1763f7026e18fae64f1d6c48642fde9e0",
+      "summary": "A clean copper PBR finish with the warm color of exposed metal.",
+      "whyGood": "The copper hue distinguishes conductive coils and traces from silver hardware in an engineering close-up.",
+      "tagsZh": [
+        "抛光铜",
+        "电子线圈",
+        "金属触点"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "titanium",
@@ -219,7 +297,20 @@
         "roughness": "presets/materials/titanium/titanium-roughness.jpg",
         "orm": "presets/materials/titanium/titanium-orm.png"
       },
-      "sha256": "6c9c041a80d72d906b4c3f5069578444e82dd1b29bef69bde20802599459ee42"
+      "sha256": "6c9c041a80d72d906b4c3f5069578444e82dd1b29bef69bde20802599459ee42",
+      "summary": "A scanned PBR titanium material with a clean metallic appearance.",
+      "whyGood": "It supplies a coherent metal finish for precision camera and watch housings where product form leads the shot.",
+      "tagsZh": [
+        "钛合金",
+        "精密硬件",
+        "腕表材质"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "powder-coat",
@@ -250,7 +341,20 @@
         "roughness": "presets/materials/powder-coat/powder-coat-roughness.jpg",
         "orm": "presets/materials/powder-coat/powder-coat-orm.png"
       },
-      "sha256": "8e2e69e767b2692da211723ccb7def5f27b9c7712c6952bc45c526e2a5183ae0"
+      "sha256": "8e2e69e767b2692da211723ccb7def5f27b9c7712c6952bc45c526e2a5183ae0",
+      "summary": "A black powder-coated steel PBR finish for industrial panels and server racks.",
+      "whyGood": "The coated texture keeps broad dark panels visually quieter than exposed metal while leaving edges legible.",
+      "tagsZh": [
+        "黑色喷粉",
+        "钢制机架",
+        "机箱材质"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "oxidized-metal",
@@ -280,7 +384,20 @@
         "roughness": "presets/materials/oxidized-metal/oxidized-metal-roughness.jpg",
         "orm": "presets/materials/oxidized-metal/oxidized-metal-orm.png"
       },
-      "sha256": "d4122954971c26b529614f39fb12310de00005d44ce103430c35132f61fca077"
+      "sha256": "d4122954971c26b529614f39fb12310de00005d44ce103430c35132f61fca077",
+      "summary": "A dark oxidized-metal PBR surface with weathered variation.",
+      "whyGood": "The uneven oxidation gives old machinery surface history across large panels without requiring extra geometry.",
+      "tagsZh": [
+        "氧化金属",
+        "锈蚀旧化",
+        "工业表面"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "carbon-fiber",
@@ -310,7 +427,20 @@
         "roughness": "presets/materials/carbon-fiber/carbon-fiber-roughness.jpg",
         "orm": "presets/materials/carbon-fiber/carbon-fiber-orm.png"
       },
-      "sha256": "6f825ef50cab7a7d12af2a4726aab8311fb96d574062397c27d984cdf64652a4"
+      "sha256": "6f825ef50cab7a7d12af2a4726aab8311fb96d574062397c27d984cdf64652a4",
+      "summary": "A carbon-fiber PBR material with a visible repeating weave.",
+      "whyGood": "The weave identifies lightweight composite parts in automotive or sports objects at close range.",
+      "tagsZh": [
+        "碳纤维",
+        "编织纹理",
+        "汽车内饰"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "frosted-glass",
@@ -341,7 +471,20 @@
         "height": "presets/materials/frosted-glass/frosted-glass-height.png",
         "orm": "presets/materials/frosted-glass/frosted-glass-orm.png"
       },
-      "sha256": "6303d2179e412cd0389783b3d9f49867c3695cfddfcc75d1ffca7870a6e5c383"
+      "sha256": "6303d2179e412cd0389783b3d9f49867c3695cfddfcc75d1ffca7870a6e5c383",
+      "summary": "An etched frosted-glass PBR preset with high transmission and an index of refraction of 1.47.",
+      "whyGood": "The combination of etched maps and specified optical defaults gives translucent panels a concrete starting point for close-ups.",
+      "tagsZh": [
+        "磨砂玻璃",
+        "蚀刻纹理",
+        "半透明"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "glazed-ceramic",
@@ -375,7 +518,20 @@
         "height": "presets/materials/glazed-ceramic/glazed-ceramic-height.jpg",
         "orm": "presets/materials/glazed-ceramic/glazed-ceramic-orm.png"
       },
-      "sha256": "18f75c52bb66e985c21d2ec8770a92227848cef9024a5aa25a39ef13aa0d1450"
+      "sha256": "18f75c52bb66e985c21d2ec8770a92227848cef9024a5aa25a39ef13aa0d1450",
+      "summary": "A glazed ceramic mosaic PBR material with a documented two-meter tile sample.",
+      "whyGood": "Known texture scale supports plausible mosaic repetition across walls and floors while keeping glazed highlights intact.",
+      "tagsZh": [
+        "釉面瓷砖",
+        "陶瓷马赛克",
+        "室内材质"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "pale-concrete",
@@ -406,7 +562,20 @@
         "roughness": "presets/materials/pale-concrete/pale-concrete-roughness.jpg",
         "orm": "presets/materials/pale-concrete/pale-concrete-orm.png"
       },
-      "sha256": "1bf2156b86866732660e6d3ccd1942598ac2b9e73a9bb97a23763574ac4d7722"
+      "sha256": "1bf2156b86866732660e6d3ccd1942598ac2b9e73a9bb97a23763574ac4d7722",
+      "summary": "A scanned light concrete PBR finish for minimal floors and display plinths.",
+      "whyGood": "Its light neutral tone lets cast shadows and dark product silhouettes remain easy to read.",
+      "tagsZh": [
+        "浅色混凝土",
+        "工业极简",
+        "产品基座"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "patterned-concrete",
@@ -436,7 +605,20 @@
         "roughness": "presets/materials/patterned-concrete/patterned-concrete-roughness.jpg",
         "orm": "presets/materials/patterned-concrete/patterned-concrete-orm.png"
       },
-      "sha256": "408cd7f05194421e1884e40a087f7dd6e3ffa374f3176bbc5e443ac820796b88"
+      "sha256": "408cd7f05194421e1884e40a087f7dd6e3ffa374f3176bbc5e443ac820796b88",
+      "summary": "A scanned concrete PBR finish with pronounced surface patterning.",
+      "whyGood": "It gives broad architectural surfaces readable variation in shots where their industrial texture matters.",
+      "tagsZh": [
+        "水泥纹理",
+        "工业建筑",
+        "混凝土表面"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "travertine",
@@ -467,7 +649,20 @@
         "roughness": "presets/materials/travertine/travertine-roughness.jpg",
         "orm": "presets/materials/travertine/travertine-orm.png"
       },
-      "sha256": "6561c87d92aef321aef4095fbcc5518cec4d711e642be6beaa90d13829e6cd2b"
+      "sha256": "6561c87d92aef321aef4095fbcc5518cec4d711e642be6beaa90d13829e6cd2b",
+      "summary": "A pale travertine PBR finish with the soft beige color and texture of porous stone.",
+      "whyGood": "Its texture gives a neutral pedestal enough detail to hold up in grazing light and close views.",
+      "tagsZh": [
+        "浅米洞石",
+        "石材毛孔",
+        "建筑展台"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "black-marble",
@@ -496,7 +691,20 @@
         "roughness": "presets/materials/black-marble/black-marble-roughness.jpg",
         "orm": "presets/materials/black-marble/black-marble-orm.png"
       },
-      "sha256": "df9a3bb47f860c6f638711a9afe93aad5fa3b4e3b7abce241501175d2e7d244c"
+      "sha256": "df9a3bb47f860c6f638711a9afe93aad5fa3b4e3b7abce241501175d2e7d244c",
+      "summary": "A black marble PBR material for dark, polished stone surfaces.",
+      "whyGood": "Dark stone and visible veining reinforce a luxury interior while giving floors and display tops a material identity.",
+      "tagsZh": [
+        "黑色大理石",
+        "石材纹理",
+        "奢华地面"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "white-marble",
@@ -525,7 +733,20 @@
         "roughness": "presets/materials/white-marble/white-marble-roughness.jpg",
         "orm": "presets/materials/white-marble/white-marble-orm.png"
       },
-      "sha256": "3d3f3b3dd4730b22aeb72cc10ba34a658fb58282fc64e9e867bd67382c98a777"
+      "sha256": "3d3f3b3dd4730b22aeb72cc10ba34a658fb58282fc64e9e867bd67382c98a777",
+      "summary": "A white marble PBR finish for bright stone plinths and counters.",
+      "whyGood": "Light stone provides visual separation behind dark products while retaining the pattern expected of marble.",
+      "tagsZh": [
+        "白色大理石",
+        "浅色石材",
+        "产品展台"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "american-walnut",
@@ -558,7 +779,20 @@
         "height": "presets/materials/american-walnut/american-walnut-height.jpg",
         "orm": "presets/materials/american-walnut/american-walnut-orm.png"
       },
-      "sha256": "10d983003bb686db4af3d35d91197fdb6144dcd15d3dcea2ef315600f51b1af5"
+      "sha256": "10d983003bb686db4af3d35d91197fdb6144dcd15d3dcea2ef315600f51b1af5",
+      "summary": "A warm American walnut veneer PBR material with a documented one-meter sample.",
+      "whyGood": "The calibrated source dimensions help keep the wood grain believable across cabinet faces and product housings.",
+      "tagsZh": [
+        "美式胡桃木",
+        "暖木纹",
+        "家具饰面"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "white-oak",
@@ -591,7 +825,20 @@
         "height": "presets/materials/white-oak/white-oak-height.jpg",
         "orm": "presets/materials/white-oak/white-oak-orm.png"
       },
-      "sha256": "8fdec14fd3c06de907693c9c3241037dc93327ad907296371a2f74a0becd8187"
+      "sha256": "8fdec14fd3c06de907693c9c3241037dc93327ad907296371a2f74a0becd8187",
+      "summary": "A pale white-oak veneer PBR finish with a documented half-meter sample.",
+      "whyGood": "Its neutral grain suits bright interior finishes and can be repeated at a known physical scale.",
+      "tagsZh": [
+        "白橡木",
+        "浅色木纹",
+        "中性室内"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "black-oak",
@@ -624,7 +871,20 @@
         "height": "presets/materials/black-oak/black-oak-height.jpg",
         "orm": "presets/materials/black-oak/black-oak-orm.png"
       },
-      "sha256": "7893f9bfeda626364f0a803dea6327c9f3a7b2f2fe330f6b4f326f6b06c0c265"
+      "sha256": "7893f9bfeda626364f0a803dea6327c9f3a7b2f2fe330f6b4f326f6b06c0c265",
+      "summary": "A dark black-oak veneer PBR finish that retains visible wood grain.",
+      "whyGood": "It gives dark furniture the texture of wood in close-ups where a uniform painted surface would look flat.",
+      "tagsZh": [
+        "黑橡木",
+        "深色木纹",
+        "家具饰面"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "woven-check",
@@ -654,7 +914,20 @@
         "roughness": "presets/materials/woven-check/woven-check-roughness.jpg",
         "orm": "presets/materials/woven-check/woven-check-orm.png"
       },
-      "sha256": "e9acfc95646cd7d3bd5e5979f7652ec612f657db16a64c80013eb16d647a6f5e"
+      "sha256": "e9acfc95646cd7d3bd5e5979f7652ec612f657db16a64c80013eb16d647a6f5e",
+      "summary": "A gray checked-fabric PBR finish combining weave detail and a visible grid pattern.",
+      "whyGood": "The checks make fabric orientation easy to read across seams and upholstery panels.",
+      "tagsZh": [
+        "灰格织物",
+        "格纹面料",
+        "编织纹理"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "white-wool",
@@ -685,7 +958,20 @@
         "roughness": "presets/materials/white-wool/white-wool-roughness.jpg",
         "orm": "presets/materials/white-wool/white-wool-orm.png"
       },
-      "sha256": "b9e38f6d471db180ee7c7ed7dd2498b5bf8d79be930ed042e2abce642d1abfbb"
+      "sha256": "b9e38f6d471db180ee7c7ed7dd2498b5bf8d79be930ed042e2abce642d1abfbb",
+      "summary": "A white wool-weave PBR material with a neutral grayscale-derived base color.",
+      "whyGood": "It keeps the color neutral for lighting comparisons while the weave reads as a soft textile.",
+      "tagsZh": [
+        "白羊毛",
+        "织物纹理",
+        "浅色服装"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "red-wool",
@@ -716,7 +1002,20 @@
         "roughness": "presets/materials/red-wool/red-wool-roughness.jpg",
         "orm": "presets/materials/red-wool/red-wool-orm.png"
       },
-      "sha256": "afbcdb635193549e777ac49ac5f9599db98afd1f4e165a389f69458913f027a5"
+      "sha256": "afbcdb635193549e777ac49ac5f9599db98afd1f4e165a389f69458913f027a5",
+      "summary": "A red wool PBR finish with the visual texture of woven cloth.",
+      "whyGood": "It gives clothing and soft furnishings a built-in warm accent with surface detail under close lighting.",
+      "tagsZh": [
+        "红羊毛",
+        "服装面料",
+        "暖色织物"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "denim",
@@ -750,7 +1049,20 @@
         "height": "presets/materials/denim/denim-height.jpg",
         "orm": "presets/materials/denim/denim-orm.png"
       },
-      "sha256": "d6d0254e2c90768482b0be8cfdc16e18117acc92bad00d406fd4b9be24facdec"
+      "sha256": "d6d0254e2c90768482b0be8cfdc16e18117acc92bad00d406fd4b9be24facdec",
+      "summary": "An indigo denim PBR material with a documented ten-centimeter sample.",
+      "whyGood": "The small physical repeat keeps the weave believable around seams and tailoring details in close-up shots.",
+      "tagsZh": [
+        "靛蓝牛仔",
+        "斜纹布料",
+        "服装材质"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "brown-leather",
@@ -779,7 +1091,20 @@
         "roughness": "presets/materials/brown-leather/brown-leather-roughness.jpg",
         "orm": "presets/materials/brown-leather/brown-leather-orm.png"
       },
-      "sha256": "e1033ea8a95a313bdd80ea52aa04b1eee9a8934f1c695430408dacfc8636cc1a"
+      "sha256": "e1033ea8a95a313bdd80ea52aa04b1eee9a8934f1c695430408dacfc8636cc1a",
+      "summary": "A dark brown leather PBR finish for bags and upholstered surfaces.",
+      "whyGood": "Its warm grain differentiates leather panels from cool hardware and adjacent cloth.",
+      "tagsZh": [
+        "深棕皮革",
+        "箱包材质",
+        "皮纹"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "black-leather",
@@ -808,7 +1133,20 @@
         "roughness": "presets/materials/black-leather/black-leather-roughness.jpg",
         "orm": "presets/materials/black-leather/black-leather-orm.png"
       },
-      "sha256": "b84e117b23895db1fc4f02f481788f2ad39a965cf777f0efc4e7f90c66b5304e"
+      "sha256": "b84e117b23895db1fc4f02f481788f2ad39a965cf777f0efc4e7f90c66b5304e",
+      "summary": "A smooth black leather PBR finish for understated accessories and furniture.",
+      "whyGood": "The quiet surface lets stitching, edges, and silhouette carry the design of a dark accessory.",
+      "tagsZh": [
+        "黑色皮革",
+        "极简配饰",
+        "软包材质"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "handmade-paper",
@@ -835,7 +1173,20 @@
         "height": "presets/materials/handmade-paper/handmade-paper-height.png",
         "orm": "presets/materials/handmade-paper/handmade-paper-orm.png"
       },
-      "sha256": "41f4ed86a74d461bd0bf5202f4dc1ed92d1f684ed14600087b763835b6dbcf6f"
+      "sha256": "41f4ed86a74d461bd0bf5202f4dc1ed92d1f684ed14600087b763835b6dbcf6f",
+      "summary": "A procedural handmade-paper PBR finish with an explicit fiber texture.",
+      "whyGood": "Visible fibers can add tactile detail to stationery, print mockups, and close shots of uncoated paper.",
+      "tagsZh": [
+        "手工纸",
+        "纸纤维",
+        "宣纸质感"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "beige-paper",
@@ -865,7 +1216,20 @@
         "roughness": "presets/materials/beige-paper/beige-paper-roughness.jpg",
         "orm": "presets/materials/beige-paper/beige-paper-orm.png"
       },
-      "sha256": "7e8c8940b7d6bd4896c29f5cdbccd08eb6014099860ac1d863ec09b289bac51e"
+      "sha256": "7e8c8940b7d6bd4896c29f5cdbccd08eb6014099860ac1d863ec09b289bac51e",
+      "summary": "A scanned beige paper PBR texture with a warm, quiet tone.",
+      "whyGood": "The light ground adds paper character while keeping ink or overlaid annotation easy to read.",
+      "tagsZh": [
+        "米色纸张",
+        "手帐底纹",
+        "书页材质"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "kraft-paper",
@@ -894,7 +1258,20 @@
         "roughness": "presets/materials/kraft-paper/kraft-paper-roughness.jpg",
         "orm": "presets/materials/kraft-paper/kraft-paper-orm.png"
       },
-      "sha256": "bd739ab300202b4138477cac34a6e11784319dcd3bd74165fe9a117a19d37c50"
+      "sha256": "bd739ab300202b4138477cac34a6e11784319dcd3bd74165fe9a117a19d37c50",
+      "summary": "A brown kraft wrapping-paper PBR finish with a natural paper surface.",
+      "whyGood": "Its recognizable color and texture help wraps, sleeves, and labels read as kraft packaging even before branding.",
+      "tagsZh": [
+        "牛皮纸",
+        "包装纸",
+        "棕色纸纹"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     },
     {
       "id": "paperboard",
@@ -923,7 +1300,20 @@
         "roughness": "presets/materials/paperboard/paperboard-roughness.jpg",
         "orm": "presets/materials/paperboard/paperboard-orm.png"
       },
-      "sha256": "128d5ba17844798610b14e66f98970edc575afde388dccec33e1ff1c082abfe1"
+      "sha256": "128d5ba17844798610b14e66f98970edc575afde388dccec33e1ff1c082abfe1",
+      "summary": "A paperboard PBR finish for box panels and rigid packaging.",
+      "whyGood": "It gives folded package geometry a board-like surface suited to uncoated box mockups.",
+      "tagsZh": [
+        "包装纸板",
+        "纸盒材质",
+        "纸品样机"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image",
+        "game"
+      ]
     }
   ]
 }

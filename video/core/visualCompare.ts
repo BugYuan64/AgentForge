@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RenderArtifactRecord } from "../contracts/project.js";
 import {
+  type ReferenceArtifact,
   type ReferenceRole,
   type VisualAlignmentMetrics,
   type VisualComparisonReport,
@@ -85,12 +86,24 @@ function correlation(a: Float64Array, b: Float64Array) {
   return Math.max(0, Math.min(1, cross / Math.sqrt(aa * bb)));
 }
 
+const FULL_FRAME_REFERENCE_ROLES = new Set<string>([
+  "edit_target",
+  "style_reference",
+  "layout_skeleton",
+  "identity_truth",
+  "first_frame",
+  "last_frame",
+  "tension_keyframe",
+  "style_anchor",
+  "motion_anchor",
+]);
+
 function alignment(
   referencePath: string,
   renderPath: string,
   reference: VisualTokenSummary,
   render: VisualTokenSummary,
-  role: ReferenceRole = "style_anchor",
+  role: ReferenceRole = "style_reference",
 ): VisualAlignmentMetrics {
   const original = readReferencePixels(referencePath);
   const rendered = readReferencePixels(renderPath);
@@ -108,7 +121,7 @@ function alignment(
     ) / 9;
   const layoutSimilarity = round1(70 * structure + 0.3 * (100 - gridError));
   const brightnessGap = (Math.abs(lumaDelta) * 100) / 255;
-  const isBackdrop = role === "backdrop_candidate";
+  const isBackdrop = !FULL_FRAME_REFERENCE_ROLES.has(role);
   const evaluationMode = isBackdrop ? "atmosphere_backdrop" : "full_frame";
   const score = isBackdrop
     ? 0.55 * colorHarmonyScore +
@@ -224,15 +237,23 @@ export async function compareShotWithReference(
   renderedStillAbsolutePath: string;
 }> {
   const { shotId, referenceId } = input;
-  const reference = workspace
-    .listReferences(projectId, shotId)
-    .filter(
-      (item) => item.shotId === shotId && (referenceId === undefined || item.id === referenceId),
-    )
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const newestFirst = (a: ReferenceArtifact, b: ReferenceArtifact) =>
+    Date.parse(b.createdAt) - Date.parse(a.createdAt);
+  const isProjectScoped = (item: ReferenceArtifact) => item.scope === "project" || !item.shotId;
+  const allReferences = workspace.listReferences(projectId);
+  const matching = allReferences.filter(
+    (item) =>
+      referenceId === undefined ||
+      (item.id === referenceId && (item.shotId === shotId || isProjectScoped(item))),
+  );
+  const reference =
+    matching.filter((item) => item.shotId === shotId).sort(newestFirst)[0] ??
+    matching.filter(isProjectScoped).sort(newestFirst)[0];
   if (!reference)
     throw new Error(
-      `No matching reference for shot '${shotId}'. Generate or import a reference first.`,
+      referenceId === undefined
+        ? `No matching reference for shot '${shotId}'. Generate or import a reference first.`
+        : `No matching reference '${referenceId}' for shot '${shotId}'. Generate or import a reference first.`,
     );
   const { projectDir } = workspace.getProjectPaths(projectId);
   const preview = resolveContainedPath(projectDir, reference.previewImageRelativePath);

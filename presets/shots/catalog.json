@@ -46,7 +46,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "65401e34b4a30e1bc71565cdfedd6f217fe93bb70be5a370df325c24e9dad251"
+      "sha256": "65401e34b4a30e1bc71565cdfedd6f217fe93bb70be5a370df325c24e9dad251",
+      "summary": "A motion-graphics shot pairs a product visual or screen capture with three value-and-label cells.",
+      "whyGood": "The labeled cells give specs predictable positions so figures stay scannable when products change.",
+      "tagsZh": [
+        "便当网格",
+        "产品卖点",
+        "规格展示"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "device-flight",
@@ -81,7 +91,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "05080c7395581d65a8ddb13adcf0f8ab2f0d7745c28f910687e5522aec01f1ad"
+      "sha256": "05080c7395581d65a8ddb13adcf0f8ab2f0d7745c28f910687e5522aec01f1ad",
+      "summary": "A 3D product shot sends a handset through a rotating reveal with optional portrait UI artwork.",
+      "whyGood": "The screen slot lets the device motion show the hardware silhouette and the actual mobile feature in one shot.",
+      "tagsZh": [
+        "三维手机",
+        "翻飞运镜",
+        "竖屏换屏"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "terminal-focus",
@@ -122,7 +142,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "75ad28c38b04ad1956c6c0c50fbc0b58a3917dc0e3314808d61289e234e49a55"
+      "sha256": "75ad28c38b04ad1956c6c0c50fbc0b58a3917dc0e3314808d61289e234e49a55",
+      "summary": "A terminal-style shot puts sequential emphasis on supplied lines of code.",
+      "whyGood": "Preserved whitespace and line-level focus let viewers follow indentation and code order during narration.",
+      "tagsZh": [
+        "终端代码",
+        "逐行聚焦",
+        "编程演示"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "spring-dashboard",
@@ -168,7 +198,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "2cfcde82e8184c7d3eff1090d040b668a915e88e33336a052b38e5a83685069b"
+      "sha256": "2cfcde82e8184c7d3eff1090d040b668a915e88e33336a052b38e5a83685069b",
+      "summary": "A dashboard shot animates three color-coded percentage rings with spring motion.",
+      "whyGood": "Independent labels and colors help viewers compare progress without waiting for a long chart build.",
+      "tagsZh": [
+        "弹簧数字",
+        "环形进度",
+        "数据大盘"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "before-after",
@@ -203,7 +243,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "c08de1fe915c177ff2bdbe45546b6209d4d982530dc29c2bb0fe7c4cd4a2c0e4"
+      "sha256": "c08de1fe915c177ff2bdbe45546b6209d4d982530dc29c2bb0fe7c4cd4a2c0e4",
+      "summary": "A split-screen shot compares two images with independent labels and optional grayscale fallback.",
+      "whyGood": "Parallel views make the exact visual change immediately apparent, especially in retouching or grading demos.",
+      "tagsZh": [
+        "前后对比",
+        "分屏演示",
+        "效果评测"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "beat-captions",
@@ -244,7 +294,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "728e374ffd845776fcc4969af7386bf3dd2be59316de3db505f7f7d89e331fc5"
+      "sha256": "728e374ffd845776fcc4969af7386bf3dd2be59316de3db505f7f7d89e331fc5",
+      "summary": "A kinetic typography shot pages through words with either beat timing or explicit shot-local captions.",
+      "whyGood": "Explicit cue timing supports a narrated edit, while BPM timing lets short copy land on a music pulse.",
+      "tagsZh": [
+        "卡点字幕",
+        "节奏排版",
+        "歌词动画"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "blueprint-trace",
@@ -285,7 +345,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "841b66ca923585c3cfc94031a8adfb9dd84c7e29092c64775a2122bcf4fdd7ad"
+      "sha256": "841b66ca923585c3cfc94031a8adfb9dd84c7e29092c64775a2122bcf4fdd7ad",
+      "summary": "A hardware explainer shot progressively draws an SVG path over a blueprint-style composition.",
+      "whyGood": "Custom path data and view box settings let the reveal follow the geometry of the actual diagram.",
+      "tagsZh": [
+        "工程蓝图",
+        "描边动画",
+        "电路走线"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "film-gate",
@@ -321,7 +391,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "aa3b575c754f0c138776cf293c80d019b491fdd07fb1196fb23aefcd09acda6e"
+      "sha256": "aa3b575c754f0c138776cf293c80d019b491fdd07fb1196fb23aefcd09acda6e",
+      "summary": "A short film-inspired shot uses grain and light leak to switch between two stills or fallback titles.",
+      "whyGood": "It carries a recognizable analog cue across a chapter change and can work with typography alone.",
+      "tagsZh": [
+        "胶片门漏光",
+        "模拟颗粒",
+        "章节转场"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "glitch-sync",
@@ -357,7 +437,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "71d527d80a3463e23c9d189beaa70a2ef310ea331d127f46d465609d8cd00a08"
+      "sha256": "71d527d80a3463e23c9d189beaa70a2ef310ea331d127f46d465609d8cd00a08",
+      "summary": "A short scan-sync shot uses digital glitch motion to change between incoming and outgoing visuals or titles.",
+      "whyGood": "Its one-second timing gives software and sci-fi cuts a brief signal interruption with clear endpoints.",
+      "tagsZh": [
+        "信号故障",
+        "扫描转场",
+        "赛博剪辑"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "line-tracker",
@@ -408,7 +498,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "fbb3d0e74c5584e350589ba0bd19972337d5802dfed56366a9e7e6615d911eef"
+      "sha256": "fbb3d0e74c5584e350589ba0bd19972337d5802dfed56366a9e7e6615d911eef",
+      "summary": "A chart shot traces a numeric time series and updates a live metric with a supplied unit.",
+      "whyGood": "A moving readout connects individual values to the trend and the labeled time range.",
+      "tagsZh": [
+        "折线图",
+        "时间序列",
+        "指标读数"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "exploded-stack",
@@ -446,7 +546,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "eefb26429b2b634e5c98e90467ec96e1d82cf408ce67fb03a8730b88ac3b5a4f"
+      "sha256": "eefb26429b2b634e5c98e90467ec96e1d82cf408ce67fb03a8730b88ac3b5a4f",
+      "summary": "An isometric motion shot separates a stack into four labeled component layers.",
+      "whyGood": "The separation makes layer order and overlap visible in a short hardware or architecture explanation.",
+      "tagsZh": [
+        "轴测分层",
+        "爆炸结构",
+        "硬件说明"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "editorial-cover",
@@ -480,7 +590,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "970d05223e9ddad6ae4faaadb805228ecebae83821a0042c47a1b31bcac575ac"
+      "sha256": "970d05223e9ddad6ae4faaadb805228ecebae83821a0042c47a1b31bcac575ac",
+      "summary": "An editorial motion shot sets a one- or two-line cover title against optional photography.",
+      "whyGood": "Dedicated subtitle and accent controls keep distinct covers consistent across a visual series.",
+      "tagsZh": [
+        "杂志封面",
+        "建筑摄影",
+        "动态排版"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "route-itinerary",
@@ -517,7 +637,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "6def46d77d9738f02e523186befff8f4eb4f1852860377ce949b69e1cd1ed0a4"
+      "sha256": "6def46d77d9738f02e523186befff8f4eb4f1852860377ce949b69e1cd1ed0a4",
+      "summary": "A travel shot presents four ordered stops along a stylized route.",
+      "whyGood": "Revealing the itinerary in sequence gives spoken travel directions a visible departure and destination.",
+      "tagsZh": [
+        "旅行线路",
+        "路径站点",
+        "行程动画"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "feature-zoom",
@@ -556,7 +686,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "9ca11af3190c5a31c122e03a53a7495ec1e6a125310bc837c83fdfcb3d2cc211"
+      "sha256": "9ca11af3190c5a31c122e03a53a7495ec1e6a125310bc837c83fdfcb3d2cc211",
+      "summary": "A demo shot overlays a configurable focus lens on a fitted screen capture.",
+      "whyGood": "Normalized focus coordinates and magnification let you emphasize a small control while keeping its UI context visible.",
+      "tagsZh": [
+        "界面放大镜",
+        "局部聚焦",
+        "软件演示"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "wordmark-weave",
@@ -590,7 +730,17 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "1f3d4059fe76e5c1e8c1414679ea64a19a1976f5bc6641bd8b380e7f5ac8a9f8"
+      "sha256": "1f3d4059fe76e5c1e8c1414679ea64a19a1976f5bc6641bd8b380e7f5ac8a9f8",
+      "summary": "A motion shot reveals a brand name or transparent logo alongside an optional line of copy.",
+      "whyGood": "One editable reveal handles both plain text and approved logo artwork for consistent intros and outros.",
+      "tagsZh": [
+        "字标动画",
+        "品牌揭示",
+        "透明标志"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "ranked-bars",
@@ -643,7 +793,251 @@
       ],
       "creator": "VideoCreator",
       "license": "CC0-1.0",
-      "sha256": "9484cb7e53e8994033b4f4fee94fd7a3d72af7e2c7c0473f604cd8df836e9017"
+      "sha256": "9484cb7e53e8994033b4f4fee94fd7a3d72af7e2c7c0473f604cd8df836e9017",
+      "summary": "A bar-race shot animates four categories between starting and ending values.",
+      "whyGood": "The changing rank and value labels show both who overtakes whom and how the underlying quantities move.",
+      "tagsZh": [
+        "动态排行",
+        "条形图",
+        "数值对比"
+      ],
+      "domains": [
+        "video"
+      ]
+    },
+    {
+      "id": "orbit-explainer",
+      "name": "Orbit explainer",
+      "relativePath": "presets/shots/orbit-explainer.tsx",
+      "useCases": [
+        "astronomy",
+        "orbital motion",
+        "science explainer"
+      ],
+      "defaultProps": {
+        "title": "An orbit in motion",
+        "subtitle": "Projected view of the Earth–Moon system",
+        "centerLabel": "Earth",
+        "orbitLabel": "Moon",
+        "axialTiltDeg": 23.4,
+        "orbitCyclesPerShot": 0.8
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "subtitle": "Short context line",
+        "centerLabel": "Name of the central body",
+        "orbitLabel": "Name of the orbiting body",
+        "axialTiltDeg": "Tilt of the central axis in degrees",
+        "orbitCyclesPerShot": "Signed number of orbital revolutions over the shot"
+      },
+      "durationSec": 5,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "MIT",
+      "sha256": "dc2389f8c710f76be3d45edd6b3110d5d41cdeae2423bdbdbda676ad7384e5ea",
+      "summary": "A projected orbital path with a moving body, a labeled center, and angular guides.",
+      "whyGood": "The center, path, and angle reference stay visible as the orbiting body moves, giving viewers stable landmarks.",
+      "tagsZh": [
+        "轨道",
+        "天文科普",
+        "示意图"
+      ],
+      "domains": [
+        "video"
+      ]
+    },
+    {
+      "id": "metric-compare",
+      "name": "Metric comparison",
+      "relativePath": "presets/shots/metric-compare.tsx",
+      "useCases": [
+        "data comparison",
+        "target tracking",
+        "research results"
+      ],
+      "defaultProps": {
+        "title": "Recovery by site",
+        "subtitle": "Share of material recovered",
+        "unit": "%",
+        "target": 75,
+        "items": [
+          {
+            "label": "Site A",
+            "value": 62,
+            "delta": "-13 pp"
+          },
+          {
+            "label": "Site B",
+            "value": 87,
+            "highlight": true,
+            "delta": "+12 pp"
+          },
+          {
+            "label": "Site C",
+            "value": 73,
+            "delta": "-2 pp"
+          }
+        ]
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "subtitle": "What the metric measures",
+        "unit": "Suffix appended to values",
+        "target": "Shared numeric target or null to hide it",
+        "items": "Two to eight objects with label, value, and optional highlight and delta"
+      },
+      "durationSec": 4,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "MIT",
+      "sha256": "f0505d2599f53e7bcc1e4c94a043beb4c24eda8e98abc936f4df8e4cea3009f9",
+      "summary": "Animated horizontal bars compare two to eight metrics against an optional shared target.",
+      "whyGood": "A common scale makes magnitudes comparable, while a repeated target marker and per-row deltas show which values clear the benchmark.",
+      "tagsZh": [
+        "数据对比",
+        "条形图",
+        "目标线"
+      ],
+      "domains": [
+        "video"
+      ]
+    },
+    {
+      "id": "timeline-chronicle",
+      "name": "Timeline chronicle",
+      "relativePath": "presets/shots/timeline-chronicle.tsx",
+      "useCases": [
+        "chronology",
+        "scientific milestones",
+        "history explainer"
+      ],
+      "defaultProps": {
+        "title": "From orbit to the Moon",
+        "subtitle": "Three milestones in early spaceflight",
+        "items": [
+          {
+            "year": "1957",
+            "label": "Sputnik 1",
+            "detail": "First artificial satellite"
+          },
+          {
+            "year": "1961",
+            "label": "Vostok 1",
+            "detail": "First human spaceflight"
+          },
+          {
+            "year": "1969",
+            "label": "Apollo 11",
+            "detail": "First crewed Moon landing",
+            "highlight": true
+          }
+        ]
+      },
+      "supportedProps": {
+        "title": "Short headline",
+        "subtitle": "Historical context",
+        "items": "Up to six milestones in chronological order with year, label, and optional detail and highlight"
+      },
+      "durationSec": 5,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "MIT",
+      "sha256": "80947245e8aae10ccb468d905b001e9a2100d140c27f0ed2f68cf41dbd889dc1",
+      "summary": "A horizontal timeline reveals events as a progress beam reaches each milestone.",
+      "whyGood": "The beam directs attention to each milestone in order, and persistent labels let viewers compare the dates after the reveal.",
+      "tagsZh": [
+        "时间线",
+        "里程碑",
+        "历史讲解"
+      ],
+      "domains": [
+        "video"
+      ]
+    },
+    {
+      "id": "rule-matrix",
+      "name": "Rule matrix",
+      "relativePath": "presets/shots/rule-matrix.tsx",
+      "useCases": [
+        "rule comparison",
+        "checklist",
+        "criteria and results"
+      ],
+      "defaultProps": {
+        "title": "Contrast checks",
+        "subtitle": "WCAG AA thresholds for three UI elements",
+        "columns": [
+          "Requirement",
+          "Measured"
+        ],
+        "rows": [
+          {
+            "label": "Body text",
+            "cells": [
+              "4.5:1",
+              "7.2:1"
+            ],
+            "status": "pass"
+          },
+          {
+            "label": "Large text",
+            "cells": [
+              "3:1",
+              "3.0:1"
+            ],
+            "status": "pass"
+          },
+          {
+            "label": "Control outline",
+            "cells": [
+              "3:1",
+              "2.1:1"
+            ],
+            "status": "fail"
+          }
+        ]
+      },
+      "supportedProps": {
+        "title": "Matrix title",
+        "subtitle": "Short context line",
+        "columns": "Up to four column headings following the rule label",
+        "rows": "Up to six rows with label, ordered cells, and optional pass, warn, fail, or accent status"
+      },
+      "durationSec": 5,
+      "transition": "cut",
+      "aspectRatios": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ],
+      "creator": "VideoCreator",
+      "license": "MIT",
+      "sha256": "ddbc7be8dceecc9549decd94c5a6606875a6f44414e50e7e0b252df04f51c8c1",
+      "summary": "An animated table pairs criteria with measurements and labels each row with its outcome.",
+      "whyGood": "Fixed columns preserve the comparison across each reveal, and the badges communicate status with both text and color.",
+      "tagsZh": [
+        "规则矩阵",
+        "对比表",
+        "检查清单"
+      ],
+      "domains": [
+        "video"
+      ]
     }
   ]
 }

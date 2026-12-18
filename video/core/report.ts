@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  computeShotTimeline,
   type ProjectState,
   type QcReport,
   type ReportArtifactRef,
@@ -117,13 +118,11 @@ function renderMarkdown(
     "| Shot | Title | Component or source | Start (s) | Duration (s) | Transition | Audio asset |",
     "| --- | --- | --- | ---: | ---: | --- | --- |",
   ];
-  let startFrame = 0;
-  for (const shot of project.storyboard.shots) {
+  for (const { shot, startFrame } of computeShotTimeline(project.storyboard)) {
     const component = shot.kind === "template" ? shot.componentId : shot.customFile;
     lines.push(
       `| ${markdownText(shot.id)} | ${markdownText(shot.title)} | ${markdownText(component)} | ${(startFrame / sb.fps).toFixed(2)} | ${(shot.durationInFrames / sb.fps).toFixed(2)} | ${markdownText(shot.transition)} | ${markdownText(shot.audioAssetId ?? "—")} |`,
     );
-    startFrame += shot.durationInFrames;
   }
   if (project.storyboard.backgroundAudioAssetId) {
     lines.push(

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { loadProjectEnv } from "../video/core/envLoader.js";
+import { loadProjectEnv } from "../platform/config/index.js";
 import { loadOrCreatePluginRegistry } from "../video/core/pluginRegistry.js";
 import { QcVerifier } from "../video/core/qc.js";
 import { VideoRenderer } from "../video/core/renderer.js";

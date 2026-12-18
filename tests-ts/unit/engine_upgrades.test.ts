@@ -22,7 +22,6 @@ import { buildMuxAudioArgs, collectAudioClips } from "../../video/core/renderer.
 import { compareShotWithReference } from "../../video/core/visualCompare.js";
 import { VideoWorkspace } from "../../video/core/workspace.js";
 import { createVideoMcpServer } from "../../video/mcp/server.js";
-import { createControlPlaneServer } from "../../video/server/app.js";
 
 const tempDirs: string[] = [];
 
@@ -438,7 +437,7 @@ export const CustomShot: React.FC = () => (
     expect(compared.comparison.metrics.advisoryNote).toContain("Backdrop mode");
   });
 
-  it("exposes get_server_info, asset pruning, shared modules, and render job APIs on MCP and HTTP control plane", async () => {
+  it("exposes get_server_info, asset pruning, shared modules, and render job APIs on MCP", async () => {
     const root = makeTempRoot();
     const created = createVideoMcpServer({
       role: "external_brain",
@@ -463,37 +462,6 @@ export const CustomShot: React.FC = () => (
     } finally {
       await client.close();
       await created.server.close();
-    }
-
-    // Verify HTTP /api/health serverInfo and /api/projects/:id/render-jobs
-    const server = createControlPlaneServer({ repoRoot: process.cwd(), dataRoot: root, port: 0 });
-    const baseUrl = await server.listen();
-    try {
-      const health = await (await fetch(`${baseUrl}/api/health`)).json();
-      expect(health.ok).toBe(true);
-      expect(health.serverInfo.version).toBe("0.3.0");
-      expect(health.serverInfo.staleSourceDetected).toBe(false);
-
-      const createResp = await fetch(`${baseUrl}/api/projects`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: "http-upgrade-proj", name: "HTTP Test" }),
-      });
-      expect(createResp.status).toBe(201);
-
-      const pruneResp = await fetch(`${baseUrl}/api/projects/http-upgrade-proj/assets/prune`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      expect(pruneResp.status).toBe(200);
-      expect((await pruneResp.json()).removedAssetIds).toEqual([]);
-
-      const jobsResp = await fetch(`${baseUrl}/api/projects/http-upgrade-proj/render-jobs`);
-      expect(jobsResp.status).toBe(200);
-      expect((await jobsResp.json()).jobs).toEqual([]);
-    } finally {
-      await server.close();
     }
   });
 });

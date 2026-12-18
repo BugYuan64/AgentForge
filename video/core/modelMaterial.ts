@@ -16,13 +16,17 @@ function padded(bytes: Buffer, fill = 0) {
 }
 
 // Keep the original geometry, screen, animations and UVs. Place the catalog maps in the
-// same GLB so both the Studio and isolated Remotion browser can fetch a single asset.
-export function embedMaterial(
+// same GLB so isolated Remotion, Blender, or Godot consumers can fetch a single self-contained asset.
+export function embedMaterialBuffer(
+  glb: Buffer,
   repoRoot: string,
-  model: ProductionPreset,
   material: ProductionPreset,
-) {
-  const glb = fs.readFileSync(resolvePresetFile(repoRoot, "models", model));
+  options: { bodyMaterialName?: string; label?: string } = {},
+): Buffer {
+  const label = options.label ?? "model.glb";
+  if (glb.length < 28) {
+    throw new Error(`Expected a GLB 2.0 with one embedded buffer for '${label}'`);
+  }
   const binHeader = 20 + glb.readUInt32LE(12);
   if (
     glb.toString("ascii", 0, 4) !== "glTF" ||
@@ -32,22 +36,38 @@ export function embedMaterial(
     glb.toString("ascii", binHeader + 4, binHeader + 8) !== "BIN\0" ||
     binHeader + 8 + glb.readUInt32LE(binHeader) !== glb.length
   ) {
-    throw new Error(`Expected a GLB 2.0 with one embedded buffer for '${model.id}'`);
+    throw new Error(`Expected a GLB 2.0 with one embedded buffer for '${label}'`);
   }
   const doc: GlbDocument = JSON.parse(glb.toString("utf8", 20, binHeader));
-  const bodyIndex = doc.materials.findIndex((m) => m.name === model.bodyMaterialName);
+  const materials = Array.isArray(doc.materials) ? doc.materials : [];
+  let bodyIndex = options.bodyMaterialName
+    ? materials.findIndex((m) => m.name === options.bodyMaterialName)
+    : -1;
+  if (bodyIndex < 0 && !options.bodyMaterialName) {
+    // For arbitrary upstream GLBs without an explicit body material name, pick the first
+    // UV-mapped material (or fall back to index 0 when UV coordinates exist).
+    const uvMaterialIndices = new Set(
+      doc.meshes
+        .flatMap((mesh) => mesh.primitives)
+        .filter((part) => part.material !== undefined && part.attributes.TEXCOORD_0 !== undefined)
+        .map((part) => part.material!),
+    );
+    const firstUvMat = [...uvMaterialIndices].sort((a, b) => a - b)[0];
+    if (firstUvMat !== undefined && firstUvMat < materials.length) {
+      bodyIndex = firstUvMat;
+    }
+  }
   const primitives = doc.meshes
     .flatMap((mesh) => mesh.primitives)
     .filter((part) => part.material === bodyIndex);
   if (
-    !model.bodyMaterialName ||
     bodyIndex < 0 ||
     !primitives.length ||
     primitives.some((part) => part.attributes.TEXCOORD_0 === undefined) ||
     doc.buffers.length !== 1 ||
     doc.buffers[0]?.uri
   ) {
-    throw new Error(`Model '${model.id}' requires a UV-mapped body with embedded geometry`);
+    throw new Error(`Model '${label}' requires a UV-mapped body with embedded geometry`);
   }
   const buffers = [glb.subarray(binHeader + 8)];
   let byteOffset = buffers[0]!.length;
@@ -97,4 +117,19 @@ export function embedMaterial(
   const bin = Buffer.from(glb.subarray(binHeader, binHeader + 8));
   bin.writeUInt32LE(byteOffset, 0);
   return Buffer.concat([header, json, bin, ...buffers]);
+}
+
+export function embedMaterial(
+  repoRoot: string,
+  model: ProductionPreset,
+  material: ProductionPreset,
+) {
+  if (!model.bodyMaterialName) {
+    throw new Error(`Model '${model.id}' requires a UV-mapped body with embedded geometry`);
+  }
+  const glb = fs.readFileSync(resolvePresetFile(repoRoot, "models", model));
+  return embedMaterialBuffer(glb, repoRoot, material, {
+    bodyMaterialName: model.bodyMaterialName,
+    label: model.id,
+  });
 }

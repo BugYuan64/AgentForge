@@ -1,4 +1,4 @@
-﻿import type { ThemeId } from "../contracts/index.js";
+﻿import type { ThemeId, ThemeOverrides } from "../contracts/index.js";
 
 export interface ThemeTokens {
   bg: string;
@@ -19,12 +19,12 @@ export interface ThemeTokens {
   fontMono: string;
 }
 
-const fontSans =
+export const FONT_SANS =
   '"Noto Sans SC", "Source Han Sans CN", "MiSans", "PingFang SC", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif';
-const fontMono =
+export const FONT_MONO =
   '"Cascadia Mono", "Source Code Pro", "SFMono-Regular", Consolas, "Noto Sans SC", "Microsoft YaHei", monospace';
 const fontDisplay = `"Noto Sans SC", "Source Han Sans CN", "MiSans", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
-const fontSerif = `"Source Han Serif SC", "Noto Serif SC", Georgia, "Times New Roman", ${fontSans}`;
+export const FONT_SERIF = `"Source Han Serif SC", "Noto Serif SC", Georgia, "Times New Roman", ${FONT_SANS}`;
 
 export const THEMES: Record<ThemeId, ThemeTokens> = {
   "obsidian-editorial": {
@@ -42,8 +42,8 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     warning: "#ffbf77",
     gridColor: "#f9f7ef13",
     fontDisplay,
-    fontSans,
-    fontMono,
+    fontSans: FONT_SANS,
+    fontMono: FONT_MONO,
   },
   "ivory-press": {
     bg: "#f6f2e9",
@@ -59,9 +59,9 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     success: "#236344",
     warning: "#8c4b14",
     gridColor: "#382f2718",
-    fontDisplay: fontSerif,
-    fontSans,
-    fontMono,
+    fontDisplay: FONT_SERIF,
+    fontSans: FONT_SANS,
+    fontMono: FONT_MONO,
   },
   "cobalt-tech": {
     bg: "#0d1430",
@@ -78,8 +78,8 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     warning: "#ffcc80",
     gridColor: "#abc5ff1a",
     fontDisplay,
-    fontSans,
-    fontMono,
+    fontSans: FONT_SANS,
+    fontMono: FONT_MONO,
   },
   "emerald-pulse": {
     bg: "#0e1b18",
@@ -96,8 +96,8 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     warning: "#ffca7c",
     gridColor: "#b8f1d616",
     fontDisplay,
-    fontSans,
-    fontMono,
+    fontSans: FONT_SANS,
+    fontMono: FONT_MONO,
   },
   "amber-studio": {
     bg: "#241810",
@@ -114,11 +114,37 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
     warning: "#ffd08c",
     gridColor: "#ffe2b71a",
     fontDisplay,
-    fontSans,
-    fontMono,
+    fontSans: FONT_SANS,
+    fontMono: FONT_MONO,
   },
 };
 
 export function getTheme(themeId: ThemeId): ThemeTokens {
   return THEMES[themeId];
+}
+
+export function resolveTheme(themeId: ThemeId, overrides?: ThemeOverrides): ThemeTokens {
+  const theme = { ...THEMES[themeId] };
+  for (const key of Object.keys(theme) as Array<keyof ThemeTokens>) {
+    const value = overrides?.[key];
+    if (value !== undefined) theme[key] = value;
+  }
+  return theme;
+}
+
+export function resolveSubtitleFontFamily(
+  fontFamily: string | undefined,
+  theme: ThemeTokens,
+): string {
+  switch (fontFamily) {
+    case "serif":
+      return FONT_SERIF;
+    case "mono":
+      return theme.fontMono;
+    case "sans":
+    case undefined:
+      return theme.fontSans;
+    default:
+      return fontFamily;
+  }
 }

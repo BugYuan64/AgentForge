@@ -45,6 +45,29 @@ afterEach(() => {
 });
 
 describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", () => {
+  it("requires non-empty release templates before reporting the Godot template slot ready", () => {
+    const root = makeTempRoot();
+    const version = path.join(root, "4.3.stable");
+    fs.mkdirSync(version);
+    const config = buildDefaultPluginRegistry(process.cwd());
+    config.tools = config.tools.filter((tool) => tool.id === "godot-export-templates");
+    config.tools[0] = { ...config.tools[0]!, enabled: true, command: root };
+    const probe = () =>
+      probePluginRegistry(process.cwd(), config).find(
+        (item) => item.category === "tools" && item.id === "godot-export-templates",
+      );
+    expect(probe()).toMatchObject({ available: false, status: "optional_unconfigured" });
+    fs.writeFileSync(path.join(version, "notes.txt"), "unrelated");
+    fs.writeFileSync(path.join(version, "windows_release_x86_64.exe"), "");
+    expect(probe()).toMatchObject({ available: false });
+    fs.writeFileSync(path.join(version, "web_dlink_nothreads_release.zip"), "template");
+    expect(probe()).toMatchObject({ available: true, status: "ready" });
+    const androidVersion = path.join(root, "4.4.stable");
+    fs.mkdirSync(androidVersion);
+    fs.writeFileSync(path.join(androidVersion, "android_source.zip"), "template");
+    expect(probe()?.detail).toContain("4.4.stable");
+  });
+
   it("builds, probes, saves, and computes custom-shot import allowlists cleanly", () => {
     const root = makeTempRoot();
     const defaults = buildDefaultPluginRegistry(process.cwd());

@@ -86,7 +86,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A cloud ComfyUI workflow converts a reference image into an SVG through Ideogram Vector 1.",
+      "whyGood": "Direct vector output is useful when existing artwork needs to remain sharp at several overlay sizes.",
+      "tagsZh": [
+        "位图矢量化",
+        "可缩放图标",
+        "标志描摹"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-api-openai-gpt-image-26-sunburst-svg",
@@ -158,7 +170,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A cloud ComfyUI graph passes a text prompt to GPT Image 2.6 Sunburst for SVG output.",
+      "whyGood": "It exports paths directly for icons and motion overlays that need to scale from the same source.",
+      "tagsZh": [
+        "文生矢量",
+        "可缩放插画",
+        "SVG素材"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-api-recraft-v4-1-text-to-vector",
@@ -237,7 +261,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A Recraft V4.1 cloud workflow generates an SVG from text with a constrained palette.",
+      "whyGood": "A palette constraint helps repeat a campaign or game icon set with matching brand colors.",
+      "tagsZh": [
+        "限色矢量",
+        "品牌色板",
+        "矢量插画"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-image-ideogram-4-6-image-edit",
@@ -381,7 +417,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local Ideogram 4.6 Snapback workflow applies prompted changes to a supplied reference image.",
+      "whyGood": "The source-image path makes it a useful choice for revisions that need to start from an approved composition.",
+      "tagsZh": [
+        "参考图编辑",
+        "局部改图",
+        "构图复用"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "comfy-image-ideogram-4-6-text-to-image",
@@ -529,6 +575,16 @@
           "name": "qwen3vl_8b_bf16.safetensors",
           "url": "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_bf16.safetensors"
         }
+      ],
+      "summary": "A local Ideogram 4.6 workflow combines text-to-image generation with a Magic Prompt LoRA.",
+      "whyGood": "Built-in prompt expansion can develop a short visual brief before a first poster or concept pass.",
+      "tagsZh": [
+        "文生海报",
+        "提示扩写",
+        "本地出图"
+      ],
+      "domains": [
+        "image"
       ]
     },
     {
@@ -708,7 +764,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local Krea 2 Turbo text-to-image graph includes a Darkbrush style LoRA.",
+      "whyGood": "The style LoRA gives early look-development passes a reusable painting treatment without rebuilding conditioning.",
+      "tagsZh": [
+        "快速出图",
+        "风格试稿",
+        "深色笔触"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "comfy-image-qwen-image-2-1-image-edit",
@@ -890,6 +956,16 @@
           "name": "qwen3vl_8b_bf16.safetensors",
           "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_bf16.safetensors"
         }
+      ],
+      "summary": "A local Qwen Image 2.1 editing graph accepts two reference images.",
+      "whyGood": "Separate reference inputs let one image supply the subject while the other supplies a look or composition cue.",
+      "tagsZh": [
+        "双参考图",
+        "图像编辑",
+        "素材合成"
+      ],
+      "domains": [
+        "image"
       ]
     },
     {
@@ -1016,7 +1092,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local Z-Image Turbo graph generates raster concepts from a text prompt.",
+      "whyGood": "A compact text-only route suits teams iterating written art directions before they have a reference image.",
+      "tagsZh": [
+        "快速文生图",
+        "本地出图",
+        "概念试稿"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "comfy-utility-rmbg3-remove-background",
@@ -1175,7 +1261,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local RMBG 3.0 graph removes image backgrounds with mask threshold, growth, and preview nodes.",
+      "whyGood": "Editable mask boundaries help refine cutouts before a product or character is composited onto another background.",
+      "tagsZh": [
+        "透明背景",
+        "主体抠图",
+        "蒙版修边"
+      ],
+      "domains": [
+        "image",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-utility-seedvr2-image-upscale",
@@ -1314,6 +1412,17 @@
           "candidate": "ComfyUI_LayerStyle",
           "evidence": "https://github.com/chflame163/ComfyUI_LayerStyle/blob/653b30c06af3804e30010560d67bf78deadf4786/py/data_nodes.py"
         }
+      ],
+      "summary": "A local SeedVR2 workflow enlarges a reference still and saves the higher-resolution image.",
+      "whyGood": "Super-resolution is useful when the same approved image needs a larger crop or a higher-resolution deliverable.",
+      "tagsZh": [
+        "图像放大",
+        "超分辨率",
+        "海报细节"
+      ],
+      "domains": [
+        "image",
+        "video"
       ]
     },
     {
@@ -1465,7 +1574,18 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A hybrid Nano Banana 2 and local processing graph uses a single image to prepare sprite-sheet frames with alpha.",
+      "whyGood": "A common source image and alpha export make it easier to carry the character look into separately composited animation frames.",
+      "tagsZh": [
+        "透明精灵图",
+        "单图逐帧",
+        "角色贴图"
+      ],
+      "domains": [
+        "image",
+        "game"
+      ]
     },
     {
       "id": "comfy-templates-9grid-social-media-v2-0",
@@ -1600,7 +1720,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A Gemini cloud workflow creates a nine-cell social advertising composition from a product reference.",
+      "whyGood": "The grid develops multiple campaign visuals together around a common visual reference.",
+      "tagsZh": [
+        "社交九宫格",
+        "商品广告",
+        "系列主视觉"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "comfy-templates-assemble-dieline",
@@ -1682,7 +1812,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A Gemini cloud graph interprets flat packaging artwork as an assembled mockup image.",
+      "whyGood": "It gives a packaging review an early view of how graphics may meet at folds and neighboring panels.",
+      "tagsZh": [
+        "包装刀版",
+        "产品样机",
+        "折叠预览"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "comfy-templates-car-product",
@@ -1886,7 +2026,18 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A cloud graph uses Seedream, Gemini, and Kling first-and-last-frame generation for a car product clip.",
+      "whyGood": "Endpoint images give the car reveal a defined starting view and finish that can be planned before motion generation.",
+      "tagsZh": [
+        "汽车广告",
+        "首尾关键帧",
+        "云端视频"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "comfy-templates-poster-to-2x2-mockups-v2-0",
@@ -2022,6 +2173,16 @@
           "candidate": "comfyui-kjnodes",
           "evidence": "https://github.com/kijai/ComfyUI-KJNodes"
         }
+      ],
+      "summary": "A Gemini cloud workflow displays a source poster in a 2 × 2 set of mockup views.",
+      "whyGood": "The layout supports a side-by-side presentation of how one design reads across multiple contexts.",
+      "tagsZh": [
+        "海报样机",
+        "四宫格",
+        "场景对照"
+      ],
+      "domains": [
+        "image"
       ]
     },
     {
@@ -2132,7 +2293,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A cloud graph uses Recraft background removal and Gemini editing to restyle a rendered game asset image from a reference.",
+      "whyGood": "Separate subject and style images help compare surface and palette treatments before changing the underlying model.",
+      "tagsZh": [
+        "游戏美术",
+        "风格参考",
+        "渲染改图"
+      ],
+      "domains": [
+        "image",
+        "game",
+        "modeling"
+      ]
     },
     {
       "id": "comfy-templates-graphic-design-recomposer",
@@ -2233,7 +2406,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A Gemini cloud workflow uses an existing graphic design as the input for a recomposed layout.",
+      "whyGood": "Starting from a finished graphic gives the edit access to the original visual hierarchy and design elements.",
+      "tagsZh": [
+        "版式重排",
+        "海报编辑",
+        "平面构成"
+      ],
+      "domains": [
+        "image"
+      ]
     },
     {
       "id": "comfy-templates-product-scene-transformation",
@@ -2657,7 +2840,18 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A hybrid product-video graph combines local Wan VACE and depth processing with Gemini and Kling cloud nodes.",
+      "whyGood": "Depth cues make it suitable for exploring scene changes where the product's spatial placement matters.",
+      "tagsZh": [
+        "商品场景切换",
+        "深度引导",
+        "图生视频"
+      ],
+      "domains": [
+        "image",
+        "video"
+      ]
     },
     {
       "id": "comfy-templates-rob-kling3-0-multishot-llm-product",
@@ -2807,7 +3001,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A Gemini and Kling Omni cloud workflow prepares a multi-shot product clip from three image inputs.",
+      "whyGood": "Multiple references give the shot plan a common set of product views and can support continuity across angles.",
+      "tagsZh": [
+        "多镜头商品片",
+        "三图参考",
+        "广告分镜"
+      ],
+      "domains": [
+        "video"
+      ]
     },
     {
       "id": "comfy-templates-text-prompt-to-360hdr",
@@ -3043,6 +3247,19 @@
           "candidate": "ComfyUI_LayerStyle",
           "evidence": "https://github.com/chflame163/ComfyUI_LayerStyle/blob/653b30c06af3804e30010560d67bf78deadf4786/py/data_nodes.py"
         }
+      ],
+      "summary": "A local Qwen Image graph uses a 360-degree LoRA and SeedVR2 enlargement to output a panoramic PNG.",
+      "whyGood": "The wide panoramic format is useful for environment concepts and background plates that need coverage beyond a single view.",
+      "tagsZh": [
+        "全景环境图",
+        "场景概念",
+        "全景PNG"
+      ],
+      "domains": [
+        "image",
+        "modeling",
+        "video",
+        "game"
       ]
     },
     {
@@ -3138,7 +3355,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local Hunyuan3D 2.1 graph reconstructs a mesh from one image and exports GLB.",
+      "whyGood": "It gives a 3D blockout or product study usable geometry even when only one reference view is available.",
+      "tagsZh": [
+        "混元单图建模",
+        "网格重建",
+        "GLB导出"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-3d-hunyuan3d-multiview-to-model",
@@ -3227,7 +3456,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local Hunyuan3D graph conditions mesh generation on multiple views and provides four image slots, two bypassed by default.",
+      "whyGood": "Active extra views can show the generator shape details that one silhouette leaves ambiguous.",
+      "tagsZh": [
+        "多视角建模",
+        "混元网格",
+        "GLB导出"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-3d-idol-image-to-gaussian-splat",
@@ -3449,7 +3690,18 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local IDOL and TripoSplat graph builds a Gaussian-splat representation with render and mesh-export branches.",
+      "whyGood": "The render branch supports quick view checks before choosing whether to turn the result into geometry.",
+      "tagsZh": [
+        "高斯泼溅",
+        "单图重建",
+        "转台预览"
+      ],
+      "domains": [
+        "modeling",
+        "video"
+      ]
     },
     {
       "id": "comfy-3d-moge-panorama-to-mesh",
@@ -3549,6 +3801,18 @@
           "name": "moge_1_vitl_fp16.safetensors",
           "url": "https://huggingface.co/Comfy-Org/MoGe/resolve/main/geometry_estimation/moge_1_vitl_fp16.safetensors"
         }
+      ],
+      "summary": "A local MoGe workflow estimates panoramic depth and turns the point map into a GLB scene mesh.",
+      "whyGood": "It gives environments inferred depth for camera parallax and spatial blockout from a single panorama.",
+      "tagsZh": [
+        "全景转网格",
+        "深度估计",
+        "场景重建"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
       ]
     },
     {
@@ -3788,7 +4052,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local Pixal3D and TRELLIS.2 workflow builds geometry and textures in separate graph stages.",
+      "whyGood": "Separate shape and texture stages suit textured prop studies where silhouette and surface treatment both need review.",
+      "tagsZh": [
+        "贴图建模",
+        "纹理烘焙",
+        "网格生成"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-3d-seed3d-3-0-image-to-mesh",
@@ -3856,7 +4132,19 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A ByteDance Seed3D cloud graph converts a source image into a mesh and exposes an export stage.",
+      "whyGood": "The cloud route lets a team prototype 3D props without provisioning local inference weights.",
+      "tagsZh": [
+        "单图转网格",
+        "云端建模",
+        "GLB资产"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game"
+      ]
     },
     {
       "id": "comfy-video-ltx2-3-i2v",
@@ -4196,6 +4484,16 @@
       "embeddedPromptOnlyReferences": [
         "gemma-3-12b-it-qat-q4_0-unquantized_readout_proj/model/model.safetensors",
         "ltx-av-step-1751000_vocoder_24K.safetensors"
+      ],
+      "summary": "A local LTX 2.3 image-to-video graph combines reference-image guidance, audio-video latents, and 2× spatial upsampling.",
+      "whyGood": "It supports generating the sound and picture together and resolving more spatial detail within the same graph.",
+      "tagsZh": [
+        "参考图动画",
+        "音画同步",
+        "潜空间放大"
+      ],
+      "domains": [
+        "video"
       ]
     },
     {
@@ -4554,6 +4852,16 @@
       "embeddedPromptOnlyReferences": [
         "gemma-3-12b-it-qat-q4_0-unquantized_readout_proj/model/model.safetensors",
         "ltx-av-step-1751000_vocoder_24K.safetensors"
+      ],
+      "summary": "A local LTX 2.5 graph animates a reference with a distilled INT8 transformer and separate video and audio VAEs.",
+      "whyGood": "The distilled checkpoint and explicit decode stages make it a practical graph to inspect when adapting local sound-and-picture generation.",
+      "tagsZh": [
+        "蒸馏图生视频",
+        "音视频解码",
+        "本地生成"
+      ],
+      "domains": [
+        "video"
       ]
     },
     {
@@ -4776,6 +5084,16 @@
           "directory": "embeddings",
           "modelRepository": "https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/embeddings"
         }
+      ],
+      "summary": "A local MiniMax H3 graph turns one image into an audiovisual clip with an eight-step Turbo LoRA.",
+      "whyGood": "The accelerated sampling branch is suited to short motion studies while keeping generated sound in the same graph.",
+      "tagsZh": [
+        "单图动画",
+        "音画联动",
+        "八步加速"
+      ],
+      "domains": [
+        "video"
       ]
     },
     {
@@ -5030,7 +5348,17 @@
           ]
         }
       ],
-      "pluginHints": []
+      "pluginHints": [],
+      "summary": "A local Wan 2.2 14B workflow animates a source image through high- and low-noise sampling stages.",
+      "whyGood": "Separate models and LightX2V adapters provide a stage-by-stage starting point for tuning motion and detail.",
+      "tagsZh": [
+        "万相图生视频",
+        "双噪声采样",
+        "快速运镜"
+      ],
+      "domains": [
+        "video"
+      ]
     }
   ]
 }

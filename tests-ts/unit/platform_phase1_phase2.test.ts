@@ -23,10 +23,10 @@ import {
   PlanValidationError,
 } from "../../platform/orchestration/index.js";
 import { PipelineRunStateSchema } from "../../video/contracts/index.js";
+import { ControlPlaneStore } from "../../video/core/controlStore.js";
 import { QcVerifier } from "../../video/core/qc.js";
 import { VideoRenderer } from "../../video/core/renderer.js";
 import { VideoWorkspace } from "../../video/core/workspace.js";
-import { ControlPlaneStore } from "../../video/server/store.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const projectId = "acceptance-project";

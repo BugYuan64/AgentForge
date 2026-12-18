@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { modelingGenerateResourceSet } from "../../adapters/modeling/modelingProviders.js";
 import type { ResourceSet } from "../../platform/contracts/index.js";
 import {
@@ -235,5 +235,24 @@ describe("resource sets", () => {
         outputSpec: { kind: "model_3d" },
       }).executorPolicy.adapterId,
     ).toBe("modeling");
+  });
+
+  it("probes a shared adapter once per request and forwards the union of required tools", () => {
+    const shared = adapter("shared");
+    const probe = vi.spyOn(shared, "probe");
+    const providers = set().providers.map((provider) => ({ ...provider, adapterId: shared.id }));
+    const registry = new ResourceSetRegistry(() => shared as any, [set({ providers })]);
+
+    registry.resolve({ capability: "modeling.generate_glb" });
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenLastCalledWith({ requiredTools: ["blender-3d"] });
+    registry.resolve({ capability: "modeling.generate_glb" });
+    expect(probe).toHaveBeenCalledTimes(2);
+
+    registry.describe();
+    expect(probe).toHaveBeenCalledTimes(3);
+    expect(probe).toHaveBeenLastCalledWith(undefined);
+    registry.describe([probe.mock.results[0]!.value]);
+    expect(probe).toHaveBeenCalledTimes(3);
   });
 });

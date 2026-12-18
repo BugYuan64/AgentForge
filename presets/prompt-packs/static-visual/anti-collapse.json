@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "description": "Style-specific production guards that prevent recognisable art direction from collapsing into generic imagery. Spatial layout lives separately in layout-skeletons.json.",
+  "styles": [
+    {
+      "id": "editorial-minimal",
+      "name": "Editorial Minimal",
+      "positiveAnchors": [
+        "One dominant subject or gesture, presented with confident scale and clean silhouette separation.",
+        "Generous, uninterrupted negative space that feels composed rather than empty.",
+        "A restrained palette with one precise accent and a deliberate warm-versus-cool contrast.",
+        "Material specificity at the focal point: a tactile surface, seam, fibre, or highlight that rewards close inspection.",
+        "Quiet supporting geometry and crisp edge control instead of decorative filler."
+      ],
+      "antiCollapseConstraints": [
+        "Do not turn minimalism into a blank background with a tiny unstyled object; maintain deliberate scale contrast and a clear focal hierarchy.",
+        "Do not add ornamental borders, floating icons, random blobs, or multiple competing props to fill space.",
+        "Keep one dominant idea. Secondary marks must support alignment, rhythm, or directional flow rather than introduce new subjects."
+      ],
+      "negatives": [
+        "visual clutter",
+        "decorative filler",
+        "ornamental borders",
+        "floating icons",
+        "competing focal points",
+        "muddy palette",
+        "generic stock-photo staging",
+        "excessively soft focus"
+      ]
+    },
+    {
+      "id": "bold-headline",
+      "name": "Bold Headline Poster",
+      "positiveAnchors": [
+        "A poster-scale focal shape or subject silhouette with unmistakable silhouette readability at thumbnail size.",
+        "High-impact scale contrast, strong diagonal or counter-form, and one decisive primary colour relationship.",
+        "Simple, confident masses with sharp edge decisions and deliberate crop tension.",
+        "A protected visual band reserved for later typesetting, kept calm in value and texture."
+      ],
+      "antiCollapseConstraints": [
+        "Do not substitute micro-detail for scale; the dominant form must remain readable when the image is reduced to a small card.",
+        "Do not place invented lettering in the artwork. Build impact from shape, crop, colour, and negative space; exact copy is handled only when explicitly permitted.",
+        "Avoid clustered dashboards, tiny symbols, and evenly distributed texture that flatten the hierarchy.",
+        "Keep hard contrast intentional: protect the planned headline zone from high-frequency edges and bright accidental shapes."
+      ],
+      "negatives": [
+        "timid scale contrast",
+        "busy micro-detail",
+        "even visual density",
+        "muddy midtones",
+        "competing focal points",
+        "soft generic composition",
+        "uncontrolled background texture"
+      ]
+    },
+    {
+      "id": "collage-journal",
+      "name": "Collage Journal",
+      "positiveAnchors": [
+        "Hand-cut paper pieces, torn evidence fragments, offset registration, and visibly different stock textures.",
+        "Layered overlap with believable thickness, crevices, tape, seams, or edge shadows between materials.",
+        "Asymmetrical editorial rhythm: small ephemera, a larger dominant cutout, handwritten-era marks, and irregular margins.",
+        "Imperfect alignment that still follows a readable visual axis and intentional focal hierarchy."
+      ],
+      "antiCollapseConstraints": [
+        "Do not collapse into uniform UI tables, equal rounded cards, dashboard panels, or evenly spaced icon grids.",
+        "Not every element may sit inside a tidy rectangle; at least several cutouts, overlaps, or torn edges must cross the underlying grid.",
+        "Use montage tension and material contrast, not a single flat illustration with a paper-texture overlay.",
+        "Keep clipping fragments subordinate to the primary subject so collage energy does not become visual noise."
+      ],
+      "negatives": [
+        "uniform UI table rows",
+        "dashboard cards",
+        "perfectly aligned icon grid",
+        "clean SaaS layout",
+        "flat repeating tiles",
+        "uniform rounded rectangles",
+        "single flat illustration",
+        "symmetrical dashboard"
+      ]
+    },
+    {
+      "id": "3d-sculpted",
+      "name": "Sculpted 3D Form",
+      "positiveAnchors": [
+        "Clearly modelled volume with readable front, side, and underside planes, strong silhouette thickness, and physically plausible occlusion.",
+        "Deliberate bevels, fillets, carved or moulded surface changes, and highlights that reveal three-dimensional curvature.",
+        "A studio or staged lighting setup that shapes volume through a key, bounce, rim, and contact shadow.",
+        "Stylised material control with enough microtexture to feel manufactured or sculpted, not merely shaded."
+      ],
+      "antiCollapseConstraints": [
+        "Show unmistakable 3D modelling volume; do not collapse the result into a photorealistic photograph or a plush-fabric character.",
+        "Do not use flat cutout shapes with a bevel filter, painted specular streaks, or a single cel shadow as a substitute for modelled form.",
+        "Keep the surface language cohesive across the complete object, including sides and hidden undersides that become visible at the chosen angle.",
+        "The form must feel like a designed sculpture: preserve stylised proportion and material intent even when lighting is realistic."
+      ],
+      "negatives": [
+        "photographic skin pores",
+        "plush fabric fibres",
+        "toy stuffing",
+        "soft knitted texture",
+        "flat cutout",
+        "painted specular streaks",
+        "paper-thin geometry",
+        "inconsistent perspective"
+      ]
+    },
+    {
+      "id": "plush-toy",
+      "name": "Plush Toy",
+      "positiveAnchors": [
+        "Soft woven pile, brushed fleece, felt, or velour with visible nap direction and gentle colour variation.",
+        "Puckered seams, stitching rhythm, stuffing tension, and slight compression where forms press together or rest on a surface.",
+        "Rounded, huggable proportions with soft limbs, paw pads, ears, muzzle, and facial features integrated into the textile construction."
+      ],
+      "antiCollapseConstraints": [
+        "Apply fabric and stuffing construction to the face, ears, hands, feet, and limbs as well as any clothing; do not make only the outfit plush.",
+        "Do not leave a smooth plastic doll face, hard shell body, clay skin, or photorealistic animal anatomy beneath a fabric outfit.",
+        "Seams and stuffing tension must follow the character's volume, including facial planes and joints, rather than behaving like a texture decal.",
+        "Avoid glossy resin, porcelain, metal, or rigid printed components unless the brief explicitly calls for a small mixed-material detail."
+      ],
+      "negatives": [
+        "smooth plastic doll skin",
+        "hard ceramic body",
+        "glossy resin face",
+        "clothing-only textile",
+        "unstuffed anatomy",
+        "realistic animal fur",
+        "rigid jointed shell",
+        "painted fabric texture"
+      ]
+    },
+    {
+      "id": "paper-cut",
+      "name": "Layered Paper Cut",
+      "positiveAnchors": [
+        "Distinct sheets of coloured paper with crisp cut edges, visible thickness, fibre tooth, and slight curl.",
+        "Multiple overlapping planes casting short directional shadows from one consistent light source.",
+        "Negative shapes cut through a sheet so a lower colour plane is revealed, with clean bridges and intentional depth steps."
+      ],
+      "antiCollapseConstraints": [
+        "Show visible paper edges and genuine layered depth; do not reduce the image to a flat illustration with hard shadows.",
+        "Use at least several spatially separated paper layers, with occlusion and cast shadows proving their order.",
+        "Do not simulate cut paper with uniform gradients, vector drop shadows, or clay-like rounded edges.",
+        "Keep cut paths structurally readable and avoid floating fragments unless suspended by a clearly visible thread or bridge."
+      ],
+      "negatives": [
+        "flat vector illustration",
+        "seamless colour fields",
+        "single image plane",
+        "soft airbrushed edges",
+        "plastic clay surface",
+        "uniform paper-texture overlay",
+        "floating unconnected fragments",
+        "vector drop shadow"
+      ]
+    },
+    {
+      "id": "ink-wash",
+      "name": "East Asian Ink Wash",
+      "positiveAnchors": [
+        "Wet-in-wet diffusion, dry-brush breakup, pooled pigment edges, and tonal washes that respond to absorbent paper.",
+        "Untreated paper retained as active light and breathing room, not merely tinted beige background.",
+        "Layered ink density from pale mist to saturated charcoal, controlled with negative space and visible gesture."
+      ],
+      "antiCollapseConstraints": [
+        "Do not apply a watercolour filter to a photographic scene; rebuild form through ink density, brush direction, bleed, and reserved paper.",
+        "Avoid uniform grey tonality. Preserve crisp darks, transparent mid washes, and untouched paper highlights.",
+        "Do not invent calligraphic lettering, red seals, chops, or poetic inscription marks unless exact content is explicitly supplied by a text-layer workflow.",
+        "Control wet edges around the focal subject so diffusion enriches atmosphere without dissolving the main silhouette."
+      ],
+      "negatives": [
+        "photographic watercolour filter",
+        "uniform grey wash",
+        "digital gradient mesh",
+        "over-saturated colour",
+        "unrequested red seal",
+        "invented inscription marks",
+        "hard vector outlines",
+        "muddy pigment"
+      ]
+    },
+    {
+      "id": "pixel-art",
+      "name": "Pixel Art",
+      "positiveAnchors": [
+        "A consistent low-resolution pixel lattice with intentional clusters, clean silhouettes, and readable forms at thumbnail size.",
+        "A limited hue-shifted palette with controlled ramps, selective dithering, and no ambiguous single-pixel noise.",
+        "Deliberate edge treatment, sprite-like material shorthand, and clear separation between background, midground, and subject."
+      ],
+      "antiCollapseConstraints": [
+        "Every visible edge and shading transition must follow the same pixel density; do not mix native pixels with smooth high-resolution detail.",
+        "Do not downscale a photograph, blur a rendered scene, or add a pixelation filter to vector art.",
+        "Use dithering only as structured value transitions, never as random grain sprinkled across flat regions.",
+        "Preserve a designed sprite palette; avoid anti-aliased outlines, painterly airbrush, and continuous smooth gradients."
+      ],
+      "negatives": [
+        "anti-aliased edges",
+        "soft gradients",
+        "photographic texture",
+        "mixed pixel sizes",
+        "high-resolution microdetail",
+        "random grain",
+        "blurred pixel filter",
+        "painterly airbrush"
+      ]
+    },
+    {
+      "id": "flat-vector",
+      "name": "Flat Vector",
+      "positiveAnchors": [
+        "Clean vector silhouettes built from a small set of intentional geometric or organic shapes.",
+        "Flat, well-separated colour blocks with consistent edge logic and deliberate detail reduction.",
+        "Strong shape hierarchy, controlled repetition, and crisp overlaps that remain legible at small sizes."
+      ],
+      "antiCollapseConstraints": [
+        "Remain genuinely flat: do not introduce volumetric 3D bevels, airbrushed modelling, or photographic surface texture.",
+        "Avoid generic icon-pack composition. Give the subject a specific silhouette, custom negative shapes, and a distinctive proportion system.",
+        "Use gradients only as an explicit exception; default to matte flat fills and solid overlap.",
+        "Detail comes from shape economy and colour rhythm, not dozens of thin decorative strokes."
+      ],
+      "negatives": [
+        "airbrushed shading",
+        "photoreal texture",
+        "3D bevels",
+        "glossy highlights",
+        "noisy gradients",
+        "sketchy line jitter",
+        "generic icon pack",
+        "excessive stroke detail"
+      ]
+    },
+    {
+      "id": "retro-comic",
+      "name": "Retro Comic Print",
+      "positiveAnchors": [
+        "Confident ink contours with deliberate weight modulation and simplified shadow shapes.",
+        "Limited process inks, slightly off-register colour, Ben-Day or halftone dots, and believable newsprint or pulp-paper grain.",
+        "Dynamic planar staging, oblique crop energy, and material-safe shading built from ink and dot screens."
+      ],
+      "antiCollapseConstraints": [
+        "Do not drift into glossy modern 3D, clean digital vector gradients, or generic anime rendering.",
+        "Halftone and colour plates must follow form, light direction, and print registration rather than acting as a uniform overlay.",
+        "Keep line weight consistent within each depth plane and reserve broken, dry ink for intentional hand-printed character.",
+        "Avoid excessive crosshatching that destroys silhouette clarity at thumbnail size."
+      ],
+      "negatives": [
+        "glossy digital rendering",
+        "photorealism",
+        "smooth vector gradients",
+        "modern UI polish",
+        "generic anime face",
+        "inconsistent ink weight",
+        "uniform halftone overlay",
+        "excessive crosshatching"
+      ]
+    },
+    {
+      "id": "cinematic-poster-zh",
+      "name": "Contemporary Chinese Cinematic Poster",
+      "positiveAnchors": [
+        "A contemporary film-poster image with strong atmospheric depth, one emotionally charged motif, and disciplined scale contrast.",
+        "Cinematic colour scripting, controlled key light, believable haze, and distinct foreground-to-background separation.",
+        "A visual language chosen from the actual story, genre, era, and place: architecture, weather, fashion, objects, gesture, or speculative world-building.",
+        "Quiet, low-contrast zones reserved for typography handled by an external layout layer."
+      ],
+      "antiCollapseConstraints": [
+        "Do NOT default every Chinese poster to calligraphy, ink scrolls, brush typography, red seals, dragons, temple eaves, or generic ancient-oriental ornament.",
+        "Choose calligraphy or ink-wash vocabulary only when the subject, era, and art direction explicitly justify it; contemporary, science-fiction, urban, romantic, and suspense stories should use their own native visual cues.",
+        "Keep the hierarchy cinematic rather than symbolic clutter: no wall of floating emblems, stock cultural motifs, or decorative pseudo-history.",
+        "Build a poster from image, atmosphere, and narrative tension, not from baked-in touristic Chinoiserie."
+      ],
+      "negatives": [
+        "default calligraphy",
+        "automatic red seal stamp",
+        "generic ink landscape",
+        "dragon motif",
+        "ancient temple cliché",
+        "stock oriental ornament",
+        "touristic Chinoiserie",
+        "overcrowded poster",
+        "symbol wallpaper"
+      ]
+    },
+    {
+      "id": "photoreal-studio",
+      "name": "Photoreal Studio",
+      "positiveAnchors": [
+        "Physically plausible studio lighting with a defined key, fill, negative fill, rim, and grounded contact shadow.",
+        "Believable lens behaviour and depth of field appropriate to subject scale, with natural highlight roll-off.",
+        "Material truth through pores, fibres, scratches, seams, condensation, dust, or machining marks only where the subject requires them.",
+        "Restrained retouching that preserves irregularities and does not make surfaces waxy or synthetic."
+      ],
+      "antiCollapseConstraints": [
+        "Do not collapse into plastic CGI: microtexture, subsurface response, imperfect edges, and physically grounded shadows must agree.",
+        "Avoid painted brush strokes, illustrated outlines, plush simplification, and toy-like geometry unless explicitly requested by another style.",
+        "Do not over-sharpen, crush highlights, or apply an HDR look; tonal transitions must remain camera-plausible.",
+        "Props and set dressing must serve material context and composition, never fill empty space with unrelated objects."
+      ],
+      "negatives": [
+        "plastic CGI surface",
+        "waxy skin",
+        "painted brush strokes",
+        "illustrated outline",
+        "over-sharpened HDR",
+        "synthetic bokeh",
+        "irrelevant props",
+        "crushed highlights"
+      ]
+    }
+  ]
+}

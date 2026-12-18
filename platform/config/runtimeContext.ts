@@ -1,0 +1,106 @@
+import fs from "node:fs";
+import path from "node:path";
+import { findBrowserExecutable, resolveCommandOnPath } from "./envCheck.js";
+
+export interface RuntimeToolSlot {
+  id: string;
+  enabled: boolean;
+  category?: string;
+  command?: string;
+  args?: string[];
+  defaultVoice?: string;
+  voices?: string[];
+  baseUrlEnv?: string;
+  apiKeyEnv?: string;
+  modelEnv?: string;
+  voiceEnv?: string;
+  responseFormat?: string;
+  supportsInstructions?: boolean;
+}
+
+export interface RuntimeAssetPackRef {
+  id: string;
+  name: string;
+  enabled: boolean;
+  source: "builtin_presets" | "builtin_library" | "external_pack";
+  rootPath: string;
+  categories: string[];
+  priority: number;
+  licenseNote?: string;
+  notes: string;
+}
+
+export class PlatformConfigContext {
+  private readonly activeTools = new Map<string, RuntimeToolSlot>();
+  private activeAssetPacks?: { repoRoot: string; packs: RuntimeAssetPackRef[] };
+
+  setActiveTools(tools: readonly RuntimeToolSlot[]): void {
+    this.activeTools.clear();
+    for (const tool of tools) {
+      if (tool.enabled) this.activeTools.set(tool.id, structuredClone(tool));
+    }
+  }
+
+  getActiveToolConfig(id: string): RuntimeToolSlot | undefined {
+    return this.activeTools.get(id);
+  }
+
+  resolveRuntimeToolCommand(id: string, fallbackCommand: string): string {
+    const configured = this.activeTools.get(id)?.command?.trim();
+    if (!configured) return fallbackCommand;
+
+    const available = path.isAbsolute(configured)
+      ? fs.statSync(configured, { throwIfNoEntry: false })?.isFile()
+      : resolveCommandOnPath(configured);
+    return available ? configured : fallbackCommand;
+  }
+
+  resolveConfiguredBrowserExecutable(): string | undefined {
+    return this.resolveRuntimeToolCommand("chromium", "") || findBrowserExecutable();
+  }
+
+  setActiveAssetPacks(repoRoot: string, packs: readonly RuntimeAssetPackRef[]): void {
+    this.activeAssetPacks = {
+      repoRoot: path.resolve(repoRoot),
+      packs: packs.map((pack) => ({ ...pack, categories: [...pack.categories] })),
+    };
+  }
+
+  getActiveAssetPacks(repoRoot?: string): RuntimeAssetPackRef[] | undefined {
+    if (repoRoot && path.resolve(repoRoot) !== this.activeAssetPacks?.repoRoot) return undefined;
+    return this.activeAssetPacks?.packs;
+  }
+
+  resetActiveAssetPacks(repoRoot?: string): void {
+    if (!repoRoot || path.resolve(repoRoot) === this.activeAssetPacks?.repoRoot) {
+      this.activeAssetPacks = undefined;
+    }
+  }
+
+  reset(): void {
+    this.activeTools.clear();
+    this.resetActiveAssetPacks();
+  }
+}
+
+export function createPlatformConfigContext(): PlatformConfigContext {
+  return new PlatformConfigContext();
+}
+
+export const defaultPlatformConfigContext = createPlatformConfigContext();
+
+export const getActiveToolConfig = defaultPlatformConfigContext.getActiveToolConfig.bind(
+  defaultPlatformConfigContext,
+);
+export const resolveRuntimeToolCommand =
+  defaultPlatformConfigContext.resolveRuntimeToolCommand.bind(defaultPlatformConfigContext);
+export const resolveConfiguredBrowserExecutable =
+  defaultPlatformConfigContext.resolveConfiguredBrowserExecutable.bind(
+    defaultPlatformConfigContext,
+  );
+export const getActiveAssetPacks = defaultPlatformConfigContext.getActiveAssetPacks.bind(
+  defaultPlatformConfigContext,
+);
+export const resetActiveAssetPacks = defaultPlatformConfigContext.resetActiveAssetPacks.bind(
+  defaultPlatformConfigContext,
+);

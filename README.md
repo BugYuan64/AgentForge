@@ -1,6 +1,6 @@
 # VideoCreator
 
-**VideoCreator** 是面向外部 AI Agent 的**多领域创意编排平台（Multi-Domain External-Agent Creative Orchestration Platform）**，支持程序化视频、3D 建模与展示、精排与扩散生图，以及 Godot 4.x / GDScript 游戏。外部 Agent 通过无头 CLI 与 MCP 驱动创作。Web Studio 提供实时预览、视觉对照、资源浏览、插件配置和 **计划编排 (Plans)** 工作台。扩散服务、外部 MCP、技能、引擎库、工具链、资产包和 Worker 通过协议接入。
+**VideoCreator** 是面向外部 AI Agent 的**无头多领域创意编排平台（Headless Multi-Domain External-Agent Creative Orchestration Platform）**，支持程序化视频、3D 建模与展示、精排与扩散生图，以及 Godot 4.x / GDScript 游戏。外部 Agent 通过无头 CLI 与 MCP 驱动创作。扩散服务、外部 MCP、内置技能、引擎库、工具链、资产包和 Worker 通过协议接入。
 
 ---
 
@@ -10,11 +10,11 @@
    - 彻底剥离内置大模型聊天大脑与审批流，由用户已有的主力外部 Agent（Antigravity / Magpie、Claude Code、Codex、Cursor 等）通过标准 stdio MCP（`npm run mcp`）驱动 3D 棚拍与展示、精排生图、代码视频和游戏创作。
    - MCP Server 内置自描述 `instructions`、`videocreator://` 资源（含 `videocreator://skills`、`videocreator://asset-packs`）与 `read_skill` 工具（从总路由技能 `videocreator-platform` 起步），跨目录挂载也能直接自助读取全部领域 SOP。
 2. **8 大类外部资源协议化可拔插 + 本机覆盖隔离（`videocreator.plugins.json` + `videocreator.plugins.local.json`）**
-   - 仓库内 `videocreator.plugins.json` 保持**跨平台干净默认模板**（零个人路径、零私有模型名、零密钥）；本机专属二进制路径、私人技能池、模型路由与外部素材盘统一放入 gitignored 的 `videocreator.plugins.local.json`（启动时自动叠加合并，MCP `configure_plugins(..., target: "local")` 或 Web Studio 可一键写入）。
+   - 仓库内 `videocreator.plugins.json` 保持**跨平台干净默认模板**（零个人路径、零私有模型名、零密钥）；本机专属二进制路径、模型路由、内置技能启停与外部素材盘统一放入 gitignored 的 `videocreator.plugins.local.json`（启动时自动叠加合并，可通过 MCP `configure_plugins(..., target: "local", mergeMode: "merge")` 增量写入）。
    - **外部大脑 (`brains`)**：标准 MCP 接入，零厂商绑定。
-   - **可选扩散模型对照与生图节点 (`diffusionProviders`)**：遵循统一协议 `videocreator.reference.v1`，**不是流水线必经节点（画龙点睛）**，支持外部大脑内置生图、外部 MCP（如 `comfy-mcp`）、CLI、`agy_cli`、OpenAI 兼容图像接口（默认 `gpt-image-1`，密钥放 `.env`）与 HTTP 协议。
+   - **可选扩散模型对照与生图节点 (`diffusionProviders`)**：遵循统一协议 `videocreator.reference.v1`，支持外部大脑内置生图、`codex_cli`、`agy_cli`、外部 MCP（如 `comfy-mcp`）、通用 CLI、OpenAI 兼容图像接口与 HTTP 协议。默认由外部大脑生成后导入。兼容 ID `openai-compatible-image` 的内置实现已改为 Codex CLI 生图，本机启用与命令路径通过 `configure_plugins(..., target: "local")` 配置。CLI 探测说明命令可发现，生图结果以实际返回的图片产物为准。
    - **外部 MCP 插件 (`mcps`)**：声明式登记外挂协作 MCP（预置 `comfy-mcp`、`sculta-mcp`、`playwright-mcp`，保持外部子进程边界）。
-   - **Skills 技能库 (`skills`)**：统一索引 `presets/skills/`（含总路由 `videocreator-platform` 及 `game-godot-4` 等领域技能）及外部 `SKILL.md`，支持 `read_skill` 经 MCP 读取。
+   - **Skills 技能库 (`skills`)**：唯一内置技能池为 `presets/skills/`（含总路由 `videocreator-platform`、`game-godot-4`、`narrative-storytelling`、`tech-explainer` 等 18 个内置技能），支持 `read_skill({ skillId, relativePath })` 按需渐进读取。
    - **引擎库 (`engines`)**：`remotion-core`、`animation-primitives`（`videocreator/primitives` 动效原语）、`remotion-motion-ecosystem`、`lucide-icons`、`remotion-three-3d`、`sculta-3d-companion`，动态控制单镜 TSX 沙箱包白名单。
    - **媒体与 CLI 工具链 (`tools`)**：`ffmpeg`、`ffprobe`、`chromium`、`python-audio`、`edge-tts`、`openai-tts`、`asr-whisper`、`blender-3d`、`manim`、`imagemagick`、`sox`、`yt-dlp`，以及可选的 `godot` 和 `godot-export-templates` 槽位。用 `get_plugin_registry` 核对媒体工具，用 `platform_capabilities` 核对游戏能力及其运行环境。
    - **可拔插资产包 (`assetPacks`)**：支持独立开关内置 14 类生产预设包（`builtin-production-presets`）与 Top 40 工程库（`builtin-library-top40`），也可挂载任意外部素材目录（`source: "external_pack"`），按 `priority` 去重合并并严格限制路径 containment。
@@ -25,9 +25,6 @@
    - **3D 建模协同 (`model_3d_showcase`) 与跨镜真转场**：基于 `@remotion/three` + Three.js 加载外部 `.glb` 与 `.svg` 蓝图，内置程序化 `RoomEnvironment` IBL 环境反射与 `BlueprintOverlay` 浅色底自动剔除；支持 `@remotion/transitions` `TransitionSeries` 跨镜重叠转场、`overlay`/`hidden` 浮动字幕与 `@remotion/captions` 词级高亮，以及项目内 `shots/_shared/*` 共享模块。
    - **扩散视觉对照 (`generate_reference` / `import_reference` → `compare_with_reference`)**：支持暗场霓虹高饱和强调色提取与 `backdrop_candidate` 氛围对照模式，拼出 **左参考 / 右代码渲染** 并排对照图；可选 `promote_reference_to_asset` 提升底图。
    - **缓存防护、项目后构建清理与独立机器验收 (`verify_qc` + `build_report` + `cleanup_project_build` + `clear_cache`)**：无头渲染使用临时 `127.0.0.1` 令牌静态服务并关闭 Webpack 持久化磁盘缓存（`enableCaching: false` + `cache: false`）以根治 `node_modules/.cache/webpack` 几十 GB 膨胀；提供 `clear_cache`、`cleanup_project_build` 以及 `build_report({ cleanupBuild: true })` / `render_final({ cleanupBuild: true })`，自动清理 `.tmp`/`.cache`/分镜预览/静帧/旧版成片与构建缓存，同时严格保留最终成片、分镜、资产、最新 QC 与证据报告且不触发 `stale`。
-4. **轻量 Web Studio（预览 + 对照 + 15 类资源库 + 8 标签页插件配置管理）**
-   - 三栏布局：**左侧**扩散视觉对照与色板/构图面板、**中间** `@remotion/player` 实时预览 / 时间线 / QC 报告 / 批量模板渲染、**右侧**分镜检查器（含 3D 参数与快速静帧渲染），顶部一键打开 **15 分类资源库弹窗**与 **8 标签页插件与资源管理中心**（含媒体工具链槽位、可拔插资产包 `assetPacks` 及 `videocreator.plugins.local.json` 保存切换）。
-   - **计划编排 (Plans)** 标签页用于查看创作项目、任务依赖、执行状态、产物和验收证据。
 
 ---
 
@@ -44,11 +41,9 @@ VideoCreator/
 │  │  ├─ primitives/    内置动效原语库（KineticText、CameraRig、SvgPathDraw、AmbientBackdrop、BlueprintOverlay 等）
 │  │  ├─ components/    8 类响应式镜头组件（含 3D 展示和视频片段）
 │  │  └─ themes.ts      5 套高对比视觉主题 Token
-│  ├─ core/             确定性内核（pluginRegistry、cleanup、workspace、renderer[含 renderStill]、presetCatalog、resourceLibrary、productionPresets、reference、visualCompare、audio、capture、customShotSandbox、qc、report、batch、cli）
+│  ├─ core/             确定性内核（pluginRegistry、controlStore[node:sqlite]、cleanup、workspace、renderer[含 renderStill]、presetCatalog、resourceLibrary、productionPresets、promptCompiler、reference、visualCompare、audio、capture、customShotSandbox、qc、report、batch、cli）
 │  ├─ mcp/              MCP 入口与视频创作工具（含 skills / asset-packs 与自描述 instructions）
-│  ├─ orchestration/    可选插件化 Worker 执行器与编排器（默认关闭，无内置大脑）
-│  └─ server/           本地 HTTP/SSE 工作台服务（node:sqlite）
-├─ studio/              Web Studio（React 19 + @remotion/player + ReferenceComparePanel + PluginRegistryModal + Plans）
+│  └─ orchestration/    可选插件化 Worker 执行器与编排器（默认关闭，无内置大脑）
 ├─ presets/
 │  ├─ audio/            44 条音效和 25 首配乐，含实录、完整编曲和合成素材
 │  ├─ models/           GLB 白模，配合 materials/、hdri/、blender-rigs/ 使用
@@ -57,7 +52,7 @@ VideoCreator/
 │  ├─ library/          本地精选 Top 40 跨平台资源库（5 大分类子目录 + catalog.json + CATALOG.md，MCP `videocreator://resource-library`）
 │  ├─ roles/            隔离 Worker 角色宪章（director / template_filler / shot_coder / visual_reviewer）
 │  └─ skills/           内置技能（含总路由 videocreator-platform、game-godot-4 及视频领域技能）
-├─ tests-ts/            TypeScript 单元测试与真实渲染 / Stdio MCP / Chromium Studio E2E 测试
+├─ tests-ts/            TypeScript 单元测试与真实渲染 / Stdio MCP 端到端测试
 └─ videocreator.plugins.json  跨平台通用插件与资产包注册表（本机覆盖写入 gitignored 的 videocreator.plugins.local.json，严禁存放明文密钥）
 ```
 
@@ -76,11 +71,7 @@ npm run vc -- plugins
 # 3. 作为无头 MCP Server 挂载给外部大脑（Antigravity / Claude Code / Codex / Cursor）
 npm run mcp
 
-# 4. 启动 Web Studio 预览、配置与计划编排工作台（http://127.0.0.1:4173）
-npm run studio:build
-npm run serve
-
-# 5. 无头 CLI 典型流程（含秒级静帧与可选扩散对照）
+# 4. 无头 CLI 典型流程（含秒级静帧与可选扩散对照）
 npm run vc -- create "Hardware Launch" --id demo-3d --template tpl-3d-hardware-showcase
 npm run vc -- render-still demo-3d hero-3d --scale 0.5
 npm run vc -- import-ref demo-3d hero-3d --file ./ref.png --role style_anchor
@@ -130,7 +121,7 @@ npm run test:all
 
 通过 `videocreator://platform-capabilities` 和 `videocreator://plan-templates` 发现能力与模板。一个计划可用 `modeling.generate_glb` 生成模型，再将同一不可变 GLB 并行交给视频展示与 Godot 场景。游戏工作流见 [game-godot-4](presets/skills/game-godot-4/SKILL.md)。
 
-默认 `full` 工具集包含 `direct` 和 `control`。外部 Agent 也可通过 `--toolset direct` 或 `--toolset control` 单独接入。Web Studio 的 **计划编排 (Plans)** 标签页使用同一数据目录中的控制面状态。
+默认 `full` 工具集包含 `direct` 和 `control`。外部 Agent 也可通过 `--toolset direct` 或 `--toolset control` 单独接入，所有多领域计划与产物共享同一数据目录中的 SQLite 控制面状态。
 
 ### 查找资源
 

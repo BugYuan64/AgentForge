@@ -5,7 +5,7 @@ import { CheckRegistry } from "../core/checkRegistry.js";
 import { PlatformStore } from "../core/store.js";
 import { WorkspaceRegistry } from "../core/workspaceRegistry.js";
 import { AdapterRegistry } from "./adapterRegistry.js";
-import { createCliWorkerExecutor } from "./cliWorkerExecutor.js";
+import { type CliWorkerCommandResolver, createCliWorkerExecutor } from "./cliWorkerExecutor.js";
 import { PlatformCoordinator } from "./coordinator.js";
 import { PlanService } from "./planService.js";
 import { ResourceClaimManager } from "./resourceClaims.js";
@@ -43,6 +43,7 @@ export function createPlatformRuntime(options: {
   adapters?: DomainAdapter[];
   workspaceHandlers?: DomainWorkspaceHandler[];
   workerExecutor?: ExternalWorkerExecutor;
+  resolveWorkerCommand?: CliWorkerCommandResolver;
   executorLimits?: Record<string, number>;
   resourceSets?: import("../contracts/index.js").ResourceSet[];
   ownerId?: string;
@@ -76,7 +77,9 @@ export function createPlatformRuntime(options: {
       claims,
       resourceSets,
       planService,
-      workerExecutor: options.workerExecutor ?? createCliWorkerExecutor({ store }),
+      workerExecutor:
+        options.workerExecutor ??
+        createCliWorkerExecutor({ store, resolveCommand: options.resolveWorkerCommand }),
       daemonScriptPath: options.daemonScriptPath,
       ownerId: options.ownerId,
     });

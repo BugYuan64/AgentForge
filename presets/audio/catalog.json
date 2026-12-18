@@ -16,7 +16,23 @@
         "cursor"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 90 ms synthetic click gives a button press a short, crisp attack.",
+      "whyGood": "Its small footprint lets repeated clicks mark actions closely while leaving room for narration or game audio.",
+      "tagsZh": [
+        "按钮点击",
+        "界面反馈",
+        "光标音效"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "crisp",
+        "dry"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "ui-pop",
@@ -30,7 +46,23 @@
         "badge_reveal"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 160 ms synthetic pop gives badges and callouts a rounded, bouncy accent.",
+      "whyGood": "Its rounded onset suits animated interface elements that need a softer cue than a hard click.",
+      "tagsZh": [
+        "弹出音效",
+        "徽章出现",
+        "界面提示"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "playful",
+        "bouncy"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "whoosh-fast",
@@ -44,7 +76,23 @@
         "product_promo"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 360 ms synthetic whoosh makes a short, airy swipe sound.",
+      "whyGood": "The short sweep fits a quick slide or wipe without extending far into the following shot.",
+      "tagsZh": [
+        "快速掠过",
+        "滑入转场",
+        "推屏音效"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "airy",
+        "quick"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "whoosh-deep",
@@ -58,7 +106,23 @@
         "hero"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 650 ms synthetic whoosh has a deeper, heavier sweep for camera movement.",
+      "whyGood": "Its lower register adds weight to an orbit or lateral reveal of a large object.",
+      "tagsZh": [
+        "低沉掠过",
+        "镜头横扫",
+        "三维展示"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "deep",
+        "weighty"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "impact-sub",
@@ -72,7 +136,23 @@
         "headline_drop"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A short synthetic sub-bass impact gives a title or motion poster a weighty landing.",
+      "whyGood": "The low-frequency hit leaves space for a bright visual reveal or upper-register cue.",
+      "tagsZh": [
+        "次低频冲击",
+        "大字落版",
+        "标题重音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "heavy",
+        "low"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "riser-tension",
@@ -86,7 +166,23 @@
         "reveal"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 1.25-second synthetic riser climbs in tension before a reveal.",
+      "whyGood": "Its longer lead-in gives the edit room to connect anticipation with a precisely placed reveal.",
+      "tagsZh": [
+        "紧张上升",
+        "揭晓前奏",
+        "高潮铺垫"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "tense",
+        "rising"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "chime-success",
@@ -100,7 +196,23 @@
         "milestone"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 680 ms synthetic chime gives completion events a bright tonal cue.",
+      "whyGood": "Its melodic character makes reward and completion signals distinct from ordinary interface clicks.",
+      "tagsZh": [
+        "成功提示",
+        "清亮铃声",
+        "任务完成"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "bright",
+        "affirmative"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "tick-data",
@@ -114,7 +226,23 @@
         "leaderboard"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 65 ms synthetic tick adds a precise sound to counters and data updates.",
+      "whyGood": "It can mark successive metric changes with minimal overlap, keeping dense feedback intelligible.",
+      "tagsZh": [
+        "数据刻度",
+        "计数提示",
+        "短滴答"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "terse",
+        "precise"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "tech-pulse-120bpm",
@@ -131,7 +259,24 @@
       "bpm": 120,
       "loopable": true,
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "An eight-second synthetic technology loop features a regular electronic pulse.",
+      "whyGood": "The evenly spaced transients give cuts and UI highlights repeatable rhythmic anchors.",
+      "tagsZh": [
+        "科技脉冲",
+        "产品演示",
+        "无缝循环"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "focused",
+        "kinetic",
+        "electronic"
+      ],
+      "energyCurve": "percussive_pulse"
     },
     {
       "id": "editorial-ambient-96bpm",
@@ -148,7 +293,24 @@
       "bpm": 96,
       "loopable": true,
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A ten-second synthetic ambient loop supplies a soft, measured bed for editorial sequences.",
+      "whyGood": "Its gentle energy changes make it useful under spoken explanation or calm data visuals.",
+      "tagsZh": [
+        "编辑氛围",
+        "舒缓垫乐",
+        "图表旁白"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "calm",
+        "restrained",
+        "spacious"
+      ],
+      "energyCurve": "ambient"
     },
     {
       "id": "cinematic-boom",
@@ -163,7 +325,24 @@
         "trailer"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 1.8-second synthetic cinematic boom pairs an impact with a lingering low tail.",
+      "whyGood": "The longer tail lets a major reveal keep its weight after the initial cut.",
+      "tagsZh": [
+        "电影轰鸣",
+        "英雄亮相",
+        "预告片"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "dramatic",
+        "resonant",
+        "heavy"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "mechanical-servo",
@@ -178,7 +357,23 @@
         "exploded_view"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 550 ms synthetic servo sound evokes a compact motor moving through a position change.",
+      "whyGood": "Its short mechanical motion can be attached to a single moving hinge, robot joint, or exploded-view part.",
+      "tagsZh": [
+        "伺服电机",
+        "机械运动",
+        "装配动画"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "mechanical",
+        "focused"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "metal-clank",
@@ -193,7 +388,23 @@
         "industrial"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 420 ms synthetic clank evokes a short collision of hard metal parts.",
+      "whyGood": "A clear metallic impact gives inserted or closing hardware an audible point of contact.",
+      "tagsZh": [
+        "金属碰撞",
+        "机械装配",
+        "工业拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "metallic",
+        "hard"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "camera-shutter",
@@ -208,7 +419,23 @@
         "transition"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 140 ms synthetic shutter cue evokes a quick camera exposure.",
+      "whyGood": "Its short mechanical snap lines up tightly with a freeze frame, flash, or screenshot event.",
+      "tagsZh": [
+        "相机快门",
+        "定格拍照",
+        "截图提示"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "snappy",
+        "photographic"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "glitch-short",
@@ -223,7 +450,23 @@
         "code"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 220 ms synthetic glitch cue gives the edit a compact digital break.",
+      "whyGood": "The short interruption can punctuate a line change or signal error inside a tightly paced sequence.",
+      "tagsZh": [
+        "短故障音",
+        "代码转场",
+        "数字噪声"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "digital",
+        "abrupt"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "glitch-sweep",
@@ -237,7 +480,23 @@
         "sci_fi"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 480 ms synthetic glitch sweep stretches a digital disruption across a moving sound.",
+      "whyGood": "The longer sweep matches a scan or wide transition with audible motion throughout the cut.",
+      "tagsZh": [
+        "故障扫频",
+        "赛博转场",
+        "信号中断"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "digital",
+        "restless"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "type-key",
@@ -252,7 +511,23 @@
         "tech_explainer"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 55 ms synthetic key tap gives terminal and typing scenes a small, dry transient.",
+      "whyGood": "The compact clip is easy to trigger per keystroke while retaining precise frame timing.",
+      "tagsZh": [
+        "键盘单击",
+        "终端打字",
+        "按键拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "dry",
+        "tactile"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "data-chime",
@@ -267,7 +542,23 @@
         "metric"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 450 ms synthetic data chime gives chart highlights a clean tonal accent.",
+      "whyGood": "It can distinguish a milestone value from the shorter ticks used for routine count changes.",
+      "tagsZh": [
+        "指标高亮",
+        "数据提示",
+        "图表音效"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "clear",
+        "tonal"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "bass-drop",
@@ -281,7 +572,23 @@
         "product_promo"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 1.1-second synthetic bass drop descends as a pronounced edit accent.",
+      "whyGood": "The downward contour supports a synchronized scale change or headline landing with an audible release.",
+      "tagsZh": [
+        "低音下坠",
+        "卡点重拍",
+        "动态海报"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "forceful",
+        "descending"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "laser-scan",
@@ -296,7 +603,23 @@
         "sci_fi"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 720 ms synthetic laser scan evokes a beam sweeping across a target.",
+      "whyGood": "Its motion cue pairs with a wireframe scan or recognition sweep as the highlight travels.",
+      "tagsZh": [
+        "激光扫描",
+        "蓝图描边",
+        "科幻识别"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "futuristic",
+        "sweeping"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "glass-ping",
@@ -311,7 +634,23 @@
         "clean"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 620 ms synthetic glass ping produces a delicate, resonant notification tone.",
+      "whyGood": "Its light attack and audible ring suit sparse UI where a prominent alert would dominate the moment.",
+      "tagsZh": [
+        "玻璃轻鸣",
+        "极简通知",
+        "清透铃音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "delicate",
+        "bright"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "swoosh-reverse",
@@ -325,7 +664,23 @@
         "cut_in"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 680 ms synthetic reverse swoosh gathers toward a cut like an inward breath.",
+      "whyGood": "Place its arrival on the edit to make an incoming shot feel anticipated.",
+      "tagsZh": [
+        "反向呼啸",
+        "入点预示",
+        "吸入转场"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "anticipatory",
+        "airy"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "page-turn",
@@ -340,7 +695,23 @@
         "chapter"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 280 ms synthetic page turn evokes a short paper flick.",
+      "whyGood": "It matches quick editorial transitions and separates chapters without a long rustling tail.",
+      "tagsZh": [
+        "翻页短音",
+        "图文转场",
+        "章节切换"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "papery",
+        "soft"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "power-up",
@@ -355,7 +726,23 @@
         "reveal"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 780 ms synthetic power-up cue rises as if a device were switching on.",
+      "whyGood": "Its upward shape supports the reveal of a screen, control panel, or loading state.",
+      "tagsZh": [
+        "开机提示",
+        "上电音效",
+        "设备揭晓"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "ascending",
+        "bright"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "power-down",
@@ -369,7 +756,23 @@
         "transition"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 660 ms synthetic power-down cue falls away as if a device were switching off.",
+      "whyGood": "Its settling contour gives a shutdown or outro a clear sense of closure.",
+      "tagsZh": [
+        "关机声音",
+        "下降音效",
+        "结尾转场"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "descending",
+        "subdued"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "ambient-room-hum",
@@ -384,7 +787,23 @@
         "drone"
       ],
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A two-second synthetic room-hum clip supplies a low, unobtrusive indoor tone.",
+      "whyGood": "It can fill a short gap between louder cues and keep an interior edit from falling abruptly silent.",
+      "tagsZh": [
+        "室内底噪",
+        "低频嗡鸣",
+        "场景底声"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "quiet",
+        "steady"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "cinematic-pulse-100bpm",
@@ -401,7 +820,24 @@
       "bpm": 100,
       "loopable": true,
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 9.6-second synthetic cinematic loop carries a strong, regular pulse.",
+      "whyGood": "Its steady weight supports rhythmic hardware reveals and short trailer-style cuts.",
+      "tagsZh": [
+        "电影脉冲",
+        "预告片配乐",
+        "三维展品"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "dramatic",
+        "weighty",
+        "focused"
+      ],
+      "energyCurve": "percussive_pulse"
     },
     {
       "id": "minimal-corporate-110bpm",
@@ -418,7 +854,24 @@
       "bpm": 110,
       "loopable": true,
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A short synthetic corporate loop provides a restrained rhythmic bed with an even energy level.",
+      "whyGood": "The consistent level lets interface details and narration carry the emphasis across repeated edits.",
+      "tagsZh": [
+        "企业极简",
+        "软件演示",
+        "清爽节拍"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "clean",
+        "measured",
+        "upbeat"
+      ],
+      "energyCurve": "steady"
     },
     {
       "id": "cyber-synth-128bpm",
@@ -436,7 +889,24 @@
       "bpm": 128,
       "loopable": true,
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A 7.5-second synthetic cyber loop supplies a fast, tightly pulsed electronic texture.",
+      "whyGood": "Its distinct onset pattern gives neon titles and game trailer cuts quick points of synchronization.",
+      "tagsZh": [
+        "赛博合成器",
+        "游戏预告",
+        "快节奏"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "futuristic",
+        "energetic",
+        "driving"
+      ],
+      "energyCurve": "percussive_pulse"
     },
     {
       "id": "zen-lofi-84bpm",
@@ -454,7 +924,24 @@
       "bpm": 84,
       "loopable": true,
       "origin": "synthesized",
-      "creator": "VideoCreator"
+      "creator": "VideoCreator",
+      "summary": "A short synthetic lo-fi loop brings a calm, softly textured rhythmic bed.",
+      "whyGood": "Its compact loop supports repeatable pacing under quiet editorial passages and narration.",
+      "tagsZh": [
+        "禅意低保真",
+        "舒缓循环",
+        "故事旁白"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "relaxed",
+        "soft",
+        "reflective"
+      ],
+      "energyCurve": "steady"
     },
     {
       "id": "at-home-orchestral",
@@ -477,7 +964,25 @@
       ],
       "integratedLufs": -23.8,
       "truePeakDb": -9.0,
-      "sha256": "16f3e805dc938f579fd828d8dffcbfc174a842b6c2135c8c6e3482bb40388577"
+      "sha256": "16f3e805dc938f579fd828d8dffcbfc174a842b6c2135c8c6e3482bb40388577",
+      "summary": "A full-length orchestral cue carries a reflective homecoming mood at a relatively quiet integrated level.",
+      "whyGood": "Its moderate dynamic profile gives a spoken or intimate scene room while adding orchestral color.",
+      "tagsZh": [
+        "温情管弦",
+        "归家叙事",
+        "轻声配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "warm",
+        "reflective",
+        "cinematic"
+      ],
+      "energyCurve": "steady",
+      "bpm": 150
     },
     {
       "id": "fall-of-nightmares-epic-orchestral",
@@ -500,7 +1005,25 @@
       ],
       "integratedLufs": -14.6,
       "truePeakDb": -0.0,
-      "sha256": "ee1d0e9d67baef50169f9e7f9556348619a85756344affa107790329a2d4d8a3"
+      "sha256": "ee1d0e9d67baef50169f9e7f9556348619a85756344affa107790329a2d4d8a3",
+      "summary": "A dark epic orchestral cue grows from a quieter opening toward a late surge.",
+      "whyGood": "Its late energy peak gives a trailer editor an identifiable destination for an escalating montage.",
+      "tagsZh": [
+        "暗黑史诗",
+        "管弦渐强",
+        "高潮预告"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "ominous",
+        "epic",
+        "urgent"
+      ],
+      "energyCurve": "gradual_build",
+      "bpm": 138.46
     },
     {
       "id": "a-legend-will-rise-orchestral",
@@ -523,7 +1046,25 @@
       ],
       "integratedLufs": -10.1,
       "truePeakDb": 0.2,
-      "sha256": "aedace220ebd99d11d1388759cad4216d4266cf517974f94801a47955db6d81f"
+      "sha256": "aedace220ebd99d11d1388759cad4216d4266cf517974f94801a47955db6d81f",
+      "summary": "A bold orchestral cue for heroic scenes moves through contrasting waves of intensity.",
+      "whyGood": "Its louder opening and later crest create multiple sections for opening titles, action cuts, and release.",
+      "tagsZh": [
+        "传奇英雄",
+        "史诗管弦",
+        "高燃蒙太奇"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "heroic",
+        "bold",
+        "cinematic"
+      ],
+      "energyCurve": "build_drop",
+      "bpm": 180
     },
     {
       "id": "mysterious-orchestral-theme",
@@ -546,7 +1087,25 @@
       ],
       "integratedLufs": -14.2,
       "truePeakDb": -0.3,
-      "sha256": "0ea13767892ff15dfe86a2f43046477e4b9d9a510ac218ce91ad190279efa52d"
+      "sha256": "0ea13767892ff15dfe86a2f43046477e4b9d9a510ac218ce91ad190279efa52d",
+      "summary": "An orchestral mystery cue sustains suspense through intermittent accents and changes in intensity.",
+      "whyGood": "Repeated swells can mark the appearance of clues or scene turns without using separate stingers.",
+      "tagsZh": [
+        "神秘管弦",
+        "悬疑线索",
+        "氛围配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "mysterious",
+        "uneasy",
+        "cinematic"
+      ],
+      "energyCurve": "percussive_pulse",
+      "bpm": 66.67
     },
     {
       "id": "vampires-piano",
@@ -567,7 +1126,25 @@
       ],
       "integratedLufs": -15.2,
       "truePeakDb": -0.1,
-      "sha256": "7b7ac35c79eb31d8401aecb730a8686497e9849a85f97ca0f47080bf6de27779"
+      "sha256": "7b7ac35c79eb31d8401aecb730a8686497e9849a85f97ca0f47080bf6de27779",
+      "summary": "A loopable gothic piano track grows louder toward the middle before settling back.",
+      "whyGood": "Its rising and falling intensity supports a contained suspense scene with room for an understated exit.",
+      "tagsZh": [
+        "哥特钢琴",
+        "悬疑剧情",
+        "暗调循环"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "gothic",
+        "tense",
+        "reflective"
+      ],
+      "energyCurve": "gradual_build",
+      "bpm": 112.5
     },
     {
       "id": "mystical-piano",
@@ -588,7 +1165,25 @@
       ],
       "integratedLufs": -25.8,
       "truePeakDb": -9.0,
-      "sha256": "df4089ac134b3c0ff9a9a69eb890e55b30db281b458498d13a10c2b53198472e"
+      "sha256": "df4089ac134b3c0ff9a9a69eb890e55b30db281b458498d13a10c2b53198472e",
+      "summary": "A relatively quiet piano cue creates a delicate, mystical atmosphere.",
+      "whyGood": "Its low level and modest overall energy changes make it easy to weave beneath delicate ambience or speech.",
+      "tagsZh": [
+        "空灵钢琴",
+        "冥想旁白",
+        "安静配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "mystical",
+        "delicate",
+        "calm"
+      ],
+      "energyCurve": "ambient",
+      "bpm": 81.82
     },
     {
       "id": "red-heels-piano-ver",
@@ -609,7 +1204,25 @@
       ],
       "integratedLufs": -13.9,
       "truePeakDb": 0.0,
-      "sha256": "2b8c5bb890f682ba7645f8475095b722e78f096582c99fe20cbaf7c258044ff5"
+      "sha256": "2b8c5bb890f682ba7645f8475095b722e78f096582c99fe20cbaf7c258044ff5",
+      "summary": "A loopable piano arrangement returns to the same pattern of accents and phrasing.",
+      "whyGood": "The recurring structure gives a fashion edit predictable places to group shots or repeat a walking sequence.",
+      "tagsZh": [
+        "钢琴循环",
+        "优雅步态",
+        "时尚配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "poised",
+        "playful",
+        "elegant"
+      ],
+      "energyCurve": "steady",
+      "bpm": 100
     },
     {
       "id": "lofi-again",
@@ -631,7 +1244,25 @@
       ],
       "integratedLufs": -19.5,
       "truePeakDb": -3.6,
-      "sha256": "09ec0ca0283af90891ff7bd47d3591a71db4c58b0aa42951f2cc06990cbacaf6"
+      "sha256": "09ec0ca0283af90891ff7bd47d3591a71db4c58b0aa42951f2cc06990cbacaf6",
+      "summary": "A full-length lo-fi cue carries an unhurried texture with a softer latter section.",
+      "whyGood": "Its sustained opening makes a useful bed for everyday montage, with lower energy available for the close.",
+      "tagsZh": [
+        "低保真配乐",
+        "慢节奏",
+        "日常记录"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "relaxed",
+        "mellow",
+        "unhurried"
+      ],
+      "energyCurve": "steady",
+      "bpm": 81.82
     },
     {
       "id": "rng-lo-fi",
@@ -653,7 +1284,25 @@
       ],
       "integratedLufs": -27.4,
       "truePeakDb": -13.0,
-      "sha256": "4bbf55e6c0dd4b3ca3653c6812964c0d89fc8c97ca9f4d5a05e21b4cc871f33e"
+      "sha256": "4bbf55e6c0dd4b3ca3653c6812964c0d89fc8c97ca9f4d5a05e21b4cc871f33e",
+      "summary": "A quiet lo-fi track keeps a subdued profile before fading down near the end.",
+      "whyGood": "Its low overall level and gentle exit work under spoken segments that need a soft musical landing.",
+      "tagsZh": [
+        "轻声低保真",
+        "淡出垫乐",
+        "旁白配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "laid-back",
+        "understated",
+        "hazy"
+      ],
+      "energyCurve": "ambient",
+      "bpm": 105.88
     },
     {
       "id": "lo-fi-chiptune-glitch-dnb",
@@ -675,7 +1324,25 @@
       ],
       "integratedLufs": -12.0,
       "truePeakDb": 1.9,
-      "sha256": "5fc4524d483193d7c5f5a742c9b91d2642b55709467de60755160d289082a711"
+      "sha256": "5fc4524d483193d7c5f5a742c9b91d2642b55709467de60755160d289082a711",
+      "summary": "A lo-fi track combines chiptune textures, glitch effects, and drum-and-bass rhythm.",
+      "whyGood": "Dense transients and digital timbres supply rhythmic edit points for retro game footage and fast visual cuts.",
+      "tagsZh": [
+        "芯片音乐",
+        "故障鼓打贝斯",
+        "像素游戏"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "restless",
+        "energetic",
+        "glitchy"
+      ],
+      "energyCurve": "percussive_pulse",
+      "bpm": 120
     },
     {
       "id": "electronic",
@@ -697,7 +1364,25 @@
       ],
       "integratedLufs": -9.8,
       "truePeakDb": 0.6,
-      "sha256": "90d97cb27a7dee03590c67587c04ef5fb8a11b5bc3780f496e78dd99c746a80b"
+      "sha256": "90d97cb27a7dee03590c67587c04ef5fb8a11b5bc3780f496e78dd99c746a80b",
+      "summary": "A high-energy electronic cue stays relatively even before a pronounced late lift.",
+      "whyGood": "The late surge creates a place for the main product or title reveal after a more consistent opening bed.",
+      "tagsZh": [
+        "电子配乐",
+        "高潮抬升",
+        "科技宣传"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "driving",
+        "assertive",
+        "energetic"
+      ],
+      "energyCurve": "build_drop",
+      "bpm": 128.57
     },
     {
       "id": "sunny-side-up-electronic",
@@ -719,7 +1404,25 @@
       ],
       "integratedLufs": -11.3,
       "truePeakDb": 0.6,
-      "sha256": "76d91f103c6e607c171b712ab085bb7611616182deed529b69f7a0cb287411e8"
+      "sha256": "76d91f103c6e607c171b712ab085bb7611616182deed529b69f7a0cb287411e8",
+      "summary": "A bright electronic track maintains a busy pulse for much of its running time.",
+      "whyGood": "Closely spaced accents fit brisk lifestyle or technology edits that need frequent rhythm cues.",
+      "tagsZh": [
+        "明快电子",
+        "快节奏配乐",
+        "轻快剪辑"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "bright",
+        "upbeat",
+        "playful"
+      ],
+      "energyCurve": "percussive_pulse",
+      "bpm": 163.64
     },
     {
       "id": "electronic-jazz-chromatic",
@@ -741,7 +1444,25 @@
       ],
       "integratedLufs": -12.0,
       "truePeakDb": 0.4,
-      "sha256": "c5940ea3e61b2cd3266e7ddc533c81bafef02e71a2ac1aec0639a2df272146e2"
+      "sha256": "c5940ea3e61b2cd3266e7ddc533c81bafef02e71a2ac1aec0639a2df272146e2",
+      "summary": "An electronic jazz cue combines chromatic color with a lively, fairly even rhythmic bed.",
+      "whyGood": "The jazz phrasing suits characterful editorial movement while consistent energy supports a sequence of cuts.",
+      "tagsZh": [
+        "电子爵士",
+        "半音色彩",
+        "都会配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "playful",
+        "urbane",
+        "syncopated"
+      ],
+      "energyCurve": "steady",
+      "bpm": 138.46
     },
     {
       "id": "chipnese",
@@ -763,7 +1484,25 @@
       ],
       "integratedLufs": -21.3,
       "truePeakDb": -6.6,
-      "sha256": "961abd7d8f72fe8265a2cd429ec8b6d7126cebc29ca70880c87818475083012f"
+      "sha256": "961abd7d8f72fe8265a2cd429ec8b6d7126cebc29ca70880c87818475083012f",
+      "summary": "A chiptune track pairs a Chinese-inspired melodic character with a pronounced digital pulse.",
+      "whyGood": "It provides a distinctive melodic identity for pixel-art edits and keeps clear rhythm cues for animation.",
+      "tagsZh": [
+        "国风芯片音",
+        "像素复古",
+        "轻快配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "playful",
+        "retro",
+        "lively"
+      ],
+      "energyCurve": "percussive_pulse",
+      "bpm": 150
     },
     {
       "id": "asianoriental1",
@@ -786,7 +1525,25 @@
       ],
       "integratedLufs": -20.8,
       "truePeakDb": -8.9,
-      "sha256": "63bc42372a5ae5bcec3a7402da87a554b6de10ce55304fc0a5df7055db8c046a"
+      "sha256": "63bc42372a5ae5bcec3a7402da87a554b6de10ce55304fc0a5df7055db8c046a",
+      "summary": "A koto-led instrumental cue has an even profile and an East Asian plucked-string character.",
+      "whyGood": "The exposed attacks give cultural or travel edits timing cues while leaving space around the notes.",
+      "tagsZh": [
+        "日本筝",
+        "东亚器乐",
+        "拨弦配乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "measured",
+        "poised",
+        "reflective"
+      ],
+      "energyCurve": "steady",
+      "bpm": 120
     },
     {
       "id": "hyoshi-tiny-sparrow-short-1",
@@ -809,7 +1566,25 @@
       ],
       "integratedLufs": -18.9,
       "truePeakDb": -7.0,
-      "sha256": "9d757ffab90ca44985255378f43e174df691583ee5c09e7b6af9f89643cecabf"
+      "sha256": "9d757ffab90ca44985255378f43e174df691583ee5c09e7b6af9f89643cecabf",
+      "summary": "A short koto instrumental uses defined plucked attacks and tapers toward its close.",
+      "whyGood": "The articulated notes can mark brief visual details while the fading ending settles a short scene.",
+      "tagsZh": [
+        "日本筝",
+        "清脆拨弦",
+        "片段收尾"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "light",
+        "nimble",
+        "reflective"
+      ],
+      "energyCurve": "percussive_pulse",
+      "bpm": 150
     },
     {
       "id": "sunset-walk-ambient-quiet-sweet-loop",
@@ -831,7 +1606,25 @@
       ],
       "integratedLufs": -19.2,
       "truePeakDb": -0.6,
-      "sha256": "ccdce935f1771ca58231e91b0cb67ff815772fd6832ef5d7b915191bd3b0f43e"
+      "sha256": "ccdce935f1771ca58231e91b0cb67ff815772fd6832ef5d7b915191bd3b0f43e",
+      "summary": "A quiet, loopable ambient piece builds gently into a soft sunset-walk atmosphere.",
+      "whyGood": "The smooth progression gives walking scenes or idle environments a sustained mood with few forceful accents.",
+      "tagsZh": [
+        "日落散步",
+        "温柔氛围",
+        "循环音乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "gentle",
+        "sweet",
+        "tranquil"
+      ],
+      "energyCurve": "ambient",
+      "bpm": 75
     },
     {
       "id": "hyper-ultra-racing",
@@ -852,7 +1645,25 @@
       ],
       "integratedLufs": -8.7,
       "truePeakDb": 1.4,
-      "sha256": "a9950f9ad9bdd193eba26216af00e87c07641905ff272b96e9601315ce1e3e44"
+      "sha256": "a9950f9ad9bdd193eba26216af00e87c07641905ff272b96e9601315ce1e3e44",
+      "summary": "A high-energy racing cue sustains an intense rhythmic profile with a brief quieter opening.",
+      "whyGood": "Its early lift and repeated accents fit high-speed movement, racing highlights, and sharply timed cuts.",
+      "tagsZh": [
+        "高速竞速",
+        "热血蒙太奇",
+        "街机驾驶"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "urgent",
+        "racing",
+        "energetic"
+      ],
+      "energyCurve": "percussive_pulse",
+      "bpm": 112.5
     },
     {
       "id": "karst-mountains",
@@ -877,7 +1688,25 @@
       ],
       "integratedLufs": -18.7,
       "truePeakDb": -0.5,
-      "sha256": "aec2727ca3b7027665bfced4afe2b99e7a7523ceb6b1a2e651a22889fab070ad"
+      "sha256": "aec2727ca3b7027665bfced4afe2b99e7a7523ceb6b1a2e651a22889fab070ad",
+      "summary": "A guzheng-led instrumental evokes a spacious karst landscape through plucked Chinese strings.",
+      "whyGood": "Distinct pluck attacks and a quiet ending give landscape shots a tonal identity and a gentle point of departure.",
+      "tagsZh": [
+        "古筝",
+        "山水国风",
+        "中国器乐"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "contemplative",
+        "spacious",
+        "flowing"
+      ],
+      "energyCurve": "ambient",
+      "bpm": 100
     },
     {
       "id": "paper-382651",
@@ -901,7 +1730,23 @@
       ],
       "integratedLufs": -52.5,
       "truePeakDb": -23.9,
-      "sha256": "00fe3409f3f50de1df4dd8563d32607ce9a244061e910a446ac9bbcb3c570a94"
+      "sha256": "00fe3409f3f50de1df4dd8563d32607ce9a244061e910a446ac9bbcb3c570a94",
+      "summary": "A five-second field recording captures a quiet page turn and paper handling.",
+      "whyGood": "The low-level recording is suitable for intimate book scenes where paper movement should sit beneath foreground audio.",
+      "tagsZh": [
+        "轻声翻页",
+        "原声纸张",
+        "书本拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "subtle",
+        "papery"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "paper-856497",
@@ -925,7 +1770,23 @@
       ],
       "integratedLufs": -31.6,
       "truePeakDb": -10.4,
-      "sha256": "1050ef0870ed946d63c701020145b6df669259a461efcbc243cd2c5836878206"
+      "sha256": "1050ef0870ed946d63c701020145b6df669259a461efcbc243cd2c5836878206",
+      "summary": "A field recording captures the weight and rustle of a heavy page being turned.",
+      "whyGood": "Its thicker paper character helps distinguish an art book, album, or rigid card from a thin sheet.",
+      "tagsZh": [
+        "厚纸翻动",
+        "纸卡拟音",
+        "画册翻页"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "thick",
+        "tactile"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "paper-749880",
@@ -949,7 +1810,23 @@
       ],
       "integratedLufs": -26.3,
       "truePeakDb": -8.6,
-      "sha256": "b46e484933646bd543cee46b0ce6e07d072db8f09edccaa86959a1370bbf7ade"
+      "sha256": "b46e484933646bd543cee46b0ce6e07d072db8f09edccaa86959a1370bbf7ade",
+      "summary": "A 680 ms field recording captures a compact, natural page turn.",
+      "whyGood": "Its short duration suits a single visible flip or chapter transition with little trimming.",
+      "tagsZh": [
+        "单次翻页",
+        "短促纸声",
+        "精准转场"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "brief",
+        "papery"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "keyboard-378085",
@@ -972,7 +1849,23 @@
       ],
       "integratedLufs": -70.0,
       "truePeakDb": -3.1,
-      "sha256": "7746724ad2f9344a63583762cb7698b8654cf1d7f50e98e9b3c682e8d6ffe5fa"
+      "sha256": "7746724ad2f9344a63583762cb7698b8654cf1d7f50e98e9b3c682e8d6ffe5fa",
+      "summary": "A short field recording captures a hard mechanical key press with a pronounced attack.",
+      "whyGood": "The strong transient fits an emphatic Enter press, terminal command, or discrete input event.",
+      "tagsZh": [
+        "机械键盘",
+        "硬按键",
+        "单键拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "hard",
+        "sharp"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "keyboard-766639",
@@ -995,7 +1888,23 @@
       ],
       "integratedLufs": -70.0,
       "truePeakDb": -12.1,
-      "sha256": "1c90d8cfe7300089940449771e6cc219ed8a9ad93285183e06e5364e38ace104"
+      "sha256": "1c90d8cfe7300089940449771e6cc219ed8a9ad93285183e06e5364e38ace104",
+      "summary": "A 218 ms field recording isolates the tactile sound of one keyboard key.",
+      "whyGood": "Its compact timing makes it suitable as a single per-key sample for assembling a custom typing cadence.",
+      "tagsZh": [
+        "触感键轴",
+        "机械单键",
+        "打字反馈"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "tactile",
+        "compact"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "keyboard-546950",
@@ -1018,7 +1927,23 @@
       ],
       "integratedLufs": -32.5,
       "truePeakDb": -6.9,
-      "sha256": "72023aacb269953e98b9f50d57c5df0874ec17eaada96e0d14a4b61ca2cd2186"
+      "sha256": "72023aacb269953e98b9f50d57c5df0874ec17eaada96e0d14a4b61ca2cd2186",
+      "summary": "A five-second field recording captures a sequence of mechanical keyboard activity.",
+      "whyGood": "A continuous take saves the editor from constructing an entire typing passage one key at a time.",
+      "tagsZh": [
+        "机械键盘",
+        "连续打字",
+        "办公拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "mechanical",
+        "busy"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "footsteps-813622",
@@ -1040,7 +1965,23 @@
       ],
       "integratedLufs": -26.9,
       "truePeakDb": -3.3,
-      "sha256": "2816a2e31459d46e27cc890b17eaa85dca60306b52825f58e5cff9cac55ebc17"
+      "sha256": "2816a2e31459d46e27cc890b17eaa85dca60306b52825f58e5cff9cac55ebc17",
+      "summary": "A field recording captures footsteps on stone-like hard surfaces such as rock and concrete.",
+      "whyGood": "Hard-surface attacks make it a good match for exterior paths, corridors, and rough masonry floors.",
+      "tagsZh": [
+        "石地脚步",
+        "混凝土路面",
+        "硬底行走"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "hard",
+        "earthy"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "footsteps-628810",
@@ -1062,7 +2003,23 @@
       ],
       "integratedLufs": -28.1,
       "truePeakDb": -0.1,
-      "sha256": "b9b4fbf44b38f14ab98a993e8cd44aacc1ef4a2948c0c19ddb0dc4e0beb025e5"
+      "sha256": "b9b4fbf44b38f14ab98a993e8cd44aacc1ef4a2948c0c19ddb0dc4e0beb025e5",
+      "summary": "A binaural field recording follows a short sequence of suburban footsteps.",
+      "whyGood": "The binaural capture adds a sense of position to headphone mixes and first-person walking scenes.",
+      "tagsZh": [
+        "双耳脚步",
+        "郊区散步",
+        "空间拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "spatial",
+        "natural"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "footsteps-384424",
@@ -1084,7 +2041,23 @@
       ],
       "integratedLufs": -22.0,
       "truePeakDb": -1.1,
-      "sha256": "df8a01a4a863d271a9faf7bbc1c7d876b7843128efcce37c46c106a7519c34fb"
+      "sha256": "df8a01a4a863d271a9faf7bbc1c7d876b7843128efcce37c46c106a7519c34fb",
+      "summary": "A sub-second field recording isolates one footstep in snow.",
+      "whyGood": "A single crunchy step is easy to align with one visible footfall or to trigger individually in a game.",
+      "tagsZh": [
+        "雪地单步",
+        "积雪咯吱",
+        "冬季拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "crunchy",
+        "soft"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "footsteps-682774",
@@ -1106,7 +2079,23 @@
       ],
       "integratedLufs": -42.0,
       "truePeakDb": -10.7,
-      "sha256": "9e80f8455698703fd7fdee277225514909c0d122c2ca19aee5abeba196a408aa"
+      "sha256": "9e80f8455698703fd7fdee277225514909c0d122c2ca19aee5abeba196a408aa",
+      "summary": "A 17-second field recording captures a relatively quiet walk on wood.",
+      "whyGood": "Its long take gives an interior scene a continuous walking texture with heel-to-floor character.",
+      "tagsZh": [
+        "木地板脚步",
+        "室内走路",
+        "长段拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "woody",
+        "subdued"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "rain-537762",
@@ -1129,7 +2118,24 @@
       ],
       "integratedLufs": -19.3,
       "truePeakDb": -4.5,
-      "sha256": "674a2298b383d7ab4095ae84aec97e6cae71b7a4a00a68afd51366f0daa5fa8a"
+      "sha256": "674a2298b383d7ab4095ae84aec97e6cae71b7a4a00a68afd51366f0daa5fa8a",
+      "summary": "A long field recording combines light rain with birdsong in an outdoor ambience.",
+      "whyGood": "The birds provide organic variation during extended shots where a uniform rain bed would feel static.",
+      "tagsZh": [
+        "细雨鸟鸣",
+        "自然环境音",
+        "户外氛围"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "gentle",
+        "lively",
+        "natural"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "rain-573336",
@@ -1152,7 +2158,23 @@
       ],
       "integratedLufs": -40.4,
       "truePeakDb": -20.6,
-      "sha256": "c90fcae04462678d8fe8872ac4ef94ae90de024b7c927f9b88549bb7f7c02f7d"
+      "sha256": "c90fcae04462678d8fe8872ac4ef94ae90de024b7c927f9b88549bb7f7c02f7d",
+      "summary": "A 63-second field recording captures a relatively quiet, medium-rain ambience.",
+      "whyGood": "Its sustained wash can link exterior shots and leave space for narration or additional effects.",
+      "tagsZh": [
+        "中雨底声",
+        "自然降雨",
+        "环境铺底"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "even",
+        "soft"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "rain-580542",
@@ -1175,7 +2197,23 @@
       ],
       "integratedLufs": -39.1,
       "truePeakDb": -14.9,
-      "sha256": "6c72b79a3b4b90eb5810f72762e3b0be110de87829c8f1272e98e3b6c03cc04f"
+      "sha256": "6c72b79a3b4b90eb5810f72762e3b0be110de87829c8f1272e98e3b6c03cc04f",
+      "summary": "A 108-second field recording captures rain from an interior perspective.",
+      "whyGood": "The sheltered sound places the listener indoors while maintaining the continuity of a rainy exterior.",
+      "tagsZh": [
+        "室内听雨",
+        "隔窗降雨",
+        "安静环境"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "sheltered",
+        "muted"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "wind-459981",
@@ -1198,7 +2236,23 @@
       ],
       "integratedLufs": -16.7,
       "truePeakDb": -0.2,
-      "sha256": "2e0e6ff1046965df820264ece2dcb22be2e37df6f6982b2127dd0a64c4c924f5"
+      "sha256": "2e0e6ff1046965df820264ece2dcb22be2e37df6f6982b2127dd0a64c4c924f5",
+      "summary": "A 43-second field recording captures strong wind at a prominent level.",
+      "whyGood": "The loud gusts can carry exposed terrain or storm scenes that need wind as a foreground sound.",
+      "tagsZh": [
+        "强风阵风",
+        "户外风声",
+        "风暴环境"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "forceful",
+        "gusty"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "wind-346909",
@@ -1221,7 +2275,23 @@
       ],
       "integratedLufs": -21.1,
       "truePeakDb": -5.9,
-      "sha256": "5a6fb15323f5012c7d6d1060993ccbe63ed6a8c5292f62fb85d19e1fefe9a600"
+      "sha256": "5a6fb15323f5012c7d6d1060993ccbe63ed6a8c5292f62fb85d19e1fefe9a600",
+      "summary": "A long field recording captures wind moving through gum trees.",
+      "whyGood": "The vegetation gives the wind a textured, location-specific character for wooded or natural scenes.",
+      "tagsZh": [
+        "桉树风声",
+        "枝叶摇动",
+        "林地环境"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "rustling",
+        "organic"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "wind-864277",
@@ -1244,7 +2314,23 @@
       ],
       "integratedLufs": -23.8,
       "truePeakDb": -8.2,
-      "sha256": "f0af0296cf7c9711f9fe2bdc7cec29805fcc11d58fb4e6653e39b7fb6aa455f7"
+      "sha256": "f0af0296cf7c9711f9fe2bdc7cec29805fcc11d58fb4e6653e39b7fb6aa455f7",
+      "summary": "A stereo field recording captures distant wind in trees with a dog audible in the environment.",
+      "whyGood": "The added animal presence gives an outdoor establishing shot a sense of depth and off-screen activity.",
+      "tagsZh": [
+        "远风树梢",
+        "郊野犬吠",
+        "立体声环境"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "distant",
+        "airy"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "glass-728700",
@@ -1266,7 +2352,23 @@
       ],
       "integratedLufs": -27.1,
       "truePeakDb": -2.7,
-      "sha256": "e0ced864bfac610915d88ed9846f0bc540540ff0b27b9564a70c8ba84effe109"
+      "sha256": "e0ced864bfac610915d88ed9846f0bc540540ff0b27b9564a70c8ba84effe109",
+      "summary": "A field recording captures finger taps on a glass ceiling light fixture with a bell-like quality.",
+      "whyGood": "Multiple taps give an editor a choice of delicate glass accents for close contact or a resonant prop.",
+      "tagsZh": [
+        "玻璃轻敲",
+        "灯罩共鸣",
+        "指尖拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "delicate",
+        "ringing"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "glass-344398",
@@ -1288,7 +2390,23 @@
       ],
       "integratedLufs": -17.2,
       "truePeakDb": -1.3,
-      "sha256": "1d90ef2cde6a20d0b12b15ede564ab82e9a4168c299952bdcf5904e1f654693c"
+      "sha256": "1d90ef2cde6a20d0b12b15ede564ab82e9a4168c299952bdcf5904e1f654693c",
+      "summary": "A short field recording captures the hard contact of a glass lid.",
+      "whyGood": "The recognizable lid contact suits kitchen, jar, or container shots where object handling matters.",
+      "tagsZh": [
+        "玻璃盖",
+        "瓶罐碰触",
+        "生活拟音"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "bright",
+        "solid"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "glass-761136",
@@ -1310,7 +2428,24 @@
       ],
       "integratedLufs": -21.4,
       "truePeakDb": -4.9,
-      "sha256": "60312a9bffe2b476344daf9999eb81f2609613ac3d8288cdef043735fd54aef5"
+      "sha256": "60312a9bffe2b476344daf9999eb81f2609613ac3d8288cdef043735fd54aef5",
+      "summary": "A field recording captures a wine-glass clank with a bright glass resonance.",
+      "whyGood": "The recognizable clank works for a toast or visible stemware contact, with room to trim the tail.",
+      "tagsZh": [
+        "红酒杯碰撞",
+        "宴会拟音",
+        "清脆杯声"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "bright",
+        "social",
+        "resonant"
+      ],
+      "energyCurve": "one_shot"
     },
     {
       "id": "glass-544401",
@@ -1332,7 +2467,23 @@
       ],
       "integratedLufs": -10.6,
       "truePeakDb": -2.7,
-      "sha256": "40679c6a8d73bc92d27a1c21fa94902c494ba5727dda43b11ac59b608d29a572"
+      "sha256": "40679c6a8d73bc92d27a1c21fa94902c494ba5727dda43b11ac59b608d29a572",
+      "summary": "A 6.5-second wine-glass field recording has a relatively prominent glass sound.",
+      "whyGood": "Its strong presence gives foreground stemware actions a distinct layer in dining or product scenes.",
+      "tagsZh": [
+        "红酒杯拟音",
+        "玻璃共鸣",
+        "餐桌道具"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "mood": [
+        "glassy",
+        "pronounced"
+      ],
+      "energyCurve": "one_shot"
     }
   ],
   "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"

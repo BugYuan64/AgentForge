@@ -37,9 +37,11 @@ import {
   TemplateShotSchema,
   validateComponentProps,
 } from "../../video/contracts/index.js";
-import { resolveCommandOnPath } from "../../video/core/envCheck.js";
+import { analyzeAudioTrack } from "../../video/core/audio.js";
+import { findBrowserExecutable, resolveCommandOnPath } from "../../video/core/envCheck.js";
 import { normalizeSafeRelativePath } from "../../video/core/paths.js";
 import { resolveRuntimeToolCommand } from "../../video/core/pluginRegistry.js";
+import { renderImageTemplate, renderManimScene } from "../../video/core/productionPresets.js";
 import { probeMedia, QcVerifier } from "../../video/core/qc.js";
 import { type RenderOptions, VideoRenderer } from "../../video/core/renderer.js";
 import { VideoWorkspace } from "../../video/core/workspace.js";
@@ -85,11 +87,16 @@ const renderParams = z.object({
   ensureAudioTrack: z.boolean().optional(),
   frame: z.number().int().nonnegative().optional(),
   transparent: z.boolean().optional(),
+  codec: z.enum(["h264", "prores", "vp9"]).optional(),
+  lutId: z.string().min(1).max(64).optional(),
+  normalizeLoudness: z.boolean().optional(),
+  segmented: z.union([z.boolean(), z.literal("auto")]).optional(),
 });
 const qcParams = z.object({
   requireAudio: z.boolean().optional(),
   maxBlackFrameRatio: z.number().min(0).max(1).optional(),
   durationToleranceSec: z.number().nonnegative().finite().optional(),
+  sampleMode: z.enum(["even", "per_shot"]).optional(),
 });
 const assetIdSchema = EntityIdSchema;
 const showcaseShotIdSchema = ShotIdSchema.default("model-showcase");
@@ -108,6 +115,53 @@ function isMissingTool(error: unknown): boolean {
     (failure?.code === "ENOENT" || failure?.code === "EPERM" || failure?.code === "EACCES") &&
     Boolean(failure.syscall?.startsWith("spawn"))
   );
+}
+
+function probeChromium(): AdapterToolProbe {
+  const configured = resolveRuntimeToolCommand("chromium", "");
+  const resolvedPath =
+    (configured
+      ? path.isAbsolute(configured)
+        ? fs.statSync(configured, { throwIfNoEntry: false })?.isFile()
+          ? configured
+          : undefined
+        : resolveCommandOnPath(configured)
+      : undefined) ?? findBrowserExecutable();
+  return {
+    toolId: "chromium",
+    available: Boolean(resolvedPath),
+    required: false,
+    resolvedPath,
+    detail: resolvedPath
+      ? `Browser executable ready at ${resolvedPath}`
+      : "No Chromium/Chrome executable found",
+  };
+}
+
+function probeOptionalBinary(toolId: string, defaultCmd: string): AdapterToolProbe {
+  const command = resolveRuntimeToolCommand(toolId, "");
+  if (!command) {
+    return {
+      toolId,
+      available: false,
+      required: false,
+      detail: `Optional tool '${toolId}' is disabled or not configured`,
+    };
+  }
+  const resolvedPath = path.isAbsolute(command)
+    ? fs.statSync(command, { throwIfNoEntry: false })?.isFile()
+      ? command
+      : undefined
+    : resolveCommandOnPath(command || defaultCmd);
+  return {
+    toolId,
+    available: Boolean(resolvedPath),
+    required: false,
+    resolvedPath,
+    detail: resolvedPath
+      ? `${toolId} resolved at ${resolvedPath}`
+      : `${toolId} command '${command}' not found`,
+  };
 }
 
 function probeTool(toolId: "ffmpeg" | "ffprobe"): AdapterToolProbe {
@@ -276,15 +330,17 @@ export class VideoDomainAdapter implements DomainAdapter {
   ) {}
 
   probe(): AdapterEnvironmentProbe {
-    const tools = [probeTool("ffmpeg"), probeTool("ffprobe")];
+    const requiredTools = [probeTool("ffmpeg"), probeTool("ffprobe")];
+    const optionalTools = [probeChromium(), probeOptionalBinary("manim", "manim")];
+    const tools = [...requiredTools, ...optionalTools];
     return {
       adapterId: this.id,
       workspaceKind: this.workspaceKind,
-      available: tools.every((tool) => tool.available),
+      available: requiredTools.every((tool) => tool.available),
       tools,
       capabilities: this.capabilities(),
       notes:
-        "FFmpeg and FFprobe were checked with -version. Remotion rendering also requires Chromium.",
+        "FFmpeg/FFprobe checked with -version; Chromium and optional Manim checked for Remotion/HTML/Manim capabilities.",
     };
   }
 
@@ -355,6 +411,25 @@ export class VideoDomainAdapter implements DomainAdapter {
         [],
         ["chromium", "ffmpeg"],
         true,
+      ),
+      declare(
+        "image.render_template",
+        "Render a precision HTML Safe-Zone poster/cover PNG from a catalog image template.",
+        ["image_png"],
+        ["chromium"],
+      ),
+      declare(
+        "video.analyze_audio",
+        "Deterministically analyze an audio track for BPM, beatFrames, dropFrames, and silenceRanges.",
+        ["audio_analysis_json"],
+        ["ffmpeg", "ffprobe"],
+      ),
+      declare(
+        "video.render_manim",
+        "Render a verified catalog Manim mathematical animation clip to MP4.",
+        ["video_clip"],
+        ["manim"],
+        ["ffmpeg", "ffprobe"],
       ),
     ];
   }
@@ -454,14 +529,14 @@ export class VideoDomainAdapter implements DomainAdapter {
       case "video.render_shot":
       case "video.render_final": {
         const id = videoWorkspaceId(context.project, task, task.parameters);
-        const shotId =
-          task.capability === "video.render_shot"
-            ? ShotIdSchema.parse(task.parameters.shotId)
-            : undefined;
         outputs = [
-          await this.withShadowWorkspace(context, id, (workspace) =>
-            this.renderMp4(context, new VideoRenderer(workspace), id, shotId),
-          ),
+          await this.withShadowWorkspace(context, id, (workspace) => {
+            const shotId =
+              task.capability === "video.render_shot"
+                ? this.resolveTargetShotId(workspace, id, task.parameters.shotId)
+                : undefined;
+            return this.renderMp4(context, new VideoRenderer(workspace), id, shotId);
+          }),
         ];
         break;
       }
@@ -474,6 +549,15 @@ export class VideoDomainAdapter implements DomainAdapter {
         patches.push(showcase.patch);
         break;
       }
+      case "image.render_template":
+        outputs = [await this.renderImageTemplateTask(context)];
+        break;
+      case "video.analyze_audio":
+        outputs = [await this.analyzeAudioTask(context)];
+        break;
+      case "video.render_manim":
+        outputs = [await this.renderManimTask(context)];
+        break;
       default:
         throw new Error(`Unsupported video capability '${task.capability}'`);
     }
@@ -613,11 +697,26 @@ export class VideoDomainAdapter implements DomainAdapter {
     return target.output;
   }
 
+  private resolveTargetShotId(
+    workspace: VideoWorkspace,
+    workspaceId: string,
+    rawShotId: unknown,
+  ): string {
+    if (rawShotId !== undefined && rawShotId !== "") {
+      return ShotIdSchema.parse(rawShotId);
+    }
+    const first = workspace.loadProject(workspaceId).storyboard.shots[0]?.id;
+    if (!first) {
+      throw new Error(`Video workspace '${workspaceId}' has no shots to render`);
+    }
+    return first;
+  }
+
   private async renderStillTask(context: AdapterTaskContext) {
     const { project, task } = context;
     const params = task.parameters;
     const id = videoWorkspaceId(project, task, params);
-    const shotId = ShotIdSchema.parse(params.shotId);
+    const shotId = this.resolveTargetShotId(this.deps.videoWorkspace, id, params.shotId);
     const assetId = assetIdSchema.optional().parse(params.attachInputAsAssetId);
     const patch = assetId ? this.attachStillInput(context, id, shotId, assetId) : undefined;
     const output = await this.withShadowWorkspace(
@@ -627,6 +726,125 @@ export class VideoDomainAdapter implements DomainAdapter {
       patch,
     );
     return { output, patch };
+  }
+
+  private async renderImageTemplateTask(context: AdapterTaskContext): Promise<StagedOutputFile> {
+    const { project, task } = context;
+    const params = z
+      .object({
+        presetId: z.string().min(1).max(64).default("launch-orbit"),
+        props: z.record(z.string(), z.string()).optional(),
+        imageAssetId: z.string().min(1).max(64).optional(),
+        inputKey: inputKey.optional(),
+        fontId: z.string().min(1).max(64).optional(),
+        assetId: z.string().min(1).max(64).optional(),
+      })
+      .parse(task.parameters);
+    const id = videoWorkspaceId(project, task, task.parameters);
+    const target = stagedOutput(context, "image_png", `${params.presetId}.png`, "image/png");
+    const rendered = await this.withShadowWorkspace(context, id, async (workspace) => {
+      let imageAssetId = params.imageAssetId;
+      if (!imageAssetId) {
+        const stagedImage = params.inputKey
+          ? selectInput(context, params.inputKey, (e) => attachableKind(e) === "image", "image")
+          : Object.values(context.inputArtifacts).find((e) => attachableKind(e) === "image");
+        if (stagedImage) {
+          const imported = workspace.registerAssetFromFile(id, inputPath(context, stagedImage), {
+            kind: "image",
+            filename: stagedImage.filename,
+          });
+          imageAssetId = imported.asset.id;
+        }
+      }
+      const res = await renderImageTemplate(workspace, this.deps.repoRoot, id, {
+        presetId: params.presetId,
+        props: params.props,
+        imageAssetId,
+        fontId: params.fontId,
+        assetId: params.assetId,
+      });
+      return {
+        absolutePath: workspace.resolveAssetAbsolutePath(id, res.asset.id),
+        asset: res.asset,
+      };
+    });
+    context.signal.throwIfAborted();
+    copyFileSafeCow(rendered.absolutePath, target.absolutePath);
+    target.output.metadata = {
+      workspaceId: id,
+      presetId: params.presetId,
+      width: rendered.asset.width,
+      height: rendered.asset.height,
+    };
+    return target.output;
+  }
+
+  private async analyzeAudioTask(context: AdapterTaskContext): Promise<StagedOutputFile> {
+    const { project, task } = context;
+    const params = z
+      .object({
+        assetId: z.string().min(1).max(64).optional(),
+        fps: z.number().min(1).max(120).optional(),
+      })
+      .parse(task.parameters);
+    const id = videoWorkspaceId(project, task, task.parameters);
+    const target = stagedOutput(
+      context,
+      "audio_analysis_json",
+      "audio-analysis.json",
+      "application/json",
+    );
+    const analysis = await this.withShadowWorkspace(context, id, (workspace) => {
+      const state = workspace.loadProject(id);
+      const audioAssetId =
+        params.assetId ??
+        state.storyboard.musicTracks?.[0]?.assetId ??
+        state.storyboard.backgroundAudioAssetId ??
+        state.assets.find((a) => a.kind === "audio")?.id;
+      if (!audioAssetId) {
+        throw new Error(
+          `No audio asset found in video workspace '${id}' (pass parameters.assetId or import an audio track first)`,
+        );
+      }
+      return analyzeAudioTrack(workspace, id, audioAssetId, { fps: params.fps });
+    });
+    context.signal.throwIfAborted();
+    atomicWritePlatformFile(
+      context.stagingDir,
+      target.absolutePath,
+      `${JSON.stringify(analysis, null, 2)}\n`,
+    );
+    target.output.metadata = {
+      workspaceId: id,
+      assetId: analysis.assetId,
+      bpm: analysis.estimatedBpm,
+      beatCount: analysis.beatFrames.length,
+    };
+    return target.output;
+  }
+
+  private async renderManimTask(context: AdapterTaskContext): Promise<StagedOutputFile> {
+    const { project, task } = context;
+    const params = z
+      .object({
+        presetId: z.string().min(1).max(64).default("unit-circle"),
+        quality: z.enum(["preview", "high"]).default("preview"),
+        assetId: z.string().min(1).max(64).optional(),
+      })
+      .parse(task.parameters);
+    const id = videoWorkspaceId(project, task, task.parameters);
+    const target = stagedOutput(context, "video_clip", `${params.presetId}.mp4`, "video/mp4");
+    const rendered = await this.withShadowWorkspace(context, id, (workspace) =>
+      renderManimScene(workspace, this.deps.repoRoot, id, params),
+    );
+    context.signal.throwIfAborted();
+    copyFileSafeCow(rendered.absolutePath, target.absolutePath);
+    target.output.metadata = {
+      workspaceId: id,
+      presetId: params.presetId,
+      durationSec: rendered.asset.durationSec,
+    };
+    return target.output;
   }
 
   private attachStillInput(
@@ -720,10 +938,13 @@ export class VideoDomainAdapter implements DomainAdapter {
     const { signal } = context;
     const options: RenderOptions = {
       repoRoot: this.deps.repoRoot,
-      codec: "h264",
+      codec: params.codec ?? "h264",
       force: params.force,
       scale: params.scale,
       ensureAudioTrack: params.ensureAudioTrack,
+      lutId: params.lutId,
+      normalizeLoudness: params.normalizeLoudness,
+      segmented: params.segmented,
       cancelSignal: (cancel) => {
         if (signal.aborted) cancel();
         else signal.addEventListener("abort", cancel, { once: true, signal: cleanup.signal });

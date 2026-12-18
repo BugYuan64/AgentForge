@@ -5,6 +5,8 @@ description: Build and verify animated charts, metric dashboards, and rankings w
 
 # Animated Data Visualization
 
+Open [Chart narrative and primitives](references/chart-narrative-and-primitives.md) with `read_skill({ skillId: "data-viz", relativePath: "references/chart-narrative-and-primitives.md" })` when planning or reviewing this track.
+
 ## Choose the chart
 
 - Use `data_viz` with `chartType: "bar"` for categorical comparisons, `"line"` for ordered trends, or `"leaderboard"` for descending ranks. Start with three to six points when space permits. The component accepts two to eight.

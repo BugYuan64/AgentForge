@@ -6,6 +6,8 @@ import {
   RoleBindingSchema,
   WorkerRoleSchema,
 } from "./agents.js";
+import { ReferenceImageInputSchema } from "./promptBlueprint.js";
+import { ReferenceRoleSchema } from "./reference.js";
 
 export const REFERENCE_PROTOCOL_VERSION = "videocreator.reference.v1" as const;
 
@@ -73,6 +75,7 @@ export const ExternalMcpPluginSchema = z.object({
   command: z.string().min(1).optional(),
   args: z.array(z.string()).default([]),
   env: z.record(z.string(), z.string()).default({}),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
   url: z.string().url().optional(),
   purpose: z.string().max(240).default(""),
   recommendedFor: z.array(z.string().min(1)).default([]),
@@ -84,7 +87,7 @@ export const SkillPluginSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(120),
   enabled: z.boolean().default(true),
-  source: z.enum(["builtin_preset", "workspace", "external_path"]).default("builtin_preset"),
+  source: z.literal("builtin_preset").default("builtin_preset"),
   path: z.string().min(1),
   tags: z.array(z.string().min(1)).default([]),
   description: z.string().max(300).default(""),
@@ -144,6 +147,9 @@ export const ToolchainPluginSchema = z.object({
   modelEnv: z.string().optional(),
   voiceEnv: z.string().optional(),
   defaultVoice: z.string().max(80).optional(),
+  responseFormat: z.enum(["wav", "mp3", "opus", "flac"]).optional(),
+  supportsInstructions: z.boolean().optional(),
+  voices: z.array(z.string().min(1).max(80)).max(64).optional(),
   notes: z.string().max(300).default(""),
 });
 export type ToolchainPlugin = z.infer<typeof ToolchainPluginSchema>;
@@ -226,16 +232,17 @@ export type PluginRegistryConfig = z.infer<typeof PluginRegistryConfigSchema>;
 export const ReferenceProtocolRequestSchema = z.object({
   protocol: z.literal(REFERENCE_PROTOCOL_VERSION).default(REFERENCE_PROTOCOL_VERSION),
   projectId: z.string().min(1),
-  shotId: z.string().min(1),
-  prompt: z.string().min(1).max(2000),
-  negativePrompt: z.string().max(1000).optional(),
-  role: z.enum(["style_anchor", "motion_anchor", "backdrop_candidate"]).default("style_anchor"),
+  shotId: z.string().min(1).optional(),
+  prompt: z.string().min(1).max(8000),
+  negativePrompt: z.string().max(2500).optional(),
+  role: ReferenceRoleSchema.default("style_anchor"),
   mediaKind: z.enum(["image", "video"]).default("image"),
   width: z.number().int().min(256).max(3840).default(1280),
   height: z.number().int().min(256).max(3840).default(720),
   outputPath: z.string().min(1),
   model: z.string().max(120).optional(),
   seed: z.number().int().optional(),
+  referenceImages: z.array(ReferenceImageInputSchema).max(8).optional(),
   extra: z.record(z.string(), z.unknown()).default({}),
 });
 export type ReferenceProtocolRequest = z.infer<typeof ReferenceProtocolRequestSchema>;

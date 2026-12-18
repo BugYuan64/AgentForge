@@ -1,7 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  type CircuitCheckResult,
+  defaultWorkerCircuitBreaker,
+  PersistedWorkerJobManager,
+  type WorkerAuditSummary,
+  type WorkerCircuitBreaker,
+  type WorkerJobRecord,
+  type WorkerJobStatus,
+} from "../../platform/workers/index.js";
+import {
   type AgentsConfig,
+  type CreativeProposalBundle,
+  CreativeProposalBundleSchema,
+  type DirectorMode,
   type DynamicOrchestration,
   DynamicOrchestrationSchema,
   type DynamicRoleOverride,
@@ -127,8 +139,19 @@ type RunOptions = {
 
 type WorkerInput = Pick<
   RoleExecutionRequest,
-  "brief" | "project" | "shotId" | "qcReport" | "previousIssues" | "contactSheetPath"
->;
+  | "brief"
+  | "directorMode"
+  | "project"
+  | "shotId"
+  | "qcReport"
+  | "previousIssues"
+  | "contactSheetPath"
+  | "attachments"
+  | "onPid"
+  | "onActivity"
+> & {
+  includeVideoCreatorMcp?: boolean;
+};
 type ApplyResult = (result: RoleExecutionResult) => void | Promise<void>;
 
 class PipelineStop extends Error {
@@ -141,6 +164,10 @@ class PipelineStop extends Error {
 }
 
 class WorkerTimeout extends Error {}
+
+function openCircuitMessage(executorId: string, circuit: CircuitCheckResult): string {
+  return `Executor '${executorId}' circuit is open (${circuit.kind}) until ${circuit.cooldownUntil}. ${circuit.reason}`;
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -191,6 +218,26 @@ class RunContext {
   }
 }
 
+function workerJobOutputMeta(
+  out: Awaited<ReturnType<PipelineOrchestrator["dispatchWorker"]>>,
+): WorkerJobRecord["outputMeta"] {
+  const { proposals } = out;
+  return {
+    mode: out.mode,
+    role: out.role,
+    shotId: out.shotId,
+    attemptId: out.attempt?.attemptId,
+    reviewId: out.review?.reviewId,
+    verdict: out.review?.verdict,
+    ...(proposals && {
+      proposalCount: proposals.proposals.length,
+      recommendedProposalId: proposals.recommendedProposalId,
+      questionCount: proposals.openQuestions.length,
+      ...(out.outputFilePath ? {} : { proposals }),
+    }),
+  };
+}
+
 async function runLimited<T>(
   items: T[],
   work: (item: T) => Promise<void>,
@@ -230,6 +277,8 @@ export class PipelineOrchestrator {
   private readonly reportBuilder: ReportBuilder;
   private readonly repoRoot: string;
   private readonly pluginRegistry?: PluginRegistryConfig;
+  private readonly jobManager: PersistedWorkerJobManager;
+  private readonly circuitBreaker: WorkerCircuitBreaker;
 
   constructor(options: {
     workspace: IVideoWorkspace;
@@ -240,6 +289,7 @@ export class PipelineOrchestrator {
     config: AgentsConfig;
     pluginRegistry?: PluginRegistryConfig;
     executorOverrides?: Record<string, IRoleExecutor>;
+    circuitBreaker?: WorkerCircuitBreaker;
   }) {
     this.workspace = options.workspace;
     this.renderer = options.renderer;
@@ -247,7 +297,9 @@ export class PipelineOrchestrator {
     this.reportBuilder = options.reportBuilder;
     this.repoRoot = options.repoRoot;
     this.pluginRegistry = options.pluginRegistry;
+    this.circuitBreaker = options.circuitBreaker ?? defaultWorkerCircuitBreaker;
     this.factory = new ExecutorFactory(options.config, options.executorOverrides);
+    this.jobManager = new PersistedWorkerJobManager(options.workspace.dataRoot);
   }
 
   async runPipeline(options: RunOptions): Promise<PipelineRunState> {
@@ -421,6 +473,7 @@ export class PipelineOrchestrator {
   async dispatchWorker(options: {
     projectId: string;
     role: WorkerRole;
+    directorMode?: DirectorMode;
     brief: string;
     shotId?: string;
     triggeredBy: PipelineRunState["triggeredBy"];
@@ -430,8 +483,15 @@ export class PipelineOrchestrator {
     effort?: ExecutorEffort;
     skills?: string[];
     mcps?: string[];
+    attachments?: string[];
+    includeVideoCreatorMcp?: boolean;
+    autoApply?: boolean;
     timeoutSec?: number;
+    idleTimeoutSec?: number;
     dryRun?: boolean;
+    signal?: AbortSignal;
+    onPid?: (pid: number | undefined) => void;
+    onActivity?: () => void;
     onEvent?: OrchestratorEventHandler;
   }): Promise<{
     mode: "dry_run" | "executed";
@@ -451,12 +511,19 @@ export class PipelineOrchestrator {
     isolatedWorkDir: string;
     stagedSkillPaths: string[];
     mcpConfigPath: string;
+    profileName?: string;
+    outputFilePath?: string;
+    audit?: WorkerAuditSummary;
+    applied?: boolean;
     attempt?: WorkerAttemptRecord;
     project?: ProjectState;
     review?: VisualReviewReport;
+    proposals?: CreativeProposalBundle;
   }> {
     const role = WorkerRoleSchema.parse(options.role);
-    const { projectId, shotId, brief } = options;
+    const { projectId, shotId, brief, directorMode = "storyboard" } = options;
+    const autoApply = options.autoApply !== false;
+    const includeVideoCreatorMcp = options.includeVideoCreatorMcp === true;
     if ((role === "shot_coder" || role === "template_filler") && !shotId) {
       throw new Error(`Role '${role}' requires a target 'shotId'.`);
     }
@@ -467,7 +534,10 @@ export class PipelineOrchestrator {
       effort: options.effort,
       skills: options.skills,
       mcps: options.mcps,
+      attachments: options.attachments,
+      includeVideoCreatorMcp,
       timeoutSec: options.timeoutSec,
+      idleTimeoutSec: options.idleTimeoutSec,
     });
     const resolved = this.resolveRoleExecutionPlan(role, override);
     const metaFor = (executorId: string, usedOverrides: boolean) => {
@@ -490,6 +560,7 @@ export class PipelineOrchestrator {
     };
     const meta = metaFor(resolved.primary.id, true);
     const project = this.workspace.loadProject(projectId);
+    const { projectDir } = this.workspace.getProjectPaths(projectId);
     if (shotId !== undefined && !project.storyboard.shots.some((s) => s.id === shotId)) {
       throw new Error(`Unknown shot '${shotId}' in project '${projectId}'`);
     }
@@ -502,11 +573,16 @@ export class PipelineOrchestrator {
         runId,
         workerId,
         role,
+        directorMode,
         projectId,
         shotId,
+        project,
+        projectDir,
         skills: resolved.skills,
         skillCatalog: this.pluginRegistry?.skills,
         companionMcps: resolved.companionMcps,
+        attachments: options.attachments,
+        includeVideoCreatorMcp,
         taskBrief: brief,
       });
       return {
@@ -522,6 +598,7 @@ export class PipelineOrchestrator {
         isolatedWorkDir: bundle.workerDir,
         stagedSkillPaths: bundle.skillPaths,
         mcpConfigPath: bundle.mcpConfigPath,
+        applied: false,
       };
     }
 
@@ -533,17 +610,36 @@ export class PipelineOrchestrator {
         triggeredBy: options.triggeredBy,
         orchestration: { [role]: override },
         onEvent: options.onEvent,
+        isCancelled: options.signal ? () => Boolean(options.signal?.aborted) : undefined,
       });
       run.stage(role);
+      let capturedMeta: { profileName?: string; outputFilePath?: string } = {};
       if (role === "director") {
         const original = project;
+        const ideation = directorMode === "ideation";
+        let proposals: CreativeProposalBundle | undefined;
         const attempt = await this.invokeRoleWithFallback(
           run,
           "director",
-          { project, brief },
+          {
+            project,
+            brief,
+            directorMode,
+            attachments: options.attachments,
+            includeVideoCreatorMcp,
+            onPid: options.onPid,
+            onActivity: options.onActivity,
+          },
           (res) => {
+            capturedMeta = { profileName: res.profileName, outputFilePath: res.outputFilePath };
+            if (ideation) {
+              proposals = CreativeProposalBundleSchema.parse(res.proposals);
+              return;
+            }
             const storyboard = StoryboardSchema.parse(res.storyboard);
-            this.workspace.updateStoryboard(projectId, storyboard, original.revision);
+            if (autoApply) {
+              this.workspace.updateStoryboard(projectId, storyboard, original.revision);
+            }
           },
         );
         this.requireSuccess(attempt);
@@ -559,13 +655,26 @@ export class PipelineOrchestrator {
           isolatedWorkDir: attempt.isolatedWorkDir,
           stagedSkillPaths: [],
           mcpConfigPath: path.join(attempt.isolatedWorkDir, "mcp-config.json"),
+          ...capturedMeta,
+          audit: attempt.audit,
+          applied: !ideation && autoApply,
           attempt,
+          ...(proposals && { proposals }),
           project: this.workspace.loadProject(projectId),
         };
       }
       if (role === "visual_reviewer") {
         const latestQc = project.latestQcId ? this.qcVerifier.showQc(projectId).report : undefined;
-        const review = await this.review(run, latestQc, []);
+        const review = await this.review(run, latestQc, [], {
+          attachments: options.attachments,
+          includeVideoCreatorMcp,
+          autoApply,
+          onPid: options.onPid,
+          onActivity: options.onActivity,
+          onMeta: (m) => {
+            capturedMeta = m;
+          },
+        });
         const attempt = run.state.attempts.at(-1)!;
         return {
           mode: "executed",
@@ -579,6 +688,9 @@ export class PipelineOrchestrator {
           isolatedWorkDir: attempt.isolatedWorkDir,
           stagedSkillPaths: [],
           mcpConfigPath: path.join(attempt.isolatedWorkDir, "mcp-config.json"),
+          ...capturedMeta,
+          audit: attempt.audit,
+          applied: autoApply,
           attempt,
           review,
           project: this.workspace.loadProject(projectId),
@@ -588,18 +700,29 @@ export class PipelineOrchestrator {
       const attempt = await this.invokeRoleWithFallback(
         run,
         role,
-        { project, shotId: targetShot.id, brief },
+        {
+          project,
+          shotId: targetShot.id,
+          brief,
+          attachments: options.attachments,
+          includeVideoCreatorMcp,
+          onPid: options.onPid,
+          onActivity: options.onActivity,
+        },
         async (res) => {
+          capturedMeta = { profileName: res.profileName, outputFilePath: res.outputFilePath };
           if (role === "shot_coder") {
             if (!res.customShotCode) throw new Error("Worker did not return custom shot code");
-            const written = await writeCustomShot(
-              this.workspace,
-              projectId,
-              targetShot.id,
-              res.customShotCode,
-              { repoRoot: this.repoRoot },
-            );
-            if (!written.ok) throw new Error(written.diagnostics.join("; "));
+            if (autoApply) {
+              const written = await writeCustomShot(
+                this.workspace,
+                projectId,
+                targetShot.id,
+                res.customShotCode,
+                { repoRoot: this.repoRoot },
+              );
+              if (!written.ok) throw new Error(written.diagnostics.join("; "));
+            }
           } else {
             if (
               !res.shotPropsPatch ||
@@ -608,7 +731,9 @@ export class PipelineOrchestrator {
             ) {
               throw new Error("Worker did not return a template props patch");
             }
-            this.workspace.setShotProps(projectId, targetShot.id, res.shotPropsPatch);
+            if (autoApply) {
+              this.workspace.setShotProps(projectId, targetShot.id, res.shotPropsPatch);
+            }
           }
         },
       );
@@ -626,6 +751,9 @@ export class PipelineOrchestrator {
         isolatedWorkDir: attempt.isolatedWorkDir,
         stagedSkillPaths: [],
         mcpConfigPath: path.join(attempt.isolatedWorkDir, "mcp-config.json"),
+        ...capturedMeta,
+        audit: attempt.audit,
+        applied: autoApply,
         attempt,
         project: this.workspace.loadProject(projectId),
       };
@@ -640,6 +768,7 @@ export class PipelineOrchestrator {
     tasks: Array<{
       taskId?: string;
       role: WorkerRole;
+      directorMode?: DirectorMode;
       brief: string;
       shotId?: string;
       executorId?: string;
@@ -648,7 +777,11 @@ export class PipelineOrchestrator {
       effort?: ExecutorEffort;
       skills?: string[];
       mcps?: string[];
+      attachments?: string[];
+      includeVideoCreatorMcp?: boolean;
+      autoApply?: boolean;
       timeoutSec?: number;
+      idleTimeoutSec?: number;
     }>;
     maxConcurrency?: number;
     dryRun?: boolean;
@@ -675,7 +808,12 @@ export class PipelineOrchestrator {
       selectedMcps?: string[];
       isolatedWorkDir?: string;
       mcpConfigPath?: string;
+      profileName?: string;
+      outputFilePath?: string;
+      audit?: WorkerAuditSummary;
+      applied?: boolean;
       attemptId?: string;
+      proposals?: CreativeProposalBundle;
       error?: string;
     }>;
   }> {
@@ -722,7 +860,12 @@ export class PipelineOrchestrator {
       selectedMcps?: string[];
       isolatedWorkDir?: string;
       mcpConfigPath?: string;
+      profileName?: string;
+      outputFilePath?: string;
+      audit?: WorkerAuditSummary;
+      applied?: boolean;
       attemptId?: string;
+      proposals?: CreativeProposalBundle;
       error?: string;
     }>(indexed.length);
 
@@ -754,7 +897,12 @@ export class PipelineOrchestrator {
             selectedMcps: out.selectedMcps,
             isolatedWorkDir: out.isolatedWorkDir,
             mcpConfigPath: out.mcpConfigPath,
+            profileName: out.profileName,
+            outputFilePath: out.outputFilePath,
+            audit: out.audit,
+            applied: out.applied,
             attemptId: out.attempt?.attemptId,
+            ...(out.proposals && { proposals: out.proposals }),
           };
         } catch (error) {
           results[index] = {
@@ -778,6 +926,246 @@ export class PipelineOrchestrator {
       failed: results.length - succeeded,
       results,
     };
+  }
+
+  startWorkerJob(
+    options: Parameters<PipelineOrchestrator["dispatchWorker"]>[0] & {
+      batchId?: string;
+      taskId?: string;
+    },
+  ): WorkerJobRecord {
+    const role = WorkerRoleSchema.parse(options.role);
+    if ((role === "shot_coder" || role === "template_filler") && !options.shotId) {
+      throw new Error(`Role '${role}' requires a target 'shotId'.`);
+    }
+    const project = this.workspace.loadProject(options.projectId);
+    if (
+      options.shotId !== undefined &&
+      !project.storyboard.shots.some((s) => s.id === options.shotId)
+    ) {
+      throw new Error(`Unknown shot '${options.shotId}' in project '${options.projectId}'`);
+    }
+    const override = DynamicRoleOverrideSchema.parse({
+      executorId: options.executorId,
+      fallbackExecutorId: options.fallbackExecutorId,
+      model: options.model,
+      effort: options.effort,
+      skills: options.skills,
+      mcps: options.mcps,
+      attachments: options.attachments,
+      includeVideoCreatorMcp: options.includeVideoCreatorMcp,
+      timeoutSec: options.timeoutSec,
+      idleTimeoutSec: options.idleTimeoutSec,
+    });
+    const resolved = this.resolveRoleExecutionPlan(role, override);
+    const def = this.factory.getDefinition(resolved.primary.id);
+    const rt = resolveExecutorRuntime(resolved.primary.id, def, {
+      modelOverride: resolved.modelOverride,
+      effortOverride: resolved.effortOverride,
+    });
+
+    const record = this.jobManager.createJob({
+      projectId: options.projectId,
+      domain: "video",
+      role,
+      shotId: options.shotId,
+      taskId: options.taskId,
+      batchId: options.batchId,
+      executorId: resolved.primary.id,
+      effectiveModel: rt.effectiveModel,
+      effectiveEffort: rt.effectiveEffort,
+      status: "queued",
+    });
+
+    return this.jobManager.startJob(record, async (signal, updatePid, touchActivity) => {
+      const out = await this.dispatchWorker({
+        ...options,
+        signal,
+        onPid: updatePid,
+        onActivity: touchActivity,
+      });
+      return {
+        status: "succeeded",
+        executorId: out.selectedExecutorId,
+        effectiveModel: out.effectiveModel,
+        effectiveEffort: out.effectiveEffort,
+        profileName: out.profileName,
+        isolatedWorkDir: out.isolatedWorkDir,
+        outputFilePath: out.outputFilePath,
+        logPath: out.attempt?.logPath,
+        audit: out.audit,
+        applied: out.applied,
+        summary: out.attempt?.summary ?? out.review?.summary ?? `${role} completed`,
+        outputMeta: workerJobOutputMeta(out),
+      };
+    });
+  }
+
+  startWorkerBatch(options: {
+    projectId: string;
+    triggeredBy: PipelineRunState["triggeredBy"];
+    tasks: Array<{
+      taskId?: string;
+      role: WorkerRole;
+      directorMode?: DirectorMode;
+      brief: string;
+      shotId?: string;
+      executorId?: string;
+      fallbackExecutorId?: string | null;
+      model?: string;
+      effort?: ExecutorEffort;
+      skills?: string[];
+      mcps?: string[];
+      attachments?: string[];
+      includeVideoCreatorMcp?: boolean;
+      autoApply?: boolean;
+      timeoutSec?: number;
+      idleTimeoutSec?: number;
+    }>;
+    maxConcurrency?: number;
+    dryRun?: boolean;
+    onEvent?: OrchestratorEventHandler;
+  }): { batchId: string; jobs: WorkerJobRecord[] } {
+    if (options.tasks.length === 0) {
+      throw new Error("startWorkerBatch requires at least one task.");
+    }
+    const seenShots = new Set<string>();
+    let directorTasks = 0;
+    for (const task of options.tasks) {
+      if (task.role === "director") {
+        directorTasks++;
+        if (directorTasks > 1) {
+          throw new Error("Cannot dispatch multiple 'director' tasks concurrently on one project.");
+        }
+      }
+      if (task.shotId) {
+        if (seenShots.has(task.shotId)) {
+          throw new Error(
+            `Duplicate shotId '${task.shotId}' in parallel batch: assign disjoint shots to concurrent worker instances.`,
+          );
+        }
+        seenShots.add(task.shotId);
+      }
+    }
+
+    const batchId = shortId("batch");
+    const cap = Math.min(12, Math.max(1, options.maxConcurrency ?? options.tasks.length));
+    const batchGate = new ExecutorConcurrencyGate();
+    const project = this.workspace.loadProject(options.projectId);
+
+    // Pre-validate every task upfront so invalid batches fail fast before creating any job.
+    const planned = options.tasks.map((task, idx) => {
+      const role = WorkerRoleSchema.parse(task.role);
+      if ((role === "shot_coder" || role === "template_filler") && !task.shotId) {
+        throw new Error(`Role '${role}' requires a target 'shotId'.`);
+      }
+      if (
+        task.shotId !== undefined &&
+        !project.storyboard.shots.some((s) => s.id === task.shotId)
+      ) {
+        throw new Error(`Unknown shot '${task.shotId}' in project '${options.projectId}'`);
+      }
+      const override = DynamicRoleOverrideSchema.parse({
+        executorId: task.executorId,
+        fallbackExecutorId: task.fallbackExecutorId,
+        model: task.model,
+        effort: task.effort,
+        skills: task.skills,
+        mcps: task.mcps,
+        attachments: task.attachments,
+        includeVideoCreatorMcp: task.includeVideoCreatorMcp,
+        timeoutSec: task.timeoutSec,
+        idleTimeoutSec: task.idleTimeoutSec,
+      });
+      const resolved = this.resolveRoleExecutionPlan(role, override);
+      const def = this.factory.getDefinition(resolved.primary.id);
+      const rt = resolveExecutorRuntime(resolved.primary.id, def, {
+        modelOverride: resolved.modelOverride,
+        effortOverride: resolved.effortOverride,
+      });
+      return {
+        taskId: task.taskId ?? `task-${idx + 1}`,
+        task,
+        role,
+        resolved,
+        rt,
+      };
+    });
+
+    const jobs = planned.map(({ taskId, task, role, resolved, rt }) => {
+      const record = this.jobManager.createJob({
+        projectId: options.projectId,
+        domain: "video",
+        role,
+        shotId: task.shotId,
+        taskId,
+        batchId,
+        executorId: resolved.primary.id,
+        effectiveModel: rt.effectiveModel,
+        effectiveEffort: rt.effectiveEffort,
+        status: "queued",
+      });
+      return this.jobManager.startJob(record, async (signal, updatePid, touchActivity) => {
+        const releaseBatchSlot = await batchGate.acquire(batchId, cap);
+        try {
+          if (signal.aborted) {
+            return { status: "cancelled", error: "Batch worker job cancelled before start" };
+          }
+          const out = await this.dispatchWorker({
+            projectId: options.projectId,
+            triggeredBy: options.triggeredBy,
+            ...task,
+            dryRun: options.dryRun,
+            signal,
+            onPid: updatePid,
+            onActivity: touchActivity,
+            onEvent: options.onEvent,
+          });
+          return {
+            status: "succeeded",
+            executorId: out.selectedExecutorId,
+            effectiveModel: out.effectiveModel,
+            effectiveEffort: out.effectiveEffort,
+            profileName: out.profileName,
+            isolatedWorkDir: out.isolatedWorkDir,
+            outputFilePath: out.outputFilePath,
+            logPath: out.attempt?.logPath,
+            audit: out.audit,
+            applied: out.applied,
+            summary: out.attempt?.summary ?? out.review?.summary ?? `${role} completed`,
+            outputMeta: workerJobOutputMeta(out),
+          };
+        } finally {
+          releaseBatchSlot();
+        }
+      });
+    });
+
+    return { batchId, jobs };
+  }
+
+  getWorkerJob(jobId: string): WorkerJobRecord | undefined {
+    return this.jobManager.getJob(jobId);
+  }
+
+  listWorkerJobs(filter?: {
+    projectId?: string;
+    batchId?: string;
+    status?: WorkerJobStatus;
+    limit?: number;
+  }): WorkerJobRecord[] {
+    return this.jobManager.listJobs(filter);
+  }
+
+  waitForWorkerJobs(
+    jobIds: string[],
+    timeoutMs?: number,
+  ): Promise<{ completed: boolean; jobs: WorkerJobRecord[] }> {
+    return this.jobManager.waitForJobs(jobIds, timeoutMs);
+  }
+
+  cancelWorkerJob(jobId: string): WorkerJobRecord {
+    return this.jobManager.cancelJob(jobId);
   }
 
   private async runShots(
@@ -910,6 +1298,14 @@ export class PipelineOrchestrator {
     run: RunContext,
     qc: QcReport | undefined,
     issues: VisualReviewIssue[],
+    extra?: {
+      attachments?: string[];
+      includeVideoCreatorMcp?: boolean;
+      autoApply?: boolean;
+      onPid?: (pid: number | undefined) => void;
+      onActivity?: () => void;
+      onMeta?: (meta: { profileName?: string; outputFilePath?: string }) => void;
+    },
   ): Promise<VisualReviewReport> {
     const { projectId, revisionRound, reviewIds } = run.state;
     const project = this.workspace.loadProject(projectId);
@@ -932,8 +1328,13 @@ export class PipelineOrchestrator {
         qcReport: qc,
         previousIssues: issues,
         contactSheetPath,
+        attachments: extra?.attachments,
+        includeVideoCreatorMcp: extra?.includeVideoCreatorMcp,
+        onPid: extra?.onPid,
+        onActivity: extra?.onActivity,
       },
       (result) => {
+        extra?.onMeta?.({ profileName: result.profileName, outputFilePath: result.outputFilePath });
         if (!result.review) throw new Error("Worker did not return a visual review");
         const proposed = VisualReviewReportSchema.parse({
           ...result.review,
@@ -961,8 +1362,12 @@ export class PipelineOrchestrator {
         ];
         if (this.workspace.computeLiveContentHash(projectId) !== contentHash)
           throw new Error("Project content changed during visual review");
-        review = this.workspace.saveVisualReview(projectId, proposed);
-        reviewIds.push(review.reviewId);
+        if (extra?.autoApply === false) {
+          review = proposed;
+        } else {
+          review = this.workspace.saveVisualReview(projectId, proposed);
+          reviewIds.push(review.reviewId);
+        }
         run.emit("visual_review_completed", {
           reviewId: review.reviewId,
           verdict: review.verdict,
@@ -990,9 +1395,11 @@ export class PipelineOrchestrator {
     primaryMaxConcurrency: number;
     fallback?: IRoleExecutor;
     fallbackMaxConcurrency?: number;
+    maxRetries: number;
     modelOverride?: string;
     effortOverride?: ExecutorEffort;
     timeoutSec: number;
+    idleTimeoutSec?: number;
     skills: string[];
     companionMcps: ExternalMcpPlugin[];
   } {
@@ -1009,6 +1416,7 @@ export class PipelineOrchestrator {
           : base.fallback;
     const fallbackDef = fallback ? this.factory.getDefinition(fallback.id) : undefined;
     const timeoutSec = override?.timeoutSec ?? base.binding.timeoutSec;
+    const idleTimeoutSec = override?.idleTimeoutSec;
     const skills =
       override?.skills !== undefined ? [...new Set(override.skills)] : base.binding.skills;
     const mcpIds =
@@ -1049,9 +1457,11 @@ export class PipelineOrchestrator {
       primaryMaxConcurrency: primaryDef.maxConcurrency,
       fallback,
       fallbackMaxConcurrency: fallbackDef?.maxConcurrency,
+      maxRetries: base.binding.maxRetries,
       modelOverride: override?.model,
       effortOverride: override?.effort,
       timeoutSec,
+      idleTimeoutSec,
       skills,
       companionMcps,
     };
@@ -1067,27 +1477,52 @@ export class PipelineOrchestrator {
       ? DynamicOrchestrationSchema.parse(run.options.orchestration)
       : undefined;
     const plan = this.resolveRoleExecutionPlan(role, parsedOrchestration?.[role]);
-    const attempt = await this.invokeWorker(
-      run,
-      role,
-      input,
-      apply,
-      plan.primary,
-      false,
-      plan.timeoutSec,
-      plan.skills,
-      plan.companionMcps,
-      plan.primaryMaxConcurrency,
-      plan.modelOverride,
-      plan.effortOverride,
-    );
-    if (attempt.status === "succeeded") return attempt;
-    const secondary = plan.fallback && plan.fallback !== plan.primary ? plan.fallback : undefined;
-    if (secondary)
-      return this.invokeWorker(
+    const workerInput =
+      role === "director" ? { ...input, directorMode: input.directorMode ?? "storyboard" } : input;
+    run.checkpoint();
+    const checkPrimary = () =>
+      this.circuitBreaker.check(
+        plan.primary.id,
+        this.circuitModel(plan.primary, plan.modelOverride, plan.effortOverride),
+      );
+    let lastAttempt: WorkerAttemptRecord | undefined;
+    let primaryCircuit = checkPrimary();
+    for (let retry = 0; retry <= plan.maxRetries && !primaryCircuit.open; retry++) {
+      const { attempt, retryable } = await this.invokeWorker(
         run,
         role,
-        input,
+        workerInput,
+        apply,
+        plan.primary,
+        false,
+        plan.timeoutSec,
+        plan.skills,
+        plan.companionMcps,
+        plan.primaryMaxConcurrency,
+        plan.modelOverride,
+        plan.effortOverride,
+        plan.idleTimeoutSec,
+      );
+      if (attempt.status === "succeeded") return attempt;
+      lastAttempt = attempt;
+      primaryCircuit = checkPrimary();
+      if (!retryable) break;
+    }
+
+    const primaryFailure = primaryCircuit.open
+      ? openCircuitMessage(plan.primary.id, primaryCircuit)
+      : lastAttempt?.summary;
+    const secondary = plan.fallback && plan.fallback !== plan.primary ? plan.fallback : undefined;
+    if (secondary) {
+      const fallbackModel = this.circuitModel(secondary);
+      const fallbackCircuit = this.circuitBreaker.check(secondary.id, fallbackModel);
+      if (fallbackCircuit.open) {
+        throw new Error(`${primaryFailure}. ${openCircuitMessage(secondary.id, fallbackCircuit)}`);
+      }
+      const { attempt } = await this.invokeWorker(
+        run,
+        role,
+        workerInput,
         apply,
         secondary,
         true,
@@ -1095,8 +1530,26 @@ export class PipelineOrchestrator {
         plan.skills,
         plan.companionMcps,
         plan.fallbackMaxConcurrency ?? 2,
+        undefined,
+        undefined,
+        plan.idleTimeoutSec,
       );
-    return attempt;
+      return attempt;
+    }
+    if (primaryCircuit.open)
+      throw new Error(`${primaryFailure} No fallback executor is configured.`);
+    if (lastAttempt) return lastAttempt;
+    throw new Error(`Executor '${plan.primary.id}' became unavailable without a worker attempt.`);
+  }
+
+  private circuitModel(
+    executor: IRoleExecutor,
+    modelOverride?: string,
+    effortOverride?: ExecutorEffort,
+  ): string | undefined {
+    const def = this.factory.getDefinition(executor.id);
+    const runtime = resolveExecutorRuntime(executor.id, def, { modelOverride, effortOverride });
+    return runtime.effectiveModelSource === "cli_default" ? undefined : runtime.effectiveModel;
   }
 
   private async invokeWorker(
@@ -1112,7 +1565,8 @@ export class PipelineOrchestrator {
     maxConcurrency = 2,
     modelOverride?: string,
     effortOverride?: ExecutorEffort,
-  ): Promise<WorkerAttemptRecord> {
+    idleTimeoutSec?: number,
+  ): Promise<{ attempt: WorkerAttemptRecord; retryable: boolean }> {
     run.checkpoint();
     const { projectId, runId, revisionRound } = run.state;
     const attemptId = shortId("attempt");
@@ -1122,11 +1576,16 @@ export class PipelineOrchestrator {
       runId,
       workerId: attemptId,
       role,
+      directorMode: input.directorMode,
       projectId,
       shotId: input.shotId,
+      project: input.project,
+      projectDir: this.workspace.getProjectPaths(projectId).projectDir,
       skills,
       skillCatalog: this.pluginRegistry?.skills,
       companionMcps,
+      attachments: input.attachments,
+      includeVideoCreatorMcp: input.includeVideoCreatorMcp === true,
       taskBrief: [
         input.brief,
         ...(input.previousIssues ?? []).map(
@@ -1156,30 +1615,55 @@ export class PipelineOrchestrator {
     const started = performance.now();
     run.state.attempts.push(attempt);
     run.emit("worker_started", { ...attempt });
+    let retryable = false;
     try {
       if (!executor.isAvailable()) throw new Error(`Executor '${executor.id}' is unavailable`);
       run.checkWorkerBudget();
       const releaseSlot = await executorGate.acquire(executor.id, maxConcurrency);
       let result: RoleExecutionResult;
       try {
-        run.checkpoint();
+        const effectiveModel = this.circuitModel(executor, modelOverride, effortOverride);
+        const circuit = this.circuitBreaker.check(executor.id, effectiveModel);
+        if (circuit.open) throw new Error(openCircuitMessage(executor.id, circuit));
+        run.checkWorkerBudget();
         const effectiveTimeout = Math.min(timeoutSec, (run.deadline - performance.now()) / 1_000);
         run.state.workerCallsUsed++;
-        result = await this.executeWorker(run, executor, {
-          ...input,
-          contactSheetPath,
-          role,
-          projectId,
-          round,
-          bundle,
-          modelOverride,
-          effortOverride,
-          timeoutSec: effectiveTimeout,
-        });
+        try {
+          result = await this.executeWorker(run, executor, {
+            ...input,
+            contactSheetPath,
+            role,
+            projectId,
+            round,
+            bundle,
+            modelOverride,
+            effortOverride,
+            timeoutSec: effectiveTimeout,
+            idleTimeoutSec,
+          });
+        } catch (error) {
+          if (error instanceof PipelineStop) throw error;
+          retryable = !this.circuitBreaker.recordFailure(
+            executor.id,
+            message(error),
+            effectiveModel,
+          ).tripped;
+          throw error;
+        }
+        if (result.ok) {
+          this.circuitBreaker.recordSuccess(executor.id, effectiveModel);
+        } else {
+          retryable = !this.circuitBreaker.recordFailure(
+            executor.id,
+            result.error ?? result.summary,
+            effectiveModel,
+          ).tripped;
+        }
       } finally {
         releaseSlot();
       }
       attempt.logPath = result.logPath;
+      attempt.audit = result.audit;
       run.checkpoint();
       if (!result.ok) {
         const failure = result.error ?? (result.summary || "Worker execution failed");
@@ -1204,7 +1688,7 @@ export class PipelineOrchestrator {
       attempt.finishedAt = new Date().toISOString();
       run.emit("worker_finished", { ...attempt });
     }
-    return attempt;
+    return { attempt, retryable };
   }
 
   private async executeWorker(

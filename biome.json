@@ -33,6 +33,6 @@
     }
   },
   "files": {
-    "includes": ["platform/**", "adapters/**", "video/**", "studio/src/**", "tests-ts/**"]
+    "includes": ["host/**", "platform/**", "adapters/**", "video/**", "tests-ts/**"]
   }
 }

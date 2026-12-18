@@ -1,37 +1,36 @@
 ---
 name: custom-shot-authoring
-description: Sandbox rules, VideoCreator animation primitives (videocreator/primitives), allowlisted Remotion/Lucide/Three.js packages, and fast render_shot_still iteration loop for shot_coder workers writing custom TSX shots.
+description: Sandbox contract, safe-zone layout, physical grounding, and fast still-frame iteration for custom TSX shots.
 ---
 
-# Custom TSX Shot Authoring & Motion Primitives SOP
+# Custom TSX Shot Authoring
 
-Use this skill whenever a `shot_coder` worker (or Orchestrator) writes or revises a bespoke custom shot (`kind: "custom"`, `shots/<shot_id>.tsx`).
+Use for a `shot_coder` worker or a direct `custom` shot (`kind: "custom"`, `shots/<shotId>.tsx`). Open the [TSX contract and primitive cheatsheet](references/custom-tsx-cheatsheet.md) with `read_skill({ skillId: "custom-shot-authoring", relativePath: "references/custom-tsx-cheatsheet.md" })`. A scoped worker reads its staged copy.
 
-Inspect `search_resource_library({ source: "shots", itemId: "bento-grid", includeSource: true })` for a tested TSX starting point, supported props, sample values and aspect ratios. The external Brain can apply the preset with `apply_shot_preset({ projectId, shotId, presetId: "bento-grid", props, expectedRevision })`. Reapplying the same source retains prior edits to props. A change of recipe takes its own defaults. A bound shot coder can adapt the returned `code` via `write_custom_shot` on its assigned shot. Use `theme.fontDisplay`, `theme.fontSans` and `theme.fontMono` to pick up the project's imported fonts.
+## Start from the contract
 
-## 1. Strict Sandbox Contract (`write_custom_shot`)
-Every custom shot passes AST static analysis + isolated strict `tsc --noEmit` + automatic rollback on failure:
-- **Required Export**: `export const CustomShot: React.FC = () => { ... }` or `export default`.
-- **Allowed Imports** (controlled dynamically by enabled `engines` in `videocreator.plugins.json`):
-  - Core: `react`, `remotion`
-  - Built-in Primitives: `videocreator/primitives`
-  - Remotion Motion Ecosystem: `@remotion/transitions`, `@remotion/captions`, `@remotion/shapes`, `@remotion/paths`, `@remotion/noise`, `@remotion/media-utils`
-  - Vector Icons: `lucide-react`
-  - 3D WebGL: `three`, `@remotion/three`, `@react-three/fiber`
-- **Hard Prohibitions**:
-  - NEVER import `node:*`, `fs`, `path`, `os`, `child_process`, `http`, `https`, `net`, or parent paths (`../`).
-  - NEVER use `eval`, `new Function`, `require`, `fetch`, `WebSocket`, or `process.env`.
-  - NEVER use CSS `transition` or `@keyframes`; drive ALL motion deterministically via `useCurrentFrame()`, `interpolate()`, `spring()`, or `videocreator/primitives`.
-  - Max file size: `64 KiB`.
+Start with the concept and storyboard `styleBible` (the `StyleBible`) and `themeOverrides`. Build a bespoke world with custom TSX or generated art plates plus programmatic layers. Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
 
-## 2. Built-in `videocreator/primitives` Kit
-Inspect exact signatures via `get_animation_primitives` (or `videocreator://primitives`). Key exports:
-- **Hooks**: `useSpringMotion`, `useBeatPulse`
-- **Components**: `MotionStage`, `CameraRig`, `KineticText`, `SvgPathDraw`, `AmbientBackdrop`, `BlueprintOverlay`
-- **Types**: `ThemeTokens`
+## Sandbox contract
 
-## 3. Fast Craft Iteration Loop
-1. Author `shots/<shot_id>.tsx` via `write_custom_shot` (fixes compile errors before saving; rolls back automatically on error).
-2. Inspect visually in 1–2 seconds with `render_shot_still(projectId, shotId, frame=...)` instead of rendering a full MP4 on every tweak.
-3. If a diffusion styleframe exists for this shot, call `compare_with_reference` and align palette, focal weight, and contrast.
-4. Once stills look crisp at start/mid/end frames, run `render_shot_preview(projectId, shotId)` and exit cleanly; leave `render_final` and `verify_qc` to the Orchestrator.
+- Import `type { CustomShotProps }` from `"videocreator/primitives"` and provide `export const CustomShot: React.FC<CustomShotProps>`.
+- Allowed imports are controlled by enabled `engines`: `react`, `remotion`, `videocreator/primitives`, `@remotion/transitions`, `@remotion/captions`, `@remotion/shapes`, `@remotion/paths`, `@remotion/noise`, `@remotion/media-utils`, `lucide-react`, `three`, `@remotion/three`, and `@react-three/fiber`.
+- Never import `node:*`, `fs`, `path`, `os`, `child_process`, `http`, `https`, `net`, or parent paths. Never use `eval`, `new Function`, `require`, `fetch`, `WebSocket`, `process.env`, CSS `transition`, or `@keyframes`.
+- Drive motion from `useCurrentFrame()` with `interpolate()`, `spring()`, `useSpringMotion` or `useBeatPulse`. Keep files at or below 64 KiB. Read `theme.fontDisplay`, `theme.fontSans` and `theme.fontMono` for project fonts.
+- Import `CameraKeyframeRig`, `MicroBreath`, `SpotlightFreeze`, `TextureOverlay` and `DiegeticLabel` from `videocreator/primitives` as needed. Keep `cinema_clean` subtitles clear and preview seams for `whip_pan`, `flash_cut` and `wipe_ink`.
+- In an isolated worker, typecheck only against the supplied local `tsconfig.worker.json`; never scan AppData, editor stores, package caches, or home directories for `tsc` or `node_modules`.
+
+## Layout and physical grounding
+
+Reserve `y = 24..108` for top chrome and keep content in `x = 88..1832`, `y = 128..850` at 1080p. Reserve `y = 855..1080` (bottom ≈21%) for subtitles. Minimum text sizes are `56px` headlines, `28px` section titles, `22px` annotations, and `20px` metadata. Put readable copy on a controlled plate or scrim with at least `4.5:1` contrast.
+
+Before adding glow, grain, or particles, establish object structure and contact. Ground characters with planted feet, held objects with a hand or cradle, and props with a visible surface. Anchors must continue across frames; camera movement does not excuse foot sliding or floating props.
+
+## Fast visual loop
+
+1. Stage `output/shot.tsx` in a worker or submit directly with `write_custom_shot({ projectId, shotId, tsxCode })`. Use `write_custom_shots_batch` for shared TypeScript program validation and atomic saves across shots.
+2. Inspect opening, focal, and settled frames with `render_shot_still({ projectId, shotId, frame })`. Fix geometry and copy before adding decorative effects.
+3. If a style reference exists, call `compare_with_reference({ projectId, shotId, referenceId, frame })` and judge composition, palette, focal weight, and contrast separately.
+4. Run `render_shot_preview({ projectId, shotId })` when motion or transitions matter. The Brain or Orchestrator owns `render_final` and `verify_qc`.
+
+For deterministic Remotion, Three and media patterns, open `read_skill({ skillId: "custom-shot-authoring", relativePath: "references/remotion-sandbox-idioms.md" })`.

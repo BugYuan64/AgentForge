@@ -1,4 +1,4 @@
-﻿import { type Caption, createTikTokStyleCaptions } from "@remotion/captions";
+import { type Caption, createTikTokStyleCaptions, type TikTokPage } from "@remotion/captions";
 import {
   linearTiming,
   type TransitionPresentation,
@@ -19,15 +19,19 @@ import {
 } from "remotion";
 import {
   COMPONENT_PROP_SCHEMAS,
-  type CustomShot,
   computeShotTimeline,
+  DEFAULT_EMPHASIS_PALETTE,
+  parseSubtitleMarkup,
   type Shot,
   type Storyboard,
+  type SubtitleCue,
+  type SubtitleSpan,
   type SubtitleStyle,
   type TransitionType,
   totalStoryboardFrames,
 } from "../../contracts/index.js";
-import { getTheme, type ThemeTokens } from "../themes.js";
+import type { CustomShotProps } from "../primitives/index.js";
+import { resolveSubtitleFontFamily, resolveTheme, type ThemeTokens } from "../themes.js";
 import { DataVizShot } from "./DataVizShot.js";
 import { MarketingCardShot } from "./MarketingCardShot.js";
 import { Model3DShowcaseShot } from "./Model3DShowcaseShot.js";
@@ -37,11 +41,7 @@ import { TitleCardShot } from "./TitleCardShot.js";
 import { UiDemoShot } from "./UiDemoShot.js";
 import { VideoClipShot } from "./VideoClipShot.js";
 
-export interface CustomShotProps {
-  shot: CustomShot;
-  theme: ThemeTokens;
-  assetDataUris?: Record<string, string>;
-}
+export type { CustomShotProps };
 
 export interface StoryboardCompositionProps {
   storyboard: Storyboard;
@@ -65,7 +65,9 @@ function resolveAsset(
   return assets && id && Object.hasOwn(assets, id) ? assets[id] : undefined;
 }
 
-function decodeCaptionPayload(uri: string | undefined): Caption[] {
+type StyledCaption = Caption & { tone?: string; color?: string };
+
+function decodeCaptionPayload(uri: string | undefined): StyledCaption[] {
   if (!uri || !/^data:application\/json(?:;[^,]*)?,/i.test(uri)) return [];
   const comma = uri.indexOf(",");
   if (comma === -1) return [];
@@ -89,14 +91,25 @@ function decodeCaptionPayload(uri: string | undefined): Caption[] {
       : Array.isArray(parsed?.captions)
         ? parsed.captions
         : [];
-    return list.filter(
-      (item): item is Caption =>
-        typeof item === "object" &&
-        item !== null &&
-        typeof (item as Caption).text === "string" &&
-        typeof (item as Caption).startMs === "number" &&
-        typeof (item as Caption).endMs === "number",
-    );
+    return list
+      .filter(
+        (item): item is StyledCaption =>
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as Caption).text === "string" &&
+          typeof (item as Caption).startMs === "number" &&
+          typeof (item as Caption).endMs === "number",
+      )
+      .map((item) => {
+        const raw = item as StyledCaption;
+        return {
+          ...item,
+          ...(typeof raw.tone === "string" && raw.tone.length > 0 ? { tone: raw.tone } : {}),
+          ...(typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)
+            ? { color: raw.color }
+            : {}),
+        };
+      });
   } catch {
     return [];
   }
@@ -130,6 +143,101 @@ function zoomPresentation(): TransitionPresentation<Record<string, never>> {
   };
 }
 
+const WhipPanTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => {
+  const isEntering = presentationDirection === "entering";
+  const progress = interpolate(presentationProgress, [0, 1], [0, 1], {
+    ...clamp,
+    easing: Easing.inOut(Easing.cubic),
+  });
+  const translate = isEntering ? (progress - 1) * 100 : progress * 100;
+  const stretch = 1 + 0.08 * Math.sin(Math.PI * presentationProgress);
+  return (
+    <AbsoluteFill
+      style={{
+        transform: `translateX(${translate}%) scaleX(${stretch})`,
+        transformOrigin: isEntering ? "left center" : "right center",
+      }}
+    >
+      {children}
+    </AbsoluteFill>
+  );
+};
+
+const FlashCutTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => {
+  const isEntering = presentationDirection === "entering";
+  const visible = isEntering ? presentationProgress >= 0.5 : presentationProgress < 0.5;
+  const flash = (1 - Math.abs(2 * presentationProgress - 1)) ** 4;
+  return (
+    <AbsoluteFill>
+      <AbsoluteFill style={{ opacity: visible ? 1 : 0 }}>{children}</AbsoluteFill>
+      <AbsoluteFill
+        style={{
+          background: "#ffffff",
+          opacity: flash * 0.9,
+          pointerEvents: "none",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+const WipeInkTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => {
+  const isEntering = presentationDirection === "entering";
+  if (!isEntering) {
+    return <AbsoluteFill>{children}</AbsoluteFill>;
+  }
+  if (presentationProgress >= 0.999) {
+    return <AbsoluteFill>{children}</AbsoluteFill>;
+  }
+  const soft = interpolate(presentationProgress, [0, 1], [0, 1], {
+    ...clamp,
+    easing: Easing.inOut(Easing.quad),
+  });
+  const topX = Math.min(100, soft * 108);
+  const botX = Math.min(100, Math.max(0, soft * 108 - 8));
+  const edge =
+    presentationProgress <= 0 || presentationProgress >= 1
+      ? 0
+      : 1 - Math.abs(2 * presentationProgress - 1);
+  const clip = `polygon(0 0, ${topX}% 0, ${botX}% 100%, 0 100%)`;
+  return (
+    <AbsoluteFill>
+      <AbsoluteFill style={{ clipPath: clip }}>{children}</AbsoluteFill>
+      <div
+        style={{
+          position: "absolute",
+          top: "-10%",
+          bottom: "-10%",
+          left: `${Math.min(100, Math.max(0, (topX + botX) / 2))}%`,
+          width: 4,
+          background: "rgba(4, 4, 6, 0.88)",
+          opacity: edge,
+          transform: "skewX(-12deg)",
+          pointerEvents: "none",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+function whipPanPresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: WhipPanTransitionComponent, props: {} };
+}
+
+function flashCutPresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: FlashCutTransitionComponent, props: {} };
+}
+
+function wipeInkPresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: WipeInkTransitionComponent, props: {} };
+}
+
 function getTransitionPresentation(
   transition: TransitionType,
 ): TransitionPresentation<Record<string, never>> {
@@ -140,6 +248,12 @@ function getTransitionPresentation(
       >;
     case "zoom":
       return zoomPresentation();
+    case "whip_pan":
+      return whipPanPresentation();
+    case "flash_cut":
+      return flashCutPresentation();
+    case "wipe_ink":
+      return wipeInkPresentation();
     default:
       return fade() as unknown as TransitionPresentation<Record<string, never>>;
   }
@@ -317,6 +431,7 @@ const ShotTransition: React.FC<
   const exit = skipExitEdge ? 1 : interpolate(lastFrame - frame, [0, edge], [0, 1], easeOut);
   const visibility = Math.min(enter, exit);
   const style: React.CSSProperties = {};
+  let transitionExtra: React.ReactNode = null;
   switch (transition) {
     case "fade":
       style.opacity = visibility;
@@ -329,8 +444,70 @@ const ShotTransition: React.FC<
       style.scale = 1 + (enter - exit) * 0.055;
       style.opacity = 0.55 + 0.45 * visibility;
       break;
+    case "whip_pan": {
+      const rawEnter = skipEnterEdge
+        ? 1
+        : interpolate(frame, [0, edge], [0, 1], { ...clamp, easing: Easing.inOut(Easing.cubic) });
+      const rawExit = skipExitEdge
+        ? 1
+        : interpolate(lastFrame - frame, [0, edge], [0, 1], {
+            ...clamp,
+            easing: Easing.inOut(Easing.cubic),
+          });
+      const offset = (rawEnter - 1) * 100 + (1 - rawExit) * 100;
+      const edgeProgress = Math.min(rawEnter, rawExit);
+      if (edgeProgress < 0.999) {
+        const stretch = 1 + 0.08 * Math.sin(Math.PI * (1 - edgeProgress));
+        style.transform = `translateX(${offset}%) scaleX(${stretch})`;
+        style.transformOrigin = "center";
+      }
+      break;
+    }
+    case "flash_cut": {
+      const enterFlash = !skipEnterEdge
+        ? interpolate(frame, [0, Math.min(4, edge)], [0.9, 0], clamp)
+        : 0;
+      const exitFlash = !skipExitEdge
+        ? interpolate(lastFrame - frame, [0, Math.min(3, edge)], [0.85, 0], clamp)
+        : 0;
+      const flash = Math.max(enterFlash, exitFlash);
+      if (flash > 0.001) {
+        transitionExtra = (
+          <AbsoluteFill style={{ background: "#ffffff", opacity: flash, pointerEvents: "none" }} />
+        );
+      }
+      break;
+    }
+    case "wipe_ink": {
+      if (visibility < 0.999) {
+        const topX = Math.min(100, visibility * 108);
+        const botX = Math.min(100, Math.max(0, visibility * 108 - 8));
+        style.clipPath = `polygon(0 0, ${topX}% 0, ${botX}% 100%, 0 100%)`;
+        transitionExtra = (
+          <div
+            style={{
+              position: "absolute",
+              top: "-10%",
+              bottom: "-10%",
+              left: `${Math.min(100, Math.max(0, (topX + botX) / 2))}%`,
+              width: 4,
+              background: "rgba(4, 4, 6, 0.88)",
+              opacity: 1 - Math.abs(2 * visibility - 1),
+              transform: "skewX(-12deg)",
+              pointerEvents: "none",
+            }}
+          />
+        );
+      }
+      break;
+    }
   }
-  return <AbsoluteFill style={style}>{children}</AbsoluteFill>;
+  return (
+    <AbsoluteFill style={style}>
+      {children}
+      {transitionExtra}
+    </AbsoluteFill>
+  );
 };
 
 const ProgressBar: React.FC<{ from: number; total: number; theme: ThemeTokens }> = ({
@@ -358,39 +535,197 @@ const ProgressBar: React.FC<{ from: number; total: number; theme: ThemeTokens }>
   );
 };
 
-const WordLevelCaptionsText: React.FC<{
-  captions: Caption[];
-  highlightColor: string;
-}> = ({ captions, highlightColor }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const { pages } = useMemo(
-    () =>
-      createTikTokStyleCaptions({
-        captions,
-        combineTokensWithinMilliseconds: 1400,
-      }),
-    [captions],
+export function normalizeCaptionsForPaging(captions: Caption[]): Caption[] {
+  if (captions.length < 2) return captions;
+  // Remotion uses a leading space to recognize a new word at a page boundary.
+  const cjk = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
+  return captions.map((caption, index) =>
+    index > 0 && !/^\s/.test(caption.text) && cjk.test(caption.text)
+      ? { ...caption, text: ` ${caption.text}` }
+      : caption,
   );
-  const nowMs = (frame / fps) * 1000;
-  const currentPage = pages.find(
-    (page) => nowMs >= page.startMs && nowMs < page.startMs + page.durationMs,
+}
+
+type EmphasisGradients = SubtitleStyle["emphasisGradients"];
+
+type SubtitlePaint = {
+  strokeWidth: number;
+  strokeColor: string;
+  textShadow?: string;
+};
+
+type SubtitleRenderProps = SubtitlePaint & {
+  text?: string;
+  spans?: SubtitleSpan[];
+  baseColor: string;
+  fontSize: number;
+  baseFontWeight: number;
+  emphasisPalette?: Record<string, string>;
+  emphasisGradients?: EmphasisGradients;
+};
+
+function toneValue<T>(values: Record<string, T> | undefined, tone: string | undefined) {
+  return values && tone && Object.hasOwn(values, tone) ? values[tone] : undefined;
+}
+
+function SubtitleSpanText({
+  text,
+  gradient,
+  style,
+  strokeWidth,
+  strokeColor,
+  textShadow,
+}: SubtitlePaint & {
+  text: string;
+  gradient?: SubtitleSpan["gradient"];
+  style: React.CSSProperties;
+}) {
+  const paint = { WebkitTextStroke: `${strokeWidth}px ${strokeColor}`, textShadow };
+  if (!gradient) return <span style={{ ...style, ...paint }}>{text}</span>;
+
+  const [top, bottom] = gradient;
+  return (
+    <span
+      style={{
+        ...style,
+        position: "relative",
+        display: "inline-block",
+        maxWidth: "100%",
+        whiteSpace: "pre-wrap",
+      }}
+    >
+      <span aria-hidden style={{ ...paint, color: "transparent" }}>
+        {text}
+      </span>
+      <span
+        style={{
+          position: "absolute",
+          inset: 0,
+          backgroundImage: `linear-gradient(180deg, ${top} 0%, ${bottom} 100%)`,
+          WebkitBackgroundClip: "text",
+          backgroundClip: "text",
+          color: "transparent",
+          WebkitTextFillColor: "transparent",
+          textShadow: "none",
+        }}
+      >
+        {text}
+      </span>
+    </span>
   );
-  if (!currentPage) return null;
+}
+
+const RichSubtitleText: React.FC<SubtitleRenderProps> = ({
+  text,
+  spans,
+  baseColor,
+  fontSize,
+  baseFontWeight,
+  emphasisPalette,
+  emphasisGradients,
+  ...paint
+}) => {
+  const parsedSpans = useMemo(
+    () => spans ?? parseSubtitleMarkup(text ?? "", emphasisPalette, emphasisGradients),
+    [emphasisGradients, emphasisPalette, spans, text],
+  );
+  if (parsedSpans.length === 0) return <>{text ?? null}</>;
+  return (
+    <>
+      {parsedSpans.map((span, idx) => (
+        <SubtitleSpanText
+          key={`${span.text}-${idx}`}
+          text={span.text}
+          gradient={span.gradient ?? toneValue(emphasisGradients, span.tone)}
+          style={{
+            color:
+              span.color ??
+              toneValue(emphasisPalette, span.tone) ??
+              toneValue(DEFAULT_EMPHASIS_PALETTE, span.tone) ??
+              baseColor,
+            fontWeight: span.bold ? Math.min(900, baseFontWeight + 150) : baseFontWeight,
+            ...(span.scale && span.scale !== 1 ? { fontSize: fontSize * span.scale } : {}),
+          }}
+          {...paint}
+        />
+      ))}
+    </>
+  );
+};
+
+type WeightedToken = {
+  color?: string;
+  gradient?: SubtitleSpan["gradient"];
+};
+
+function buildWeightedTokens(
+  currentPage: TikTokPage,
+  captions: readonly StyledCaption[],
+  palette: Record<string, string>,
+  gradients: EmphasisGradients,
+): WeightedToken[] {
+  const captionMap = new Map<string, StyledCaption[]>();
+  for (const caption of captions) {
+    const key = `${Math.round(caption.startMs)}:${Math.round(caption.endMs)}`;
+    const list = captionMap.get(key);
+    if (list) list.push(caption);
+    else captionMap.set(key, [caption]);
+  }
+  const cursorByKey = new Map<string, number>();
+  const byText = new Map<string, StyledCaption[]>();
+  for (const caption of captions) {
+    const normalized = caption.text.trim();
+    const list = byText.get(normalized);
+    if (list) list.push(caption);
+    else byText.set(normalized, [caption]);
+  }
+  const textCursor = new Map<string, number>();
+  return currentPage.tokens.map((token) => {
+    const key = `${Math.round(token.fromMs)}:${Math.round(token.toMs)}`;
+    const candidates = captionMap.get(key);
+    const cursor = cursorByKey.get(key) ?? 0;
+    let match = candidates?.[cursor] ?? (candidates?.length === 1 ? candidates[0] : undefined);
+    if (candidates && match) cursorByKey.set(key, cursor + 1);
+    if (!match) {
+      const normalized = token.text.trim();
+      const textCandidates = byText.get(normalized);
+      const textIndex = textCursor.get(normalized) ?? 0;
+      match = textCandidates?.[textIndex];
+      if (textCandidates && match) textCursor.set(normalized, textIndex + 1);
+    }
+    return {
+      color: match?.color ?? toneValue(palette, match?.tone),
+      gradient: toneValue(gradients, match?.tone),
+    };
+  });
+}
+
+const WordLevelCaptionsText: React.FC<
+  SubtitlePaint & {
+    currentPage: TikTokPage;
+    nowMs: number;
+    highlightColor: string;
+    baseColor: string;
+    baseFontWeight: number;
+    tokens: WeightedToken[];
+  }
+> = ({ currentPage, nowMs, highlightColor, baseColor, baseFontWeight, tokens, ...paint }) => {
   return (
     <>
       {currentPage.tokens.map((token, idx) => {
         const active = nowMs >= token.fromMs && nowMs <= token.toMs;
+        const weighted = tokens[idx];
         return (
-          <span
+          <SubtitleSpanText
             key={`${token.fromMs}-${idx}`}
+            text={token.text}
+            gradient={weighted?.gradient}
             style={{
-              color: active ? highlightColor : "#ffffff",
-              fontWeight: active ? 800 : 650,
+              color: weighted?.color ?? (active ? highlightColor : baseColor),
+              fontWeight: active ? Math.max(800, baseFontWeight) : baseFontWeight,
             }}
-          >
-            {token.text}
-          </span>
+            {...paint}
+          />
         );
       })}
     </>
@@ -403,8 +738,10 @@ const ShotFrame: React.FC<
     theme: ThemeTokens;
     from: number;
     total: number;
+    showProgressBar: boolean;
     subtitleStyle?: SubtitleStyle;
     resolvedCaptionsUri?: string;
+    exitTransitionOverlap?: number;
     skipEnterEdge?: boolean;
     skipExitEdge?: boolean;
   }>
@@ -413,30 +750,168 @@ const ShotFrame: React.FC<
   theme,
   from,
   total,
+  showProgressBar,
   subtitleStyle,
   resolvedCaptionsUri,
+  exitTransitionOverlap = 0,
   skipEnterEdge,
   skipExitEdge,
   children,
 }) => {
-  const { width, height } = useVideoConfig();
+  const { width, height, fps } = useVideoConfig();
+  const frame = useCurrentFrame();
   const scale = Math.min(width, height) / 1080;
   const mode = subtitleStyle?.mode ?? "bar";
   const subtitle = shot.subtitle?.trim();
+  const subtitleCues = shot.subtitleCues;
+  const hasSubtitleCues = Array.isArray(subtitleCues);
+  const activeCue = useMemo<SubtitleCue | undefined>(
+    () => subtitleCues?.find((cue) => frame >= cue.startFrame && frame < cue.endFrame),
+    [frame, subtitleCues],
+  );
   const captions = useMemo(() => decodeCaptionPayload(resolvedCaptionsUri), [resolvedCaptionsUri]);
-  const hasCaptionContent = captions.length > 0 || Boolean(subtitle);
-  const showBar = mode === "bar" && hasCaptionContent;
-  const showOverlay = mode === "overlay" && hasCaptionContent;
+  const { pages } = useMemo(
+    () =>
+      createTikTokStyleCaptions({
+        captions: normalizeCaptionsForPaging(captions),
+        combineTokensWithinMilliseconds: 1400,
+      }),
+    [captions],
+  );
+  const nowMs = (frame / fps) * 1000;
+  const currentPage = pages.find(
+    (page) => nowMs >= page.startMs && nowMs < page.startMs + page.durationMs,
+  );
+  const emphasisPalette = subtitleStyle?.emphasisPalette;
+  const emphasisGradients = subtitleStyle?.emphasisGradients;
+  const palette = useMemo(
+    () => ({ ...DEFAULT_EMPHASIS_PALETTE, ...(emphasisPalette ?? {}) }),
+    [emphasisPalette],
+  );
+  const weightedTokens = useMemo(
+    () =>
+      currentPage ? buildWeightedTokens(currentPage, captions, palette, emphasisGradients) : [],
+    [captions, currentPage, emphasisGradients, palette],
+  );
+  const showCue = Boolean(activeCue);
+  const showTimedCaptions = !showCue && Boolean(currentPage);
+  const showStaticSubtitle =
+    !showCue &&
+    !showTimedCaptions &&
+    !hasSubtitleCues &&
+    captions.length === 0 &&
+    Boolean(subtitle);
+  const showHidden = mode === "hidden";
+  const showBar =
+    !showHidden &&
+    mode === "bar" &&
+    (showCue || (!hasSubtitleCues && (captions.length > 0 || Boolean(subtitle))));
+  const showOverlay =
+    !showHidden &&
+    mode === "overlay" &&
+    Boolean(showCue || (!hasSubtitleCues && (captions.length > 0 ? currentPage : subtitle)));
+  const showCinemaClean =
+    !showHidden && mode === "cinema_clean" && (showCue || showStaticSubtitle || showTimedCaptions);
+  const exitFrame = shot.durationInFrames - exitTransitionOverlap;
+  const overlayOpacity =
+    exitTransitionOverlap > 0
+      ? interpolate(frame, [Math.max(0, exitFrame - 6), Math.max(1, exitFrame)], [1, 0], clamp)
+      : undefined;
   const fontSize = (subtitleStyle?.fontSize ?? 24) * scale;
   const highlightColor = subtitleStyle?.highlightColor ?? theme.accent;
+  const baseColor = subtitleStyle?.baseColor ?? (mode === "cinema_clean" ? "#F8F4EC" : "#ffffff");
+  const baseFontWeight = subtitleStyle?.fontWeight ?? 650;
+  const fontFamily = resolveSubtitleFontFamily(subtitleStyle?.fontFamily, theme);
+  const strokeWidth = (subtitleStyle?.strokeWidth ?? (mode === "cinema_clean" ? 0.8 : 0)) * scale;
+  const strokeColor = subtitleStyle?.strokeColor ?? "rgba(0,0,0,0.82)";
+  const textShadow =
+    subtitleStyle?.textShadow ??
+    (mode === "cinema_clean" ? "0 2px 10px rgba(0,0,0,0.88), 0 0 2px rgba(0,0,0,0.95)" : undefined);
+  const paint = { strokeWidth, strokeColor, textShadow };
   const bottomOffset = (subtitleStyle?.bottomOffset ?? 30) * scale;
+  const cueScale = activeCue?.scale ?? 1;
+  const cueFontSize = fontSize * cueScale;
+  const cueStart = activeCue?.startFrame ?? 0;
+  const cueEnd = activeCue?.endFrame ?? 0;
+  const cueFadeIn =
+    activeCue && frame >= cueStart ? interpolate(frame - cueStart, [0, 4], [0, 1], clamp) : 1;
+  const cueFadeOut =
+    activeCue && frame < cueEnd ? interpolate(cueEnd - frame, [0, 4], [0, 1], clamp) : 1;
+  const cueOpacity = Math.max(0, Math.min(cueFadeIn, cueFadeOut));
+  const cleanExitOpacity =
+    exitTransitionOverlap > 0
+      ? interpolate(frame, [Math.max(0, exitFrame - 4), Math.max(1, exitFrame)], [1, 0], clamp)
+      : 1;
+  const cuePosition = activeCue?.position ?? subtitleStyle?.position ?? "bottom";
+
+  const renderTextBody = (text: string | undefined, size: number) => (
+    <RichSubtitleText
+      text={text}
+      baseColor={baseColor}
+      fontSize={size}
+      baseFontWeight={baseFontWeight}
+      emphasisPalette={emphasisPalette}
+      emphasisGradients={emphasisGradients}
+      {...paint}
+    />
+  );
+
+  const renderCueBody = (cue: SubtitleCue, size: number) => {
+    const content = cue.spans ? (
+      <RichSubtitleText
+        spans={cue.spans}
+        baseColor={baseColor}
+        fontSize={size}
+        baseFontWeight={baseFontWeight}
+        emphasisPalette={emphasisPalette}
+        emphasisGradients={emphasisGradients}
+        {...paint}
+      />
+    ) : cue.text ? (
+      renderTextBody(cue.text, size)
+    ) : null;
+    return (
+      <>
+        {cue.kicker ? (
+          <div
+            style={{
+              color: subtitleStyle?.highlightColor ?? palette.accent ?? theme.accent,
+              fontSize: Math.max(11 * scale, size * 0.42),
+              fontWeight: 700,
+              letterSpacing: "0.16em",
+              textTransform: "uppercase",
+              marginBottom: Math.max(4 * scale, size * 0.14),
+              opacity: 0.92,
+              textShadow,
+              WebkitTextStroke: `${strokeWidth}px ${strokeColor}`,
+            }}
+          >
+            {cue.kicker}
+          </div>
+        ) : null}
+        {content}
+      </>
+    );
+  };
+
+  const currentContent = activeCue ? (
+    renderCueBody(activeCue, cueFontSize)
+  ) : currentPage ? (
+    <WordLevelCaptionsText
+      currentPage={currentPage}
+      nowMs={nowMs}
+      highlightColor={highlightColor}
+      baseColor={baseColor}
+      baseFontWeight={baseFontWeight}
+      tokens={weightedTokens}
+      {...paint}
+    />
+  ) : showStaticSubtitle ? (
+    renderTextBody(subtitle, fontSize)
+  ) : null;
 
   const captionBody =
-    captions.length > 0 ? (
-      <WordLevelCaptionsText captions={captions} highlightColor={highlightColor} />
-    ) : (
-      subtitle
-    );
+    currentContent ?? (hasSubtitleCues ? null : captions.length > 0 ? "\u00a0" : subtitle);
 
   return (
     <AbsoluteFill
@@ -463,6 +938,7 @@ const ShotFrame: React.FC<
               left: 48 * scale,
               right: 48 * scale,
               bottom: bottomOffset,
+              opacity: overlayOpacity,
               display: "flex",
               justifyContent: "center",
               pointerEvents: "none",
@@ -476,14 +952,50 @@ const ShotFrame: React.FC<
                 border: `1px solid ${theme.border}`,
                 borderRadius: 12 * scale,
                 backdropFilter: "blur(8px)",
-                color: "#fff",
+                color: baseColor,
                 padding: `${10 * scale}px ${26 * scale}px`,
                 textAlign: "center",
-                fontFamily: theme.fontSans,
+                fontFamily,
                 fontSize,
-                fontWeight: 650,
+                fontWeight: baseFontWeight,
                 lineHeight: 1.3,
                 boxShadow: "0 8px 28px rgba(0,0,0,0.45)",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {captionBody}
+            </div>
+          </div>
+        )}
+        {showCinemaClean && (
+          <div
+            style={{
+              position: "absolute",
+              left: 48 * scale,
+              right: 48 * scale,
+              ...(cuePosition === "top"
+                ? { top: Math.max(48 * scale, bottomOffset) }
+                : cuePosition === "center"
+                  ? { top: "50%", transform: "translateY(-50%)" }
+                  : { bottom: bottomOffset }),
+              opacity: cueOpacity * cleanExitOpacity,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              textAlign: "center",
+              pointerEvents: "none",
+              zIndex: 20,
+            }}
+          >
+            <div
+              style={{
+                maxWidth: "88%",
+                color: baseColor,
+                fontFamily,
+                fontSize: activeCue ? cueFontSize : fontSize,
+                fontWeight: baseFontWeight,
+                lineHeight: 1.28,
                 overflowWrap: "anywhere",
               }}
             >
@@ -496,20 +1008,21 @@ const ShotFrame: React.FC<
         <div
           style={{
             background: "#0b0c0f",
-            color: "#fff",
+            color: baseColor,
             padding: `${11 * scale}px ${45 * scale}px ${13 * scale + 3}px`,
             textAlign: "center",
-            fontFamily: theme.fontSans,
+            fontFamily,
             fontSize,
-            fontWeight: 650,
+            fontWeight: baseFontWeight,
             lineHeight: 1.25,
             overflowWrap: "anywhere",
+            opacity: overlayOpacity,
           }}
         >
           {captionBody}
         </div>
       )}
-      <ProgressBar from={from} total={total} theme={theme} />
+      {showProgressBar && <ProgressBar from={from} total={total} theme={theme} />}
     </AbsoluteFill>
   );
 };
@@ -556,7 +1069,7 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
 }) => {
   const display = useProjectFont(storyboard.fontAssetId, assetDataUris);
   const mono = useProjectFont(storyboard.monoFontAssetId, assetDataUris);
-  const base = getTheme(storyboard.theme);
+  const base = resolveTheme(storyboard.theme, storyboard.themeOverrides);
   const theme = {
     ...base,
     fontSans: display + base.fontSans,
@@ -582,6 +1095,7 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
             theme={theme}
             from={0}
             total={activeShot.durationInFrames}
+            showProgressBar={storyboard.showProgressBar !== false}
             subtitleStyle={storyboard.subtitleStyle}
             resolvedCaptionsUri={resolveAsset(assetDataUris, activeShot.captionAssetId)}
           >
@@ -607,7 +1121,7 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
         <TransitionSeries>
           {timeline.map((entry, index) => {
             const { shot, startFrame, overlapWithPrev } = entry;
-            const nextOverlap = timeline[index + 1]?.overlapWithPrev ?? 0;
+            const exitTransitionOverlap = timeline[index + 1]?.overlapWithPrev ?? 0;
             return (
               <React.Fragment key={shot.id}>
                 {overlapWithPrev > 0 && (
@@ -625,10 +1139,12 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
                     theme={theme}
                     from={startFrame}
                     total={total}
+                    showProgressBar={storyboard.showProgressBar !== false}
                     subtitleStyle={storyboard.subtitleStyle}
                     resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
                     skipEnterEdge={overlapWithPrev > 0}
-                    skipExitEdge={nextOverlap > 0}
+                    skipExitEdge={exitTransitionOverlap > 0}
+                    exitTransitionOverlap={exitTransitionOverlap}
                   >
                     <ShotContent
                       shot={shot}
@@ -660,6 +1176,7 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
             theme={theme}
             from={startFrame}
             total={total}
+            showProgressBar={storyboard.showProgressBar !== false}
             subtitleStyle={storyboard.subtitleStyle}
             resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
           >
