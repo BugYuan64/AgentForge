@@ -1,12 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ResourceDisabledError } from "../../platform/config/index.js";
 import {
   AspectPresetSchema,
   AssetRecordSchema,
   COMPONENT_CATALOG,
-  findDomainTool,
   ReferenceRoleSchema,
   ShotSchema,
   StoryboardSchema,
@@ -18,12 +16,7 @@ import { type EvalExecutionMode, runBenchmarkSuite } from "../eval/runner.js";
 import { detectLocalAgents } from "../orchestration/discovery.js";
 import { PipelineOrchestrator } from "../orchestration/orchestrator.js";
 import { ANIMATION_PRIMITIVES_CATALOG } from "../remotion/primitives/index.js";
-import {
-  EdgeTtsProvider,
-  OpenAiCompatibleTtsProvider,
-  syncAudioTimeline,
-  type TtsProvider,
-} from "./audio.js";
+import { syncAudioTimeline } from "./audio.js";
 import { parseCsvRows, runBatchRender } from "./batch.js";
 import { captureUiPage } from "./capture.js";
 import { cleanupProjectBuild, clearCache } from "./cleanup.js";
@@ -45,6 +38,7 @@ import {
 import { VideoRenderer } from "./renderer.js";
 import { ReportBuilder } from "./report.js";
 import { scaffoldResourceEntry, validateResourceLibrary } from "./resourceValidator.js";
+import { defaultTtsProviderRegistry } from "./ttsRegistry.js";
 import { compareShotWithReference } from "./visualCompare.js";
 import { VideoWorkspace } from "./workspace.js";
 
@@ -370,35 +364,14 @@ export async function runCli(argv: string[]): Promise<number> {
         const voice = strFlag(flags, "voice");
         const rate = strFlag(flags, "rate");
         const pitch = strFlag(flags, "pitch");
-        let ttsProvider: TtsProvider | undefined;
-        if (ttsToolId === "edge-tts") {
-          const slot = findDomainTool(
-            loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath).config,
-            "edge-tts",
-          )?.tool;
-          if (slot && !slot.enabled) {
-            throw new ResourceDisabledError("audioTools", "edge-tts");
-          }
-          ttsProvider = new EdgeTtsProvider({
-            command: slot?.command,
-            defaultVoice: voice ?? slot?.defaultVoice,
-            defaultRate: rate,
-            defaultPitch: pitch,
-          });
-        } else if (ttsToolId === "openai-tts") {
-          const slot = findDomainTool(
-            loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath).config,
-            "openai-tts",
-          )?.tool;
-          if (slot && !slot.enabled) {
-            throw new ResourceDisabledError("audioTools", "openai-tts");
-          }
-          ttsProvider = new OpenAiCompatibleTtsProvider({
-            apiBaseUrl: slot?.baseUrlEnv ? process.env[slot.baseUrlEnv] : undefined,
-            apiKey: slot?.apiKeyEnv ? process.env[slot.apiKeyEnv] : undefined,
-            model: slot?.modelEnv ? process.env[slot.modelEnv] : undefined,
-          });
-        }
+        const ttsProvider =
+          ttsToolId === undefined
+            ? undefined
+            : defaultTtsProviderRegistry.resolveProvider(
+                loadOrCreatePluginRegistry(REPO_ROOT, pluginsPath, { skipProbes: true }).config,
+                ttsToolId,
+                { voice, rate, pitch, repoRoot: REPO_ROOT },
+              );
         const res = await syncAudioTimeline(ws, pid, {
           paddingSec: numFlag(flags, "padding"),
           ttsProvider,

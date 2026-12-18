@@ -1,4 +1,12 @@
+import { isToolDisabled } from "../../platform/config/runtimeContext.js";
 import type { ResourceProvider, ResourceSet } from "../../platform/contracts/index.js";
+import { allImageProviders, type PluginRegistryConfig } from "../../video/contracts/index.js";
+import { buildDefaultPluginRegistry } from "../../video/core/pluginRegistry.js";
+import {
+  AUDIO_TTS_RESOURCE_SET_ID,
+  defaultTtsProviderRegistry,
+  type TtsProviderRegistry,
+} from "../../video/core/ttsRegistry.js";
 
 export const VIDEO_RESOURCE_SET_IDS = {
   clip: "video.generate_clip",
@@ -9,6 +17,10 @@ export const VIDEO_RESOURCE_SET_IDS = {
   audioAnalysis: "video.audio_analysis",
   manim: "video.manim",
 } as const;
+
+export const IMAGE_REFERENCE_RESOURCE_SET_ID = "image.generate_reference" as const;
+export const IMAGE_REFERENCE_CAPABILITY = "image.generate_reference" as const;
+export { AUDIO_TTS_RESOURCE_SET_ID };
 
 function provider(
   resourceSetId: string,
@@ -182,4 +194,50 @@ export function videoResourceSets(): ResourceSet[] {
       ],
     },
   ];
+}
+
+export function imageReferenceResourceSet(config?: PluginRegistryConfig): ResourceSet {
+  const effectiveConfig = config ?? buildDefaultPluginRegistry(".");
+  const providers: ResourceProvider[] = allImageProviders(effectiveConfig).map((entry, index) => ({
+    id: entry.id,
+    resourceSetId: IMAGE_REFERENCE_RESOURCE_SET_ID,
+    name: entry.name,
+    description:
+      entry.purpose?.trim() ||
+      entry.notes?.trim() ||
+      `Reference image generation via '${entry.id}'.`,
+    kind: "adapter",
+    adapterId: "video",
+    features: [...new Set(["image", "reference", entry.kind, ...entry.mediaKinds])],
+    outputKinds: entry.mediaKinds.includes("video") ? ["image_png", "video_clip"] : ["image_png"],
+    requiredTools: [],
+    optionalTools: [],
+    priority: entry.isDefault ? 120 : Math.max(10, 100 - index * 5),
+    estimatedCost: entry.kind === "mcp_tool" ? "medium" : "low",
+    enabled: entry.enabled && !isToolDisabled(entry.id),
+    notes: entry.notes ?? "",
+  }));
+  return {
+    id: IMAGE_REFERENCE_RESOURCE_SET_ID,
+    name: "Reference image generation",
+    description:
+      "Independent image generation providers from imageProviders with explicit per-provider enabled governance.",
+    capability: IMAGE_REFERENCE_CAPABILITY,
+    workspaceKind: "video",
+    providers,
+  };
+}
+
+export function audioTtsResourceSet(
+  config?: PluginRegistryConfig,
+  registry: TtsProviderRegistry = defaultTtsProviderRegistry,
+): ResourceSet {
+  return registry.toResourceSet(config);
+}
+
+export function projectedMultiProviderResourceSets(
+  config?: PluginRegistryConfig,
+  ttsRegistry: TtsProviderRegistry = defaultTtsProviderRegistry,
+): ResourceSet[] {
+  return [imageReferenceResourceSet(config), audioTtsResourceSet(config, ttsRegistry)];
 }

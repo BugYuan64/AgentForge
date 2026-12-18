@@ -1,8 +1,8 @@
 import { z } from "zod";
+import { CREATION_MODE_ADVISORY } from "../../platform/contracts/index.js";
 import {
   AspectPresetSchema,
   AssetRecordSchema,
-  allDomainTools,
   ProjectIdSchema,
   ShotIdSchema,
   ShotSchema,
@@ -10,19 +10,13 @@ import {
   ThemeIdSchema,
   totalStoryboardFrames,
   VideoCategorySchema,
+  VideoCreationModeSchema,
 } from "../../video/contracts/index.js";
-import {
-  analyzeAudioTrack,
-  CliTtsProvider,
-  DeterministicTtsProvider,
-  EdgeTtsProvider,
-  OpenAiCompatibleTtsProvider,
-  syncAudioTimeline,
-  type TtsProvider,
-} from "../../video/core/audio.js";
+import { analyzeAudioTrack, syncAudioTimeline } from "../../video/core/audio.js";
 import { captureUiPage, recordWebScene } from "../../video/core/capture.js";
 import { cleanupProjectBuild, clearCache } from "../../video/core/cleanup.js";
 import { analyzeStoryboardDirection } from "../../video/core/directorAdvisories.js";
+import { defaultTtsProviderRegistry } from "../../video/core/ttsRegistry.js";
 import { assertScopeAccess } from "../../video/mcp/policy.js";
 import {
   captureActionSchema,
@@ -72,6 +66,9 @@ export function registerProjectTools(host: HostMcpContext): void {
         "Target aspect ratio: '16:9', '9:16', or '1:1'.",
       ),
       fps: fpsSchema.optional().describe("Frame rate between 15 and 60 (default 30)."),
+      creationMode: VideoCreationModeSchema.optional().describe(
+        "Creation mode: 'direct_generate' (autonomous end-to-end delivery) or 'guided_debug' (pause at each controllable decision node). Ask user if omitted.",
+      ),
       storyboard: StoryboardSchema.optional().describe(
         "Optional complete initial storyboard JSON.",
       ),
@@ -79,7 +76,10 @@ export function registerProjectTools(host: HostMcpContext): void {
     (input) => {
       const id = input.id ?? boundProjectId;
       assertScopeAccess(ctx, id);
-      return workspace.createProject({ ...input, id });
+      const project = workspace.createProject({ ...input, id });
+      return input.creationMode
+        ? project
+        : { ...project, creationModeAdvisory: CREATION_MODE_ADVISORY };
     },
   );
   register(
@@ -355,39 +355,16 @@ export function registerProjectTools(host: HostMcpContext): void {
     }) => {
       assertScopeAccess(ctx, projectId);
       const reg = getRegistryConfig().config;
-      const buildProvider = (toolId: string): TtsProvider => {
-        if (toolId === "deterministic") return new DeterministicTtsProvider();
-        const slot = allDomainTools(reg).find((t) => t.id === toolId);
-        if (slot && !slot.enabled) {
-          throw new Error(`Tool slot '${toolId}' is disabled in videocreator.plugins.json.`);
-        }
-        if (toolId === "edge-tts") {
-          return new EdgeTtsProvider({
-            command: slot?.command,
-            defaultVoice: voice ?? slot?.defaultVoice,
-            defaultRate: rate,
-            defaultPitch: pitch,
-          });
-        }
-        if (toolId === "openai-tts" || slot?.baseUrlEnv || slot?.apiKeyEnv) {
-          return new OpenAiCompatibleTtsProvider({
-            apiBaseUrl: slot?.baseUrlEnv ? process.env[slot.baseUrlEnv] : undefined,
-            apiKey: slot?.apiKeyEnv ? process.env[slot.apiKeyEnv] : undefined,
-            model: slot?.modelEnv ? process.env[slot.modelEnv] : undefined,
-            responseFormat: responseFormat ?? slot?.responseFormat,
-            supportsInstructions: slot?.supportsInstructions,
-          });
-        }
-        if (slot?.category === "tts" && slot.command?.trim()) {
-          return new CliTtsProvider({
-            name: slot.id,
-            command: slot.command,
-            args: slot.args,
-            defaultVoice: voice ?? slot.defaultVoice,
-          });
-        }
-        throw new Error(`Unknown or unconfigured TTS tool '${toolId}'.`);
-      };
+      const buildProvider = (toolId: string) =>
+        defaultTtsProviderRegistry.resolveProvider(reg, toolId, {
+          voice,
+          rate,
+          pitch,
+          speed,
+          instructions,
+          responseFormat,
+          repoRoot,
+        });
       const ttsProvider = ttsToolId ? buildProvider(ttsToolId) : undefined;
       let resolvedBeatFrames = beatFrames;
       if (!resolvedBeatFrames?.length && audioAnalysisAssetId) {

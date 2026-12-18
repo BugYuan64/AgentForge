@@ -23,6 +23,11 @@ import { ResourceClaimManager } from "./resourceClaims.js";
 import { ResourceSetRegistry } from "./resourceSetRegistry.js";
 import { DagScheduler } from "./scheduler.js";
 import { type ExternalWorkerExecutor, TaskRunner, type TaskRunOutcome } from "./taskRunner.js";
+import type {
+  GateOptionResolver,
+  GateSelectionValidator,
+  WorkflowNodeRegistry,
+} from "./workflowNodeRegistry.js";
 
 type InFlightAttempt = {
   planId: string;
@@ -92,6 +97,9 @@ export class PlatformCoordinator {
       adapters: AdapterRegistry;
       resourceSets?: ResourceSetRegistry;
       planService?: PlanService;
+      workflowNodes?: WorkflowNodeRegistry;
+      resolveGateOptions?: GateOptionResolver;
+      validateGateSelection?: GateSelectionValidator;
       claims?: ResourceClaimManager;
       workerExecutor?: ExternalWorkerExecutor;
       ownerId?: string;
@@ -104,7 +112,12 @@ export class PlatformCoordinator {
   ) {
     this.ownerId = options.ownerId ?? `${os.hostname()}-${process.pid}-${platformShortId("coord")}`;
     this.singletonTtlSec = options.coordinatorLeaseTtlSec ?? 30;
-    this.planService = options.planService ?? new PlanService(options.store);
+    this.planService =
+      options.planService ??
+      new PlanService(options.store, {
+        workflowNodes: options.workflowNodes,
+        validateGateSelection: options.validateGateSelection,
+      });
     this.claims = options.claims ?? new ResourceClaimManager(options.store);
     const deps = {
       ...options,

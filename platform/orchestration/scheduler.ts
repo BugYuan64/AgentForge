@@ -6,6 +6,7 @@ import type {
   DomainAdapter,
   Plan,
   PlanTaskRecord,
+  PlanTaskView,
   TaskAttempt,
 } from "../contracts/index.js";
 import type { ArtifactRegistry } from "../core/artifactRegistry.js";
@@ -15,6 +16,7 @@ import type { AdapterRegistry } from "./adapterRegistry.js";
 import { deriveTaskReadiness, type PlanService } from "./planService.js";
 import type { ResourceClaimManager } from "./resourceClaims.js";
 import type { ResourceSetRegistry } from "./resourceSetRegistry.js";
+import type { GateOptionResolver, WorkflowNodeRegistry } from "./workflowNodeRegistry.js";
 
 export interface ScheduledWorkUnit {
   project: CreationProject;
@@ -49,6 +51,8 @@ export class DagScheduler {
     private readonly deps: {
       store: PlatformStore;
       planService: PlanService;
+      workflowNodes?: WorkflowNodeRegistry;
+      resolveGateOptions?: GateOptionResolver;
       claims: ResourceClaimManager;
       adapters: AdapterRegistry;
       resourceSets: ResourceSetRegistry;
@@ -73,23 +77,93 @@ export class DagScheduler {
           payload: { previousStatus: "draft", status: "active" },
         });
       }
-      return current;
+      if (current.plan.status !== "active") return undefined;
+      const ready = this.prepareReadyTasks(current.plan, current.tasks, nowIso, result.skipped);
+      return { plan: current.plan, ready };
     });
-    if (view.plan.status !== "active") return result;
+    if (!view) return result;
 
-    const ready = view.tasks
-      .filter((task) => task.status === "queued" && task.readiness === "ready")
-      .sort((a, b) => {
-        if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
-        if (a.id === b.id) return 0;
-        return a.id < b.id ? -1 : 1;
-      });
-    for (const task of ready) {
+    for (const task of view.ready) {
       const unit = store.transaction(() => this.scheduleTask(view.plan, task, nowMs, nowIso));
       if (typeof unit === "string") result.skipped.push({ taskId: task.id, reason: unit });
       else result.scheduled.push(unit);
     }
     return result;
+  }
+
+  private prepareReadyTasks(
+    plan: Plan,
+    tasks: PlanTaskView[],
+    nowIso: string,
+    skipped: ScheduleSkip[],
+  ): PlanTaskRecord[] {
+    const { store, planService, workflowNodes, resolveGateOptions } = this.deps;
+    const readyTasks = (views: PlanTaskView[]) =>
+      views
+        .filter((task) => task.status === "queued" && task.readiness === "ready")
+        .sort((a, b) => {
+          if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+          if (a.id === b.id) return 0;
+          return a.id < b.id ? -1 : 1;
+        });
+    let ready = readyTasks(tasks);
+    const mode = plan.creationMode ?? store.getCreationProject(plan.projectId)?.creationMode;
+    // Resolve all pending gates before taking leases, including gates unlocked in this tick.
+    while (true) {
+      let advanced = false;
+      for (const task of ready) {
+        const gate = task.controlGate;
+        if (!gate?.controllable || gate.status !== "pending") continue;
+        const node = task.nodeTypeId ? workflowNodes?.get(task.nodeTypeId) : undefined;
+        const options =
+          resolveGateOptions?.(node, task, plan) ??
+          (gate.options.length ? gate.options : (node?.controlGate?.defaultOptions ?? []));
+        const event = { projectId: plan.projectId, planId: plan.id, taskId: task.id };
+        if (mode === "guided_debug") {
+          store.saveTask({ ...task, controlGate: { ...gate, options }, updatedAt: nowIso });
+          store.savePlan({ ...plan, status: "paused", updatedAt: nowIso });
+          store.appendPlatformEvent({
+            projectId: plan.projectId,
+            planId: plan.id,
+            type: "plan.status_changed",
+            payload: { previousStatus: plan.status, status: "paused" },
+          });
+          store.appendPlatformEvent({
+            ...event,
+            type: "plan.decision_gate_paused",
+            payload: {
+              taskId: task.id,
+              nodeTypeId: task.nodeTypeId,
+              optionSource: gate.optionSource,
+              poolKey: gate.poolKey,
+              selectionCardinality: gate.selectionCardinality,
+              promptHint: gate.promptHint,
+              options,
+            },
+          });
+          skipped.push({ taskId: task.id, reason: "paused_for_decision_gate" });
+          return [];
+        }
+        const picked = options.find((option) => option.recommended) ?? options[0];
+        if (!picked && gate.optionSource === "resource_pool") {
+          const reason = `No enabled resources available in pool '${gate.poolKey ?? "unknown"}'`;
+          store.saveTask({
+            ...task,
+            status: "failed",
+            controlGate: { ...gate, options },
+            lastError: reason,
+            updatedAt: nowIso,
+          });
+          store.appendPlatformEvent({ ...event, type: "task.failed", payload: { reason } });
+          skipped.push({ taskId: task.id, reason });
+        } else {
+          planService.autoResolveControlGate(task, options, picked?.id ?? "auto", nowIso);
+        }
+        advanced = true;
+      }
+      if (!advanced) return ready;
+      ready = readyTasks(planService.getPlanView(plan.id).tasks);
+    }
   }
 
   private scheduleTask(

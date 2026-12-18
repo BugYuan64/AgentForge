@@ -2,14 +2,18 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { ResourceDisabledError } from "../config/runtimeContext.js";
 import {
   ArtifactSchema,
   ArtifactStatusSchema,
   CheckResultSchema,
+  CREATION_MODE_ADVISORY,
+  CreationModeSchema,
   CreationProjectSchema,
   CreationProjectStatusSchema,
   DeliverableSpecSchema,
   DomainPatchOperationSchema,
+  ENGINE_SELECTION_POLICY,
   EntityIdSchema,
   PLATFORM_ADVISORY_BUDGETS,
   PLATFORM_ENFORCED_BUDGETS,
@@ -18,6 +22,14 @@ import {
   PlanTaskInputSchema,
   PlanTemplateSchema,
   Sha256Schema,
+  TaskControlGateSchema,
+  TaskExecutorPolicySchema,
+  WorkflowNodeDefinitionSchema,
+  WorkflowNodeDomainSchema,
+  WorkflowNodeEnableApprovalError,
+  WorkflowNodeOverrideEntrySchema,
+  WorkflowNodeStageSchema,
+  type WorkspaceKind,
   WorkspaceKindSchema,
 } from "../contracts/index.js";
 import { platformShortId } from "../core/hash.js";
@@ -42,6 +54,26 @@ async function respond(
   try {
     return { content: [{ type: "text", text: JSON.stringify(await action(), null, 2) }] };
   } catch (error) {
+    if (
+      error instanceof WorkflowNodeEnableApprovalError ||
+      error instanceof ResourceDisabledError
+    ) {
+      const details =
+        error instanceof WorkflowNodeEnableApprovalError
+          ? { pendingApproval: error.pendingApproval }
+          : { category: error.category, resourceId: error.resourceId };
+      const envelope = {
+        ok: false,
+        code: error.code,
+        tool: toolName,
+        message: error.message,
+        details,
+      };
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify(envelope, null, 2) }],
+      };
+    }
     return buildMcpErrorResult(error, toolName);
   }
 }
@@ -63,21 +95,41 @@ export function registerPlatformControlTools(
     planService,
     resourceSets,
     store,
+    workflowNodes,
     workspaces,
   } = runtime;
 
-  function capabilities() {
+  function capabilities(workspaceKind?: WorkspaceKind, includeWorkflowNodes = false) {
     const probeSnapshot = adapters.probeAll();
+    const matches = (entry: { workspaceKind?: WorkspaceKind }) =>
+      !workspaceKind || entry.workspaceKind === workspaceKind;
     return {
-      adapters: probeSnapshot,
-      capabilities: adapters.listCapabilities(),
-      resourceSets: resourceSets.describe(probeSnapshot),
+      adapters: probeSnapshot.filter(matches),
+      capabilities: adapters.listCapabilities().filter(matches),
+      resourceSets: resourceSets.describe(probeSnapshot).filter(matches),
       checkers: checks.listRegisteredCheckers(),
-      workspaceKinds: workspaces.listRegisteredKinds(),
+      workspaceKinds: workspaces
+        .listRegisteredKinds()
+        .filter((kind) => !workspaceKind || kind === workspaceKind),
+      creationModes: CreationModeSchema.options,
+      engineSelectionPolicy: ENGINE_SELECTION_POLICY,
+      gameEngines: !workspaceKind || workspaceKind === "game" ? runtime.listGameEngines() : [],
+      ...(includeWorkflowNodes && {
+        workflowNodes: workflowNodes
+          .list()
+          .filter((node) => !workspaceKind || node.domain === workspaceKind),
+      }),
       budgets: {
         enforced: [...PLATFORM_ENFORCED_BUDGETS],
         advisory: [...PLATFORM_ADVISORY_BUDGETS],
       },
+    };
+  }
+
+  function workflowCatalog(filter?: Parameters<typeof workflowNodes.list>[0]) {
+    return {
+      nodes: workflowNodes.list(filter),
+      localOverridePath: workflowNodes.resolveLocalOverridePath(),
     };
   }
 
@@ -102,6 +154,19 @@ export function registerPlatformControlTools(
     const attemptIds = new Set(attempts.map(({ attemptId }) => attemptId));
     return {
       ...view,
+      pendingDecisionGates: view.tasks.flatMap((task) => {
+        const gate = task.controlGate;
+        if (task.status !== "queued" || !gate?.controllable || gate.status !== "pending") return [];
+        return [
+          {
+            ...gate,
+            taskId: task.id,
+            nodeTypeId: task.nodeTypeId ?? gate.nodeTypeId,
+            title: task.title,
+            readiness: task.readiness,
+          },
+        ];
+      }),
       attempts,
       claims: claims
         .listActiveClaims(projectId)
@@ -140,7 +205,12 @@ export function registerPlatformControlTools(
 
   if (options?.registerResources !== false) {
     const resources = [
-      ["platform-capabilities", "videocreator://platform-capabilities", capabilities],
+      [
+        "platform-capabilities",
+        "videocreator://platform-capabilities",
+        () => capabilities(undefined, true),
+      ],
+      ["workflow-nodes", "videocreator://workflow-nodes", workflowCatalog],
       [
         "plan-templates",
         "videocreator://plan-templates",
@@ -162,24 +232,14 @@ export function registerPlatformControlTools(
     {
       workspaceKind: WorkspaceKindSchema.optional().describe("Filter by workspace kind."),
       includeTemplates: z.boolean().optional().describe("Include reusable plan templates."),
+      includeWorkflowNodes: z
+        .boolean()
+        .optional()
+        .describe("Include workflow nodes for the selected domain."),
     },
-    ({ workspaceKind, includeTemplates }) => {
-      const snapshot = capabilities();
+    ({ workspaceKind, includeTemplates, includeWorkflowNodes }) => {
       return {
-        adapters: snapshot.adapters.filter(
-          (entry) => !workspaceKind || entry.workspaceKind === workspaceKind,
-        ),
-        capabilities: snapshot.capabilities.filter(
-          (entry) => !workspaceKind || entry.workspaceKind === workspaceKind,
-        ),
-        resourceSets: snapshot.resourceSets.filter(
-          (entry) => !workspaceKind || entry.workspaceKind === workspaceKind,
-        ),
-        checkers: snapshot.checkers,
-        budgets: snapshot.budgets,
-        workspaceKinds: snapshot.workspaceKinds.filter(
-          (kind) => !workspaceKind || kind === workspaceKind,
-        ),
+        ...capabilities(workspaceKind, includeWorkflowNodes),
         claims: claims.listActiveClaims(),
         executorLeases: claims.listActiveExecutorLeases(),
         ...(includeTemplates && {
@@ -215,6 +275,8 @@ export function registerPlatformControlTools(
         .optional()
         .describe("Complete deliverable list."),
       status: CreationProjectStatusSchema.optional(),
+      creationMode: CreationModeSchema.optional(),
+      gameEngine: optionalId.describe("Engine ID for the game workspace."),
     },
     (input) => {
       const { action, projectId, name, goal, workspaceKinds, deliverables, status } = input;
@@ -226,24 +288,32 @@ export function registerPlatformControlTools(
               throw new PlatformRevisionConflictError(`Project '${id}' already exists`);
             }
             const now = new Date().toISOString();
-            const project = workspaces.ensureProjectWorkspaces(
+            let project = workspaces.ensureProjectWorkspaces(
               CreationProjectSchema.parse({
                 id,
                 name: required(name, "name"),
                 goal: required(goal, "goal"),
                 workspaceKinds: workspaceKinds ?? ["custom"],
+                creationMode: input.creationMode,
                 deliverables,
                 status,
                 createdAt: now,
                 updatedAt: now,
               }),
             );
+            const game = project.workspaceRefs.find((ref) => ref.kind === "game");
+            if (input.gameEngine && game) {
+              game.metadata.engine = input.gameEngine;
+              project = store.saveCreationProject(project, project.revision);
+            }
             store.appendPlatformEvent({
               projectId: id,
               type: "project.created",
               payload: { name: project.name, workspaceKinds: project.workspaceKinds },
             });
-            return { project };
+            return input.creationMode === undefined
+              ? { project, creationModeAdvisory: CREATION_MODE_ADVISORY }
+              : { project };
           });
         case "get": {
           const id = required(projectId, "projectId");
@@ -286,7 +356,7 @@ export function registerPlatformControlTools(
 
   register(
     PLATFORM_CONTROL_TOOLS[2],
-    "Manage plans, task revisions and reusable plan templates.",
+    "Manage workflow nodes, plans, task revisions and reusable templates. Resolve pending decision gates.",
     {
       action: z
         .enum([
@@ -299,16 +369,39 @@ export function registerPlatformControlTools(
           "retry_task",
           "save_template",
           "instantiate_template",
+          "resolve_gate",
+          "list_workflow_nodes",
+          "configure_workflow_nodes",
         ])
         .describe("Plan, task, or template operation."),
       projectId: optionalId.describe("Project scope. Required to create or instantiate a plan."),
       planId: optionalId.describe("Plan ID. Generated on create when omitted."),
       title: PlanSchema.shape.title.optional().describe("Plan title required on create."),
+      creationMode: CreationModeSchema.optional().describe(
+        "Override the project creation mode for this plan.",
+      ),
       tasks: z
-        .array(PlanTaskInputSchema)
+        .array(
+          PlanTaskInputSchema.extend({ controlGate: TaskControlGateSchema.partial().optional() }),
+        )
         .optional()
         .describe("Tasks to create, append, or replace."),
-      taskId: optionalId.describe("Task to cancel or retry."),
+      taskId: optionalId.describe("Task to cancel, retry or resolve."),
+      selectedOptionIds: z.array(z.string().min(1)).min(1).optional(),
+      patchParameters: objectRecord.optional(),
+      patchExecutorPolicy: TaskExecutorPolicySchema.partial().optional(),
+      userNotes: TaskControlGateSchema.shape.userNotes,
+      domain: WorkflowNodeDomainSchema.optional(),
+      stage: WorkflowNodeStageSchema.optional(),
+      enabledOnly: z.boolean().optional(),
+      controllableOnly: z.boolean().optional(),
+      workflowNodes: z.array(WorkflowNodeDefinitionSchema).optional(),
+      workflowNodeOverrides: z.array(WorkflowNodeOverrideEntrySchema).optional(),
+      userApprovedEnableToggle: z
+        .boolean()
+        .optional()
+        .describe("Set true only after explicit user approval for enable changes."),
+      approvalNote: z.string().optional(),
       author: PlanRevisionSchema.shape.author.optional(),
       reason: PlanRevisionSchema.shape.reason.optional(),
       basedOnCheckIds: PlanRevisionSchema.shape.basedOnCheckIds.optional(),
@@ -330,12 +423,27 @@ export function registerPlatformControlTools(
         input;
       const change = { author, reason, basedOnCheckIds };
       switch (action) {
+        case "list_workflow_nodes":
+          return workflowCatalog({
+            domain: input.domain,
+            stage: input.stage,
+            enabledOnly: input.enabledOnly,
+            controllableOnly: input.controllableOnly,
+          });
+        case "configure_workflow_nodes":
+          return workflowNodes.patchLocalOverrides({
+            nodes: input.workflowNodes,
+            overrides: input.workflowNodeOverrides,
+            userApprovedEnableToggle: input.userApprovedEnableToggle,
+            approvalNote: input.approvalNote,
+          });
         case "create": {
           const create = {
             ...change,
             id: input.planId,
             projectId: required(projectId, "projectId"),
             title: required(title, "title"),
+            creationMode: input.creationMode,
             tasks: input.tasks ?? [],
             templateId,
             activate,
@@ -351,6 +459,7 @@ export function registerPlatformControlTools(
           return store.transaction(() => {
             const instantiated = planService.instantiateTemplate(id, {
               projectId: targetProjectId,
+              creationMode: input.creationMode,
               title,
               parameterOverrides: input.parameterOverrides,
               author,
@@ -364,6 +473,14 @@ export function registerPlatformControlTools(
 
       const { id } = planForProject(required(input.planId, "planId"), projectId);
       switch (action) {
+        case "resolve_gate":
+          return planService.resolveControlGate(id, required(input.taskId, "taskId"), {
+            selectedOptionIds: required(input.selectedOptionIds, "selectedOptionIds"),
+            patchParameters: input.patchParameters,
+            patchExecutorPolicy: input.patchExecutorPolicy,
+            userNotes: input.userNotes,
+            resolvedBy: author,
+          });
         case "get":
           return planService.getPlanView(id);
         case "append_tasks":

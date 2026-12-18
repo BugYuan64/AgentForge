@@ -1,13 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { isToolDisabled, ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
+  type CheckResult,
   type CreationProject,
   type DomainPatchConflict,
   type DomainPatchOperation,
   type DomainPatchResult,
   type DomainWorkspaceHandler,
   EntityIdSchema,
+  type WorkspaceArtifactResolver,
+  type WorkspaceRef,
 } from "../../platform/contracts/index.js";
 import {
   atomicWritePlatformFile,
@@ -15,6 +19,21 @@ import {
   PlatformPathError,
   resolveContainedPlatformPath,
 } from "../../platform/core/paths.js";
+export interface GameEngineWorkspaceDriver {
+  readonly engineId: string;
+  readonly toolId: string;
+  readonly patchKinds: readonly string[];
+  ensureWorkspace(project: CreationProject, workspaceId: string, root: string): WorkspaceRef;
+  readRevision(project: CreationProject, workspaceId: string, root: string): number;
+  applyPatch(
+    project: CreationProject,
+    operation: DomainPatchOperation,
+    options?: {
+      workspaceRootOverride?: string;
+      artifactResolver?: WorkspaceArtifactResolver;
+    },
+  ): DomainPatchResult;
+}
 
 const AssetSchema = z.object({
   artifactId: EntityIdSchema.optional(),
@@ -92,7 +111,7 @@ export function resolveGameWorkspace(
   return resolveGamePath(dataRoot, workspaceRelativePath(projectId, workspaceId));
 }
 
-function resolveExplicitWorkspaceRoot(rootAbsolutePath: string): string {
+export function resolveExplicitWorkspaceRoot(rootAbsolutePath: string): string {
   const root = path.resolve(rootAbsolutePath);
   if (fs.lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink()) {
     throw new PlatformPathError(`Symlink traversal rejected: ${root}`);
@@ -285,7 +304,7 @@ export function buildGodotProjectConfig(
   return mergeGodotConfig(existing ?? "; Engine configuration file.\n", settings);
 }
 
-function patchConflict(
+export function patchConflict(
   patch: DomainPatchOperation,
   actualRevision: number,
   code: DomainPatchConflict["code"],
@@ -338,10 +357,126 @@ function serializeWorkspace(state: GameWorkspace): string {
   return `${JSON.stringify(state, null, 2)}\n`;
 }
 
+export function fileHeader(filename: string, size: number): Buffer {
+  const handle = fs.openSync(filename, "r");
+  try {
+    const header = Buffer.alloc(size);
+    return header.subarray(0, fs.readSync(handle, header));
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+export function isFile(filename: string): boolean {
+  return fs.statSync(filename, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function hasGlbMagic(filename: string): boolean {
+  return isFile(filename) && fileHeader(filename, 4).toString("ascii") === "glTF";
+}
+
+export function validateGodotWorkspace(
+  root: string,
+): Pick<CheckResult, "verdict" | "summary" | "metrics"> {
+  const errors: string[] = [];
+  const state = readGameWorkspace(root);
+  if (!state) errors.push("Missing workspace.json");
+  const configPath = resolveGamePath(root, "project.godot");
+  const config = isFile(configPath) ? fs.readFileSync(configPath, "utf8") : "";
+  const preamble = config.split(/^\s*\[/m, 1)[0] ?? "";
+  if (!/^\s*config_version\s*=\s*5\s*(?:;[^\r\n]*)?$/m.test(preamble)) {
+    errors.push("project.godot must declare config_version=5");
+  }
+  function verifyFile(resource: string, source: string): string | undefined {
+    try {
+      const filename = resolveGamePath(root, resource.replace(/^res:\/\//, ""));
+      if (isFile(filename)) {
+        if (/\.glb$/i.test(filename) && !hasGlbMagic(filename))
+          errors.push(`${source}: '${resource}' has invalid GLB magic`);
+        return filename;
+      }
+      errors.push(`${source}: '${resource}' does not exist`);
+    } catch (error) {
+      errors.push(`${source}: ${String(error)}`);
+    }
+    return undefined;
+  }
+  const scenes = new Set(state?.scenes ?? []);
+  if (state?.mainScene) scenes.add(state.mainScene);
+  const scenesDir = resolveGamePath(root, "scenes");
+  if (fs.statSync(scenesDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const entry of fs.readdirSync(scenesDir, { recursive: true, withFileTypes: true })) {
+      if (entry.isFile() && /\.tscn$/i.test(entry.name)) {
+        scenes.add(
+          path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
+        );
+      }
+    }
+  }
+  const application = config
+    .split(/^\s*\[application\]\s*(?:;[^\r\n]*)?$/m)[1]
+    ?.split(/^\s*\[/m, 1)[0];
+  const declaredMain = application?.match(/^\s*run\/main_scene\s*=\s*("(?:[^"\\]|\\.)*")/m)?.[1];
+  if (declaredMain) {
+    const resource = JSON.parse(declaredMain) as string;
+    // UID-based configuration can be backed by the explicit scene recorded in workspace.json.
+    if (!resource.startsWith("uid://") || !state?.mainScene)
+      scenes.add(resource.replace(/^res:\/\//, ""));
+  }
+  for (const scene of scenes) {
+    const filename = verifyFile(scene, "Scene");
+    if (!filename || !/\.tscn$/i.test(filename)) continue;
+    const source = fs.readFileSync(filename, "utf8");
+    for (const match of source.matchAll(
+      /^\s*\[ext_resource\b[^\r\n]*?\bpath\s*=\s*("(?:[^"\\]|\\.)*\.glb")/gim,
+    )) {
+      verifyFile(JSON.parse(match[1]!) as string, scene);
+    }
+  }
+  for (const asset of state?.assets ?? []) verifyFile(asset.relativePath, "Asset");
+  return {
+    verdict: errors.length ? "failed" : "passed",
+    summary: errors.length
+      ? errors.join(". ")
+      : "Godot 4 workspace configuration and declared resources are valid",
+    metrics: { errors, sceneCount: scenes.size, assetCount: state?.assets.length ?? 0 },
+  };
+}
+
+export function validateGodotScriptSource(content: string | undefined): asserts content is string {
+  const body = content
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  const header = body?.find(
+    (line) => !/^@tool(?:\s*#.*)?$/.test(line) && !/^@icon\("[^"\r\n]+"\)(?:\s*#.*)?$/.test(line),
+  );
+  const type = '(?:[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*|"[^"\\r\\n]+")';
+  const declaration = new RegExp(
+    `^(?:extends\\s+${type}|class_name\\s+[A-Za-z_]\\w*(?:\\s+extends\\s+${type})?)\\s*(?:#.*)?$`,
+  );
+  if (!content || !header || !declaration.test(header)) {
+    throw new Error("GDScript requires a valid 'extends' or 'class_name' header");
+  }
+}
+
 export class GameDomainWorkspaceHandler implements DomainWorkspaceHandler {
   readonly kind = "game" as const;
 
-  constructor(private readonly dataRoot: string) {}
+  private readonly driver: GodotWorkspaceDriver;
+
+  constructor(
+    private readonly dataRoot: string,
+    private readonly options: { bypassDisabledCheck?: boolean } = {},
+  ) {
+    this.driver = new GodotWorkspaceDriver(dataRoot);
+  }
+
+  private assertEngineEnabled(): void {
+    if (!this.options.bypassDisabledCheck && isToolDisabled(this.driver.toolId)) {
+      throw new ResourceDisabledError("gameTools", this.driver.toolId);
+    }
+  }
 
   ensureWorkspace(
     project: CreationProject,
@@ -362,18 +497,12 @@ export class GameDomainWorkspaceHandler implements DomainWorkspaceHandler {
     rootAbsolutePath: string,
     metadata: Record<string, unknown> = {},
   ) {
-    const rootRelativePath = workspaceRelativePath(project.id, workspaceId);
-    const root = resolveExplicitWorkspaceRoot(rootAbsolutePath);
-    const stored = readGameWorkspace(root);
-    const state = stored ?? initialWorkspace(workspaceId);
-    const files = new Map<string, string>();
-    if (!fs.existsSync(resolveGamePath(root, "project.godot"))) {
-      files.set("project.godot", buildGodotProjectConfig(project.name, state));
+    this.assertEngineEnabled();
+    if (metadata.engine !== undefined && metadata.engine !== this.driver.engineId) {
+      throw new Error("Expected a Godot 4 workspace");
     }
-    if (!stored) files.set("workspace.json", serializeWorkspace(state));
-    this.ensureDirectories(root);
-    writeWorkspaceFiles(root, files);
-    return { rootRelativePath, revision: state.revision, metadata };
+    const ref = this.driver.ensureWorkspace(project, workspaceId, rootAbsolutePath);
+    return { ...ref, metadata: { ...metadata, ...ref.metadata } };
   }
 
   getRevision(project: CreationProject, workspaceId: string): number {
@@ -389,26 +518,80 @@ export class GameDomainWorkspaceHandler implements DomainWorkspaceHandler {
     _workspaceId: string,
     rootAbsolutePath: string,
   ): number {
-    return readGameWorkspace(resolveExplicitWorkspaceRoot(rootAbsolutePath))?.revision ?? 1;
+    return this.driver.readRevision(_project, _workspaceId, rootAbsolutePath);
   }
 
   applyPatch(project: CreationProject, patch: DomainPatchOperation): DomainPatchResult {
-    return this.applyWorkspacePatch(project, patch);
+    this.assertEngineEnabled();
+    return this.driver.applyPatch(project, patch);
   }
 
   applyPatchAtRoot(
     project: CreationProject,
     patch: DomainPatchOperation,
     rootAbsolutePath: string,
+    resolveArtifact?: WorkspaceArtifactResolver,
   ): DomainPatchResult {
-    return this.applyWorkspacePatch(project, patch, rootAbsolutePath);
+    this.assertEngineEnabled();
+    return this.driver.stageCandidate(project, patch, rootAbsolutePath, resolveArtifact);
+  }
+}
+
+export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
+  readonly engineId = "godot4";
+  readonly toolId = "godot";
+  readonly patchKinds = ["godot_project_patch"] as const;
+
+  constructor(private readonly dataRoot: string) {}
+
+  ensureWorkspace(
+    project: CreationProject,
+    workspaceId: string,
+    rootAbsolutePath: string,
+  ): WorkspaceRef {
+    const rootRelativePath = workspaceRelativePath(project.id, workspaceId);
+    const root = resolveExplicitWorkspaceRoot(rootAbsolutePath);
+    const stored = readGameWorkspace(root);
+    const state = stored ?? initialWorkspace(workspaceId);
+    const files = new Map<string, string>();
+    if (!fs.existsSync(resolveGamePath(root, "project.godot"))) {
+      files.set("project.godot", buildGodotProjectConfig(project.name, state));
+    }
+    if (!stored) files.set("workspace.json", serializeWorkspace(state));
+    this.ensureDirectories(root);
+    writeWorkspaceFiles(root, files);
+    return {
+      kind: "game",
+      workspaceId,
+      rootRelativePath,
+      revision: state.revision,
+      metadata: { engine: this.engineId },
+    };
   }
 
-  private applyWorkspacePatch(
+  readRevision(_project: CreationProject, _workspaceId: string, root: string): number {
+    return readGameWorkspace(resolveExplicitWorkspaceRoot(root))?.revision ?? 1;
+  }
+
+  stageCandidate(
     project: CreationProject,
     patch: DomainPatchOperation,
-    rootAbsolutePath?: string,
+    root: string,
+    artifactResolver?: WorkspaceArtifactResolver,
   ): DomainPatchResult {
+    return this.applyPatch(project, patch, { workspaceRootOverride: root, artifactResolver });
+  }
+
+  checkWorkspace(root: string) {
+    return validateGodotWorkspace(resolveExplicitWorkspaceRoot(root));
+  }
+
+  applyPatch(
+    project: CreationProject,
+    patch: DomainPatchOperation,
+    options?: { workspaceRootOverride?: string; artifactResolver?: WorkspaceArtifactResolver },
+  ): DomainPatchResult {
+    const rootAbsolutePath = options?.workspaceRootOverride;
     let revision = 1;
     try {
       const rootRelativePath = workspaceRelativePath(project.id, patch.workspaceId);
@@ -426,15 +609,18 @@ export class GameDomainWorkspaceHandler implements DomainWorkspaceHandler {
           `Expected workspace revision ${patch.baseRevision}, found ${revision}`,
         );
       }
-      if (patch.workspaceKind !== this.kind) {
+      if (
+        patch.workspaceKind !== "game" ||
+        (patch.payload.engine !== undefined && patch.payload.engine !== this.engineId)
+      ) {
         return patchConflict(
           patch,
           revision,
           "scope_violation",
-          "Patch must target a game workspace",
+          "Patch must target a Godot 4 game workspace",
         );
       }
-      if (patch.patchKind !== "godot_project_patch") {
+      if (patch.patchKind !== this.patchKinds[0]) {
         return patchConflict(
           patch,
           revision,
@@ -523,7 +709,7 @@ export class GameDomainWorkspaceHandler implements DomainWorkspaceHandler {
       writeWorkspaceFiles(root, files);
       return {
         ok: true,
-        workspaceKind: this.kind,
+        workspaceKind: "game",
         workspaceId: patch.workspaceId,
         newRevision: next.revision,
         changedPaths: [...files.keys()].map((relative) => `${rootRelativePath}/${relative}`),

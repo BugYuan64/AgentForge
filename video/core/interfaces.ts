@@ -8,6 +8,7 @@ import type {
   Storyboard,
   ThemeId,
   VideoCategory,
+  VideoCreationMode,
   VisualComparisonReport,
   VisualReviewReport,
 } from "../contracts/index.js";
@@ -36,6 +37,7 @@ export interface CreateProjectOptions {
   theme?: ThemeId;
   aspect?: AspectPreset;
   fps?: number;
+  creationMode?: VideoCreationMode;
   storyboard?: Storyboard;
 }
 

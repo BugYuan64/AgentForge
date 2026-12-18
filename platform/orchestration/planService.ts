@@ -1,4 +1,5 @@
 ﻿import {
+  type CreationMode,
   type Plan,
   type PlanRevision,
   type PlanStatus,
@@ -9,10 +10,17 @@
   type PlanTaskView,
   type PlanTemplate,
   PlanTemplateSchema,
+  type TaskControlGate,
+  TaskExecutorPolicySchema,
   type TaskReadiness,
 } from "../contracts/index.js";
 import { canonicalPlatformJson, platformShortId } from "../core/hash.js";
 import { PlatformNotFoundError, type PlatformStore } from "../core/store.js";
+import {
+  type GateSelectionValidator,
+  WORKFLOW_DECISION_GATE_CAPABILITY,
+  type WorkflowNodeRegistry,
+} from "./workflowNodeRegistry.js";
 
 export class PlanValidationError extends Error {
   constructor(message: string) {
@@ -23,6 +31,10 @@ export class PlanValidationError extends Error {
 
 type DagTask = { id: string; dependsOn: string[] };
 type ChangeMetadata = { author?: string; reason?: string };
+type GatePatch = {
+  patchParameters?: Record<string, unknown>;
+  patchExecutorPolicy?: Partial<PlanTaskInput["executorPolicy"]>;
+};
 type RevisionInput = ChangeMetadata & { tasks: PlanTaskInput[]; basedOnCheckIds?: string[] };
 type PlanChange = { plan: Plan; revision: PlanRevision; tasks: PlanTaskView[] };
 const reactivatablePlanStatuses: PlanStatus[] = ["stalled", "failed", "cancelled", "completed"];
@@ -121,7 +133,25 @@ function queuedTask(
 }
 
 export class PlanService {
-  constructor(private readonly store: PlatformStore) {}
+  constructor(
+    private readonly store: PlatformStore,
+    private readonly options?: {
+      workflowNodes?: WorkflowNodeRegistry;
+      validateGateSelection?: GateSelectionValidator;
+    },
+  ) {}
+
+  private taskDefinition(task: PlanTaskInput): PlanTaskDefinition {
+    const definition = PlanTaskInputSchema.parse(task);
+    if (this.options?.workflowNodes && (definition.nodeTypeId || definition.controlGate)) {
+      // Preserve which fields the caller supplied before schema defaults were applied.
+      definition.controlGate = this.options.workflowNodes.hydrateTaskControlGate(
+        definition,
+        task.controlGate,
+      );
+    }
+    return definition;
+  }
 
   createPlan(input: {
     id?: string;
@@ -131,11 +161,12 @@ export class PlanService {
     author?: string;
     reason?: string;
     templateId?: string;
+    creationMode?: CreationMode;
     activate?: boolean;
   }): PlanChange {
     return this.store.transaction(() => {
       const project = this.store.requireCreationProject(input.projectId);
-      const definitions = input.tasks.map((task) => PlanTaskInputSchema.parse(task));
+      const definitions = input.tasks.map((task) => this.taskDefinition(task));
       validateTaskDag(definitions);
       const id = input.id ?? platformShortId("plan");
       if (this.store.getPlan(id)) throw new PlanValidationError(`Plan '${id}' already exists`);
@@ -146,6 +177,7 @@ export class PlanService {
         title: input.title,
         revision: 1,
         status: input.activate ? "active" : "draft",
+        creationMode: input.creationMode ?? project.creationMode,
         templateId: input.templateId,
         createdBy: input.author ?? "external_brain",
         createdAt: now,
@@ -186,7 +218,7 @@ export class PlanService {
   appendTasks(planId: string, input: RevisionInput): PlanChange {
     return this.store.transaction(() => {
       const { plan, tasks, revisions } = this.getPlanView(planId);
-      const definitions = input.tasks.map((task) => PlanTaskInputSchema.parse(task));
+      const definitions = input.tasks.map((task) => this.taskDefinition(task));
       validateTaskDag([...tasks, ...definitions]);
       const reactivate = definitions.length > 0 && reactivatablePlanStatuses.includes(plan.status);
       const updatedPlan = this.store.savePlan({
@@ -306,7 +338,7 @@ export class PlanService {
     return this.store.transaction(() => {
       const previousPlan = this.requirePlan(planId);
       const existing = this.store.listTasks(planId);
-      const definitions = input.tasks.map((task) => PlanTaskInputSchema.parse(task));
+      const definitions = input.tasks.map((task) => this.taskDefinition(task));
       const proposedIds = new Set<string>();
       for (const { id } of definitions) {
         if (proposedIds.has(id)) throw new PlanValidationError(`Duplicate task ID '${id}'`);
@@ -407,10 +439,157 @@ export class PlanService {
     });
   }
 
+  resolveControlGate(
+    planId: string,
+    taskId: string,
+    input: GatePatch & { selectedOptionIds: string[]; userNotes?: string; resolvedBy?: string },
+  ): { plan: Plan; task: PlanTaskView } {
+    return this.store.transaction(() => {
+      let plan = this.requirePlan(planId);
+      const task = this.requireTask(planId, taskId);
+      const gate = task.controlGate;
+      if (task.status !== "queued" || !gate?.controllable || gate.status !== "pending") {
+        throw new PlanValidationError(`Task '${taskId}' has no pending controllable gate`);
+      }
+      const { selectedOptionIds, userNotes } = input;
+      if (
+        !selectedOptionIds.length ||
+        (gate.selectionCardinality === "single" && selectedOptionIds.length !== 1)
+      ) {
+        throw new PlanValidationError(
+          `Select ${gate.selectionCardinality === "single" ? "exactly" : "at least"} one option for task '${taskId}'`,
+        );
+      }
+      const node = task.nodeTypeId ? this.options?.workflowNodes?.get(task.nodeTypeId) : undefined;
+      const validate = this.options?.validateGateSelection;
+      validate?.(node, task, selectedOptionIds);
+      if (gate.optionSource === "resource_pool" && !validate) {
+        const unknown = selectedOptionIds.find(
+          (id) => !gate.options.some((option) => option.id === id),
+        );
+        if (unknown !== undefined)
+          throw new PlanValidationError(
+            `Unknown resource option '${unknown}' for task '${taskId}'`,
+          );
+      }
+      const now = new Date().toISOString();
+      this.saveGateSelection(
+        task,
+        {
+          ...gate,
+          status: "approved",
+          selectedOptionIds,
+          userNotes,
+          resolvedAt: now,
+          resolvedBy: input.resolvedBy ?? "user",
+        },
+        now,
+        input,
+      );
+      if (plan.status === "paused") {
+        plan = this.store.savePlan({ ...plan, status: "active", updatedAt: now });
+        this.store.appendPlatformEvent({
+          projectId: plan.projectId,
+          planId,
+          type: "plan.status_changed",
+          payload: { previousStatus: "paused", status: "active" },
+        });
+      }
+      this.store.appendPlatformEvent({
+        projectId: plan.projectId,
+        planId,
+        taskId,
+        type: "plan.decision_gate_resolved",
+        payload: { taskId, nodeTypeId: task.nodeTypeId, selectedOptionIds, userNotes },
+      });
+      return {
+        plan,
+        task: taskViews(this.store.listTasks(planId)).find((entry) => entry.id === taskId)!,
+      };
+    });
+  }
+
+  /** Called inside the scheduling transaction with freshly resolved options. */
+  autoResolveControlGate(
+    task: PlanTaskRecord,
+    options: TaskControlGate["options"],
+    selectedId: string,
+    now: string,
+  ): PlanTaskRecord {
+    const selectedOptionIds = [selectedId];
+    const saved = this.saveGateSelection(
+      task,
+      {
+        ...task.controlGate!,
+        options,
+        status: "auto_resolved",
+        selectedOptionIds,
+        resolvedAt: now,
+        resolvedBy: "auto",
+      },
+      now,
+    );
+    this.store.appendPlatformEvent({
+      projectId: task.projectId,
+      planId: task.planId,
+      taskId: task.id,
+      type: "plan.decision_gate_auto_resolved",
+      payload: { taskId: task.id, nodeTypeId: task.nodeTypeId, selectedOptionIds },
+    });
+    return saved;
+  }
+
+  private saveGateSelection(
+    task: PlanTaskRecord,
+    gate: TaskControlGate,
+    now: string,
+    patch: GatePatch = {},
+  ): PlanTaskRecord {
+    const { selectedOptionIds } = gate;
+    const matched = selectedOptionIds.map((id) => gate.options.find((option) => option.id === id));
+    const providerId = matched.find((option) => option?.providerId)?.providerId;
+    const adapterId = matched.find((option) => option?.adapterId)?.adapterId;
+    const saved = this.store.saveTask({
+      ...task,
+      controlGate: gate,
+      status: task.capability === WORKFLOW_DECISION_GATE_CAPABILITY ? "succeeded" : "queued",
+      parameters: {
+        ...task.parameters,
+        ...patch.patchParameters,
+        selectedOptionIds,
+        ...(selectedOptionIds.length === 1 && { selectedOptionId: selectedOptionIds[0] }),
+      },
+      executorPolicy: TaskExecutorPolicySchema.parse({
+        ...task.executorPolicy,
+        ...(providerId && { providerId }),
+        ...(adapterId && { adapterId }),
+        ...patch.patchExecutorPolicy,
+      }),
+      updatedAt: now,
+    });
+    if (task.nodeTypeId === "node.game.select_engine" && selectedOptionIds.length === 1) {
+      const project = this.store.requireCreationProject(task.projectId);
+      const workspace = project.workspaceRefs.find((ref) => ref.kind === "game");
+      if (workspace && workspace.metadata.engine !== selectedOptionIds[0]) {
+        workspace.metadata.engine = selectedOptionIds[0];
+        this.store.bumpCreationProjectRevision(project.id, () => project);
+      }
+    }
+    return saved;
+  }
+
   recomputePlanStatus(planId: string): Plan {
     return this.store.transaction(() => {
       const { plan, tasks } = this.getPlanView(planId);
       if (plan.status === "cancelled" || plan.status === "superseded") return plan;
+      if (
+        plan.status === "paused" &&
+        tasks.some(
+          ({ status, controlGate }) =>
+            status === "queued" && controlGate?.controllable && controlGate.status === "pending",
+        )
+      )
+        return plan;
       let status: PlanStatus = plan.status;
       if (tasks.some(({ readiness }) => readiness === "ready" || readiness === "waiting")) {
         if (status !== "paused") status = "active";
@@ -466,6 +645,7 @@ export class PlanService {
       projectId: string;
       title?: string;
       parameterOverrides?: Record<string, Record<string, unknown>>;
+      creationMode?: CreationMode;
       author?: string;
     },
   ): PlanChange {
@@ -474,6 +654,7 @@ export class PlanService {
     return this.createPlan({
       projectId: input.projectId,
       title: input.title ?? template.name,
+      creationMode: input.creationMode,
       author: input.author,
       templateId,
       tasks: template.tasks.map((task) => ({

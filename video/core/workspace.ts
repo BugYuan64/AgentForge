@@ -203,6 +203,7 @@ export class VideoWorkspace implements IVideoWorkspace {
       storyboardHash: sha256Json(storyboard),
       contentHash: sha256String(""),
       status: "draft",
+      ...(options.creationMode ? { creationMode: options.creationMode } : {}),
       storyboard,
     });
     fs.mkdirSync(path.dirname(paths.projectDir), { recursive: true });

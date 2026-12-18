@@ -3,7 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { isToolDisabled, resolveRuntimeToolCommand } from "../../platform/config/index.js";
+import {
+  getActiveToolConfig,
+  isToolDisabled,
+  resolveRuntimeToolCommand,
+} from "../../platform/config/index.js";
 import {
   type AdapterEnvironmentProbe,
   type AdapterTaskContext,
@@ -177,6 +181,29 @@ function probeOptionalBinary(toolId: string, defaultCmd: string): AdapterToolPro
     detail: resolvedPath
       ? `${toolId} resolved at ${resolvedPath}`
       : `${toolId} command '${command}' not found`,
+  };
+}
+
+function probeOpenAiTts(): AdapterToolProbe {
+  if (isToolDisabled("openai-tts")) {
+    return {
+      toolId: "openai-tts",
+      available: false,
+      required: false,
+      detail: "Resource 'openai-tts' is disabled in plugin registry (enabled: false)",
+    };
+  }
+  const slot = getActiveToolConfig("openai-tts");
+  const hasBase = Boolean(slot?.baseUrlEnv && process.env[slot.baseUrlEnv]?.trim());
+  const hasKey = Boolean(slot?.apiKeyEnv && process.env[slot.apiKeyEnv]?.trim());
+  const available = Boolean(slot?.enabled && hasBase && hasKey);
+  return {
+    toolId: "openai-tts",
+    available,
+    required: false,
+    detail: available
+      ? "OpenAI-compatible cloud TTS env configured"
+      : "Optional cloud TTS endpoint not configured or disabled",
   };
 }
 
@@ -355,7 +382,13 @@ export class VideoDomainAdapter implements DomainAdapter {
 
   probe(): AdapterEnvironmentProbe {
     const requiredTools = [probeTool("ffmpeg"), probeTool("ffprobe")];
-    const optionalTools = [probeChromium(), probeOptionalBinary("manim", "manim")];
+    const optionalTools = [
+      probeChromium(),
+      probeOptionalBinary("manim", "manim"),
+      probeOptionalBinary("edge-tts", "edge-tts"),
+      probeOptionalBinary("kokoro-local", "python"),
+      probeOpenAiTts(),
+    ];
     const tools = [...requiredTools, ...optionalTools];
     return {
       adapterId: this.id,
@@ -364,7 +397,7 @@ export class VideoDomainAdapter implements DomainAdapter {
       tools,
       capabilities: this.capabilities(),
       notes:
-        "FFmpeg/FFprobe checked with -version; Chromium and optional Manim checked for Remotion/HTML/Manim capabilities.",
+        "FFmpeg/FFprobe checked with -version; Chromium, optional Manim, and TTS providers checked cleanly without spawning disabled tools.",
     };
   }
 
@@ -454,6 +487,19 @@ export class VideoDomainAdapter implements DomainAdapter {
         ["video_clip"],
         ["manim"],
         ["ffmpeg", "ffprobe"],
+      ),
+      declare(
+        "image.generate_reference",
+        "Generate or import a scene/style reference plate through an enabled independent imageProvider.",
+        ["image_png"],
+        [],
+      ),
+      declare(
+        "audio.tts_synthesize",
+        "Synthesize voiceover narration and optional word-level captions through an enabled independent TTS provider.",
+        ["audio_wav", "captions"],
+        [],
+        ["edge-tts", "kokoro-local", "openai-tts"],
       ),
     ];
   }

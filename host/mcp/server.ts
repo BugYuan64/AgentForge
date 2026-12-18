@@ -10,6 +10,7 @@ import {
 } from "../../platform/mcp/index.js";
 import { AgentRoleSchema, ProjectIdSchema, ShotIdSchema } from "../../video/contracts/index.js";
 import { computeDirectoryHash } from "../../video/core/hash.js";
+import { loadOrCreatePluginRegistry } from "../../video/core/pluginRegistry.js";
 import { QcVerifier } from "../../video/core/qc.js";
 import { VideoRenderer } from "../../video/core/renderer.js";
 import { ReportBuilder } from "../../video/core/report.js";
@@ -60,6 +61,8 @@ export function createVideoMcpServer(options: VideoMcpServerOptions) {
     videoWorkspace: workspace,
     renderer,
     qcVerifier,
+    getPluginRegistryConfig: () =>
+      loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath, { skipProbes: true }).config,
   });
   const serverVersion = "0.3.0";
   const startedAt = new Date().toISOString();

@@ -139,6 +139,7 @@ export const ToolchainCategorySchema = z.enum([
   "audio_synth",
   "modeling_3d",
   "game_engine",
+  "game_engine_addon",
   "animation_cli",
   "asset_fetcher",
   "custom_cli",
@@ -151,6 +152,10 @@ export const ToolchainPluginSchema = z.object({
   category: ToolchainCategorySchema,
   enabled: z.boolean().default(true),
   required: z.boolean().default(false),
+  /** Optional canonical engine ID for primary engine resources (e.g. `"godot4"`). */
+  engineId: z.string().min(1).max(64).optional(),
+  /** Optional parent tool ID for addon/template slots tied to a primary engine (e.g. `"godot"`). */
+  parentToolId: z.string().min(1).max(64).optional(),
   /** Optional MCP transport when this functional resource is integrated via MCP (e.g. `sculta-mcp`, `playwright-mcp`). */
   transport: z.enum(["stdio", "http"]).optional(),
   command: z.string().max(260).optional(),
@@ -330,7 +335,7 @@ export function domainPoolForTool(
   ) {
     return "audioTools";
   }
-  if (tool.category === "game_engine") {
+  if (tool.category === "game_engine" || tool.category === "game_engine_addon") {
     return "gameTools";
   }
   return "mediaTools";

@@ -28,7 +28,7 @@ import {
   findGodotTemplateVersions,
   resolveCommandOnPath,
 } from "../core/envCheck.js";
-import { loadOrCreatePluginRegistry } from "../core/pluginRegistry.js";
+import { disabledParentToolDetail, loadOrCreatePluginRegistry } from "../core/pluginRegistry.js";
 import { agyModelEffort, resolveExecutorRuntime } from "../core/workerRuntime.js";
 import { resolveWorkerCommand, workerCommand, workerProcessEnv } from "./discovery.js";
 
@@ -941,6 +941,8 @@ export async function runPreflightCheck(options: {
   const results = await Promise.all(
     [...new Set(targets)].map(async (target): Promise<PreflightTargetResult> => {
       const tool = tools.find((entry) => entry.id === target);
+      const parentDetail = tool && disabledParentToolDetail(tool, tools);
+      if (parentDetail) return { ...disabledTarget(target, "tool"), detail: parentDetail };
       const provider = providers.find((entry) => entry.id === target);
       const mcp = mcps.find((entry) => entry.id === target);
       const def = Object.hasOwn(executors, target)

@@ -1,13 +1,14 @@
 import type { ResourceProvider, ResourceSet } from "../../platform/contracts/index.js";
 
-export const GAME_RESOURCE_SET_IDS = {
-  scaffold: "game.scaffold",
-  importAsset: "game.import_asset",
-  writeScript: "game.write_script",
-  headless: "game.logic_check",
-  visual: "game.visual_capture",
-  export: "game.export",
+export const GODOT4_RESOURCE_SET_IDS = {
+  scaffold: "game.godot.scaffold",
+  importAsset: "game.godot.import_asset",
+  writeScript: "game.godot.write_script",
+  headless: "game.godot.logic_check",
+  visual: "game.godot.visual_capture",
+  export: "game.godot.export",
 } as const;
+export const GAME_RESOURCE_SET_IDS = GODOT4_RESOURCE_SET_IDS;
 
 function provider(
   resourceSetId: string,
@@ -39,16 +40,20 @@ function provider(
 }
 
 export function gameResourceSets(): ResourceSet[] {
+  return godot4ResourceSets();
+}
+
+export function godot4ResourceSets(): ResourceSet[] {
   return [
     {
-      id: GAME_RESOURCE_SET_IDS.scaffold,
+      id: GODOT4_RESOURCE_SET_IDS.scaffold,
       name: "Godot project scaffold",
       description: "Create a Godot 4 project skeleton.",
       capability: "game.godot.scaffold",
       workspaceKind: "game",
       providers: [
         provider(
-          GAME_RESOURCE_SET_IDS.scaffold,
+          GODOT4_RESOURCE_SET_IDS.scaffold,
           "godot4-scaffold",
           "Godot 4 scaffold",
           "Create a minimal Godot 4 project with main scene and GDScript.",
@@ -61,14 +66,14 @@ export function gameResourceSets(): ResourceSet[] {
       ],
     },
     {
-      id: GAME_RESOURCE_SET_IDS.importAsset,
+      id: GODOT4_RESOURCE_SET_IDS.importAsset,
       name: "Godot asset import",
       description: "Import an immutable GLB into a Godot project.",
       capability: "game.godot.import_asset",
       workspaceKind: "game",
       providers: [
         provider(
-          GAME_RESOURCE_SET_IDS.importAsset,
+          GODOT4_RESOURCE_SET_IDS.importAsset,
           "godot4-import-glb",
           "Godot 4 GLB import",
           "Validate and register GLB geometry as a scene.",
@@ -81,14 +86,14 @@ export function gameResourceSets(): ResourceSet[] {
       ],
     },
     {
-      id: GAME_RESOURCE_SET_IDS.writeScript,
+      id: GODOT4_RESOURCE_SET_IDS.writeScript,
       name: "Godot script authoring",
       description: "Write or revise GDScript in the game workspace.",
       capability: "game.godot.write_script",
       workspaceKind: "game",
       providers: [
         provider(
-          GAME_RESOURCE_SET_IDS.writeScript,
+          GODOT4_RESOURCE_SET_IDS.writeScript,
           "godot4-gdscript",
           "Godot 4 GDScript",
           "Author GDScript with static header checks.",
@@ -101,14 +106,14 @@ export function gameResourceSets(): ResourceSet[] {
       ],
     },
     {
-      id: GAME_RESOURCE_SET_IDS.headless,
+      id: GODOT4_RESOURCE_SET_IDS.headless,
       name: "Godot headless checks",
       description: "Run project import, script parsing, and logic tests headlessly.",
       capability: "game.godot.headless_check",
       workspaceKind: "game",
       providers: [
         provider(
-          GAME_RESOURCE_SET_IDS.headless,
+          GODOT4_RESOURCE_SET_IDS.headless,
           "godot4-headless",
           "Godot 4 headless",
           "Run Godot with the Dummy renderer.",
@@ -121,14 +126,14 @@ export function gameResourceSets(): ResourceSet[] {
       ],
     },
     {
-      id: GAME_RESOURCE_SET_IDS.visual,
+      id: GODOT4_RESOURCE_SET_IDS.visual,
       name: "Godot graphical capture",
       description: "Capture a rendered game scene in a real graphics session.",
       capability: "game.godot.visual_capture",
       workspaceKind: "game",
       providers: [
         provider(
-          GAME_RESOURCE_SET_IDS.visual,
+          GODOT4_RESOURCE_SET_IDS.visual,
           "godot4-visual",
           "Godot 4 graphical capture",
           "Capture a scene PNG with a graphics session.",
@@ -141,14 +146,14 @@ export function gameResourceSets(): ResourceSet[] {
       ],
     },
     {
-      id: GAME_RESOURCE_SET_IDS.export,
+      id: GODOT4_RESOURCE_SET_IDS.export,
       name: "Godot export",
       description: "Export a Godot project with matching export templates.",
       capability: "game.godot.export",
       workspaceKind: "game",
       providers: [
         provider(
-          GAME_RESOURCE_SET_IDS.export,
+          GODOT4_RESOURCE_SET_IDS.export,
           "godot4-export",
           "Godot 4 export",
           "Run the Godot release export.",

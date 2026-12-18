@@ -186,7 +186,7 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
     expect(videoResourceSets().map((s) => s.id)).toEqual(
       expect.arrayContaining(["image.typeset", "video.audio_analysis", "video.manim"]),
     );
-    const headlessSet = gameResourceSets().find((s) => s.id === "game.logic_check");
+    const headlessSet = gameResourceSets().find((s) => s.id === "game.godot.logic_check");
     expect(headlessSet?.providers[0]?.outputKinds).toContain("godot_check_report");
 
     // Modeling upstream GLB material embedding works on a freshly generated procedural GLB

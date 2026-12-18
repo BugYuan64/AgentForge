@@ -1,5 +1,6 @@
 .env
 videocreator.plugins.local.json
+videocreator.workflows.local.json
 .venv/
 .local/
 .codex-briefs/
@@ -10,6 +11,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.vitest/
 .ruff_cache/
 .mypy_cache/
 .coverage

@@ -1,7 +1,7 @@
 import { type PlanTemplate, PlanTemplateSchema } from "../contracts/plan.js";
 import type { PlatformStore } from "../core/store.js";
 
-const BUILTIN_TIMESTAMP = "2026-12-18T03:00:00.000Z";
+const BUILTIN_TIMESTAMP = "2026-12-18T03:00:01.000Z";
 
 export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
   PlanTemplateSchema.parse({
@@ -21,6 +21,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Compile Track A static_visual blueprint, produce a Stage-1 anchor still for visual gate approval before high-res batch typesetting.",
         workspaceKind: "video",
         capability: "video.render_still",
+        nodeTypeId: "node.video.scene_reference_sheet",
         parameters: {
           track: "static_visual",
           gate: "contact_sheet_and_copy_confirmation",
@@ -42,6 +43,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "After Stage-1 approval, typeset independent high-resolution PNG masters with exact HTML [data-fit] Safe-Zone typography (never slice low-res contact sheets).",
         workspaceKind: "video",
         capability: "image.render_template",
+        nodeTypeId: "node.image.render_template",
         parameters: {
           presetId: "launch-orbit",
         },
@@ -62,6 +64,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Assemble full series sequence (when video delivery is requested) and run per_shot machine QC + Track A Safe-Zone/pixel checks.",
         workspaceKind: "video",
         capability: "video.verify_qc",
+        nodeTypeId: "node.qc.final_verify",
         parameters: {
           sampleMode: "per_shot",
           requireAudio: false,
@@ -95,6 +98,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Compile Track B cinematic_motion blueprint with strict entity VFX boundaries and render/verify the climax tension keyframe still before motion generation.",
         workspaceKind: "video",
         capability: "video.render_still",
+        nodeTypeId: "node.video.scene_reference_sheet",
         parameters: {
           frame: 0,
         },
@@ -133,6 +137,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Render full storyboard with internal continuity transitions and -14 LUFS / -1.5 dBTP audio normalization.",
         workspaceKind: "video",
         capability: "video.render_final",
+        nodeTypeId: "node.video.render_final",
         parameters: {
           normalizeLoudness: true,
         },
@@ -153,6 +158,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Run verify_qc and Track B motion checks (no 0-frame freeze, no foot-sliding, no unanchored VFX obscuring faces, irreversible damage continuity, seam exposure stability).",
         workspaceKind: "video",
         capability: "video.verify_qc",
+        nodeTypeId: "node.qc.final_verify",
         parameters: {
           sampleMode: "per_shot",
         },
@@ -203,6 +209,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Generate per-scene images with inheritStyleBible and inheritProjectReferences enabled. Inspect all scene references together via render_reference_sheet and require visual consistency approval before authoring TSX. If all enabled imageProviders are exhausted, pause the workflow and ask the user how to proceed.",
         workspaceKind: "video",
         capability: "video.render_reference_sheet",
+        nodeTypeId: "node.video.scene_reference_sheet",
         parameters: { scope: "all", inheritStyleBible: true, inheritProjectReferences: true },
         dependsOn: ["stage1a-master-style-reference"],
         inputArtifacts: [
@@ -244,6 +251,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Sync narration, BGM, and SFX with sync_audio_timeline. Render the final 1080p MP4 with -14 LUFS normalization, run verify_qc({ sampleMode: 'per_shot' }), and inspect keyframes via get_keyframes.",
         workspaceKind: "video",
         capability: "video.render_final",
+        nodeTypeId: "node.video.render_final",
         parameters: { normalizeLoudness: true, sampleMode: "per_shot" },
         dependsOn: ["stage2-code-driven-scenes"],
         inputArtifacts: [{ artifactId: "stage2-code-driven-scenes", alias: "scene-preview" }],
@@ -312,6 +320,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Assemble full timeline with musicTracks, explicit audioDuckingCues (silence-before-drop climax cutout), frame-aligned sfxCues, and -14 LUFS / -1.5 dBTP loudness normalization.",
         workspaceKind: "video",
         capability: "video.render_final",
+        nodeTypeId: "node.video.render_final",
         parameters: {
           normalizeLoudness: true,
         },
@@ -332,6 +341,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Run verify_qc (paginated per_shot contact sheet) and check 6s Cold Open hook, shot-scale cadence, prop continuity, and cinema_clean subtitle legibility.",
         workspaceKind: "video",
         capability: "video.verify_qc",
+        nodeTypeId: "node.qc.final_verify",
         parameters: {
           sampleMode: "per_shot",
         },
@@ -364,6 +374,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Render lead shot still to verify visual hierarchy, diagram legibility, DiegeticLabel contrast, and cinema_clean subtitle safe zone before full render.",
         workspaceKind: "video",
         capability: "video.render_still",
+        nodeTypeId: "node.video.render_preview_sheet",
         parameters: {
           frame: 30,
         },
@@ -384,6 +395,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Render full multi-chapter explainer timeline with synchronized TTS narration, multi-color cinema_clean key-term subtitles, ducked BGM, and -14 LUFS / -1.5 dBTP mastering.",
         workspaceKind: "video",
         capability: "video.render_final",
+        nodeTypeId: "node.video.render_final",
         parameters: {
           normalizeLoudness: true,
         },
@@ -404,6 +416,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Run verify_qc with sampleMode='per_shot' and inspect contact-sheet.png to verify every chapter diagram, numeric accuracy, audio stream, and zero subtitle collision.",
         workspaceKind: "video",
         capability: "video.verify_qc",
+        nodeTypeId: "node.qc.final_verify",
         parameters: {
           sampleMode: "per_shot",
           requireAudio: true,
@@ -437,6 +450,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Produce a verified GLB 2.0 model via Sculta, Blender bpy, preset catalog, or procedural fallback and gate it with modeling.glb_verify.",
         workspaceKind: "modeling",
         capability: "modeling.generate_glb",
+        nodeTypeId: "node.modeling.generate_glb",
         parameters: {
           presetModelId: "phone",
         },
@@ -480,6 +494,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Render a clean transparent studio PNG of the textured GLB using headless Blender Cycles + HDRI lighting.",
         workspaceKind: "modeling",
         capability: "modeling.render_still",
+        nodeTypeId: "node.modeling.material_and_still",
         parameters: {
           width: 1280,
           height: 720,
@@ -503,6 +518,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Composite the rendered 3D studio still into an exact HTML Safe-Zone poster via image.render_template.",
         workspaceKind: "video",
         capability: "image.render_template",
+        nodeTypeId: "node.image.render_template",
         parameters: {
           presetId: "launch-orbit",
         },
@@ -536,6 +552,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Initialize Godot 4 project.godot (config_version=5), starter scene, and main script, gated by game.godot.workspace_lint.",
         workspaceKind: "game",
         capability: "game.godot.scaffold",
+        nodeTypeId: "node.game.scaffold",
         parameters: {},
         dependsOn: [],
         outputSpec: {
@@ -555,6 +572,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Stage validated GDScript gameplay logic under scripts/ and verify workspace integrity.",
         workspaceKind: "game",
         capability: "game.godot.write_script",
+        nodeTypeId: "node.game.author_scripts",
         parameters: {
           filename: "game_loop.gd",
           content: "extends Node3D\n\nfunc _ready() -> void:\n\tpass\n",
@@ -577,6 +595,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Execute Godot 4.x --headless import and GDScript verification (Dummy renderer) and archive check report.",
         workspaceKind: "game",
         capability: "game.godot.headless_check",
+        nodeTypeId: "node.game.headless_verify",
         parameters: {},
         dependsOn: ["stage2-write-core-script"],
         outputSpec: {
@@ -607,6 +626,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Produce one content-addressed GLB 2.0 artifact verified by modeling.glb_verify for downstream video and game branches.",
         workspaceKind: "modeling",
         capability: "modeling.generate_glb",
+        nodeTypeId: "node.modeling.generate_glb",
         parameters: {
           name: "SharedHeroProp",
           size: [1.4, 1.0, 0.8],
@@ -650,6 +670,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         objective: "Initialize Godot 4 project skeleton for receiving the immutable GLB.",
         workspaceKind: "game",
         capability: "game.godot.scaffold",
+        nodeTypeId: "node.game.scaffold",
         parameters: {},
         dependsOn: [],
         outputSpec: {
@@ -669,6 +690,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "Verify SHA-256 and GLB signature, copy into assets/models/, generate .tscn scene, and lint workspace.",
         workspaceKind: "game",
         capability: "game.godot.import_asset",
+        nodeTypeId: "node.game.import_glb",
         parameters: {
           inputKey: "model",
         },

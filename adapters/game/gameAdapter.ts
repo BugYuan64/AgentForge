@@ -6,6 +6,7 @@ import {
   findGodotTemplateVersions,
   getActiveToolConfig,
   isToolDisabled,
+  ResourceDisabledError,
   resolveRuntimeToolCommand,
 } from "../../platform/config/index.js";
 import type {
@@ -29,10 +30,14 @@ import { workspaceClaimKey } from "../../platform/core/workspaceRegistry.js";
 import { buildSafeSpawnInvocation } from "../../platform/workers/processUtils.js";
 import {
   buildGodotProjectConfig,
+  fileHeader,
   type GodotProjectPatch,
+  isFile,
   readGameWorkspace,
   resolveGamePath,
   resolveGameWorkspace,
+  validateGodotScriptSource,
+  validateGodotWorkspace,
 } from "./gameWorkspace.js";
 
 type GraphicalContextProbe = { available: boolean; detail: string };
@@ -80,8 +85,12 @@ function resolveGodotSpawn(command: string, args: string[]) {
   };
 }
 
+function godotDisabled(options?: GodotProbeOptions): boolean {
+  return !options?.godotCommand && !process.env.GODOT4_BIN && isToolDisabled("godot");
+}
+
 function probeGodot(options: GodotProbeOptions): AdapterToolProbe {
-  if (!options.godotCommand && !process.env.GODOT4_BIN && isToolDisabled("godot")) {
+  if (godotDisabled(options)) {
     return {
       toolId: "godot",
       available: false,
@@ -213,10 +222,12 @@ export function probeGodotEnvironment(options: GodotProbeOptions = {}): {
 }
 
 function probeExportTemplates(options: GodotProbeOptions, godot = probeGodot(options)) {
+  const parentDisabled = godotDisabled(options);
   if (
-    !options.exportTemplatesDir &&
-    !process.env.GODOT_EXPORT_TEMPLATES_DIR &&
-    isToolDisabled("godot-export-templates")
+    parentDisabled ||
+    (!options.exportTemplatesDir &&
+      !process.env.GODOT_EXPORT_TEMPLATES_DIR &&
+      isToolDisabled("godot-export-templates"))
   ) {
     return {
       godot,
@@ -224,7 +235,9 @@ function probeExportTemplates(options: GodotProbeOptions, godot = probeGodot(opt
         toolId: "godot-export-templates",
         available: false,
         required: false,
-        detail: "Resource 'godot-export-templates' is disabled in plugin registry (enabled: false)",
+        detail: parentDisabled
+          ? "Disabled because parent engine 'godot' is disabled in plugin registry"
+          : "Resource 'godot-export-templates' is disabled in plugin registry (enabled: false)",
       },
       versionMatch: false,
     };
@@ -337,24 +350,6 @@ function workspaceId(project: CreationProject, task: PlanTaskRecord): string {
     project.workspaceRefs.find((ref) => ref.kind === "game")?.workspaceId ??
     "game"
   );
-}
-
-function fileHeader(filename: string, size: number): Buffer {
-  const handle = fs.openSync(filename, "r");
-  try {
-    const header = Buffer.alloc(size);
-    return header.subarray(0, fs.readSync(handle, header));
-  } finally {
-    fs.closeSync(handle);
-  }
-}
-
-function isFile(filename: string): boolean {
-  return fs.statSync(filename, { throwIfNoEntry: false })?.isFile() ?? false;
-}
-
-function hasGlbMagic(filename: string): boolean {
-  return isFile(filename) && fileHeader(filename, 4).toString("ascii") === "glTF";
 }
 
 function verifyCapture(filename?: string): CheckOutcome {
@@ -515,72 +510,6 @@ function testScriptArgs(root: string, params: Record<string, unknown>): string[]
   const filename = resolveGamePath(root, script.replace(/^res:\/\//, ""));
   if (!isFile(filename)) throw new Error(`Godot test script '${script}' does not exist`);
   return ["--headless", "--path", root, "--script", filename];
-}
-
-function lintWorkspace(root: string): CheckOutcome {
-  const errors: string[] = [];
-  const state = readGameWorkspace(root);
-  if (!state) errors.push("Missing workspace.json");
-  const configPath = resolveGamePath(root, "project.godot");
-  const config = isFile(configPath) ? fs.readFileSync(configPath, "utf8") : "";
-  const preamble = config.split(/^\s*\[/m, 1)[0] ?? "";
-  if (!/^\s*config_version\s*=\s*5\s*(?:;[^\r\n]*)?$/m.test(preamble)) {
-    errors.push("project.godot must declare config_version=5");
-  }
-  function verifyFile(resource: string, source: string): string | undefined {
-    try {
-      const filename = resolveGamePath(root, resource.replace(/^res:\/\//, ""));
-      if (isFile(filename)) {
-        if (/\.glb$/i.test(filename) && !hasGlbMagic(filename))
-          errors.push(`${source}: '${resource}' has invalid GLB magic`);
-        return filename;
-      }
-      errors.push(`${source}: '${resource}' does not exist`);
-    } catch (error) {
-      errors.push(`${source}: ${String(error)}`);
-    }
-    return undefined;
-  }
-  const scenes = new Set(state?.scenes ?? []);
-  if (state?.mainScene) scenes.add(state.mainScene);
-  const scenesDir = resolveGamePath(root, "scenes");
-  if (fs.statSync(scenesDir, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const entry of fs.readdirSync(scenesDir, { recursive: true, withFileTypes: true })) {
-      if (entry.isFile() && /\.tscn$/i.test(entry.name)) {
-        scenes.add(
-          path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
-        );
-      }
-    }
-  }
-  const application = config
-    .split(/^\s*\[application\]\s*(?:;[^\r\n]*)?$/m)[1]
-    ?.split(/^\s*\[/m, 1)[0];
-  const declaredMain = application?.match(/^\s*run\/main_scene\s*=\s*("(?:[^"\\]|\\.)*")/m)?.[1];
-  if (declaredMain) {
-    const resource = JSON.parse(declaredMain) as string;
-    // UID-based configuration can be backed by the explicit scene recorded in workspace.json.
-    if (!resource.startsWith("uid://") || !state?.mainScene)
-      scenes.add(resource.replace(/^res:\/\//, ""));
-  }
-  for (const scene of scenes) {
-    const filename = verifyFile(scene, "Scene");
-    if (!filename || !/\.tscn$/i.test(filename)) continue;
-    const source = fs.readFileSync(filename, "utf8");
-    for (const match of source.matchAll(
-      /^\s*\[ext_resource\b[^\r\n]*?\bpath\s*=\s*("(?:[^"\\]|\\.)*\.glb")/gim,
-    )) {
-      verifyFile(JSON.parse(match[1]!) as string, scene);
-    }
-  }
-  for (const asset of state?.assets ?? []) verifyFile(asset.relativePath, "Asset");
-  return {
-    verdict: errors.length ? "failed" : "passed",
-    summary: errors.length
-      ? errors.join(". ")
-      : "Godot 4 workspace configuration and declared resources are valid",
-    metrics: { errors, sceneCount: scenes.size, assetCount: state?.assets.length ?? 0 },
-  };
 }
 
 function stageFile(root: string, relativePath: string, content: string | Buffer): void {
@@ -773,7 +702,14 @@ export class GameDomainAdapter implements DomainAdapter {
     }
   }
 
+  private assertEngineEnabled(): void {
+    if (godotDisabled(this.deps.probeOptions)) {
+      throw new ResourceDisabledError("gameTools", "godot");
+    }
+  }
+
   async executeTask(context: AdapterTaskContext): Promise<AdapterTaskExecutionResult> {
+    this.assertEngineEnabled();
     context.signal.throwIfAborted();
     const id = workspaceId(context.project, context.task);
     const root = resolveGameWorkspace(this.deps.dataRoot, context.project.id, id);
@@ -822,7 +758,7 @@ export class GameDomainAdapter implements DomainAdapter {
           } else if (checkerId === "game.godot.visual_capture") {
             result = await this.runVisualChecker(input, root, params);
           } else {
-            result = lintWorkspace(root);
+            result = validateGodotWorkspace(root);
           }
           break;
         }
@@ -980,20 +916,7 @@ export class GameDomainAdapter implements DomainAdapter {
     const name = optionalString(params, "name") ?? optionalString(params, "filename") ?? "main";
     const filename = filenameOnly(/\.gd$/i.test(name) ? name : `${name}.gd`, ".gd");
     const content = optionalString(params, "content") ?? optionalString(params, "script");
-    const body = content
-      ?.split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#"));
-    const header = body?.find(
-      (line) => !/^@tool(?:\s*#.*)?$/.test(line) && !/^@icon\("[^"\r\n]+"\)(?:\s*#.*)?$/.test(line),
-    );
-    const type = '(?:[A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*|"[^"\\r\\n]+")';
-    const declaration = new RegExp(
-      `^(?:extends\\s+${type}|class_name\\s+[A-Za-z_]\\w*(?:\\s+extends\\s+${type})?)\\s*(?:#.*)?$`,
-    );
-    if (!content || !header || !declaration.test(header)) {
-      throw new Error("GDScript requires a valid 'extends' or 'class_name' header");
-    }
+    validateGodotScriptSource(content);
     const relativePath = `scripts/${filename}`;
     stageFile(staging, relativePath, content);
     const summary = `Staged GDScript '${filename}'`;

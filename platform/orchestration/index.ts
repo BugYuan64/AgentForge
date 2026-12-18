@@ -1,5 +1,9 @@
 import path from "node:path";
-import type { DomainAdapter, DomainWorkspaceHandler } from "../contracts/index.js";
+import type {
+  DomainAdapter,
+  DomainWorkspaceHandler,
+  GameEngineDescriptor,
+} from "../contracts/index.js";
 import { ArtifactRegistry } from "../core/artifactRegistry.js";
 import { CheckRegistry } from "../core/checkRegistry.js";
 import { PlatformStore } from "../core/store.js";
@@ -9,8 +13,13 @@ import { type CliWorkerCommandResolver, createCliWorkerExecutor } from "./cliWor
 import { PlatformCoordinator } from "./coordinator.js";
 import { PlanService } from "./planService.js";
 import { ResourceClaimManager } from "./resourceClaims.js";
-import { ResourceSetRegistry } from "./resourceSetRegistry.js";
+import { type ProviderEnabledResolver, ResourceSetRegistry } from "./resourceSetRegistry.js";
 import type { ExternalWorkerExecutor } from "./taskRunner.js";
+import {
+  type GateOptionResolver,
+  type GateSelectionValidator,
+  WorkflowNodeRegistry,
+} from "./workflowNodeRegistry.js";
 
 export * from "./adapterRegistry.js";
 export * from "./bundleBuilder.js";
@@ -21,6 +30,7 @@ export * from "./resourceClaims.js";
 export * from "./resourceSetRegistry.js";
 export * from "./scheduler.js";
 export * from "./taskRunner.js";
+export * from "./workflowNodeRegistry.js";
 
 export interface PlatformRuntime {
   repoRoot: string;
@@ -32,6 +42,8 @@ export interface PlatformRuntime {
   adapters: AdapterRegistry;
   claims: ResourceClaimManager;
   resourceSets: ResourceSetRegistry;
+  workflowNodes: WorkflowNodeRegistry;
+  listGameEngines(): GameEngineDescriptor[];
   planService: PlanService;
   coordinator: PlatformCoordinator;
   close(): Promise<void>;
@@ -46,6 +58,11 @@ export function createPlatformRuntime(options: {
   resolveWorkerCommand?: CliWorkerCommandResolver;
   executorLimits?: Record<string, number>;
   resourceSets?: import("../contracts/index.js").ResourceSet[];
+  resolveProviderEnabled?: ProviderEnabledResolver;
+  workflowNodes?: WorkflowNodeRegistry;
+  listGameEngines?: () => GameEngineDescriptor[];
+  resolveGateOptions?: GateOptionResolver;
+  validateGateSelection?: GateSelectionValidator;
   ownerId?: string;
   daemonScriptPath?: string;
 }): PlatformRuntime {
@@ -58,11 +75,17 @@ export function createPlatformRuntime(options: {
     const workspaces = new WorkspaceRegistry(store);
     const adapters = new AdapterRegistry();
     const claims = new ResourceClaimManager(store);
-    const resourceSets = new ResourceSetRegistry((provider) =>
-      provider.adapterId ? adapters.get(provider.adapterId) : undefined,
+    const resourceSets = new ResourceSetRegistry(
+      (provider) => (provider.adapterId ? adapters.get(provider.adapterId) : undefined),
+      [],
+      options.resolveProviderEnabled,
     );
     for (const set of options.resourceSets ?? []) resourceSets.register(set);
-    const planService = new PlanService(store);
+    const workflowNodes = options.workflowNodes ?? new WorkflowNodeRegistry({ repoRoot, dataRoot });
+    const planService = new PlanService(store, {
+      workflowNodes,
+      validateGateSelection: options.validateGateSelection,
+    });
     for (const handler of options.workspaceHandlers ?? []) workspaces.register(handler);
     for (const adapter of options.adapters ?? []) adapters.register(adapter);
     for (const [id, limit] of Object.entries(options.executorLimits ?? {}))
@@ -76,6 +99,8 @@ export function createPlatformRuntime(options: {
       adapters,
       claims,
       resourceSets,
+      workflowNodes,
+      resolveGateOptions: options.resolveGateOptions,
       planService,
       workerExecutor:
         options.workerExecutor ??
@@ -94,6 +119,8 @@ export function createPlatformRuntime(options: {
       adapters,
       claims,
       resourceSets,
+      workflowNodes,
+      listGameEngines: options.listGameEngines ?? (() => []),
       planService,
       coordinator,
       close() {

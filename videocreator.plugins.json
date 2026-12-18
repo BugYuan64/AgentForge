@@ -355,6 +355,7 @@
       "id": "godot",
       "name": "Godot 4.x Headless & Runtime Engine Slot",
       "category": "game_engine",
+      "engineId": "godot4",
       "enabled": false,
       "required": false,
       "command": "godot",
@@ -367,7 +368,8 @@
     {
       "id": "godot-export-templates",
       "name": "Godot 4.x Export Templates Directory (Optional)",
-      "category": "game_engine",
+      "category": "game_engine_addon",
+      "parentToolId": "godot",
       "enabled": false,
       "required": false,
       "command": "",

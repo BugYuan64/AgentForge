@@ -8,6 +8,7 @@ import {
   loadProjectEnv,
   resolveCommandOnPath,
 } from "../../platform/config/index.js";
+import { ENGINE_SELECTION_POLICY } from "../../platform/contracts/workflowNode.js";
 import {
   type AgentsConfig,
   type AssetPackPlugin,
@@ -506,6 +507,7 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         id: "godot",
         name: "Godot 4.x Headless & Runtime Engine Slot",
         category: "game_engine",
+        engineId: "godot4",
         enabled: false,
         required: false,
         command: "godot",
@@ -517,7 +519,8 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
       {
         id: "godot-export-templates",
         name: "Godot 4.x Export Templates Directory (Optional)",
-        category: "game_engine",
+        category: "game_engine_addon",
+        parentToolId: "godot",
         enabled: false,
         required: false,
         command: "",
@@ -704,6 +707,13 @@ export function migratePluginRegistryV2ToV3(raw: unknown): PluginRegistryConfig 
   for (const tool of domainTools.values()) {
     if (!explicitToolIds.has(tool.id)) config[domainPoolForTool(tool)].push(tool);
   }
+  for (const tool of config.gameTools) {
+    if (tool.id === "godot") tool.engineId ??= "godot4";
+    if (tool.id === "godot-export-templates") {
+      if (tool.category === "game_engine") tool.category = "game_engine_addon";
+      tool.parentToolId ??= "godot";
+    }
+  }
   if (config.modelingTools.some((tool) => tool.id === "sculta-mcp")) {
     config.engines = config.engines.filter((engine) => engine.id !== "sculta-3d-companion");
   }
@@ -838,6 +848,45 @@ function probeMcpAvailability(
       ? `MCP launcher ready: ${command}`
       : `MCP command not found on PATH: ${command ?? "(unset)"}`,
   };
+}
+
+export function disabledParentToolDetail(
+  tool: ToolchainPlugin,
+  tools: readonly ToolchainPlugin[],
+): string | undefined {
+  const { parentToolId } = tool;
+  if (!parentToolId) return undefined;
+  if (tools.some((entry) => entry.id === parentToolId && entry.enabled === false)) {
+    return `Disabled because parent engine '${parentToolId}' is disabled in plugin registry`;
+  }
+  return undefined;
+}
+
+export function listGameEngineSummaries(
+  config: PluginRegistryConfig,
+  probes: PluginProbeItem[] = [],
+) {
+  const availableIds = new Set(
+    probes
+      .filter(
+        ({ category, available }) =>
+          available && (category === "gameTools" || category === "tools"),
+      )
+      .map(({ id }) => id),
+  );
+  const engines = config.gameTools
+    .filter((tool) => tool.category === "game_engine")
+    .map((tool) => ({
+      engineId: tool.engineId ?? tool.id,
+      toolId: tool.id,
+      name: tool.name,
+      enabled: tool.enabled,
+      available: tool.enabled && availableIds.has(tool.id),
+      addonToolIds: config.gameTools
+        .filter((addon) => addon.parentToolId === tool.id)
+        .map((addon) => addon.id),
+    }));
+  return { engineSelectionPolicy: ENGINE_SELECTION_POLICY, engines } as const;
 }
 
 export function probePluginRegistry(
@@ -999,9 +1048,15 @@ export function probePluginRegistry(
     });
   }
 
+  const tools = allDomainTools(config);
   for (const [pool, tool] of DOMAIN_TOOL_POOLS.flatMap((pool) =>
     config[pool].map((tool) => [pool, tool] as const),
   )) {
+    const parentDetail = disabledParentToolDetail(tool, tools);
+    if (parentDetail) {
+      probes.push({ ...disabledProbe(pool, tool.id), detail: parentDetail });
+      continue;
+    }
     if (!tool.enabled) {
       probes.push({
         category: pool,
@@ -1559,7 +1614,11 @@ export function syncActiveToolchain(
 ): void {
   const tools = Array.isArray(config) ? config : allDomainTools(config);
   defaultPlatformConfigContext.setConfiguredTools(
-    tools.map((tool) => ({ ...tool, command: toolCommand(repoRoot, tool) })),
+    tools.map((tool) => ({
+      ...tool,
+      enabled: tool.enabled && !disabledParentToolDetail(tool, tools),
+      command: toolCommand(repoRoot, tool),
+    })),
   );
 }
 

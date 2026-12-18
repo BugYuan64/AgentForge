@@ -6,6 +6,7 @@ import {
   ResourceClaimKeySchema,
   Sha256Schema,
 } from "./ids.js";
+import { CreationModeSchema, TaskControlGateSchema } from "./workflowNode.js";
 
 /**
  * Persisted lifecycle status for a task.
@@ -85,6 +86,8 @@ export const PlanTaskInputSchema = z.object({
   workspaceKind: WorkspaceKindSchema.default("custom"),
   workspaceId: EntityIdSchema.optional(),
   capability: CapabilityNameSchema,
+  nodeTypeId: EntityIdSchema.optional(),
+  controlGate: TaskControlGateSchema.optional(),
   inputArtifacts: z.array(TaskInputArtifactRefSchema).default([]),
   parameters: z.record(z.string(), z.unknown()).default({}),
   dependsOn: z.array(EntityIdSchema).default([]),
@@ -147,6 +150,7 @@ export const PlanSchema = z.object({
   title: z.string().min(1).max(140),
   revision: z.number().int().min(1).default(1),
   status: PlanStatusSchema.default("draft"),
+  creationMode: CreationModeSchema.optional(),
   templateId: EntityIdSchema.optional(),
   createdBy: z.string().min(1).max(80).default("external_brain"),
   createdAt: z.string(),

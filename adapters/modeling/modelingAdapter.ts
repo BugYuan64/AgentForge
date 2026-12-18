@@ -1,17 +1,10 @@
-import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  isToolDisabled,
-  ResourceDisabledError,
-  resolveRuntimeToolCommand,
-} from "../../platform/config/index.js";
 import type {
   AdapterEnvironmentProbe,
   AdapterPatchContext,
   AdapterTaskContext,
   AdapterTaskExecutionResult,
-  AdapterToolProbe,
   CapabilityDeclaration,
   CheckResult,
   CheckScope,
@@ -32,12 +25,18 @@ import {
 import { workspaceClaimKey } from "../../platform/core/workspaceRegistry.js";
 import { embedMaterial, embedMaterialBuffer } from "../../video/core/modelMaterial.js";
 import { findPreset, resolvePresetFile } from "../../video/core/presetCatalog.js";
+import { MODELING_GENERATE_CAPABILITY, MODELING_PROVIDER_IDS } from "./modelingProviders.js";
 import {
-  MODELING_PROVIDER_IDS,
-  type ModelingGenerateProviderId,
-  modelingGenerateProviderFromParameters,
-  selectedProviderId,
-} from "./modelingProviders.js";
+  blenderModelingCommand,
+  createDefaultModelingProviderRegistry,
+  finiteTuple,
+  type ModelingProviderRegistry,
+  probeModelingTool,
+  runModelingTool,
+  stringParameter,
+} from "./providerRegistry.js";
+
+export { buildProceduralGlbBox } from "./providerRegistry.js";
 
 type Vector3 = [number, number, number];
 
@@ -83,12 +82,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-}
-
-function finiteTuple(value: unknown, length: number): value is number[] {
-  return (
-    Array.isArray(value) && value.length === length && Array.from(value).every(Number.isFinite)
-  );
 }
 
 function isIndex(value: unknown, length: number): value is number {
@@ -214,267 +207,6 @@ function inspectMeshes(document: Record<string, unknown>, report: GlbInspectionR
   if (report.hasBounds) report.bounds = bounds;
 }
 
-interface BoxOptions {
-  name?: string;
-  size?: Vector3;
-  baseColorFactor?: [number, number, number, number];
-  metallicFactor?: number;
-  roughnessFactor?: number;
-}
-
-export function buildProceduralGlbBox({
-  name = "Box",
-  size = [1, 1, 1],
-  baseColorFactor = [0.8, 0.8, 0.8, 1],
-  metallicFactor = 0,
-  roughnessFactor = 0.5,
-}: BoxOptions = {}): Buffer {
-  if (!finiteTuple(size, 3)) throw new Error("Box size must contain three finite dimensions");
-  const half = (value: number) => Math.fround(value / 2);
-  const [x, y, z] = [half(size[0]), half(size[1]), half(size[2])] as const;
-  if ([x, y, z].some((value) => !Number.isFinite(value) || value <= 0)) {
-    throw new Error("Box dimensions must produce positive, finite Float32 half-extents");
-  }
-  if (
-    !finiteTuple(baseColorFactor, 4) ||
-    [...baseColorFactor, metallicFactor, roughnessFactor].some(
-      (value) => !Number.isFinite(value) || value < 0 || value > 1,
-    )
-  ) {
-    throw new Error("Box material factors must be finite numbers in [0, 1]");
-  }
-
-  const corners: Vector3[] = [
-    [-x, -y, -z],
-    [x, -y, -z],
-    [x, y, -z],
-    [-x, y, -z],
-    [-x, -y, z],
-    [x, -y, z],
-    [x, y, z],
-    [-x, y, z],
-  ];
-  // Each face uses counterclockwise winding and its own normals and UVs.
-  const faces = [
-    { corners: [0, 3, 2, 1], normal: [0, 0, -1] },
-    { corners: [4, 5, 6, 7], normal: [0, 0, 1] },
-    { corners: [0, 4, 7, 3], normal: [-1, 0, 0] },
-    { corners: [1, 2, 6, 5], normal: [1, 0, 0] },
-    { corners: [0, 1, 5, 4], normal: [0, -1, 0] },
-    { corners: [3, 7, 6, 2], normal: [0, 1, 0] },
-  ];
-  const uvs = [
-    [0, 0],
-    [1, 0],
-    [1, 1],
-    [0, 1],
-  ];
-  const vertexCount = 24;
-  const indexCount = 36;
-  const vertexStride = 32;
-  const indexOffset = vertexCount * vertexStride;
-  const bin = Buffer.alloc(indexOffset + indexCount * 2);
-  for (const [faceIndex, face] of faces.entries()) {
-    const firstVertex = faceIndex * 4;
-    for (const [index, corner] of face.corners.entries()) {
-      const vertex = [...corners[corner]!, ...face.normal, ...uvs[index]!];
-      for (const [component, value] of vertex.entries()) {
-        bin.writeFloatLE(value, (firstVertex + index) * vertexStride + component * 4);
-      }
-    }
-    for (const [index, offset] of [0, 1, 2, 0, 2, 3].entries()) {
-      bin.writeUInt16LE(firstVertex + offset, indexOffset + (faceIndex * 6 + index) * 2);
-    }
-  }
-
-  const document = {
-    asset: { version: "2.0" },
-    scene: 0,
-    scenes: [{ nodes: [0] }],
-    nodes: [{ name, mesh: 0 }],
-    meshes: [
-      {
-        name,
-        primitives: [
-          { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 },
-        ],
-      },
-    ],
-    materials: [{ pbrMetallicRoughness: { baseColorFactor, metallicFactor, roughnessFactor } }],
-    accessors: [
-      {
-        bufferView: 0,
-        componentType: 5126,
-        count: vertexCount,
-        type: "VEC3",
-        min: [-x, -y, -z],
-        max: [x, y, z],
-      },
-      { bufferView: 0, byteOffset: 12, componentType: 5126, count: vertexCount, type: "VEC3" },
-      { bufferView: 0, byteOffset: 24, componentType: 5126, count: vertexCount, type: "VEC2" },
-      {
-        bufferView: 1,
-        componentType: 5123,
-        count: indexCount,
-        type: "SCALAR",
-        min: [0],
-        max: [vertexCount - 1],
-      },
-    ],
-    bufferViews: [
-      { buffer: 0, byteLength: indexOffset, byteStride: vertexStride, target: 34962 },
-      { buffer: 0, byteOffset: indexOffset, byteLength: bin.length - indexOffset, target: 34963 },
-    ],
-    buffers: [{ byteLength: bin.length }],
-  };
-  const json = Buffer.from(JSON.stringify(document));
-  const padding = Buffer.alloc((4 - (json.length % 4)) % 4, 0x20);
-  const header = Buffer.alloc(20);
-  header.write("glTF", 0);
-  header.writeUInt32LE(2, 4);
-  header.writeUInt32LE(header.length + json.length + padding.length + 8 + bin.length, 8);
-  header.writeUInt32LE(json.length + padding.length, 12);
-  header.write("JSON", 16);
-  const binHeader = Buffer.alloc(8);
-  binHeader.writeUInt32LE(bin.length, 0);
-  binHeader.write("BIN\0", 4);
-  return Buffer.concat([header, json, padding, binHeader, bin]);
-}
-
-interface ToolCommand {
-  filename: string;
-  args: string[];
-  resolvedPath: string;
-}
-
-function findToolCommand(command: string): ToolCommand {
-  const hasDirectory = path.dirname(command) !== ".";
-  const directories = hasDirectory ? [""] : (process.env.PATH ?? "").split(path.delimiter);
-  const extensions =
-    process.platform === "win32" && !path.extname(command) ? [".exe", ".com", ".cmd"] : [""];
-  for (const directory of directories) {
-    if (!hasDirectory && !directory) continue;
-    for (const extension of extensions) {
-      const filename = path.resolve(directory, command + extension);
-      if (!fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) continue;
-      if (process.platform === "win32" && /\.cmd$/i.test(filename)) {
-        // Resolve the npm Sculta launcher without invoking cmd.exe or interpolating task arguments.
-        const bin = path.basename(filename, ".cmd");
-        if (bin !== "sculta" && bin !== "sculta-mcp") continue;
-        const entry = path.join(
-          path.dirname(filename),
-          "node_modules",
-          "sculta-3d",
-          "bin",
-          `${bin}.mjs`,
-        );
-        if (fs.statSync(entry, { throwIfNoEntry: false })?.isFile()) {
-          return { filename: process.execPath, args: [entry], resolvedPath: filename };
-        }
-        continue;
-      }
-      try {
-        fs.accessSync(filename, fs.constants.X_OK);
-        return { filename, args: [], resolvedPath: filename };
-      } catch {
-        // Keep searching PATH for an executable copy.
-      }
-    }
-  }
-  return { filename: command, args: [], resolvedPath: command };
-}
-
-const mcpInitialize = JSON.stringify({
-  jsonrpc: "2.0",
-  id: 1,
-  method: "initialize",
-  params: {
-    protocolVersion: "2024-11-05",
-    capabilities: {},
-    clientInfo: { name: "modeling-probe", version: "1" },
-  },
-});
-
-function probeTool(toolId: string, command: ToolCommand, mcp = false): AdapterToolProbe {
-  const result = spawnSync(command.filename, [...command.args, ...(mcp ? [] : ["--version"])], {
-    encoding: "utf8",
-    input: mcp ? `${mcpInitialize}\n` : "",
-    timeout: 5000,
-    windowsHide: true,
-  });
-  let version: string | undefined;
-  if (result.status === 0) {
-    const firstLine = (result.stdout.trim() || result.stderr.trim()).split(/\r?\n/, 1)[0];
-    if (mcp && firstLine) {
-      try {
-        const response = record(JSON.parse(firstLine));
-        const serverInfo = record(record(response?.result)?.serverInfo);
-        if (typeof serverInfo?.version === "string") version = serverInfo.version;
-      } catch {
-        // An invalid handshake leaves the MCP server unavailable.
-      }
-    } else {
-      version = firstLine || undefined;
-    }
-  }
-  const available = result.status === 0 && (!mcp || Boolean(version));
-  return {
-    toolId,
-    available,
-    required: false,
-    version,
-    resolvedPath: available ? command.resolvedPath : undefined,
-    detail: available
-      ? (version ?? "Version command succeeded")
-      : result.error?.message || result.stderr?.trim() || `Probe failed (exit ${result.status})`,
-  };
-}
-
-function runTool(
-  command: ToolCommand,
-  args: string[],
-  context: AdapterTaskContext,
-  stdin?: string,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      command.filename,
-      [...command.args, ...args],
-      {
-        cwd: context.stagingDir,
-        signal: context.signal,
-        timeout: context.task.budget.timeoutSec * 1000,
-        windowsHide: true,
-        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          reject(
-            new Error(
-              `${path.basename(command.resolvedPath)} failed: ${stderr.trim() || error.message}`,
-              { cause: error },
-            ),
-          );
-        } else {
-          resolve([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
-        }
-      },
-    );
-    child.stdin?.on("error", () => {
-      // Process exit and launch failures are reported by execFile's callback.
-    });
-    child.stdin?.end(stdin);
-  });
-}
-
-function stringParameter(parameters: Record<string, unknown>, key: string): string | undefined {
-  const value = parameters[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value.trim())
-    throw new Error(`${key} must be a non-empty string`);
-  return value;
-}
-
 function integerParameter(
   parameters: Record<string, unknown>,
   key: string,
@@ -506,7 +238,22 @@ export class ModelingDomainAdapter implements DomainAdapter {
   readonly id = "modeling";
   readonly workspaceKind = "modeling" as const;
 
-  constructor(private readonly deps: { repoRoot: string; dataRoot: string }) {}
+  private readonly providerRegistry: ModelingProviderRegistry;
+
+  constructor(
+    private readonly deps: {
+      repoRoot: string;
+      dataRoot: string;
+      providerRegistry?: ModelingProviderRegistry;
+    },
+  ) {
+    this.providerRegistry = deps.providerRegistry ?? createDefaultModelingProviderRegistry();
+  }
+
+  inferProviderId(task: PlanTaskRecord): string | undefined {
+    if (task.capability !== MODELING_GENERATE_CAPABILITY) return undefined;
+    return this.providerRegistry.inferProviderId(task.parameters);
+  }
 
   private workspaceId(project: CreationProject, task: PlanTaskRecord): string {
     return EntityIdSchema.parse(
@@ -647,36 +394,11 @@ export class ModelingDomainAdapter implements DomainAdapter {
   }
 
   probe(): AdapterEnvironmentProbe {
-    const blenderProbe: AdapterToolProbe = isToolDisabled("blender-3d")
-      ? {
-          toolId: "blender-3d",
-          available: false,
-          required: false,
-          detail: "Resource 'blender-3d' is disabled in plugin registry (enabled: false)",
-        }
-      : probeTool("blender-3d", this.blenderCommand());
-    const scultaDisabled = isToolDisabled("sculta-mcp");
-    const scultaCliProbe: AdapterToolProbe = scultaDisabled
-      ? {
-          toolId: "sculta",
-          available: false,
-          required: false,
-          detail: "Resource 'sculta-mcp' is disabled in plugin registry (enabled: false)",
-        }
-      : probeTool("sculta", findToolCommand("sculta"));
-    const scultaMcpProbe: AdapterToolProbe = scultaDisabled
-      ? {
-          toolId: "sculta-mcp",
-          available: false,
-          required: false,
-          detail: "Resource 'sculta-mcp' is disabled in plugin registry (enabled: false)",
-        }
-      : probeTool("sculta-mcp", findToolCommand("sculta-mcp"), true);
     return {
       adapterId: this.id,
       workspaceKind: this.workspaceKind,
       available: true,
-      tools: [blenderProbe, scultaCliProbe, scultaMcpProbe],
+      tools: this.providerRegistry.probeAllTools({ repoRoot: this.deps.repoRoot }),
       capabilities: this.capabilities(),
       notes:
         "Preset assembly, material embedding, GLB inspection and procedural meshes run locally.",
@@ -838,10 +560,6 @@ export class ModelingDomainAdapter implements DomainAdapter {
     };
   }
 
-  private blenderCommand(): ToolCommand {
-    return findToolCommand(resolveRuntimeToolCommand("blender-3d", "blender"));
-  }
-
   private presetGlb(presetId: string): string {
     const { repoRoot } = this.deps;
     const model = findPreset(repoRoot, "models", presetId);
@@ -872,35 +590,11 @@ export class ModelingDomainAdapter implements DomainAdapter {
     const { parameters, capability } = context.task;
     const presetId = stringParameter(parameters, "presetModelId");
     const materialId = stringParameter(parameters, "materialId");
-    const scultaScript = stringParameter(parameters, "scultaScript");
-    const explicitProvider = selectedProviderId(context.task);
-    const assignedProviderId = context.attempt.providerId ?? context.task.executorPolicy.providerId;
-    const inferredProvider = modelingGenerateProviderFromParameters(parameters);
-    // A resource-set scheduler may auto-select a specialized adapter (for example
-    // Sculta) even when the task parameters explicitly ask for procedural geometry.
-    // Honor the parameter contract unless the caller explicitly selected a provider.
-    const explicitInputIntent =
-      parameters.source === "procedural" ||
-      parameters.scultaScript !== undefined ||
-      parameters.bpyScript !== undefined;
-    const presetIntent = presetId !== undefined;
-    const provider =
-      explicitProvider ??
-      (explicitInputIntent
-        ? inferredProvider
-        : presetIntent
-          ? MODELING_PROVIDER_IDS.builtin
-          : assignedProviderId !== undefined
-            ? (assignedProviderId as ModelingGenerateProviderId)
-            : inferredProvider);
-    if (
-      assignedProviderId !== undefined &&
-      explicitProvider === undefined &&
-      (parameters.scultaScript !== undefined || parameters.bpyScript !== undefined) &&
-      inferredProvider !== provider
-    ) {
+    stringParameter(parameters, "scultaScript");
+    if (parameters.providerId !== undefined && typeof parameters.providerId !== "string") {
+      const ids = this.providerRegistry.list().map((module) => module.providerId);
       throw new Error(
-        `Selected modeling provider '${provider}' cannot run parameters intended for '${inferredProvider}'; add requiredFeatures or request the matching provider`,
+        `Unknown modeling provider '${String(parameters.providerId)}'. Expected one of: ${ids.join(", ")}`,
       );
     }
     const stagedInputGlb =
@@ -924,18 +618,7 @@ export class ModelingDomainAdapter implements DomainAdapter {
     if (capability !== "modeling.apply_material" && materialId && !presetId) {
       throw new Error("materialId requires presetModelId");
     }
-    if (
-      capability === "modeling.generate_glb" &&
-      provider === MODELING_PROVIDER_IDS.blender &&
-      !stringParameter(parameters, "bpyScript") &&
-      !stringParameter(parameters, "scultaScript") &&
-      !stringParameter(parameters, "presetModelId")
-    ) {
-      throw new Error(
-        "Blender modeling provider requires bpyScript, a presetModelId, or a compatible source parameter",
-      );
-    }
-    const { repoRoot } = this.deps;
+    const { repoRoot, dataRoot } = this.deps;
     const output = resolveContainedPlatformPath(root, filename);
     const temporary = resolveContainedPlatformPath(root, `${platformShortId("model")}.glb`);
     let logs: string | undefined;
@@ -959,55 +642,38 @@ export class ModelingDomainAdapter implements DomainAdapter {
         } else {
           fs.copyFileSync(this.presetGlb(presetId), temporary, fs.constants.COPYFILE_EXCL);
         }
-      } else if (provider === MODELING_PROVIDER_IDS.sculta) {
-        if (isToolDisabled("sculta-mcp")) {
-          throw new ResourceDisabledError("modelingTools", "sculta-mcp");
-        }
-        if (!scultaScript) throw new Error("Sculta modeling provider requires scultaScript");
-        const command = findToolCommand("sculta");
-        if (!probeTool("sculta", command).available)
-          throw new Error("Tool unavailable: sculta CLI");
-        logs = await runTool(
-          command,
-          ["eval", "--scene", "--out", temporary, "-"],
-          context,
-          scultaScript,
-        );
-      } else if (provider === MODELING_PROVIDER_IDS.blender) {
-        const bpyScript = stringParameter(parameters, "bpyScript");
-        if (!bpyScript) throw new Error("Blender modeling provider requires bpyScript");
-        const command = this.blenderCommand();
-        if (!probeTool("blender-3d", command).available)
-          throw new Error("Tool unavailable: blender-3d");
-        const scriptPath = resolveContainedPlatformPath(root, "provider-script.py");
-        atomicWritePlatformFile(root, scriptPath, bpyScript);
-        logs = await runTool(
-          command,
-          [
-            "--background",
-            "--factory-startup",
-            "--disable-autoexec",
-            "--python-exit-code",
-            "1",
-            "--python",
-            scriptPath,
-            "--",
-            "--output",
-            temporary,
-          ],
-          context,
-        );
-        if (!fs.statSync(temporary, { throwIfNoEntry: false })?.isFile()) {
-          throw new Error("Blender modeling script did not write the target GLB");
-        }
       } else {
-        const { size, baseColorFactor, metallicFactor, roughnessFactor } = parameters as BoxOptions;
-        const name = stringParameter(parameters, "name");
-        fs.writeFileSync(
-          temporary,
-          buildProceduralGlbBox({ name, size, baseColorFactor, metallicFactor, roughnessFactor }),
-          { flag: "wx" },
-        );
+        const explicitProvider = context.task.executorPolicy.providerId ?? parameters.providerId;
+        const assignedProviderId = context.attempt.providerId;
+        const inferredProvider = this.providerRegistry.inferProviderId(parameters);
+        // A scheduler may choose a specialized provider even for an explicit procedural box.
+        // Honor procedural input unless the caller explicitly selected a provider.
+        const procedural =
+          parameters.source === "procedural" && inferredProvider === MODELING_PROVIDER_IDS.builtin;
+        const provider =
+          explicitProvider ??
+          (procedural ? inferredProvider : (assignedProviderId ?? inferredProvider));
+        const module = this.providerRegistry.get(provider);
+        if (!module) throw new Error(`Unsupported modeling provider '${provider}'`);
+        if (
+          assignedProviderId !== undefined &&
+          explicitProvider === undefined &&
+          inferredProvider !== MODELING_PROVIDER_IDS.builtin &&
+          assignedProviderId !== inferredProvider
+        ) {
+          throw new Error(
+            `Selected modeling provider '${assignedProviderId}' cannot run parameters intended for '${inferredProvider}'; add requiredFeatures or request the matching provider`,
+          );
+        }
+        const res = await module.generateGlb({
+          repoRoot,
+          dataRoot,
+          taskContext: context,
+          root,
+          temporaryGlbPath: temporary,
+          presetGlb: (id) => this.presetGlb(id),
+        });
+        logs = res.logs;
       }
       context.signal.throwIfAborted();
       const report = inspectGlbFile(temporary);
@@ -1024,8 +690,8 @@ export class ModelingDomainAdapter implements DomainAdapter {
     root: string,
     filename: string,
   ): Promise<string> {
-    const command = this.blenderCommand();
-    if (!probeTool("blender-3d", command).available)
+    const command = blenderModelingCommand();
+    if (!probeModelingTool("blender-3d", command).available)
       throw new Error("Tool unavailable: blender-3d");
     const input = this.inputGlb(context);
     const { parameters } = context.task;
@@ -1061,7 +727,7 @@ export class ModelingDomainAdapter implements DomainAdapter {
     }
     if (parameters.transparent === true) args.push("--transparent");
     try {
-      const logs = await runTool(command, args, context);
+      const logs = await runModelingTool(command, args, context);
       context.signal.throwIfAborted();
       const png = fs.readFileSync(temporary);
       if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {

@@ -417,6 +417,9 @@ export const ProjectStatusSchema = z.enum([
 ]);
 export type ProjectStatus = z.infer<typeof ProjectStatusSchema>;
 
+export const VideoCreationModeSchema = z.enum(["direct_generate", "guided_debug"]);
+export type VideoCreationMode = z.infer<typeof VideoCreationModeSchema>;
+
 export const ProjectStateSchema = z.object({
   id: ProjectIdSchema,
   name: z.string().min(1).max(120),
@@ -428,6 +431,7 @@ export const ProjectStateSchema = z.object({
   storyboardHash: z.string().length(64),
   contentHash: z.string().length(64),
   status: ProjectStatusSchema,
+  creationMode: VideoCreationModeSchema.optional(),
   storyboard: StoryboardSchema,
   assets: z.array(AssetRecordSchema).default([]),
   customShots: z

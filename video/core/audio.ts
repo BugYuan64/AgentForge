@@ -790,6 +790,7 @@ export interface CliTtsOptions {
   command: string;
   args?: string[];
   defaultVoice?: string;
+  repoRoot?: string;
 }
 
 function isCaptionEntry(value: unknown): value is CaptionEntry {
@@ -824,6 +825,7 @@ export class CliTtsProvider implements TtsProvider {
   private readonly command: string;
   private readonly args: string[];
   private readonly defaultVoice?: string;
+  private readonly repoRoot?: string;
 
   constructor(options: CliTtsOptions) {
     if (!options.command?.trim()) {
@@ -833,6 +835,7 @@ export class CliTtsProvider implements TtsProvider {
     this.command = options.command;
     this.args = options.args ? [...options.args] : [];
     this.defaultVoice = options.defaultVoice;
+    this.repoRoot = options.repoRoot;
   }
 
   async synthesize(text: string, options?: TtsSynthesizeOptions): Promise<SynthesizedAudio> {
@@ -864,6 +867,7 @@ export class CliTtsProvider implements TtsProvider {
       let stdoutBuffer: Buffer | undefined;
       try {
         const raw = execFileSync(this.command, argv, {
+          cwd: this.repoRoot,
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],
           timeout: 60_000,

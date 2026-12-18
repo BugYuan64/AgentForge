@@ -1,0 +1,502 @@
+import fs from "node:fs";
+import path from "node:path";
+import { ResourceDisabledError } from "../config/runtimeContext.js";
+import {
+  type ControlGateOption,
+  type Plan,
+  type PlanTaskDefinition,
+  type PlanTaskRecord,
+  type TaskControlGate,
+  type TaskControlGateInput,
+  TaskControlGateSchema,
+  type WorkflowNodeDefinition,
+  type WorkflowNodeDefinitionInput,
+  WorkflowNodeDefinitionSchema,
+  type WorkflowNodeDomain,
+  WorkflowNodeEnableApprovalError,
+  type WorkflowNodeEnableChange,
+  type WorkflowNodeOverrideEntry,
+  type WorkflowNodeOverrideFile,
+  WorkflowNodeOverrideFileSchema,
+  type WorkflowNodeStage,
+} from "../contracts/index.js";
+import { atomicWritePlatformFile, resolveContainedPlatformPath } from "../core/paths.js";
+
+export const WORKFLOW_DECISION_GATE_CAPABILITY = "workflow.decision_gate" as const;
+export const WORKFLOW_LOCAL_OVERRIDE_FILENAME = "videocreator.workflows.local.json" as const;
+
+export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
+  [
+    {
+      id: "node.ideation.proposals",
+      name: "Choose a creative proposal",
+      domain: "cross_domain",
+      stage: "ideation",
+      kind: "decision_gate",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      controlGate: {
+        optionSource: "proposals_bundle",
+        selectionCardinality: "single",
+        autoStrategy: "recommended_proposal",
+        promptHint:
+          "Review >=3 distinct creative proposals differing in style and flow structure and select or blend one.",
+      },
+    },
+    {
+      id: "node.image.select_provider",
+      name: "Select image provider",
+      domain: "image",
+      stage: "setup",
+      kind: "decision_gate",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      resourceSetId: "image.generate_reference",
+      requiredPools: ["imageProviders"],
+      controlGate: {
+        optionSource: "resource_pool",
+        poolKey: "imageProviders",
+        selectionCardinality: "single",
+        autoStrategy: "highest_priority_enabled",
+        promptHint: "Select an enabled image generation provider.",
+      },
+    },
+    {
+      id: "node.video.scene_reference_sheet",
+      name: "Review scene reference sheet",
+      domain: "video",
+      stage: "reference",
+      kind: "hybrid",
+      controllable: true,
+      capability: "video.render_still",
+      requiredPools: ["imageProviders"],
+      defaultSkills: ["diffusion-reference", "narrative-storytelling"],
+      controlGate: {
+        optionSource: "artifact_review",
+        selectionCardinality: "single",
+        autoStrategy: "auto_approve_if_qc_pass",
+        promptHint:
+          "Inspect the scene reference sheet and approve visual consistency before coding shots.",
+      },
+    },
+    {
+      id: "node.audio.select_tts",
+      name: "Select voiceover provider and voice",
+      domain: "video",
+      stage: "audio",
+      kind: "decision_gate",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      resourceSetId: "audio.tts_synthesize",
+      requiredPools: ["audioTools"],
+      defaultSkills: ["audio-tts-captions"],
+      controlGate: {
+        optionSource: "resource_pool",
+        poolKey: "audioTools",
+        toolCategory: "tts",
+        selectionCardinality: "single",
+        autoStrategy: "highest_priority_enabled",
+        promptHint: "Select an enabled TTS voiceover provider and voice.",
+      },
+    },
+    {
+      id: "node.video.storyboard_lock",
+      name: "Confirm storyboard",
+      domain: "video",
+      stage: "authoring",
+      kind: "hybrid",
+      controllable: true,
+      capability: "video.render_still",
+      defaultSkills: ["narrative-storytelling", "custom-shot-authoring"],
+      controlGate: {
+        optionSource: "artifact_review",
+        selectionCardinality: "single",
+        autoStrategy: "use_default_option",
+        promptHint: "Confirm storyboard pacing, visual drivers, and subtitle style.",
+      },
+    },
+    {
+      id: "node.video.render_preview_sheet",
+      name: "Review preview sheet",
+      domain: "video",
+      stage: "preview",
+      kind: "hybrid",
+      controllable: true,
+      capability: "video.render_still",
+      controlGate: {
+        optionSource: "artifact_review",
+        selectionCardinality: "single",
+        autoStrategy: "auto_approve_if_qc_pass",
+        promptHint: "Review multi-shot preview sheet before final render.",
+      },
+    },
+    {
+      id: "node.video.render_final",
+      name: "Render final video",
+      domain: "video",
+      stage: "render",
+      kind: "task",
+      capability: "video.render_final",
+      resourceSetId: "video.render_output",
+      requiredPools: ["mediaTools", "browserCapture", "engines"],
+    },
+    {
+      id: "node.image.render_template",
+      name: "Render image template",
+      domain: "image",
+      stage: "render",
+      kind: "task",
+      capability: "image.render_template",
+      resourceSetId: "image.typeset",
+      requiredPools: ["browserCapture"],
+      defaultSkills: ["visual-series-designer"],
+    },
+    {
+      id: "node.modeling.select_provider",
+      name: "Select modeling provider",
+      domain: "modeling",
+      stage: "setup",
+      kind: "decision_gate",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      requiredPools: ["modelingTools"],
+      controlGate: {
+        optionSource: "resource_pool",
+        poolKey: "modelingTools",
+        selectionCardinality: "single",
+        autoStrategy: "highest_priority_enabled",
+        promptHint:
+          "Select the modeling engine(s) or procedural route from enabled modeling tools.",
+      },
+    },
+    {
+      id: "node.modeling.generate_glb",
+      name: "Generate GLB model",
+      domain: "modeling",
+      stage: "authoring",
+      kind: "task",
+      capability: "modeling.generate_glb",
+      resourceSetId: "modeling.generate_model",
+      requiredPools: ["modelingTools"],
+      defaultSkills: ["3d-blender-modeling", "3d-sculta-showcase"],
+    },
+    {
+      id: "node.modeling.material_and_still",
+      name: "Render textured model still",
+      domain: "modeling",
+      stage: "render",
+      kind: "task",
+      capability: "modeling.render_still",
+      resourceSetId: "modeling.render_still",
+      requiredPools: ["modelingTools"],
+      defaultSkills: ["3d-blender-modeling"],
+    },
+    {
+      id: "node.game.select_engine",
+      name: "Select game engine",
+      domain: "game",
+      stage: "setup",
+      kind: "decision_gate",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      requiredPools: ["gameTools"],
+      controlGate: {
+        optionSource: "resource_pool",
+        poolKey: "gameTools",
+        toolCategory: "game_engine",
+        selectionCardinality: "single",
+        autoStrategy: "highest_priority_enabled",
+        promptHint: "Select the single game engine for this workspace from enabled engines.",
+      },
+    },
+    {
+      id: "node.game.scaffold",
+      name: "Scaffold game workspace",
+      domain: "game",
+      stage: "authoring",
+      kind: "task",
+      capability: "game.godot.scaffold",
+      resourceSetId: "game.godot.scaffold",
+      requiredPools: ["gameTools"],
+      defaultSkills: ["game-godot-4"],
+    },
+    {
+      id: "node.game.import_glb",
+      name: "Import GLB into game",
+      domain: "game",
+      stage: "reference",
+      kind: "task",
+      capability: "game.godot.import_asset",
+      resourceSetId: "game.godot.import_asset",
+      requiredPools: ["gameTools"],
+      defaultSkills: ["game-godot-4"],
+    },
+    {
+      id: "node.game.author_scripts",
+      name: "Author game scripts",
+      domain: "game",
+      stage: "authoring",
+      kind: "task",
+      capability: "game.godot.write_script",
+      resourceSetId: "game.godot.write_script",
+      requiredPools: ["gameTools"],
+      defaultSkills: ["game-godot-4"],
+    },
+    {
+      id: "node.game.headless_verify",
+      name: "Verify game in headless mode",
+      domain: "game",
+      stage: "qc",
+      kind: "task",
+      capability: "game.godot.headless_check",
+      resourceSetId: "game.godot.logic_check",
+      requiredPools: ["gameTools"],
+      defaultSkills: ["game-godot-4"],
+    },
+    {
+      id: "node.game.visual_capture",
+      name: "Capture game visuals",
+      domain: "game",
+      stage: "preview",
+      kind: "task",
+      capability: "game.godot.visual_capture",
+      resourceSetId: "game.godot.visual_capture",
+      requiredPools: ["gameTools"],
+      defaultSkills: ["game-godot-4"],
+    },
+    {
+      id: "node.qc.final_verify",
+      name: "Verify final deliverable",
+      domain: "cross_domain",
+      stage: "qc",
+      kind: "task",
+      capability: "video.verify_qc",
+      defaultSkills: ["visual-qc-review"],
+    },
+  ] satisfies WorkflowNodeDefinitionInput[]
+).map((node) => WorkflowNodeDefinitionSchema.parse(node));
+
+export type GateOptionResolver = (
+  node: WorkflowNodeDefinition | undefined,
+  task: PlanTaskRecord,
+  plan: Plan,
+) => ControlGateOption[];
+
+export type GateSelectionValidator = (
+  node: WorkflowNodeDefinition | undefined,
+  task: PlanTaskRecord,
+  selectedOptionIds: string[],
+) => void;
+
+function applyOverrides(
+  base: Map<string, WorkflowNodeDefinition>,
+  file: WorkflowNodeOverrideFile,
+): Map<string, WorkflowNodeDefinition> {
+  const nodes = new Map(base);
+  for (const node of file.nodes) {
+    if (base.has(node.id)) throw new Error(`Workflow node '${node.id}' is already registered`);
+    nodes.set(node.id, { ...node, source: "local_override" });
+  }
+  for (const { id, $remove, ...changes } of file.overrides) {
+    const current = nodes.get(id);
+    // A runtime extension may register after the local configuration is loaded.
+    if (!current) continue;
+    if ($remove) {
+      if (current.source === "builtin")
+        throw new Error(`Cannot remove built-in workflow node '${id}'`);
+      nodes.delete(id);
+    } else {
+      nodes.set(id, WorkflowNodeDefinitionSchema.parse({ ...current, ...changes }));
+    }
+  }
+  return nodes;
+}
+
+export class WorkflowNodeRegistry {
+  private readonly repoRoot: string;
+  private readonly dataRoot?: string;
+  private readonly base = new Map<string, WorkflowNodeDefinition>();
+  private nodes: Map<string, WorkflowNodeDefinition>;
+  private local = WorkflowNodeOverrideFileSchema.parse({});
+
+  constructor(
+    options: {
+      repoRoot?: string;
+      dataRoot?: string;
+      initialNodes?: WorkflowNodeDefinition[];
+      loadLocalOverrides?: boolean;
+    } = {},
+  ) {
+    this.repoRoot = path.resolve(options.repoRoot ?? process.cwd());
+    this.dataRoot = options.dataRoot;
+    for (const initial of options.initialNodes ?? BUILT_IN_WORKFLOW_NODES) {
+      const node = WorkflowNodeDefinitionSchema.parse(initial);
+      this.base.set(node.id, node);
+    }
+    this.nodes = new Map(this.base);
+    if (options.loadLocalOverrides !== false && options.repoRoot) this.reloadLocalOverrides();
+  }
+
+  register(input: WorkflowNodeDefinitionInput): WorkflowNodeDefinition {
+    const node = WorkflowNodeDefinitionSchema.parse({ ...input, source: "runtime_plugin" });
+    if (this.base.has(node.id) || this.nodes.has(node.id)) {
+      throw new Error(`Workflow node '${node.id}' is already registered`);
+    }
+    const next = applyOverrides(new Map(this.base).set(node.id, node), this.local);
+    this.base.set(node.id, node);
+    this.nodes = next;
+    return this.get(node.id) ?? structuredClone(node);
+  }
+
+  get(nodeId: string): WorkflowNodeDefinition | undefined {
+    return structuredClone(this.nodes.get(nodeId));
+  }
+
+  list(
+    filter: {
+      domain?: WorkflowNodeDomain;
+      stage?: WorkflowNodeStage;
+      enabledOnly?: boolean;
+      controllableOnly?: boolean;
+    } = {},
+  ): WorkflowNodeDefinition[] {
+    return structuredClone(
+      [...this.nodes.values()].filter(
+        (node) =>
+          (!filter.domain || node.domain === filter.domain) &&
+          (!filter.stage || node.stage === filter.stage) &&
+          (!filter.enabledOnly || node.enabled) &&
+          (!filter.controllableOnly || node.controllable),
+      ),
+    );
+  }
+
+  resolveLocalOverridePath(repoRoot = this.repoRoot): string {
+    return resolveContainedPlatformPath(repoRoot, WORKFLOW_LOCAL_OVERRIDE_FILENAME);
+  }
+
+  private loadLocalFile(filename: string): string | undefined {
+    const content = fs.existsSync(filename) ? fs.readFileSync(filename, "utf8") : undefined;
+    const local = WorkflowNodeOverrideFileSchema.parse(
+      content === undefined ? {} : JSON.parse(content),
+    );
+    this.nodes = applyOverrides(this.base, local);
+    this.local = local;
+    return content;
+  }
+
+  reloadLocalOverrides(): void {
+    this.loadLocalFile(this.resolveLocalOverridePath());
+  }
+
+  detectEnableChanges(nextNodes: WorkflowNodeDefinition[]): WorkflowNodeEnableChange[] {
+    const next = new Map(nextNodes.map((node) => [node.id, node.enabled]));
+    const changes: WorkflowNodeEnableChange[] = [];
+    for (const id of new Set([...this.nodes.keys(), ...next.keys()])) {
+      const previousEnabled = this.nodes.get(id)?.enabled ?? null;
+      const requestedEnabled = next.get(id) ?? null;
+      if (previousEnabled === requestedEnabled || (previousEnabled === null && !requestedEnabled))
+        continue;
+      changes.push({
+        category: "workflowNodes",
+        id,
+        action:
+          requestedEnabled === null
+            ? "removed"
+            : previousEnabled === null
+              ? "added_enabled"
+              : "toggled",
+        previousEnabled,
+        requestedEnabled,
+      });
+    }
+    return changes;
+  }
+
+  patchLocalOverrides(patch: {
+    nodes?: WorkflowNodeDefinitionInput[];
+    overrides?: WorkflowNodeOverrideEntry[];
+    userApprovedEnableToggle?: boolean;
+    approvalNote?: string;
+    auditRoot?: string;
+  }): { nodes: WorkflowNodeDefinition[]; localOverridePath: string } {
+    const localOverridePath = this.resolveLocalOverridePath();
+    // Compare against the latest persisted flags even if another runtime just patched them.
+    const original = this.loadLocalFile(localOverridePath);
+    const nodes = new Map(this.local.nodes.map((node) => [node.id, node]));
+    const overrides = new Map<string, WorkflowNodeOverrideEntry>();
+    for (const entry of this.local.overrides) {
+      overrides.set(entry.id, { ...overrides.get(entry.id), ...entry });
+    }
+    for (const input of patch.nodes ?? []) {
+      nodes.set(
+        input.id,
+        WorkflowNodeDefinitionSchema.parse({ ...input, source: "local_override" }),
+      );
+      if (overrides.get(input.id)?.$remove) overrides.delete(input.id);
+    }
+    for (const entry of patch.overrides ?? []) {
+      overrides.set(entry.id, { ...overrides.get(entry.id), ...entry });
+    }
+    const local = WorkflowNodeOverrideFileSchema.parse({
+      nodes: [...nodes.values()],
+      overrides: [...overrides.values()],
+    });
+    const next = applyOverrides(this.base, local);
+    const changes = this.detectEnableChanges([...next.values()]);
+    const approvalNote = patch.approvalNote?.trim();
+    if (changes.length && (patch.userApprovedEnableToggle !== true || !approvalNote)) {
+      throw new WorkflowNodeEnableApprovalError(changes);
+    }
+
+    const timestamp = new Date().toISOString();
+    const lines = changes.map(({ requestedEnabled, ...change }) =>
+      JSON.stringify({ timestamp, ...change, nextEnabled: requestedEnabled, approvalNote }),
+    );
+    const auditRoot = patch.auditRoot ?? this.dataRoot ?? path.join(this.repoRoot, "data");
+    const root = path.dirname(localOverridePath);
+    fs.mkdirSync(root, { recursive: true });
+    const lockPath = `${localOverridePath}.lock`;
+    const lock = fs.openSync(lockPath, "wx");
+    try {
+      const latest = fs.existsSync(localOverridePath)
+        ? fs.readFileSync(localOverridePath, "utf8")
+        : undefined;
+      if (latest !== original) throw new Error("Workflow configuration changed. Reload and retry.");
+      atomicWritePlatformFile(root, localOverridePath, `${JSON.stringify(local, null, 2)}\n`);
+      if (lines.length) {
+        try {
+          const auditPath = resolveContainedPlatformPath(auditRoot, "registry-audit.jsonl");
+          fs.mkdirSync(auditRoot, { recursive: true });
+          fs.appendFileSync(auditPath, `${lines.join("\n")}\n`);
+        } catch (error) {
+          if (original === undefined) fs.rmSync(localOverridePath);
+          else atomicWritePlatformFile(root, localOverridePath, original);
+          throw error;
+        }
+      }
+      this.nodes = next;
+      this.local = local;
+    } finally {
+      fs.closeSync(lock);
+      fs.rmSync(lockPath, { force: true });
+    }
+    return { nodes: this.list(), localOverridePath };
+  }
+
+  hydrateTaskControlGate(
+    task: PlanTaskDefinition,
+    explicit: TaskControlGateInput | undefined = task.controlGate,
+  ): TaskControlGate | undefined {
+    const node = task.nodeTypeId ? this.nodes.get(task.nodeTypeId) : undefined;
+    if (task.nodeTypeId && !node) throw new Error(`Unknown workflow node '${task.nodeTypeId}'`);
+    if (node && !node.enabled) throw new ResourceDisabledError("workflowNodes", node.id);
+    if (!explicit && !(node?.controllable && node.controlGate)) return undefined;
+    return TaskControlGateSchema.parse({
+      ...node?.controlGate,
+      options: node?.controlGate?.defaultOptions ?? [],
+      ...explicit,
+      nodeTypeId: node?.id ?? explicit?.nodeTypeId,
+    });
+  }
+}

@@ -24,6 +24,8 @@ export class ResourceSelectionError extends Error {
 
 export type ResourceProviderResolver = (provider: ResourceProvider) => DomainAdapter | undefined;
 
+export type ProviderEnabledResolver = (provider: ResourceProvider, set: ResourceSet) => boolean;
+
 export interface ResolveResourceSetInput {
   capability: string;
   workspaceKind?: WorkspaceKind;
@@ -80,8 +82,16 @@ export class ResourceSetRegistry {
   constructor(
     private readonly resolveAdapter: ResourceProviderResolver,
     sets: ResourceSet[] = [],
+    private readonly resolveProviderEnabled?: ProviderEnabledResolver,
   ) {
     for (const raw of sets) this.register(raw);
+  }
+
+  private effectiveProvider(set: ResourceSet, provider: ResourceProvider): ResourceProvider {
+    const enabled = this.resolveProviderEnabled
+      ? this.resolveProviderEnabled(provider, set)
+      : provider.enabled;
+    return enabled === provider.enabled ? { ...provider } : { ...provider, enabled };
   }
 
   register(raw: ResourceSet): ResourceSet {
@@ -96,7 +106,7 @@ export class ResourceSetRegistry {
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((set) => ({
         ...set,
-        providers: set.providers.map((provider) => ({ ...provider })),
+        providers: set.providers.map((provider) => this.effectiveProvider(set, provider)),
       }));
   }
 
@@ -157,7 +167,7 @@ export class ResourceSetRegistry {
               !set.workspaceKind ||
               set.workspaceKind === input.workspaceKind),
         )
-        .flatMap((set) => set.providers),
+        .flatMap((set) => set.providers.map((provider) => this.effectiveProvider(set, provider))),
       input.probeSnapshot,
       true,
     );
@@ -166,7 +176,8 @@ export class ResourceSetRegistry {
       if (set.capability !== capability) continue;
       if (input.workspaceKind && set.workspaceKind && set.workspaceKind !== input.workspaceKind)
         continue;
-      for (const provider of set.providers) {
+      for (const rawProvider of set.providers) {
+        const provider = this.effectiveProvider(set, rawProvider);
         const adapter = this.resolveAdapter(provider);
         const reasons: string[] = [];
         const missingFeatures = request.requiredFeatures.filter(

@@ -79,9 +79,9 @@ export function modelingGenerateResourceSet(): ResourceSet {
   };
 }
 
-export function modelingResourceSets(): ResourceSet[] {
+export function modelingResourceSets(generateSetOverride?: ResourceSet): ResourceSet[] {
   return [
-    modelingGenerateResourceSet(),
+    generateSetOverride ?? modelingGenerateResourceSet(),
     {
       id: "modeling.apply_material",
       name: "GLB PBR material embedding",

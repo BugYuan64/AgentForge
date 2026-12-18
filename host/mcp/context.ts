@@ -180,7 +180,11 @@ export const VIDEO_CREATOR_MCP_INSTRUCTIONS = [
   "1. 3D Modeling, Material Assembly & Studio Stills: pair external 3D companions (sculta-mcp / blender-3d) with local models, PBR materials, HDRIs, render_blender_preset, modeling.generate_glb, and model_3d_showcase WebGL shots.",
   "2. Precision & Diffusion Imaging: use compile_prompt_blueprint (Track A static_visual / Track B cinematic_motion), render_image_template (exact auto-fit typography), render_shader(output='image'), capture_ui_page, style-anchors (import_reference + compare_with_reference), and optional generate_reference providers with role-isolated referenceImages.",
   "3. Programmatic Video, Web Recording & Audio: author projects with templates, 8 components, apply_shot_preset (TSX recipes), sandboxed write_custom_shot / write_shared_module, render_manim_scene, record_web_scene, sync_audio_timeline, LUT grading, and -14 LUFS loudness normalization.",
-  "4. Interactive Games (Godot 4.x / GDScript): scaffold projects, ingest immutable GLB models from modeling tasks, run headless import/script/logic checks, and keep graphical capture & version-matched export strictly verified (never fabricate passed when unavailable).",
+  "4. Interactive Games (Multi-Engine Pool): inspect platform_capabilities({ workspaceKind: 'game', includeWorkflowNodes: true }) -> gameEngines (primary game_engine entries separated from game_engine_addon dependencies). Confirm the single enabled engine for the workspace (currently godot4 -> game.godot.* independent resource sets), ingest immutable GLB models, and verify headless, graphical (unavailable on display failure vs failed on script error), and exact-template export boundaries.",
+  "",
+  "Dual Creation Modes (direct_generate vs guided_debug) & Extensible Workflow Nodes:",
+  "- If the user did not specify creationMode on a new creative kickoff (outside localized tweaks/bugfixes), ask first whether to run 'direct_generate' (autonomously choose optimal enabled resources/proposals and execute end-to-end through QC) or 'guided_debug' (plan from WorkflowNodeRegistry via videocreator://workflow-nodes and pause at every controllable decision gate—even when only one enabled resource exists—presenting concrete options and resolving each gate via plan_manage({ action: 'resolve_gate' })).",
+  "- Workflow nodes are extensible via WorkflowNodeRegistry and local videocreator.workflows.local.json (managed via plan_manage({ action: 'list_workflow_nodes' | 'configure_workflow_nodes' }) with Option B approval lock on node enabled changes).",
   "",
   "Dual-Speed Control Surface:",
   "- Direct Speed (direct tools): fast single-step authoring/rendering; when linked to a CreationProject, direct outputs also register as immutable CAS artifacts and bump project revision.",
@@ -197,7 +201,7 @@ export const VIDEO_CREATOR_MCP_INSTRUCTIONS = [
   "- Start with get_server_info, get_plugin_registry (summary default), platform_capabilities, and targeted preflight_check({ targets }) to verify candidate workers, companion MCPs, and media tools in ~1-2s.",
   "- Read built-in skills directly over MCP with read_skill({ skillId: 'videocreator-platform' }) and load progressive references on demand via read_skill({ skillId, relativePath }) or browse videocreator://skills before authoring.",
   "- Delegate isolated parallel work through worker_run (persisted async jobs, Codex -p vc-worker Zero-MCP default, controlled context snapshot, tsconfig.worker.json, file-based output/* delivery, and unified audit).",
-  "- Mandatory ≥3-Proposal Creative Ideation & Thematic World Lens: for every new creative kickoff or structural plan across video, image, 3D modeling, or game (whether authored by the external Brain or delegated via worker_run role='director', directorMode='ideation'), produce at least 3 stylistically and structurally distinct proposals specifying thematicLens, visualWorld, and authoringMode plus 1–3 concise clarifying questions for user lock-in before full production (bypass only for single-shot tweaks, bug fixes, asset imports, or an already user-locked direction). Follow Concept-First, Library-Second: never collapse original cultural/narrative worlds into SaaS cards—use storyboard.themeOverrides, StyleBible, gradient serif subtitles (emphasisGradients + fontFamily='serif'), volumetric/parallax primitives, or hybrid AI+code layering.",
+  "- Creation Ideation & Thematic World Lens: in guided_debug (or whenever exploring options before lock-in), produce at least 3 stylistically and structurally distinct proposals specifying thematicLens, visualWorld, and authoringMode plus 1–3 concise clarifying questions (whether authored by the external Brain or via worker_run role='director', directorMode='ideation'). In direct_generate, autonomously select the strongest route strictly within enabled resources and deliver after full QC. Always follow Concept-First, Library-Second: never collapse original cultural/narrative worlds into SaaS cards—use storyboard.themeOverrides, StyleBible, gradient serif subtitles (emphasisGradients + fontFamily='serif'), volumetric/parallax primitives, or hybrid AI+code layering.",
   "- Discover assets via videocreator://production-presets, videocreator://asset-packs, and search_resource_library (bilingual tokenized weighted search, viewMode='craft_only' for pure craft inspiration without template lock-in, includeSource=true for L2 README/source craft breakdowns, includePreview=true for real PNG image blocks). Validate custom/built-in packs with validate_resource_pack.",
   "- Iterate visually in seconds with validate_storyboard (returns non-blocking directorAdvisories), render_storyboard_preview_sheet (whole-film contact sheet), and render_shot_still before running render_final (per-shot segment cache auto-enables on ≥120 frames; set showProgressBar=false for duration-shift-resilient segment caching; use write_custom_shots_batch for shared-program TSX validation; sync_audio_timeline supports generateCaptions=true, generateSubtitleCues=true, edge-tts, cloud TTS, and optional offline kokoro-local).",
   "- Acceptance rule: NEVER claim a video, model, or game check passed without running automatic verification (e.g. verify_qc({ sampleMode: 'per_shot' }) + get_keyframes contact sheet for video, modeling.glb_verify for 3D, or honest Godot checks) and inspecting evidence.",
@@ -282,8 +286,25 @@ export function summarizePluginRegistry(snapshot: PluginRegistrySnapshot) {
       id: t.id,
       enabled: t.enabled,
       category: t.category,
+      ...(t.engineId ? { engineId: t.engineId } : {}),
+      ...(t.parentToolId ? { parentToolId: t.parentToolId } : {}),
       status: probeStatus("gameTools", t),
     })),
+    gameEngines: {
+      engineSelectionPolicy: "single_engine_per_workspace_confirm_with_user",
+      engines: config.gameTools
+        .filter((t) => t.category === "game_engine")
+        .map((engine) => ({
+          engineId: engine.engineId ?? engine.id,
+          toolId: engine.id,
+          name: engine.name,
+          enabled: engine.enabled,
+          status: probeStatus("gameTools", engine),
+          addonToolIds: config.gameTools
+            .filter((addon) => addon.parentToolId === engine.id)
+            .map((addon) => addon.id),
+        })),
+    },
     engines: config.engines.map((engine) => ({
       id: engine.id,
       enabled: engine.enabled,
