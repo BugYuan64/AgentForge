@@ -4,6 +4,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createControlMcpServer } from "../../adapters/controlMcp.js";
 import {
   createDefaultPlatformRuntime,
   GameDomainAdapter,
@@ -11,6 +12,13 @@ import {
   gameResourceSets,
   probeGodotEnvironment,
 } from "../../adapters/index.js";
+import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
+import { createGatewayMcpServer } from "../../gateway/src/server.js";
 import {
   type Artifact,
   type CreationProject,
@@ -23,16 +31,13 @@ import {
 } from "../../platform/contracts/index.js";
 import { sha256Buffer } from "../../platform/core/hash.js";
 import { PLATFORM_CONTROL_TOOLS, PLATFORM_WORKER_TOOLS } from "../../platform/mcp/index.js";
+import type { TaskScopeContext } from "../../platform/mcp/policy.js";
+import { createStandaloneWorkerMcpServer } from "../../platform/mcp/workerCli.js";
 import type {
   ExternalWorkerExecutor,
   PlatformRuntime,
 } from "../../platform/orchestration/index.js";
 import { ResourceSetRegistry } from "../../platform/orchestration/resourceSetRegistry.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { CONTROL_BOOTSTRAP_TOOLS, DIRECT_TOOLS } from "../../video/mcp/policy.js";
-import { createVideoMcpServer, type VideoMcpServerOptions } from "../../video/mcp/server.js";
 
 const repoRoot = process.cwd();
 const tempDirs: string[] = [];
@@ -82,8 +87,10 @@ async function withRuntime(
   }
 }
 
-async function withMcp(options: VideoMcpServerOptions, test: (client: Client) => Promise<void>) {
-  const { server, platform } = createVideoMcpServer(options);
+async function withServer(
+  server: { connect: (t: InMemoryTransport) => Promise<void>; close: () => Promise<void> },
+  test: (client: Client) => Promise<void>,
+) {
   const client = new Client({ name: "phase34-acceptance", version: "1.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
@@ -94,13 +101,25 @@ async function withMcp(options: VideoMcpServerOptions, test: (client: Client) =>
     try {
       await client.close();
     } finally {
-      try {
-        await server.close();
-      } finally {
-        await platform.close();
-      }
+      await server.close();
     }
   }
+}
+
+async function withWorkerMcp(
+  options: { dataRoot: string; taskScope: TaskScopeContext },
+  test: (client: Client) => Promise<void>,
+) {
+  const { server } = createStandaloneWorkerMcpServer(options);
+  await withServer(server, test);
+}
+
+async function withControlMcp(
+  options: { repoRoot: string; dataRoot: string },
+  test: (client: Client) => Promise<void>,
+) {
+  const { server } = createControlMcpServer(options);
+  await withServer(server, test);
 }
 
 async function callJson<T>(client: Client, name: string, args: Record<string, unknown> = {}) {
@@ -244,12 +263,9 @@ describe("Phase 3 orchestration and MCP", () => {
         summary: "",
         selectionReasons: [],
       });
-      await withMcp(
+      await withWorkerMcp(
         {
-          repoRoot,
           dataRoot: runtime.dataRoot,
-          role: "task_worker",
-          toolset: "worker",
           taskScope: {
             projectId: project.id,
             planId: plan.id,
@@ -567,24 +583,44 @@ describe("Phase 3 orchestration and MCP", () => {
     );
   });
 
-  it("exposes the exact control, direct, and full toolsets and drives a plan over control MCP", async () => {
-    const options = { repoRoot, dataRoot: tempDir(), role: "external_brain" } as const;
-    expect(DIRECT_TOOLS).toHaveLength(62);
+  it("exposes exact standalone domain/gateway/control MCP surfaces and drives a plan over control MCP", async () => {
+    const dataRoot = tempDir();
+    const controlTools = [...PLATFORM_CONTROL_TOOLS, "get_server_info", "preflight_check"];
     expect(PLATFORM_CONTROL_TOOLS).toHaveLength(6);
-    await withMcp({ ...options, toolset: "direct" }, (client) => expectTools(client, DIRECT_TOOLS));
-    await withMcp({ ...options, toolset: "full" }, (client) =>
-      expectTools(client, [...DIRECT_TOOLS, ...PLATFORM_CONTROL_TOOLS]),
-    );
-    await withMcp({ ...options, toolset: "control" }, async (client) => {
-      await expectTools(client, [...PLATFORM_CONTROL_TOOLS, ...CONTROL_BOOTSTRAP_TOOLS]);
-      const serverInfo = await callJson<{ registeredToolCount: number; role: string }>(
+
+    const media = createMediaMcpServer({ repoRoot, dataRoot });
+    await withServer(media.server, async (client) => {
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(15);
+    });
+    const modeling = createModelingMcpServer({ repoRoot, dataRoot });
+    await withServer(modeling.server, async (client) => {
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(10);
+    });
+    const game = createGameMcpServer({ repoRoot, dataRoot });
+    await withServer(game.server, async (client) => {
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(9);
+    });
+    const gateway = createGatewayMcpServer({ repoRoot });
+    await withServer(gateway.server, async (client) => {
+      await expectTools(client, [
+        "domain_discover",
+        "domain_call",
+        "domain_resource",
+        "domain_skill",
+      ]);
+    });
+
+    await withControlMcp({ repoRoot, dataRoot }, async (client) => {
+      await expectTools(client, controlTools);
+      const serverInfo = await callJson<{ registeredToolCount: number; name: string }>(
         client,
         "get_server_info",
       );
-      expect(serverInfo.role).toBe("external_brain");
-      expect(serverInfo.registeredToolCount).toBe(
-        PLATFORM_CONTROL_TOOLS.length + CONTROL_BOOTSTRAP_TOOLS.length,
-      );
+      expect(serverInfo.name).toBe("agentforge-control");
+      expect(serverInfo.registeredToolCount).toBe(controlTools.length);
       expect(
         await callJson(client, "platform_capabilities", { workspaceKind: "modeling" }),
       ).toMatchObject({

@@ -10,6 +10,16 @@ import {
   VideoDomainAdapter,
   videoResourceSets,
 } from "../../adapters/index.js";
+import { allDomainTools } from "../../domains/media/src/shared/contracts/index.js";
+import {
+  loadOrCreatePluginRegistry,
+  patchPluginRegistry,
+  validatePluginRegistryConfig,
+} from "../../domains/media/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
 import { normalizePlatformRelativePath } from "../../platform/core/paths.js";
 import {
@@ -17,16 +27,6 @@ import {
   seedBuiltInPlanTemplates,
 } from "../../platform/orchestration/planTemplates.js";
 import { buildSafeSpawnInvocation } from "../../platform/workers/processUtils.js";
-import { allDomainTools } from "../../video/contracts/index.js";
-import {
-  loadOrCreatePluginRegistry,
-  patchPluginRegistry,
-  validatePluginRegistryConfig,
-} from "../../video/core/pluginRegistry.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { runPreflightCheck } from "../../video/orchestration/preflight.js";
 
 const repoRoot = path.resolve(process.cwd());
 const tempDirs: string[] = [];
@@ -114,7 +114,7 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
 
   it("recursively rejects plaintext secrets anywhere in plugin config and supports ID-based mergeMode", () => {
     const dir = makeTempDir("vc-audit-plugins-");
-    const cfgPath = path.join(dir, "videocreator.plugins.json");
+    const cfgPath = path.join(dir, "agentforge.plugins.json");
     const loaded = loadOrCreatePluginRegistry(repoRoot, cfgPath, { skipProbes: true });
     const baseToolCount = allDomainTools(loaded.config).length;
     expect(baseToolCount).toBeGreaterThanOrEqual(10);

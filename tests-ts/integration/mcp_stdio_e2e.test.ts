@@ -4,7 +4,6 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { ROLE_TOOL_ALLOWLIST } from "../../video/mcp/policy.js";
 
 const tempDirs: string[] = [];
 
@@ -21,25 +20,16 @@ afterEach(() => {
   }
 });
 
-describe("V5/V6 Real Stdio MCP Server E2E", () => {
-  it("connects via StdioClientTransport as external_brain and creates/validates a real project", async () => {
+describe("Real Stdio Media MCP Server E2E", () => {
+  it("connects via StdioClientTransport to domains/media MCP and drives projects, governance, and worker batches", async () => {
     const dataRoot = makeTempRoot();
     const pluginsPath = path.join(dataRoot, "plugins.test.json");
     const tsxCli = path.resolve(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
-    const mcpCli = path.resolve(process.cwd(), "video", "mcp", "cli.ts");
+    const mcpCli = path.resolve(process.cwd(), "domains", "media", "src", "mcp", "cli.ts");
 
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [
-        tsxCli,
-        mcpCli,
-        "--role",
-        "external_brain",
-        "--data-root",
-        dataRoot,
-        "--plugins-config",
-        pluginsPath,
-      ],
+      args: [tsxCli, mcpCli, "--data-root", dataRoot, "--plugins-config", pluginsPath],
       cwd: process.cwd(),
       stderr: "pipe",
     });
@@ -48,27 +38,32 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
     await client.connect(transport);
     try {
       const tools = await client.listTools();
-      expect(tools.tools.length).toBe(ROLE_TOOL_ALLOWLIST.external_brain.length);
-      expect(tools.tools.some((t) => t.name === "create_project")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "get_plugin_registry")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "configure_plugins")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "get_server_info")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "delete_asset")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "prune_unused_assets")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "write_shared_module")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "get_render_status")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "cancel_render")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "dispatch_worker")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "dispatch_workers")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "render_shot_still")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "compare_with_reference")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "render_reference_sheet")).toBe(true);
-      expect(tools.tools.some((t) => t.name === "verify_qc")).toBe(true);
+      expect(tools.tools.length).toBe(15);
+      for (const expectedTool of [
+        "media_env",
+        "media_catalog",
+        "media_project",
+        "media_ideation",
+        "prompt_manage",
+        "storyboard_manage",
+        "shot_code",
+        "asset_manage",
+        "audio_manage",
+        "reference_manage",
+        "web_capture",
+        "media_produce",
+        "render_media",
+        "qc_and_report",
+        "worker_and_handoff",
+      ]) {
+        expect(tools.tools.some((t) => t.name === expectedTool)).toBe(true);
+      }
 
       const createRes = await client.callTool({
-        name: "create_project",
+        name: "media_project",
         arguments: {
-          id: "stdio-promo",
+          action: "create",
+          projectId: "stdio-promo",
           name: "Stdio MCP Promo",
           templateId: "tpl-product-promo",
         },
@@ -76,8 +71,8 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
       expect(createRes.isError).not.toBe(true);
 
       const validateRes = await client.callTool({
-        name: "validate_storyboard",
-        arguments: { projectId: "stdio-promo" },
+        name: "storyboard_manage",
+        arguments: { action: "validate", projectId: "stdio-promo" },
       });
       expect(validateRes.isError).not.toBe(true);
       const parsed = JSON.parse(
@@ -85,15 +80,15 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
       );
       expect(parsed.ok).toBe(true);
 
-      const policyResource = await client.readResource({ uri: "videocreator://policy" });
-      const policy = JSON.parse(
-        ((policyResource.contents as Array<{ text: string }>)[0] ?? { text: "{}" }).text,
+      const skillsResource = await client.readResource({ uri: "videocreator://skills" });
+      const skills = JSON.parse(
+        ((skillsResource.contents as Array<{ text: string }>)[0] ?? { text: "{}" }).text,
       );
-      expect(policy.role).toBe("external_brain");
+      expect(Array.isArray(skills.skills)).toBe(true);
 
-      // Configure workers (claude-cli + codex-cli) & v3 modelingTools (sculta-mcp) via MCP configure_plugins.
+      // Configure workers (claude-cli + codex-cli) & v3 modelingTools (sculta-mcp) via MCP media_env(configure).
       // Option B lock must reject unapproved enabled toggles, then succeed with explicit userApprovedEnableToggle + approvalNote.
-      const cfgArgs = {
+      const cfgPatch = {
         workers: {
           enabled: true,
           executors: {
@@ -143,8 +138,8 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
         ],
       };
       const blockedCfgRes = await client.callTool({
-        name: "configure_plugins",
-        arguments: cfgArgs,
+        name: "media_env",
+        arguments: { action: "configure", patch: cfgPatch },
       });
       expect(blockedCfgRes.isError).toBe(true);
       expect(
@@ -152,9 +147,10 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
       ).toContain("RESOURCE_ENABLE_APPROVAL_REQUIRED");
 
       const cfgRes = await client.callTool({
-        name: "configure_plugins",
+        name: "media_env",
         arguments: {
-          ...cfgArgs,
+          action: "configure",
+          patch: cfgPatch,
           userApprovedEnableToggle: true,
           approvalNote: "User approved enabling workers and sculta-mcp in stdio E2E test",
         },
@@ -162,8 +158,9 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
       expect(cfgRes.isError).not.toBe(true);
 
       const dispatchRes = await client.callTool({
-        name: "dispatch_worker",
+        name: "worker_and_handoff",
         arguments: {
+          action: "worker_start",
           projectId: "stdio-promo",
           role: "shot_coder",
           shotId: "intro",
@@ -187,8 +184,9 @@ describe("V5/V6 Real Stdio MCP Server E2E", () => {
 
       // Test parallel multi-instance fan-out across disjoint shots (2 simultaneous codex-cli instances)
       const batchRes = await client.callTool({
-        name: "dispatch_workers",
+        name: "worker_and_handoff",
         arguments: {
+          action: "worker_batch",
           projectId: "stdio-promo",
           maxConcurrency: 3,
           dryRun: true,

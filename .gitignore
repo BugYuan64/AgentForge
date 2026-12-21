@@ -1,12 +1,23 @@
 .env
-videocreator.plugins.local.json
-videocreator.workflows.local.json
+agentforge.plugins.local.json
+agentforge.workflows.local.json
+domains/*/*.plugins.local.json
+domains/*/*.workflows.local.json
+domains/*/.local/
+# Heavy binary & third-party preset resources (local-only; keep lightweight code/text recipes)
+domains/media/presets/library/
+domains/media/presets/audio/
+domains/media/presets/fonts/
+domains/media/presets/style-anchors/
+domains/media/presets/luts/
+domains/modeling/presets/materials/
+domains/modeling/presets/hdri/
+domains/modeling/presets/models/
+examples/style-packs/static-visual/galleries/*.png
 .venv/
 .local/
 .codex-briefs/
-presets/library/*/
 node_modules/
-studio/dist/
 __pycache__/
 *.py[cod]
 *.egg-info/

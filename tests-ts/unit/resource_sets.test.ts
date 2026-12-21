@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { modelingGenerateResourceSet } from "../../adapters/modeling/modelingProviders.js";
+import { modelingGenerateResourceSet } from "../../domains/modeling/src/modelingProviders.js";
 import type { ResourceSet } from "../../platform/contracts/index.js";
 import {
   PlanTaskInputSchema,

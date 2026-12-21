@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { loadOrCreatePluginRegistry } from "../domains/media/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../domains/media/src/shared/workspace.js";
+import { QcVerifier } from "../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../domains/media/src/video-code/renderer.js";
 import { loadProjectEnv } from "../platform/config/index.js";
-import { loadOrCreatePluginRegistry } from "../video/core/pluginRegistry.js";
-import { QcVerifier } from "../video/core/qc.js";
-import { VideoRenderer } from "../video/core/renderer.js";
-import { VideoWorkspace } from "../video/core/workspace.js";
 import { createDefaultPlatformRuntime } from "./index.js";
 
 function milliseconds(name: string, value: string, minimum: number): number {
@@ -35,7 +35,7 @@ async function main(): Promise<void> {
   const pollIntervalMs = milliseconds("poll-interval-ms", values["poll-interval-ms"], 1);
 
   loadProjectEnv(repoRoot);
-  if (fs.existsSync(path.join(repoRoot, "videocreator.plugins.json"))) {
+  if (fs.existsSync(path.join(repoRoot, "agentforge.plugins.json"))) {
     loadOrCreatePluginRegistry(repoRoot, undefined, { skipProbes: true });
   }
   const videoWorkspace = new VideoWorkspace(dataRoot);

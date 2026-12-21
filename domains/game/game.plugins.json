@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "domain": "game",
+  "pools": {
+    "gameTools": [
+      {
+        "id": "godot",
+        "name": "Godot 4.x Headless & Runtime Engine",
+        "category": "game_engine",
+        "engineId": "godot4",
+        "enabled": false,
+        "required": false,
+        "command": "godot",
+        "args": [],
+        "probeArgs": ["--version"],
+        "notes": "Godot 4.x engine binary for project import, GDScript checks, headless logic tests, and graphical capture."
+      },
+      {
+        "id": "godot-export-templates",
+        "name": "Godot 4.x Export Templates Directory (Optional)",
+        "category": "game_engine_addon",
+        "parentToolId": "godot",
+        "enabled": false,
+        "required": false,
+        "command": "",
+        "args": [],
+        "probeArgs": [],
+        "notes": "Godot export templates root directory; version subfolder must exactly match active godot binary version."
+      }
+    ]
+  },
+  "assetPacks": [],
+  "promptPacks": []
+}

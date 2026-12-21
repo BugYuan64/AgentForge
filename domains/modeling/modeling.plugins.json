@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "domain": "modeling",
+  "pools": {
+    "modelingTools": [
+      {
+        "id": "blender-3d",
+        "name": "Blender Headless 3D Companion",
+        "category": "modeling_3d",
+        "enabled": false,
+        "required": false,
+        "command": "blender",
+        "args": ["--background"],
+        "probeArgs": ["--version"],
+        "notes": "Headless 3D scene rendering, GLB conversion, PBR/HDRI studio stills, and bpy script execution."
+      },
+      {
+        "id": "sculta-mcp",
+        "name": "Sculta Headless 3D Modeling MCP",
+        "category": "modeling_3d",
+        "enabled": false,
+        "required": false,
+        "transport": "stdio",
+        "command": "npx",
+        "args": ["-y", "-p", "sculta-3d", "sculta-mcp"],
+        "env": {},
+        "timeoutSec": 180,
+        "licenseNote": "GPL-3.0-or-later (invoked strictly as external companion MCP/CLI process)",
+        "notes": "Internalized parametric 3D modeling MCP inside domains/modeling; no global Agent MCP config required."
+      }
+    ]
+  },
+  "assetPacks": [
+    {
+      "id": "builtin-modeling-presets",
+      "name": "Built-in 3D Modeling Presets (Models, PBR Materials, HDRIs, Blender Rigs)",
+      "enabled": true,
+      "rootPath": "domains/modeling/presets",
+      "categories": ["models", "materials", "hdri", "blender-rigs"],
+      "priority": 100,
+      "licenseNote": "Mixed CC0-1.0 / MIT (see per-category catalog.json)"
+    }
+  ],
+  "promptPacks": []
+}

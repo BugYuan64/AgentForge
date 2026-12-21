@@ -33,6 +33,7 @@ import {
   WorkspaceKindSchema,
 } from "../contracts/index.js";
 import { platformShortId } from "../core/hash.js";
+import { resolveUserProjectDir } from "../core/projectRoots.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
 import type { PlatformRuntime } from "../orchestration/index.js";
 import { buildMcpErrorResult } from "./errorEnvelope.js";
@@ -117,7 +118,14 @@ export function registerPlatformControlTools(
       ...(includeWorkflowNodes && {
         workflowNodes: workflowNodes
           .list()
-          .filter((node) => !workspaceKind || node.domain === workspaceKind),
+          .filter(
+            (node) =>
+              !workspaceKind ||
+              node.domain === workspaceKind ||
+              node.domain === "cross_domain" ||
+              ((workspaceKind === "video" || workspaceKind === "media") &&
+                (node.domain === "image" || node.domain === "video")),
+          ),
       }),
       budgets: {
         enforced: [...PLATFORM_ENFORCED_BUDGETS],
@@ -276,6 +284,9 @@ export function registerPlatformControlTools(
         .describe("Complete deliverable list."),
       status: CreationProjectStatusSchema.optional(),
       creationMode: CreationModeSchema.optional(),
+      projectDir: CreationProjectSchema.shape.projectDir.describe(
+        "Absolute path to the user's project working directory so build artifacts and outputs stay in the user's directory.",
+      ),
       gameEngine: optionalId.describe("Engine ID for the game workspace."),
     },
     (input) => {
@@ -287,6 +298,12 @@ export function registerPlatformControlTools(
             if (store.getCreationProject(id)) {
               throw new PlatformRevisionConflictError(`Project '${id}' already exists`);
             }
+            const resolvedProjectDir = input.projectDir
+              ? resolveUserProjectDir(input.projectDir, {
+                  repoRoot: process.cwd(),
+                  forbidRepoRoot: false,
+                })
+              : undefined;
             const now = new Date().toISOString();
             let project = workspaces.ensureProjectWorkspaces(
               CreationProjectSchema.parse({
@@ -295,6 +312,7 @@ export function registerPlatformControlTools(
                 goal: required(goal, "goal"),
                 workspaceKinds: workspaceKinds ?? ["custom"],
                 creationMode: input.creationMode,
+                projectDir: resolvedProjectDir,
                 deliverables,
                 status,
                 createdAt: now,
@@ -309,7 +327,11 @@ export function registerPlatformControlTools(
             store.appendPlatformEvent({
               projectId: id,
               type: "project.created",
-              payload: { name: project.name, workspaceKinds: project.workspaceKinds },
+              payload: {
+                name: project.name,
+                workspaceKinds: project.workspaceKinds,
+                ...(resolvedProjectDir ? { projectDir: resolvedProjectDir } : {}),
+              },
             });
             return input.creationMode === undefined
               ? { project, creationModeAdvisory: CREATION_MODE_ADVISORY }

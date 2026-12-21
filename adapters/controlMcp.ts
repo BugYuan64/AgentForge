@@ -1,0 +1,155 @@
+import fs from "node:fs";
+import path from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { computeDirectoryHash } from "../domains/media/src/shared/hash.js";
+import { loadOrCreatePluginRegistry } from "../domains/media/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../domains/media/src/shared/workspace.js";
+import { runPreflightCheck } from "../domains/media/src/video-code/orchestration/preflight.js";
+import { QcVerifier } from "../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../domains/media/src/video-code/renderer.js";
+import { registerPlatformControlTools } from "../platform/mcp/controlTools.js";
+import { buildMcpErrorResult } from "../platform/mcp/errorEnvelope.js";
+import { createDefaultPlatformRuntime } from "./index.js";
+
+export interface ControlMcpServerOptions {
+  repoRoot: string;
+  dataRoot: string;
+  pluginsConfigPath?: string;
+  registerResources?: boolean;
+}
+
+export const CONTROL_MCP_INSTRUCTIONS =
+  "Standalone AgentForge Cross-Domain Control Plane MCP (8 tools): platform_capabilities, creation_project, plan_manage, run_control, artifact_manage, patch_submit, get_server_info, preflight_check. Always pass user's absolute projectDir on creation_project(create) so builds stay in the user's directory.";
+
+export function createControlMcpServer(options: ControlMcpServerOptions) {
+  const repoRoot = path.resolve(options.repoRoot);
+  const dataRoot = path.resolve(options.dataRoot);
+  const pluginsConfigPath = options.pluginsConfigPath;
+  fs.mkdirSync(dataRoot, { recursive: true });
+
+  const workspace = new VideoWorkspace(dataRoot, { repoRoot });
+  const renderer = new VideoRenderer(workspace, { repoRoot });
+  const qcVerifier = new QcVerifier(workspace);
+  const platform = createDefaultPlatformRuntime({
+    repoRoot,
+    dataRoot,
+    videoWorkspace: workspace,
+    renderer,
+    qcVerifier,
+    getPluginRegistryConfig: () =>
+      loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath, { skipProbes: true }).config,
+  });
+
+  const serverVersion = "0.4.0";
+  const startedAt = new Date().toISOString();
+  const computeSourceFingerprint = () => {
+    const roots = [
+      "platform",
+      "adapters",
+      "gateway/src",
+      "domains/media/src",
+      "domains/modeling/src",
+      "domains/game/src",
+    ]
+      .map((rel) => ({ label: rel.replaceAll("/", "-"), dir: path.join(repoRoot, rel) }))
+      .filter(({ dir }) => fs.existsSync(dir));
+    if (roots.length === 0) return "unavailable";
+    return roots.map(({ label, dir }) => `${label}:${computeDirectoryHash(dir)}`).join("|");
+  };
+  const startSourceFingerprint = computeSourceFingerprint();
+
+  const server = new McpServer(
+    { name: "agentforge-control", version: serverVersion },
+    { instructions: CONTROL_MCP_INSTRUCTIONS },
+  );
+
+  const registeredTools: string[] = [];
+  registerPlatformControlTools(server, platform, {
+    registerResources: options.registerResources !== false,
+    onToolRegistered: (name) => registeredTools.push(name),
+  });
+
+  server.registerTool(
+    "get_server_info",
+    {
+      description:
+        "Inspect live Control Plane MCP server version, registered tool count, startup timestamp, and source-code fingerprint drift.",
+      inputSchema: z.object({}),
+    },
+    () => {
+      try {
+        const liveSourceFingerprint = computeSourceFingerprint();
+        const staleSourceDetected = liveSourceFingerprint !== startSourceFingerprint;
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  name: "agentforge-control",
+                  version: serverVersion,
+                  pid: process.pid,
+                  startedAt,
+                  registeredToolCount: registeredTools.length,
+                  startupSourceFingerprint: startSourceFingerprint,
+                  liveSourceFingerprint,
+                  staleSourceDetected,
+                },
+                null,
+                2,
+              ),
+            },
+          ],
+        };
+      } catch (error) {
+        return buildMcpErrorResult(error, "get_server_info");
+      }
+    },
+  );
+  registeredTools.push("get_server_info");
+
+  server.registerTool(
+    "preflight_check",
+    {
+      description:
+        "Targeted preflight probe for worker executors and functional resource pools across domains. Supports fast (default) or live probeMode.",
+      inputSchema: z.object({
+        targets: z.array(z.string().min(1).max(64)).max(24).optional(),
+        probeMode: z
+          .enum(["fast", "live"])
+          .optional()
+          .describe(
+            "Probe mode: 'fast' (default ~1-2s) or 'live' (lightweight CLI inference handshake to catch upstream 403/429 blocks before dispatch).",
+          ),
+      }),
+    },
+    async ({ targets, probeMode }) => {
+      try {
+        const result = await runPreflightCheck({
+          repoRoot,
+          pluginsConfigPath,
+          targets,
+          probeMode,
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      } catch (error) {
+        return buildMcpErrorResult(error, "preflight_check");
+      }
+    },
+  );
+  registeredTools.push("preflight_check");
+
+  const originalClose = server.close.bind(server);
+  server.close = async () => {
+    try {
+      await originalClose();
+    } finally {
+      await platform.close();
+    }
+  };
+
+  return { server, platform, workspace, renderer, qcVerifier, registeredTools };
+}

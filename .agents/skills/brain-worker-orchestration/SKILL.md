@@ -1,10 +1,6 @@
 ---
 name: brain-worker-orchestration
-description: >-
-  Use when an external VideoCreator Brain plans, configures, dispatches, reviews,
-  or accepts video, 3D, or image work delegated to optional workers. Audit live
-  models and maximum reasoning effort, assign disjoint work with lean built-in
-  skills, and validate the integrated render before delivery.
+description: "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, or image work delegated to optional workers. Audit live models and maximum reasoning effort, assign disjoint work with lean built-in skills, and validate the integrated render before delivery."
 ---
 
 # VideoCreator Brain and Worker Orchestration
@@ -40,7 +36,7 @@ Lock aspect, fps, duration, theme, `styleBible`, copy, and asset IDs before para
 
 ## 4. Lean built-in skill & asset selection (anti-bloat rule)
 
-- **Built-in pool only**: platform workers use ONLY built-in skills from `presets/skills/` (never external host skill directories; external skills stay on the external Brain host).
+- **Built-in pool only**: platform workers use ONLY built-in skills from `host/skills/` and `domains/{media,modeling,game}/skills/` (never external host skill directories; external skills stay on the external Brain host).
 - **Keep bindings lean (1–3 skills per worker)**: pass only the built-in skill IDs directly relevant to the assigned task—never flood `shot_coder` or `director` with unrelated tracks. The injector automatically stages each selected skill's `references/` and `styles/` text subtrees so workers load detail progressively on demand.
   - Video, 3D & Game tracks: `product-promo`, `narrative-storytelling`, `ui-demo`, `tech-explainer`, `data-viz`, `motion-poster`, `marketing-batch`, `custom-shot-authoring`, `audio-tts-captions`, `3d-blender-modeling`, `3d-sculta-showcase`, `game-godot-4`, `visual-qc-review`.
   - Structured prompt tracks: `diffusion-reference`, `visual-series-designer` (Track A static/series/covers), `cinematic-action-prompt` (Track B action/epic/I2V).

@@ -6,6 +6,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import type {
+  RenderArtifactRecord,
+  RenderJob,
+} from "../../domains/media/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../../platform/core/store.js";
 import {
   buildMcpErrorResult,
@@ -16,9 +22,6 @@ import {
   registerPlatformWorkerTools,
 } from "../../platform/mcp/index.js";
 import { createPlatformRuntime } from "../../platform/orchestration/index.js";
-import type { RenderArtifactRecord, RenderJob } from "../../video/contracts/index.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
 
 const tempDirs: string[] = [];
 

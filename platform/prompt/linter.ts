@@ -1,0 +1,290 @@
+import type {
+  ProjectBible,
+  PromptLintIssuePlatform,
+  PromptRefRole,
+  PromptSpecInput,
+  TargetCapabilityDescriptor,
+  VideoPromptSpec,
+} from "../contracts/index.js";
+
+type LintOptions = {
+  bible?: ProjectBible;
+  target?: TargetCapabilityDescriptor;
+  compiledPrompt?: string;
+};
+
+type Report = (
+  code: string,
+  severity: PromptLintIssuePlatform["severity"],
+  field: string,
+  message: string,
+  suggestedFix: string,
+) => void;
+
+export function hasAntiLeakageClause(prompt: string): boolean {
+  return /anti[- ]?leakage|(?:do\s+not|don['’]t|never|avoid|without)\s+(?:copy|replicat|reus|reproduc|sampl|trac|import)|no\s+(?:copying|replication|sampling|tracing)|(?:不要|不得|禁止|避免|严禁)(?:照搬|复制|抄|复用|描摹|泄漏|泄露|串用)|防(?:泄漏|泄露|照搬)/iu.test(
+    prompt,
+  );
+}
+
+export function findBareIndexReferences(text: string): string[] {
+  // Match the whole site-plan token before excluding 地图. Reference N is a structured label.
+  const pattern =
+    /(?:场地图|参考图片?|图片|(?<![构地插截草版视试意])图)\s*#?\s*(?:\d+|[零〇一二三四五六七八九十百两]+)|\b(?:image|ref)\s*#?\s*\d+\b/giu;
+  return [...new Set(text.match(pattern))];
+}
+
+// Inspect authored text, including nested layer and handoff notes, without scanning identifiers.
+function promptText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!value || typeof value !== "object") return "";
+  return Object.entries(value)
+    .filter(
+      ([key]) => !["id", "refId", "sourcePath", "inheritEntityIds", "targetEngineId"].includes(key),
+    )
+    .map(([, item]) => promptText(item))
+    .join("\n");
+}
+
+function lintReferences(spec: PromptSpecInput, options: LintOptions, report: Report): void {
+  const references = [...(spec.references ?? [])];
+  if (spec.domain === "video") {
+    for (const shot of spec.shots) references.push(...(shot.references ?? []));
+  }
+
+  const supported = options.target?.supportedRefRoles ?? [];
+  const groups = new Map<string, Set<PromptRefRole>>();
+  let editTargets = 0;
+  for (const ref of references) {
+    if (ref.role === "edit_target") editTargets++;
+    const identity = ref.refId?.trim() || ref.sourcePath?.trim() || ref.label?.trim();
+    if (identity) {
+      const key = identity.replaceAll("\\", "/").toLowerCase();
+      const roles = groups.get(key) ?? new Set<PromptRefRole>();
+      roles.add(ref.role);
+      groups.set(key, roles);
+    }
+    if (supported.length && !supported.includes(ref.role)) {
+      report(
+        "UNSUPPORTED_REFERENCE_ROLE",
+        "warning",
+        "references",
+        `The target does not accept the ${ref.role} role.`,
+        "Choose a supported role or describe the relevant traits in words.",
+      );
+    }
+  }
+
+  for (const roles of groups.values()) {
+    if (roles.size < 2) continue;
+    if (roles.size === 2 && roles.has("edit_target") && roles.has("style_reference")) continue;
+    report(
+      "CONFLICTING_REFERENCE_ROLES",
+      "error",
+      "references",
+      `One reference has conflicting roles (${[...roles].join(", ")}).`,
+      "Use a single role per reference. Only edit_target and style_reference may share a source.",
+    );
+  }
+  if (editTargets > 1) {
+    report(
+      "CONFLICTING_REFERENCE_ROLES",
+      "error",
+      "references",
+      "More than one edit_target was supplied.",
+      "Keep a single edit target.",
+    );
+  }
+
+  if (!references.length || options.target?.deindexRequired) {
+    const text = options.compiledPrompt ?? promptText([spec, options.bible]);
+    const matches = findBareIndexReferences(text);
+    if (matches.length) {
+      report(
+        "BARE_IMAGE_INDEX_SHORTHAND",
+        "warning",
+        "positivePrompt",
+        `Unresolved image indices include ${matches.slice(0, 4).join(", ").slice(0, 200)}.`,
+        "Replace each index with concrete details about the subject, lighting and composition.",
+      );
+    }
+  }
+}
+
+function lintVideo(spec: VideoPromptSpec, { bible, target }: LintOptions, report: Report): void {
+  const actionGrammar = (spec.genreGrammar ?? bible?.genreGrammar ?? []).includes("action");
+  const entities = bible?.entityLedger && new Set(bible.entityLedger.map((entry) => entry.id));
+  const ids = new Set<string>();
+  let previousEnd: number | undefined = 0;
+  let maxEnd = 0;
+  let completeTiming = true;
+
+  for (const [index, shot] of spec.shots.entries()) {
+    const field = `shots[${index}]`;
+    if (ids.has(shot.id)) {
+      report(
+        "DUPLICATE_SHOT_ID",
+        "error",
+        `${field}.id`,
+        `The shot ID ${shot.id} is already in use.`,
+        "Give each shot a unique ID.",
+      );
+    }
+    ids.add(shot.id);
+
+    if (shot.startSec !== undefined && previousEnd !== undefined) {
+      const delta = shot.startSec - previousEnd;
+      if (Math.abs(delta) > 1e-6) {
+        report(
+          delta < 0 ? "SHOT_TIME_OVERLAP" : "SHOT_TIME_GAP",
+          "warning",
+          `${field}.startSec`,
+          `The shot starts ${delta < 0 ? "before" : "after"} the expected time of ${previousEnd}s.`,
+          "Align the start time with the end of the preceding shot.",
+        );
+      }
+    }
+    // An implicit start follows the preceding shot. An unknown duration breaks that inference.
+    const start: number | undefined = shot.startSec ?? previousEnd;
+    if (start !== undefined && shot.durationSec !== undefined) {
+      previousEnd = start + shot.durationSec;
+      maxEnd = Math.max(maxEnd, previousEnd);
+    } else {
+      previousEnd = undefined;
+      completeTiming = false;
+    }
+
+    if (
+      !actionGrammar &&
+      (shot.impactMacro || /hit[- ]?stop|白闪|站桩对峙|脚底打滑/iu.test(promptText(shot)))
+    ) {
+      report(
+        "ACTION_VOCAB_IN_NON_ACTION_GRAMMAR",
+        "warning",
+        field,
+        "The shot uses impact mechanics or fight vocabulary outside the action grammar.",
+        "Describe the beat using the current genre or explicitly select the action grammar.",
+      );
+    }
+    if (shot.subtitlePolicy === "hidden" && shot.subtitleText?.trim()) {
+      report(
+        "HIDDEN_SUBTITLE_HAS_TEXT",
+        "warning",
+        `${field}.subtitleText`,
+        "A hidden subtitle contains text.",
+        "Clear the text or choose a visible subtitle policy.",
+      );
+    }
+    if (entities) {
+      for (const id of shot.handoff?.inheritEntityIds ?? []) {
+        if (entities.has(id)) continue;
+        report(
+          "UNKNOWN_HANDOFF_ENTITY",
+          "warning",
+          `${field}.handoff.inheritEntityIds`,
+          `The entity ledger has no entry for ${id}.`,
+          "Use a known entity ID or add the missing entity to the ledger.",
+        );
+      }
+    }
+
+    const driver = shot.visualDriver ?? "auto";
+    const diffusion =
+      driver.startsWith("diffusion_") || (driver === "auto" && target?.videoModes?.length);
+    if (diffusion && target?.durationRangeSec && shot.durationSec !== undefined) {
+      const [min, max] = target.durationRangeSec;
+      if (shot.durationSec < min || shot.durationSec > max) {
+        report(
+          "TARGET_DURATION_OUT_OF_RANGE",
+          "warning",
+          `${field}.durationSec`,
+          `Shot duration is outside the target range of ${min}–${max}s.`,
+          "Adjust the duration or divide the shot into supported lengths.",
+        );
+      }
+    }
+  }
+
+  if (spec.totalDurationSec !== undefined) {
+    const delta = maxEnd - spec.totalDurationSec;
+    if (delta > 0.5 || (completeTiming && delta < -0.5)) {
+      report(
+        "DURATION_MISMATCH",
+        "warning",
+        "totalDurationSec",
+        `The shot timeline reaches ${maxEnd}s while the declared duration is ${spec.totalDurationSec}s.`,
+        "Reconcile the total duration with the shot timings.",
+      );
+    }
+  }
+}
+
+export function lintPromptSpec(
+  spec: PromptSpecInput,
+  options: LintOptions = {},
+): PromptLintIssuePlatform[] {
+  const issues = new Map<string, PromptLintIssuePlatform>();
+  const report: Report = (code, severity, field, message, suggestedFix) => {
+    issues.set(JSON.stringify([code, field, message]), {
+      code,
+      severity,
+      field,
+      message,
+      suggestedFix,
+    });
+  };
+  lintReferences(spec, options, report);
+  switch (spec.domain) {
+    case "image": {
+      if (spec.textPolicy === "allow_exact_copy" && !spec.exactCopy?.some((line) => line.trim())) {
+        report(
+          "EMPTY_EXACT_COPY",
+          "warning",
+          "exactCopy",
+          "Exact text is allowed but no copy was provided.",
+          "Provide the exact wording or select no_text_in_image.",
+        );
+      }
+      const quota = spec.seriesQuota;
+      if (
+        quota &&
+        (quota.closeups ?? 0) + (quota.mediums ?? 0) + (quota.wides ?? 0) > quota.count
+      ) {
+        report(
+          "SERIES_QUOTA_SUM_EXCEEDED",
+          "warning",
+          "seriesQuota",
+          "The requested shot scales exceed the series count.",
+          "Reduce the scale quotas or raise the series count.",
+        );
+      }
+      break;
+    }
+    case "video":
+      lintVideo(spec, options, report);
+      break;
+    case "modeling":
+      if (spec.watertight && !spec.dimensionsMm && !spec.proportions?.trim()) {
+        report(
+          "MISSING_MODEL_SCALE_CONSTRAINT",
+          "suggestion",
+          "dimensionsMm",
+          "The watertight model has no scale constraint.",
+          "Specify dimensions in millimeters or relative proportions.",
+        );
+      }
+      break;
+    case "game":
+      if (!spec.verificationCriteria?.some((criterion) => criterion.trim())) {
+        report(
+          "MISSING_GAME_VERIFICATION",
+          "suggestion",
+          "verificationCriteria",
+          "The game has no verification criteria.",
+          "Describe an observable outcome for the core loop and win conditions.",
+        );
+      }
+      break;
+  }
+  return [...issues.values()];
+}

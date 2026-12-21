@@ -3,13 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { REFERENCE_PROTOCOL_VERSION } from "../../video/contracts/index.js";
-import { buildDefaultPluginRegistry } from "../../video/core/pluginRegistry.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { executeReferenceGenerationNode, importReference } from "../../video/core/reference.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { compareShotWithReference } from "../../video/core/visualCompare.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
+import { REFERENCE_PROTOCOL_VERSION } from "../../domains/media/src/shared/contracts/index.js";
+import { buildDefaultPluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
+import {
+  executeReferenceGenerationNode,
+  importReference,
+} from "../../domains/media/src/shared/reference.js";
+import { compareShotWithReference } from "../../domains/media/src/shared/visualCompare.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 
 const tempDirs: string[] = [];
 

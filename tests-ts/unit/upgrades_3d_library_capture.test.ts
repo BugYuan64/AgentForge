@@ -2,26 +2,33 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { StoryboardSchema } from "../../video/contracts/index.js";
-import { recordWebScene } from "../../video/core/capture.js";
-import { validateCustomShotSource, writeCustomShot } from "../../video/core/customShotSandbox.js";
-import { sha256String } from "../../video/core/hash.js";
+import { recordWebScene } from "../../domains/media/src/image/capture.js";
+import { StoryboardSchema } from "../../domains/media/src/shared/contracts/index.js";
+import { sha256String } from "../../domains/media/src/shared/hash.js";
 import {
   getAllowedCustomShotImports,
   loadOrCreatePluginRegistry,
   probePluginRegistry,
-} from "../../video/core/pluginRegistry.js";
-import { findPreset, presetPath, searchPresets } from "../../video/core/presetCatalog.js";
-import { applyShotPreset } from "../../video/core/productionPresets.js";
-import { buildMuxAudioArgs } from "../../video/core/renderer.js";
+} from "../../domains/media/src/shared/pluginRegistry.js";
+import {
+  findPreset,
+  presetPath,
+  searchPresets,
+} from "../../domains/media/src/shared/presetCatalog.js";
+import { applyShotPreset } from "../../domains/media/src/shared/productionPresets.js";
 import {
   importLibraryAsset,
   listPresetCatalogs,
   searchResourceLibrary,
-} from "../../video/core/resourceLibrary.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { buildCodexExecArgs } from "../../video/orchestration/executors/cliAdapters.js";
-import type { RoleExecutionRequest } from "../../video/orchestration/executors/types.js";
+} from "../../domains/media/src/shared/resourceLibrary.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import {
+  validateCustomShotSource,
+  writeCustomShot,
+} from "../../domains/media/src/video-code/customShotSandbox.js";
+import { buildCodexExecArgs } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
+import type { RoleExecutionRequest } from "../../domains/media/src/video-code/orchestration/executors/types.js";
+import { buildMuxAudioArgs } from "../../domains/media/src/video-code/renderer.js";
 
 const tempDirs: string[] = [];
 
@@ -307,7 +314,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
   it("rejects unbuilt Vite sources before launching a recorder", async () => {
     const repoRoot = makeTempDir();
     const ws = new VideoWorkspace(repoRoot);
-    const folder = path.join(repoRoot, "presets", "library");
+    const folder = path.join(repoRoot, "domains/media/presets/library");
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(
       path.join(folder, "catalog.json"),
@@ -399,7 +406,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
         agentsMdPath: "",
         skillPaths: [],
         mcpConfigPath: "",
-        mcpArgs: ["tsx", "video/mcp/cli.ts"],
+        mcpArgs: ["tsx", "domains/media/src/mcp/cli.ts"],
         companionMcpIds: ["sculta-mcp"],
         companionMcps: [
           {
@@ -425,7 +432,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
         enabled: true,
         kind: "codex_cli",
         binary: "codex",
-        model: "apc-cpa/GPT-6.2-Sol",
+        model: "example-provider/test-model",
         effort: "ultra",
         tier: "high",
         maxConcurrency: 6,
@@ -482,7 +489,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
       fps: 30,
       durationInFrames: 60,
       normalizeLoudness: true,
-      lutPath: path.join(process.cwd(), "presets", "luts", "film-print.cube"),
+      lutPath: path.join(process.cwd(), "domains/media/presets/luts/film-print.cube"),
     };
     const measure = buildMuxAudioArgs({ ...input, loudnessPass: "measure" });
     expect(measure.join(" ")).toContain("print_format=json");

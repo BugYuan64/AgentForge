@@ -2,7 +2,14 @@ import { z } from "zod";
 import { EntityIdSchema } from "./ids.js";
 import { CreationModeSchema } from "./workflowNode.js";
 
-export const WorkspaceKindSchema = z.enum(["video", "modeling", "game", "custom"]);
+export const WorkspaceKindSchema = z.enum([
+  "video",
+  "image",
+  "media",
+  "modeling",
+  "game",
+  "custom",
+]);
 export type WorkspaceKind = z.infer<typeof WorkspaceKindSchema>;
 
 export const CreationProjectStatusSchema = z.enum(["active", "paused", "completed", "archived"]);
@@ -43,6 +50,8 @@ export const CreationProjectSchema = z.object({
   revision: z.number().int().min(1).default(1),
   status: CreationProjectStatusSchema.default("active"),
   creationMode: CreationModeSchema.optional(),
+  /** Absolute path to the user's project working directory where build artifacts and deliverables live. */
+  projectDir: z.string().min(1).max(500).optional(),
   metadata: z.record(z.string(), z.unknown()).default({}),
   createdAt: z.string(),
   updatedAt: z.string(),

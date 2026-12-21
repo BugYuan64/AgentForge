@@ -30,6 +30,20 @@ export interface RuntimeAssetPackRef {
   notes: string;
 }
 
+export interface RuntimePromptPackRef {
+  id: string;
+  name: string;
+  enabled: boolean;
+  source: "builtin_prompt_pack" | "external_pack";
+  rootPath: string;
+  category: "style_pack" | "cinematic_motion" | "static_visual" | "directing_grammar" | "mixed";
+  subdomain?: "video_code" | "video_diffusion" | "hybrid";
+  priority: number;
+  licenseNote?: string;
+  tags: string[];
+  notes: string;
+}
+
 export class ResourceDisabledError extends Error {
   readonly code = "RESOURCE_DISABLED" as const;
 
@@ -50,6 +64,7 @@ export class PlatformConfigContext {
   private readonly activeTools = new Map<string, RuntimeToolSlot>();
   private readonly disabledTools = new Set<string>();
   private activeAssetPacks?: { repoRoot: string; packs: RuntimeAssetPackRef[] };
+  private activePromptPacks?: { repoRoot: string; packs: RuntimePromptPackRef[] };
 
   setConfiguredTools(tools: readonly RuntimeToolSlot[]): void {
     this.activeTools.clear();
@@ -114,10 +129,29 @@ export class PlatformConfigContext {
     }
   }
 
+  setActivePromptPacks(repoRoot: string, packs: readonly RuntimePromptPackRef[]): void {
+    this.activePromptPacks = {
+      repoRoot: path.resolve(repoRoot),
+      packs: packs.map((pack) => ({ ...pack, tags: [...pack.tags] })),
+    };
+  }
+
+  getActivePromptPacks(repoRoot?: string): RuntimePromptPackRef[] | undefined {
+    if (repoRoot && path.resolve(repoRoot) !== this.activePromptPacks?.repoRoot) return undefined;
+    return this.activePromptPacks?.packs;
+  }
+
+  resetActivePromptPacks(repoRoot?: string): void {
+    if (!repoRoot || path.resolve(repoRoot) === this.activePromptPacks?.repoRoot) {
+      this.activePromptPacks = undefined;
+    }
+  }
+
   reset(): void {
     this.activeTools.clear();
     this.disabledTools.clear();
     this.resetActiveAssetPacks();
+    this.resetActivePromptPacks();
   }
 }
 
@@ -144,5 +178,11 @@ export const getActiveAssetPacks = defaultPlatformConfigContext.getActiveAssetPa
   defaultPlatformConfigContext,
 );
 export const resetActiveAssetPacks = defaultPlatformConfigContext.resetActiveAssetPacks.bind(
+  defaultPlatformConfigContext,
+);
+export const getActivePromptPacks = defaultPlatformConfigContext.getActivePromptPacks.bind(
+  defaultPlatformConfigContext,
+);
+export const resetActivePromptPacks = defaultPlatformConfigContext.resetActivePromptPacks.bind(
   defaultPlatformConfigContext,
 );

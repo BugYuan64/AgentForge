@@ -7,14 +7,14 @@
 ## 核心架构特性
 
 1. **无内置大脑，纯外部 Agent 经自描述 MCP 操控**
-   - 彻底剥离内置大模型聊天大脑与审批流，由用户已有的主力外部 Agent（Antigravity / Magpie、Claude Code、Codex、Cursor 等）通过标准 stdio MCP（`npm run mcp`）驱动 3D 棚拍与展示、精排生图、代码视频和游戏创作。
+   - 彻底剥离内置大模型聊天大脑与审批流，由用户已有的主力外部 Agent（Antigravity / Magpie、Claude Code、Codex、Cursor 等）通过极薄 4 工具 Gateway MCP（`npm run mcp:gateway`，~620 tok，统一路由 `media` / `modeling` / `game` / `control` 并支持资源读取、热子进程 `evict` 与 Magpie 对齐检查）、三大独立领域 MCP（`npm run mcp:media` / `mcp:modeling` / `mcp:game`）、控制面 MCP（`npm run mcp:control`）或 0-Token CLI（`npm run vc:media` / `vc:modeling` / `vc:game`）驱动；创建项目或生成产物时须传入用户工作目录 `projectDir`（或 CLI `--project-dir`）。可用 `npm run sync:magpie` 将 Magpie 资源库中的 `sculta` / `comfy` / `playwright_local` 启动参数同步至各域 `*.plugins.local.json`。
    - MCP Server 内置自描述 `instructions`、`videocreator://` 资源（含 `videocreator://skills`、`videocreator://asset-packs`）与 `read_skill` 工具（从总路由技能 `videocreator-platform` 起步），跨目录挂载也能直接自助读取全部领域 SOP。
-2. **8 大类外部资源协议化可拔插 + 本机覆盖隔离（`videocreator.plugins.json` + `videocreator.plugins.local.json`）**
-   - 仓库内 `videocreator.plugins.json` 保持**跨平台干净默认模板**（零个人路径、零私有模型名、零密钥）；本机专属二进制路径、模型路由、内置技能启停与外部素材盘统一放入 gitignored 的 `videocreator.plugins.local.json`（启动时自动叠加合并，可通过 MCP `configure_plugins(..., target: "local", mergeMode: "merge")` 增量写入）。
+2. **领域优先外部资源协议化可拔插 + 本机覆盖隔离（`agentforge.plugins.json` + `agentforge.plugins.local.json`）**
+   - 仓库内 `agentforge.plugins.json` 保持**跨平台干净默认模板**（零个人路径、零私有模型名、零密钥）；本机专属二进制路径、模型路由、内置技能启停与外部素材盘统一放入 gitignored 的 `agentforge.plugins.local.json`（启动时自动叠加合并，可通过 MCP `configure_plugins(..., target: "local", mergeMode: "merge")` 增量写入）。
    - **外部大脑 (`brains`)**：标准 MCP 接入，零厂商绑定。
    - **可选扩散模型对照与生图节点 (`diffusionProviders`)**：遵循统一协议 `videocreator.reference.v1`，支持外部大脑内置生图、`codex_cli`、`agy_cli`、外部 MCP（如 `comfy-mcp`）、通用 CLI、OpenAI 兼容图像接口与 HTTP 协议。默认由外部大脑生成后导入。兼容 ID `openai-compatible-image` 的内置实现已改为 Codex CLI 生图，本机启用与命令路径通过 `configure_plugins(..., target: "local")` 配置。CLI 探测说明命令可发现，生图结果以实际返回的图片产物为准。
    - **外部 MCP 插件 (`mcps`)**：声明式登记外挂协作 MCP（预置 `comfy-mcp`、`sculta-mcp`、`playwright-mcp`，保持外部子进程边界）。
-   - **Skills 技能库 (`skills`)**：唯一内置技能池为 `presets/skills/`（含总路由 `videocreator-platform`、`game-godot-4`、`narrative-storytelling`、`tech-explainer` 等 18 个内置技能），支持 `read_skill({ skillId, relativePath })` 按需渐进读取。
+   - **Skills 技能库 (`skills`)**：内置技能池分布在 `host/skills/` 与 `domains/{media,modeling,game}/skills/`（含总路由 `videocreator-platform`、`game-godot-4`、`narrative-storytelling`、`tech-explainer` 等），支持 `read_skill({ skillId, relativePath })` 按需渐进读取。
    - **引擎库 (`engines`)**：`remotion-core`、`animation-primitives`（`videocreator/primitives` 动效原语）、`remotion-motion-ecosystem`、`lucide-icons`、`remotion-three-3d`、`sculta-3d-companion`，动态控制单镜 TSX 沙箱包白名单。
    - **媒体与 CLI 工具链 (`tools`)**：`ffmpeg`、`ffprobe`、`chromium`、`python-audio`、`edge-tts`、`openai-tts`、`asr-whisper`、`blender-3d`、`manim`、`imagemagick`、`sox`、`yt-dlp`，以及可选的 `godot` 和 `godot-export-templates` 槽位。用 `get_plugin_registry` 核对媒体工具，用 `platform_capabilities` 核对游戏能力及其运行环境。
    - **可拔插资产包 (`assetPacks`)**：支持独立开关内置 14 类生产预设包（`builtin-production-presets`）与 Top 40 工程库（`builtin-library-top40`），也可挂载任意外部素材目录（`source: "external_pack"`），按 `priority` 去重合并并严格限制路径 containment。
@@ -31,29 +31,19 @@
 ## 目录结构
 
 ```text
-VideoCreator/
-├─ platform/           通用控制面（项目、DAG、SQLite、调度、产物与验收）
-├─ adapters/           video、modeling 与 game 领域适配器
-├─ docs/               多领域平台架构参考
-├─ video/
-│  ├─ contracts/        Zod 契约（分镜、8 类组件、插件协议 plugins.ts、扩散对照 reference.ts、QC）
-│  ├─ remotion/
-│  │  ├─ primitives/    内置动效原语库（KineticText、CameraRig、SvgPathDraw、AmbientBackdrop、BlueprintOverlay 等）
-│  │  ├─ components/    8 类响应式镜头组件（含 3D 展示和视频片段）
-│  │  └─ themes.ts      5 套高对比视觉主题 Token
-│  ├─ core/             确定性内核（pluginRegistry、controlStore[node:sqlite]、cleanup、workspace、renderer[含 renderStill]、presetCatalog、resourceLibrary、productionPresets、promptCompiler、reference、visualCompare、audio、capture、customShotSandbox、qc、report、batch、cli）
-│  ├─ mcp/              MCP 入口与视频创作工具（含 skills / asset-packs 与自描述 instructions）
-│  └─ orchestration/    可选插件化 Worker 执行器与编排器（默认关闭，无内置大脑）
-├─ presets/
-│  ├─ audio/            44 条音效和 25 首配乐，含实录、完整编曲和合成素材
-│  ├─ models/           GLB 白模，配合 materials/、hdri/、blender-rigs/ 使用
-│  ├─ shots/            Remotion TSX 镜头，另有 fonts/、vectors/、shaders/、luts/、manim/
-│  ├─ image-templates/  HTML 排版模板，配合 style-anchors/ 与 workflows/ 使用
-│  ├─ library/          本地精选 Top 40 跨平台资源库（5 大分类子目录 + catalog.json + CATALOG.md，MCP `videocreator://resource-library`）
-│  ├─ roles/            隔离 Worker 角色宪章（director / template_filler / shot_coder / visual_reviewer）
-│  └─ skills/           内置技能（含总路由 videocreator-platform、game-godot-4 及视频领域技能）
-├─ tests-ts/            TypeScript 单元测试与真实渲染 / Stdio MCP 端到端测试
-└─ videocreator.plugins.json  跨平台通用插件与资产包注册表（本机覆盖写入 gitignored 的 videocreator.plugins.local.json，严禁存放明文密钥）
+AgentForge/
+├─ gateway/            极薄 4 工具路由 Gateway MCP（domain_discover / domain_call / domain_resource / domain_skill，路由 media/modeling/game/control，~620 tok）+ sync:magpie 同步入口
+├─ platform/           零领域依赖通用内核（@agentforge/core：SQLite、DAG、CAS、handoff、projectRoots、methodology）
+├─ adapters/           跨领域适配器、DAG 守护进程与独立控制面 MCP（npm run mcp:control，8 工具）
+├─ host/skills/        跨领域总控与复审内置技能（videocreator-platform、brain-worker-orchestration、visual-qc-review）
+├─ domains/
+│  ├─ media/           独立音视频与生图子项目（image / video-code / video-diffusion / presets / skills / mcp:media / vc:media）
+│  ├─ modeling/        独立 3D 建模子项目（procedural / Blender / 内置 sculta-mcp / presets / skills / mcp:modeling / vc:modeling）
+│  └─ game/            独立游戏子项目（Godot 4.x / GDScript / skills / mcp:game / vc:game）
+├─ examples/style-packs/  可选参考风格包与示例技能（默认不自动加载）
+├─ docs/               多领域平台架构与资源入库参考
+├─ tests-ts/           TypeScript 单元测试与 Stdio MCP / 渲染集成测试
+└─ agentforge.plugins.json  跨平台通用 v3 插件与资产包注册表（本机覆盖写入 gitignored 的 agentforge.plugins.local.json）
 ```
 
 ---
@@ -65,26 +55,29 @@ VideoCreator/
 npm install
 npm run doctor
 
-# 2. 查看可拔插外部资源与实时探针状态
-npm run vc -- plugins
+# 2. 极薄 4 工具 Gateway MCP（推荐日常唯一挂载给外部大脑，统一路由 3 域 + control，约 ~620 tok）
+npm run mcp:gateway
+npm run sync:magpie -- --check
 
-# 3. 作为无头 MCP Server 挂载给外部大脑（Antigravity / Claude Code / Codex / Cursor）
-npm run mcp
+# 3. 独立领域 MCP / 跨领域控制面 MCP / 0-Token CLI（创建项目请传入用户工作目录 --project-dir / projectDir）
+npm run mcp:media
+npm run mcp:modeling
+npm run mcp:game
+npm run mcp:control
+npm run vc:media -- help
+npm run vc:modeling -- help
+npm run vc:game -- help
 
-# 4. 无头 CLI 典型流程（含秒级静帧与可选扩散对照）
-npm run vc -- create "Hardware Launch" --id demo-3d --template tpl-3d-hardware-showcase
-npm run vc -- render-still demo-3d hero-3d --scale 0.5
-npm run vc -- import-ref demo-3d hero-3d --file ./ref.png --role style_anchor
-npm run vc -- compare-ref demo-3d hero-3d --scale 0.5
-npm run vc -- render-final demo-3d --scale 0.5 --ensure-audio
-npm run vc -- verify-qc demo-3d
-npm run vc -- build-report demo-3d --cleanup-build
-npm run vc -- clear-cache --dry-run
+# 4. 典型 CLI 调用示例（输出均落在用户工作目录 D:\MyWork\DemoProject）
+npm run vc:media -- media_project --project-dir "D:\MyWork\DemoProject" --json '{"action":"create","projectId":"demo-3d","title":"Hardware Launch"}'
+npm run vc:modeling -- generate_glb --project-dir "D:\MyWork\DemoProject" --json '{"name":"Box","size":[1,1,1],"outputFilename":"box.glb"}'
+npm run vc:game -- godot_scaffold --project-dir "D:\MyWork\DemoProject" --json '{"projectId":"my-game","title":"My Game"}'
 
-# 6. 代码规范、类型检查与全量测试
+# 5. 代码规范、类型检查、预设门禁与全量测试
 npm run lint
 npm run typecheck
-npm run test:all
+npm run validate:presets
+npm run test
 ```
 
 ---
@@ -94,22 +87,22 @@ npm run test:all
 ### 环境前置与 MCP 宿主接入
 
 - **必需依赖**：**Node.js >= 22**（内置 `node:sqlite`）、`ffmpeg`、`ffprobe` 以及本地 Chrome / Edge / Chromium（可用 `VIDEOCREATOR_BROWSER_PATH` 指定）。运行 `npm install && npm run doctor` 核验。
-- **可选增强工具**（按需安装并在 `videocreator.plugins.local.json` 或 `configure_plugins(..., target: "local")` 中启用）：Blender（3D 棚拍 `render_blender_preset`）、`sculta-mcp`（硬表面参数化 `.glb`/`.svg`）、Manim（数学动画 `render_manim_scene`）、`edge-tts` / `faster-whisper`（配音与词级字幕）、ImageMagick / SoX / `yt-dlp`。游戏项目按需启用 `godot` 与 `godot-export-templates`。图形截图需要真实图形会话，打包需要与 Godot 二进制版本完全一致的导出模板。
-- **标准 stdio MCP 配置样例**（适用于 Antigravity、Claude Code、Codex、Cursor 等任意 MCP 宿主，将 `<REPO_DIR>` 替换为本仓库绝对路径）：
+- **可选增强工具**（按需安装并在 `agentforge.plugins.local.json` 或 `configure_plugins(..., target: "local")` 中启用）：Blender（3D 棚拍 `render_blender_preset`）、`sculta-mcp`（硬表面参数化 `.glb`/`.svg`）、Manim（数学动画 `render_manim_scene`）、`edge-tts` / `faster-whisper`（配音与词级字幕）、ImageMagick / SoX / `yt-dlp`。游戏项目按需启用 `godot` 与 `godot-export-templates`。图形截图需要真实图形会话，打包需要与 Godot 二进制版本完全一致的导出模板。
+- **标准 stdio MCP 配置样例**（推荐日常仅挂载极薄 4 工具 Gateway，将 `<REPO_DIR>` 替换为本仓库绝对路径）：
 
 ```json
 {
   "mcpServers": {
-    "videocreator": {
+    "agentforge-gateway": {
       "command": "node",
-      "args": ["--import", "tsx", "video/mcp/cli.ts"],
+      "args": ["--import", "tsx", "gateway/src/cli.ts", "--repo-root", "<REPO_DIR>"],
       "cwd": "<REPO_DIR>"
     }
   }
 }
 ```
 
-接入后无需手工翻文档：MCP 握手自带 `instructions`，先调用 `get_server_info`、`get_plugin_registry` 与 `read_skill({ skillId: "videocreator-platform" })` 即可获得完整工作流路由。默认项目目录为 `.local/video-platform/projects/`，可用 `--data-root` 指定独立数据目录；本机个性化配置写入 gitignored 的 `videocreator.plugins.local.json`，避免污染仓库默认配置。
+接入后无需手工翻文档：MCP 握手自带 `instructions`，先调用 `get_server_info`、`get_plugin_registry` 与 `read_skill({ skillId: "videocreator-platform" })` 即可获得完整工作流路由。默认项目目录为 `.local/video-platform/projects/`，可用 `--data-root` 指定独立数据目录；本机个性化配置写入 gitignored 的 `agentforge.plugins.local.json`，避免污染仓库默认配置。
 
 ### 直接创作与计划编排
 
@@ -119,7 +112,7 @@ npm run test:all
 | `control` | 用 `platform_capabilities` 检查领域与环境，`creation_project` 管理创作项目，`plan_manage` 管理 DAG 与模板，`run_control` 调度和查看执行，`artifact_manage` 检查和验收产物，`patch_submit` 提交带工作区修订号的结构化补丁。 |
 | `worker` | 使用 `--toolset worker` 与 `--plan`、`--task`、`--attempt` 启动绑定到指定任务尝试的 MCP 会话，仅访问任务契约、授权输入、暂存输出和提交结果。 |
 
-通过 `videocreator://platform-capabilities` 和 `videocreator://plan-templates` 发现能力与模板。一个计划可用 `modeling.generate_glb` 生成模型，再将同一不可变 GLB 并行交给视频展示与 Godot 场景。游戏工作流见 [game-godot-4](presets/skills/game-godot-4/SKILL.md)。
+通过 `videocreator://platform-capabilities` 和 `videocreator://plan-templates` 发现能力与模板。一个计划可用 `modeling.generate_glb` 生成模型，再将同一不可变 GLB 并行交给视频展示与 Godot 场景。游戏工作流见 [game-godot-4](domains/game/skills/game-godot-4/SKILL.md)。
 
 默认 `full` 工具集包含 `direct` 和 `control`。外部 Agent 也可通过 `--toolset direct` 或 `--toolset control` 单独接入，所有多领域计划与产物共享同一数据目录中的 SQLite 控制面状态。
 
@@ -211,12 +204,10 @@ console.log(video.absolutePath, qc.state, frames.contactSheetRelativePath, repor
 ### 复用与环境
 
 - **参考图**　用 `import_reference({ projectId, shotId, styleAnchorId: "ceramic-orbit" })` 得到 `id`，然后调用 `compare_with_reference({ projectId, shotId, referenceId: id })`。外部生图结果可用 `sourcePath` 导入。可选 ComfyUI 需要匹配的运行环境、模型和节点，30 份前端 JSON 的运行状态均为 `unverified`。
-- **视频片段**　调用 `render_manim_scene({ projectId, presetId: "gradient-descent" })`、`render_shader` 的 `output: "video"` 或 `record_web_scene` 后，将 `asset.id` 绑定至 `video_clip.props.videoAssetId`。网页录制生成无声画面。`source: "library"` 返回的 `recording` 提供录制参数，详见 [Top 40 目录](presets/library/CATALOG.md)。
-- **混音**　SoX 可用于离线增益与重采样。FFmpeg 按旁白区间压低背景音乐，再用两遍 `loudnorm` 以 −14 LUFS 和 −1.5 dBTP 为目标处理混音。21 条 Freesound 素材采用平台的高质量 MP3 预览，原作链接见 [音频目录](presets/audio/catalog.json)。
-- **本机依赖**　通过本机插件配置指定 Manim、SoX 和 `yt-dlp` 的安装位置。`.local/vite-scenes/` 保存网页离线构建和 `recording.json`。该目录与 `presets/library/` 下的工程子目录均由 Git 忽略。换机时恢复所需文件，并核对工具路径与可用的录制入口。
+- **视频片段**　调用 `render_manim_scene({ projectId, presetId: "gradient-descent" })`、`render_shader` 的 `output: "video"` 或 `record_web_scene` 后，将 `asset.id` 绑定至 `video_clip.props.videoAssetId`。网页录制生成无声画面。`source: "library"` 返回的 `recording` 提供录制参数，详见本机 `domains/media/presets/library/CATALOG.md`（第三方工程库为本机可选安装，已写入 `.gitignore`）。
+- **混音**　SoX 可用于离线增益与重采样。FFmpeg 按旁白区间压低背景音乐，再用两遍 `loudnorm` 以 −14 LUFS 和 −1.5 dBTP 为目标处理混音。音频素材目录位于本机 `domains/media/presets/audio/catalog.json`（重型二进制预设资源已写入 `.gitignore`，仅仓库内保留轻量代码/文本配方）。
+- **本机依赖**　通过本机插件配置指定 Manim、SoX 和 `yt-dlp` 的安装位置。`.local/vite-scenes/` 保存网页离线构建和 `recording.json`。该目录与全部重型预设目录（`domains/media/presets/{library,audio,fonts,style-anchors,luts}/`、`domains/modeling/presets/{materials,hdri,models}/`、`examples/style-packs/static-visual/galleries/*.png`）均由 Git 忽略。换机时恢复所需文件，并核对工具路径与可用的录制入口。
 
 ## 文档索引
 
 - 多领域控制面、模块边界和工程约束见[平台架构](docs/platform-architecture.md)。
-- [最终目标.md](最终目标.md)：无头程序化视频/动画引擎、全外部资源可拔插协议与可选扩散对照闭环架构规范。
-- [阶段目标.md](阶段目标.md)：阶段演进路线与实测验收记录。

@@ -4,15 +4,15 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { sha256String } from "../../domains/media/src/shared/hash.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import {
   type CleanableRenderer,
   cleanupProjectBuild,
   clearCache,
-} from "../../video/core/cleanup.js";
-import { sha256String } from "../../video/core/hash.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { ROLE_TOOL_ALLOWLIST } from "../../video/mcp/policy.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
+} from "../../domains/media/src/video-code/cleanup.js";
+import { PLATFORM_WORKER_TOOLS } from "../../platform/mcp/policy.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const tempDirs: string[] = [];
@@ -400,7 +400,7 @@ describe("cleanupProjectBuild", () => {
     ).toThrow(/queued or running/);
   });
 
-  it("exposes clear_cache, cleanup_project_build, and build_report(cleanupBuild=true) via MCP and HTTP with role boundaries", async () => {
+  it("exposes clear_cache, cleanup_project_build, and build_report(cleanupBuild=true) via Media MCP with worker isolation", async () => {
     const fakeRepo = makeTempDir("vc-mcp-cleanup-repo-");
     const fakeData = path.join(fakeRepo, ".local", "video-platform");
     const pluginsConfigPath = path.join(fakeRepo, "plugins.json");
@@ -410,19 +410,15 @@ describe("cleanupProjectBuild", () => {
     );
     writeFile(path.join(fakeData, ".bundles", "b1", "bundle.js"), Buffer.alloc(180, 2));
 
-    // Role allowlist boundary: only external_brain may run cleanup tools
-    expect(ROLE_TOOL_ALLOWLIST.external_brain).toContain("clear_cache");
-    expect(ROLE_TOOL_ALLOWLIST.external_brain).toContain("cleanup_project_build");
-    for (const role of ["director", "template_filler", "shot_coder", "visual_reviewer"] as const) {
-      expect(ROLE_TOOL_ALLOWLIST[role]).not.toContain("clear_cache");
-      expect(ROLE_TOOL_ALLOWLIST[role]).not.toContain("cleanup_project_build");
-    }
+    // Scoped workers must never receive cleanup/cache tools
+    expect(PLATFORM_WORKER_TOOLS).not.toContain("clear_cache");
+    expect(PLATFORM_WORKER_TOOLS).not.toContain("cleanup_project_build");
+    expect(PLATFORM_WORKER_TOOLS).not.toContain("media_project");
 
-    const created = createVideoMcpServer({
-      role: "external_brain",
+    const created = createMediaMcpServer({
       dataRoot: fakeData,
       repoRoot: fakeRepo,
-      pluginsConfigPath,
+      legacyPluginsConfigPath: pluginsConfigPath,
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await created.server.connect(serverTransport);
@@ -430,16 +426,24 @@ describe("cleanupProjectBuild", () => {
     await client.connect(clientTransport);
 
     try {
-      await client.callTool({
-        name: "create_project",
-        arguments: { id: "mcp-clean", name: "MCP Clean", templateId: "tpl-product-promo" },
+      const userProjectDir = makeTempDir("vc-mcp-cleanup-user-");
+      const createdProj = await client.callTool({
+        name: "media_project",
+        arguments: {
+          action: "create",
+          projectId: "mcp-clean",
+          projectDir: userProjectDir,
+          name: "MCP Clean",
+          templateId: "tpl-product-promo",
+        },
       });
-      const { projectDir } = created.workspace.getProjectPaths("mcp-clean");
+      expect(createdProj.isError).not.toBe(true);
+      const { projectDir } = created.ctx.workspace.getProjectPaths("mcp-clean");
       writeFile(path.join(projectDir, "renders", "stills", "intro-0.png"), Buffer.alloc(140, 3));
 
       const cacheDry = await client.callTool({
-        name: "clear_cache",
-        arguments: { dryRun: true },
+        name: "media_project",
+        arguments: { action: "clear_cache", dryRun: true },
       });
       expect(cacheDry.isError).not.toBe(true);
       expect(JSON.parse((cacheDry.content as Array<{ text: string }>)[0]!.text).freedBytes).toBe(
@@ -447,8 +451,8 @@ describe("cleanupProjectBuild", () => {
       );
 
       const built = await client.callTool({
-        name: "build_report",
-        arguments: { projectId: "mcp-clean", cleanupBuild: true },
+        name: "qc_and_report",
+        arguments: { action: "build_report", projectId: "mcp-clean", cleanupBuild: true },
       });
       expect(built.isError).not.toBe(true);
       const builtJson = JSON.parse((built.content as Array<{ text: string }>)[0]!.text) as {
@@ -462,8 +466,8 @@ describe("cleanupProjectBuild", () => {
 
       // Report must remain valid right after cleanup
       const shown = await client.callTool({
-        name: "show_report",
-        arguments: { projectId: "mcp-clean" },
+        name: "qc_and_report",
+        arguments: { action: "show_report", projectId: "mcp-clean" },
       });
       expect(shown.isError).not.toBe(true);
       const shownJson = JSON.parse((shown.content as Array<{ text: string }>)[0]!.text) as {

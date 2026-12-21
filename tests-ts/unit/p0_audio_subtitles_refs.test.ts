@@ -6,13 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  DEFAULT_EMPHASIS_PALETTE,
-  mapMarkupToCaptions,
-  parseSubtitleMarkup,
-  StoryboardSchema,
-  stripSubtitleMarkup,
-} from "../../video/contracts/index.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
 import {
   analyzeAudioTrack,
   generateDeterministicWav,
@@ -21,22 +15,28 @@ import {
   type TtsProvider,
   type TtsSynthesizeOptions,
   transcodeAudioBufferToWav,
-} from "../../video/core/audio.js";
-import { buildDefaultPluginRegistry } from "../../video/core/pluginRegistry.js";
+} from "../../domains/media/src/shared/audio.js";
+import {
+  DEFAULT_EMPHASIS_PALETTE,
+  mapMarkupToCaptions,
+  parseSubtitleMarkup,
+  StoryboardSchema,
+  stripSubtitleMarkup,
+} from "../../domains/media/src/shared/contracts/index.js";
+import { buildDefaultPluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
 import {
   executeReferenceGenerationNode,
   importReference,
   promoteReferenceToAsset,
-} from "../../video/core/reference.js";
+} from "../../domains/media/src/shared/reference.js";
+import { compareShotWithReference } from "../../domains/media/src/shared/visualCompare.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
 import {
   buildMuxAudioArgs,
   collectAudioClips,
   planRenderSegments,
-} from "../../video/core/renderer.js";
-import { compareShotWithReference } from "../../video/core/visualCompare.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
-import { prepareIsolatedWorkerBundle } from "../../video/orchestration/injector.js";
+} from "../../domains/media/src/video-code/renderer.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -438,9 +438,8 @@ describe("P0 Subtitle Markup, Pre-Import References, Audio Beats, Multi-Voice TT
     expect(filterText).toContain("afade=t=in");
     expect(filterText).toContain("between(t,");
 
-    // 4. MCP surface: analyze_audio_track + videocreator://tts-voices + project-scoped import_reference
-    const { server } = createVideoMcpServer({
-      role: "external_brain",
+    // 4. MCP surface: audio_manage(analyze) + videocreator://tts-voices + project-scoped reference_manage(import)
+    const { server } = createMediaMcpServer({
       dataRoot,
       repoRoot,
     });
@@ -454,8 +453,8 @@ describe("P0 Subtitle Markup, Pre-Import References, Audio Beats, Multi-Voice TT
       expect(listAvailableTtsVoices().openaiCompatible).toContain("alloy");
 
       const analyzeRes = await client.callTool({
-        name: "analyze_audio_track",
-        arguments: { projectId: "scale-p0", assetId: "track-a" },
+        name: "audio_manage",
+        arguments: { action: "analyze", projectId: "scale-p0", assetId: "track-a" },
       });
       expect(analyzeRes.isError).not.toBe(true);
       const analyzed = JSON.parse((analyzeRes.content as Array<{ text: string }>)[0]!.text);
@@ -465,8 +464,9 @@ describe("P0 Subtitle Markup, Pre-Import References, Audio Beats, Multi-Voice TT
       const refPng = path.join(dataRoot, "mcp-ref.png");
       makeSolidPng(refPng, "0x112233");
       const impRes = await client.callTool({
-        name: "import_reference",
+        name: "reference_manage",
         arguments: {
+          action: "import",
           projectId: "scale-p0",
           scope: "project",
           sourcePath: refPng,

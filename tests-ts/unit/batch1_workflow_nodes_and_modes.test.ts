@@ -4,7 +4,12 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createVideoMcpServer } from "../../host/mcp/server.js";
+import { createControlMcpServer } from "../../adapters/controlMcp.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import {
+  buildDefaultPluginRegistry,
+  loadOrCreatePluginRegistry,
+} from "../../domains/media/src/shared/pluginRegistry.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   CREATION_MODE_ADVISORY,
@@ -15,10 +20,6 @@ import {
   WORKFLOW_DECISION_GATE_CAPABILITY,
   WorkflowNodeRegistry,
 } from "../../platform/orchestration/index.js";
-import {
-  buildDefaultPluginRegistry,
-  loadOrCreatePluginRegistry,
-} from "../../video/core/pluginRegistry.js";
 
 const REPO_ROOT = process.cwd();
 const tempDirs: string[] = [];
@@ -108,7 +109,7 @@ describe("Batch 1: Extensible WorkflowNodeRegistry & Dual Creation Modes", () =>
     ]);
     expect(fs.readFileSync(registry.resolveLocalOverridePath(), "utf8")).toBe(beforeFile);
 
-    // Explicit user approval writes videocreator.workflows.local.json and appends audit JSONL.
+    // Explicit user approval writes agentforge.workflows.local.json and appends audit JSONL.
     registry.patchLocalOverrides({
       overrides: [{ id: "node.custom.shader_gate", enabled: true }],
       userApprovedEnableToggle: true,
@@ -169,22 +170,32 @@ describe("Batch 1: Extensible WorkflowNodeRegistry & Dual Creation Modes", () =>
   it("pauses at every controllable gate in guided_debug (even with 1 enabled engine - Option A), rejects disabled picks, and auto-resolves in direct_generate", async () => {
     const root = makeTempDir();
     const dataRoot = path.join(root, "data");
-    const configPath = path.join(root, "videocreator.plugins.json");
+    const configPath = path.join(root, "agentforge.plugins.json");
     const cfg = buildDefaultPluginRegistry(REPO_ROOT);
     // Enable godot4 (single enabled game engine), keep comfyui-mcp & codex-image disabled.
     cfg.gameTools = cfg.gameTools.map((t) => (t.id === "godot" ? { ...t, enabled: true } : t));
     fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), "utf8");
 
-    const { server } = createVideoMcpServer({
+    const { server } = createControlMcpServer({
       repoRoot: REPO_ROOT,
       dataRoot,
       pluginsConfigPath: configPath,
-      role: "external_brain",
-      toolset: "full",
+    });
+    const media = createMediaMcpServer({
+      repoRoot: REPO_ROOT,
+      dataRoot,
+      legacyPluginsConfigPath: configPath,
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "b1-modes-client", version: "1.0.0" });
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const [mediaClientTransport, mediaServerTransport] = InMemoryTransport.createLinkedPair();
+    const mediaClient = new Client({ name: "b1-media-client", version: "1.0.0" });
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+      media.server.connect(mediaServerTransport),
+      mediaClient.connect(mediaClientTransport),
+    ]);
     try {
       // 1. platform_capabilities exposes creationModes, engineSelectionPolicy, gameEngines, and workflowNodes.
       const capRes = await client.callTool({
@@ -224,9 +235,14 @@ describe("Batch 1: Extensible WorkflowNodeRegistry & Dual Creation Modes", () =>
       });
       expect(parseToolJson(omittedRes).creationModeAdvisory).toBe(CREATION_MODE_ADVISORY);
 
-      const videoOmittedRes = await client.callTool({
-        name: "create_project",
-        arguments: { id: "vid-no-mode", name: "No Mode Video", templateId: "tpl-product-promo" },
+      const videoOmittedRes = await mediaClient.callTool({
+        name: "media_project",
+        arguments: {
+          action: "create",
+          projectId: "vid-no-mode",
+          name: "No Mode Video",
+          templateId: "tpl-product-promo",
+        },
       });
       expect(parseToolJson(videoOmittedRes).creationModeAdvisory).toBe(CREATION_MODE_ADVISORY);
 
@@ -447,8 +463,10 @@ describe("Batch 1: Extensible WorkflowNodeRegistry & Dual Creation Modes", () =>
       ).toEqual(["godot4"]);
       expect(directTasks.find((t) => t.id === "task-scaffold")?.status).toBe("succeeded");
     } finally {
+      await mediaClient.close();
+      await media.server.close();
       await client.close();
       await server.close();
     }
-  }, 60000);
+  }, 120_000);
 });

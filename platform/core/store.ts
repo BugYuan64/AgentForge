@@ -10,6 +10,9 @@ import {
   CoordinatorLeaseSchema,
   type CreationProject,
   CreationProjectSchema,
+  type CreativeDomain,
+  type CreativeProposalBundle,
+  CreativeProposalBundleSchema,
   type ExecutorLease,
   ExecutorLeaseSchema,
   type Plan,
@@ -22,6 +25,13 @@ import {
   PlanTemplateSchema,
   type PlatformEvent,
   PlatformEventSchema,
+  type PromptDomain,
+  type PromptSpecRecord,
+  PromptSpecRecordSchema,
+  type PromptSpecRevision,
+  PromptSpecRevisionSchema,
+  type ProposalBundleRecord,
+  ProposalBundleRecordSchema,
   type ResourceClaim,
   ResourceClaimSchema,
   type TaskAttempt,
@@ -221,6 +231,22 @@ export class PlatformStore {
             id TEXT PRIMARY KEY, name TEXT NOT NULL, payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS prompt_specs (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL, domain TEXT NOT NULL,
+            title TEXT NOT NULL, revision INTEGER NOT NULL, payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS prompt_spec_revisions (
+            spec_id TEXT NOT NULL, revision INTEGER NOT NULL, payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL, PRIMARY KEY (spec_id, revision)
+          );
+          CREATE TABLE IF NOT EXISTS proposal_bundles (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL, domain TEXT NOT NULL,
+            title TEXT NOT NULL, selected_proposal_id TEXT, payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS proposal_bundles_project_domain ON proposal_bundles(project_id, domain);
+          CREATE INDEX IF NOT EXISTS prompt_specs_project_domain ON prompt_specs(project_id, domain);
           CREATE INDEX IF NOT EXISTS plans_project ON plans(project_id);
           CREATE INDEX IF NOT EXISTS tasks_project_status ON tasks(project_id, status);
           CREATE INDEX IF NOT EXISTS attempts_task ON task_attempts(plan_id, task_id);
@@ -1209,6 +1235,284 @@ export class PlatformStore {
       .prepare("SELECT * FROM coordinator_leases WHERE slot = 'primary' AND expires_at > ?")
       .get(new Date(nowMs).toISOString());
     return row && coordinatorLeaseFromRow(row);
+  }
+
+  savePromptSpec(input: {
+    id: string;
+    projectId: string;
+    title: string;
+    bible?: PromptSpecRecord["bible"];
+    spec: PromptSpecRecord["spec"];
+    compiled?: PromptSpecRecord["latestCompiled"];
+    author?: string;
+    reason?: string;
+    expectedRevision?: number;
+    artifactHash?: string;
+  }): PromptSpecRecord {
+    return this.transaction(() => {
+      const now = new Date().toISOString();
+      const existing = this.getPromptSpec(input.id);
+      if (input.expectedRevision !== undefined) {
+        const actual = existing?.revision ?? 0;
+        if (actual !== input.expectedRevision) {
+          throw new PlatformRevisionConflictError(
+            `Prompt spec '${input.id}' revision conflict: expected ${input.expectedRevision}, found ${actual}`,
+          );
+        }
+      }
+      const nextRevision = existing ? existing.revision + 1 : 1;
+      const compiled = input.compiled
+        ? { ...input.compiled, specId: input.id, revision: nextRevision }
+        : undefined;
+      const record = PromptSpecRecordSchema.parse({
+        id: input.id,
+        projectId: input.projectId,
+        domain: input.spec.domain,
+        title: input.title,
+        revision: nextRevision,
+        ...(input.bible !== undefined ? { bible: input.bible } : {}),
+        spec: input.spec,
+        ...(compiled !== undefined ? { latestCompiled: compiled } : {}),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+      this.db
+        .prepare(`
+          INSERT INTO prompt_specs (id, project_id, domain, title, revision, payload_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            project_id = excluded.project_id,
+            domain = excluded.domain,
+            title = excluded.title,
+            revision = excluded.revision,
+            payload_json = excluded.payload_json,
+            updated_at = excluded.updated_at
+        `)
+        .run(
+          record.id,
+          record.projectId,
+          record.domain,
+          record.title,
+          record.revision,
+          JSON.stringify(record),
+          record.createdAt,
+          record.updatedAt,
+        );
+      const rev = PromptSpecRevisionSchema.parse({
+        specId: record.id,
+        revision: nextRevision,
+        author: input.author ?? "external_brain",
+        reason: input.reason ?? "",
+        ...(record.bible !== undefined ? { bible: record.bible } : {}),
+        spec: record.spec,
+        ...(compiled !== undefined ? { compiled } : {}),
+        ...(input.artifactHash !== undefined ? { artifactHash: input.artifactHash } : {}),
+        createdAt: now,
+      });
+      this.db
+        .prepare(
+          "INSERT INTO prompt_spec_revisions (spec_id, revision, payload_json, created_at) VALUES (?, ?, ?, ?)",
+        )
+        .run(rev.specId, rev.revision, JSON.stringify(rev), rev.createdAt);
+      this.appendPlatformEvent({
+        projectId: record.projectId,
+        type: "prompt.spec_saved",
+        payload: {
+          specId: record.id,
+          domain: record.domain,
+          revision: record.revision,
+          reason: rev.reason,
+        },
+      });
+      return record;
+    });
+  }
+
+  getPromptSpec(specId: string): PromptSpecRecord | undefined {
+    const row = this.db.prepare("SELECT payload_json FROM prompt_specs WHERE id = ?").get(specId);
+    return row ? PromptSpecRecordSchema.parse(jsonColumn(row)) : undefined;
+  }
+
+  listPromptSpecs(filters?: { projectId?: string; domain?: PromptDomain }): PromptSpecRecord[] {
+    const { conditions, values } = equalityFilters({
+      project_id: filters?.projectId,
+      domain: filters?.domain,
+    });
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(`SELECT payload_json FROM prompt_specs ${where} ORDER BY updated_at DESC, id ASC`)
+      .all(...values);
+    return rows.map((row) => PromptSpecRecordSchema.parse(jsonColumn(row)));
+  }
+
+  listPromptSpecRevisions(specId: string): PromptSpecRevision[] {
+    const rows = this.db
+      .prepare(
+        "SELECT payload_json FROM prompt_spec_revisions WHERE spec_id = ? ORDER BY revision ASC",
+      )
+      .all(specId);
+    return rows.map((row) => PromptSpecRevisionSchema.parse(jsonColumn(row)));
+  }
+
+  rollbackPromptSpec(
+    specId: string,
+    targetRevision: number,
+    options?: { author?: string; reason?: string },
+  ): PromptSpecRecord {
+    return this.transaction(() => {
+      const current = this.getPromptSpec(specId);
+      if (!current) throw new PlatformNotFoundError(`Prompt spec '${specId}' not found`);
+      const targetRow = this.db
+        .prepare(
+          "SELECT payload_json FROM prompt_spec_revisions WHERE spec_id = ? AND revision = ?",
+        )
+        .get(specId, targetRevision);
+      if (!targetRow) {
+        throw new PlatformNotFoundError(
+          `Prompt spec '${specId}' revision ${targetRevision} not found`,
+        );
+      }
+      const target = PromptSpecRevisionSchema.parse(jsonColumn(targetRow));
+      return this.savePromptSpec({
+        id: current.id,
+        projectId: current.projectId,
+        title: current.title,
+        bible: target.bible,
+        spec: target.spec,
+        compiled: target.compiled,
+        author: options?.author ?? "external_brain",
+        reason: options?.reason ?? `Rollback to revision ${targetRevision}`,
+        expectedRevision: current.revision,
+        artifactHash: target.artifactHash,
+      });
+    });
+  }
+
+  saveProposalBundle(input: {
+    id?: string;
+    projectId: string;
+    title?: string;
+    bundle: CreativeProposalBundle;
+    selectedProposalId?: string;
+    selectionNotes?: string;
+    selectedBy?: string;
+  }): ProposalBundleRecord {
+    return this.transaction(() => {
+      const parsedBundle = CreativeProposalBundleSchema.parse(input.bundle);
+      const id = input.id ?? platformShortId("prop");
+      const existing = this.getProposalBundle(id);
+      const now = new Date().toISOString();
+      if (
+        input.selectedProposalId !== undefined &&
+        !parsedBundle.proposals.some(
+          (option) => option.id.toLowerCase() === input.selectedProposalId!.toLowerCase(),
+        )
+      ) {
+        throw new Error(`Unknown proposal option '${input.selectedProposalId}' in bundle '${id}'`);
+      }
+      const selectedProposalId = input.selectedProposalId ?? existing?.selectedProposalId;
+      const record = ProposalBundleRecordSchema.parse({
+        schemaVersion: 1,
+        id,
+        projectId: input.projectId,
+        domain: parsedBundle.domain,
+        title: input.title ?? existing?.title ?? parsedBundle.briefSummary.slice(0, 120),
+        bundle: parsedBundle,
+        ...(selectedProposalId ? { selectedProposalId } : {}),
+        ...(input.selectionNotes !== undefined
+          ? { selectionNotes: input.selectionNotes }
+          : existing?.selectionNotes !== undefined
+            ? { selectionNotes: existing.selectionNotes }
+            : {}),
+        ...(input.selectedProposalId
+          ? { selectedBy: input.selectedBy ?? "user", selectedAt: now }
+          : existing?.selectedBy
+            ? { selectedBy: existing.selectedBy, selectedAt: existing.selectedAt }
+            : {}),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+      this.db
+        .prepare(
+          `INSERT INTO proposal_bundles (id, project_id, domain, title, selected_proposal_id, payload_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             project_id = excluded.project_id,
+             domain = excluded.domain,
+             title = excluded.title,
+             selected_proposal_id = excluded.selected_proposal_id,
+             payload_json = excluded.payload_json,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          record.id,
+          record.projectId,
+          record.domain,
+          record.title,
+          record.selectedProposalId ?? null,
+          JSON.stringify(record),
+          record.createdAt,
+          record.updatedAt,
+        );
+      this.appendPlatformEvent({
+        projectId: record.projectId,
+        type: "proposal.bundle_saved",
+        payload: {
+          bundleId: record.id,
+          domain: record.domain,
+          optionCount: record.bundle.proposals.length,
+          recommendedProposalId: record.bundle.recommendedProposalId,
+          selectedProposalId: record.selectedProposalId,
+        },
+      });
+      return record;
+    });
+  }
+
+  getProposalBundle(bundleId: string): ProposalBundleRecord | undefined {
+    const row = this.db
+      .prepare("SELECT payload_json FROM proposal_bundles WHERE id = ?")
+      .get(bundleId);
+    return row ? ProposalBundleRecordSchema.parse(jsonColumn(row)) : undefined;
+  }
+
+  listProposalBundles(filters?: {
+    projectId?: string;
+    domain?: CreativeDomain;
+  }): ProposalBundleRecord[] {
+    const { conditions, values } = equalityFilters({
+      project_id: filters?.projectId,
+      domain: filters?.domain,
+    });
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT payload_json FROM proposal_bundles ${where} ORDER BY updated_at DESC, id ASC`,
+      )
+      .all(...values);
+    return rows.map((row) => ProposalBundleRecordSchema.parse(jsonColumn(row)));
+  }
+
+  selectProposalOption(
+    bundleId: string,
+    selectedProposalId: string,
+    options?: { notes?: string; selectedBy?: string },
+  ): ProposalBundleRecord {
+    return this.transaction(() => {
+      const current = this.getProposalBundle(bundleId);
+      if (!current) {
+        throw new PlatformNotFoundError(`Proposal bundle '${bundleId}' not found`);
+      }
+      return this.saveProposalBundle({
+        id: current.id,
+        projectId: current.projectId,
+        title: current.title,
+        bundle: current.bundle,
+        selectedProposalId,
+        selectionNotes: options?.notes,
+        selectedBy: options?.selectedBy ?? "user",
+      });
+    });
   }
 
   close(): void {

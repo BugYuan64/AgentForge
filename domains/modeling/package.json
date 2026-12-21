@@ -1,0 +1,24 @@
+{
+  "name": "@agentforge/modeling",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone 3D Modeling project (Blender bpy/Cycles, internalized Sculta MCP, PBR materials, GLB verification, 3D prompt enrichment, and handoff bundles).",
+  "bin": {
+    "vc-modeling": "./src/cli.ts",
+    "vc-modeling-mcp": "./src/mcp/cli.ts"
+  },
+  "scripts": {
+    "cli": "tsx src/cli.ts",
+    "mcp": "tsx src/mcp/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./mcp": "./src/mcp/server.ts"
+  },
+  "dependencies": {
+    "@agentforge/core": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "3.25.76"
+  }
+}

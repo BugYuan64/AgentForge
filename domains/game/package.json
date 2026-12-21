@@ -1,0 +1,24 @@
+{
+  "name": "@agentforge/game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Godot 4.x Game project (project scaffolding, GDScript/scene patches, GLB handoff import, honest headless/graphical verification, export preflight, and game prompt enrichment).",
+  "bin": {
+    "vc-game": "./src/cli.ts",
+    "vc-game-mcp": "./src/mcp/cli.ts"
+  },
+  "scripts": {
+    "cli": "tsx src/cli.ts",
+    "mcp": "tsx src/mcp/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./mcp": "./src/mcp/server.ts"
+  },
+  "dependencies": {
+    "@agentforge/core": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "3.25.76"
+  }
+}

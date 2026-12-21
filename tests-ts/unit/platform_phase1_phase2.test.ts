@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { z } from "zod";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import {
   CreationProjectSchema,
   type DomainPatchOperation,
@@ -22,11 +25,6 @@ import {
   PlanService,
   PlanValidationError,
 } from "../../platform/orchestration/index.js";
-import { PipelineRunStateSchema } from "../../video/contracts/index.js";
-import { ControlPlaneStore } from "../../video/core/controlStore.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const projectId = "acceptance-project";
@@ -72,80 +70,42 @@ function taskFixture(id: string, dependsOn: string[] = []): PlanTaskInput {
   };
 }
 
-it("preserves the legacy control-plane data and all 13 platform tables in the same SQLite file", () => {
-  const control = new ControlPlaneStore(dataRoot);
+it("creates all platform tables in the SQLite file", () => {
+  const platform = new PlatformStore(dataRoot);
   try {
-    const run = PipelineRunStateSchema.parse({
-      runId: "legacy-run",
-      projectId,
-      triggeredBy: "cli",
-      brief: "Exercise the existing pipeline",
-      status: "succeeded",
-      currentStage: "finished",
-      revisionRound: 0,
-      workerCallsUsed: 0,
-      budget: {},
-      startedAt: new Date().toISOString(),
-    });
-    control.saveRun(run);
-    const event = control.appendEvent({
-      projectId,
-      runId: run.runId,
-      type: "pipeline.finished",
-      payload: { status: run.status },
-    });
-    const lock = control.acquireLock(projectId, "legacy-owner", 300);
-    expect(lock.ok).toBe(true);
+    const project = platform.saveCreationProject(projectFixture());
+    expect(platform.requireCreationProject(projectId)).toEqual(project);
 
-    const platform = new PlatformStore(dataRoot);
+    const db = new DatabaseSync(path.join(dataRoot, "control-plane.sqlite"), {
+      readOnly: true,
+    });
     try {
-      const project = platform.saveCreationProject(projectFixture());
-      const reopenedControl = new ControlPlaneStore(dataRoot);
-      try {
-        expect(reopenedControl.getRun(run.runId)).toEqual(run);
-        expect(reopenedControl.listEvents({ projectId })).toEqual([event]);
-        expect(reopenedControl.getLock(projectId)).toMatchObject({ owner: "legacy-owner" });
-        expect(platform.requireCreationProject(projectId)).toEqual(project);
-
-        const db = new DatabaseSync(path.join(dataRoot, "control-plane.sqlite"), {
-          readOnly: true,
-        });
-        try {
-          const tables = db
-            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
-            .all()
-            .map(({ name }) => name);
-          expect(tables).toEqual(
-            expect.arrayContaining([
-              "pipeline_runs",
-              "events",
-              "project_locks",
-              "creation_projects",
-              "plans",
-              "plan_revisions",
-              "tasks",
-              "task_dependencies",
-              "task_attempts",
-              "artifacts",
-              "resource_claims",
-              "executor_leases",
-              "coordinator_leases",
-              "check_results",
-              "platform_events",
-              "plan_templates",
-            ]),
-          );
-        } finally {
-          db.close();
-        }
-      } finally {
-        reopenedControl.close();
-      }
+      const tables = db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+        .all()
+        .map(({ name }) => name);
+      expect(tables).toEqual(
+        expect.arrayContaining([
+          "creation_projects",
+          "plans",
+          "plan_revisions",
+          "tasks",
+          "task_dependencies",
+          "task_attempts",
+          "artifacts",
+          "resource_claims",
+          "executor_leases",
+          "coordinator_leases",
+          "check_results",
+          "platform_events",
+          "plan_templates",
+        ]),
+      );
     } finally {
-      platform.close();
+      db.close();
     }
   } finally {
-    control.close();
+    platform.close();
   }
 });
 

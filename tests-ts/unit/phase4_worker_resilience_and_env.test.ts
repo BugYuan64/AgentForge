@@ -5,6 +5,20 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import {
+  validateAgentsConfig,
+  workerProcessEnv,
+} from "../../domains/media/src/video-code/orchestration/discovery.js";
+import type {
+  IRoleExecutor,
+  RoleExecutionResult,
+} from "../../domains/media/src/video-code/orchestration/executors/types.js";
+import { PipelineOrchestrator } from "../../domains/media/src/video-code/orchestration/orchestrator.js";
+import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
 import { PlanTaskRecordSchema, TaskAttemptSchema } from "../../platform/contracts/index.js";
 import type { PlatformStore } from "../../platform/core/store.js";
 import { createCliWorkerExecutor } from "../../platform/orchestration/cliWorkerExecutor.js";
@@ -15,17 +29,6 @@ import {
   WorkerCircuitBreaker,
 } from "../../platform/workers/circuitBreaker.js";
 import { isSensitiveEnvKey, sanitizeWorkerEnv } from "../../platform/workers/processUtils.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { ReportBuilder } from "../../video/core/report.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { validateAgentsConfig, workerProcessEnv } from "../../video/orchestration/discovery.js";
-import type {
-  IRoleExecutor,
-  RoleExecutionResult,
-} from "../../video/orchestration/executors/types.js";
-import { PipelineOrchestrator } from "../../video/orchestration/orchestrator.js";
-import { runPreflightCheck } from "../../video/orchestration/preflight.js";
 
 const cliStubs = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -389,7 +392,7 @@ describe("live preflight", () => {
     const ready = mockCli(root, "ready", { stdout: "OK" });
     stubRestrictedProcessLaunch([rejected, limited, ready]);
     fs.writeFileSync(
-      path.join(root, "videocreator.plugins.json"),
+      path.join(root, "agentforge.plugins.json"),
       JSON.stringify({
         workers: {
           executors: {
@@ -483,7 +486,7 @@ describe("live preflight", () => {
     const hung = mockCli(root, "hung", { hang: true });
     stubRestrictedProcessLaunch([hung]);
     fs.writeFileSync(
-      path.join(root, "videocreator.plugins.json"),
+      path.join(root, "agentforge.plugins.json"),
       JSON.stringify({
         workers: { executors: { hung: { kind: "gemini_cli", binary: hung.launcher } } },
       }),

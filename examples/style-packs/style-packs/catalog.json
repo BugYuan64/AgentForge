@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "description": "VideoCreator craft styles for procedural 3D, diffusion video and stepped animation from static sheets. Each pack pairs shot rules with a built-in skill.",
+  "packs": [
+    {
+      "id": "papercraft-3d",
+      "file": "papercraft-3d.json",
+      "subdomain": "video_code",
+      "skillId": "style-papercraft-3d",
+      "license": "MIT"
+    },
+    {
+      "id": "guofeng-craft-macro",
+      "file": "guofeng-craft-macro.json",
+      "subdomain": "video_diffusion",
+      "skillId": "style-guofeng-craft-macro",
+      "license": "MIT"
+    },
+    {
+      "id": "craft-stopmotion-hybrid",
+      "file": "craft-stopmotion-hybrid.json",
+      "subdomain": "hybrid",
+      "skillId": "style-craft-stopmotion-hybrid",
+      "license": "MIT"
+    }
+  ]
+}

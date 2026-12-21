@@ -5,23 +5,29 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { validateTtsPitch, validateTtsRate } from "../../domains/media/src/shared/audio.js";
 import {
   computeShotTimeline,
   StoryboardSchema,
   stripOpaqueLightSvgBackgrounds,
   totalStoryboardFrames,
-} from "../../video/contracts/index.js";
-import { validateTtsPitch, validateTtsRate } from "../../video/core/audio.js";
+} from "../../domains/media/src/shared/contracts/index.js";
+import {
+  extractPaletteFromRgb,
+  importReference,
+} from "../../domains/media/src/shared/reference.js";
+import { compareShotWithReference } from "../../domains/media/src/shared/visualCompare.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import {
   validateCustomShotSource,
   writeCustomShot,
   writeSharedShotModule,
-} from "../../video/core/customShotSandbox.js";
-import { extractPaletteFromRgb, importReference } from "../../video/core/reference.js";
-import { buildMuxAudioArgs, collectAudioClips } from "../../video/core/renderer.js";
-import { compareShotWithReference } from "../../video/core/visualCompare.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
+} from "../../domains/media/src/video-code/customShotSandbox.js";
+import {
+  buildMuxAudioArgs,
+  collectAudioClips,
+} from "../../domains/media/src/video-code/renderer.js";
 
 const tempDirs: string[] = [];
 
@@ -437,10 +443,9 @@ export const CustomShot: React.FC = () => (
     expect(compared.comparison.metrics.advisoryNote).toContain("Backdrop mode");
   });
 
-  it("exposes get_server_info, asset pruning, shared modules, and render job APIs on MCP", async () => {
+  it("exposes server info, asset pruning, shared modules, and render job APIs on Media MCP", async () => {
     const root = makeTempRoot();
-    const created = createVideoMcpServer({
-      role: "external_brain",
+    const created = createMediaMcpServer({
       dataRoot: root,
       repoRoot: process.cwd(),
     });
@@ -449,14 +454,20 @@ export const CustomShot: React.FC = () => (
     const client = new Client({ name: "upgrade-test", version: "1.0.0" });
     await client.connect(clientTransport);
     try {
-      const infoRes = await client.callTool({ name: "get_server_info", arguments: {} });
+      const infoRes = await client.callTool({
+        name: "media_env",
+        arguments: { action: "info" },
+      });
       expect(infoRes.isError).not.toBe(true);
       const info = JSON.parse((infoRes.content as Array<{ text: string }>)[0]!.text);
-      expect(info.version).toBe("0.3.0");
+      expect(info.version).toBe("0.4.0");
       expect(info.staleSourceDetected).toBe(false);
-      expect(info.registeredToolCount).toBeGreaterThanOrEqual(43);
+      expect(info.registeredToolCount).toBe(15);
 
-      const jobsRes = await client.callTool({ name: "get_render_status", arguments: {} });
+      const jobsRes = await client.callTool({
+        name: "render_media",
+        arguments: { action: "status" },
+      });
       expect(jobsRes.isError).not.toBe(true);
       expect(JSON.parse((jobsRes.content as Array<{ text: string }>)[0]!.text).jobs).toEqual([]);
     } finally {

@@ -1,0 +1,489 @@
+import { z } from "zod";
+import { EntityIdSchema, Sha256Schema } from "./ids.js";
+
+/**
+ * Domain-agnostic Prompt IR shared across image, video, modeling, and game workflows.
+ * Strictly free of provider, engine, or renderer internals.
+ */
+
+export const PromptDomainSchema = z.enum(["image", "video", "modeling", "game"]);
+export type PromptDomain = z.infer<typeof PromptDomainSchema>;
+
+export const GenreGrammarSchema = z.enum([
+  "narrative_drama",
+  "documentary",
+  "explainer",
+  "poetic",
+  "action",
+  "poster_series",
+  "product_showcase",
+  "interactive_game",
+]);
+export type GenreGrammar = z.infer<typeof GenreGrammarSchema>;
+
+export const PromptRefRoleSchema = z.enum([
+  "edit_target",
+  "style_reference",
+  "layout_skeleton",
+  "identity_truth",
+  "prop_sheet",
+  "texture_anchor",
+  "pacing_video",
+  "audio_ref",
+  "first_frame",
+  "last_frame",
+  "tension_keyframe",
+]);
+export type PromptRefRole = z.infer<typeof PromptRefRoleSchema>;
+
+export const PromptRefInputSchema = z
+  .object({
+    refId: z.string().min(1).max(64).optional(),
+    sourcePath: z.string().min(1).max(500).optional(),
+    role: PromptRefRoleSchema,
+    label: z.string().min(1).max(100).optional(),
+    gridCell: z.string().min(1).max(32).optional(),
+    notes: z.string().max(300).optional(),
+  })
+  .refine(
+    (entry) => Boolean(entry.refId || entry.sourcePath || entry.label),
+    "Prompt reference must supply refId, sourcePath, or label.",
+  );
+export type PromptRefInput = z.infer<typeof PromptRefInputSchema>;
+
+const PromptHexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+
+export const EntityLedgerEntrySchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(100).optional(),
+  kind: z.enum(["character", "prop", "environment", "ui", "asset"]).default("character"),
+  description: z.string().min(1).max(400),
+  state: z.string().max(240).optional(),
+  forbiddenEffects: z.array(z.string().min(1).max(120)).max(16).default([]),
+  noPersistentBodyVfx: z.boolean().optional(),
+  allowedTriggerSources: z.array(z.string().min(1).max(120)).max(8).default([]),
+});
+export type EntityLedgerEntry = z.infer<typeof EntityLedgerEntrySchema>;
+
+export const ColorScriptActSchema = z.object({
+  actId: z.string().min(1).max(64),
+  label: z.string().min(1).max(100),
+  palette: z.array(z.string().min(1).max(40)).min(1).max(8),
+  mood: z.string().max(160).optional(),
+  lighting: z.string().max(200).optional(),
+});
+export type ColorScriptAct = z.infer<typeof ColorScriptActSchema>;
+
+export const ProjectBibleSchema = z.object({
+  worldMedium: z.string().max(200).optional(),
+  thematicLens: z.string().max(240).optional(),
+  palette: z.array(z.string().min(1).max(40)).max(12).optional(),
+  semanticColorPairs: z
+    .record(
+      z.string().min(1).max(40),
+      z.union([PromptHexColorSchema, z.tuple([PromptHexColorSchema, PromptHexColorSchema])]),
+    )
+    .optional(),
+  typographyVoice: z.string().max(200).optional(),
+  recurringSymbols: z.array(z.string().min(1).max(80)).max(16).optional(),
+  accentRule: z.string().max(240).optional(),
+  lightingAndLens: z.string().max(300).optional(),
+  genreGrammar: z.array(GenreGrammarSchema).max(6).default([]),
+  colorScript: z.array(ColorScriptActSchema).max(12).optional(),
+  entityLedger: z.array(EntityLedgerEntrySchema).max(24).optional(),
+  soundPalette: z.string().max(300).optional(),
+  forbiddenPatterns: z.array(z.string().min(1).max(160)).max(32).optional(),
+  notes: z.string().max(400).optional(),
+});
+export type ProjectBible = z.infer<typeof ProjectBibleSchema>;
+
+export const SafeZoneIntentSchema = z.object({
+  zoneName: z.string().min(1).max(64),
+  placement: z.enum([
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "center",
+    "upper_left",
+    "upper_right",
+    "lower_left",
+    "lower_right",
+  ]),
+  purpose: z.string().max(160).optional(),
+  calmLevel: z
+    .enum(["low_contrast", "clear_negative_space", "subtle_gradient"])
+    .default("low_contrast"),
+});
+export type SafeZoneIntent = z.infer<typeof SafeZoneIntentSchema>;
+
+export const ImageSeriesQuotaSpecSchema = z.object({
+  count: z.number().int().min(2).max(24).default(9),
+  closeups: z.number().int().nonnegative().optional(),
+  mediums: z.number().int().nonnegative().optional(),
+  wides: z.number().int().nonnegative().optional(),
+  maxSimilarPoses: z.number().int().min(1).max(6).default(2),
+  canaryPages: z.array(z.number().int().min(1).max(24)).max(12).optional(),
+});
+export type ImageSeriesQuotaSpec = z.infer<typeof ImageSeriesQuotaSpecSchema>;
+
+export const ImagePromptSpecSchema = z.object({
+  domain: z.literal("image"),
+  title: z.string().max(120).optional(),
+  subjectTruth: z.string().min(1).max(1600),
+  styleDirection: z.string().max(600).optional(),
+  aspectRatio: z.string().max(24).optional(),
+  language: z.string().max(32).optional(),
+  layoutIntent: z.string().max(400).optional(),
+  safeZoneIntents: z.array(SafeZoneIntentSchema).max(8).optional(),
+  textPolicy: z.enum(["no_text_in_image", "allow_exact_copy"]).default("no_text_in_image"),
+  exactCopy: z.array(z.string().min(1).max(200)).max(12).optional(),
+  seriesQuota: ImageSeriesQuotaSpecSchema.optional(),
+  references: z.array(PromptRefInputSchema).max(12).default([]),
+  negatives: z.array(z.string().min(1).max(160)).max(32).default([]),
+});
+export type ImagePromptSpec = z.infer<typeof ImagePromptSpecSchema>;
+
+export const VideoCameraMoveSchema = z.enum([
+  "static",
+  "still_breathe",
+  "slow_push",
+  "dramatic_pull",
+  "pan",
+  "tilt",
+  "dolly",
+  "truck",
+  "orbit",
+  "crane",
+  "rack_focus",
+  "handheld",
+  "whip_pan",
+  "crash_zoom",
+]);
+export type VideoCameraMove = z.infer<typeof VideoCameraMoveSchema>;
+
+export const VideoVisualDriverSchema = z.enum([
+  "auto",
+  "diffusion_i2v",
+  "diffusion_first_last",
+  "diffusion_t2v",
+  "plate_animated",
+  "reference_guided_code",
+  "code_only",
+]);
+export type VideoVisualDriver = z.infer<typeof VideoVisualDriverSchema>;
+
+export const ShotHandoffSchema = z.object({
+  inheritEntityIds: z.array(z.string().min(1).max(64)).max(16).optional(),
+  screenDirection: z
+    .enum(["left_to_right", "right_to_left", "toward_camera", "away_from_camera", "static"])
+    .optional(),
+  outgoingTransition: z
+    .enum([
+      "cut",
+      "fade",
+      "slide_left",
+      "zoom",
+      "whip_pan",
+      "flash_cut",
+      "wipe_ink",
+      "match_cut",
+      "j_cut",
+      "l_cut",
+    ])
+    .optional(),
+  exitStateNote: z.string().max(240).optional(),
+  silenceBeforeDropSec: z.number().nonnegative().max(10).optional(),
+});
+export type ShotHandoff = z.infer<typeof ShotHandoffSchema>;
+
+export const ShotLayerIntentSchema = z.object({
+  foreground: z.string().max(200).optional(),
+  midground: z.string().max(200).optional(),
+  background: z.string().max(200).optional(),
+});
+export type ShotLayerIntent = z.infer<typeof ShotLayerIntentSchema>;
+
+export const SceneDetailEnrichmentSchema = z.object({
+  foreground: z.string().max(240).optional(),
+  midground: z.string().max(240).optional(),
+  background: z.string().max(240).optional(),
+  materials: z.array(z.string().min(1).max(120)).max(12).default([]),
+  environmentLife: z.string().max(240).optional(),
+  atmosphere: z.string().max(240).optional(),
+  keyLightDirection: z.string().max(160).optional(),
+  lightContrast: z.enum(["low_key", "soft_balanced", "high_contrast", "silhouette"]).optional(),
+});
+export type SceneDetailEnrichment = z.infer<typeof SceneDetailEnrichmentSchema>;
+
+export const ColorDirectionSchema = z.object({
+  dominantColors: z.array(z.string().min(1).max(40)).max(8).default([]),
+  accentColor: z.string().min(1).max(40).optional(),
+  colorTemperature: z.enum(["cool", "neutral", "warm", "mixed_contrast"]).optional(),
+  moodShiftNote: z.string().max(240).optional(),
+});
+export type ColorDirection = z.infer<typeof ColorDirectionSchema>;
+
+export const CameraDirectionSchema = z.object({
+  shotScale: z
+    .enum(["extreme_wide", "wide", "medium", "closeup", "extreme_closeup", "top_down"])
+    .optional(),
+  cameraAngle: z
+    .enum(["eye_level", "low_angle", "high_angle", "dutch", "over_shoulder", "birds_eye"])
+    .optional(),
+  cameraMove: VideoCameraMoveSchema.optional(),
+  lensMm: z.number().int().min(8).max(400).optional(),
+  depthOfField: z.enum(["deep", "medium", "shallow", "macro_tilt"]).optional(),
+  focusTarget: z.string().max(160).optional(),
+  compositionNote: z.string().max(240).optional(),
+});
+export type CameraDirection = z.infer<typeof CameraDirectionSchema>;
+
+export const MetaPromptBriefSchema = z.object({
+  targetDomain: PromptDomainSchema.default("video"),
+  userMetaPrompt: z.string().min(1).max(4000),
+  sceneCountHint: z.number().int().min(1).max(120).optional(),
+  totalDurationSec: z.number().positive().max(600).optional(),
+  aspectRatio: z.string().max(24).optional(),
+  fps: z.number().int().min(12).max(60).optional(),
+  audience: z.string().max(240).optional(),
+  userStyleNotes: z.string().max(1200).optional(),
+  userStylePackRef: z.string().max(200).optional(),
+  requirePerSceneReference: z.boolean().default(true),
+  allowCodeOnlyExemption: z.boolean().default(true),
+});
+export type MetaPromptBrief = z.infer<typeof MetaPromptBriefSchema>;
+
+export const EnrichmentDimensionSchema = z.enum([
+  "scene_richness",
+  "color_richness",
+  "shot_arrangement",
+  "pacing_rhythm",
+  "camera_angles",
+  "reference_isolation",
+]);
+export type EnrichmentDimension = z.infer<typeof EnrichmentDimensionSchema>;
+
+export const EnrichmentDimensionScoreSchema = z.object({
+  dimension: EnrichmentDimensionSchema,
+  score: z.number().int().min(0).max(100),
+  passed: z.boolean(),
+  findings: z.array(z.string().min(1).max(320)).default([]),
+  suggestions: z.array(z.string().min(1).max(320)).default([]),
+});
+export type EnrichmentDimensionScore = z.infer<typeof EnrichmentDimensionScoreSchema>;
+
+export const EnrichmentAuditReportSchema = z.object({
+  domain: PromptDomainSchema,
+  overallScore: z.number().int().min(0).max(100),
+  passed: z.boolean(),
+  neutralStyleApplied: z.boolean(),
+  dimensions: z.array(EnrichmentDimensionScoreSchema),
+  createdAt: z.string(),
+});
+export type EnrichmentAuditReport = z.infer<typeof EnrichmentAuditReportSchema>;
+
+export const ShotPromptSpecSchema = z.object({
+  id: z.string().min(1).max(64),
+  title: z.string().max(120).optional(),
+  sceneGroup: z.string().max(64).optional(),
+  metaPrompt: z.string().max(2000).optional(),
+  startSec: z.number().nonnegative().optional(),
+  durationSec: z.number().positive().max(180).optional(),
+  shotScale: z
+    .enum(["extreme_wide", "wide", "medium", "closeup", "extreme_closeup", "top_down"])
+    .optional(),
+  cameraAngle: z
+    .enum(["eye_level", "low_angle", "high_angle", "dutch", "over_shoulder", "birds_eye"])
+    .optional(),
+  cameraMove: VideoCameraMoveSchema.optional(),
+  cameraRule: z.string().max(500).optional(),
+  cameraDirection: CameraDirectionSchema.optional(),
+  blocking: z.string().max(400).optional(),
+  eyeline: z.string().max(160).optional(),
+  layerPlan: ShotLayerIntentSchema.optional(),
+  sceneDetail: SceneDetailEnrichmentSchema.optional(),
+  colorDirection: ColorDirectionSchema.optional(),
+  continuityProps: z.array(z.string().min(1).max(120)).max(16).optional(),
+  lightingMood: z.string().max(200).optional(),
+  visualMetaphor: z.string().max(260).optional(),
+  action: z.string().max(1200).optional(),
+  impactMacro: z
+    .enum(["light", "heavy", "impact_lv1", "impact_lv2", "impact_lv3", "ultimate"])
+    .optional(),
+  environmentFeedback: z.string().max(600).optional(),
+  irreversibleDamageNote: z.string().max(260).optional(),
+  audioIntent: z.string().max(300).optional(),
+  beatIntent: z
+    .enum([
+      "hook",
+      "setup",
+      "establish",
+      "escalation",
+      "twist",
+      "freeze",
+      "breathe",
+      "silence",
+      "montage",
+      "drop",
+      "payoff",
+    ])
+    .optional(),
+  energy: z.number().int().min(1).max(5).default(3),
+  subtitlePolicy: z.enum(["inherit", "hidden", "minimal", "hero_quote"]).default("inherit"),
+  subtitleText: z.string().max(360).optional(),
+  visualDriver: VideoVisualDriverSchema.default("auto"),
+  requireAnchorStill: z.boolean().optional(),
+  handoff: ShotHandoffSchema.optional(),
+  references: z.array(PromptRefInputSchema).max(12).default([]),
+});
+export type ShotPromptSpec = z.infer<typeof ShotPromptSpecSchema>;
+
+export const VideoPromptSpecSchema = z.object({
+  domain: z.literal("video"),
+  title: z.string().max(120).optional(),
+  totalDurationSec: z.number().positive().max(600).optional(),
+  aspectRatio: z.string().max(24).optional(),
+  fps: z.number().int().min(15).max(60).optional(),
+  sceneLock: z.string().max(800).optional(),
+  genreGrammar: z.array(GenreGrammarSchema).max(6).optional(),
+  shots: z.array(ShotPromptSpecSchema).min(1).max(120),
+  references: z.array(PromptRefInputSchema).max(12).default([]),
+  negatives: z.array(z.string().min(1).max(160)).max(32).default([]),
+});
+export type VideoPromptSpec = z.infer<typeof VideoPromptSpecSchema>;
+
+export const ModelingPromptSpecSchema = z.object({
+  domain: z.literal("modeling"),
+  title: z.string().max(120).optional(),
+  subjectTruth: z.string().min(1).max(1600),
+  structureKind: z
+    .enum(["hard_surface", "organic", "architectural", "assembly"])
+    .default("hard_surface"),
+  proportions: z.string().max(400).optional(),
+  dimensionsMm: z
+    .tuple([z.number().positive(), z.number().positive(), z.number().positive()])
+    .optional(),
+  watertight: z.boolean().default(true),
+  toleranceMm: z.number().positive().optional(),
+  materials: z.array(z.string().min(1).max(120)).max(16).default([]),
+  views: z
+    .array(z.enum(["front", "side", "back", "top", "three_quarter", "exploded"]))
+    .max(6)
+    .default([]),
+  polycountBudget: z.number().int().positive().max(10_000_000).optional(),
+  lightingMood: z.string().max(240).optional(),
+  references: z.array(PromptRefInputSchema).max(12).default([]),
+  negatives: z.array(z.string().min(1).max(160)).max(32).default([]),
+});
+export type ModelingPromptSpec = z.infer<typeof ModelingPromptSpecSchema>;
+
+export const GamePromptSpecSchema = z.object({
+  domain: z.literal("game"),
+  title: z.string().max(120).optional(),
+  coreLoop: z.string().min(1).max(1200),
+  genre: z.string().max(120).optional(),
+  artDirection: z.string().max(600).optional(),
+  playerControls: z.array(z.string().min(1).max(160)).max(16).default([]),
+  gameFeel: z.array(z.string().min(1).max(160)).max(16).default([]),
+  levels: z.array(z.string().min(1).max(240)).max(16).default([]),
+  entities: z.array(z.string().min(1).max(160)).max(24).default([]),
+  audioCues: z.array(z.string().min(1).max(160)).max(16).default([]),
+  winConditions: z.array(z.string().min(1).max(200)).max(8).default([]),
+  verificationCriteria: z.array(z.string().min(1).max(200)).max(12).default([]),
+  targetEngineId: z.string().min(1).max(64).optional(),
+  references: z.array(PromptRefInputSchema).max(12).default([]),
+  negatives: z.array(z.string().min(1).max(160)).max(32).default([]),
+});
+export type GamePromptSpec = z.infer<typeof GamePromptSpecSchema>;
+
+export const PromptSpecInputSchema = z.discriminatedUnion("domain", [
+  ImagePromptSpecSchema,
+  VideoPromptSpecSchema,
+  ModelingPromptSpecSchema,
+  GamePromptSpecSchema,
+]);
+export type PromptSpecInput = z.infer<typeof PromptSpecInputSchema>;
+
+export const PromptLintIssuePlatformSchema = z.object({
+  code: z.string().min(1).max(64),
+  severity: z.enum(["error", "warning", "suggestion"]),
+  field: z.string().min(1).max(120),
+  message: z.string().min(1).max(400),
+  suggestedFix: z.string().min(1).max(400),
+});
+export type PromptLintIssuePlatform = z.infer<typeof PromptLintIssuePlatformSchema>;
+
+export const VideoGenModeSchema = z.enum(["t2v", "i2v", "first_last", "full_ref"]);
+export type VideoGenMode = z.infer<typeof VideoGenModeSchema>;
+
+export const TargetCapabilityDescriptorSchema = z.object({
+  providerId: z.string().min(1).max(64),
+  domain: PromptDomainSchema,
+  acceptedInputs: z
+    .array(z.enum(["text", "negative_text", "structured_json", "script_brief"]))
+    .min(1),
+  promptCharLimit: z.number().int().positive().max(64000).default(8000),
+  negativeCharLimit: z.number().int().nonnegative().max(16000).default(2500),
+  supportedRefRoles: z.array(PromptRefRoleSchema).default([]),
+  deindexRequired: z.boolean().default(false),
+  videoModes: z.array(VideoGenModeSchema).optional(),
+  durationRangeSec: z.tuple([z.number().positive(), z.number().positive()]).optional(),
+  supportsNativeAudio: z.boolean().default(false),
+  supportsExactTypography: z.boolean().default(false),
+  preferredLanguage: z.enum(["zh", "en", "auto"]).default("auto"),
+});
+export type TargetCapabilityDescriptor = z.infer<typeof TargetCapabilityDescriptorSchema>;
+
+export const ReferenceBindingRecordSchema = z.object({
+  role: PromptRefRoleSchema,
+  label: z.string().optional(),
+  gridCell: z.string().optional(),
+  refId: z.string().optional(),
+  sourcePath: z.string().optional(),
+  included: z.boolean(),
+  droppedReason: z.string().optional(),
+});
+export type ReferenceBindingRecord = z.infer<typeof ReferenceBindingRecordSchema>;
+
+export const CompiledPromptPackageSchema = z.object({
+  specId: EntityIdSchema.optional(),
+  revision: z.number().int().min(1).optional(),
+  domain: PromptDomainSchema,
+  targetProviderId: z.string().min(1).max(64).optional(),
+  positivePrompt: z.string().min(1),
+  negativePrompt: z.string(),
+  structuredPayload: z.record(z.string(), z.unknown()).default({}),
+  referenceBindings: z.array(ReferenceBindingRecordSchema).default([]),
+  lintIssues: z.array(PromptLintIssuePlatformSchema).default([]),
+  adaptationsApplied: z.array(z.string().min(1)).default([]),
+  createdAt: z.string(),
+});
+export type CompiledPromptPackage = z.infer<typeof CompiledPromptPackageSchema>;
+
+export const PromptSpecRecordSchema = z.object({
+  id: EntityIdSchema,
+  projectId: EntityIdSchema,
+  domain: PromptDomainSchema,
+  title: z.string().min(1).max(140),
+  revision: z.number().int().min(1).default(1),
+  bible: ProjectBibleSchema.optional(),
+  spec: PromptSpecInputSchema,
+  latestCompiled: CompiledPromptPackageSchema.optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type PromptSpecRecord = z.infer<typeof PromptSpecRecordSchema>;
+
+export const PromptSpecRevisionSchema = z.object({
+  specId: EntityIdSchema,
+  revision: z.number().int().min(1),
+  author: z.string().min(1).max(80).default("external_brain"),
+  reason: z.string().max(400).default(""),
+  bible: ProjectBibleSchema.optional(),
+  spec: PromptSpecInputSchema,
+  compiled: CompiledPromptPackageSchema.optional(),
+  artifactHash: Sha256Schema.optional(),
+  createdAt: z.string(),
+});
+export type PromptSpecRevision = z.infer<typeof PromptSpecRevisionSchema>;

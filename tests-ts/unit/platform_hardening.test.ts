@@ -7,7 +7,11 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createControlMcpServer } from "../../adapters/controlMcp.js";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import {
   type CreationProject,
   CreationProjectSchema,
@@ -31,10 +35,6 @@ import {
   sanitizeWorkerEnv,
   terminateProcessTree,
 } from "../../platform/orchestration/index.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
 
 const repoRoot = process.cwd();
 const tempDirs: string[] = [];
@@ -992,9 +992,7 @@ describe("platform worker and recovery hardening", () => {
 });
 
 async function connectControlMcp(dataRoot: string) {
-  const { server, platform } = createVideoMcpServer({
-    role: "external_brain",
-    toolset: "control",
+  const { server, platform } = createControlMcpServer({
     dataRoot,
     repoRoot,
   });

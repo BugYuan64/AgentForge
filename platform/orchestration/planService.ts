@@ -568,14 +568,83 @@ export class PlanService {
       updatedAt: now,
     });
     if (task.nodeTypeId === "node.game.select_engine" && selectedOptionIds.length === 1) {
+      const normalizedEngineId =
+        selectedOptionIds[0] === "godot" ? "godot4" : selectedOptionIds[0]!;
       const project = this.store.requireCreationProject(task.projectId);
       const workspace = project.workspaceRefs.find((ref) => ref.kind === "game");
-      if (workspace && workspace.metadata.engine !== selectedOptionIds[0]) {
-        workspace.metadata.engine = selectedOptionIds[0];
+      if (workspace && workspace.metadata.engine !== normalizedEngineId) {
+        workspace.metadata.engine = normalizedEngineId;
         this.store.bumpCreationProjectRevision(project.id, () => project);
       }
     }
+    this.propagateGateSelectionDownstream(saved, gate, providerId, adapterId, now);
     return saved;
+  }
+
+  private propagateGateSelectionDownstream(
+    gateTask: PlanTaskRecord,
+    gate: TaskControlGate,
+    providerId: string | undefined,
+    adapterId: string | undefined,
+    now: string,
+  ): void {
+    const selectedId = gate.selectedOptionIds[0];
+    if (!selectedId) return;
+    const allTasks = this.store.listTasks(gateTask.planId);
+    const dependents = allTasks.filter(
+      (candidate) =>
+        candidate.status === "queued" &&
+        candidate.id !== gateTask.id &&
+        candidate.dependsOn.includes(gateTask.id),
+    );
+    for (const downstream of dependents) {
+      const nextParams: Record<string, unknown> = { ...downstream.parameters };
+      let nextPolicy = downstream.executorPolicy;
+      let changed = false;
+
+      if (
+        gateTask.nodeTypeId === "node.modeling.select_provider" ||
+        gateTask.nodeTypeId === "node.video.select_video_provider" ||
+        gateTask.nodeTypeId === "node.image.select_provider"
+      ) {
+        if (selectedId === "plate_animated") {
+          nextParams.fallbackRoute = "plate_animated";
+          changed = true;
+        } else {
+          if (nextParams.selectedProviderId === undefined) {
+            nextParams.selectedProviderId = selectedId;
+            changed = true;
+          }
+          if (providerId && !nextPolicy.providerId) {
+            nextPolicy = TaskExecutorPolicySchema.parse({
+              ...nextPolicy,
+              providerId,
+              ...(adapterId && !nextPolicy.adapterId ? { adapterId } : {}),
+            });
+            changed = true;
+          }
+        }
+      } else if (gateTask.nodeTypeId === "node.video.select_style_pack") {
+        if (selectedId !== "neutral" && nextParams.stylePackId === undefined) {
+          nextParams.stylePackId = selectedId;
+          changed = true;
+        }
+      } else if (gateTask.nodeTypeId === "node.ideation.proposals") {
+        if (nextParams.selectedProposalId === undefined) {
+          nextParams.selectedProposalId = selectedId;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        this.store.saveTask({
+          ...downstream,
+          parameters: nextParams,
+          executorPolicy: nextPolicy,
+          updatedAt: now,
+        });
+      }
+    }
   }
 
   recomputePlanStatus(planId: string): Plan {

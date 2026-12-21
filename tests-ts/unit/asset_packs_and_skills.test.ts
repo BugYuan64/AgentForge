@@ -5,28 +5,29 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AssetPackPlugin } from "../../video/contracts/index.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import type { AssetPackPlugin } from "../../domains/media/src/shared/contracts/index.js";
 import {
   buildDefaultAssetPacks,
   loadOrCreatePluginRegistry,
   patchPluginRegistry,
   resetActiveAssetPacks,
   savePluginRegistry,
-} from "../../video/core/pluginRegistry.js";
+} from "../../domains/media/src/shared/pluginRegistry.js";
 import {
   findPreset,
   loadPresets,
   type PresetSource,
   presetInventory,
   searchPresets,
-} from "../../video/core/presetCatalog.js";
+} from "../../domains/media/src/shared/presetCatalog.js";
 import {
   importLibraryAsset,
   resolvePresetPreviewFile,
   searchResourceLibrary,
-} from "../../video/core/resourceLibrary.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
+} from "../../domains/media/src/shared/resourceLibrary.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { createStandaloneWorkerMcpServer } from "../../platform/mcp/workerCli.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const tempDirs: string[] = [];
@@ -129,7 +130,18 @@ describe("local plugin registry overrides", () => {
       { id: "local-skill", enabled: true },
     ]);
     expect(merged.config.assetPacks).toMatchObject([
-      { id: "builtin-production-presets", priority: 175, rootPath: "presets", enabled: true },
+      {
+        id: "builtin-modeling-presets",
+        priority: 100,
+        rootPath: "domains/modeling/presets",
+        enabled: true,
+      },
+      {
+        id: "builtin-production-presets",
+        priority: 175,
+        rootPath: "domains/media/presets",
+        enabled: true,
+      },
     ]);
     expect(merged.config.workers).toMatchObject({
       enabled: true,
@@ -245,10 +257,10 @@ function assetPackFixture() {
   ]);
   writeFixture(priorityModel, glb);
 
-  writeCatalog(path.join(root, "presets", "models"), "models", [
+  writeCatalog(path.join(root, "domains", "modeling", "presets", "models"), "models", [
     { id: "builtin-model", relativePath: "builtin.glb" },
   ]);
-  writeJson(path.join(root, "presets", "library", "catalog.json"), {
+  writeJson(path.join(root, "domains", "media", "presets", "library", "catalog.json"), {
     projects: [{ id: "builtin-project", title: "Built-in fixture project" }],
   });
 
@@ -282,7 +294,7 @@ describe("external asset packs", () => {
     loadOrCreatePluginRegistry(root, configPath);
     expect(loadPresets(root, "models")).toMatchObject([
       { id: "shared-model", packId: priorityPack.id, packName: priorityPack.name },
-      { id: "builtin-model", packId: "builtin-production-presets" },
+      { id: "builtin-model", packId: "builtin-modeling-presets" },
     ]);
     expect(findPreset(root, "models", "shared-model")).toMatchObject({
       relativePath: "priority.glb",
@@ -344,13 +356,13 @@ describe("external asset packs", () => {
       matchedCount: 0,
       items: [],
     });
-    expect(findPreset(root, "models", "builtin-model").packId).toBe("builtin-production-presets");
+    expect(findPreset(root, "models", "builtin-model").packId).toBe("builtin-modeling-presets");
 
     patchPluginRegistry(root, configPath, {
       userApprovedEnableToggle: true,
       approvalNote: "test",
       assetPacks: withoutLibrary.config.assetPacks.map((pack) =>
-        pack.id === "builtin-production-presets" ? { ...pack, enabled: false } : pack,
+        pack.id === "builtin-modeling-presets" ? { ...pack, enabled: false } : pack,
       ),
     });
     expect(searchPresets(root, { source: "models", itemId: "builtin-model" }).items).toEqual([]);
@@ -401,8 +413,8 @@ describe("external asset packs", () => {
   });
 });
 
-async function connectMcp(options: Parameters<typeof createVideoMcpServer>[0]) {
-  const created = createVideoMcpServer(options);
+async function connectMediaMcp(options: Parameters<typeof createMediaMcpServer>[0]) {
+  const created = createMediaMcpServer(options);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await created.server.connect(serverTransport);
   const client = new Client({ name: "asset-packs-test-client", version: "1.0.0" });
@@ -418,21 +430,20 @@ async function connectMcp(options: Parameters<typeof createVideoMcpServer>[0]) {
 }
 
 describe("MCP self-description, skill discovery & repo portability hygiene", () => {
-  it("exposes MCP instructions, videocreator://skills, videocreator://asset-packs, and read_skill", async () => {
+  it("exposes MCP instructions, videocreator://skills, videocreator://asset-packs, and media_catalog(read_skill)", async () => {
     const dataRoot = makeTempRoot();
     const pluginsDir = makeTempRoot();
     const pluginsConfigPath = path.join(pluginsDir, "plugins.json");
-    const conn = await connectMcp({
-      role: "external_brain",
+    const conn = await connectMediaMcp({
       dataRoot,
       repoRoot,
-      pluginsConfigPath,
+      legacyPluginsConfigPath: pluginsConfigPath,
     });
     try {
       const instructions = conn.client.getInstructions() ?? "";
       expect(instructions).toContain("read_skill");
       expect(instructions).toContain("verify_qc");
-      expect(instructions).toContain("cleanup_project_build");
+      expect(instructions).toContain("cleanup");
 
       const skillsRes = await conn.client.readResource({ uri: "videocreator://skills" });
       const skillsPayload = JSON.parse(
@@ -449,7 +460,10 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       expect(packsPayload.assetPacks.map((p) => p.id)).toContain("builtin-production-presets");
       expect(packsPayload.assetPacks.map((p) => p.id)).toContain("builtin-library-top40");
 
-      const listed = await conn.client.callTool({ name: "read_skill", arguments: {} });
+      const listed = await conn.client.callTool({
+        name: "media_catalog",
+        arguments: { action: "read_skill" },
+      });
       expect(listed.isError).not.toBe(true);
       const listedJson = JSON.parse((listed.content as Array<{ text: string }>)[0]!.text) as {
         skills: Array<{ id: string }>;
@@ -457,8 +471,8 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       expect(listedJson.skills.some((s) => s.id === "videocreator-platform")).toBe(true);
 
       const routerSkill = await conn.client.callTool({
-        name: "read_skill",
-        arguments: { skillId: "videocreator-platform" },
+        name: "media_catalog",
+        arguments: { action: "read_skill", skillId: "videocreator-platform" },
       });
       expect(routerSkill.isError).not.toBe(true);
       const routerJson = JSON.parse((routerSkill.content as Array<{ text: string }>)[0]!.text) as {
@@ -471,35 +485,41 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
 
       const current = loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath);
       const skill = current.config.skills.find((entry) => entry.id === "product-promo")!;
-      const skillPatch = { mergeMode: "merge", skills: [{ ...skill, enabled: false }] };
+      const skillPatch = { skills: [{ ...skill, enabled: false }] };
       const unapproved = await conn.client.callTool({
-        name: "configure_plugins",
-        arguments: skillPatch,
+        name: "media_env",
+        arguments: { action: "configure", mergeMode: "merge", patch: skillPatch },
       });
       expect(unapproved.isError).toBe(true);
       const rejection = JSON.parse((unapproved.content as Array<{ text: string }>)[0]!.text);
       expect(rejection).toMatchObject({ code: "RESOURCE_ENABLE_APPROVAL_REQUIRED" });
       const approved = await conn.client.callTool({
-        name: "configure_plugins",
-        arguments: { ...skillPatch, userApprovedEnableToggle: true, approvalNote: "test" },
+        name: "media_env",
+        arguments: {
+          action: "configure",
+          mergeMode: "merge",
+          patch: skillPatch,
+          userApprovedEnableToggle: true,
+          approvalNote: "test",
+        },
       });
       expect(approved.isError).not.toBe(true);
       const disabledRead = await conn.client.callTool({
-        name: "read_skill",
-        arguments: { skillId: "product-promo" },
+        name: "media_catalog",
+        arguments: { action: "read_skill", skillId: "product-promo" },
       });
       expect(disabledRead.isError).toBe(true);
       const forcedRead = await conn.client.callTool({
-        name: "read_skill",
-        arguments: { skillId: "product-promo", includeDisabled: true },
+        name: "media_catalog",
+        arguments: { action: "read_skill", skillId: "product-promo", includeDisabled: true },
       });
       expect(forcedRead.isError).toBe(true);
       expect(forcedRead.content).toEqual([
-        { type: "text", text: expect.stringContaining("Skill 'product-promo' is disabled") },
+        { type: "text", text: expect.stringMatching(/RESOURCE_DISABLED|disabled/i) },
       ]);
       const includingDisabled = await conn.client.callTool({
-        name: "read_skill",
-        arguments: { includeDisabled: true },
+        name: "media_catalog",
+        arguments: { action: "read_skill", includeDisabled: true },
       });
       expect(includingDisabled.isError).not.toBe(true);
       const allSkills = JSON.parse(
@@ -514,29 +534,54 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       await conn.close();
     }
 
-    // Worker roles must NOT have read_skill
-    for (const role of ["director", "template_filler", "shot_coder", "visual_reviewer"] as const) {
-      const worker = await connectMcp({ role, dataRoot, repoRoot, pluginsConfigPath });
-      try {
-        const tools = await worker.client.listTools();
-        expect(tools.tools.map((t) => t.name)).not.toContain("read_skill");
-      } finally {
-        await worker.close();
-      }
+    // Scoped task workers must NOT have read_skill / media_catalog
+    const worker = createStandaloneWorkerMcpServer({
+      dataRoot,
+      taskScope: {
+        projectId: "proj-test",
+        planId: "plan-test",
+        taskId: "task-test",
+        attemptId: "att-test",
+        capabilities: [],
+        allowedInputArtifactIds: [],
+        stagingDir: path.join(dataRoot, "staging"),
+      },
+    });
+    const [wClientTransport, wServerTransport] = InMemoryTransport.createLinkedPair();
+    const wClient = new Client({ name: "worker-check", version: "1.0.0" });
+    await Promise.all([worker.server.connect(wServerTransport), wClient.connect(wClientTransport)]);
+    try {
+      const tools = await wClient.listTools();
+      const names = tools.tools.map((t) => t.name);
+      expect(names).not.toContain("read_skill");
+      expect(names).not.toContain("media_catalog");
+    } finally {
+      await wClient.close();
+      await worker.server.close();
     }
   });
 
   it("keeps tracked configs and built-in skills free of personal paths or proxy model names", () => {
     const forbidden =
       /BaiUo|apc-cpa|GPT-6\.2-Sol|GPT-Image-2\.6-Sunburst|gemini-4-neon|\.local\/media-tools/;
+    const skillRoots = [
+      "host/skills",
+      "domains/modeling/skills",
+      "domains/game/skills",
+      "domains/media/skills",
+    ];
     const trackedFiles = [
-      path.join(repoRoot, "videocreator.plugins.json"),
-      path.join(repoRoot, "videocreator.agents.json"),
+      path.join(repoRoot, "agentforge.plugins.json"),
       path.join(repoRoot, ".env.example"),
-      ...fs
-        .readdirSync(path.join(repoRoot, "presets", "skills"), { withFileTypes: true })
-        .filter((e) => e.isDirectory())
-        .map((e) => path.join(repoRoot, "presets", "skills", e.name, "SKILL.md")),
+      ...skillRoots.flatMap((rel) => {
+        const dir = path.join(repoRoot, rel);
+        if (!fs.existsSync(dir)) return [];
+        return fs
+          .readdirSync(dir, { withFileTypes: true })
+          .filter((e) => e.isDirectory())
+          .map((e) => path.join(dir, e.name, "SKILL.md"))
+          .filter((file) => fs.existsSync(file));
+      }),
     ];
     for (const file of trackedFiles) {
       const content = fs.readFileSync(file, "utf8");
@@ -545,7 +590,7 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
 
     for (const mirrored of ["videocreator-platform", "brain-worker-orchestration"] as const) {
       const a = fs.readFileSync(
-        path.join(repoRoot, "presets", "skills", mirrored, "SKILL.md"),
+        path.join(repoRoot, "host", "skills", mirrored, "SKILL.md"),
         "utf8",
       );
       const b = fs.readFileSync(

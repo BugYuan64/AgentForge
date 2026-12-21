@@ -7,10 +7,13 @@ import {
   generateDeterministicWav,
   probeAudioDurationSec,
   syncAudioTimeline,
-} from "../../video/core/audio.js";
-import { parseCsvRows } from "../../video/core/batch.js";
-import { validateCustomShotSource, writeCustomShot } from "../../video/core/customShotSandbox.js";
-import { RevisionConflictError, VideoWorkspace } from "../../video/core/workspace.js";
+} from "../../domains/media/src/shared/audio.js";
+import { RevisionConflictError, VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { parseCsvRows } from "../../domains/media/src/video-code/batch.js";
+import {
+  validateCustomShotSource,
+  writeCustomShot,
+} from "../../domains/media/src/video-code/customShotSandbox.js";
 
 const tempDirs: string[] = [];
 

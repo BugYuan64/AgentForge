@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WorkspaceKindSchema } from "./creation.js";
 import { CapabilityNameSchema, EntityIdSchema } from "./ids.js";
 
 export const ResourceProviderKindSchema = z.enum(["adapter", "worker", "external"]);
@@ -32,7 +33,7 @@ export const ResourceSetSchema = z
     name: z.string().min(1).max(120),
     description: z.string().max(500).default(""),
     capability: CapabilityNameSchema,
-    workspaceKind: z.enum(["video", "modeling", "game", "custom"]).optional(),
+    workspaceKind: WorkspaceKindSchema.optional(),
     providers: z.array(ResourceProviderSchema).min(1),
   })
   .superRefine((set, ctx) => {

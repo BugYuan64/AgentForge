@@ -5,14 +5,14 @@ import {
   StoryboardSchema,
   TEMPLATE_PRESETS,
   totalStoryboardFrames,
-} from "../../video/contracts/index.js";
-import { runEnvDoctor } from "../../video/core/envCheck.js";
-import { canonicalJson, sha256Json } from "../../video/core/hash.js";
+} from "../../domains/media/src/shared/contracts/index.js";
+import { canonicalJson, sha256Json } from "../../domains/media/src/shared/hash.js";
 import {
   assertShotCodePath,
   normalizeSafeRelativePath,
   PathSecurityError,
-} from "../../video/core/paths.js";
+} from "../../domains/media/src/shared/paths.js";
+import { runEnvDoctor } from "../../platform/config/envCheck.js";
 
 describe("V0/V1 contracts, paths, hashing & environment doctor", () => {
   it("provides all 6 video categories across templates and component catalog", () => {

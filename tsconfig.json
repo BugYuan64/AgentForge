@@ -18,11 +18,13 @@
     "types": ["node"]
   },
   "include": [
-    "host/**/*.ts",
     "platform/**/*.ts",
     "adapters/**/*.ts",
-    "video/**/*.ts",
-    "video/**/*.tsx",
+    "gateway/src/**/*.ts",
+    "domains/*/src/**/*.ts",
+    "domains/*/src/**/*.tsx",
+    "domains/*/tests/**/*.ts",
+    "domains/*/tests/**/*.tsx",
     "tests-ts/**/*.ts",
     "tests-ts/**/*.tsx"
   ],

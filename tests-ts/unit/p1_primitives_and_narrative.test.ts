@@ -6,13 +6,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
-import { StoryboardSchema, TransitionTypeSchema } from "../../video/contracts/index.js";
-import { writeCustomShot } from "../../video/core/customShotSandbox.js";
-import { loadOrCreatePluginRegistry } from "../../video/core/pluginRegistry.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import {
+  StoryboardSchema,
+  TransitionTypeSchema,
+} from "../../domains/media/src/shared/contracts/index.js";
+import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { writeCustomShot } from "../../domains/media/src/video-code/customShotSandbox.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
 import {
   ANIMATION_PRIMITIVES_CATALOG,
   CameraKeyframeRig,
@@ -20,7 +22,8 @@ import {
   MicroBreath,
   SpotlightFreeze,
   TextureOverlay,
-} from "../../video/remotion/primitives/index.js";
+} from "../../domains/media/src/video-code/remotion/primitives/index.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -171,11 +174,11 @@ export const CustomShot: React.FC<{ shot: any; theme: any }> = ({ theme }) => {
     expect(parsed.shots).toHaveLength(120);
 
     // Built-in skill pool check & lean director slot (<= 3 default skills)
-    const snapshot = loadOrCreatePluginRegistry(repoRoot, "videocreator.plugins.json", {
+    const snapshot = loadOrCreatePluginRegistry(repoRoot, "agentforge.plugins.json", {
       skipProbes: true,
     });
     expect(snapshot.config.skills.some((s) => s.id === "narrative-storytelling")).toBe(true);
-    const localSnapshot = loadOrCreatePluginRegistry(repoRoot, "videocreator.plugins.json", {
+    const localSnapshot = loadOrCreatePluginRegistry(repoRoot, "agentforge.plugins.json", {
       skipProbes: true,
     });
     const directorSkills = localSnapshot.config.workers.slots?.director.skills ?? [];
@@ -200,8 +203,7 @@ export const CustomShot: React.FC<{ shot: any; theme: any }> = ({ theme }) => {
       runtime.store.close();
     }
 
-    const { server } = createVideoMcpServer({
-      role: "external_brain",
+    const { server } = createMediaMcpServer({
       dataRoot,
       repoRoot,
     });
@@ -210,16 +212,17 @@ export const CustomShot: React.FC<{ shot: any; theme: any }> = ({ theme }) => {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
     try {
       const rootSkill = await client.callTool({
-        name: "read_skill",
-        arguments: { skillId: "narrative-storytelling" },
+        name: "media_catalog",
+        arguments: { action: "read_skill", skillId: "narrative-storytelling" },
       });
       const rootJson = JSON.parse((rootSkill.content as Array<{ text: string }>)[0]!.text);
       expect(rootJson.availableFiles).toContain("references/hook-and-pacing-formula.md");
       expect(rootJson.availableFiles).toContain("references/silence-and-climax-rhythm.md");
 
       const refSkill = await client.callTool({
-        name: "read_skill",
+        name: "media_catalog",
         arguments: {
+          action: "read_skill",
           skillId: "narrative-storytelling",
           relativePath: "references/silence-and-climax-rhythm.md",
         },

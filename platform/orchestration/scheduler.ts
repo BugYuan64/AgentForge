@@ -91,6 +91,18 @@ export class DagScheduler {
     return result;
   }
 
+  private pickAutoGateOption(
+    strategy: string | undefined,
+    options: Array<{ id: string; recommended?: boolean }>,
+  ): { id: string; recommended?: boolean } | undefined {
+    if (!options.length) return undefined;
+    if (strategy === "first_enabled") return options[0];
+    if (strategy === "highest_priority_enabled") {
+      return options.find((option) => option.recommended) ?? options[0];
+    }
+    return options.find((option) => option.recommended) ?? options[0];
+  }
+
   private prepareReadyTasks(
     plan: Plan,
     tasks: PlanTaskView[],
@@ -144,7 +156,7 @@ export class DagScheduler {
           skipped.push({ taskId: task.id, reason: "paused_for_decision_gate" });
           return [];
         }
-        const picked = options.find((option) => option.recommended) ?? options[0];
+        const picked = this.pickAutoGateOption(gate.autoStrategy, options);
         if (!picked && gate.optionSource === "resource_pool") {
           const reason = `No enabled resources available in pool '${gate.poolKey ?? "unknown"}'`;
           store.saveTask({
@@ -212,7 +224,10 @@ export class DagScheduler {
     let providerId: string | undefined;
     let selectedResourceSetId: string | undefined;
     let selectionReasons: string[] = [];
-    if (mode !== "worker") {
+    if (mode === "worker") {
+      // Keep domain adapter attached for finalizeSubmissionPatches and domain checkers.
+      adapter = adapters.resolveForTask(task);
+    } else {
       const hasResourceSelection =
         task.executorPolicy.resourceSetId !== undefined ||
         task.executorPolicy.providerId !== undefined ||

@@ -3,11 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { codexArtifact, generateCodexImage } from "../../domains/media/src/image/codexImage.js";
 import {
   DiffusionProviderPluginSchema,
   ReferenceProtocolRequestSchema,
-} from "../../video/contracts/index.js";
-import { codexArtifact, generateCodexImage } from "../../video/core/codexImage.js";
+} from "../../domains/media/src/shared/contracts/index.js";
 
 const command = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (importOriginal) => {

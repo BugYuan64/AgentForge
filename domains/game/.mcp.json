@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agentforge-game": {
+      "command": "npx",
+      "args": ["tsx", "src/mcp/cli.ts"]
+    }
+  }
+}

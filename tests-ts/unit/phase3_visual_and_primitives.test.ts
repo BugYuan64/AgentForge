@@ -4,14 +4,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
-import { SfxCueSchema } from "../../video/contracts/project.js";
-import { PresetCraftMetadataSchema } from "../../video/contracts/resourceCatalog.js";
-import { parseSubtitleMarkup } from "../../video/contracts/subtitleMarkup.js";
+import { SfxCueSchema } from "../../domains/media/src/shared/contracts/project.js";
+import { PresetCraftMetadataSchema } from "../../domains/media/src/shared/contracts/resourceCatalog.js";
+import { parseSubtitleMarkup } from "../../domains/media/src/shared/contracts/subtitleMarkup.js";
 import {
   typecheckFilesInProcess,
   validateCustomShotSource,
-} from "../../video/core/customShotSandbox.js";
-import { ANIMATION_PRIMITIVES_CATALOG } from "../../video/remotion/primitives/index.js";
+} from "../../domains/media/src/video-code/customShotSandbox.js";
+import { ANIMATION_PRIMITIVES_CATALOG } from "../../domains/media/src/video-code/remotion/primitives/index.js";
 import {
   FONT_MONO,
   FONT_SANS,
@@ -19,7 +19,7 @@ import {
   resolveSubtitleFontFamily,
   resolveTheme,
   THEMES,
-} from "../../video/remotion/themes.js";
+} from "../../domains/media/src/video-code/remotion/themes.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const presetIds = ["orbit-explainer", "metric-compare", "timeline-chronicle", "rule-matrix"];
@@ -117,7 +117,7 @@ describe("Phase 3 visual authoring", () => {
   });
 
   it("validates the public primitives import and each preset in the custom shot sandbox", () => {
-    const presetDir = path.join(repoRoot, "presets", "shots");
+    const presetDir = path.join(repoRoot, "domains/media/presets/shots");
     const files = presetIds.map((id) => path.join(presetDir, `${id}.tsx`));
     // Feed the fixture to the same compiler host without leaving a generated shot on disk.
     const fixture = path.join(presetDir, "phase3-primitives-fixture.tsx");
@@ -142,7 +142,7 @@ describe("Phase 3 visual authoring", () => {
 
   it("registers each preset with valid craft metadata and a hash of the source bytes", () => {
     const catalog = JSON.parse(
-      readFileSync(path.join(repoRoot, "presets/shots/catalog.json"), "utf8"),
+      readFileSync(path.join(repoRoot, "domains/media/presets/shots/catalog.json"), "utf8"),
     ) as {
       assets: Array<Record<string, unknown> & { id: string; relativePath: string }>;
     };
@@ -159,7 +159,7 @@ describe("Phase 3 visual authoring", () => {
       });
       expect(PresetCraftMetadataSchema.safeParse(entry).success, id).toBe(true);
       const hash = createHash("sha256")
-        .update(readFileSync(path.join(repoRoot, entry.relativePath)))
+        .update(readFileSync(path.join(repoRoot, "domains/media", entry.relativePath)))
         .digest("hex");
       expect(entry.sha256).toBe(hash);
     }

@@ -1,16 +1,14 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  AssetPackPluginSchema,
+  ToolchainPluginSchema,
+} from "../../domains/media/src/shared/contracts/index.js";
+import * as pluginRegistry from "../../domains/media/src/shared/pluginRegistry.js";
 import * as config from "../../platform/config/index.js";
-import { PlatformStore } from "../../platform/core/store.js";
-import { AssetPackPluginSchema, ToolchainPluginSchema } from "../../video/contracts/index.js";
-import { ControlPlaneStore } from "../../video/core/controlStore.js";
-import * as legacyEnvCheck from "../../video/core/envCheck.js";
-import * as legacyEnvLoader from "../../video/core/envLoader.js";
-import * as pluginRegistry from "../../video/core/pluginRegistry.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const otherRoot = path.join(repoRoot, "other-project");
@@ -64,13 +62,13 @@ it("isolates tool and pack state between config contexts", () => {
   expect(config.getActiveAssetPacks(otherRoot)).toEqual([assetPack]);
 });
 
-it("re-exports the canonical environment functions through the legacy shims", () => {
-  expect(legacyEnvLoader.loadProjectEnv).toBe(config.loadProjectEnv);
-  expect(legacyEnvLoader.normalizeApiBaseUrl).toBe(config.normalizeApiBaseUrl);
-  expect(legacyEnvCheck.findBrowserExecutable).toBe(config.findBrowserExecutable);
-  expect(legacyEnvCheck.resolveCommandOnPath).toBe(config.resolveCommandOnPath);
-  expect(legacyEnvCheck.findGodotTemplateVersions).toBe(config.findGodotTemplateVersions);
-  expect(legacyEnvCheck.runEnvDoctor).toBe(config.runEnvDoctor);
+it("exposes the canonical environment functions from platform/config", () => {
+  expect(typeof config.loadProjectEnv).toBe("function");
+  expect(typeof config.normalizeApiBaseUrl).toBe("function");
+  expect(typeof config.findBrowserExecutable).toBe("function");
+  expect(typeof config.resolveCommandOnPath).toBe("function");
+  expect(typeof config.findGodotTemplateVersions).toBe("function");
+  expect(typeof config.runEnvDoctor).toBe("function");
 });
 
 it("shares the default tool and pack settings with the legacy plugin registry", () => {
@@ -111,91 +109,18 @@ it("keeps the game adapter and platform config free of video imports", () => {
     .readdirSync(configDir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".ts"))
     .map((entry) => path.join(configDir, entry.name));
-  files.push(path.join(repoRoot, "adapters", "game", "gameAdapter.ts"));
+  files.push(path.join(repoRoot, "domains", "game", "src", "gameAdapter.ts"));
 
   for (const filename of files) {
     const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
     const videoImports = importedFiles.filter(({ fileName }) => {
       const resolved = path.relative(repoRoot, path.resolve(path.dirname(filename), fileName));
-      return resolved.split(path.sep)[0] === "video" || fileName.startsWith("video/");
+      return (
+        resolved.split(path.sep)[0] === "video" ||
+        fileName.startsWith("video/") ||
+        resolved.startsWith(path.join("domains", "media"))
+      );
     });
     expect(videoImports, path.relative(repoRoot, filename)).toEqual([]);
-  }
-});
-
-it("persists legacy events and mirrors them to the platform store on the same SQLite file", () => {
-  const tempRoot = path.resolve(os.tmpdir());
-  const dataRoot = fs.mkdtempSync(path.join(tempRoot, "videocreator-phase4-"));
-  if (path.dirname(path.resolve(dataRoot)) !== tempRoot) {
-    throw new Error(`Unexpected test directory: ${dataRoot}`);
-  }
-  const projectId = "phase4-project";
-  const runId = "phase4-run";
-  try {
-    const platform = new PlatformStore(dataRoot);
-    try {
-      const control = new ControlPlaneStore(dataRoot, { platformMirror: platform });
-      try {
-        const started = control.appendEvent({
-          projectId,
-          runId,
-          type: "pipeline_started",
-          payload: { brief: "Test event mirroring" },
-        });
-        control.attachPlatformMirror(undefined);
-        const detached = control.appendEvent({ projectId, type: "detached", payload: {} });
-        control.attachPlatformMirror(platform);
-        const stage = control.appendEvent({
-          projectId,
-          runId,
-          type: "stage_started",
-          payload: { stage: "render" },
-        });
-        const finished = control.appendEvent({
-          projectId,
-          runId,
-          type: "pipeline_finished",
-          payload: { status: "succeeded" },
-        });
-
-        expect(platform.listPlatformEvents({ projectId })).toMatchObject(
-          [started, stage, finished].map(({ type, seq, payload }) => ({
-            projectId,
-            type: `legacy_video.${type}`,
-            payload: { runId, seq, ...payload },
-          })),
-        );
-
-        const mirrorError = vi.fn(() => {
-          throw new Error("Mirror unavailable");
-        });
-        control.attachPlatformMirror({ appendPlatformEvent: mirrorError });
-        const subscriber = vi.fn();
-        control.subscribe(subscriber);
-        const stillSaved = control.appendEvent({ projectId, type: "still_saved", payload: {} });
-        expect(mirrorError).toHaveBeenCalledOnce();
-        expect(subscriber).toHaveBeenCalledWith(stillSaved);
-
-        expect(fs.existsSync(path.join(dataRoot, "control-plane.sqlite"))).toBe(true);
-        const reopened = new ControlPlaneStore(dataRoot);
-        try {
-          expect(reopened.listEvents({ projectId })).toEqual([
-            started,
-            detached,
-            stage,
-            finished,
-            stillSaved,
-          ]);
-        } finally {
-          reopened.close();
-        }
-      } finally {
-        control.close();
-      }
-    } finally {
-      platform.close();
-    }
-  } finally {
-    fs.rmSync(dataRoot, { recursive: true, force: true });
   }
 });

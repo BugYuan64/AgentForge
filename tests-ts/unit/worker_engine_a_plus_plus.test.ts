@@ -5,6 +5,31 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import {
+  buildFallbackCaptions,
+  parseWebVttToCaptions,
+  syncAudioTimeline,
+} from "../../domains/media/src/shared/audio.js";
+import {
+  StoryboardSchema,
+  totalStoryboardFrames,
+} from "../../domains/media/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { writeSharedShotModule } from "../../domains/media/src/video-code/customShotSandbox.js";
+import { buildDefaultAgentsConfig } from "../../domains/media/src/video-code/orchestration/discovery.js";
+import { CodexCliAdapter } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
+import { PipelineOrchestrator } from "../../domains/media/src/video-code/orchestration/orchestrator.js";
+import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
+import {
+  computePerShotSampleTimestamps,
+  QcVerifier,
+} from "../../domains/media/src/video-code/qc.js";
+import { normalizeCaptionsForPaging } from "../../domains/media/src/video-code/remotion/components/StoryboardComposition.js";
+import { planRenderSegments, VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+import { resolveExecutorRuntime } from "../../domains/media/src/video-code/workerRuntime.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
 import { buildTaskAttemptBundle } from "../../platform/orchestration/bundleBuilder.js";
 import {
@@ -19,25 +44,6 @@ import {
   snapshotWorkDirFiles,
   syncCodexWorkerProfile,
 } from "../../platform/workers/index.js";
-import { StoryboardSchema, totalStoryboardFrames } from "../../video/contracts/index.js";
-import {
-  buildFallbackCaptions,
-  parseWebVttToCaptions,
-  syncAudioTimeline,
-} from "../../video/core/audio.js";
-import { writeSharedShotModule } from "../../video/core/customShotSandbox.js";
-import { computePerShotSampleTimestamps, QcVerifier } from "../../video/core/qc.js";
-import { planRenderSegments, VideoRenderer } from "../../video/core/renderer.js";
-import { ReportBuilder } from "../../video/core/report.js";
-import { resolveExecutorRuntime } from "../../video/core/workerRuntime.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
-import { buildDefaultAgentsConfig } from "../../video/orchestration/discovery.js";
-import { CodexCliAdapter } from "../../video/orchestration/executors/cliAdapters.js";
-import { prepareIsolatedWorkerBundle } from "../../video/orchestration/injector.js";
-import { PipelineOrchestrator } from "../../video/orchestration/orchestrator.js";
-import { runPreflightCheck } from "../../video/orchestration/preflight.js";
-import { normalizeCaptionsForPaging } from "../../video/remotion/components/StoryboardComposition.js";
 
 const tempDirs: string[] = [];
 
@@ -683,9 +689,8 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
       "blocked",
     );
 
-    // MCP compact receipts + get_plugin_registry summary + preflight_check + worker_run probe
-    const created = createVideoMcpServer({
-      role: "external_brain",
+    // MCP compact receipts + registry summary/full + preflight/worker probe
+    const created = createMediaMcpServer({
       dataRoot,
       repoRoot: process.cwd(),
     });
@@ -695,8 +700,8 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
     await client.connect(clientTransport);
     try {
       const regSummaryRes = await client.callTool({
-        name: "get_plugin_registry",
-        arguments: {},
+        name: "media_env",
+        arguments: { action: "registry", scope: "registry", detail: "summary" },
       });
       const regSummary = JSON.parse(
         (regSummaryRes.content as Array<{ text: string }>)[0]!.text,
@@ -705,8 +710,8 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
       expect(regSummary.config).toBeUndefined();
 
       const regFullRes = await client.callTool({
-        name: "get_plugin_registry",
-        arguments: { detail: "full" },
+        name: "media_env",
+        arguments: { action: "registry", scope: "registry", detail: "full" },
       });
       const regFull = JSON.parse(
         (regFullRes.content as Array<{ text: string }>)[0]!.text,
@@ -714,8 +719,8 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
       expect(regFull.config).toBeDefined();
 
       const probeRes = await client.callTool({
-        name: "worker_run",
-        arguments: { action: "probe", targets: ["deterministic-local"] },
+        name: "worker_and_handoff",
+        arguments: { action: "worker_probe", targets: ["deterministic-local"] },
       });
       const probeJson = JSON.parse((probeRes.content as Array<{ text: string }>)[0]!.text) as {
         ok: boolean;
@@ -723,11 +728,13 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
       expect(probeJson.ok).toBe(true);
 
       const propsRes = await client.callTool({
-        name: "set_shot_props",
+        name: "storyboard_manage",
         arguments: {
+          action: "set_props",
           projectId: "snap-demo",
           shotId: "intro",
           props: { headline: "Compact Receipt Check" },
+          compact: true,
         },
       });
       const propsReceipt = JSON.parse(

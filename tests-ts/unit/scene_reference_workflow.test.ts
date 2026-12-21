@@ -3,26 +3,26 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
-import { validateTaskDag } from "../../platform/orchestration/planService.js";
-import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
+import { generateAgyImage } from "../../domains/media/src/image/agyImage.js";
+import { listAvailableTtsVoices } from "../../domains/media/src/shared/audio.js";
 import {
   DiffusionProviderPluginSchema,
   PluginRegistryConfigSchema,
   ReferenceProtocolRequestSchema,
   type Shot,
   StoryboardSchema,
-} from "../../video/contracts/index.js";
-import { generateAgyImage } from "../../video/core/agyImage.js";
-import { listAvailableTtsVoices } from "../../video/core/audio.js";
-import { analyzeStoryboardDirection } from "../../video/core/directorAdvisories.js";
+} from "../../domains/media/src/shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
 import {
   generateReference,
   importReference,
   renderReferenceSheet,
   resolveActiveDiffusionProvider,
-} from "../../video/core/reference.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
+} from "../../domains/media/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
+import { validateTaskDag } from "../../platform/orchestration/planService.js";
+import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:child_process")>();

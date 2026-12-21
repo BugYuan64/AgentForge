@@ -1,0 +1,64 @@
+import { z } from "zod";
+import { EntityIdSchema } from "./ids.js";
+
+export const HANDOFF_SCHEMA_VERSION = "agentforge.handoff.v1" as const;
+
+export const HandoffDomainSchema = z.enum(["media", "modeling", "game", "custom"]);
+export type HandoffDomain = z.infer<typeof HandoffDomainSchema>;
+
+export const HandoffAssetKindSchema = z.enum([
+  "model_3d",
+  "image",
+  "video",
+  "audio",
+  "script",
+  "scene",
+  "shader",
+  "document",
+  "archive",
+  "other",
+]);
+export type HandoffAssetKind = z.infer<typeof HandoffAssetKindSchema>;
+
+export const HandoffCheckReceiptSchema = z.object({
+  checkerId: z.string().min(1).max(120),
+  verdict: z.enum(["passed", "failed", "unavailable"]),
+  summary: z.string().max(600).default(""),
+  checkedAt: z.string().optional(),
+  metrics: z.record(z.string(), z.unknown()).default({}),
+});
+export type HandoffCheckReceipt = z.infer<typeof HandoffCheckReceiptSchema>;
+
+export const HandoffAssetEntrySchema = z.object({
+  id: EntityIdSchema,
+  kind: HandoffAssetKindSchema,
+  filename: z.string().min(1).max(180),
+  relativePath: z.string().min(1).max(260),
+  mimeType: z.string().min(1).max(120),
+  bytes: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/i),
+  license: z.string().max(160).optional(),
+  provenance: z.string().max(400).optional(),
+  metadata: z.record(z.string(), z.unknown()).default({}),
+});
+export type HandoffAssetEntry = z.infer<typeof HandoffAssetEntrySchema>;
+
+export const HandoffProducerSchema = z.object({
+  domain: HandoffDomainSchema,
+  projectId: z.string().min(1).max(120),
+  toolVersion: z.string().min(1).max(40).default("0.1.0"),
+  taskId: z.string().min(1).max(120).optional(),
+});
+export type HandoffProducer = z.infer<typeof HandoffProducerSchema>;
+
+export const HandoffManifestSchema = z.object({
+  schemaVersion: z.literal(HANDOFF_SCHEMA_VERSION).default(HANDOFF_SCHEMA_VERSION),
+  bundleId: EntityIdSchema,
+  title: z.string().min(1).max(160).optional(),
+  notes: z.string().max(1000).optional(),
+  createdAt: z.string(),
+  producer: HandoffProducerSchema,
+  assets: z.array(HandoffAssetEntrySchema).min(1).max(64),
+  checks: z.array(HandoffCheckReceiptSchema).max(32).default([]),
+});
+export type HandoffManifest = z.infer<typeof HandoffManifestSchema>;

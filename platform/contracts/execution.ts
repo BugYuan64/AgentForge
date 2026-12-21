@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { WorkerSubmission } from "./artifact.js";
-import type {
-  CreationProject,
-  DomainPatchOperation,
-  DomainPatchResult,
-  WorkspaceKind,
+import {
+  type CreationProject,
+  type DomainPatchOperation,
+  type DomainPatchResult,
+  type WorkspaceKind,
+  WorkspaceKindSchema,
 } from "./creation.js";
 import {
   CapabilityNameSchema,
@@ -100,7 +101,7 @@ export type PlatformEvent = z.infer<typeof PlatformEventSchema>;
 export const CapabilityDeclarationSchema = z.object({
   capability: CapabilityNameSchema,
   adapterId: z.string().min(1).max(64),
-  workspaceKind: z.enum(["video", "modeling", "game", "custom"]),
+  workspaceKind: WorkspaceKindSchema,
   description: z.string().max(400),
   outputKinds: z.array(z.string().min(1).max(64)).min(1),
   requiredTools: z.array(z.string().min(1).max(64)).default([]),
@@ -129,7 +130,7 @@ export type AdapterToolProbe = z.infer<typeof AdapterToolProbeSchema>;
 
 export const AdapterEnvironmentProbeSchema = z.object({
   adapterId: z.string().min(1).max(64),
-  workspaceKind: z.enum(["video", "modeling", "game", "custom"]),
+  workspaceKind: WorkspaceKindSchema,
   available: z.boolean(),
   tools: z.array(AdapterToolProbeSchema).default([]),
   capabilities: z.array(CapabilityDeclarationSchema).default([]),

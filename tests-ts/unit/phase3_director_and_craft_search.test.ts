@@ -2,13 +2,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  type Shot,
+  type Storyboard,
+  StoryboardSchema,
+} from "../../domains/media/src/shared/contracts/project.js";
+import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
+import { searchResourceLibrary } from "../../domains/media/src/shared/resourceLibrary.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { buildRolePrompt } from "../../domains/media/src/video-code/orchestration/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
 import { CreativeProposalBundleSchema } from "../../platform/contracts/proposals.js";
-import { type Shot, type Storyboard, StoryboardSchema } from "../../video/contracts/project.js";
-import { analyzeStoryboardDirection } from "../../video/core/directorAdvisories.js";
-import { searchResourceLibrary } from "../../video/core/resourceLibrary.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { buildRolePrompt } from "../../video/orchestration/executors/apiAdapter.js";
-import { prepareIsolatedWorkerBundle } from "../../video/orchestration/injector.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const fixturePrefix = "videocreator-phase3-";
@@ -70,12 +74,15 @@ describe("storyboard direction advisories", () => {
     );
     const advisories = analyzeStoryboardDirection(storyboard);
     expect([...new Set(advisories.map(({ code }) => code))].sort()).toEqual([
+      "flat_color_script",
+      "flat_energy_curve",
       "long_cinema_subtitle",
       "long_static_hold",
       "missing_opening_hook",
       "missing_visual_world_bible",
       "monotonous_shot_scale",
       "robotic_uniform_durations",
+      "thin_scene_detail",
     ]);
     expect(advisories.filter(({ code }) => code === "monotonous_shot_scale")).toMatchObject([
       { severity: "suggestion", shotIds: storyboard.shots.map(({ id }) => id) },
@@ -121,29 +128,65 @@ describe("storyboard direction advisories", () => {
     expect(analyzeStoryboardDirection(storyboard)).toMatchObject([
       { code: "long_cinema_subtitle", severity: "warning", shotIds: ["beat-2"] },
       { code: "long_cinema_subtitle", severity: "warning", shotIds: ["beat-3"] },
+      {
+        code: "thin_scene_detail",
+        severity: "suggestion",
+        shotIds: ["beat-1", "beat-2", "beat-3"],
+      },
     ]);
   });
 
   it("emits no advisories for a hook-opened, scale-varied narrative with caption progression", () => {
+    const detail = {
+      layerPlan: { foreground: "spray", midground: "dial", background: "harbor" },
+      lightingMood: "side window light",
+      colorDirection: { dominantColors: ["slate", "brass"], accentColor: "amber" },
+    };
     const storyboard = makeStoryboard(
       [
         {
+          ...detail,
           shotScale: "extreme_wide",
+          cameraAngle: "high_angle",
           beatIntent: "hook",
           durationInFrames: 105,
+          impactProfile: { energy: 4, cameraPreset: "slow_push" },
           subtitle: "潮汐时钟",
         },
-        { shotScale: "closeup", durationInFrames: 45, subtitle: "The float rises" },
         {
+          ...detail,
+          shotScale: "closeup",
+          cameraAngle: "low_angle",
+          durationInFrames: 45,
+          impactProfile: { energy: 2, cameraPreset: "still_breathe" },
+          subtitle: "The float rises",
+        },
+        {
+          ...detail,
           shotScale: "medium",
+          cameraAngle: "eye_level",
           durationInFrames: 200,
+          impactProfile: { energy: 3, cameraPreset: "ken_burns_drift" },
           subtitleCues: [
             { startFrame: 0, endFrame: 97, text: "The dial turns" },
             { startFrame: 97, endFrame: 200, text: "High tide" },
           ],
         },
-        { shotScale: "top_down", durationInFrames: 180 },
-        { shotScale: "wide", beatIntent: "payoff", durationInFrames: 135 },
+        {
+          ...detail,
+          shotScale: "top_down",
+          cameraAngle: "birds_eye",
+          durationInFrames: 180,
+          impactProfile: { energy: 5, cameraPreset: "dramatic_pull" },
+        },
+        {
+          ...detail,
+          shotScale: "wide",
+          cameraAngle: "eye_level",
+          beatIntent: "payoff",
+          durationInFrames: 135,
+          impactProfile: { energy: 2, cameraPreset: "still_breathe" },
+        },
       ],
       { styleBible: { worldMedium: "Etched brass", recurringSymbols: ["Tide dial"] } },
     );
@@ -155,7 +198,7 @@ describe("craft-only resource library search", () => {
   it("projects craft fields and preserves search filters, source, and requested previews", () => {
     const root = fixtureRoot();
     const relativeDir = "3d-modeling/02-methalox-engine-tour";
-    const projectDir = path.join(root, "presets/library", relativeDir);
+    const projectDir = path.join(root, "domains/media/presets/library", relativeDir);
     const craft = {
       whyItShines: ["Staggered reveals make dense assemblies legible"],
       moduleMap: [{ module: "Camera", role: "Frames the assembly", files: ["source/index.html"] }],
@@ -177,7 +220,11 @@ describe("craft-only resource library search", () => {
       videoCreatorIntegration: { recommendedUse: "record", notes: "Use the original look" },
       ...craft,
     };
-    writeFixture(root, "presets/library/catalog.json", JSON.stringify({ projects: [project] }));
+    writeFixture(
+      root,
+      "domains/media/presets/library/catalog.json",
+      JSON.stringify({ projects: [project] }),
+    );
     const readme = "# Assembly pacing";
     const content = "<main>Assembly</main>";
     writeFixture(projectDir, "README.md", readme);

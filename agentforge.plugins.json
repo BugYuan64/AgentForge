@@ -1,0 +1,972 @@
+{
+  "schemaVersion": 3,
+  "mode": "headless_pluggable",
+  "brains": [
+    {
+      "id": "external-mcp-brain",
+      "name": "External MCP Brain (Antigravity / Claude Code / Codex / Cursor)",
+      "protocol": "mcp",
+      "enabled": true,
+      "preferred": true,
+      "hostHint": "antigravity / claude-code / codex / cursor",
+      "notes": "Primary control entry via stdio MCP (`npm run mcp:gateway`). AgentForge has no built-in brain."
+    }
+  ],
+  "imageProviders": [
+    {
+      "id": "external-brain-image-gen",
+      "name": "External Brain Built-in Image Model (Default)",
+      "kind": "external_brain_agent",
+      "enabled": true,
+      "isDefault": true,
+      "optional": true,
+      "protocolVersion": "videocreator.reference.v1",
+      "mediaKinds": [
+        "image",
+        "video"
+      ],
+      "args": [],
+      "timeoutSec": 120,
+      "notes": "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `import_reference`."
+    },
+    {
+      "id": "agy-image",
+      "name": "Antigravity CLI Image Generator",
+      "kind": "agy_cli",
+      "enabled": true,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.reference.v1",
+      "mediaKinds": [
+        "image"
+      ],
+      "command": "agy",
+      "args": [],
+      "timeoutSec": 360,
+      "notes": "Independent single-image generation via Antigravity CLI built-in generator with isolated local reference directory and max effort."
+    },
+    {
+      "id": "codex-image",
+      "name": "Codex CLI Built-in Image Generator",
+      "kind": "codex_cli",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.reference.v1",
+      "mediaKinds": [
+        "image"
+      ],
+      "command": "codex",
+      "args": [],
+      "timeoutSec": 600,
+      "notes": "Independent local Codex CLI built-in image generator via ephemeral read-only Codex exec. Disabled by default; requires explicit user approval to enable. Legacy alias: `openai-compatible-image`."
+    },
+    {
+      "id": "comfyui-mcp",
+      "name": "ComfyUI CLI + MCP Image Generator",
+      "kind": "mcp_tool",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.reference.v1",
+      "mediaKinds": [
+        "image"
+      ],
+      "transport": "stdio",
+      "command": "uvx",
+      "args": [
+        "comfy-mcp"
+      ],
+      "env": {
+        "DO_NOT_TRACK": "1"
+      },
+      "mcpToolName": "generate_image",
+      "mcpArgsTemplate": {
+        "prompt": "{{prompt}}",
+        "wait": true,
+        "timeout_seconds": 60
+      },
+      "timeoutSec": 120,
+      "purpose": "Run local or remote ComfyUI workflows and generate controllable reference/asset images via MCP (`generate_image`, `run_workflow`, `partner_generate`).",
+      "recommendedFor": [
+        "product_promo",
+        "motion_poster",
+        "tech_explainer"
+      ],
+      "notes": "Self-contained ComfyUI MCP image generator with embedded stdio transport. Disabled by default; requires explicit user approval to enable."
+    }
+  ],
+  "videoProviders": [
+    {
+      "id": "cloud-video-generic",
+      "name": "Generic Cloud Video HTTP API",
+      "kind": "http_video_api",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.video.v1",
+      "modes": ["t2v", "i2v", "first_last"],
+      "supportsNativeAudio": false,
+      "durationRangeSec": [2, 10],
+      "baseUrlEnv": "VIDEOCREATOR_VIDEO_BASE_URL",
+      "apiKeyEnv": "VIDEOCREATOR_VIDEO_API_KEY",
+      "modelEnv": "VIDEOCREATOR_VIDEO_MODEL",
+      "timeoutSec": 300,
+      "notes": "Vendor-agnostic cloud HTTP video API slot. Store real URLs/keys in .env only; requires explicit user approval to enable."
+    },
+    {
+      "id": "kling-api",
+      "name": "Kling Cloud Video API Slot",
+      "kind": "http_video_api",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.video.v1",
+      "modes": ["t2v", "i2v", "first_last"],
+      "supportsNativeAudio": true,
+      "durationRangeSec": [3, 10],
+      "baseUrlEnv": "KLING_API_BASE_URL",
+      "apiKeyEnv": "KLING_API_KEY",
+      "modelEnv": "KLING_VIDEO_MODEL",
+      "timeoutSec": 300,
+      "notes": "Disabled cloud video API slot for Kling; configure env vars in .env and request user approval to enable."
+    },
+    {
+      "id": "kling-cli",
+      "name": "Kling AI Official CLI (kling-plugin CN)",
+      "kind": "cli_agent",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.video.v1",
+      "modes": ["t2v", "i2v", "first_last", "full_ref"],
+      "supportsNativeAudio": true,
+      "supportsDraftToFinal": true,
+      "supportsElements": true,
+      "supportsMotionControl": true,
+      "region": "cn",
+      "durationRangeSec": [3, 45],
+      "promptCharLimit": 16000,
+      "negativeCharLimit": 0,
+      "command": "kling-plugin",
+      "args": [],
+      "timeoutSec": 600,
+      "purpose": "Official Kling Plugin CLI (/mcp/plugin) supporting Kling 4.5 Preview (3-45s, 480p draft->1080p final), Omni-Ref, Motion Control, and Elements.",
+      "notes": "Disabled by default. Install @klingai/plugin-cn (China) or @klingai/plugin-global (Global), complete OAuth via 'kling-plugin login', then request user approval to enable. Never read ~/.kling/.credentials."
+    },
+    {
+      "id": "veo-api",
+      "name": "Veo Cloud Video API Slot",
+      "kind": "http_video_api",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.video.v1",
+      "modes": ["t2v", "i2v", "first_last"],
+      "supportsNativeAudio": true,
+      "durationRangeSec": [4, 8],
+      "baseUrlEnv": "VEO_API_BASE_URL",
+      "apiKeyEnv": "VEO_API_KEY",
+      "modelEnv": "VEO_VIDEO_MODEL",
+      "timeoutSec": 300,
+      "notes": "Disabled cloud video API slot for Veo; configure env vars in .env and request user approval to enable."
+    },
+    {
+      "id": "seedance-api",
+      "name": "Seedance Cloud Video API Slot",
+      "kind": "http_video_api",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.video.v1",
+      "modes": ["t2v", "i2v", "first_last", "full_ref"],
+      "supportsNativeAudio": false,
+      "durationRangeSec": [2, 12],
+      "baseUrlEnv": "SEEDANCE_API_BASE_URL",
+      "apiKeyEnv": "SEEDANCE_API_KEY",
+      "modelEnv": "SEEDANCE_VIDEO_MODEL",
+      "timeoutSec": 300,
+      "notes": "Disabled cloud video API slot for Seedance; configure env vars in .env and request user approval to enable."
+    },
+    {
+      "id": "comfyui-video-mcp",
+      "name": "ComfyUI Video Workflow MCP",
+      "kind": "mcp_tool",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.video.v1",
+      "modes": ["t2v", "i2v", "first_last"],
+      "supportsNativeAudio": false,
+      "durationRangeSec": [2, 16],
+      "promptCharLimit": 4000,
+      "negativeCharLimit": 2000,
+      "transport": "stdio",
+      "command": "uvx",
+      "args": ["comfy-mcp"],
+      "env": {
+        "DO_NOT_TRACK": "1"
+      },
+      "mcpToolName": "run_workflow",
+      "mcpArgsTemplate": {
+        "prompt": "{{prompt}}",
+        "wait": true,
+        "timeout_seconds": 300
+      },
+      "timeoutSec": 600,
+      "purpose": "Run local or remote ComfyUI diffusion video workflows (Wan 2.2, LTX 2.x, MiniMax H3) via MCP run_workflow.",
+      "notes": "Disabled by default and independent from imageProviders.comfyui-mcp. Requires explicit user approval to enable."
+    }
+  ],
+  "modelingTools": [
+    {
+      "id": "blender-3d",
+      "name": "Blender Headless 3D Companion",
+      "category": "modeling_3d",
+      "enabled": false,
+      "required": false,
+      "command": "blender",
+      "args": [
+        "--background"
+      ],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Headless 3D scene rendering, GLB conversion, PBR/HDRI stills, and physics baking."
+    },
+    {
+      "id": "sculta-mcp",
+      "name": "Sculta Headless 3D Modeling MCP",
+      "category": "modeling_3d",
+      "enabled": false,
+      "required": false,
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "-p",
+        "sculta-3d",
+        "sculta-mcp"
+      ],
+      "env": {},
+      "probeArgs": [],
+      "purpose": "Generate watertight hard-surface .glb 3D models and .svg technical blueprints via MCP.",
+      "recommendedFor": [
+        "product_promo",
+        "tech_explainer",
+        "motion_poster"
+      ],
+      "licenseNote": "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)",
+      "notes": "Self-contained parametric 3D modeling MCP resource inside the modeling domain pool."
+    }
+  ],
+  "browserCapture": [
+    {
+      "id": "chromium",
+      "name": "Chromium / Chrome Browser Runtime",
+      "category": "browser_runtime",
+      "enabled": true,
+      "required": true,
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Browser binary for Remotion rendering and Playwright live UI capture (leave command empty to auto-detect)."
+    },
+    {
+      "id": "playwright-mcp",
+      "name": "Playwright Live Browser Automation MCP",
+      "category": "browser_capture",
+      "enabled": false,
+      "required": false,
+      "transport": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp"
+      ],
+      "env": {
+        "DO_NOT_TRACK": "1"
+      },
+      "probeArgs": [],
+      "purpose": "Interactive browser navigation, multi-step UI state capture, and DOM inspection for live product demos.",
+      "recommendedFor": [
+        "ui_demo",
+        "product_promo"
+      ],
+      "notes": "Self-contained Playwright browser automation MCP resource inside the browser capture domain pool."
+    }
+  ],
+  "audioTools": [
+    {
+      "id": "python-audio",
+      "name": "Python Procedural Audio & SFX Runtime",
+      "category": "audio_synth",
+      "enabled": true,
+      "required": false,
+      "command": "python",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Optional Python runtime for procedural BGM/SFX synthesis (numpy/scipy) and custom helper scripts."
+    },
+    {
+      "id": "edge-tts",
+      "name": "Edge-TTS Neural Voiceover CLI",
+      "category": "tts",
+      "enabled": true,
+      "required": false,
+      "command": "edge-tts",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "defaultVoice": "zh-CN-XiaoxiaoNeural",
+      "notes": "Optional local neural TTS CLI for voiceover narration synthesis (Chinese/English multi-voice)."
+    },
+    {
+      "id": "kokoro-local",
+      "name": "Kokoro Local Offline Neural TTS",
+      "category": "tts",
+      "enabled": false,
+      "required": false,
+      "command": "python",
+      "args": [
+        "domains/media/tools/kokoro_tts.py",
+        "--text",
+        "{{text}}",
+        "--output",
+        "{{output}}",
+        "--voice",
+        "{{voice}}",
+        "--speed",
+        "{{speed}}",
+        "--captions-output",
+        "{{captionsOutput}}"
+      ],
+      "probeArgs": [
+        "domains/media/tools/kokoro_tts.py",
+        "--probe"
+      ],
+      "defaultVoice": "zh-female-warm",
+      "voices": [
+        "zh-female-warm",
+        "zh-female-clear",
+        "zh-female-gentle",
+        "zh-male-steady",
+        "zh-male-deep",
+        "en-female-heart",
+        "en-male-adam"
+      ],
+      "notes": "Offline local Kokoro ONNX neural TTS producing 24kHz WAV narration and optional word-level captions without cloud API keys."
+    },
+    {
+      "id": "openai-tts",
+      "name": "OpenAI-Compatible Cloud TTS Slot",
+      "category": "tts",
+      "enabled": false,
+      "required": false,
+      "args": [],
+      "probeArgs": [],
+      "baseUrlEnv": "VIDEOCREATOR_TTS_BASE_URL",
+      "apiKeyEnv": "VIDEOCREATOR_TTS_API_KEY",
+      "modelEnv": "VIDEOCREATOR_TTS_MODEL",
+      "voiceEnv": "VIDEOCREATOR_TTS_VOICE",
+      "defaultVoice": "alloy",
+      "notes": "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env."
+    },
+    {
+      "id": "asr-whisper",
+      "name": "Faster-Whisper ASR & Word-Level Captions CLI",
+      "category": "asr_captions",
+      "enabled": false,
+      "required": false,
+      "command": "python",
+      "args": [
+        "domains/media/tools/asr_transcribe.py"
+      ],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Local faster-whisper CLI producing @remotion/captions word-level JSON timestamps from voiceover audio."
+    },
+    {
+      "id": "sox",
+      "name": "SoX Audio Mastering & SFX Slot",
+      "category": "audio_synth",
+      "enabled": false,
+      "required": false,
+      "command": "sox",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Reserved slot for audio normalization, EQ, compression and procedural sound effects."
+    }
+  ],
+  "mediaTools": [
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg Media Transcoder & Filter Engine",
+      "category": "media_processor",
+      "enabled": true,
+      "required": true,
+      "command": "ffmpeg",
+      "args": [],
+      "probeArgs": [
+        "-version"
+      ],
+      "notes": "Core video muxing, frame extraction, contact sheets, black/silence detection & visual compare."
+    },
+    {
+      "id": "ffprobe",
+      "name": "FFprobe Media Inspector",
+      "category": "media_probe",
+      "enabled": true,
+      "required": true,
+      "command": "ffprobe",
+      "args": [],
+      "probeArgs": [
+        "-version"
+      ],
+      "notes": "Frame rate, codec, resolution, duration and audio stream verification for machine QC."
+    },
+    {
+      "id": "imagemagick",
+      "name": "ImageMagick Compositing & Sprite Slot",
+      "category": "media_processor",
+      "enabled": false,
+      "required": false,
+      "command": "magick",
+      "args": [],
+      "probeArgs": [
+        "-version"
+      ],
+      "notes": "Reserved slot for advanced raster masking, sprite sheets and batch image processing."
+    },
+    {
+      "id": "manim",
+      "name": "Manim Mathematical Animation Slot",
+      "category": "animation_cli",
+      "enabled": false,
+      "required": false,
+      "command": "manim",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Reserved slot for formula, graph and algorithm explainer clips imported as video assets."
+    },
+    {
+      "id": "yt-dlp",
+      "name": "yt-dlp Reference & B-Roll Fetcher Slot",
+      "category": "asset_fetcher",
+      "enabled": false,
+      "required": false,
+      "command": "yt-dlp",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Reserved slot for downloading authorized reference clips or B-roll media."
+    }
+  ],
+  "gameTools": [
+    {
+      "id": "godot",
+      "name": "Godot 4.x Headless & Runtime Engine Slot",
+      "category": "game_engine",
+      "engineId": "godot4",
+      "enabled": false,
+      "required": false,
+      "command": "godot",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Optional Godot 4.x engine binary for project import, GDScript checks, headless logic tests, and graphical capture."
+    },
+    {
+      "id": "godot-export-templates",
+      "name": "Godot 4.x Export Templates Directory (Optional)",
+      "category": "game_engine_addon",
+      "parentToolId": "godot",
+      "enabled": false,
+      "required": false,
+      "command": "",
+      "args": [],
+      "probeArgs": [],
+      "notes": "Optional Godot export templates root directory; version subfolder must exactly match the active godot binary version to enable game.godot.export."
+    }
+  ],
+  "engines": [
+    {
+      "id": "remotion-core",
+      "name": "Remotion Deterministic Video & Animation Core",
+      "kind": "remotion_core",
+      "enabled": true,
+      "packageName": "remotion",
+      "args": [],
+      "supportedAssetKinds": [
+        "image",
+        "audio",
+        "video",
+        "ui_capture"
+      ],
+      "allowedCustomShotImports": [
+        "react",
+        "remotion"
+      ],
+      "notes": "Primary frame-accurate video & still-frame renderer."
+    },
+    {
+      "id": "animation-primitives",
+      "name": "VideoCreator Motion & Animation Primitives Kit",
+      "kind": "animation_primitives",
+      "enabled": true,
+      "packageName": "videocreator/primitives",
+      "args": [],
+      "supportedAssetKinds": [
+        "image",
+        "svg_blueprint"
+      ],
+      "allowedCustomShotImports": [
+        "videocreator/primitives"
+      ],
+      "notes": "KineticText, CameraKeyframeRig, MicroBreath, SpotlightFreeze, TextureOverlay, DiegeticLabel, VolumetricLightBeam, AmbientParticleField, ParallaxLayerStage, SvgPathDraw, spring hooks."
+    },
+    {
+      "id": "remotion-motion-ecosystem",
+      "name": "Remotion Motion, Transitions, Captions & SVG Ecosystem",
+      "kind": "custom_shot_library",
+      "enabled": true,
+      "packageName": "@remotion/transitions",
+      "args": [],
+      "supportedAssetKinds": [
+        "audio",
+        "image",
+        "video"
+      ],
+      "allowedCustomShotImports": [
+        "@remotion/transitions",
+        "@remotion/captions",
+        "@remotion/shapes",
+        "@remotion/paths",
+        "@remotion/noise",
+        "@remotion/media-utils"
+      ],
+      "notes": "Official Remotion motion packages: transitions, word-level captions, SVG shapes/paths, procedural noise, and audio visualization."
+    },
+    {
+      "id": "lucide-icons",
+      "name": "Lucide Crisp Vector UI Icon Kit",
+      "kind": "custom_shot_library",
+      "enabled": true,
+      "packageName": "lucide-react",
+      "args": [],
+      "supportedAssetKinds": [],
+      "allowedCustomShotImports": [
+        "lucide-react"
+      ],
+      "notes": "Razor-sharp React SVG icons importable directly in custom shots and motion posters."
+    },
+    {
+      "id": "remotion-three-3d",
+      "name": "Remotion Three.js WebGL 3D Engine",
+      "kind": "remotion_three_3d",
+      "enabled": true,
+      "packageName": "@remotion/three",
+      "args": [],
+      "supportedAssetKinds": [
+        "model_3d",
+        "svg_blueprint",
+        "image"
+      ],
+      "allowedCustomShotImports": [
+        "three",
+        "@remotion/three",
+        "@react-three/fiber"
+      ],
+      "notes": "Renders .glb 3D models (e.g. from Sculta or Blender) with orbital camera & lighting rigs."
+    }
+  ],
+  "skills": [
+    {
+      "id": "3d-blender-modeling",
+      "name": "3d-blender-modeling",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/3d-blender-modeling/SKILL.md",
+      "tags": [
+        "3d",
+        "blender",
+        "modeling"
+      ],
+      "description": "Headless Blender 5.x 3D modeling, PBR/HDRI Cycles & EEVEE rendering, format conversion (.blend/.obj/.fbx/.stl -> .glb), and turntable export integrated with VideoCreator."
+    },
+    {
+      "id": "3d-sculta-showcase",
+      "name": "3d-sculta-showcase",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/3d-sculta-showcase/SKILL.md",
+      "tags": [
+        "3d",
+        "sculta",
+        "showcase"
+      ],
+      "description": "Combine external headless 3D modeling tools (Sculta MCP/CLI & Blender .glb models, .hdr HDRI environments, and .svg blueprints) with VideoCreator's upgraded Remotion Three.js `model_3d_showcase` shot and WebGL camera/animation rig."
+    },
+    {
+      "id": "audio-tts-captions",
+      "name": "audio-tts-captions",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/audio-tts-captions/SKILL.md",
+      "tags": [
+        "audio",
+        "tts",
+        "captions"
+      ],
+      "description": "End-to-end audio, neural voiceover TTS (edge-tts / kokoro-local / openai-tts), local faster-whisper word-level ASR captions (@remotion/captions), and royalty-free presets/audio SFX/BGM workflow in VideoCreator."
+    },
+    {
+      "id": "brain-worker-orchestration",
+      "name": "brain-worker-orchestration",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "host/skills/brain-worker-orchestration/SKILL.md",
+      "tags": [
+        "brain",
+        "worker",
+        "orchestration"
+      ],
+      "description": "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, or image work delegated to optional workers. Audit live models and maximum reasoning effort, assign disjoint work and scoped skills, and validate the integrated render before delivery."
+    },
+    {
+      "id": "custom-shot-authoring",
+      "name": "custom-shot-authoring",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/custom-shot-authoring/SKILL.md",
+      "tags": [
+        "custom",
+        "shot",
+        "authoring"
+      ],
+      "description": "Sandbox rules, VideoCreator animation primitives (videocreator/primitives), allowlisted Remotion/Lucide/Three.js packages, and fast render_shot_still iteration loop for shot_coder workers writing custom TSX shots."
+    },
+    {
+      "id": "data-viz",
+      "name": "data-viz",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/data-viz/SKILL.md",
+      "tags": [
+        "data",
+        "viz"
+      ],
+      "description": "Build and verify animated charts, metric dashboards, and rankings with source-accurate numbers and readable end frames."
+    },
+    {
+      "id": "diffusion-reference",
+      "name": "diffusion-reference",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/diffusion-reference/SKILL.md",
+      "tags": [
+        "diffusion",
+        "reference"
+      ],
+      "description": "Use when an optional style anchor or generated image helps a VideoCreator shot. Choose an enabled independent image provider (`external-brain-image-gen`, `agy-image`, `codex-image`, or `comfyui-mcp`), inspect the reference sheet, and typeset final copy programmatically."
+    },
+    {
+      "id": "marketing-batch",
+      "name": "marketing-batch",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/marketing-batch/SKILL.md",
+      "tags": [
+        "marketing",
+        "batch"
+      ],
+      "description": "Prepare CSV or JSON rows for template-driven marketing videos and matching static covers, then review per-item rendering and QC evidence."
+    },
+    {
+      "id": "game-godot-4",
+      "name": "game-godot-4",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/game-godot-4/SKILL.md",
+      "tags": [
+        "game",
+        "godot",
+        "4",
+        "gdscript"
+      ],
+      "description": "Author and validate Godot 4.x / GDScript game workspaces, ingest immutable GLB models, and enforce strict headless vs graphical and export-template version boundaries."
+    },
+    {
+      "id": "motion-poster",
+      "name": "motion-poster",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/motion-poster/SKILL.md",
+      "tags": [
+        "motion",
+        "poster"
+      ],
+      "description": "Typeset static posters and covers, then adapt the composition into a kinetic poster with controlled imagery, transitions, and typography."
+    },
+    {
+      "id": "product-promo",
+      "name": "product-promo",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/product-promo/SKILL.md",
+      "tags": [
+        "product",
+        "promo"
+      ],
+      "description": "Plan and render a three-act product launch promo with product imagery, feature proof, and a clear call to action."
+    },
+    {
+      "id": "tech-explainer",
+      "name": "tech-explainer",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/tech-explainer/SKILL.md",
+      "tags": [
+        "tech",
+        "explainer"
+      ],
+      "description": "Explain technical systems, algorithms, and code with paced chapters, animated diagrams, and synchronized narration."
+    },
+    {
+      "id": "ui-demo",
+      "name": "ui-demo",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/ui-demo/SKILL.md",
+      "tags": [
+        "ui",
+        "demo"
+      ],
+      "description": "Capture real interface states and browser motion for readable, outcome-driven UI demonstrations."
+    },
+    {
+      "id": "videocreator-platform",
+      "name": "videocreator-platform",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "host/skills/videocreator-platform/SKILL.md",
+      "tags": [
+        "videocreator",
+        "platform"
+      ],
+      "description": "Route VideoCreator MCP work across 3D modeling and studio stills, precision and diffusion imaging, and programmatic video with optional worker dispatch."
+    },
+    {
+      "id": "visual-qc-review",
+      "name": "visual-qc-review",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "host/skills/visual-qc-review/SKILL.md",
+      "tags": [
+        "visual",
+        "qc",
+        "review"
+      ],
+      "description": "Stateless multimodal contact-sheet review checklist for catching visual, layout, and timing defects."
+    },
+    {
+      "id": "visual-series-designer",
+      "name": "visual-series-designer",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/visual-series-designer/SKILL.md",
+      "tags": [
+        "visual",
+        "series",
+        "cover",
+        "poster",
+        "static"
+      ],
+      "description": "Track A progressive designer for multi-page visual series, social cards, and covers with two-stage contact-sheet gating, role-isolated references, and exact HTML Safe-Zone typography."
+    },
+    {
+      "id": "cinematic-action-prompt",
+      "name": "cinematic-action-prompt",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/cinematic-action-prompt/SKILL.md",
+      "tags": [
+        "cinematic",
+        "action",
+        "prompt",
+        "i2v",
+        "storyboard"
+      ],
+      "description": "Track B director skill for high-tension AI video, action, and epic short films using 3-block prompt compilation, 6-level impact macros across 5 skins, and locked-camera fast-slow-fast tension-keyframe I2V."
+    },
+    {
+      "id": "narrative-storytelling",
+      "name": "narrative-storytelling",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/narrative-storytelling/SKILL.md",
+      "tags": [
+        "narrative",
+        "storytelling",
+        "fast-cut",
+        "beat-sync",
+        "cinema-subtitles"
+      ],
+      "description": "Director skill for 60-180s fast-cut micro-narrative short films with 6s Cold Open hooks, scene-reference-first workflow, multi-color cinema_clean subtitles, prop continuity, and silence-before-drop climax rhythm."
+    }
+  ],
+  "assetPacks": [
+    {
+      "id": "builtin-modeling-presets",
+      "name": "Built-in 3D Modeling Presets (Models, PBR Materials, HDRIs, Blender Rigs)",
+      "enabled": true,
+      "source": "builtin_presets",
+      "rootPath": "domains/modeling/presets",
+      "categories": [
+        "models",
+        "materials",
+        "hdri",
+        "blender-rigs"
+      ],
+      "priority": 100,
+      "licenseNote": "Mixed CC0-1.0 / MIT (see per-category catalog.json)",
+      "notes": "Built-in 3D models, PBR materials, HDRIs, and Blender rigs owned by domains/modeling."
+    },
+    {
+      "id": "builtin-production-presets",
+      "name": "Built-in Production Presets (Media Categories)",
+      "enabled": true,
+      "source": "builtin_presets",
+      "rootPath": "domains/media/presets",
+      "categories": [
+        "*"
+      ],
+      "priority": 100,
+      "licenseNote": "Mixed CC0-1.0 / MIT / OFL-1.1 (see per-category catalog.json)",
+      "notes": "Built-in fonts, vectors, style anchors, image templates, TSX shots, GLSL shaders, LUTs, audio, Manim scenes, and workflow maps."
+    },
+    {
+      "id": "builtin-library-top40",
+      "name": "Curated Showcase Library (Top 40)",
+      "enabled": true,
+      "source": "builtin_library",
+      "rootPath": "domains/media/presets/library",
+      "categories": [
+        "library"
+      ],
+      "priority": 100,
+      "licenseNote": "Per-project MIT / Apache-2.0 / Public-Demo-Attribution (see catalog.json)",
+      "notes": "Curated Top 40 cross-platform engineering showcase library. Project directories under domains/media/presets/library/*/ are optional local installs."
+    }
+  ],
+  "promptPacks": [],
+  "workers": {
+    "enabled": false,
+    "notes": "Optional pluggable worker orchestration. Keep disabled when external MCP brains author shots directly.",
+    "executors": {
+      "codex-cli": {
+        "enabled": true,
+        "kind": "codex_cli",
+        "binary": "codex",
+        "extraArgs": [],
+        "effort": "max",
+        "tier": "balanced",
+        "maxConcurrency": 2,
+        "capabilities": [],
+        "recommendedRoles": [],
+        "notes": ""
+      },
+      "claude-cli": {
+        "enabled": true,
+        "kind": "claude_cli",
+        "binary": "claude",
+        "extraArgs": [],
+        "effort": "max",
+        "tier": "balanced",
+        "maxConcurrency": 2,
+        "capabilities": [],
+        "recommendedRoles": [],
+        "notes": ""
+      },
+      "gemini-cli": {
+        "enabled": true,
+        "kind": "gemini_cli",
+        "binary": "gemini",
+        "extraArgs": [],
+        "tier": "balanced",
+        "maxConcurrency": 2,
+        "capabilities": [],
+        "recommendedRoles": [],
+        "notes": ""
+      },
+      "deterministic-local": {
+        "enabled": true,
+        "kind": "deterministic_local",
+        "extraArgs": [],
+        "tier": "balanced",
+        "maxConcurrency": 2,
+        "capabilities": [],
+        "recommendedRoles": [],
+        "notes": ""
+      }
+    },
+    "slots": {
+      "director": {
+        "primary": "deterministic-local",
+        "fallback": "deterministic-local",
+        "timeoutSec": 180,
+        "maxRetries": 1,
+        "skills": [
+          "product-promo",
+          "tech-explainer",
+          "narrative-storytelling",
+          "cinematic-action-prompt"
+        ],
+        "mcps": []
+      },
+      "template_filler": {
+        "primary": "deterministic-local",
+        "fallback": "deterministic-local",
+        "timeoutSec": 180,
+        "maxRetries": 1,
+        "skills": [
+          "marketing-batch",
+          "motion-poster"
+        ],
+        "mcps": []
+      },
+      "shot_coder": {
+        "primary": "deterministic-local",
+        "fallback": "deterministic-local",
+        "timeoutSec": 180,
+        "maxRetries": 1,
+        "skills": [
+          "ui-demo",
+          "data-viz"
+        ],
+        "mcps": []
+      },
+      "visual_reviewer": {
+        "primary": "deterministic-local",
+        "fallback": "deterministic-local",
+        "timeoutSec": 180,
+        "maxRetries": 1,
+        "skills": [
+          "visual-qc-review"
+        ],
+        "mcps": []
+      }
+    }
+  }
+}

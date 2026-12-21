@@ -9,6 +9,18 @@ import {
   type GameEngineWorkspaceDriver,
   godot4ResourceSets,
 } from "../../adapters/index.js";
+import {
+  buildDefaultPluginRegistry,
+  listGameEngineSummaries,
+  loadOrCreatePluginRegistry,
+  migratePluginRegistryV2ToV3,
+  probePluginRegistry,
+  syncActiveToolchain,
+} from "../../domains/media/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   type CreationProject,
@@ -19,18 +31,6 @@ import {
   type ResourceSet,
   type WorkspaceRef,
 } from "../../platform/contracts/index.js";
-import {
-  buildDefaultPluginRegistry,
-  listGameEngineSummaries,
-  loadOrCreatePluginRegistry,
-  migratePluginRegistryV2ToV3,
-  probePluginRegistry,
-  syncActiveToolchain,
-} from "../../video/core/pluginRegistry.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { runPreflightCheck } from "../../video/orchestration/preflight.js";
 
 const REPO_ROOT = process.cwd();
 const tempDirs: string[] = [];
@@ -208,7 +208,7 @@ function createMockSecondEngineModule(): GameEngineModule {
 describe("Batch 1: Extensible Game Engine Pool & Independent Routing", () => {
   it("separates primary game_engine from game_engine_addon and cascades parent disabled state", async () => {
     const root = makeTempDir();
-    const configPath = path.join(root, "videocreator.plugins.json");
+    const configPath = path.join(root, "agentforge.plugins.json");
     const migrated = migratePluginRegistryV2ToV3({
       schemaVersion: 2,
       tools: [

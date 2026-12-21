@@ -273,10 +273,7 @@ export class TaskRunner {
           ownerId: attempt.ownerId,
           verifyAttemptClaims: true,
           preCommitCheck: checkWorkspace,
-          resolveArtifact:
-            unit.executionMode === "adapter"
-              ? (artifactId) => outcome.artifacts.find(({ id }) => id === artifactId)
-              : undefined,
+          resolveArtifact: (artifactId) => outcome.artifacts.find(({ id }) => id === artifactId),
         });
         if (!batch.ok) {
           const error = new TaskPatchConflictError(

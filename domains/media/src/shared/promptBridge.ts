@@ -1,0 +1,379 @@
+import {
+  type CompiledPromptPackage,
+  type GenreGrammar,
+  type ProjectBible,
+  ProjectBibleSchema,
+  type PromptRefInput,
+  type ShotPromptSpec,
+  type StylePackSpec,
+  type TargetCapabilityDescriptor,
+  type VideoCameraMove,
+  type VideoPromptSpec,
+  VideoPromptSpecSchema,
+  type VideoVisualDriver,
+} from "../../../../platform/contracts/index.js";
+import { compilePromptSpec } from "../../../../platform/prompt/index.js";
+import {
+  type CinematicMotionBlueprint,
+  CinematicMotionBlueprintSchema,
+  type CinematicStyleSkinId,
+  computeShotTimeline,
+  type ReferenceArtifact,
+  type ReferenceImageInput,
+  ReferenceImageRoleSchema,
+  type Shot,
+  type ShotImpactCameraPreset,
+  type Storyboard,
+  type StyleBible,
+  type TargetModelMode,
+  totalStoryboardFrames,
+  type VideoCategory,
+} from "./contracts/index.js";
+
+const genreByCategory: Record<VideoCategory, GenreGrammar[]> = {
+  product_promo: ["product_showcase"],
+  ui_demo: ["explainer", "product_showcase"],
+  tech_explainer: ["explainer"],
+  data_viz: ["explainer"],
+  motion_poster: ["poster_series"],
+  marketing_batch: ["product_showcase", "poster_series"],
+  narrative_story: ["narrative_drama"],
+  cultural_explainer: ["documentary", "explainer"],
+  cinematic_short: ["narrative_drama"],
+};
+
+const cameraMoves: Record<ShotImpactCameraPreset, VideoCameraMove> = {
+  still_breathe: "still_breathe",
+  slow_push: "slow_push",
+  dramatic_pull: "dramatic_pull",
+  handheld_doc: "handheld",
+  ken_burns_drift: "dolly",
+  hit_shake: "handheld",
+  none: "static",
+};
+
+export function inferGenreGrammar(category: VideoCategory): GenreGrammar[] {
+  return [...genreByCategory[category]];
+}
+
+export function styleBibleToProjectBible(
+  styleBible: StyleBible | undefined,
+  options: {
+    category?: VideoCategory;
+    genreGrammar?: GenreGrammar[];
+    thematicLens?: string;
+    soundPalette?: string;
+    stylePack?: StylePackSpec;
+  } = {},
+): ProjectBible {
+  const {
+    entityTruths,
+    worldMedium: rawWorldMedium,
+    forbiddenPatterns: rawStyleForbidden,
+    notes: rawStyleNotes,
+    ...style
+  } = styleBible ?? {};
+  const pack = options.stylePack;
+  const worldMedium = truncate(rawWorldMedium ?? pack?.visualRules.medium, 200);
+  const rawForbidden = [...(rawStyleForbidden ?? []), ...(pack?.bannedPatterns ?? [])];
+  const seenForbidden = new Set<string>();
+  const forbiddenPatterns: string[] = [];
+  for (const raw of rawForbidden) {
+    const trimmed = truncate(raw.trim(), 160);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seenForbidden.has(key)) continue;
+    seenForbidden.add(key);
+    forbiddenPatterns.push(trimmed);
+    if (forbiddenPatterns.length >= 32) break;
+  }
+  const noteParts = [rawStyleNotes, ...(pack?.promptDirectives ?? [])].filter(
+    (part): part is string => Boolean(part?.trim()),
+  );
+  const soundPalette = truncate(options.soundPalette ?? pack?.audioProfile.musicRole, 300);
+  const thematicLens = truncate(options.thematicLens, 240);
+  return ProjectBibleSchema.parse({
+    ...style,
+    ...(worldMedium ? { worldMedium } : {}),
+    ...(forbiddenPatterns.length ? { forbiddenPatterns } : {}),
+    ...(noteParts.length ? { notes: truncate(noteParts.join(" | "), 400) } : {}),
+    genreGrammar:
+      options.genreGrammar ?? (options.category ? inferGenreGrammar(options.category) : []),
+    ...(thematicLens ? { thematicLens } : {}),
+    ...(soundPalette ? { soundPalette } : {}),
+    entityLedger: entityTruths?.map((entity) => ({ ...entity, kind: "character" })),
+  });
+}
+
+type StoryboardReference = Pick<ReferenceArtifact, "id" | "scope" | "shotId" | "role" | "notes">;
+
+interface StoryboardPromptOptions {
+  references?: ReadonlyArray<StoryboardReference>;
+  genreGrammar?: GenreGrammar[];
+  sceneLock?: string;
+  defaultVisualDriver?: VideoVisualDriver;
+  stylePack?: StylePackSpec;
+}
+
+function aspectRatio({ width, height }: Storyboard): string {
+  if (width === height) return "1:1";
+  if (width * 9 === height * 16) return "16:9";
+  if (width * 16 === height * 9) return "9:16";
+  return `${width}:${height}`;
+}
+
+// The schemas count UTF-16 code units. Keep the ellipsis inside the limit and pairs intact.
+function truncate(text: string | undefined, limit: number): string | undefined {
+  if (!text || text.length <= limit) return text;
+  const prefix = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${prefix.trimEnd()}…`;
+}
+
+function promptReferences(
+  references: readonly StoryboardReference[],
+  shot?: Shot,
+): PromptRefInput[] {
+  const inputs: PromptRefInput[] = [];
+  for (const ref of references) {
+    const matches = shot
+      ? ref.shotId === shot.id ||
+        ref.id === shot.referenceId ||
+        ref.id === shot.endReferenceId ||
+        ref.id === shot.tensionReferenceId
+      : ref.scope === "project";
+    if (!matches) continue;
+    const mappedRole =
+      shot && ref.id === shot.endReferenceId
+        ? "last_frame"
+        : shot && ref.id === shot.tensionReferenceId
+          ? "tension_keyframe"
+          : ref.role === "style_anchor"
+            ? "style_reference"
+            : ref.role === "motion_anchor"
+              ? "pacing_video"
+              : ref.role === "backdrop_candidate"
+                ? "layout_skeleton"
+                : ref.role;
+    const roleNote =
+      ref.role === "motion_anchor" || ref.role === "backdrop_candidate"
+        ? `[${ref.role}] ${ref.notes ?? ""}`.trim()
+        : ref.notes;
+    inputs.push({
+      refId: ref.id,
+      role: mappedRole,
+      notes: truncate(roleNote || undefined, 300),
+    });
+    if (inputs.length === 12) break;
+  }
+  return inputs;
+}
+
+function subtitleText(shot: Shot): string | undefined {
+  const text =
+    shot.subtitle ??
+    shot.subtitleCues
+      ?.map((cue) => cue.text ?? cue.spans?.map((span) => span.text).join("") ?? "")
+      .filter(Boolean)
+      .join(" ");
+  return truncate(text, 360);
+}
+
+export function storyboardToVideoPromptSpec(
+  storyboard: Storyboard,
+  options: StoryboardPromptOptions = {},
+): { bible: ProjectBible; spec: VideoPromptSpec } {
+  const bible = styleBibleToProjectBible(storyboard.styleBible, {
+    category: storyboard.category,
+    genreGrammar: options.genreGrammar,
+    stylePack: options.stylePack,
+  });
+  const references = options.references ?? [];
+  const seconds = (frames: number) => Math.round((frames * 100) / storyboard.fps) / 100;
+  const shots = computeShotTimeline(storyboard).map(({ shot, startFrame }): ShotPromptSpec => {
+    const preset = shot.impactProfile?.cameraPreset;
+    const subtitlePolicy = shot.subtitlePolicy ?? "inherit";
+    const hidden = subtitlePolicy === "hidden";
+    const narration = hidden ? undefined : shot.narrationText;
+    const layerBits = [
+      shot.layerPlan?.foreground ? `FG:${shot.layerPlan.foreground}` : undefined,
+      shot.layerPlan?.midground ? `MG:${shot.layerPlan.midground}` : undefined,
+      shot.layerPlan?.background ? `BG:${shot.layerPlan.background}` : undefined,
+    ].filter(Boolean);
+    const actionParts = [
+      shot.notes || narration || shot.title,
+      shot.visualMetaphor ? `Metaphor: ${shot.visualMetaphor}` : undefined,
+      layerBits.length ? `Layers: ${layerBits.join(", ")}` : undefined,
+    ].filter(Boolean);
+    const placeView = [
+      shot.place ? `place=${shot.place}` : undefined,
+      shot.view ? `view=${shot.view}` : undefined,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const exitNote = [
+      placeView || undefined,
+      shot.continuityProps?.length ? `continuity: ${shot.continuityProps.join(", ")}` : undefined,
+    ]
+      .filter(Boolean)
+      .join("; ");
+    return {
+      id: shot.id,
+      title: shot.title,
+      sceneGroup: shot.sceneGroup,
+      ...(shot.metaPrompt ? { metaPrompt: shot.metaPrompt } : {}),
+      startSec: seconds(startFrame),
+      durationSec: seconds(shot.durationInFrames),
+      shotScale: shot.cameraDirection?.shotScale ?? shot.shotScale,
+      ...((shot.cameraDirection?.cameraAngle ?? shot.cameraAngle)
+        ? { cameraAngle: shot.cameraDirection?.cameraAngle ?? shot.cameraAngle }
+        : {}),
+      ...(shot.cameraDirection ? { cameraDirection: shot.cameraDirection } : {}),
+      layerPlan: shot.layerPlan,
+      ...(shot.sceneDetail ? { sceneDetail: shot.sceneDetail } : {}),
+      ...(shot.colorDirection ? { colorDirection: shot.colorDirection } : {}),
+      ...(shot.continuityProps?.length ? { continuityProps: shot.continuityProps } : {}),
+      lightingMood: shot.lightingMood,
+      visualMetaphor: shot.visualMetaphor,
+      beatIntent: shot.beatIntent,
+      cameraMove:
+        shot.cameraDirection?.cameraMove ??
+        shot.cameraMove ??
+        (preset ? cameraMoves[preset] : undefined),
+      ...(placeView ? { cameraRule: truncate(placeView, 240) } : {}),
+      energy: shot.impactProfile?.energy ?? 3,
+      subtitlePolicy,
+      ...(hidden ? {} : { subtitleText: subtitleText(shot) }),
+      action: truncate(actionParts.join(" | "), 1000) ?? shot.title,
+      audioIntent: hidden
+        ? "silent visual breathing beat (no voiceover; BGM/SFX only)"
+        : narration
+          ? "voiceover narration"
+          : undefined,
+      visualDriver: shot.visualDriver ?? options.defaultVisualDriver ?? "auto",
+      handoff: {
+        outgoingTransition: shot.transition,
+        exitStateNote: exitNote ? truncate(exitNote, 240) : undefined,
+      },
+      references: promptReferences(references, shot),
+    };
+  });
+  const spec = VideoPromptSpecSchema.parse({
+    domain: "video",
+    title: storyboard.title,
+    totalDurationSec: seconds(totalStoryboardFrames(storyboard)),
+    aspectRatio: aspectRatio(storyboard),
+    fps: storyboard.fps,
+    sceneLock: options.sceneLock,
+    genreGrammar: bible.genreGrammar,
+    shots,
+    references: promptReferences(references),
+  });
+  return { bible, spec };
+}
+
+export function compileStoryboardShotPrompts(
+  storyboard: Storyboard,
+  options: StoryboardPromptOptions & { target?: TargetCapabilityDescriptor } = {},
+): {
+  bible: ProjectBible;
+  spec: VideoPromptSpec;
+  storyboardPackage: CompiledPromptPackage;
+  shotPackages: Array<{
+    shotId: string;
+    visualDriver: VideoVisualDriver;
+    compiled: CompiledPromptPackage;
+  }>;
+} {
+  const { bible, spec } = storyboardToVideoPromptSpec(storyboard, options);
+  const compileOptions = { bible, target: options.target };
+  const storyboardPackage = compilePromptSpec(spec, compileOptions);
+  const shotPackages = spec.shots.map((shot) => ({
+    shotId: shot.id,
+    visualDriver: shot.visualDriver,
+    compiled: compilePromptSpec(
+      {
+        ...spec,
+        title: shot.title,
+        totalDurationSec: shot.durationSec,
+        shots: [{ ...shot, startSec: 0 }],
+      },
+      compileOptions,
+    ),
+  }));
+  return { bible, spec, storyboardPackage, shotPackages };
+}
+
+function cinematicReferences(spec: VideoPromptSpec): ReferenceImageInput[] {
+  const images: ReferenceImageInput[] = [];
+  const seen = new Set<string>();
+  for (const ref of [...spec.references, ...spec.shots.flatMap((shot) => shot.references)]) {
+    const role = ReferenceImageRoleSchema.safeParse(ref.role);
+    if (!role.success || !(ref.refId || ref.sourcePath)) continue;
+    const key = JSON.stringify([ref.role, ref.refId, ref.sourcePath, ref.gridCell]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    images.push({
+      role: role.data,
+      referenceId: ref.refId,
+      sourcePath: ref.sourcePath,
+      gridCell: ref.gridCell,
+      label: truncate(ref.label, 80),
+      notes: ref.notes,
+    });
+    if (images.length === 8) break;
+  }
+  return images;
+}
+
+/** Adapt the platform video IR to the existing Track B cinematic motion compiler. */
+export function videoPromptSpecToCinematicBlueprint(
+  spec: VideoPromptSpec,
+  bible: ProjectBible | undefined,
+  options: {
+    styleSkin?: CinematicStyleSkinId;
+    targetModelMode?: TargetModelMode;
+    safetyProtocolId?: string;
+    tensionI2vPatternId?: string;
+  } = {},
+): CinematicMotionBlueprint {
+  const defaultDuration = spec.totalDurationSec ? spec.totalDurationSec / spec.shots.length : 1;
+  let cursor = 0;
+  const segments = spec.shots.map((shot) => {
+    const start = shot.startSec ?? cursor;
+    cursor = start + (shot.durationSec ?? defaultDuration);
+    const camera = [shot.shotScale, shot.cameraAngle, shot.cameraMove].filter(Boolean).join(", ");
+    return {
+      id: shot.id.slice(0, 48),
+      title: truncate(shot.title, 80),
+      timeRange: `${start.toFixed(2)}-${cursor.toFixed(2)}s`,
+      cameraRule: shot.cameraRule || camera || "static",
+      actionAndImpact: truncate(shot.action || shot.visualMetaphor || shot.title || shot.id, 1000),
+      impactMacro: shot.impactMacro,
+      environmentFeedback: shot.environmentFeedback,
+      irreversibleDamageNote: truncate(shot.irreversibleDamageNote, 240),
+    };
+  });
+  const paletteRule = [bible?.palette?.join(", "), bible?.accentRule].filter(Boolean).join(". ");
+  return CinematicMotionBlueprintSchema.parse({
+    ...options,
+    track: "cinematic_motion",
+    title: spec.title,
+    totalDurationSec: spec.totalDurationSec,
+    cameraSpec: bible?.lightingAndLens,
+    paletteRule: truncate(paletteRule || undefined, 300),
+    sceneLock: spec.sceneLock,
+    entityBoundaries: bible?.entityLedger?.slice(0, 12).map((entity) => ({
+      id: entity.id,
+      label: entity.label ?? entity.id,
+      noBodyEffects: entity.noPersistentBodyVfx,
+      allowedTriggerSources: entity.allowedTriggerSources,
+      notes: truncate([entity.description, entity.state].filter(Boolean).join(". "), 300),
+    })),
+    segments,
+    referenceImages: cinematicReferences(spec),
+    customNegatives: [...new Set([...spec.negatives, ...(bible?.forbiddenPatterns ?? [])])].slice(
+      0,
+      32,
+    ),
+  });
+}

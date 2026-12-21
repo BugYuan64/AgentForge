@@ -6,24 +6,24 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
 import {
   buildDefaultPluginRegistry,
   loadOrCreatePluginRegistry,
   validatePluginRegistryConfig,
-} from "../../video/core/pluginRegistry.js";
+} from "../../domains/media/src/shared/pluginRegistry.js";
 import {
   compilePromptBlueprint,
   extractImageTemplateSafeZones,
-} from "../../video/core/promptCompiler/index.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { executeReferenceGenerationNode } from "../../video/core/reference.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { createVideoMcpServer } from "../../video/mcp/server.js";
+} from "../../domains/media/src/shared/promptCompiler/index.js";
+import { executeReferenceGenerationNode } from "../../domains/media/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import {
   prepareIsolatedWorkerBundle,
   resolveSkillSourceFile,
-} from "../../video/orchestration/injector.js";
+} from "../../domains/media/src/video-code/orchestration/injector.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -44,11 +44,11 @@ afterEach(() => {
 describe("Track A & Track B decoupled Prompt Compiler", () => {
   it("keeps staticVisual.ts and cinematicMotion.ts strictly decoupled with zero cross-imports", () => {
     const staticSrc = fs.readFileSync(
-      path.join(repoRoot, "video/core/promptCompiler/staticVisual.ts"),
+      path.join(repoRoot, "domains/media/src/image/staticVisual.ts"),
       "utf8",
     );
     const motionSrc = fs.readFileSync(
-      path.join(repoRoot, "video/core/promptCompiler/cinematicMotion.ts"),
+      path.join(repoRoot, "domains/media/src/video-diffusion/cinematicMotion.ts"),
       "utf8",
     );
     expect(staticSrc).not.toMatch(/cinematicMotion|cinematic-motion/);
@@ -152,6 +152,69 @@ describe("Track A & Track B decoupled Prompt Compiler", () => {
       true,
     );
   });
+
+  it("loads zero example action packs by default when compiling a neutral cinematic_motion blueprint and opts in per pack", () => {
+    const emptyRoot = makeTempRoot();
+    const neutral = compilePromptBlueprint(
+      {
+        track: "cinematic_motion",
+        title: "Harbor Dusk",
+        segments: [
+          {
+            timeRange: "0.0-4.0s",
+            cameraRule: "Locked tripod wide frame",
+            actionAndImpact: "Fog rolls gently past wooden pier lanterns",
+          },
+        ],
+        targetModelMode: "single_i2v",
+      },
+      { repoRoot: emptyRoot },
+    );
+
+    expect(neutral.metadata.neutralBaseline).toBe(true);
+    expect(neutral.metadata.loadedPacks).toEqual([]);
+    expect(neutral.metadata.styleSkin).toBeNull();
+    expect(neutral.prompt).not.toMatch(/风格皮肤|生物力学铁律|环境反馈词典|hit-stop|站桩对峙/u);
+    expect(neutral.negativePrompt).toBe("");
+
+    const withCatalogs = compilePromptBlueprint(
+      {
+        track: "cinematic_motion",
+        includeActionPackCatalogs: true,
+        targetModelMode: "full_ref",
+        segments: [
+          {
+            timeRange: "0.0-3.0s",
+            cameraRule: "Low tracking follow",
+            actionAndImpact: "Runner vaults a cracked parapet",
+          },
+        ],
+      },
+      { repoRoot },
+    );
+    expect(withCatalogs.metadata.neutralBaseline).toBe(false);
+    expect(withCatalogs.metadata.loadedPacks).toEqual(["camera-and-physics"]);
+    expect(withCatalogs.prompt).toContain("生物力学铁律");
+    expect(withCatalogs.negativePrompt.length).toBeGreaterThan(0);
+
+    const tensionOnly = compilePromptBlueprint(
+      {
+        track: "cinematic_motion",
+        tensionI2vPatternId: "fast-slow-fast-3s",
+        targetModelMode: "full_ref",
+        segments: [
+          {
+            timeRange: "0.0-3.0s",
+            cameraRule: "Fixed horizon",
+            actionAndImpact: "Door opens toward light",
+          },
+        ],
+      },
+      { repoRoot },
+    );
+    expect(tensionOnly.metadata.loadedPacks).toEqual(["tension-i2v-patterns"]);
+    expect(tensionOnly.prompt).not.toContain("生物力学铁律");
+  });
 });
 
 describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan Templates", () => {
@@ -170,7 +233,7 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
       }),
     ).toThrow(/External or absolute skill path/i);
 
-    const snapshot = loadOrCreatePluginRegistry(repoRoot, "videocreator.plugins.json", {
+    const snapshot = loadOrCreatePluginRegistry(repoRoot, "agentforge.plugins.json", {
       skipProbes: true,
     });
     const ids = snapshot.config.skills.map((s) => s.id);
@@ -257,8 +320,7 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
     expect(templateIds).toContain("dag-tension-keyframe-hybrid");
     runtime.store.close();
 
-    const { server } = createVideoMcpServer({
-      role: "external_brain",
+    const { server } = createMediaMcpServer({
       dataRoot,
       repoRoot,
     });
@@ -268,16 +330,17 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
 
     try {
       const rootSkill = await client.callTool({
-        name: "read_skill",
-        arguments: { skillId: "visual-qc-review" },
+        name: "media_catalog",
+        arguments: { action: "read_skill", skillId: "visual-qc-review" },
       });
       const rootJson = JSON.parse((rootSkill.content as Array<{ text: string }>)[0]!.text);
       expect(rootJson.relativePath).toBe("SKILL.md");
       expect(rootJson.availableFiles).toContain("references/four-gates-rubric.md");
 
       const subDoc = await client.callTool({
-        name: "read_skill",
+        name: "media_catalog",
         arguments: {
+          action: "read_skill",
           skillId: "visual-qc-review",
           relativePath: "references/four-gates-rubric.md",
         },
@@ -288,8 +351,9 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
 
       await expect(
         client.callTool({
-          name: "read_skill",
+          name: "media_catalog",
           arguments: {
+            action: "read_skill",
             skillId: "visual-qc-review",
             relativePath: "../../package.json",
           },
@@ -297,8 +361,9 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
       ).resolves.toMatchObject({ isError: true });
 
       const compiledCall = await client.callTool({
-        name: "compile_prompt_blueprint",
+        name: "prompt_manage",
         arguments: {
+          action: "compile_blueprint",
           blueprint: {
             track: "cinematic_motion",
             styleSkin: "cinematic_realism",
@@ -325,11 +390,16 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
 });
 
 describe("Automated Built-in Skill Anti-Bloat & Contract Audit", () => {
-  const skillsDir = path.join(repoRoot, "presets/skills");
-  const skillIds = fs
-    .readdirSync(skillsDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && fs.existsSync(path.join(skillsDir, d.name, "SKILL.md")))
-    .map((d) => d.name)
+  const skillRoots = [
+    "host/skills",
+    "domains/modeling/skills",
+    "domains/game/skills",
+    "domains/media/skills",
+  ]
+    .flatMap((dir) => fs.readdirSync(path.join(repoRoot, dir), { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .filter((root) => fs.existsSync(path.join(root, "SKILL.md")))
     .sort();
 
   const FORBIDDEN_PATTERNS: Array<{ label: string; regex: RegExp }> = [
@@ -344,17 +414,28 @@ describe("Automated Built-in Skill Anti-Bloat & Contract Audit", () => {
   ];
 
   it("enforces L1 line budgets, zero dead relative links, zero forbidden packages/CLIs, and .agents mirror sync", () => {
-    expect(skillIds.length).toBeGreaterThanOrEqual(18);
+    expect(skillRoots.length).toBeGreaterThanOrEqual(18);
 
     const failures: string[] = [];
 
-    for (const id of skillIds) {
-      const skillRoot = path.join(skillsDir, id);
+    for (const skillRoot of skillRoots) {
+      const id = path.basename(skillRoot);
       const l1Path = path.join(skillRoot, "SKILL.md");
-      const l1Text = fs.readFileSync(l1Path, "utf8");
+      const l1Bytes = fs.readFileSync(l1Path);
+      const l1Text = l1Bytes.toString("utf8");
       const l1Lines = l1Text.split(/\r?\n/).length;
       if (l1Lines > 95) {
         failures.push(`${id}/SKILL.md exceeds 95-line L1 budget (${l1Lines} lines)`);
+      }
+
+      // Compare each .agents mirror with the built-in root that owns the skill.
+      if (id === "videocreator-platform" || id === "brain-worker-orchestration") {
+        const mirror = path.join(repoRoot, ".agents/skills", id, "SKILL.md");
+        if (!l1Bytes.equals(fs.readFileSync(mirror))) {
+          failures.push(
+            `.agents/skills/${id}/SKILL.md is out of sync with ${path.relative(repoRoot, l1Path)}`,
+          );
+        }
       }
 
       const mdFiles: string[] = [l1Path];
@@ -370,8 +451,8 @@ describe("Automated Built-in Skill Anti-Bloat & Contract Audit", () => {
       walkMd(skillRoot);
 
       for (const file of mdFiles) {
-        const text = fs.readFileSync(file, "utf8");
-        const relFile = path.relative(skillsDir, file).replaceAll("\\", "/");
+        const text = file === l1Path ? l1Text : fs.readFileSync(file, "utf8");
+        const relFile = path.relative(repoRoot, file).replaceAll("\\", "/");
         for (const { label, regex } of FORBIDDEN_PATTERNS) {
           if (regex.test(text)) {
             failures.push(`${relFile} contains forbidden token '${label}'`);
@@ -387,18 +468,6 @@ describe("Automated Built-in Skill Anti-Bloat & Contract Audit", () => {
             failures.push(`${relFile} has dead relative link '${target}'`);
           }
         }
-      }
-    }
-
-    // Verify .agents/skills mirrors stay byte-identical with presets/skills
-    for (const mirrored of ["videocreator-platform", "brain-worker-orchestration"]) {
-      const presetText = fs.readFileSync(path.join(skillsDir, mirrored, "SKILL.md"), "utf8");
-      const agentText = fs.readFileSync(
-        path.join(repoRoot, ".agents/skills", mirrored, "SKILL.md"),
-        "utf8",
-      );
-      if (presetText !== agentText) {
-        failures.push(`.agents/skills/${mirrored}/SKILL.md is out of sync with presets/skills/`);
       }
     }
 

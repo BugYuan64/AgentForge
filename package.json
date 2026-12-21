@@ -1,23 +1,37 @@
 {
-  "name": "videocreator",
+  "name": "agentforge",
   "version": "0.1.0",
   "private": true,
-  "description": "Programmatic video generation pipeline and multi-agent runtime platform.",
+  "description": "Multi-domain headless creative orchestration platform for external AI agents.",
   "type": "module",
+  "workspaces": [
+    "platform",
+    "domains/media",
+    "domains/modeling",
+    "domains/game",
+    "gateway"
+  ],
   "engines": {
     "node": ">=22.0.0"
   },
   "scripts": {
-    "doctor": "tsx video/core/cli.ts doctor",
-    "vc": "tsx video/core/cli.ts",
-    "mcp": "tsx video/mcp/cli.ts",
+    "doctor": "tsx domains/media/src/video-code/cli.ts doctor",
+    "vc:media": "tsx domains/media/src/cli.ts",
+    "vc:modeling": "tsx domains/modeling/src/cli.ts",
+    "vc:game": "tsx domains/game/src/cli.ts",
+    "mcp:gateway": "tsx gateway/src/cli.ts",
+    "mcp:control": "tsx adapters/controlCli.ts",
+    "mcp:media": "tsx domains/media/src/mcp/cli.ts",
+    "mcp:modeling": "tsx domains/modeling/src/mcp/cli.ts",
+    "mcp:game": "tsx domains/game/src/mcp/cli.ts",
+    "sync:magpie": "tsx gateway/src/syncMagpieCli.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check host platform adapters video tests-ts",
+    "lint": "biome check platform adapters gateway/src domains/game/src domains/modeling/src domains/media/src tests-ts",
     "test": "vitest run tests-ts/unit",
     "test:integration": "vitest run tests-ts/integration",
     "test:all": "vitest run",
-    "validate:presets": "tsx video/core/cli.ts resource-validate",
-    "benchmark": "tsx video/core/cli.ts benchmark"
+    "validate:presets": "tsx domains/media/src/video-code/cli.ts resource-validate",
+    "benchmark": "tsx domains/media/src/video-code/cli.ts benchmark"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

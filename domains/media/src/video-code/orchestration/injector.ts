@@ -1,0 +1,618 @@
+import fs from "node:fs";
+import path from "node:path";
+import { getActivePromptPacks } from "../../../../../platform/config/runtimeContext.js";
+import {
+  type DirectorMode,
+  type ExternalMcpPlugin,
+  type ProjectState,
+  type SkillPlugin,
+  type WorkerRole,
+  WorkerRoleSchema,
+} from "../../shared/contracts/index.js";
+import { shortId } from "../../shared/hash.js";
+import { PathSecurityError, resolveContainedPath } from "../../shared/paths.js";
+
+export interface IsolatedWorkerBundle {
+  workerId: string;
+  role: WorkerRole;
+  directorMode?: DirectorMode;
+  workerDir: string;
+  outputDir?: string;
+  agentsMdPath: string;
+  skillPaths: string[];
+  mcpConfigPath: string;
+  mcpArgs: string[];
+  includeVideoCreatorMcp?: boolean;
+  companionMcpIds: string[];
+  companionMcps: ExternalMcpPlugin[];
+  snapshotPath?: string;
+  assetsManifestPath?: string;
+  referencesManifestPath?: string;
+  tsconfigPath?: string;
+  stagedAttachmentPaths?: string[];
+  sharedModulePaths?: string[];
+  previousShotPath?: string;
+  stylePackPath?: string;
+}
+
+function segment(value: string): string {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value) || value.endsWith(".")) {
+    throw new PathSecurityError(`Invalid worker bundle path segment: ${value}`);
+  }
+  return value;
+}
+
+function sanitizeAttachmentName(filename: string, index: number): string {
+  const base = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, "_");
+  const clean = base && base !== "." && base !== ".." ? base : `attachment-${index + 1}`;
+  return `${String(index + 1).padStart(2, "0")}-${clean}`;
+}
+
+function outputFileHint(role: WorkerRole, directorMode?: DirectorMode): string {
+  switch (role) {
+    case "shot_coder":
+      return [
+        "- Write your complete, frame-driven TSX component to `output/shot.tsx`.",
+        "- Verify TypeScript locally ONLY via `npx tsc --noEmit -p tsconfig.worker.json` inside this worker directory (NEVER scan `AppData`, `VS Code`, or `pnpm store` for `tsc` or `node_modules`).",
+        '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/shot.tsx"}` (or `{"summary":"...","customShotCode":"..."}` if running in a read-only non-file executor).',
+      ].join("\n");
+    case "director":
+      if (directorMode === "ideation") {
+        return [
+          '- In `directorMode: "ideation"`, write a `CreativeProposalBundleSchema`-valid bundle to `output/proposals.json`.',
+          "- Produce at least 3 and at most 6 distinct creative proposals. Each must differ in both `styleDirection` and the overall `flowStructure`. Cosmetic reskins are prohibited.",
+          "- Give each proposal a unique `id`, a `title`, and concrete `differentiators`, `toolingAndAssets`, and `tradeoffs`. Set `domain` and `briefSummary`, nominate a `recommendedProposalId`, and explain the comparison in `comparisonSummary`.",
+          "- Require `thematicLens`, `visualWorld`, and `authoringMode` in every proposal. Root one or two options in a relevant cultural tradition, historical setting, or physical object world to give the concepts concrete visual anchors.",
+          "- Specify `visualWorld.medium`, `semanticColorPairs` (hex colors or two-stop gradients), `typographyVoice`, and `recurringSymbols`. Choose `preset_accelerated`, `hybrid_ai_plus_code`, or `bespoke_custom_world` for `authoringMode`. Include at least one hybrid or bespoke option with a look independent of existing template skins.",
+          "- **Concept-First, Library-Second** (anti-template-gravity). Never force a cultural myth, historical scroll, or bespoke diorama into dark SaaS cards because presets lean that way. For video, carry the original world through `themeOverrides` and `StyleBible`, with custom TSX or hybrid AI art animated with Remotion parallax. Borrow transferable craft from the library.",
+          "- Include up to 3 high-leverage `openQuestions` for the user, each with `id`, `question`, and `whyItMatters`.",
+          '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/proposals.json"}` (or `{"summary":"...","proposals":{...}}` in a read-only executor).',
+        ].join("\n");
+      }
+      return [
+        "- Write the complete `StoryboardSchema`-valid JSON to `output/storyboard.json`.",
+        '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/storyboard.json"}` (or `{"summary":"...","storyboard":{...}}` in a read-only executor).',
+      ].join("\n");
+    case "template_filler":
+      return [
+        "- Write the schema-valid props patch JSON to `output/props-patch.json`.",
+        '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/props-patch.json"}` (or `{"summary":"...","shotPropsPatch":{...}}` in a read-only executor).',
+      ].join("\n");
+    case "visual_reviewer":
+      return [
+        '- Write the structured review JSON (`{"verdict":"approve"|"revise","summary":"...","issues":[],"affectedShotIds":[]}`) to `output/review.json`.',
+        '- In your final reply, return concise JSON: `{"review":{...}}`.',
+      ].join("\n");
+  }
+}
+
+const MAX_STAGED_SKILL_FILE_BYTES = 64 * 1024;
+const MAX_STAGED_SKILL_TOTAL_BYTES = 512 * 1024;
+const ALLOWED_SKILL_SUBDIRS = new Set(["references", "styles"]);
+
+function isAllowedSkillDocFile(filename: string): boolean {
+  const ext = path.extname(filename).toLowerCase();
+  return ext === ".md" || ext === ".json";
+}
+
+function collectSafeSkillSupportFiles(skillRootDir: string): string[] {
+  const realRoot = fs.realpathSync(skillRootDir);
+  const collected: string[] = [];
+  let totalBytes = 0;
+
+  const walk = (currentDir: string, relPrefix: string) => {
+    for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
+      const nextAbs = path.join(currentDir, entry.name);
+      const nextRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      let realTarget: string;
+      try {
+        realTarget = fs.realpathSync(nextAbs);
+      } catch {
+        continue;
+      }
+      const relativeFromRoot = path.relative(realRoot, realTarget);
+      if (relativeFromRoot.startsWith("..") || path.isAbsolute(relativeFromRoot)) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        if (relPrefix === "" && !ALLOWED_SKILL_SUBDIRS.has(entry.name)) {
+          continue;
+        }
+        // Skip nested standalone sub-skill directories to prevent duplicate bloat.
+        if (
+          relPrefix !== "" &&
+          fs.statSync(path.join(nextAbs, "SKILL.md"), { throwIfNoEntry: false })?.isFile()
+        ) {
+          continue;
+        }
+        walk(nextAbs, nextRel);
+      } else if (entry.isFile() && relPrefix !== "" && isAllowedSkillDocFile(entry.name)) {
+        const stat = fs.statSync(realTarget, { throwIfNoEntry: false });
+        if (!stat || stat.size > MAX_STAGED_SKILL_FILE_BYTES) continue;
+        if (totalBytes + stat.size > MAX_STAGED_SKILL_TOTAL_BYTES) continue;
+        totalBytes += stat.size;
+        collected.push(nextRel);
+      }
+    }
+  };
+
+  walk(skillRootDir, "");
+  return collected.sort();
+}
+
+/**
+ * Resolves a designated built-in skill strictly contained inside the repository
+ * (`host/skills/`, `domains/{media,modeling,game}/skills/`, or validated built-in registry path). External host skill
+ * catalogs are intentionally excluded from platform workers.
+ */
+export function resolveSkillSourceFile(
+  repoRoot: string,
+  skillName: string,
+  skillCatalog?: SkillPlugin[],
+): { source: string; origin: "registry" | "project" } | undefined {
+  const safeName = segment(skillName);
+  if (skillCatalog?.length) {
+    const entry = skillCatalog.find((skill) => skill.id === safeName);
+    if (entry?.enabled === false) return undefined;
+    if (entry && !path.isAbsolute(entry.path)) {
+      try {
+        const candidate = resolveContainedPath(repoRoot, entry.path);
+        if (fs.lstatSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+          return { source: candidate, origin: "registry" };
+        }
+      } catch {
+        // Ignore invalid or out-of-tree skill entries.
+      }
+    }
+    if (entry) return undefined;
+  }
+  for (const relRoot of [
+    "host/skills",
+    "domains/modeling/skills",
+    "domains/game/skills",
+    "domains/media/skills",
+  ]) {
+    const projectSource = resolveContainedPath(repoRoot, `${relRoot}/${safeName}/SKILL.md`);
+    if (fs.lstatSync(projectSource, { throwIfNoEntry: false })?.isFile()) {
+      return { source: projectSource, origin: "project" };
+    }
+  }
+  return undefined;
+}
+
+export function prepareIsolatedWorkerBundle(options: {
+  repoRoot: string;
+  dataRoot: string;
+  runId: string;
+  workerId?: string;
+  role: WorkerRole;
+  directorMode?: DirectorMode;
+  projectId: string;
+  shotId?: string;
+  project?: ProjectState;
+  projectDir?: string;
+  skills: string[];
+  skillCatalog?: SkillPlugin[];
+  companionMcps?: ExternalMcpPlugin[];
+  attachments?: string[];
+  includeVideoCreatorMcp?: boolean;
+  taskBrief: string;
+}): IsolatedWorkerBundle {
+  const { repoRoot, projectId, shotId, project, projectDir } = options;
+  const role = WorkerRoleSchema.parse(options.role);
+  const directorMode = role === "director" ? (options.directorMode ?? "storyboard") : undefined;
+  const dataRoot = path.resolve(options.dataRoot);
+  const workerId = segment(options.workerId ?? shortId(role));
+  const workerDir = resolveContainedPath(
+    dataRoot,
+    `runs/${segment(options.runId)}/workers/${workerId}`,
+  );
+  const charter = resolveContainedPath(repoRoot, `domains/media/presets/roles/${role}.AGENTS.md`);
+  const resolvedSkills = [...new Set(options.skills)].flatMap((skill) => {
+    const safeName = segment(skill);
+    const found = resolveSkillSourceFile(repoRoot, safeName, options.skillCatalog);
+    return found
+      ? [{ name: safeName, relative: `skills/${safeName}/SKILL.md`, source: found.source }]
+      : [];
+  });
+  const selectedMcps = (options.companionMcps ?? []).filter((mcp) => {
+    if (!mcp.enabled || mcp.id === "videocreator") return false;
+    segment(mcp.id);
+    return mcp.transport === "http" ? Boolean(mcp.url) : Boolean(mcp.command);
+  });
+  const includeVideoCreatorMcp = options.includeVideoCreatorMcp === true;
+
+  fs.mkdirSync(path.dirname(workerDir), { recursive: true });
+  fs.mkdirSync(workerDir);
+  const outputDir = path.join(workerDir, "output");
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  const agentsMdPath = path.join(workerDir, "AGENTS.md");
+  fs.copyFileSync(charter, agentsMdPath);
+  const stagedSkillSupports = new Map<string, string[]>();
+  const skillPaths = resolvedSkills.map(({ name, relative, source }) => {
+    const destination = path.join(workerDir, relative);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(source, destination);
+    const skillRootDir = path.dirname(source);
+    const supportRelPaths = collectSafeSkillSupportFiles(skillRootDir);
+    const stagedRelList: string[] = [];
+    for (const relDoc of supportRelPaths) {
+      const srcDoc = resolveContainedPath(skillRootDir, relDoc);
+      const dstDoc = path.join(path.dirname(destination), relDoc);
+      fs.mkdirSync(path.dirname(dstDoc), { recursive: true });
+      fs.copyFileSync(srcDoc, dstDoc);
+      stagedRelList.push(`skills/${name}/${relDoc}`);
+    }
+    if (stagedRelList.length > 0) {
+      stagedSkillSupports.set(name, stagedRelList);
+    }
+    return destination;
+  });
+
+  let snapshotPath: string | undefined;
+  let assetsManifestPath: string | undefined;
+  let referencesManifestPath: string | undefined;
+  const sharedModulePaths: string[] = [];
+  let previousShotPath: string | undefined;
+  let stylePackPath: string | undefined;
+
+  if (project) {
+    const contextDir = path.join(workerDir, "context");
+    fs.mkdirSync(contextDir, { recursive: true });
+    snapshotPath = path.join(contextDir, "storyboard.snapshot.json");
+    const targetShots = shotId
+      ? project.storyboard.shots.filter((s) => s.id === shotId)
+      : project.storyboard.shots;
+    const compactShot = (shot: (typeof project.storyboard.shots)[number]) => ({
+      id: shot.id,
+      title: shot.title,
+      ...(shot.sceneGroup ? { sceneGroup: shot.sceneGroup } : {}),
+      ...(shot.place ? { place: shot.place } : {}),
+      ...(shot.view ? { view: shot.view } : {}),
+      ...(shot.shotScale ? { shotScale: shot.shotScale } : {}),
+      transition: shot.transition,
+      ...(shot.continuityProps?.length ? { continuityProps: shot.continuityProps } : {}),
+      ...(shot.lightingMood ? { lightingMood: shot.lightingMood } : {}),
+      ...(shot.beatIntent ? { beatIntent: shot.beatIntent } : {}),
+      ...(shot.visualDriver ? { visualDriver: shot.visualDriver } : {}),
+    });
+    const targetIndex = shotId ? project.storyboard.shots.findIndex((s) => s.id === shotId) : -1;
+    const neighborShots =
+      targetIndex >= 0
+        ? {
+            ...(targetIndex > 0
+              ? { prev: compactShot(project.storyboard.shots[targetIndex - 1]!) }
+              : {}),
+            ...(targetIndex + 1 < project.storyboard.shots.length
+              ? { next: compactShot(project.storyboard.shots[targetIndex + 1]!) }
+              : {}),
+          }
+        : undefined;
+    fs.writeFileSync(
+      snapshotPath,
+      `${JSON.stringify(
+        {
+          projectId: project.id,
+          revision: project.revision,
+          contentHash: project.contentHash,
+          title: project.storyboard.title,
+          category: project.storyboard.category,
+          theme: project.storyboard.theme,
+          ...(project.storyboard.themeOverrides !== undefined
+            ? { themeOverrides: project.storyboard.themeOverrides }
+            : {}),
+          ...(project.storyboard.stylePackId !== undefined
+            ? { stylePackId: project.storyboard.stylePackId }
+            : {}),
+          width: project.storyboard.width,
+          height: project.storyboard.height,
+          fps: project.storyboard.fps,
+          ...(project.storyboard.timingMode !== undefined
+            ? { timingMode: project.storyboard.timingMode }
+            : {}),
+          ...(project.storyboard.showProgressBar !== undefined
+            ? { showProgressBar: project.storyboard.showProgressBar }
+            : {}),
+          subtitleStyle: project.storyboard.subtitleStyle,
+          ...(project.storyboard.styleBible !== undefined
+            ? { styleBible: project.storyboard.styleBible }
+            : {}),
+          ...(project.storyboard.backgroundAudioAssetId !== undefined
+            ? {
+                backgroundAudioAssetId: project.storyboard.backgroundAudioAssetId,
+                backgroundAudioLoop: project.storyboard.backgroundAudioLoop,
+                backgroundAudioVolume: project.storyboard.backgroundAudioVolume,
+                backgroundAudioDuckingDb: project.storyboard.backgroundAudioDuckingDb,
+              }
+            : {}),
+          ...(project.storyboard.musicTracks?.length
+            ? { musicTracks: project.storyboard.musicTracks }
+            : {}),
+          ...(project.storyboard.audioDuckingCues?.length
+            ? { audioDuckingCues: project.storyboard.audioDuckingCues }
+            : {}),
+          ...(project.storyboard.sfxCues?.length ? { sfxCues: project.storyboard.sfxCues } : {}),
+          targetShotId: shotId,
+          allShotIds: project.storyboard.shots.map((s) => s.id),
+          ...(neighborShots && Object.keys(neighborShots).length > 0 ? { neighborShots } : {}),
+          shots: targetShots,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    assetsManifestPath = path.join(contextDir, "assets.manifest.json");
+    fs.writeFileSync(
+      assetsManifestPath,
+      `${JSON.stringify(
+        {
+          assets: project.assets.map(
+            ({ id, kind, relativePath, width, height, durationSec, bytes }) => ({
+              id,
+              kind,
+              relativePath,
+              width,
+              height,
+              durationSec,
+              bytes,
+            }),
+          ),
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    referencesManifestPath = path.join(contextDir, "references.manifest.json");
+    fs.writeFileSync(
+      referencesManifestPath,
+      `${JSON.stringify(
+        {
+          references: project.references.map((r) => ({
+            id: r.id,
+            scope: r.scope ?? (r.shotId ? "shot" : "project"),
+            shotId: r.shotId,
+            role: r.role,
+            mediaKind: r.mediaKind,
+            relativePath: r.relativePath,
+            previewImageRelativePath: r.previewImageRelativePath,
+            promotedAssetId: r.promotedAssetId,
+            notes: r.notes,
+            visualTokens: r.visualTokens,
+          })),
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    if (project.storyboard.stylePackId) {
+      const requestedPackId = project.storyboard.stylePackId;
+      const activePack = (getActivePromptPacks(repoRoot) ?? []).find(
+        (pack) =>
+          pack.enabled && (pack.id === requestedPackId || pack.id === `style-${requestedPackId}`),
+      );
+      if (activePack) {
+        try {
+          const resolvedPack =
+            activePack.source === "external_pack" && path.isAbsolute(activePack.rootPath)
+              ? activePack.rootPath
+              : resolveContainedPath(repoRoot, activePack.rootPath);
+          if (fs.statSync(resolvedPack, { throwIfNoEntry: false })?.isFile()) {
+            const rawPack = fs.readFileSync(resolvedPack, "utf8");
+            JSON.parse(rawPack);
+            stylePackPath = path.join(contextDir, "style-pack.json");
+            fs.writeFileSync(stylePackPath, rawPack, "utf8");
+          }
+        } catch {
+          stylePackPath = undefined;
+        }
+      }
+    }
+  }
+
+  if (projectDir && fs.statSync(projectDir, { throwIfNoEntry: false })?.isDirectory()) {
+    const sharedDir = resolveContainedPath(projectDir, "shots/_shared");
+    if (fs.statSync(sharedDir, { throwIfNoEntry: false })?.isDirectory()) {
+      const stagedContextShared = path.join(workerDir, "context", "shared");
+      fs.mkdirSync(stagedContextShared, { recursive: true });
+      const stagedOutputShared =
+        role === "shot_coder" ? path.join(outputDir, "_shared") : undefined;
+      if (stagedOutputShared) fs.mkdirSync(stagedOutputShared, { recursive: true });
+      for (const entry of fs.readdirSync(sharedDir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(?:ts|tsx|js|jsx)$/i.test(entry.name)) continue;
+        const src = path.join(sharedDir, entry.name);
+        const contextCopy = path.join(stagedContextShared, entry.name);
+        fs.copyFileSync(src, contextCopy);
+        sharedModulePaths.push(contextCopy);
+        if (stagedOutputShared) {
+          fs.copyFileSync(src, path.join(stagedOutputShared, entry.name));
+        }
+      }
+    }
+
+    if (shotId) {
+      const relShot = project?.customShots?.[shotId]?.relativePath ?? `shots/${shotId}.tsx`;
+      try {
+        const candidate = resolveContainedPath(projectDir, relShot);
+        if (fs.lstatSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+          const contextDir = path.join(workerDir, "context");
+          fs.mkdirSync(contextDir, { recursive: true });
+          previousShotPath = path.join(contextDir, "previous-shot.tsx");
+          fs.copyFileSync(candidate, previousShotPath);
+        }
+      } catch {
+        // Ignore invalid/uncontained shot paths when staging optional context.
+      }
+    }
+  }
+
+  const posixRepoRoot = path.resolve(repoRoot).replaceAll("\\", "/");
+  const tsconfigPath = path.join(workerDir, "tsconfig.worker.json");
+  fs.writeFileSync(
+    tsconfigPath,
+    `${JSON.stringify(
+      {
+        compilerOptions: {
+          target: "ES2022",
+          module: "ESNext",
+          moduleResolution: "bundler",
+          jsx: "react-jsx",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          esModuleInterop: true,
+          baseUrl: ".",
+          typeRoots: [`${posixRepoRoot}/node_modules/@types`],
+          paths: {
+            "videocreator/primitives": [
+              `${posixRepoRoot}/domains/media/src/video-code/remotion/primitives/index.tsx`,
+            ],
+            "*": [`${posixRepoRoot}/node_modules/*`],
+          },
+        },
+        include: ["output/**/*.ts", "output/**/*.tsx"],
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+
+  const stagedAttachmentPaths: string[] = [];
+  if (options.attachments?.length) {
+    const attachDir = path.join(workerDir, "attachments");
+    fs.mkdirSync(attachDir, { recursive: true });
+    for (const [index, rawPath] of options.attachments.entries()) {
+      const resolved = path.resolve(rawPath);
+      if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) continue;
+      const dest = path.join(attachDir, sanitizeAttachmentName(resolved, index));
+      fs.copyFileSync(resolved, dest);
+      stagedAttachmentPaths.push(dest);
+    }
+  }
+
+  const skillSection =
+    resolvedSkills.length > 0
+      ? [
+          "## Skill Designation (MANDATORY — Orchestrator-Triaged Built-in Skills)",
+          "Explicitly read and apply ONLY the following designated built-in skills staged in this worker directory (load sibling `references/` or `styles/` files only when triggered):",
+          ...resolvedSkills.map((s) => {
+            const supports = stagedSkillSupports.get(s.name);
+            return supports?.length
+              ? `- \`${s.name}\`: \`${s.relative}\` (staged references: ${supports.map((p) => `\`${p}\``).join(", ")})`
+              : `- \`${s.name}\`: \`${s.relative}\``;
+          }),
+          "- Scope override: skip dev/preview server startup, browser visual QA, Git commit/push, and `memory-and-audit` — those belong exclusively to the Brain/Orchestrator.",
+          "- Do NOT read unspecified skills or `MEMORY.md`.",
+        ].join("\n")
+      : "## Skill Designation (MANDATORY)\n- No skill is designated for this task; do NOT read any `SKILL.md` files.";
+
+  const contextEntries = [
+    ...(snapshotPath
+      ? ["- `context/storyboard.snapshot.json` (slim storyboard & target shot)"]
+      : []),
+    ...(assetsManifestPath
+      ? ["- `context/assets.manifest.json` (project asset IDs & metadata)"]
+      : []),
+    ...(referencesManifestPath
+      ? [
+          "- `context/references.manifest.json` (project & shot references, roles, and visual tokens)",
+        ]
+      : []),
+    ...(previousShotPath
+      ? ["- `context/previous-shot.tsx` (current custom shot code to revise)"]
+      : []),
+    ...(stylePackPath
+      ? ["- `context/style-pack.json` (active style pack camera/pacing/material rules)"]
+      : []),
+    ...sharedModulePaths.map(
+      (p) => `- \`${path.relative(workerDir, p).replaceAll("\\", "/")}\` (read-only shared helper)`,
+    ),
+    ...stagedAttachmentPaths.map(
+      (p) => `- \`${path.relative(workerDir, p).replaceAll("\\", "/")}\` (staged attachment)`,
+    ),
+  ];
+  const contextSection =
+    contextEntries.length > 0
+      ? ["## Staged Context Snapshot (Read-Only)", ...contextEntries].join("\n")
+      : "";
+
+  const mcpSection =
+    selectedMcps.length > 0 || includeVideoCreatorMcp
+      ? [
+          "## Attached MCP Servers (Orchestrator-Selected)",
+          ...(includeVideoCreatorMcp
+            ? ["- `videocreator` (role-scoped read/inspection tools only)"]
+            : []),
+          ...selectedMcps.map((m) => `- \`${m.id}\` (${m.name}): ${m.purpose || m.transport}`),
+        ].join("\n")
+      : "## Attached MCP Servers\n- Zero-MCP mode: no MCP servers are attached. Work strictly from staged context files and write outputs to `output/`.";
+
+  const deliverySection = `## Output Delivery & Verification\n${outputFileHint(role, directorMode)}`;
+
+  const briefDocument = [
+    options.taskBrief.trim(),
+    contextSection,
+    deliverySection,
+    skillSection,
+    mcpSection,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  fs.writeFileSync(path.join(workerDir, "TASK_BRIEF.md"), `${briefDocument}\n`, "utf8");
+
+  const mcpConfigPath = path.join(workerDir, "mcp-config.json");
+  const tsxCli = path.resolve(repoRoot, "node_modules/tsx/dist/cli.mjs");
+  const mcpEntry = path.resolve(repoRoot, "domains/media/src/mcp/cli.ts");
+  const mcpArgs = [tsxCli, mcpEntry, "--role", role, "--project", projectId];
+  if (shotId !== undefined) mcpArgs.push("--shot", shotId);
+  mcpArgs.push("--data-root", dataRoot);
+  const mcpServers: Record<string, unknown> = {};
+  if (includeVideoCreatorMcp) {
+    mcpServers.videocreator = {
+      command: process.execPath,
+      args: mcpArgs,
+      cwd: path.resolve(repoRoot),
+    };
+  }
+  for (const mcp of selectedMcps) {
+    if (mcp.transport === "http" && mcp.url) {
+      mcpServers[mcp.id] = { type: "http", url: mcp.url };
+    } else if (mcp.command) {
+      mcpServers[mcp.id] = {
+        command: mcp.command,
+        args: mcp.args,
+        ...(Object.keys(mcp.env).length > 0 ? { env: mcp.env } : {}),
+      };
+    }
+  }
+  fs.writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers }, null, 2)}\n`, "utf8");
+  return {
+    workerId,
+    role,
+    ...(directorMode === undefined ? {} : { directorMode }),
+    workerDir,
+    outputDir,
+    agentsMdPath,
+    skillPaths,
+    mcpConfigPath,
+    mcpArgs,
+    includeVideoCreatorMcp,
+    companionMcpIds: selectedMcps.map((m) => m.id),
+    companionMcps: selectedMcps,
+    snapshotPath,
+    assetsManifestPath,
+    referencesManifestPath,
+    tsconfigPath,
+    stagedAttachmentPaths,
+    sharedModulePaths,
+    previousShotPath,
+    stylePackPath,
+  };
+}

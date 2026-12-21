@@ -1,7 +1,44 @@
-import { type PlanTemplate, PlanTemplateSchema } from "../contracts/plan.js";
+import { type PlanTaskInput, type PlanTemplate, PlanTemplateSchema } from "../contracts/plan.js";
 import type { PlatformStore } from "../core/store.js";
+import { WORKFLOW_DECISION_GATE_CAPABILITY } from "./workflowNodeRegistry.js";
 
 const BUILTIN_TIMESTAMP = "2026-12-18T03:00:01.000Z";
+const WORKFLOW_GATES_TIMESTAMP = "2026-12-20T00:00:00.000Z";
+
+const META_PROMPT_GATES = [
+  {
+    id: "stage1-select-user-style",
+    title: "Choose an Optional User Style Pack",
+    objective:
+      "Apply the user-supplied style pack if requested. Keep a neutral baseline when the user skips style selection.",
+    workspaceKind: "video",
+    capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+    nodeTypeId: "node.video.select_style_pack",
+    controlGate: {
+      optionSource: "resource_pool",
+      poolKey: "promptPacks",
+      autoStrategy: "use_default_option",
+      options: [
+        { id: "neutral", label: "Keep the neutral baseline", recommended: true },
+        { id: "user-supplied", label: "Apply the style pack supplied with the brief" },
+      ],
+    },
+    dependsOn: [],
+    outputSpec: { kind: "style_selection", description: "User style pack or neutral baseline." },
+  },
+  {
+    id: "stage2-enrich-meta-prompt",
+    title: "Expand and Review the Scene Meta-Prompt",
+    objective:
+      "Expand the user's meta-prompt into a per-scene plan covering scene detail, color script, shot arrangement, pacing and energy curve, and camera angles. Review it against the selected style and brief.",
+    workspaceKind: "video",
+    capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+    nodeTypeId: "node.video.meta_prompt_enrich",
+    dependsOn: ["stage1-select-user-style"],
+    outputSpec: { kind: "enriched_meta_prompt", description: "Reviewed per-scene prompts." },
+    executorPolicy: { skills: ["narrative-storytelling"] },
+  },
+] satisfies PlanTaskInput[];
 
 export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
   PlanTemplateSchema.parse({
@@ -70,6 +107,9 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           requireAudio: false,
         },
         dependsOn: ["stage2-hd-masters"],
+        inputArtifacts: [
+          { artifactId: "stage2-hd-masters", alias: "master-image", required: false },
+        ],
         outputSpec: {
           kind: "qc_report",
           description: "Verified machine QC + Track A visual review evidence.",
@@ -163,6 +203,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           sampleMode: "per_shot",
         },
         dependsOn: ["stage3-final-assemble"],
+        inputArtifacts: [{ artifactId: "stage3-final-assemble", alias: "video" }],
         outputSpec: {
           kind: "qc_report",
           description: "Verified machine QC + Track B dynamic visual review evidence.",
@@ -190,7 +231,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         objective:
           "Lock the storyboard StyleBible and generate a project-level master style and character reference using only imageProviders with enabled=true.",
         workspaceKind: "video",
-        capability: "video.generate_reference",
+        capability: "image.generate_reference",
         parameters: { scope: "project" },
         dependsOn: [],
         outputSpec: {
@@ -198,7 +239,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           description: "Project-level reference anchoring style and character continuity.",
         },
         executorPolicy: {
-          mode: "worker",
+          mode: "adapter",
           skills: ["narrative-storytelling", "diffusion-reference"],
         },
       },
@@ -208,7 +249,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         objective:
           "Generate per-scene images with inheritStyleBible and inheritProjectReferences enabled. Inspect all scene references together via render_reference_sheet and require visual consistency approval before authoring TSX. If all enabled imageProviders are exhausted, pause the workflow and ask the user how to proceed.",
         workspaceKind: "video",
-        capability: "video.render_reference_sheet",
+        capability: "video.render_still",
         nodeTypeId: "node.video.scene_reference_sheet",
         parameters: { scope: "all", inheritStyleBible: true, inheritProjectReferences: true },
         dependsOn: ["stage1a-master-style-reference"],
@@ -221,7 +262,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
             "Reviewed project and scene reference sheet with consistent style and characters.",
         },
         executorPolicy: {
-          mode: "worker",
+          mode: "adapter",
           skills: ["diffusion-reference", "visual-qc-review"],
         },
       },
@@ -240,7 +281,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           description: "Preview of the Remotion scenes animated from approved references.",
         },
         executorPolicy: {
-          mode: "worker",
+          mode: "adapter",
           skills: ["custom-shot-authoring", "diffusion-reference"],
         },
       },
@@ -260,9 +301,164 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           description: "Final 1080p MP4 with mastered audio and per-shot visual QC.",
         },
         executorPolicy: {
-          mode: "worker",
+          mode: "adapter",
           skills: ["audio-tts-captions", "visual-qc-review"],
         },
+      },
+    ],
+  }),
+  PlanTemplateSchema.parse({
+    id: "dag-meta-prompt-to-code-video",
+    name: "Meta-Prompt to Code-Animated Video",
+    description:
+      "Expand a brief into a scene plan, review visual references, animate the shots in Remotion, and verify the mastered video.",
+    workspaceKinds: ["video"],
+    tags: ["meta-prompt", "scene-reference", "remotion", "video"],
+    createdAt: WORKFLOW_GATES_TIMESTAMP,
+    updatedAt: WORKFLOW_GATES_TIMESTAMP,
+    tasks: [
+      ...META_PROMPT_GATES,
+      {
+        id: "stage3-scene-reference-sheet",
+        title: "Review Scene References Before Animation",
+        objective:
+          "Render and review a reference sheet for visual continuity across scenes. Pure UI, data, or procedural shots marked code_only are exempt from reference images.",
+        workspaceKind: "video",
+        capability: "video.render_still",
+        nodeTypeId: "node.video.scene_reference_sheet",
+        parameters: { scope: "all", inheritStyleBible: true, inheritProjectReferences: true },
+        dependsOn: ["stage2-enrich-meta-prompt"],
+        outputSpec: { kind: "image_png", description: "Reviewed scene reference sheet." },
+        executorPolicy: { mode: "adapter", skills: ["diffusion-reference", "visual-qc-review"] },
+      },
+      {
+        id: "stage4-code-driven-animation",
+        title: "Animate the Scenes in Remotion",
+        objective:
+          "Author and preview each shot in TSX. Animate approved plates, match reference-guided scenes to the sheet, and render code_only shots directly from the scene plan.",
+        workspaceKind: "video",
+        capability: "video.render_shot",
+        parameters: { visualDrivers: ["plate_animated", "reference_guided_code", "code_only"] },
+        dependsOn: ["stage3-scene-reference-sheet"],
+        inputArtifacts: [
+          { artifactId: "stage3-scene-reference-sheet", alias: "reference-sheet", required: false },
+        ],
+        outputSpec: { kind: "video_clip", description: "Preview of the animated scenes." },
+        executorPolicy: { mode: "adapter", skills: ["custom-shot-authoring"] },
+      },
+      {
+        id: "stage5-final-mix-and-qc",
+        title: "Mix Audio, Render the Master, and Verify Each Shot",
+        objective:
+          "Sync narration, music, and effects to the storyboard. Normalize loudness, render the final MP4, run verify_qc per shot, and inspect the contact sheet.",
+        workspaceKind: "video",
+        capability: "video.render_final",
+        nodeTypeId: "node.video.render_final",
+        parameters: { normalizeLoudness: true, sampleMode: "per_shot" },
+        dependsOn: ["stage4-code-driven-animation"],
+        inputArtifacts: [{ artifactId: "stage4-code-driven-animation", alias: "scene-preview" }],
+        outputSpec: { kind: "video_mp4", description: "Mastered MP4 with per-shot QC." },
+        executorPolicy: { mode: "adapter", skills: ["audio-tts-captions", "visual-qc-review"] },
+      },
+    ],
+  }),
+  PlanTemplateSchema.parse({
+    id: "dag-diffusion-video-pipeline",
+    name: "Meta-Prompt to Diffusion Video",
+    description:
+      "Review enriched scene prompts and keyframes, select a video provider, generate and bind clips to the storyboard, then mix, render, and verify the final video.",
+    workspaceKinds: ["video"],
+    tags: ["meta-prompt", "scene-reference", "diffusion", "i2v", "video"],
+    createdAt: WORKFLOW_GATES_TIMESTAMP,
+    updatedAt: WORKFLOW_GATES_TIMESTAMP,
+    tasks: [
+      ...META_PROMPT_GATES,
+      {
+        id: "stage3-scene-reference-sheet",
+        title: "Lock Scene Keyframes on the Reference Sheet",
+        objective:
+          "Lock first_frame, last_frame, and tension_keyframe for each scene. Review the sheet for subject, color, and camera continuity before generating motion.",
+        workspaceKind: "video",
+        capability: "video.render_still",
+        nodeTypeId: "node.video.scene_reference_sheet",
+        parameters: {
+          scope: "all",
+          referenceRoles: ["first_frame", "last_frame", "tension_keyframe"],
+        },
+        dependsOn: ["stage2-enrich-meta-prompt"],
+        outputSpec: { kind: "image_png", description: "Reviewed per-scene keyframe sheet." },
+        executorPolicy: { mode: "adapter", skills: ["diffusion-reference", "visual-qc-review"] },
+      },
+      {
+        id: "stage4-select-video-provider",
+        title: "Select an Enabled Video Provider",
+        objective:
+          "Select an enabled videoProviders entry that supports the shot's i2v requirements. If none is available, route the approved plates to code animation and label the fallback plate_animated.",
+        workspaceKind: "video",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.video.select_video_provider",
+        dependsOn: ["stage3-scene-reference-sheet"],
+        outputSpec: {
+          kind: "provider_selection",
+          description: "Video provider or plate_animated route.",
+        },
+      },
+      {
+        id: "stage5-generate-diffusion-clips",
+        title: "Generate Diffusion Clips from Approved Keyframes",
+        objective:
+          "Use the selected provider to generate each shot from its approved references and compiled scene prompt.",
+        workspaceKind: "video",
+        capability: "video.generate_diffusion",
+        parameters: {
+          prompt: "Compiled per-scene enriched prompt (replace per shot)",
+          mode: "i2v",
+        },
+        dependsOn: ["stage3-scene-reference-sheet", "stage4-select-video-provider"],
+        inputArtifacts: [{ artifactId: "stage3-scene-reference-sheet", alias: "first_frame" }],
+        outputSpec: { kind: "video_clip", description: "Generated diffusion clip for the shot." },
+        executorPolicy: { mode: "adapter", skills: ["diffusion-video-pipeline"] },
+      },
+      {
+        id: "stage6-bind-clips-to-timeline",
+        title: "Verify and Bind Clips to the Storyboard",
+        objective:
+          "Verify each clip's duration, dimensions, fps, and audio against its shot specification. Import the clip as a video asset, bind it to the storyboard, and preview the shot.",
+        workspaceKind: "video",
+        capability: "video.bind_clip",
+        nodeTypeId: "node.video.bind_clip",
+        parameters: { shotId: "diffusion-shot-1" },
+        dependsOn: ["stage5-generate-diffusion-clips"],
+        inputArtifacts: [{ artifactId: "stage5-generate-diffusion-clips", alias: "clip" }],
+        outputSpec: { kind: "video_clip", description: "Preview of the bound clip." },
+        executorPolicy: { mode: "adapter", skills: ["diffusion-video-pipeline"] },
+      },
+      {
+        id: "stage7-final-mix-and-render",
+        title: "Mix Audio and Render the Timeline",
+        objective:
+          "Sync the soundtrack and clip audio to the storyboard, normalize loudness, and render the assembled timeline.",
+        workspaceKind: "video",
+        capability: "video.render_final",
+        nodeTypeId: "node.video.render_final",
+        parameters: { normalizeLoudness: true },
+        dependsOn: ["stage6-bind-clips-to-timeline"],
+        outputSpec: { kind: "video_mp4", description: "Final MP4 with normalized audio." },
+        executorPolicy: { mode: "adapter", skills: ["audio-tts-captions"] },
+      },
+      {
+        id: "stage8-final-qc",
+        title: "Verify the Final Video Per Shot",
+        objective:
+          "Run verify_qc per shot and inspect the contact sheet for motion continuity, reference alignment, and transitions.",
+        workspaceKind: "video",
+        capability: "video.verify_qc",
+        nodeTypeId: "node.qc.final_verify",
+        parameters: { sampleMode: "per_shot" },
+        dependsOn: ["stage7-final-mix-and-render"],
+        inputArtifacts: [{ artifactId: "stage7-final-mix-and-render", alias: "video" }],
+        outputSpec: { kind: "qc_report", description: "Final per-shot verification report." },
+        executorPolicy: { mode: "adapter", skills: ["visual-qc-review"] },
       },
     ],
   }),
@@ -346,6 +542,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           sampleMode: "per_shot",
         },
         dependsOn: ["stage3-mix-and-master"],
+        inputArtifacts: [{ artifactId: "stage3-mix-and-master", alias: "video" }],
         outputSpec: {
           kind: "qc_report",
           description: "Verified machine QC + narrative pacing review evidence.",
@@ -422,6 +619,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           requireAudio: true,
         },
         dependsOn: ["stage2-render-explainer-master"],
+        inputArtifacts: [{ artifactId: "stage2-render-explainer-master", alias: "video" }],
         outputSpec: {
           kind: "qc_report",
           description: "Verified per_shot machine QC and visual inspection evidence.",
@@ -441,8 +639,19 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
     workspaceKinds: ["modeling", "video"],
     tags: ["3d", "modeling", "blender", "sculta", "pbr", "poster"],
     createdAt: BUILTIN_TIMESTAMP,
-    updatedAt: BUILTIN_TIMESTAMP,
+    updatedAt: WORKFLOW_GATES_TIMESTAMP,
     tasks: [
+      {
+        id: "stage0-select-modeling-provider",
+        title: "Select a Modeling Provider",
+        objective:
+          "Choose an enabled modeling provider or the procedural route for GLB generation.",
+        workspaceKind: "modeling",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.modeling.select_provider",
+        dependsOn: [],
+        outputSpec: { kind: "provider_selection", description: "Selected modeling provider." },
+      },
       {
         id: "stage1-generate-glb",
         title: "Generate & Verify Watertight GLB Geometry",
@@ -454,7 +663,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         parameters: {
           presetModelId: "phone",
         },
-        dependsOn: [],
+        dependsOn: ["stage0-select-modeling-provider"],
         outputSpec: {
           kind: "model_3d",
           description: "Verified GLB 2.0 geometry artifact.",
@@ -474,6 +683,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         capability: "modeling.apply_material",
         parameters: {
           materialId: "brushed-metal",
+          bodyMaterialName: "Body",
         },
         dependsOn: ["stage1-generate-glb"],
         inputArtifacts: [{ artifactId: "stage1-generate-glb", alias: "model" }],
@@ -499,6 +709,8 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           width: 1280,
           height: 720,
           samples: 24,
+          transparent: true,
+          hdriId: "photostudio-softbox",
         },
         dependsOn: ["stage2-apply-pbr-material"],
         inputArtifacts: [{ artifactId: "stage2-apply-pbr-material", alias: "model" }],
@@ -543,8 +755,18 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
     workspaceKinds: ["game"],
     tags: ["game", "godot", "gdscript", "headless", "playable"],
     createdAt: BUILTIN_TIMESTAMP,
-    updatedAt: BUILTIN_TIMESTAMP,
+    updatedAt: WORKFLOW_GATES_TIMESTAMP,
     tasks: [
+      {
+        id: "stage0-select-game-engine",
+        title: "Select the Game Engine",
+        objective: "Select an enabled Godot 4.x engine and lock it for this game workspace.",
+        workspaceKind: "game",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.game.select_engine",
+        dependsOn: [],
+        outputSpec: { kind: "engine_selection", description: "Game engine for this workspace." },
+      },
       {
         id: "stage1-godot-scaffold",
         title: "Scaffold & Lint Godot 4.x Game Workspace",
@@ -554,7 +776,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         capability: "game.godot.scaffold",
         nodeTypeId: "node.game.scaffold",
         parameters: {},
-        dependsOn: [],
+        dependsOn: ["stage0-select-game-engine"],
         outputSpec: {
           kind: "godot_scene_manifest",
           description: "Initialized Godot 4 workspace manifest.",
@@ -574,7 +796,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         capability: "game.godot.write_script",
         nodeTypeId: "node.game.author_scripts",
         parameters: {
-          filename: "game_loop.gd",
+          filename: "main.gd",
           content: "extends Node3D\n\nfunc _ready() -> void:\n\tpass\n",
         },
         dependsOn: ["stage1-godot-scaffold"],

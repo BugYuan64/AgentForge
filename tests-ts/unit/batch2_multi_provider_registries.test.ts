@@ -14,21 +14,21 @@ import {
   type ModelingProviderModule,
   videoResourceSets,
 } from "../../adapters/index.js";
-import { createVideoMcpServer } from "../../host/mcp/server.js";
-import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
-import { CreationProjectSchema } from "../../platform/contracts/index.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
 import {
   buildDefaultPluginRegistry,
   loadOrCreatePluginRegistry,
   syncActiveToolchain,
-} from "../../video/core/pluginRegistry.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
+} from "../../domains/media/src/shared/pluginRegistry.js";
 import {
   createDefaultTtsProviderRegistry,
   type TtsProviderModule,
-} from "../../video/core/ttsRegistry.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
+} from "../../domains/media/src/shared/ttsRegistry.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
+import { CreationProjectSchema } from "../../platform/contracts/index.js";
 
 const REPO_ROOT = process.cwd();
 const tempDirs: string[] = [];
@@ -139,11 +139,10 @@ describe("Batch 2: TtsProviderRegistry, ModelingProviderRegistry & Symmetric Res
     }
     fs.writeFileSync(pluginsPath, JSON.stringify(config, null, 2), "utf8");
 
-    const { server } = createVideoMcpServer({
+    const { server } = createMediaMcpServer({
       repoRoot: REPO_ROOT,
       dataRoot,
-      role: "external_brain",
-      pluginsConfigPath: pluginsPath,
+      legacyPluginsConfigPath: pluginsPath,
     });
     const client = new Client({ name: "b2-test-client", version: "1.0.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -151,9 +150,10 @@ describe("Batch 2: TtsProviderRegistry, ModelingProviderRegistry & Symmetric Res
 
     try {
       const created = await client.callTool({
-        name: "create_project",
+        name: "media_project",
         arguments: {
-          id: "tts_b2_demo",
+          action: "create",
+          projectId: "tts_b2_demo",
           name: "TTS Batch 2 Demo",
           templateId: "tpl-motion-poster",
           creationMode: "direct_generate",
@@ -162,10 +162,12 @@ describe("Batch 2: TtsProviderRegistry, ModelingProviderRegistry & Symmetric Res
       expect(created.isError).toBeFalsy();
 
       const blocked = await client.callTool({
-        name: "sync_audio_timeline",
+        name: "audio_manage",
         arguments: {
+          action: "sync_timeline",
           projectId: "tts_b2_demo",
           ttsToolId: "openai-tts",
+          compact: true,
         },
       });
       expect(blocked.isError).toBe(true);
@@ -173,10 +175,12 @@ describe("Batch 2: TtsProviderRegistry, ModelingProviderRegistry & Symmetric Res
       expect(blockedPayload.code).toBe("RESOURCE_DISABLED");
 
       const allowed = await client.callTool({
-        name: "sync_audio_timeline",
+        name: "audio_manage",
         arguments: {
+          action: "sync_timeline",
           projectId: "tts_b2_demo",
           ttsToolId: "deterministic",
+          compact: true,
         },
       });
       expect(allowed.isError).toBeFalsy();

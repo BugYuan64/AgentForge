@@ -3,11 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDefaultPlatformRuntime, ModelingDomainAdapter } from "../../adapters/index.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { CreationProjectSchema, type PlanTaskInput } from "../../platform/contracts/index.js";
 import { sha256Buffer } from "../../platform/core/hash.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
 
 const dirs: string[] = [];
 afterEach(() => {

@@ -2,18 +2,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AssetPackPlugin } from "../../video/contracts/plugins.js";
+import type { AssetPackPlugin } from "../../domains/media/src/shared/contracts/plugins.js";
 import {
   LibraryCraftMetadataSchema,
   PresetCraftMetadataSchema,
   ResourceValidationReportSchema,
-} from "../../video/contracts/resourceCatalog.js";
-import { searchPresets } from "../../video/core/presetCatalog.js";
-import { searchResourceLibrary } from "../../video/core/resourceLibrary.js";
+} from "../../domains/media/src/shared/contracts/resourceCatalog.js";
+import { searchPresets } from "../../domains/media/src/shared/presetCatalog.js";
+import { searchResourceLibrary } from "../../domains/media/src/shared/resourceLibrary.js";
 import {
   scaffoldResourceEntry,
   validateResourceLibrary,
-} from "../../video/core/resourceValidator.js";
+} from "../../domains/media/src/shared/resourceValidator.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const fixtures: string[] = [];
@@ -141,7 +141,7 @@ describe("resource catalog search", () => {
       techStack: [],
     };
     const samePriority = entry("45-same-priority", 5, "Ocean lighting", 80, "");
-    json(root, "presets/library/catalog.json", {
+    json(root, "domains/media/presets/library/catalog.json", {
       projects: [lowerRelevance, ocean, higherPriority, missingTerm, samePriority],
     });
     const search = (query?: string) =>
@@ -200,12 +200,12 @@ describe("resource catalog search", () => {
       previewImage: "missing.png",
     };
     const wrongDomain = { ...base, id: "wrong-domain", domains: ["game"], mood: ["Eerie"] };
-    json(root, "presets/audio/catalog.json", {
+    json(root, "domains/media/presets/audio/catalog.json", {
       license: "CC0-1.0",
       assets: [descriptive, tagMatch, exact, wrongDomain],
     });
-    const preview = write(root, "presets/audio/cover.png", "cover fixture");
-    write(root, "presets/private.png", "outside audio category");
+    const preview = write(root, "domains/media/presets/audio/cover.png", "cover fixture");
+    write(root, "domains/media/presets/private.png", "outside audio category");
     const results = searchPresets(root, {
       source: "audio",
       query: "ocean-pulse，科普 calm",
@@ -232,7 +232,7 @@ describe("resource catalog search", () => {
 
   it("returns bounded source details on demand and keeps reads inside the project", () => {
     const root = fixtureRoot();
-    const libraryRoot = path.join(root, "presets/library");
+    const libraryRoot = path.join(root, "domains/media/presets/library");
     const project = libraryProject();
     const { directory, readme } = writeLibraryProject(libraryRoot, project);
     json(libraryRoot, "catalog.json", { projects: [project] });
@@ -355,7 +355,7 @@ describe("resource ingestion gates", () => {
     write(packRoot, "audio/pulse.wav", "fixture audio");
     write(packRoot, "audio/cover.png", "fixture image");
     const pack = external(packRoot);
-    json(root, "videocreator.plugins.local.json", {
+    json(root, "agentforge.plugins.local.json", {
       assetPacks: [pack, { ...pack, id: "disabled", rootPath: "missing", enabled: false }],
     });
     const report = validateResourceLibrary(root, { packId: pack.id });
@@ -369,7 +369,7 @@ describe("resource ingestion gates", () => {
       warningCount: 0,
       issues: [],
     });
-    expect(fs.existsSync(path.join(root, "videocreator.plugins.json"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "agentforge.plugins.json"))).toBe(false);
   });
 
   it("reports every gate, redacts matched secrets, and downgrades only configurable issues", () => {
@@ -571,9 +571,9 @@ describe("resource scaffolding", () => {
       creator: "Fixture Author",
     } as const;
     const dryRun = scaffoldResourceEntry(root, { ...options, dryRun: true });
-    const targetDir = path.join(root, "presets/library/3d-modeling/41-ocean");
+    const targetDir = path.join(root, "domains/media/presets/library/3d-modeling/41-ocean");
     expect(dryRun).toMatchObject({ ok: true, targetDir, createdFiles: [] });
-    expect(fs.existsSync(path.join(root, "presets"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "domains"))).toBe(false);
     const result = scaffoldResourceEntry(root, options);
     const metaFile = path.join(targetDir, "meta.json");
     const readmeFile = path.join(targetDir, "README.md");
@@ -602,7 +602,7 @@ describe("resource scaffolding", () => {
 
   it("returns a reusable preset catalog entry and preserves the existing catalog", () => {
     const root = fixtureRoot();
-    const filename = json(root, "presets/audio/catalog.json", { assets: [] });
+    const filename = json(root, "domains/media/presets/audio/catalog.json", { assets: [] });
     const result = scaffoldResourceEntry(root, {
       tier: "preset",
       category: "audio",

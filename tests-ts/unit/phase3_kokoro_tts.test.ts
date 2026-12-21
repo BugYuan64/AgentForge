@@ -10,16 +10,16 @@ import {
   generateDeterministicWav,
   listAvailableTtsVoices,
   syncAudioTimeline,
-} from "../../video/core/audio.js";
+} from "../../domains/media/src/shared/audio.js";
 import {
   buildDefaultPluginRegistry,
   loadOrCreatePluginRegistry,
   probePluginRegistry,
-} from "../../video/core/pluginRegistry.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
+} from "../../domains/media/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const scriptPath = "video/tools/kokoro_tts.py";
+const scriptPath = "domains/media/tools/kokoro_tts.py";
 const atelierModelDir = path.join(repoRoot, ".local", "atelier", "kokoro-multi-lang-v1_1");
 const hasLocalModel = fs.existsSync(path.join(atelierModelDir, "model.onnx"));
 const tempDirs: string[] = [];
@@ -188,9 +188,9 @@ describe("Phase 3 offline Kokoro TTS", () => {
     const defaults = buildDefaultPluginRegistry(configRoot);
     const slot = defaults.audioTools.find((tool) => tool.id === "kokoro-local");
     const base = { ...defaults, audioTools: defaults.audioTools.filter((tool) => tool !== slot) };
-    fs.writeFileSync(path.join(configRoot, "videocreator.plugins.json"), JSON.stringify(base));
+    fs.writeFileSync(path.join(configRoot, "agentforge.plugins.json"), JSON.stringify(base));
     fs.writeFileSync(
-      path.join(configRoot, "videocreator.plugins.local.json"),
+      path.join(configRoot, "agentforge.plugins.local.json"),
       JSON.stringify({ audioTools: [{ id: "kokoro-local", enabled: true }] }),
     );
     const loaded = loadOrCreatePluginRegistry(configRoot, undefined, { skipProbes: true });

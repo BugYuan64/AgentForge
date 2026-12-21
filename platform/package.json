@@ -1,0 +1,27 @@
+{
+  "name": "@agentforge/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared domain-agnostic kernel for AgentForge (storage, CAS, handoff bundles, Option B plugin governance, companion MCP bridge, proposal persistence, unified workers, and skills).",
+  "exports": {
+    "./config": "./config/index.ts",
+    "./contracts": "./contracts/index.ts",
+    "./core/store": "./core/store.ts",
+    "./core/paths": "./core/paths.ts",
+    "./core/hash": "./core/hash.ts",
+    "./core/handoff": "./core/handoff.ts",
+    "./core/artifactRegistry": "./core/artifactRegistry.ts",
+    "./core/checkRegistry": "./core/checkRegistry.ts",
+    "./core/workspaceRegistry": "./core/workspaceRegistry.ts",
+    "./mcp": "./mcp/index.ts",
+    "./orchestration": "./orchestration/index.ts",
+    "./prompt": "./prompt/index.ts",
+    "./skills": "./skills/loader.ts",
+    "./workers": "./workers/index.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "3.25.76"
+  }
+}

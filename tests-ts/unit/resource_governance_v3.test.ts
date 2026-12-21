@@ -4,16 +4,12 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createVideoMcpServer } from "../../host/mcp/server.js";
-import {
-  PlatformConfigContext,
-  ResourceDisabledError,
-} from "../../platform/config/runtimeContext.js";
+import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
 import {
   collectMcpCapableResources,
   EnableAuditRecordSchema,
   ResourceEnableApprovalError,
-} from "../../video/contracts/plugins.js";
+} from "../../domains/media/src/shared/contracts/plugins.js";
 import {
   buildDefaultPluginRegistry,
   detectEnableChanges,
@@ -24,16 +20,20 @@ import {
   resolveRuntimeToolCommand,
   syncActiveToolchain,
   toOptionalAgentsConfig,
-} from "../../video/core/pluginRegistry.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { resolveActiveDiffusionProvider } from "../../video/core/reference.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { ReportBuilder } from "../../video/core/report.js";
-import { resolveAllWorkerRuntimes } from "../../video/core/workerRuntime.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { resolveSkillSourceFile } from "../../video/orchestration/injector.js";
-import { PipelineOrchestrator } from "../../video/orchestration/orchestrator.js";
-import { runPreflightCheck } from "../../video/orchestration/preflight.js";
+} from "../../domains/media/src/shared/pluginRegistry.js";
+import { resolveActiveDiffusionProvider } from "../../domains/media/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { resolveSkillSourceFile } from "../../domains/media/src/video-code/orchestration/injector.js";
+import { PipelineOrchestrator } from "../../domains/media/src/video-code/orchestration/orchestrator.js";
+import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+import { resolveAllWorkerRuntimes } from "../../domains/media/src/video-code/workerRuntime.js";
+import {
+  PlatformConfigContext,
+  ResourceDisabledError,
+} from "../../platform/config/runtimeContext.js";
 
 const REPO_ROOT = process.cwd();
 const tempDirs: string[] = [];
@@ -200,7 +200,7 @@ describe("Domain-first v3 plugin registry governance", () => {
 
   it("loads the repository v3 config cleanly with four independent imageProviders and no mcps pool", () => {
     const baseRaw = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "videocreator.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
     ) as Record<string, unknown>;
     expect(baseRaw.schemaVersion).toBe(3);
     expect(baseRaw.mcps).toBeUndefined();
@@ -230,7 +230,7 @@ describe("Domain-first v3 plugin registry governance", () => {
   it("enforces Option B approval lock on all enabled toggles and writes registry-audit.jsonl when approved", () => {
     const root = makeTempDir();
     const auditRoot = path.join(root, "data");
-    const configPath = path.join(root, "videocreator.plugins.json");
+    const configPath = path.join(root, "agentforge.plugins.json");
     const initial = buildDefaultPluginRegistry(REPO_ROOT);
     fs.writeFileSync(configPath, JSON.stringify(initial, null, 2), "utf8");
 
@@ -359,7 +359,7 @@ describe("Domain-first v3 plugin registry governance", () => {
   it("closes runtime bypasses across PlatformConfigContext, skills, workers, preflight, and imageProviders", async () => {
     const root = makeTempDir();
     const dataRoot = path.join(root, "data");
-    const configPath = path.join(root, "videocreator.plugins.json");
+    const configPath = path.join(root, "agentforge.plugins.json");
     const base = buildDefaultPluginRegistry(REPO_ROOT);
 
     // Disable blender-3d, chromium, product-promo skill, codex-image, comfyui-mcp, and codex-cli executor.
@@ -402,19 +402,18 @@ describe("Domain-first v3 plugin registry governance", () => {
     expect(resolveSkillSourceFile(REPO_ROOT, "tech-explainer", cfg.skills)?.source).toBeTruthy();
 
     // Bypass #3: MCP read_skill refuses disabled skill bodies.
-    const { server, platform } = createVideoMcpServer({
+    const { server } = createMediaMcpServer({
       repoRoot: REPO_ROOT,
       dataRoot,
-      pluginsConfigPath: configPath,
-      role: "external_brain",
+      legacyPluginsConfigPath: configPath,
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "gov-v3-client", version: "1.0.0" });
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
     try {
       const disabledSkillRes = await client.callTool({
-        name: "read_skill",
-        arguments: { skillId: "product-promo" },
+        name: "media_catalog",
+        arguments: { action: "read_skill", skillId: "product-promo" },
       });
       expect(disabledSkillRes.isError).toBe(true);
       expect(
@@ -422,7 +421,7 @@ describe("Domain-first v3 plugin registry governance", () => {
       ).toMatch(/disabled|enabled=false/i);
     } finally {
       await client.close();
-      platform.close();
+      await server.close();
     }
 
     // Bypass #4: Disabled executors are reported unavailable and refused by orchestrator.

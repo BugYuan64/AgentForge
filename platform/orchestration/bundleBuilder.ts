@@ -206,13 +206,16 @@ export function buildTaskAttemptBundle(input: BundleInput): TaskAttemptBundle {
 
   const tsxCli = path.resolve(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
   const tsxEntry = fs.existsSync(tsxCli) ? [tsxCli] : ["--import", "tsx"];
+  const workerMcpEntry = path.resolve(repoRoot, "platform", "mcp", "workerCli.ts");
+  const allowedInputArtifactIds = [
+    ...new Set([
+      ...Object.keys(attempt.inputHashes),
+      ...task.inputArtifacts.map((ref) => ref.artifactId),
+    ]),
+  ];
   const args = mcpServerEntryArgs ?? [
     ...tsxEntry,
-    path.resolve(repoRoot, "video", "mcp", "cli.ts"),
-    "--role",
-    "task_worker",
-    "--toolset",
-    "worker",
+    workerMcpEntry,
     "--project",
     project.id,
     "--plan",
@@ -223,6 +226,10 @@ export function buildTaskAttemptBundle(input: BundleInput): TaskAttemptBundle {
     attempt.attemptId,
     "--staging-dir",
     stagingDir,
+    "--capability",
+    task.capability,
+    "--allowed-inputs",
+    allowedInputArtifactIds.join(","),
     "--data-root",
     path.resolve(dataRoot),
   ];

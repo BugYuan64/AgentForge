@@ -13,32 +13,32 @@ import {
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildVoiceAlignedSubtitleCues,
+  type CaptionEntry,
+  generateDeterministicWav,
+  syncAudioTimeline,
+} from "../../domains/media/src/shared/audio.js";
+import {
   type CustomShot,
   type Storyboard,
   StoryboardSchema,
   SubtitleCueSchema,
   totalStoryboardFrames,
-} from "../../video/contracts/project.js";
-import {
-  buildVoiceAlignedSubtitleCues,
-  type CaptionEntry,
-  generateDeterministicWav,
-  syncAudioTimeline,
-} from "../../video/core/audio.js";
+} from "../../domains/media/src/shared/contracts/project.js";
+import { sha256Json } from "../../domains/media/src/shared/hash.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import {
   type CustomShotBatchEntry,
   typecheckFilesInProcess,
   writeCustomShotsBatch,
-} from "../../video/core/customShotSandbox.js";
-import { sha256Json } from "../../video/core/hash.js";
+} from "../../domains/media/src/video-code/customShotSandbox.js";
 import {
   computeSegmentCachePayload,
   planPreviewSheetTargets,
   planRenderSegments,
   shouldSegment,
   VideoRenderer,
-} from "../../video/core/renderer.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
+} from "../../domains/media/src/video-code/renderer.js";
 
 vi.mock("@remotion/bundler", () => ({ bundle: vi.fn() }));
 vi.mock("@remotion/renderer", () => ({

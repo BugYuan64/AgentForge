@@ -120,3 +120,19 @@ export const CreativeProposalBundleSchema = z
     }
   });
 export type CreativeProposalBundle = z.infer<typeof CreativeProposalBundleSchema>;
+
+export const ProposalBundleRecordSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  id: z.string().min(1).max(80),
+  projectId: z.string().min(1).max(120),
+  domain: CreativeDomainSchema,
+  title: z.string().min(1).max(160).default("Creative Proposal Bundle"),
+  bundle: CreativeProposalBundleSchema,
+  selectedProposalId: z.string().min(1).max(64).optional(),
+  selectionNotes: z.string().max(1000).optional(),
+  selectedBy: z.string().max(80).optional(),
+  selectedAt: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ProposalBundleRecord = z.infer<typeof ProposalBundleRecordSchema>;

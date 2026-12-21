@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { REFERENCE_PROTOCOL_VERSION } from "../../video/contracts/index.js";
+import { REFERENCE_PROTOCOL_VERSION } from "../../domains/media/src/shared/contracts/index.js";
 import {
   buildDefaultPluginRegistry,
   getAllowedCustomShotImports,
@@ -11,15 +11,15 @@ import {
   patchPluginRegistry,
   probePluginRegistry,
   savePluginRegistry,
-} from "../../video/core/pluginRegistry.js";
+} from "../../domains/media/src/shared/pluginRegistry.js";
 import {
   extractImageVisualTokens,
   generateReference,
   importReference,
   promoteReferenceToAsset,
-} from "../../video/core/reference.js";
-import { compareShotWithReference } from "../../video/core/visualCompare.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
+} from "../../domains/media/src/shared/reference.js";
+import { compareShotWithReference } from "../../domains/media/src/shared/visualCompare.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 
 const tempDirs: string[] = [];
 

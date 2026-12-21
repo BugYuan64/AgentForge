@@ -3,21 +3,21 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { agyArtifact, generateAgyImage } from "../../domains/media/src/image/agyImage.js";
 import {
   DiffusionProviderPluginSchema,
   ExecutorDefinitionSchema,
   PluginRegistryConfigSchema,
   ReferenceProtocolRequestSchema,
-} from "../../video/contracts/index.js";
-import { agyArtifact, generateAgyImage } from "../../video/core/agyImage.js";
-import { loadOrCreatePluginRegistry } from "../../video/core/pluginRegistry.js";
-import { executeReferenceGenerationNode } from "../../video/core/reference.js";
-import { resolveExecutorRuntime } from "../../video/core/workerRuntime.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
-import { buildDefaultAgentsConfig } from "../../video/orchestration/discovery.js";
-import { buildAgyCliArgs } from "../../video/orchestration/executors/cliAdapters.js";
-import { ExecutorFactory } from "../../video/orchestration/executors/factory.js";
-import { prepareIsolatedWorkerBundle } from "../../video/orchestration/injector.js";
+} from "../../domains/media/src/shared/contracts/index.js";
+import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
+import { executeReferenceGenerationNode } from "../../domains/media/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { buildDefaultAgentsConfig } from "../../domains/media/src/video-code/orchestration/discovery.js";
+import { buildAgyCliArgs } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
+import { ExecutorFactory } from "../../domains/media/src/video-code/orchestration/executors/factory.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
+import { resolveExecutorRuntime } from "../../domains/media/src/video-code/workerRuntime.js";
 
 const modelProbe = vi.hoisted(() => vi.fn());
 const imageCommand = vi.hoisted(() => vi.fn());
@@ -103,7 +103,7 @@ describe("Antigravity CLI worker", () => {
     dirs.push(root);
     const fresh = { ...definition, binary: path.join(root, "nested.exe") };
     fs.writeFileSync(
-      path.join(root, "videocreator.plugins.json"),
+      path.join(root, "agentforge.plugins.json"),
       JSON.stringify({ workers: { enabled: true, executors: { "agy-cli": fresh } } }),
     );
     const passive = loadOrCreatePluginRegistry(root).workerRuntimes[0]!;

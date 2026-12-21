@@ -2,14 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { syncAudioTimeline } from "../../video/core/audio.js";
-import { parseCsvRows, runBatchRender } from "../../video/core/batch.js";
-import { captureUiPage } from "../../video/core/capture.js";
-import { writeCustomShot } from "../../video/core/customShotSandbox.js";
-import { QcVerifier } from "../../video/core/qc.js";
-import { VideoRenderer } from "../../video/core/renderer.js";
-import { ReportBuilder } from "../../video/core/report.js";
-import { VideoWorkspace } from "../../video/core/workspace.js";
+import { captureUiPage } from "../../domains/media/src/image/capture.js";
+import { syncAudioTimeline } from "../../domains/media/src/shared/audio.js";
+import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { parseCsvRows, runBatchRender } from "../../domains/media/src/video-code/batch.js";
+import { writeCustomShot } from "../../domains/media/src/video-code/customShotSandbox.js";
+import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
 
 const tempDirs: string[] = [];
 

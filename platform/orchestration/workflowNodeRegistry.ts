@@ -23,7 +23,7 @@ import {
 import { atomicWritePlatformFile, resolveContainedPlatformPath } from "../core/paths.js";
 
 export const WORKFLOW_DECISION_GATE_CAPABILITY = "workflow.decision_gate" as const;
-export const WORKFLOW_LOCAL_OVERRIDE_FILENAME = "videocreator.workflows.local.json" as const;
+export const WORKFLOW_LOCAL_OVERRIDE_FILENAME = "agentforge.workflows.local.json" as const;
 
 export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
   [
@@ -59,6 +59,72 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
         selectionCardinality: "single",
         autoStrategy: "highest_priority_enabled",
         promptHint: "Select an enabled image generation provider.",
+      },
+    },
+    {
+      id: "node.video.select_style_pack",
+      name: "Attach optional user style pack",
+      domain: "video",
+      stage: "setup",
+      kind: "decision_gate",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      requiredPools: ["promptPacks"],
+      controlGate: {
+        optionSource: "resource_pool",
+        poolKey: "promptPacks",
+        selectionCardinality: "single",
+        autoStrategy: "use_default_option",
+        promptHint:
+          "Optionally attach a user-supplied style pack (medium, palette, lens, pacing, bans). Leave empty to keep the neutral methodology baseline.",
+      },
+    },
+    {
+      id: "node.video.meta_prompt_enrich",
+      name: "Enrich meta-prompt across five dimensions",
+      description:
+        "Expand the user's raw scene meta-prompt with scene detail (fg/mg/bg, materials, light), color progression, memorable shot arrangement, pacing/energy curve, and camera angle variety without imposing any default visual style.",
+      domain: "video",
+      stage: "ideation",
+      kind: "hybrid",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      controlGate: {
+        optionSource: "artifact_review",
+        selectionCardinality: "single",
+        autoStrategy: "auto_approve_if_qc_pass",
+        promptHint:
+          "Review the enriched per-scene spec (scene richness, color script, shot arrangement, pacing/energy curve, camera angles, and reference isolation) before generating reference plates or video clips.",
+      },
+    },
+    {
+      id: "node.video.bind_clip",
+      name: "Bind generated clip into timeline",
+      description:
+        "Verify a generated diffusion video clip's duration, dimensions, fps, and audio, import it as a video asset, and bind it to the target shot.",
+      domain: "video",
+      stage: "authoring",
+      kind: "task",
+      capability: "video.bind_clip",
+      requiredPools: ["mediaTools"],
+    },
+    {
+      id: "node.video.select_video_provider",
+      name: "Select diffusion video provider",
+      domain: "video",
+      stage: "setup",
+      kind: "decision_gate",
+      controllable: true,
+      capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+      resourceSetId: "video.generate_diffusion",
+      requiredPools: ["videoProviders"],
+      controlGate: {
+        optionSource: "resource_pool",
+        poolKey: "videoProviders",
+        selectionCardinality: "single",
+        autoStrategy: "highest_priority_enabled",
+        promptHint:
+          "Select an enabled cloud/local video generation provider (or keep plate_animated fallback).",
       },
     },
     {
