@@ -1,3 +1,6 @@
+export * from "./blenderVerify.js";
+export * from "./blenderWorker.js";
+export * from "./drivers/index.js";
 export * from "./modelingAdapter.js";
 export * from "./modelingPresets.js";
 export * from "./modelingProviders.js";

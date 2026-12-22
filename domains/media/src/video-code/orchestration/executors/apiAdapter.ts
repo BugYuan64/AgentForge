@@ -10,6 +10,7 @@ import {
   COMPONENT_CATALOG,
   CreativeProposalBundleSchema,
   type ExecutorDefinition,
+  PlanDraftSchema,
   ProjectIdSchema,
   type ProjectState,
   type Shot,
@@ -29,6 +30,8 @@ import type { IRoleExecutor, RoleExecutionRequest, RoleExecutionResult } from ".
 
 const reviewSchema = VisualReviewReportSchema.pick({
   verdict: true,
+  multimodalVerified: true,
+  evidencePaths: true,
   summary: true,
   issues: true,
   affectedShotIds: true,
@@ -41,7 +44,7 @@ const outputInstructions: Record<WorkerRole, string> = {
   shot_coder:
     'Return {"summary":"...","customShotCode":"..."} containing a complete TSX component exported as `export const CustomShot: React.FC<{ shot: any; theme: any; assetDataUris?: Record<string, string> }>`. Allowed imports: react, remotion, videocreator/primitives, @remotion/transitions, @remotion/captions, @remotion/shapes, @remotion/paths, @remotion/noise, @remotion/media-utils, lucide-react, three, @remotion/three, @react-three/fiber. Drive all motion deterministically by frame (no CSS transition/keyframes).',
   visual_reviewer:
-    'Return {"review":{"verdict":"approve or revise","summary":"...","issues":[],"affectedShotIds":[]}}. Each issue has shotId, severity (blocking or suggestion), category (layout, legibility, timing, brand, content, or other), message and suggestedFix. Use only existing shot IDs. Judge frame/metric evidence against legibility, material/surface craft, shot variation, and reference/spec alignment; never invent unsupported defects. Failed machine QC requires revision.',
+    'Return {"review":{"verdict":"approve","multimodalVerified":true,"evidencePaths":[],"summary":"...","issues":[],"affectedShotIds":[]}}. Use "approve" or "revise" after inspecting the rendered frames. If you cannot inspect them, set multimodalVerified to false and use "needs_brain_visual_review". Failed machine QC requires "revise" even without visual evidence. List available evidence paths when known. Each issue has shotId, severity (blocking or suggestion), category (layout, legibility, timing, brand, content, or other), message and suggestedFix. Use only existing shot IDs. Judge frame and metric evidence against legibility, material and surface craft, shot variation, and reference and spec alignment.',
 };
 
 const ideationInstructions = [
@@ -53,6 +56,21 @@ const ideationInstructions = [
   "Set recommendedProposalId to the ID of one option and compare the options in comparisonSummary.",
   "Include 0 to 3 concise openQuestions for the user, each with id, question, and whyItMatters. A question may include defaultChoice and 2 to 6 options.",
 ].join(" ");
+
+const directorDeliverables = {
+  refine: {
+    filename: "refined-spec.json",
+    field: "refinedSpec",
+    instructions:
+      "Refine the prompt spec with bible, spec, executionTokens, and antiDriftNegatives. Preserve the user's aesthetic and deepen physical micro-surface, lighting architecture, optical look, and motion texture. Route execution tokens to the intended engines.",
+  },
+  plan: {
+    filename: "plan-draft.json",
+    field: "planDraft",
+    instructions:
+      "Create a PlanDraftSchema-compliant DAG draft with title, goal, domains (media, modeling, or game), sharedFoundation, styleFidelityChecks, reviewGates, tasks, and up to 5 openQuestions. Give each task a unique id, title, capability, objective, and explicit dependsOn IDs.",
+  },
+} as const;
 
 function neighborSummary(project: ProjectState, shotId?: string): string | undefined {
   if (!shotId) return undefined;
@@ -97,16 +115,30 @@ export function buildRolePrompt(
   localFiles = false,
   inlineStoryboard = !localFiles || !req.bundle.snapshotPath,
 ): string {
-  const { role, projectId, shotId, round, brief, project, qcReport, previousIssues } = req;
+  const { role, directorMode, projectId, shotId, round, brief, project, qcReport, previousIssues } =
+    req;
   const { shots, ...storyboard } = project.storyboard;
-  const ideation = role === "director" && req.directorMode === "ideation";
-  const output = ideation
-    ? `${ideationInstructions} ${
-        localFiles && !inlineStoryboard
-          ? 'Write the bundle to output/proposals.json and return {"summary":"...","outputFile":"output/proposals.json"}.'
-          : 'Return {"summary":"...","proposals":{...}} with the complete bundle.'
-      }`
-    : outputInstructions[role];
+  const ideation = role === "director" && directorMode === "ideation";
+  const directorDeliverable =
+    role === "director" && (directorMode === "refine" || directorMode === "plan")
+      ? directorDeliverables[directorMode]
+      : undefined;
+  const fileDelivery = localFiles && !inlineStoryboard;
+  let output = outputInstructions[role];
+  if (ideation) {
+    output = `${ideationInstructions} ${
+      fileDelivery
+        ? 'Write the bundle to output/proposals.json and return {"summary":"...","outputFile":"output/proposals.json"}.'
+        : 'Return {"summary":"...","proposals":{...}} with the complete bundle.'
+    }`;
+  } else if (directorDeliverable) {
+    const { filename, field, instructions } = directorDeliverable;
+    output = `${instructions} ${
+      fileDelivery
+        ? `Write the deliverable to output/${filename} and return {"summary":"...","outputFile":"output/${filename}"}.`
+        : `Return {"summary":"...","${field}":{...}} with the complete deliverable.`
+    }`;
+  }
   const fileTarget =
     role === "shot_coder"
       ? "output/shot.tsx"
@@ -122,6 +154,53 @@ export function buildRolePrompt(
         }).slice(0, 12)
       : [];
   const neighbors = neighborSummary(project, shotId);
+  let roleExecutionTokens: Record<string, unknown> | undefined;
+  let antiDriftNegatives: string[] | undefined;
+  const readJsonSafe = (filePath?: string): Record<string, unknown> | undefined => {
+    if (!filePath) return undefined;
+    try {
+      if (!fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) return undefined;
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const compiledSpecObj = readJsonSafe(req.bundle.compiledSpecPath);
+  const snapshotObj = readJsonSafe(req.bundle.snapshotPath);
+  const compiledCtx = snapshotObj?.compiledPromptContext as Record<string, unknown> | undefined;
+  const targetShotCtx = compiledCtx?.targetShotPrompt as Record<string, unknown> | undefined;
+  const rawTokens =
+    (targetShotCtx?.executionTokens as Record<string, unknown> | undefined) ??
+    (compiledCtx?.executionTokens as Record<string, unknown> | undefined) ??
+    (compiledSpecObj?.executionTokens as Record<string, unknown> | undefined);
+  if (rawTokens && typeof rawTokens === "object") {
+    if (role === "shot_coder" || role === "template_filler") {
+      roleExecutionTokens =
+        (rawTokens.forRemotion as Record<string, unknown> | undefined) ?? rawTokens;
+    } else if (role === "visual_reviewer") {
+      roleExecutionTokens =
+        (rawTokens.forVisualReviewer as Record<string, unknown> | undefined) ?? rawTokens;
+    } else {
+      roleExecutionTokens = rawTokens;
+    }
+  }
+  const collectedNegs = [
+    ...(Array.isArray(compiledCtx?.antiDriftNegatives)
+      ? (compiledCtx.antiDriftNegatives as string[])
+      : []),
+    ...(Array.isArray(project.storyboard.antiDriftNegatives)
+      ? project.storyboard.antiDriftNegatives
+      : []),
+    ...(Array.isArray(project.storyboard.styleBible?.antiDriftNegatives)
+      ? project.storyboard.styleBible.antiDriftNegatives
+      : []),
+  ].filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+  if (collectedNegs.length > 0) {
+    antiDriftNegatives = [...new Set(collectedNegs)];
+  }
   return [
     `Role ${role}, project ${projectId}, round ${round}${shotId ? `, shot ${shotId}` : ""}.`,
     ...(localFiles
@@ -130,6 +209,11 @@ export function buildRolePrompt(
           ...(req.bundle.snapshotPath
             ? [
                 "Read staged context in context/storyboard.snapshot.json and context/assets.manifest.json.",
+              ]
+            : []),
+          ...(req.bundle.compiledSpecPath
+            ? [
+                "Read context/compiled-spec.json for compiled prompt craft directives, executionTokens, and anti-drift guardrails.",
               ]
             : []),
           ...(req.bundle.referencesManifestPath
@@ -157,7 +241,7 @@ export function buildRolePrompt(
                 `Inspect staged attachments: ${req.bundle.stagedAttachmentPaths.map((p) => path.relative(req.bundle.workerDir, p).replaceAll("\\", "/")).join(", ")}.`,
               ]
             : []),
-          ...(ideation
+          ...(ideation || directorDeliverable
             ? []
             : [
                 inlineStoryboard
@@ -170,6 +254,12 @@ export function buildRolePrompt(
     `Brief: ${brief}`,
     ...(project.storyboard.styleBible
       ? [`Style Bible: ${JSON.stringify(project.storyboard.styleBible)}`]
+      : []),
+    ...(roleExecutionTokens
+      ? [`Execution Tokens (${role}): ${JSON.stringify(roleExecutionTokens)}`]
+      : []),
+    ...(antiDriftNegatives?.length
+      ? [`Anti-Drift Negatives (Must Reject): ${JSON.stringify(antiDriftNegatives)}`]
       : []),
     ...(neighbors ? [neighbors] : []),
     ...(advisories.length
@@ -206,6 +296,24 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function readDirectorDeliverable(
+  req: RoleExecutionRequest,
+  filename: string,
+): { payload: Record<string, unknown>; outputFilePath: string } {
+  const { workerDir, outputDir = path.join(workerDir, "output") } = req.bundle;
+  const outputFilePath = resolveContainedPath(
+    workerDir,
+    path.relative(workerDir, path.join(outputDir, filename)),
+  );
+  if (!fs.lstatSync(outputFilePath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Missing director deliverable at output/${filename}`);
+  }
+  return {
+    payload: record(JSON.parse(fs.readFileSync(outputFilePath, "utf8"))),
+    outputFilePath,
+  };
+}
+
 export function parseRoleOutput(
   raw: unknown,
   req: RoleExecutionRequest,
@@ -233,6 +341,19 @@ export function parseRoleOutput(
         result.proposals = CreativeProposalBundleSchema.parse(
           Array.isArray(output.proposals) ? output : (output.proposals ?? output),
         );
+      } else if (req.directorMode === "refine" || req.directorMode === "plan") {
+        const { filename, field } = directorDeliverables[req.directorMode];
+        let payload = output;
+        if (output[field] == null && output.outputFile === `output/${filename}`) {
+          const deliverable = readDirectorDeliverable(req, filename);
+          payload = deliverable.payload;
+          result.outputFilePath = deliverable.outputFilePath;
+        }
+        if (req.directorMode === "refine") {
+          result.refinedSpec = record(payload.refinedSpec ?? payload);
+        } else {
+          result.planDraft = PlanDraftSchema.parse(payload.planDraft ?? payload);
+        }
       } else {
         result.storyboard = StoryboardSchema.parse(output.storyboard ?? output);
       }
@@ -737,6 +858,7 @@ export function qcBlockingIssues(
 
 export class DeterministicLocalExecutor implements IRoleExecutor {
   readonly kind = "deterministic_local";
+  readonly supportsMultimodal = false;
 
   constructor(readonly id = "deterministic-local") {}
 
@@ -760,6 +882,11 @@ export class DeterministicLocalExecutor implements IRoleExecutor {
           if (req.directorMode === "ideation") {
             throw new Error("Director ideation requires a creative worker executor");
           }
+          if (req.directorMode === "refine" || req.directorMode === "plan") {
+            throw new Error(
+              `Director mode '${req.directorMode}' requires a creative LLM worker executor`,
+            );
+          }
           return {
             ...result,
             summary: "Refined the storyboard locally",
@@ -782,13 +909,21 @@ export class DeterministicLocalExecutor implements IRoleExecutor {
           };
         case "visual_reviewer": {
           const qc = req.qcReport;
+          const evidencePaths = [
+            ...new Set(
+              [req.contactSheetPath, ...(req.attachments ?? [])].filter(
+                (filename): filename is string =>
+                  typeof filename === "string" && filename.trim().length > 0,
+              ),
+            ),
+          ].filter((filename) => fs.existsSync(filename));
           const issues = qcBlockingIssues(req.project, qc);
           const summary =
             qc?.state === "passed"
-              ? "Machine QC passed."
+              ? "Machine QC passed, but deterministic-local is non-multimodal (supportsMultimodal=false) and cannot inspect rendered pixels. External Brain visual review required."
               : qc
                 ? `Machine QC is ${qc.state}. Review the affected shots.`
-                : "Machine QC was skipped. Reviewed storyboard scope only.";
+                : "Machine QC skipped and deterministic-local is non-multimodal (supportsMultimodal=false). External Brain visual review required.";
           return {
             ...result,
             summary,
@@ -797,7 +932,9 @@ export class DeterministicLocalExecutor implements IRoleExecutor {
               round: req.round,
               reviewerExecutor: this.id,
               contentHash: qc?.contentHash ?? req.project.contentHash,
-              verdict: qc && qc.state !== "passed" ? "revise" : "approve",
+              verdict: qc && qc.state !== "passed" ? "revise" : "needs_brain_visual_review",
+              multimodalVerified: false,
+              evidencePaths,
               summary,
               issues,
               affectedShotIds: [...new Set(issues.map(({ shotId }) => shotId))],

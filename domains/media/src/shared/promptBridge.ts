@@ -12,7 +12,7 @@ import {
   VideoPromptSpecSchema,
   type VideoVisualDriver,
 } from "../../../../platform/contracts/index.js";
-import { compilePromptSpec } from "../../../../platform/prompt/index.js";
+import { applyUserStylePack, compilePromptSpec } from "../../../../platform/prompt/index.js";
 import {
   type CinematicMotionBlueprint,
   CinematicMotionBlueprintSchema,
@@ -56,8 +56,10 @@ export function inferGenreGrammar(category: VideoCategory): GenreGrammar[] {
   return [...genreByCategory[category]];
 }
 
+type PromptStyleBible = StyleBible & Partial<ProjectBible>;
+
 export function styleBibleToProjectBible(
-  styleBible: StyleBible | undefined,
+  styleBible: PromptStyleBible | undefined,
   options: {
     category?: VideoCategory;
     genreGrammar?: GenreGrammar[];
@@ -68,17 +70,15 @@ export function styleBibleToProjectBible(
 ): ProjectBible {
   const {
     entityTruths,
-    worldMedium: rawWorldMedium,
+    worldMedium,
+    lightingAndLens,
     forbiddenPatterns: rawStyleForbidden,
-    notes: rawStyleNotes,
+    notes,
     ...style
   } = styleBible ?? {};
-  const pack = options.stylePack;
-  const worldMedium = truncate(rawWorldMedium ?? pack?.visualRules.medium, 200);
-  const rawForbidden = [...(rawStyleForbidden ?? []), ...(pack?.bannedPatterns ?? [])];
   const seenForbidden = new Set<string>();
   const forbiddenPatterns: string[] = [];
-  for (const raw of rawForbidden) {
+  for (const raw of rawStyleForbidden ?? []) {
     const trimmed = truncate(raw.trim(), 160);
     if (!trimmed) continue;
     const key = trimmed.toLowerCase();
@@ -87,25 +87,39 @@ export function styleBibleToProjectBible(
     forbiddenPatterns.push(trimmed);
     if (forbiddenPatterns.length >= 32) break;
   }
-  const noteParts = [rawStyleNotes, ...(pack?.promptDirectives ?? [])].filter(
-    (part): part is string => Boolean(part?.trim()),
-  );
-  const soundPalette = truncate(options.soundPalette ?? pack?.audioProfile.musicRole, 300);
-  const thematicLens = truncate(options.thematicLens, 240);
-  return ProjectBibleSchema.parse({
+  const base = ProjectBibleSchema.parse({
     ...style,
-    ...(worldMedium ? { worldMedium } : {}),
-    ...(forbiddenPatterns.length ? { forbiddenPatterns } : {}),
-    ...(noteParts.length ? { notes: truncate(noteParts.join(" | "), 400) } : {}),
+    worldMedium: truncate(worldMedium, 600),
+    lightingAndLens: truncate(lightingAndLens, 800),
+    notes: truncate(notes, 1200),
+    ...(rawStyleForbidden ? { forbiddenPatterns } : {}),
     genreGrammar:
-      options.genreGrammar ?? (options.category ? inferGenreGrammar(options.category) : []),
-    ...(thematicLens ? { thematicLens } : {}),
-    ...(soundPalette ? { soundPalette } : {}),
-    entityLedger: entityTruths?.map((entity) => ({ ...entity, kind: "character" })),
+      options.genreGrammar ??
+      style.genreGrammar ??
+      (options.category ? inferGenreGrammar(options.category) : []),
+    thematicLens: truncate(options.thematicLens ?? style.thematicLens, 240),
+    soundPalette: truncate(options.soundPalette ?? style.soundPalette, 300),
+    entityLedger:
+      style.entityLedger ?? entityTruths?.map((entity) => ({ ...entity, kind: "character" })),
+  });
+  const { stylePack } = options;
+  if (!stylePack) return base;
+
+  const merged = applyUserStylePack(base, stylePack);
+  return ProjectBibleSchema.parse({
+    ...merged,
+    ...(base.notes && !merged.notes?.startsWith(base.notes) ? { notes: base.notes } : {}),
+    ...(merged.stepOnFrames === undefined && stylePack.pacingRules?.stepOnFrames !== undefined
+      ? { stepOnFrames: stylePack.pacingRules.stepOnFrames }
+      : {}),
   });
 }
 
 type StoryboardReference = Pick<ReferenceArtifact, "id" | "scope" | "shotId" | "role" | "notes">;
+type PromptStoryboard = Storyboard & {
+  styleBible?: PromptStyleBible;
+  antiDriftNegatives?: VideoPromptSpec["antiDriftNegatives"];
+};
 
 interface StoryboardPromptOptions {
   references?: ReadonlyArray<StoryboardReference>;
@@ -179,7 +193,7 @@ function subtitleText(shot: Shot): string | undefined {
 }
 
 export function storyboardToVideoPromptSpec(
-  storyboard: Storyboard,
+  storyboard: PromptStoryboard,
   options: StoryboardPromptOptions = {},
 ): { bible: ProjectBible; spec: VideoPromptSpec } {
   const bible = styleBibleToProjectBible(storyboard.styleBible, {
@@ -267,12 +281,13 @@ export function storyboardToVideoPromptSpec(
     genreGrammar: bible.genreGrammar,
     shots,
     references: promptReferences(references),
+    antiDriftNegatives: storyboard.antiDriftNegatives ?? bible.antiDriftNegatives,
   });
   return { bible, spec };
 }
 
 export function compileStoryboardShotPrompts(
-  storyboard: Storyboard,
+  storyboard: PromptStoryboard,
   options: StoryboardPromptOptions & { target?: TargetCapabilityDescriptor } = {},
 ): {
   bible: ProjectBible;
@@ -354,12 +369,21 @@ export function videoPromptSpecToCinematicBlueprint(
     };
   });
   const paletteRule = [bible?.palette?.join(", "), bible?.accentRule].filter(Boolean).join(". ");
+  const cameraSpec = [
+    bible?.lightingAndLens,
+    bible?.lightingArchitecture,
+    bible?.opticalLook,
+    bible?.microSurface,
+    bible?.motionTexture,
+  ]
+    .filter(Boolean)
+    .join("; ");
   return CinematicMotionBlueprintSchema.parse({
     ...options,
     track: "cinematic_motion",
     title: spec.title,
     totalDurationSec: spec.totalDurationSec,
-    cameraSpec: bible?.lightingAndLens,
+    cameraSpec: truncate(cameraSpec || undefined, 400),
     paletteRule: truncate(paletteRule || undefined, 300),
     sceneLock: spec.sceneLock,
     entityBoundaries: bible?.entityLedger?.slice(0, 12).map((entity) => ({
@@ -371,9 +395,13 @@ export function videoPromptSpecToCinematicBlueprint(
     })),
     segments,
     referenceImages: cinematicReferences(spec),
-    customNegatives: [...new Set([...spec.negatives, ...(bible?.forbiddenPatterns ?? [])])].slice(
-      0,
-      32,
-    ),
+    customNegatives: [
+      ...new Set([
+        ...spec.negatives,
+        ...(spec.antiDriftNegatives ?? []),
+        ...(bible?.forbiddenPatterns ?? []),
+        ...(bible?.antiDriftNegatives ?? []),
+      ]),
+    ].slice(0, 32),
   });
 }

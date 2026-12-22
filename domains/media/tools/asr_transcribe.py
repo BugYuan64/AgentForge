@@ -39,9 +39,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--vad-filter",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
-        help="Enable Silero VAD filter (enabled by default).",
+        help="Enable or disable Silero VAD filter (--vad-filter / --no-vad-filter; enabled by default).",
     )
     return parser.parse_args()
 

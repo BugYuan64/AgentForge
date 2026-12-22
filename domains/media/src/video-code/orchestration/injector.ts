@@ -2,6 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { getActivePromptPacks } from "../../../../../platform/config/runtimeContext.js";
 import {
+  formatSkillDesignationSection,
+  resolveSafeSkillSource,
+  stageDesignatedSkills,
+} from "../../../../../platform/skills/staging.js";
+import {
   type DirectorMode,
   type ExternalMcpPlugin,
   type ProjectState,
@@ -33,6 +38,50 @@ export interface IsolatedWorkerBundle {
   sharedModulePaths?: string[];
   previousShotPath?: string;
   stylePackPath?: string;
+  compiledSpecPath?: string;
+}
+
+interface PersistedCompiledStoryboard {
+  compiledAt?: string;
+  gate?: { mode?: string; passed?: boolean; overallScore?: number; blockers?: string[] };
+  enrichmentAudit?: Record<string, unknown>;
+  bible?: Record<string, unknown>;
+  executionTokens?: Record<string, unknown>;
+  antiDriftNegatives?: string[];
+  shots?: Record<
+    string,
+    {
+      visualDriver?: string;
+      positivePrompt?: string;
+      negativePrompt?: string;
+      executionTokens?: Record<string, unknown>;
+      handoff?: { outgoingTransition?: string; exitStateNote?: string; screenDirection?: string };
+    }
+  >;
+}
+
+function readCompiledStoryboard(projectDir: string): PersistedCompiledStoryboard | undefined {
+  try {
+    const file = resolveContainedPath(projectDir, "prompts/compiled-storyboard.json");
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    return parsed as PersistedCompiledStoryboard;
+  } catch {
+    // Compiled prompts are optional. A worker can always use the storyboard itself.
+    return undefined;
+  }
+}
+
+function fallbackHandoff(shot: ProjectState["storyboard"]["shots"][number]) {
+  const exitStateNote = [shot.place, shot.view, ...(shot.continuityProps ?? [])]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(" | ");
+  return {
+    outgoingTransition: shot.transition,
+    ...(exitStateNote ? { exitStateNote } : {}),
+  };
 }
 
 function segment(value: string): string {
@@ -69,6 +118,20 @@ function outputFileHint(role: WorkerRole, directorMode?: DirectorMode): string {
           '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/proposals.json"}` (or `{"summary":"...","proposals":{...}}` in a read-only executor).',
         ].join("\n");
       }
+      if (directorMode === "refine") {
+        return [
+          '- In `directorMode: "refine"`, write the deepened `RefinedSpecOutputSchema`-valid JSON (bible, spec, executionTokens, antiDriftNegatives) to `output/refined-spec.json`.',
+          "- Lock any user-supplied aesthetic verbatim; deepen physical micro-surface, lighting architecture, optical look, motion texture, anti-drift negatives, and engine-routed `executionTokens` without bloating diffusion prompts.",
+          '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/refined-spec.json"}` (or `{"summary":"...","refinedSpec":{...}}` in a read-only executor).',
+        ].join("\n");
+      }
+      if (directorMode === "plan") {
+        return [
+          '- In `directorMode: "plan"`, write a `PlanDraftSchema`-valid cross-domain or multi-stage DAG draft to `output/plan-draft.json`.',
+          "- Include `domains`, `sharedFoundation`, `styleFidelityChecks`, `reviewGates`, ordered `tasks` (with `dependsOn`, `skills`, `highMotionRisk`), and up to 5 `openQuestions` for External Brain review before `plan_manage`.",
+          '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/plan-draft.json"}` (or `{"summary":"...","planDraft":{...}}` in a read-only executor).',
+        ].join("\n");
+      }
       return [
         "- Write the complete `StoryboardSchema`-valid JSON to `output/storyboard.json`.",
         '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/storyboard.json"}` (or `{"summary":"...","storyboard":{...}}` in a read-only executor).',
@@ -86,59 +149,12 @@ function outputFileHint(role: WorkerRole, directorMode?: DirectorMode): string {
   }
 }
 
-const MAX_STAGED_SKILL_FILE_BYTES = 64 * 1024;
-const MAX_STAGED_SKILL_TOTAL_BYTES = 512 * 1024;
-const ALLOWED_SKILL_SUBDIRS = new Set(["references", "styles"]);
-
-function isAllowedSkillDocFile(filename: string): boolean {
-  const ext = path.extname(filename).toLowerCase();
-  return ext === ".md" || ext === ".json";
-}
-
-function collectSafeSkillSupportFiles(skillRootDir: string): string[] {
-  const realRoot = fs.realpathSync(skillRootDir);
-  const collected: string[] = [];
-  let totalBytes = 0;
-
-  const walk = (currentDir: string, relPrefix: string) => {
-    for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
-      const nextAbs = path.join(currentDir, entry.name);
-      const nextRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-      let realTarget: string;
-      try {
-        realTarget = fs.realpathSync(nextAbs);
-      } catch {
-        continue;
-      }
-      const relativeFromRoot = path.relative(realRoot, realTarget);
-      if (relativeFromRoot.startsWith("..") || path.isAbsolute(relativeFromRoot)) {
-        continue;
-      }
-      if (entry.isDirectory()) {
-        if (relPrefix === "" && !ALLOWED_SKILL_SUBDIRS.has(entry.name)) {
-          continue;
-        }
-        // Skip nested standalone sub-skill directories to prevent duplicate bloat.
-        if (
-          relPrefix !== "" &&
-          fs.statSync(path.join(nextAbs, "SKILL.md"), { throwIfNoEntry: false })?.isFile()
-        ) {
-          continue;
-        }
-        walk(nextAbs, nextRel);
-      } else if (entry.isFile() && relPrefix !== "" && isAllowedSkillDocFile(entry.name)) {
-        const stat = fs.statSync(realTarget, { throwIfNoEntry: false });
-        if (!stat || stat.size > MAX_STAGED_SKILL_FILE_BYTES) continue;
-        if (totalBytes + stat.size > MAX_STAGED_SKILL_TOTAL_BYTES) continue;
-        totalBytes += stat.size;
-        collected.push(nextRel);
-      }
-    }
-  };
-
-  walk(skillRootDir, "");
-  return collected.sort();
-}
+const MEDIA_SKILL_SEARCH_ROOTS = [
+  "host/skills",
+  "domains/modeling/skills",
+  "domains/game/skills",
+  "domains/media/skills",
+] as const;
 
 /**
  * Resolves a designated built-in skill strictly contained inside the repository
@@ -151,33 +167,17 @@ export function resolveSkillSourceFile(
   skillCatalog?: SkillPlugin[],
 ): { source: string; origin: "registry" | "project" } | undefined {
   const safeName = segment(skillName);
-  if (skillCatalog?.length) {
-    const entry = skillCatalog.find((skill) => skill.id === safeName);
-    if (entry?.enabled === false) return undefined;
-    if (entry && !path.isAbsolute(entry.path)) {
-      try {
-        const candidate = resolveContainedPath(repoRoot, entry.path);
-        if (fs.lstatSync(candidate, { throwIfNoEntry: false })?.isFile()) {
-          return { source: candidate, origin: "registry" };
-        }
-      } catch {
-        // Ignore invalid or out-of-tree skill entries.
-      }
-    }
-    if (entry) return undefined;
-  }
-  for (const relRoot of [
-    "host/skills",
-    "domains/modeling/skills",
-    "domains/game/skills",
-    "domains/media/skills",
-  ]) {
-    const projectSource = resolveContainedPath(repoRoot, `${relRoot}/${safeName}/SKILL.md`);
-    if (fs.lstatSync(projectSource, { throwIfNoEntry: false })?.isFile()) {
-      return { source: projectSource, origin: "project" };
-    }
-  }
-  return undefined;
+  const found = resolveSafeSkillSource({
+    repoRoot,
+    skillName: safeName,
+    skillSearchRoots: MEDIA_SKILL_SEARCH_ROOTS,
+    skillCatalog,
+  });
+  if (!found) return undefined;
+  return {
+    source: found.source,
+    origin: found.origin === "registry" ? "registry" : "project",
+  };
 }
 
 export function prepareIsolatedWorkerBundle(options: {
@@ -208,13 +208,7 @@ export function prepareIsolatedWorkerBundle(options: {
     `runs/${segment(options.runId)}/workers/${workerId}`,
   );
   const charter = resolveContainedPath(repoRoot, `domains/media/presets/roles/${role}.AGENTS.md`);
-  const resolvedSkills = [...new Set(options.skills)].flatMap((skill) => {
-    const safeName = segment(skill);
-    const found = resolveSkillSourceFile(repoRoot, safeName, options.skillCatalog);
-    return found
-      ? [{ name: safeName, relative: `skills/${safeName}/SKILL.md`, source: found.source }]
-      : [];
-  });
+  const requestedSkills = [...new Set(options.skills)].map((skill) => segment(skill));
   const selectedMcps = (options.companionMcps ?? []).filter((mcp) => {
     if (!mcp.enabled || mcp.id === "videocreator") return false;
     segment(mcp.id);
@@ -229,26 +223,14 @@ export function prepareIsolatedWorkerBundle(options: {
 
   const agentsMdPath = path.join(workerDir, "AGENTS.md");
   fs.copyFileSync(charter, agentsMdPath);
-  const stagedSkillSupports = new Map<string, string[]>();
-  const skillPaths = resolvedSkills.map(({ name, relative, source }) => {
-    const destination = path.join(workerDir, relative);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(source, destination);
-    const skillRootDir = path.dirname(source);
-    const supportRelPaths = collectSafeSkillSupportFiles(skillRootDir);
-    const stagedRelList: string[] = [];
-    for (const relDoc of supportRelPaths) {
-      const srcDoc = resolveContainedPath(skillRootDir, relDoc);
-      const dstDoc = path.join(path.dirname(destination), relDoc);
-      fs.mkdirSync(path.dirname(dstDoc), { recursive: true });
-      fs.copyFileSync(srcDoc, dstDoc);
-      stagedRelList.push(`skills/${name}/${relDoc}`);
-    }
-    if (stagedRelList.length > 0) {
-      stagedSkillSupports.set(name, stagedRelList);
-    }
-    return destination;
+  const stagedSkills = stageDesignatedSkills({
+    repoRoot,
+    targetDir: workerDir,
+    skills: requestedSkills,
+    skillSearchRoots: MEDIA_SKILL_SEARCH_ROOTS,
+    skillCatalog: options.skillCatalog,
   });
+  const skillPaths = stagedSkills.map((item) => item.stagedSkillPath);
 
   let snapshotPath: string | undefined;
   let assetsManifestPath: string | undefined;
@@ -256,6 +238,7 @@ export function prepareIsolatedWorkerBundle(options: {
   const sharedModulePaths: string[] = [];
   let previousShotPath: string | undefined;
   let stylePackPath: string | undefined;
+  let compiledSpecPath: string | undefined;
 
   if (project) {
     const contextDir = path.join(workerDir, "context");
@@ -264,6 +247,7 @@ export function prepareIsolatedWorkerBundle(options: {
     const targetShots = shotId
       ? project.storyboard.shots.filter((s) => s.id === shotId)
       : project.storyboard.shots;
+    const compiledStoryboard = projectDir ? readCompiledStoryboard(projectDir) : undefined;
     const compactShot = (shot: (typeof project.storyboard.shots)[number]) => ({
       id: shot.id,
       title: shot.title,
@@ -272,6 +256,7 @@ export function prepareIsolatedWorkerBundle(options: {
       ...(shot.view ? { view: shot.view } : {}),
       ...(shot.shotScale ? { shotScale: shot.shotScale } : {}),
       transition: shot.transition,
+      handoff: compiledStoryboard?.shots?.[shot.id]?.handoff ?? fallbackHandoff(shot),
       ...(shot.continuityProps?.length ? { continuityProps: shot.continuityProps } : {}),
       ...(shot.lightingMood ? { lightingMood: shot.lightingMood } : {}),
       ...(shot.beatIntent ? { beatIntent: shot.beatIntent } : {}),
@@ -279,7 +264,7 @@ export function prepareIsolatedWorkerBundle(options: {
     });
     const targetIndex = shotId ? project.storyboard.shots.findIndex((s) => s.id === shotId) : -1;
     const neighborShots =
-      targetIndex >= 0
+      targetIndex >= 0 && project.storyboard.shots.length > 1
         ? {
             ...(targetIndex > 0
               ? { prev: compactShot(project.storyboard.shots[targetIndex - 1]!) }
@@ -289,6 +274,26 @@ export function prepareIsolatedWorkerBundle(options: {
               : {}),
           }
         : undefined;
+    const compiledPromptContext = compiledStoryboard
+      ? {
+          compiledAt: compiledStoryboard.compiledAt,
+          gate: compiledStoryboard.gate,
+          ...(compiledStoryboard.enrichmentAudit
+            ? { enrichmentAudit: compiledStoryboard.enrichmentAudit }
+            : {}),
+          bible: compiledStoryboard.bible,
+          ...(compiledStoryboard.executionTokens
+            ? { executionTokens: compiledStoryboard.executionTokens }
+            : {}),
+          ...(compiledStoryboard.antiDriftNegatives?.length
+            ? { antiDriftNegatives: compiledStoryboard.antiDriftNegatives }
+            : {}),
+          targetShotPrompt: shotId ? compiledStoryboard.shots?.[shotId] : undefined,
+          neighborHandoffs: neighborShots
+            ? { prev: neighborShots.prev?.handoff, next: neighborShots.next?.handoff }
+            : undefined,
+        }
+      : undefined;
     fs.writeFileSync(
       snapshotPath,
       `${JSON.stringify(
@@ -335,7 +340,8 @@ export function prepareIsolatedWorkerBundle(options: {
           ...(project.storyboard.sfxCues?.length ? { sfxCues: project.storyboard.sfxCues } : {}),
           targetShotId: shotId,
           allShotIds: project.storyboard.shots.map((s) => s.id),
-          ...(neighborShots && Object.keys(neighborShots).length > 0 ? { neighborShots } : {}),
+          neighborShots,
+          compiledPromptContext,
           shots: targetShots,
         },
         null,
@@ -403,8 +409,12 @@ export function prepareIsolatedWorkerBundle(options: {
             activePack.source === "external_pack" && path.isAbsolute(activePack.rootPath)
               ? activePack.rootPath
               : resolveContainedPath(repoRoot, activePack.rootPath);
-          if (fs.statSync(resolvedPack, { throwIfNoEntry: false })?.isFile()) {
-            const rawPack = fs.readFileSync(resolvedPack, "utf8");
+          const stat = fs.statSync(resolvedPack, { throwIfNoEntry: false });
+          const packFile = stat?.isDirectory()
+            ? path.join(resolvedPack, "pack.json")
+            : resolvedPack;
+          if (fs.statSync(packFile, { throwIfNoEntry: false })?.isFile()) {
+            const rawPack = fs.readFileSync(packFile, "utf8");
             JSON.parse(rawPack);
             stylePackPath = path.join(contextDir, "style-pack.json");
             fs.writeFileSync(stylePackPath, rawPack, "utf8");
@@ -436,6 +446,18 @@ export function prepareIsolatedWorkerBundle(options: {
       }
     }
 
+    try {
+      const candidateSpec = resolveContainedPath(projectDir, "prompts/compiled-spec.json");
+      if (fs.lstatSync(candidateSpec, { throwIfNoEntry: false })?.isFile()) {
+        const contextDir = path.join(workerDir, "context");
+        fs.mkdirSync(contextDir, { recursive: true });
+        compiledSpecPath = path.join(contextDir, "compiled-spec.json");
+        fs.copyFileSync(candidateSpec, compiledSpecPath);
+      }
+    } catch {
+      // Optional compiled-spec.json; ignore if absent or uncontained.
+    }
+
     if (shotId) {
       const relShot = project?.customShots?.[shotId]?.relativePath ?? `shots/${shotId}.tsx`;
       try {
@@ -462,6 +484,7 @@ export function prepareIsolatedWorkerBundle(options: {
           target: "ES2022",
           module: "ESNext",
           moduleResolution: "bundler",
+          allowImportingTsExtensions: true,
           jsx: "react-jsx",
           strict: true,
           noEmit: true,
@@ -497,21 +520,7 @@ export function prepareIsolatedWorkerBundle(options: {
     }
   }
 
-  const skillSection =
-    resolvedSkills.length > 0
-      ? [
-          "## Skill Designation (MANDATORY — Orchestrator-Triaged Built-in Skills)",
-          "Explicitly read and apply ONLY the following designated built-in skills staged in this worker directory (load sibling `references/` or `styles/` files only when triggered):",
-          ...resolvedSkills.map((s) => {
-            const supports = stagedSkillSupports.get(s.name);
-            return supports?.length
-              ? `- \`${s.name}\`: \`${s.relative}\` (staged references: ${supports.map((p) => `\`${p}\``).join(", ")})`
-              : `- \`${s.name}\`: \`${s.relative}\``;
-          }),
-          "- Scope override: skip dev/preview server startup, browser visual QA, Git commit/push, and `memory-and-audit` — those belong exclusively to the Brain/Orchestrator.",
-          "- Do NOT read unspecified skills or `MEMORY.md`.",
-        ].join("\n")
-      : "## Skill Designation (MANDATORY)\n- No skill is designated for this task; do NOT read any `SKILL.md` files.";
+  const skillSection = formatSkillDesignationSection(stagedSkills);
 
   const contextEntries = [
     ...(snapshotPath
@@ -530,6 +539,11 @@ export function prepareIsolatedWorkerBundle(options: {
       : []),
     ...(stylePackPath
       ? ["- `context/style-pack.json` (active style pack camera/pacing/material rules)"]
+      : []),
+    ...(compiledSpecPath
+      ? [
+          "- `context/compiled-spec.json` (refined prompt spec, anti-drift guardrails, and engine-routed executionTokens)",
+        ]
       : []),
     ...sharedModulePaths.map(
       (p) => `- \`${path.relative(workerDir, p).replaceAll("\\", "/")}\` (read-only shared helper)`,
@@ -572,7 +586,7 @@ export function prepareIsolatedWorkerBundle(options: {
   const mcpEntry = path.resolve(repoRoot, "domains/media/src/mcp/cli.ts");
   const mcpArgs = [tsxCli, mcpEntry, "--role", role, "--project", projectId];
   if (shotId !== undefined) mcpArgs.push("--shot", shotId);
-  mcpArgs.push("--data-root", dataRoot);
+  mcpArgs.push("--data-root", dataRoot, "--repo-root", path.resolve(repoRoot));
   const mcpServers: Record<string, unknown> = {};
   if (includeVideoCreatorMcp) {
     mcpServers.videocreator = {
@@ -614,5 +628,6 @@ export function prepareIsolatedWorkerBundle(options: {
     sharedModulePaths,
     previousShotPath,
     stylePackPath,
+    ...(compiledSpecPath ? { compiledSpecPath } : {}),
   };
 }

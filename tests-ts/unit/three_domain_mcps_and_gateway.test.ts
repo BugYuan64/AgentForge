@@ -12,10 +12,11 @@ import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
 import { createGatewayMcpServer, type GatewayDomain } from "../../gateway/src/server.js";
 import {
-  checkMagpieAlignment,
-  syncMagpieTargetsToLocalConfigs,
-} from "../../platform/config/magpieSync.js";
-import { loadDomainPluginConfig } from "../../platform/config/registryCore.js";
+  loadDomainSliceRegistry,
+  saveDomainSliceRegistry,
+} from "../../platform/config/registryKernel.js";
+import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
+import { ResourceEnableApprovalError } from "../../platform/contracts/pluginRegistry.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tmpDirs: string[] = [];
@@ -40,7 +41,7 @@ afterEach(() => {
 });
 
 describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway", () => {
-  it("Gateway exposes exactly 4 tools under 800 tokens, routes media/modeling/game/control, forwards PNGs & resources, and supports evict + Magpie alignment", async () => {
+  it("Gateway exposes exactly 4 tools under 800 tokens, routes media/modeling/game/control, forwards PNGs & resources, and supports evict", async () => {
     const fakePngBase64 = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
     ]).toString("base64");
@@ -49,19 +50,6 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
     const gw = createGatewayMcpServer({
       repoRoot,
       idleTtlMs: 80,
-      magpieReadOptions: {
-        execShow: (name) => ({
-          ok: true,
-          magpieAvailable: true,
-          stdout: JSON.stringify({
-            name,
-            transport: "stdio",
-            command: "npx",
-            args: ["-y", `${name}-mcp`],
-            agents: [],
-          }),
-        }),
-      },
       spawnDomainChild: async (domain: GatewayDomain) => {
         spawnCount += 1;
         const childServer = new McpServer({ name: `mock-${domain}`, version: "0.1.0" });
@@ -129,16 +117,6 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       ]);
       expect(spawnCount).toBe(0);
 
-      // 1b. Magpie alignment check runs in-process without spawning children
-      const magpieRes = await client.callTool({
-        name: "domain_discover",
-        arguments: { action: "magpie_status" },
-      });
-      const magpieJson = JSON.parse((magpieRes.content as Array<{ text: string }>)[0]!.text);
-      expect(magpieJson.magpieAvailable).toBe(true);
-      expect(magpieJson.totalCount).toBe(4);
-      expect(spawnCount).toBe(0);
-
       // 2. Discover tools inside media -> spawns once and caches warm child
       const mediaDisc = await client.callTool({
         name: "domain_discover",
@@ -202,79 +180,42 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
     }
   });
 
-  it("syncs Magpie MCP endpoints into domain *.plugins.local.json while enforcing Option B enabled lock", () => {
-    const tmp = makeTmpDir("af-magpie-sync-");
-    const cfgPath = path.join(tmp, "modeling.plugins.json");
-    fs.writeFileSync(
-      cfgPath,
-      JSON.stringify(
-        {
-          schemaVersion: 1,
-          domain: "modeling",
-          pools: {
-            modelingTools: [
-              {
-                id: "sculta-mcp",
-                name: "Sculta",
-                enabled: false,
-                transport: "stdio",
-                command: "npx",
-                args: ["-y", "sculta-mcp"],
-              },
-            ],
-          },
-        },
-        null,
-        2,
-      ),
-    );
+  it("projects Plan A single-source root registry slices per domain, hydrates PlatformConfigContext, and enforces Option B approval", () => {
+    const tmp = makeTmpDir("af-plan-a-slice-");
+    const rootCfgPath = path.join(tmp, "agentforge.plugins.json");
+    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), rootCfgPath);
 
-    const targets = [
-      {
+    const modSlice = loadDomainSliceRegistry({ repoRoot: tmp, domain: "modeling" });
+    expect(modSlice.sourceMode).toBe("root_single_source");
+    expect(Object.keys(modSlice.config.pools)).toEqual(["modelingTools"]);
+    expect(defaultPlatformConfigContext.isToolDisabled("blender-3d")).toBe(true);
+    expect(defaultPlatformConfigContext.isToolDisabled("godot")).toBe(true);
+
+    // Unapproved toggle through modeling slice must throw ResourceEnableApprovalError
+    const nextMod = structuredClone(modSlice.config);
+    const sculta = nextMod.pools.modelingTools!.find((t) => t.id === "sculta-mcp")!;
+    sculta.enabled = true;
+    expect(() =>
+      saveDomainSliceRegistry({
+        repoRoot: tmp,
         domain: "modeling",
-        configPath: cfgPath,
-        pool: "modelingTools",
-        resourceId: "sculta-mcp",
-        magpieName: "sculta",
-      },
-    ];
-    const mockMagpie = {
-      execShow: () => ({
-        ok: true,
-        magpieAvailable: true,
-        stdout: JSON.stringify({
-          name: "sculta",
-          transport: "stdio",
-          command: "D:\\Node.js\\node.exe",
-          args: ["D:\\Node.js\\sculta-mcp.mjs"],
-          agents: [],
-        }),
+        nextConfig: nextMod,
+        auditDir: tmp,
       }),
-    };
+    ).toThrow(ResourceEnableApprovalError);
 
-    expect(checkMagpieAlignment(targets, mockMagpie).items[0]?.status).toBe("command_mismatch");
-
-    // Sync without approval updates command/args but preserves enabled=false
-    syncMagpieTargetsToLocalConfigs(targets, { ...mockMagpie });
-    const afterSync = loadDomainPluginConfig(cfgPath);
-    expect(afterSync.hasLocalOverride).toBe(true);
-    expect(afterSync.config.pools.modelingTools?.[0]).toMatchObject({
-      id: "sculta-mcp",
-      enabled: false,
-      command: "D:\\Node.js\\node.exe",
-      args: ["D:\\Node.js\\sculta-mcp.mjs"],
-    });
-    expect(checkMagpieAlignment(targets, mockMagpie).items[0]?.status).toBe("aligned_disabled");
-
-    // Sync with explicit approval enables resource and logs audit entry
-    syncMagpieTargetsToLocalConfigs(targets, {
-      ...mockMagpie,
-      approveEnableIds: ["sculta-mcp"],
-      reason: "Unit test approval",
+    // Approved toggle writes to root agentforge.plugins.local.json, logs audit, and hydrates context
+    const saved = saveDomainSliceRegistry({
+      repoRoot: tmp,
+      domain: "modeling",
+      nextConfig: nextMod,
+      userApprovedEnableToggle: true,
+      approvalNote: "Unit test Plan A single-source approval",
       auditDir: tmp,
     });
-    expect(loadDomainPluginConfig(cfgPath).config.pools.modelingTools?.[0]?.enabled).toBe(true);
-    expect(checkMagpieAlignment(targets, mockMagpie).items[0]?.status).toBe("aligned");
+    expect(saved.sourceMode).toBe("root_single_source");
+    expect(saved.savedPath).toBe(path.join(tmp, "agentforge.plugins.local.json"));
+    expect(defaultPlatformConfigContext.isToolDisabled("sculta-mcp")).toBe(false);
     expect(fs.existsSync(path.join(tmp, "registry-audit.jsonl"))).toBe(true);
   });
 

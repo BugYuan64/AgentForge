@@ -1,28 +1,19 @@
-import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { ContentBlock } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { normalizeApiBaseUrl } from "../../../../platform/config/envLoader.js";
 import { ResourceDisabledError } from "../../../../platform/config/runtimeContext.js";
-import { sanitizeWorkerEnv } from "../../../../platform/workers/processUtils.js";
-import { generateAgyImage } from "../image/agyImage.js";
-import { generateCodexImage } from "../image/codexImage.js";
+import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
+import { defaultImageProviderRegistry } from "../image/imageProviderRegistry.js";
 import { probeMedia } from "../video-code/qc.js";
 import {
   allImageProviders,
-  collectMcpCapableResources,
   type DiffusionProviderPlugin,
   type PluginRegistryConfig,
   REFERENCE_PROTOCOL_VERSION,
   type ReferenceProtocolRequest,
   ReferenceProtocolRequestSchema,
   type ReferenceProtocolResponse,
-  ReferenceProtocolResponseSchema,
 } from "./contracts/plugins.js";
 import type { AssetRecord, ProjectState } from "./contracts/project.js";
 import {
@@ -52,7 +43,7 @@ import { COMPONENT_PROP_SCHEMAS, type ComponentId } from "./contracts/templates.
 import { sha256File, sha256Json, shortId } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
 import { resolveContainedPath } from "./paths.js";
-import { resolveDiffusionEnvCredentials, resolveRuntimeToolCommand } from "./pluginRegistry.js";
+import { resolveDiffusionEnvCredentials } from "./pluginRegistry.js";
 import { findPreset, resolvePresetFile } from "./presetCatalog.js";
 import { compilePromptBlueprint } from "./promptCompiler/registry.js";
 
@@ -72,22 +63,16 @@ const REGIONS = [
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
 function ffmpeg(args: string[]): Buffer {
-  const result = spawnSync(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
-    ["-hide_banner", "-nostdin", "-v", "error", ...args],
-    {
-      windowsHide: true,
-      maxBuffer: 8 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
+  const result = runFfmpegSync(["-hide_banner", "-nostdin", "-v", "error", ...args], {
+    maxBuffer: 8 * 1024 * 1024,
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(
       `FFmpeg exited with ${result.signal ?? result.status}: ${result.stderr.toString().trim()}`,
     );
   }
-  return result.stdout;
+  return Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(result.stdout ?? "");
 }
 
 /** Shared sample grid for visual tokens, inter-frame motion and still comparison. */
@@ -1047,393 +1032,12 @@ export async function executeReferenceGenerationNode(
   };
 }
 
-function postJson(url: string, body: unknown, signal: AbortSignal, token?: string) {
-  return fetch(url, {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-  });
-}
-
-async function openAiImage(
-  request: ReferenceProtocolRequest,
-  baseUrl: string,
-  apiKey: string,
-  signal: AbortSignal,
-) {
-  const { width, height, prompt, model } = request;
-  const size =
-    typeof request.extra?.size === "string"
-      ? request.extra.size
-      : width === height
-        ? "1024x1024"
-        : width > height
-          ? "1536x1024"
-          : "1024x1536";
-  const base = normalizeApiBaseUrl(baseUrl.replace(/\/chat\/completions\/*$/i, ""));
-  const suppliedReferences = request.referenceImages ?? [];
-  const legacyPath = request.extra?.referenceImagePath;
-  const primaryIndex = Math.max(
-    0,
-    suppliedReferences.findIndex((entry) => entry.role === "edit_target"),
-  );
-  const primaryEntry = suppliedReferences[primaryIndex];
-  const orderedCandidates: Array<{ path: string; entry?: ReferenceImageInput }> = [
-    ...(primaryEntry?.sourcePath ? [{ path: primaryEntry.sourcePath, entry: primaryEntry }] : []),
-    ...suppliedReferences
-      .filter((_, index) => index !== primaryIndex)
-      .filter((entry) => Boolean(entry.sourcePath))
-      .map((entry) => ({ path: entry.sourcePath!, entry })),
-    ...(typeof legacyPath === "string" && legacyPath.trim() ? [{ path: legacyPath.trim() }] : []),
-  ];
-  const validCandidates = orderedCandidates.flatMap((candidate) => {
-    if (candidate.path.includes("\0") || /^[\\/]{2}/.test(candidate.path)) return [];
-    const resolvedPath = path.resolve(candidate.path);
-    if (!fs.lstatSync(resolvedPath, { throwIfNoEntry: false })?.isFile()) return [];
-    const ext = imageExtension(readImageHeader(resolvedPath));
-    return ext ? [{ ...candidate, resolvedPath, ext }] : [];
-  });
-  const primary = validCandidates[0];
-  const referencePath = primary?.resolvedPath;
-  const referenceExt = primary?.ext;
-  const appliedReferences: AppliedReference[] = primary
-    ? [
-        {
-          role: primary.entry?.role ?? "style_reference",
-          resolvedPath: primary.resolvedPath,
-          ...(primary.entry?.label ? { label: primary.entry.label } : {}),
-          ...(primary.entry?.gridCell ? { gridCell: primary.entry.gridCell } : {}),
-        },
-      ]
-    : [];
-  const droppedReferences: DroppedReference[] = validCandidates.slice(1).map((candidate) => ({
-    role: candidate.entry?.role ?? "style_reference",
-    ...(candidate.entry?.label ? { label: candidate.entry.label } : {}),
-    reason: "openai_compatible_image /images/edits accepts a single primary image",
-  }));
-  let response: Response;
-  if (referencePath && referenceExt) {
-    const form = new FormData();
-    form.append("model", model ?? "");
-    form.append("prompt", prompt);
-    form.append("size", size);
-    const image = new Blob([new Uint8Array(fs.readFileSync(referencePath))], {
-      type: REFERENCE_IMAGE_MIME_TYPES[referenceExt],
-    });
-    form.append("image", image, `${path.parse(referencePath).name}${referenceExt}`);
-    response = await fetch(`${base}/images/edits`, {
-      method: "POST",
-      signal,
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-    });
-  } else {
-    const endpoint = `${base}/images/generations`;
-    const body = { model, prompt, n: 1, size };
-    response = await postJson(endpoint, { ...body, response_format: "b64_json" }, signal, apiKey);
-    if (response.status === 400) {
-      await response.body?.cancel();
-      response = await postJson(endpoint, body, signal, apiKey);
-    }
-  }
-  if (!response.ok)
-    throw new Error(
-      `Image ${referenceExt ? "edit" : "generation"} failed (HTTP ${response.status})`,
-    );
-  const json = (await response.json()) as {
-    data?: { b64_json?: string; url?: string; revised_prompt?: string }[];
-  };
-  const image = json.data?.[0];
-  let mimeType: string | undefined;
-  if (!image?.b64_json) {
-    if (!image?.url || !/^https?:\/\//i.test(image.url))
-      throw new Error("Missing image b64_json or HTTP(S) URL");
-    // Signed image downloads use their own URL and never receive the gateway key.
-    const download = await fetch(image.url, { signal });
-    if (!download.ok) throw new Error(`Image download failed (HTTP ${download.status})`);
-    mimeType = download.headers.get("content-type") ?? undefined;
-    fs.writeFileSync(request.outputPath, Buffer.from(await download.arrayBuffer()), { flag: "wx" });
-  }
-  return ReferenceProtocolResponseSchema.parse({
-    ok: true,
-    model,
-    imageBase64: image.b64_json || undefined,
-    mimeType,
-    revisedPrompt: image.revised_prompt,
-    metadata: { appliedReferences, droppedReferences },
-  });
-}
-
-async function cliResponse(provider: DiffusionProviderPlugin, request: ReferenceProtocolRequest) {
-  const command = provider.command?.trim();
-  if (!command) throw new Error(`Missing CLI command for '${provider.id}'. ${providerHelp}`);
-  const input = JSON.stringify(request);
-  const stdout = await new Promise<string>((resolve, reject) => {
-    const child = execFile(
-      command,
-      provider.args,
-      {
-        windowsHide: true,
-        env: sanitizeWorkerEnv(undefined, {
-          passEnv: provider.apiKeyEnv ? [provider.apiKeyEnv] : undefined,
-        }),
-        timeout: provider.timeoutSec * 1000,
-        maxBuffer: 64 * 1024 * 1024,
-        encoding: "utf8",
-      },
-      (error, output) => {
-        if (error)
-          reject(
-            new Error(
-              `CLI provider '${provider.id}' failed (${error.killed ? "timeout or killed" : error.code})`,
-            ),
-          );
-        else resolve(output);
-      },
-    );
-    child.stdin?.on("error", reject);
-    child.stdin?.end(`${input}\n`);
-  });
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    throw new Error(`CLI provider '${provider.id}' returned invalid JSON`);
-  }
-  return ReferenceProtocolResponseSchema.parse(parsed);
-}
-
-function mcpToolArguments(provider: DiffusionProviderPlugin, request: ReferenceProtocolRequest) {
-  const primaryReferencePath =
-    request.referenceImages?.find((entry) => entry.role === "edit_target")?.sourcePath ??
-    request.referenceImages?.[0]?.sourcePath;
-  const variables: Record<string, unknown> = {
-    prompt: request.prompt,
-    negativePrompt: request.negativePrompt,
-    width: request.width,
-    height: request.height,
-    outputPath: request.outputPath,
-    seed: request.seed,
-    model: request.model,
-    shotId: request.shotId,
-    projectId: request.projectId,
-    referenceImages: request.referenceImages ?? [],
-    primaryReferencePath,
-  };
-  function expand(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(expand).filter((item) => item !== undefined);
-    if (value && typeof value === "object") {
-      return Object.fromEntries(
-        Object.entries(value)
-          .map(([key, item]) => [key, expand(item)])
-          .filter(([, item]) => item !== undefined),
-      );
-    }
-    if (typeof value !== "string") return value;
-    const exact = /^{{(\w+)}}$/.exec(value)?.[1];
-    if (exact && Object.hasOwn(variables, exact)) return variables[exact];
-    return value.replace(/{{(\w+)}}/g, (match, key: string) =>
-      Object.hasOwn(variables, key) ? String(variables[key] ?? "") : match,
-    );
-  }
-  return expand(provider.mcpArgsTemplate ?? { prompt: "{{prompt}}" }) as Record<string, unknown>;
-}
-
-// Only inspect known result fields. Diagnostic text and unrelated metadata are not files.
-type McpOutput = { file: string } | { imageBase64: string; mimeType?: string };
-
-function parseMcpOutput(value: string, isBase64 = false): McpOutput {
-  const data = /data:(image\/[\w.+-]+);base64,([a-z\d+/=]+)/i.exec(value);
-  if (data) return { imageBase64: data[2]!, mimeType: data[1] };
-  // Some tools return bare PNG, JPEG or WebP bytes as images[0].
-  if (isBase64 || /^(?:iVBORw0KGgo|\/9j\/|UklGR)[a-z\d+/=]+$/i.test(value)) {
-    return { imageBase64: value };
-  }
-  const file = value.trim().replace(/^(?:output(?: path)?|image(?: path)?|saved to|file):\s+/i, "");
-  return { file: file.replace(/^["']|["']$/g, "") };
-}
-
-function* mcpOutputs(value: unknown, depth = 0): Generator<McpOutput> {
-  if (typeof value === "string") {
-    yield parseMcpOutput(value);
-  } else if (value && typeof value === "object" && depth < 5) {
-    if (Array.isArray(value)) {
-      yield* mcpOutputs(value[0], depth + 1);
-      return;
-    }
-    const record = value as Record<string, unknown>;
-    for (const key of ["imageBase64", "b64_json"]) {
-      const encoded = record[key];
-      if (typeof encoded === "string" && encoded) yield parseMcpOutput(encoded, true);
-    }
-    for (const key of [
-      "outputPath",
-      "output_path",
-      "image_path",
-      "imagePath",
-      "path",
-      "file",
-      "images",
-      "outputs",
-      "files",
-      "data",
-    ]) {
-      yield* mcpOutputs(record[key], depth + 1);
-    }
-  }
-}
-
-function* mcpTextOutputs(text: string): Generator<McpOutput> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    for (const line of text.split(/\r?\n/)) yield parseMcpOutput(line.trim());
-    return;
-  }
-  yield* mcpOutputs(parsed);
-}
-
-function isMcpMediaFile(filename: string, kind: ReferenceProtocolRequest["mediaKind"]) {
-  if (!filename || filename.includes("\0") || /^[\\/]{2}/.test(filename)) return false;
-  try {
-    if (mediaKindOf(filename) !== kind) return false;
-    const { width, height, durationSec, videoCodec } = probeMedia(requireFile(filename));
-    return (
-      width > 0 &&
-      height > 0 &&
-      (kind === "video" ? durationSec > 0 : ["png", "mjpeg", "webp"].includes(videoCodec))
-    );
-  } catch {
-    return false;
-  }
-}
-
-async function callMcpToolProvider(
-  registry: PluginRegistryConfig,
-  provider: DiffusionProviderPlugin,
-  request: ReferenceProtocolRequest,
-): Promise<ReferenceProtocolResponse> {
-  const mcp = provider.transport
-    ? provider
-    : provider.mcpServerId
-      ? collectMcpCapableResources(registry).find((server) => server.id === provider.mcpServerId)
-      : undefined;
-  if (!mcp?.transport) {
-    throw new Error(
-      `Configure an embedded MCP transport or an existing mcpServerId for '${provider.id}'.`,
-    );
-  }
-  if (mcp.enabled !== true) {
-    throw new ResourceDisabledError(
-      "sourcePool" in mcp ? mcp.sourcePool : "imageProviders",
-      mcp.id,
-    );
-  }
-  if (!provider.mcpToolName?.trim()) throw new Error(`Missing mcpToolName for '${provider.id}'.`);
-
-  let transport: StdioClientTransport | StreamableHTTPClientTransport;
-  if (mcp.transport === "stdio") {
-    if (!mcp.command?.trim()) throw new Error(`Missing command for MCP server '${mcp.id}'.`);
-    transport = new StdioClientTransport({
-      command: mcp.command,
-      args: mcp.args,
-      env: sanitizeWorkerEnv(mcp.env, { passEnv: mcp.passEnv }) as Record<string, string>,
-      stderr: "pipe",
-      maxBufferSize: 64 * 1024 * 1024,
-    });
-    // Drain verbose server logs without forwarding them into the host's MCP stream.
-    transport.stderr?.on("data", () => {});
-  } else {
-    if (!mcp.url) throw new Error(`Missing URL for MCP server '${mcp.id}'.`);
-    const url = new URL(mcp.url);
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      throw new Error(`Expected an HTTP(S) URL for MCP server '${mcp.id}'.`);
-    }
-    transport = new StreamableHTTPClientTransport(url);
-  }
-
-  const toolArgs = mcpToolArguments(provider, request);
-  const client = new Client({ name: "videocreator-diffusion-client", version: "0.2.0" });
-  try {
-    await client.connect(transport, { timeout: provider.timeoutSec * 1000 });
-    const result = await client.callTool(
-      { name: provider.mcpToolName, arguments: toolArgs },
-      undefined,
-      { timeout: provider.timeoutSec * 1000 },
-    );
-    const blocks: ContentBlock[] = Array.isArray(result.content) ? result.content : [];
-    const texts = blocks.filter((block) => block.type === "text").map((block) => block.text);
-    const snippet = texts.join(" ").trim().slice(0, 400) || "(no text returned)";
-    const label = `MCP diffusion tool '${mcp.id}/${provider.mcpToolName}'`;
-    if (result.isError) throw new Error(`${label} failed: ${snippet}`);
-
-    const { outputPath, mediaKind, model } = request;
-    const fileResponse = () =>
-      ReferenceProtocolResponseSchema.parse({ ok: true, outputPath, model });
-    // A server can write the requested file AND return an image preview. Never overwrite it.
-    if (isMcpMediaFile(outputPath, mediaKind)) return fileResponse();
-    const image = blocks.find((block) => block.type === "image");
-    if (mediaKind === "image" && image?.data) {
-      return ReferenceProtocolResponseSchema.parse({
-        ok: true,
-        imageBase64: image.data,
-        mimeType: image.mimeType,
-        model,
-      });
-    }
-    for (const outputs of [mcpOutputs(result.structuredContent), ...texts.map(mcpTextOutputs)]) {
-      for (const candidate of outputs) {
-        if ("imageBase64" in candidate) {
-          if (mediaKind !== "image") continue;
-          return ReferenceProtocolResponseSchema.parse({ ok: true, ...candidate, model });
-        }
-        if (!isMcpMediaFile(candidate.file, mediaKind)) continue;
-        fs.copyFileSync(candidate.file, outputPath, fs.constants.COPYFILE_EXCL);
-        return fileResponse();
-      }
-    }
-    throw new Error(
-      `${label} returned no usable ${mediaKind}. Check that the workflow is installed and running and returns a local file or image. Response: ${snippet}`,
-    );
-  } finally {
-    await client.close();
-  }
-}
-
 async function callProvider(
   registry: PluginRegistryConfig,
   provider: DiffusionProviderPlugin,
   request: ReferenceProtocolRequest,
 ): Promise<ReferenceProtocolResponse> {
-  if (provider.kind === "mcp_tool") return callMcpToolProvider(registry, provider, request);
-  if (provider.kind === "cli_agent") return cliResponse(provider, request);
-  if (provider.kind === "agy_cli") return generateAgyImage(provider, request);
-  if (provider.kind === "codex_cli") return generateCodexImage(provider, request);
-  const signal = AbortSignal.timeout(provider.timeoutSec * 1000);
-  if (provider.kind === "openai_compatible_image") {
-    const { baseUrl, apiKey } = resolveDiffusionEnvCredentials(provider);
-    if (!baseUrl || !apiKey || !request.model)
-      throw new Error(
-        `Set the diffusion base URL, API key and model for '${provider.id}'. ${providerHelp}`,
-      );
-    return openAiImage(request, baseUrl, apiKey, signal);
-  }
-  if (provider.kind !== "http_protocol" || !provider.endpointUrl?.trim())
-    throw new Error(`Missing endpointUrl for '${provider.id}'. ${providerHelp}`);
-  // Do not forward fallback OpenAI credentials to an unrelated HTTP plugin.
-  const token =
-    provider.apiKeyEnv && process.env[provider.apiKeyEnv]?.trim()
-      ? resolveDiffusionEnvCredentials(provider).apiKey
-      : undefined;
-  const response = await postJson(provider.endpointUrl, request, signal, token);
-  if (!response.ok)
-    throw new Error(`HTTP provider '${provider.id}' failed (HTTP ${response.status})`);
-  return ReferenceProtocolResponseSchema.parse(await response.json());
+  return defaultImageProviderRegistry.execute(registry, provider, request);
 }
 
 function providerOutput(request: ReferenceProtocolRequest, response: ReferenceProtocolResponse) {

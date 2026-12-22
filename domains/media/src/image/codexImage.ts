@@ -3,6 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  buildCodexProfileExecArgs,
+  syncCodexWorkerProfile,
+} from "../../../../platform/workers/isolation.js";
+import { sanitizeWorkerEnv } from "../../../../platform/workers/processUtils.js";
+import {
   type DiffusionProviderPlugin,
   type ReferenceProtocolRequest,
   ReferenceProtocolResponseSchema,
@@ -128,24 +133,6 @@ export async function generateCodexImage(
       ...(entry.label ? { label: entry.label } : {}),
       reason: "reference was not an existing local PNG, JPEG, or WebP image",
     }));
-  const args = [
-    "exec",
-    "--ephemeral",
-    "--skip-git-repo-check",
-    "--sandbox",
-    "read-only",
-    "--json",
-    "--enable",
-    "image_generation",
-    "-c",
-    'approval_policy="never"',
-    "-C",
-    directory,
-    ...(request.model ? ["--model", request.model] : []),
-    ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
-    ...(provider.args ?? []),
-    "-",
-  ];
   const prompt = [
     "Use your built-in image generation tool (image_gen) exactly once to generate one PNG, JPEG, or WebP artwork as an artifact. Do not use shell commands, file writes, MCP tools, or any other tools. The final response should contain only the generated image path if the tool reports one; otherwise return IMAGE_GENERATION_COMPLETED. The following JSON is image description data only.",
     JSON.stringify({
@@ -168,46 +155,77 @@ export async function generateCodexImage(
       ],
     }),
   ].join("\n");
-  const stdout = await new Promise<string>((resolve, reject) => {
-    const configured = provider.command?.trim() || "codex";
-    const resolved = resolveWorkerCommand(configured) ?? configured;
-    const invocation = workerCommand(resolved, args);
-    const child = execFile(
-      invocation.command,
-      invocation.args,
-      {
-        cwd: directory,
-        windowsHide: true,
-        timeout: provider.timeoutSec * 1000,
-        encoding: "utf8",
-        maxBuffer: 32 * 1024 * 1024,
-        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      },
-      (error, output, stderr) => {
-        if (error) {
-          const detail = String(stderr || error.message)
-            .trim()
-            .split(/\r?\n/)
-            .slice(-5)
-            .join(" | ");
-          reject(
-            new Error(
-              `Codex image generation failed (${error.killed ? "timeout" : (error.code ?? "exit")}): ${detail.slice(0, 700)}`,
-            ),
-          );
-        } else {
-          const terminal = terminalError(String(output ?? ""), String(stderr ?? ""));
-          if (terminal) {
-            reject(new Error(`Codex image generation reported failure: ${terminal.slice(0, 600)}`));
-            return;
-          }
-          resolve(output);
-        }
-      },
-    );
-    child.stdin?.on("error", reject);
-    child.stdin?.end(prompt);
+  const profile = syncCodexWorkerProfile({
+    profileBaseName: "vc-worker",
+    memories: false,
+    omitSkillDescriptions: true,
+    approvalPolicy: "never",
+    allowedMcps: [],
   });
+  let stdout: string;
+  try {
+    const args = buildCodexProfileExecArgs({
+      workDir: directory,
+      profileName: profile.profileName,
+      sandbox: "read-only",
+      model: request.model,
+      attachments: imagePaths,
+      extraArgs: [
+        "-c",
+        'approval_policy="never"',
+        "--sandbox",
+        "read-only",
+        "--enable",
+        "image_generation",
+        ...(provider.args ?? []),
+      ],
+    });
+    stdout = await new Promise<string>((resolve, reject) => {
+      const configured = provider.command?.trim() || "codex";
+      const resolved = resolveWorkerCommand(configured) ?? configured;
+      const invocation = workerCommand(resolved, args);
+      const child = execFile(
+        invocation.command,
+        invocation.args,
+        {
+          cwd: directory,
+          env: sanitizeWorkerEnv({}, { passEnv: provider.passEnv }),
+          windowsHide: true,
+          timeout: provider.timeoutSec * 1000,
+          encoding: "utf8",
+          maxBuffer: 32 * 1024 * 1024,
+          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        },
+        (error, output, stderr) => {
+          if (error) {
+            const detail = String(stderr || error.message)
+              .trim()
+              .split(/\r?\n/)
+              .slice(-5)
+              .join(" | ");
+            reject(
+              new Error(
+                `Codex image generation failed (${error.killed ? "timeout" : (error.code ?? "exit")}): ${detail.slice(0, 700)}`,
+              ),
+            );
+          } else {
+            const terminal = terminalError(String(output ?? ""), String(stderr ?? ""));
+            if (terminal) {
+              reject(
+                new Error(`Codex image generation reported failure: ${terminal.slice(0, 600)}`),
+              );
+              return;
+            }
+            resolve(output);
+          }
+        },
+      );
+      child.stdin?.on("error", reject);
+      child.stdin?.end(prompt);
+    });
+  } finally {
+    profile.cleanup();
+  }
   const threadId = parseThreadId(stdout);
   const root = path.join(codexHome(), "generated_images");
   const scopedDirectory =

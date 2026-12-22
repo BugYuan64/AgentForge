@@ -1,5 +1,15 @@
 import { z } from "zod";
 import {
+  type PlatformExpertSlotCandidate,
+  PlatformExpertSlotCandidateSchema,
+} from "../../../../../platform/contracts/expertSlots.js";
+import {
+  type CoreWorkerRole,
+  CoreWorkerRoleSchema,
+  type ExtensibleExecutorKind,
+  ExtensibleExecutorKindSchema,
+} from "../../../../../platform/contracts/pluginRegistry.js";
+import {
   type CreativeAuthoringMode,
   CreativeAuthoringModeSchema,
   type CreativeDomain,
@@ -14,10 +24,17 @@ import {
   CreativeProposalVisualWorldSchema,
   type DirectorMode,
   DirectorModeSchema,
+  type PlanDraft,
+  PlanDraftSchema,
+  type PlanDraftTask,
+  PlanDraftTaskSchema,
 } from "../../../../../platform/contracts/proposals.js";
+
 import { WorkerAuditSummarySchema } from "../../../../../platform/workers/schema.js";
 
 export {
+  type CoreWorkerRole,
+  CoreWorkerRoleSchema,
   type CreativeAuthoringMode,
   CreativeAuthoringModeSchema,
   type CreativeDomain,
@@ -32,6 +49,10 @@ export {
   CreativeProposalVisualWorldSchema,
   type DirectorMode,
   DirectorModeSchema,
+  type PlanDraft,
+  PlanDraftSchema,
+  type PlanDraftTask,
+  PlanDraftTaskSchema,
 };
 
 export const WorkerRoleSchema = z.enum([
@@ -52,15 +73,8 @@ export const AgentRoleSchema = z.enum([
 ]);
 export type AgentRole = z.infer<typeof AgentRoleSchema>;
 
-export const ExecutorKindSchema = z.enum([
-  "codex_cli",
-  "claude_cli",
-  "gemini_cli",
-  "agy_cli",
-  "builtin_api",
-  "deterministic_local",
-]);
-export type ExecutorKind = z.infer<typeof ExecutorKindSchema>;
+export const ExecutorKindSchema = ExtensibleExecutorKindSchema;
+export type ExecutorKind = ExtensibleExecutorKind;
 
 export const DetectedAgentSchema = z.object({
   id: z.string().min(1),
@@ -104,7 +118,7 @@ export const ResolvedWorkerRuntimeSchema = z.object({
   availableModels: z.array(z.string().min(1)).default([]),
   maxConcurrency: z.number().int().min(1).max(16),
   capabilities: z.array(z.string().min(1)).default([]),
-  recommendedRoles: z.array(WorkerRoleSchema).default([]),
+  recommendedRoles: z.array(CoreWorkerRoleSchema).default([]),
   notes: z.string().default(""),
 });
 export type ResolvedWorkerRuntime = z.infer<typeof ResolvedWorkerRuntimeSchema>;
@@ -140,14 +154,21 @@ export const ExecutorDefinitionSchema = z.object({
   tier: ExecutorTierSchema.default("balanced"),
   maxConcurrency: z.number().int().min(1).max(16).default(2),
   capabilities: z.array(z.string().min(1)).default([]),
-  recommendedRoles: z.array(WorkerRoleSchema).default([]),
+  recommendedRoles: z.array(CoreWorkerRoleSchema).default([]),
   notes: z.string().max(240).default(""),
 });
 export type ExecutorDefinition = z.infer<typeof ExecutorDefinitionSchema>;
 
+export const SlotCandidateEntrySchema = PlatformExpertSlotCandidateSchema;
+export type SlotCandidateEntry = PlatformExpertSlotCandidate;
+
 export const RoleBindingSchema = z.object({
+  enabled: z.boolean().optional(),
   primary: z.string().min(1),
   fallback: z.string().min(1).optional(),
+  candidates: z.array(SlotCandidateEntrySchema).optional(),
+  maxConcurrency: z.number().int().min(1).max(16).optional(),
+  requiresMultimodal: z.boolean().optional(),
   timeoutSec: z.number().int().min(10).max(900).default(180),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
@@ -217,7 +238,9 @@ export const VisualReviewReportSchema = z.object({
   round: z.number().int().min(1),
   reviewerExecutor: z.string().min(1),
   contentHash: z.string().length(64),
-  verdict: z.enum(["approve", "revise"]),
+  verdict: z.enum(["approve", "revise", "needs_brain_visual_review"]),
+  multimodalVerified: z.boolean().optional(),
+  evidencePaths: z.array(z.string().min(1)).optional(),
   summary: z.string().min(1).max(600),
   issues: z.array(VisualReviewIssueSchema),
   affectedShotIds: z.array(z.string()),

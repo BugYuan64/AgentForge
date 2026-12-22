@@ -233,6 +233,9 @@ export async function runBatchRender(
         name,
         templateId: preset.id,
         storyboard,
+        ...(options.outputDir
+          ? { projectDir: path.join(outputDir, "projects", `${batchId}-${index + 1}`) }
+          : {}),
       });
       item.projectId = project.id;
       const { artifact, absolutePath } = await renderer.renderFinal(project.id, {

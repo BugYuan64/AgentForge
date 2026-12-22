@@ -12,15 +12,20 @@ import {
   CreationProjectSchema,
   CreationProjectStatusSchema,
   DeliverableSpecSchema,
+  DirectorModeSchema,
   DomainPatchOperationSchema,
   ENGINE_SELECTION_POLICY,
   EntityIdSchema,
   PLATFORM_ADVISORY_BUDGETS,
   PLATFORM_ENFORCED_BUDGETS,
+  PlanDraftSchema,
   PlanRevisionSchema,
   PlanSchema,
   PlanTaskInputSchema,
   PlanTemplateSchema,
+  PlatformExpertDomainSchema,
+  PlatformVisualEvidenceBundleSchema,
+  PromptEntryModeSchema,
   Sha256Schema,
   TaskControlGateSchema,
   TaskExecutorPolicySchema,
@@ -35,7 +40,12 @@ import {
 import { platformShortId } from "../core/hash.js";
 import { resolveUserProjectDir } from "../core/projectRoots.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
-import type { PlatformRuntime } from "../orchestration/index.js";
+import {
+  dispatchPlatformDirector,
+  dispatchPlatformVisualReview,
+  type PlatformRuntime,
+} from "../orchestration/index.js";
+import { loadPlatformExpertSlotConfig } from "../workers/index.js";
 import { buildMcpErrorResult } from "./errorEnvelope.js";
 import { PLATFORM_CONTROL_TOOLS, type PlatformControlToolName } from "./policy.js";
 
@@ -83,6 +93,7 @@ export function registerPlatformControlTools(
   server: McpServer,
   runtime: PlatformRuntime,
   options?: {
+    repoRoot?: string;
     registerResources?: boolean;
     onToolRegistered?: (name: PlatformControlToolName) => void;
   },
@@ -114,6 +125,16 @@ export function registerPlatformControlTools(
         .filter((kind) => !workspaceKind || kind === workspaceKind),
       creationModes: CreationModeSchema.options,
       engineSelectionPolicy: ENGINE_SELECTION_POLICY,
+      expertSlots: {
+        director: {
+          ...loadPlatformExpertSlotConfig({ repoRoot: runtime.repoRoot, role: "director" }),
+          modes: DirectorModeSchema.options,
+        },
+        visual_reviewer: loadPlatformExpertSlotConfig({
+          repoRoot: runtime.repoRoot,
+          role: "visual_reviewer",
+        }),
+      },
       gameEngines: !workspaceKind || workspaceKind === "game" ? runtime.listGameEngines() : [],
       ...(includeWorkflowNodes && {
         workflowNodes: workflowNodes
@@ -300,8 +321,8 @@ export function registerPlatformControlTools(
             }
             const resolvedProjectDir = input.projectDir
               ? resolveUserProjectDir(input.projectDir, {
-                  repoRoot: process.cwd(),
-                  forbidRepoRoot: false,
+                  repoRoot: options?.repoRoot ?? process.cwd(),
+                  forbidRepoRoot: true,
                 })
               : undefined;
             const now = new Date().toISOString();
@@ -394,8 +415,10 @@ export function registerPlatformControlTools(
           "resolve_gate",
           "list_workflow_nodes",
           "configure_workflow_nodes",
+          "dispatch_director",
+          "import_plan_draft",
         ])
-        .describe("Plan, task, or template operation."),
+        .describe("Plan, task, template, or single-instance director operation."),
       projectId: optionalId.describe("Project scope. Required to create or instantiate a plan."),
       planId: optionalId.describe("Plan ID. Generated on create when omitted."),
       title: PlanSchema.shape.title.optional().describe("Plan title required on create."),
@@ -439,6 +462,17 @@ export function registerPlatformControlTools(
         .optional()
         .describe("Task parameters to override when instantiating a template, keyed by task ID."),
       activate: z.boolean().optional().describe("Activate the created or instantiated plan."),
+      directorMode: DirectorModeSchema.optional(),
+      expertDomain: PlatformExpertDomainSchema.optional(),
+      brief: z.string().optional(),
+      entryMode: PromptEntryModeSchema.optional(),
+      userStyleNotes: z.string().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      skills: z.array(z.string()).optional(),
+      dryRun: z.boolean().optional(),
+      planDraft: objectRecord.optional(),
     },
     async (input) => {
       const { action, projectId, title, author, reason, basedOnCheckIds, templateId, activate } =
@@ -459,6 +493,65 @@ export function registerPlatformControlTools(
             userApprovedEnableToggle: input.userApprovedEnableToggle,
             approvalNote: input.approvalNote,
           });
+        case "dispatch_director": {
+          const targetProjectId = projectId ?? "control-default";
+          return dispatchPlatformDirector({
+            repoRoot: runtime.repoRoot,
+            dataRoot: runtime.dataRoot,
+            projectId: targetProjectId,
+            domain: input.expertDomain ?? "cross_domain",
+            mode: input.directorMode ?? "plan",
+            brief: required(input.brief, "brief"),
+            entryMode: input.entryMode,
+            userStyleNotes: input.userStyleNotes,
+            capabilitiesSnapshot: capabilities(),
+            executorId: input.executorId,
+            model: input.model,
+            effort: input.effort,
+            skills: input.skills,
+            dryRun: input.dryRun,
+          });
+        }
+        case "import_plan_draft": {
+          const targetProjectId = required(projectId, "projectId");
+          const draft = PlanDraftSchema.parse(required(input.planDraft, "planDraft"));
+          const mappedTasks = draft.tasks.map((t) => ({
+            id: t.id,
+            title: t.title,
+            capability: t.capability,
+            objective: t.objective,
+            workspaceKind:
+              t.workspaceKind === "modeling" || t.workspaceKind === "game"
+                ? t.workspaceKind
+                : t.workspaceKind === "media"
+                  ? ("video" as const)
+                  : ("custom" as const),
+            dependsOn: t.dependsOn,
+            parameters: {
+              ...t.parameters,
+              ...(t.skills.length ? { skills: t.skills } : {}),
+              ...(t.highMotionRisk ? { highMotionRisk: true } : {}),
+            },
+            outputSpec: {
+              ...t.outputSpec,
+              kind:
+                typeof t.outputSpec.kind === "string" && t.outputSpec.kind.trim()
+                  ? t.outputSpec.kind.trim()
+                  : "other",
+            },
+            checks: t.checks.map((checkerId) => ({ checkerId, required: true, params: {} })),
+          }));
+          const created = planService.createPlan({
+            ...change,
+            id: input.planId,
+            projectId: targetProjectId,
+            title: title ?? draft.title,
+            creationMode: input.creationMode,
+            tasks: mappedTasks,
+            activate: activate === true,
+          });
+          return { ...created, importedDraft: draft };
+        }
         case "create": {
           const create = {
             ...change,
@@ -552,8 +645,9 @@ export function registerPlatformControlTools(
           "cancel_plan",
           "cancel_task",
           "recover",
+          "dispatch_visual_review",
         ])
-        .describe("Execution operation."),
+        .describe("Execution or single-instance visual review operation."),
       planId: optionalId.describe("Plan to operate on."),
       projectId: optionalId.describe("Project scope. Uses its active plan if planId is omitted."),
       taskId: optionalId.describe("Task to cancel."),
@@ -574,8 +668,46 @@ export function registerPlatformControlTools(
         .optional()
         .describe("Return events after this sequence number."),
       limit: positiveInteger.optional().describe("Maximum number of events to return."),
+      evidence: objectRecord.optional(),
+      brief: z.string().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      dryRun: z.boolean().optional(),
     },
-    async ({ action, planId, projectId, taskId, reason, detach, timeoutMs, afterSeq, limit }) => {
+    async ({
+      action,
+      planId,
+      projectId,
+      taskId,
+      reason,
+      detach,
+      timeoutMs,
+      afterSeq,
+      limit,
+      evidence,
+      brief,
+      executorId,
+      model,
+      effort,
+      dryRun,
+    }) => {
+      if (action === "dispatch_visual_review") {
+        const parsedEvidence = PlatformVisualEvidenceBundleSchema.parse({
+          ...(evidence ?? {}),
+          ...(projectId && !evidence?.projectId ? { projectId } : {}),
+        });
+        return dispatchPlatformVisualReview({
+          repoRoot: runtime.repoRoot,
+          dataRoot: runtime.dataRoot,
+          evidence: parsedEvidence,
+          brief,
+          executorId,
+          model,
+          effort,
+          dryRun,
+        });
+      }
       if (action === "recover") return coordinator.recoverOrphanedState();
       if (action === "tick" && planId === undefined && projectId === undefined)
         return coordinator.tick();

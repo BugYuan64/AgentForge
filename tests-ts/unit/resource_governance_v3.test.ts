@@ -219,12 +219,26 @@ describe("Domain-first v3 plugin registry governance", () => {
       "blender-3d",
       "sculta-mcp",
     ]);
-    expect(snapshot.config.browserCapture.map((t) => t.id).sort()).toEqual([
-      "chromium",
-      "playwright-mcp",
-    ]);
+    expect(snapshot.config.browserCapture.map((t) => t.id).sort()).toEqual(["chromium"]);
     expect(snapshot.config.audioTools.some((t) => t.id === "kokoro-local")).toBe(true);
     expect(snapshot.config.engines.some((e) => e.id === "sculta-3d-companion")).toBe(false);
+    // Unadapted L0 stubs and optional opt-in Layer-2A drivers are excluded from default pools.
+    for (const stubId of [
+      "playwright-mcp",
+      "imagemagick",
+      "yt-dlp",
+      "sox",
+      "python-audio",
+      "asr-whisper",
+    ]) {
+      expect(
+        [
+          ...snapshot.config.browserCapture,
+          ...snapshot.config.audioTools,
+          ...snapshot.config.mediaTools,
+        ].some((t) => t.id === stubId),
+      ).toBe(false);
+    }
   });
 
   it("enforces Option B approval lock on all enabled toggles and writes registry-audit.jsonl when approved", () => {

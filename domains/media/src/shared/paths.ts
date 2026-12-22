@@ -64,7 +64,10 @@ export function assertShotCodePath(shotId: string, relativePath: string): string
   return safeRel;
 }
 
-export function assertSharedShotCodePath(moduleName: string): string {
+export function assertSharedShotCodePath(
+  moduleName: string,
+  options?: { preferTsx?: boolean },
+): string {
   const trimmed = moduleName
     .trim()
     .replace(/^shots\/_shared\//, "")
@@ -74,7 +77,8 @@ export function assertSharedShotCodePath(moduleName: string): string {
       `Invalid shared shot module name '${moduleName}'. Use an alphanumeric name under shots/_shared/ (e.g. 'camera.ts' or 'scene3d.tsx').`,
     );
   }
-  const filename = /\.(?:ts|tsx)$/.test(trimmed) ? trimmed : `${trimmed}.ts`;
+  const defaultExtension = options?.preferTsx === true ? ".tsx" : ".ts";
+  const filename = /\.(?:ts|tsx)$/.test(trimmed) ? trimmed : trimmed + defaultExtension;
   return normalizeSafeRelativePath(`shots/_shared/${filename}`);
 }
 

@@ -4,6 +4,10 @@ import {
 } from "../../../../platform/config/runtimeContext.js";
 import type { ResourceProvider, ResourceSet } from "../../../../platform/contracts/index.js";
 import {
+  buildResourceProviderFromMeta,
+  buildResourceSetFromProviders,
+} from "../../../../platform/plugins/capabilityProvider.js";
+import {
   CliTtsProvider,
   DeterministicTtsProvider,
   EdgeTtsProvider,
@@ -183,31 +187,34 @@ export class TtsProviderRegistry {
         estimatedCost: match?.estimatedCost ?? "low",
       });
     }
-    const providers: ResourceProvider[] = entries.map((module) => ({
-      id: module.id,
-      resourceSetId: AUDIO_TTS_RESOURCE_SET_ID,
-      name: module.name,
-      description: module.description,
-      kind: "adapter",
-      adapterId: "video",
-      features: [...module.features],
-      outputKinds: ["audio_wav", "captions"],
-      requiredTools: [module.toolId],
-      optionalTools: [],
-      priority: module.priority,
-      estimatedCost: module.estimatedCost,
-      enabled:
-        (!config || (slots.get(module.toolId)?.enabled ?? true)) && !isToolDisabled(module.toolId),
-      notes: "",
-    }));
-    return {
+    const providers: ResourceProvider[] = entries.map((module) =>
+      buildResourceProviderFromMeta(
+        {
+          id: module.id,
+          domain: "media",
+          pool: "audioTools",
+          resourceSetId: AUDIO_TTS_RESOURCE_SET_ID,
+          adapterId: "video",
+          name: module.name,
+          description: module.description,
+          features: module.features,
+          outputKinds: ["audio_wav", "captions"],
+          requiredTools: [module.toolId],
+          priority: module.priority,
+          estimatedCost: module.estimatedCost,
+          toolId: module.toolId,
+        },
+        !config || (slots.get(module.toolId)?.enabled ?? true),
+      ),
+    );
+    return buildResourceSetFromProviders({
       id: AUDIO_TTS_RESOURCE_SET_ID,
       name: "TTS narration synthesis",
       description: "Independent TTS narration providers from audioTools.",
       capability: AUDIO_TTS_CAPABILITY,
       workspaceKind: "video",
       providers,
-    };
+    });
   }
 }
 

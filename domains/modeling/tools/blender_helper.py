@@ -1,28 +1,246 @@
-"""Headless Blender 3D Companion CLI for VideoCreator.
+"""Headless Blender 4.2+ / 5.3+ 3D Companion CLI & Compatibility Library for VideoCreator.
 
 Run via:
   blender --background --python domains/modeling/tools/blender_helper.py -- <command> [args...]
 
 Commands:
-  info     --input <file>                           Inspect meshes, materials, animations, bounds (JSON)
-  convert  --input <file> --output <out.glb> [--center] [--draco]
-                                                    Convert .blend/.obj/.fbx/.stl/.ply/.glb to clean .glb
-  render   --input <file> --output <out.png> [--width 1920] [--height 1080] [--samples 32]
-           [--engine EEVEE|CYCLES] [--hdri <env.hdr>] [--azimuth 35] [--elevation 22] [--transparent]
-           [--product-studio] [--placement center|left|right|lower] [--screen <capture.png>]
-                                                    Render studio still image from any 3D model/scene
-  turntable --input <file> --out-dir <dir> --frames 60 [--width 1280] [--height 720] [--samples 16]
-           [--engine EEVEE|CYCLES] [--hdri <env.hdr>] [--transparent]
-                                                    Render 360-degree PNG turntable sequence for FFmpeg/VideoCreator
+  info       --input <file>                           Inspect meshes, materials, animations, bounds (JSON)
+  convert    --input <file> --output <out.glb> [--center] [--draco]
+                                                      Convert .blend/.obj/.fbx/.stl/.ply/.glb to clean .glb
+  render     --input <file> --output <out.png> [--width 1920] [--height 1080] [--samples 32]
+             [--engine EEVEE|CYCLES] [--device auto|gpu|cpu] [--hdri <env.hdr>]
+             [--azimuth 35] [--elevation 22] [--transparent] [--product-studio]
+             [--placement center|left|right|lower] [--screen <capture.png>]
+             [--shadow-pool-size 512] [--shadow-resolution-scale 0.75] [--bloom]
+                                                      Render studio still image from any 3D model/scene
+  turntable  --input <file> --out-dir <dir> --frames 60 [--width 1280] [--height 720] [--samples 16]
+             [--engine EEVEE|CYCLES] [--device auto|gpu|cpu] [--hdri <env.hdr>] [--transparent]
+                                                      Render 360-degree PNG turntable sequence
+  run-script --script <scene.py> --out-dir <dir> [--frames 1,25,50] [--width 640] [--height 360]
+             [--samples 8] [--engine EEVEE|CYCLES] [--device auto|gpu|cpu]
+             [--shadow-pool-size 512] [--shadow-resolution-scale 0.75]
+                                                      Execute a custom bpy scene script and render smoke/full frames
 """
 import argparse
 import json
 import math
 import os
+import runpy
 import sys
 
 import bpy
 from mathutils import Vector
+
+
+def _resolve_enum_item(rna_prop, candidates):
+    """Find a valid Blender RNA enum identifier matching any candidate identifier or UI name."""
+    items = list(getattr(rna_prop, "enum_items", []))
+    by_id = {item.identifier: item.identifier for item in items}
+    by_norm = {}
+    for item in items:
+        by_norm[item.identifier.lower().replace(" ", "_")] = item.identifier
+        by_norm[item.name.lower().replace(" ", "_")] = item.identifier
+    for cand in candidates:
+        if cand in by_id:
+            return by_id[cand]
+        norm = str(cand).strip().lower().replace(" ", "_")
+        if norm in by_norm:
+            return by_norm[norm]
+    return items[0].identifier if items else None
+
+
+def configure_cycles_device(scene, device_mode: str = "auto") -> dict:
+    """Configure Cycles compute device with GPU auto-detection (OPTIX/CUDA/HIP/METAL/ONEAPI) and CPU fallback."""
+    requested = (device_mode or "auto").strip().lower()
+    if requested not in ("auto", "gpu", "cpu"):
+        requested = "auto"
+
+    if requested == "cpu":
+        scene.cycles.device = "CPU"
+        return {"requested": requested, "effective": "CPU", "backend": "NONE", "devices": []}
+
+    backends = ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI")
+    try:
+        addon = bpy.context.preferences.addons.get("cycles")
+        prefs = addon.preferences if addon else None
+        if prefs is not None:
+            for backend in backends:
+                try:
+                    prefs.compute_device_type = backend
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                try:
+                    prefs.get_devices()
+                except Exception:
+                    pass
+                enabled_gpu_names = []
+                for dev in getattr(prefs, "devices", []):
+                    dev_type = getattr(dev, "type", "CPU")
+                    if dev_type != "CPU":
+                        dev.use = True
+                        enabled_gpu_names.append(f"{dev_type}:{getattr(dev, 'name', 'GPU')}")
+                    else:
+                        dev.use = False
+                if enabled_gpu_names:
+                    scene.cycles.device = "GPU"
+                    return {
+                        "requested": requested,
+                        "effective": "GPU",
+                        "backend": backend,
+                        "devices": enabled_gpu_names,
+                    }
+    except Exception as exc:
+        if requested == "gpu":
+            print(f"Warning: Cycles GPU probing failed ({exc}); falling back to CPU", file=sys.stderr)
+
+    scene.cycles.device = "CPU"
+    return {"requested": requested, "effective": "CPU", "backend": "NONE", "devices": []}
+
+
+def configure_eevee_safe_defaults(
+    scene,
+    samples: int = 32,
+    shadow_pool_size: str = "512",
+    shadow_resolution_scale: float = 0.75,
+    max_shadow_lights: int = 2,
+) -> dict:
+    """Configure EEVEE (4.2+ / 5.3+) with shadow-pool guardrails to prevent 'Shadow buffer full' degradation."""
+    available = [e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items]
+    engine_id = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in available else "BLENDER_EEVEE"
+    scene.render.engine = engine_id
+
+    eevee = getattr(scene, "eevee", None)
+    applied_pool = None
+    applied_scale = None
+    if eevee is not None:
+        if hasattr(eevee, "taa_render_samples"):
+            eevee.taa_render_samples = max(4, int(samples))
+        if hasattr(eevee, "shadow_pool_size"):
+            prop = eevee.bl_rna.properties.get("shadow_pool_size")
+            chosen = _resolve_enum_item(prop, [str(shadow_pool_size), "512", "1024", "256"]) if prop else str(shadow_pool_size)
+            if chosen:
+                try:
+                    eevee.shadow_pool_size = chosen
+                    applied_pool = chosen
+                except Exception:
+                    pass
+        if hasattr(eevee, "shadow_resolution_scale"):
+            clamped = max(0.25, min(1.0, float(shadow_resolution_scale)))
+            try:
+                eevee.shadow_resolution_scale = clamped
+                applied_scale = clamped
+            except Exception:
+                pass
+
+    disabled_shadow_lights = []
+    if max_shadow_lights is not None and max_shadow_lights >= 0:
+        lights = [obj for obj in scene.objects if obj.type == "LIGHT" and getattr(obj.data, "use_shadow", True)]
+        if len(lights) > max_shadow_lights:
+            lights.sort(key=lambda obj: getattr(obj.data, "energy", 0.0), reverse=True)
+            for aux in lights[max_shadow_lights:]:
+                try:
+                    aux.data.use_shadow = False
+                    disabled_shadow_lights.append(aux.name)
+                except Exception:
+                    pass
+
+    return {
+        "engine": engine_id,
+        "samples": max(4, int(samples)),
+        "shadowPoolSize": applied_pool,
+        "shadowResolutionScale": applied_scale,
+        "disabledAuxShadowLights": disabled_shadow_lights,
+    }
+
+
+def setup_compositor_glare(
+    scene,
+    glare_type: str = "BLOOM",
+    quality: str = "HIGH",
+    threshold: float = 1.0,
+    mix: float = 0.0,
+    size: int = 7,
+) -> dict:
+    """Create a Blender 4.2+ & 5.3+ compatible compositor pipeline with Glare (Bloom / Fog Glow).
+
+    In Blender 5.3+, CompositorNodeComposite was removed in favor of
+    `scene.compositing_node_group` + `NodeGroupOutput`.
+    """
+    if hasattr(scene, "compositing_node_group"):
+        tree = scene.compositing_node_group
+        if tree is None:
+            tree = bpy.data.node_groups.new("VideoCreatorCompositor", "CompositorNodeTree")
+            scene.compositing_node_group = tree
+        if hasattr(scene.render, "use_compositing"):
+            scene.render.use_compositing = True
+        tree.nodes.clear()
+        if hasattr(tree, "interface"):
+            has_out = any(
+                getattr(sock, "in_out", None) == "OUTPUT" and getattr(sock, "name", None) == "Image"
+                for sock in tree.interface.items_tree
+            )
+            if not has_out:
+                tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        rlayers = tree.nodes.new("CompositorNodeRLayers")
+        glare = tree.nodes.new("CompositorNodeGlare")
+        output_node = tree.nodes.new("NodeGroupOutput")
+        output_socket = output_node.inputs.get("Image") or output_node.inputs[0]
+        api_mode = "compositing_node_group"
+    else:
+        scene.use_nodes = True
+        tree = scene.node_tree
+        tree.nodes.clear()
+        rlayers = tree.nodes.new("CompositorNodeRLayers")
+        glare = tree.nodes.new("CompositorNodeGlare")
+        output_node = tree.nodes.new("CompositorNodeComposite")
+        output_socket = output_node.inputs.get("Image") or output_node.inputs[0]
+        api_mode = "legacy_node_tree"
+
+    glare_candidates = [glare_type]
+    norm_req = str(glare_type).strip().lower().replace(" ", "_")
+    if norm_req in ("bloom", "fog_glow"):
+        glare_candidates.extend(["BLOOM", "Bloom", "FOG_GLOW", "Fog Glow"])
+    else:
+        glare_candidates.extend(["FOG_GLOW", "Fog Glow", "BLOOM", "Bloom"])
+
+    resolved_glare = glare_type
+    if "glare_type" in glare.bl_rna.properties:
+        chosen_type = _resolve_enum_item(glare.bl_rna.properties["glare_type"], glare_candidates)
+        if chosen_type:
+            glare.glare_type = chosen_type
+            resolved_glare = chosen_type
+
+    resolved_quality = quality
+    if "quality" in glare.bl_rna.properties:
+        chosen_q = _resolve_enum_item(glare.bl_rna.properties["quality"], [quality, "HIGH", "High", "MEDIUM", "Medium"])
+        if chosen_q:
+            glare.quality = chosen_q
+            resolved_quality = chosen_q
+
+    if hasattr(glare, "threshold"):
+        glare.threshold = float(threshold)
+    elif "Threshold" in glare.inputs:
+        glare.inputs["Threshold"].default_value = float(threshold)
+    if hasattr(glare, "mix"):
+        glare.mix = float(mix)
+    elif "Mix" in glare.inputs:
+        glare.inputs["Mix"].default_value = float(mix)
+    if hasattr(glare, "size"):
+        glare.size = int(size)
+    elif "Size" in glare.inputs:
+        glare.inputs["Size"].default_value = float(size)
+
+    src_socket = rlayers.outputs.get("Image") or rlayers.outputs[0]
+    glare_in = glare.inputs.get("Image") or glare.inputs[0]
+    glare_out = glare.outputs.get("Image") or glare.outputs[0]
+    tree.links.new(src_socket, glare_in)
+    tree.links.new(glare_out, output_socket)
+
+    return {
+        "apiMode": api_mode,
+        "glareType": resolved_glare,
+        "quality": resolved_quality,
+    }
 
 
 def parse_args():
@@ -51,6 +269,10 @@ def parse_args():
     p_ren.add_argument("--height", type=int, default=1080)
     p_ren.add_argument("--samples", type=int, default=32)
     p_ren.add_argument("--engine", choices=["EEVEE", "CYCLES"], default="EEVEE")
+    p_ren.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto")
+    p_ren.add_argument("--shadow-pool-size", default="512")
+    p_ren.add_argument("--shadow-resolution-scale", type=float, default=0.75)
+    p_ren.add_argument("--bloom", action="store_true")
     p_ren.add_argument("--hdri", default="")
     p_ren.add_argument("--azimuth", type=float, default=35.0)
     p_ren.add_argument("--elevation", type=float, default=22.0)
@@ -67,9 +289,25 @@ def parse_args():
     p_tt.add_argument("--height", type=int, default=720)
     p_tt.add_argument("--samples", type=int, default=16)
     p_tt.add_argument("--engine", choices=["EEVEE", "CYCLES"], default="EEVEE")
+    p_tt.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto")
+    p_tt.add_argument("--shadow-pool-size", default="512")
+    p_tt.add_argument("--shadow-resolution-scale", type=float, default=0.75)
+    p_tt.add_argument("--bloom", action="store_true")
     p_tt.add_argument("--hdri", default="")
     p_tt.add_argument("--elevation", type=float, default=20.0)
     p_tt.add_argument("--transparent", action="store_true")
+
+    p_run = sub.add_parser("run-script")
+    p_run.add_argument("--script", required=True)
+    p_run.add_argument("--out-dir", required=True)
+    p_run.add_argument("--frames", default="")
+    p_run.add_argument("--width", type=int, default=0)
+    p_run.add_argument("--height", type=int, default=0)
+    p_run.add_argument("--samples", type=int, default=0)
+    p_run.add_argument("--engine", choices=["", "EEVEE", "CYCLES"], default="")
+    p_run.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto")
+    p_run.add_argument("--shadow-pool-size", default="512")
+    p_run.add_argument("--shadow-resolution-scale", type=float, default=0.75)
 
     return parser.parse_args(argv)
 
@@ -145,15 +383,17 @@ def setup_world_and_lights(hdri_path: str, center: Vector, radius: float):
     # Add 3-point studio area lights if scene has no lights
     if not any(o.type == "LIGHT" for o in scene.objects):
         specs = [
-            ("KeyLight", (2.2, -2.0, 2.4), 220.0, (1.0, 0.96, 0.90)),
-            ("FillLight", (-2.6, -1.5, 1.4), 95.0, (0.82, 0.90, 1.0)),
-            ("RimLight", (0.5, 2.6, 2.0), 160.0, (0.90, 0.96, 1.0)),
+            ("KeyLight", (2.2, -2.0, 2.4), 220.0, (1.0, 0.96, 0.90), True),
+            ("FillLight", (-2.6, -1.5, 1.4), 95.0, (0.82, 0.90, 1.0), False),
+            ("RimLight", (0.5, 2.6, 2.0), 160.0, (0.90, 0.96, 1.0), True),
         ]
-        for name, rel, energy, color in specs:
+        for name, rel, energy, color, cast_shadow in specs:
             ldata = bpy.data.lights.new(name=name, type="AREA")
             ldata.energy = energy * (radius ** 2)
             ldata.size = radius * 1.4
             ldata.color = color
+            if hasattr(ldata, "use_shadow"):
+                ldata.use_shadow = cast_shadow
             lobj = bpy.data.objects.new(name=name, object_data=ldata)
             scene.collection.objects.link(lobj)
             lobj.location = center + Vector(rel) * radius
@@ -161,25 +401,40 @@ def setup_world_and_lights(hdri_path: str, center: Vector, radius: float):
             lobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
 
-def configure_render_engine(engine: str, width: int, height: int, samples: int, transparent: bool):
+def configure_render_engine(
+    engine: str,
+    width: int,
+    height: int,
+    samples: int,
+    transparent: bool,
+    device_mode: str = "auto",
+    shadow_pool_size: str = "512",
+    shadow_resolution_scale: float = 0.75,
+    bloom: bool = False,
+) -> dict:
     scene = bpy.context.scene
+    details = {}
     if engine == "CYCLES":
         scene.render.engine = "CYCLES"
-        scene.cycles.device = "CPU"
+        details["cyclesDevice"] = configure_cycles_device(scene, device_mode)
         scene.cycles.samples = max(4, samples)
         scene.cycles.use_denoising = True
     else:
-        # Blender 4.2+ / 5.x uses BLENDER_EEVEE_NEXT or BLENDER_EEVEE
-        available = [e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items]
-        scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in available else "BLENDER_EEVEE"
-        if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
-            scene.eevee.taa_render_samples = max(4, samples)
+        details["eevee"] = configure_eevee_safe_defaults(
+            scene,
+            samples=samples,
+            shadow_pool_size=shadow_pool_size,
+            shadow_resolution_scale=shadow_resolution_scale,
+        )
+    if bloom:
+        details["compositor"] = setup_compositor_glare(scene)
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA" if transparent else "RGB"
     scene.render.film_transparent = transparent
+    return details
 
 
 def create_orbit_camera(center: Vector, radius: float, az_deg: float, el_deg: float):
@@ -280,7 +535,6 @@ def setup_product_studio(args, center, size, radius):
     if args.placement == "lower":
         fill = min(fill, 0.56 / aspect)
     camera = turntable(center, radius, frames=1, azimuth=args.azimuth, elevation=args.elevation, fill=fill)
-    # The camera uses horizontal sensor fit, so both shifts are in units of frame width.
     camera.data.shift_x = {"left": 0.215, "right": -0.215}.get(args.placement, 0)
     if args.placement == "lower":
         camera.data.shift_y = 0.135 / aspect
@@ -308,12 +562,22 @@ def setup_product_studio(args, center, size, radius):
 def cmd_render(args):
     load_input(args.input)
     center, size, radius = compute_mesh_bounds()
-    configure_render_engine(args.engine, args.width, args.height, args.samples, args.transparent)
     if args.product_studio:
         setup_product_studio(args, center, size, radius)
     else:
         setup_world_and_lights(args.hdri, center, radius)
         create_orbit_camera(center, radius, args.azimuth, args.elevation)
+    engine_details = configure_render_engine(
+        args.engine,
+        args.width,
+        args.height,
+        args.samples,
+        args.transparent,
+        device_mode=args.device,
+        shadow_pool_size=args.shadow_pool_size,
+        shadow_resolution_scale=args.shadow_resolution_scale,
+        bloom=bool(args.bloom),
+    )
     out_path = os.path.abspath(args.output)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     bpy.context.scene.render.filepath = out_path
@@ -329,6 +593,7 @@ def cmd_render(args):
                 "width": args.width,
                 "height": args.height,
                 "engine": bpy.context.scene.render.engine,
+                "engineDetails": engine_details,
             },
             ensure_ascii=False,
         )
@@ -339,7 +604,17 @@ def cmd_turntable(args):
     load_input(args.input)
     center, _, radius = compute_mesh_bounds()
     setup_world_and_lights(args.hdri, center, radius)
-    configure_render_engine(args.engine, args.width, args.height, args.samples, args.transparent)
+    engine_details = configure_render_engine(
+        args.engine,
+        args.width,
+        args.height,
+        args.samples,
+        args.transparent,
+        device_mode=args.device,
+        shadow_pool_size=args.shadow_pool_size,
+        shadow_resolution_scale=args.shadow_resolution_scale,
+        bloom=bool(args.bloom),
+    )
     cam = create_orbit_camera(center, radius, 0.0, args.elevation)
     out_dir = os.path.abspath(args.out_dir)
     os.makedirs(out_dir, exist_ok=True)
@@ -359,6 +634,90 @@ def cmd_turntable(args):
                 "frames": frames,
                 "width": args.width,
                 "height": args.height,
+                "engineDetails": engine_details,
+            },
+            ensure_ascii=False,
+        )
+    )
+
+
+def cmd_run_script(args):
+    script_path = os.path.abspath(args.script)
+    if not os.path.isfile(script_path):
+        raise FileNotFoundError(f"Scene script not found: {script_path}")
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+
+    clear_scene()
+    helper_dir = os.path.dirname(os.path.abspath(__file__))
+    script_dir = os.path.dirname(script_path)
+    for candidate in (helper_dir, script_dir):
+        if candidate not in sys.path:
+            sys.path.insert(0, candidate)
+
+    runpy.run_path(script_path, run_name="__main__")
+
+    scene = bpy.context.scene
+    if args.width > 0:
+        scene.render.resolution_x = args.width
+    if args.height > 0:
+        scene.render.resolution_y = args.height
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+
+    engine_details = {}
+    effective_engine = args.engine or ("CYCLES" if scene.render.engine == "CYCLES" else "EEVEE")
+    if effective_engine == "CYCLES":
+        scene.render.engine = "CYCLES"
+        engine_details["cyclesDevice"] = configure_cycles_device(scene, args.device)
+        if args.samples > 0:
+            scene.cycles.samples = max(4, args.samples)
+    else:
+        eevee_samples = args.samples if args.samples > 0 else getattr(scene.eevee, "taa_render_samples", 16)
+        engine_details["eevee"] = configure_eevee_safe_defaults(
+            scene,
+            samples=eevee_samples,
+            shadow_pool_size=args.shadow_pool_size,
+            shadow_resolution_scale=args.shadow_resolution_scale,
+        )
+
+    if scene.camera is None:
+        center, _, radius = compute_mesh_bounds()
+        create_orbit_camera(center, radius, 35.0, 22.0)
+
+    if args.frames.strip():
+        frame_numbers = [int(tok.strip()) for tok in args.frames.split(",") if tok.strip()]
+    else:
+        f_start = int(scene.frame_start)
+        f_end = max(f_start, int(scene.frame_end))
+        if f_end == f_start:
+            frame_numbers = [f_start]
+        else:
+            f_mid = f_start + (f_end - f_start) // 2
+            frame_numbers = sorted({f_start, f_mid, f_end})
+
+    rendered_files = []
+    for frame_num in frame_numbers:
+        scene.frame_set(frame_num)
+        out_file = os.path.join(out_dir, f"frame-{frame_num:04d}.png")
+        scene.render.filepath = out_file
+        bpy.ops.render.render(write_still=True)
+        rendered_files.append(out_file)
+
+    print(
+        "VIDEOCREATOR_BLENDER_JSON:"
+        + json.dumps(
+            {
+                "ok": True,
+                "blenderVersion": bpy.app.version_string,
+                "script": script_path,
+                "outDir": out_dir,
+                "frames": frame_numbers,
+                "renderedFiles": rendered_files,
+                "width": scene.render.resolution_x,
+                "height": scene.render.resolution_y,
+                "engine": scene.render.engine,
+                "engineDetails": engine_details,
             },
             ensure_ascii=False,
         )
@@ -375,6 +734,8 @@ def main():
         cmd_render(args)
     elif args.command == "turntable":
         cmd_turntable(args)
+    elif args.command == "run-script":
+        cmd_run_script(args)
 
 
 if __name__ == "__main__":

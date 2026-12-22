@@ -62,20 +62,21 @@ export type LibraryImportOptions = z.infer<z.ZodObject<typeof libraryImportOptio
   AssetPackOptions;
 
 const actions: Record<PresetSource, string> = {
-  hdri: "import_library_asset → hdriAssetId",
-  audio: "import_library_asset → backgroundAudioAssetId / sfxCues",
-  materials: "import_library_asset(source=models, materialId=id) or select a single map",
-  models: "import_library_asset → modelAssetId, or render_blender_preset → transparent PNG",
-  fonts: "import_library_asset → storyboard.fontAssetId / monoFontAssetId",
-  vectors: "import_library_asset → blueprintAssetId or use pathData with SvgPathDraw",
-  "style-anchors": "import_reference(styleAnchorId=id) or import_library_asset",
+  hdri: "asset_manage(import_library) → hdriAssetId",
+  audio: "asset_manage(import_library) → backgroundAudioAssetId / musicTracks / sfxCues",
+  materials: "asset_manage(import_library, source=models, materialId=id) or select a single map",
+  models:
+    "asset_manage(import_library) → modelAssetId, or modeling MCP render_studio_still → transparent PNG",
+  fonts: "asset_manage(import_library) → storyboard.fontAssetId / monoFontAssetId",
+  vectors: "asset_manage(import_library) → blueprintAssetId or use pathData with SvgPathDraw",
+  "style-anchors": "reference_manage(import, styleAnchorId=id) or asset_manage(import_library)",
   "blender-rigs":
-    "render_blender_preset for a product still, or read the bpy module with includeSource",
-  shots: "apply_shot_preset",
-  luts: "render_final / render_shot_preview with lutId (H.264)",
-  shaders: "render_shader → image or video_clip",
-  "image-templates": "render_image_template → image",
-  manim: "render_manim_scene → video_clip",
+    "modeling MCP render_studio_still for a product still, or read the bpy module with includeSource",
+  shots: "shot_code(apply_preset)",
+  luts: "render_media(final | preview) with lutId (H.264)",
+  shaders: "media_produce(shader) → image or video_clip",
+  "image-templates": "media_produce(image_template) → image",
+  manim: "media_produce(manim) → video_clip",
   workflows: "Inspect dependencies before using optional external ComfyUI",
 };
 

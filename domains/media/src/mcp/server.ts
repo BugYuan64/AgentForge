@@ -4,18 +4,20 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { DomainPluginRegistryFileSchema } from "../../../../platform/config/registryCore.js";
 import {
-  DomainPluginRegistryFileSchema,
-  loadDomainPluginConfig,
-  saveDomainPluginConfig,
-} from "../../../../platform/config/registryCore.js";
+  loadDomainSliceRegistry,
+  saveDomainSliceRegistry,
+} from "../../../../platform/config/registryKernel.js";
 import { ResourceDisabledError } from "../../../../platform/config/runtimeContext.js";
 import {
   CREATION_MODE_ADVISORY,
   CreationProjectSchema,
   CreativeProposalBundleSchema,
+  DirectorModeSchema,
   MetaPromptBriefSchema,
   PlanTaskRecordSchema,
+  PlatformVisualEvidenceBundleSchema,
   ProjectBibleSchema,
   type PromptRefInput,
   type PromptSpecInput,
@@ -31,14 +33,20 @@ import { platformShortId, sha256FileStream } from "../../../../platform/core/has
 import { resolveDomainOutputRoot } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
 import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
+import {
+  dispatchPlatformDirector,
+  dispatchPlatformVisualReview,
+} from "../../../../platform/orchestration/index.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   applyUserStylePack,
   buildMetaPromptExpansionContract,
   evaluateMetaPromptEnrichment,
+  evaluatePromptGate,
 } from "../../../../platform/prompt/methodology.js";
 import { readDomainSkill } from "../../../../platform/skills/loader.js";
 import { PersistedWorkerJobManager } from "../../../../platform/workers/index.js";
+import "../drivers/index.js";
 import { captureUiPage, recordWebScene } from "../image/capture.js";
 import { analyzeAudioTrack, listAvailableTtsVoices, syncAudioTimeline } from "../shared/audio.js";
 import {
@@ -57,7 +65,14 @@ import {
   VisualReviewReportSchema,
 } from "../shared/contracts/index.js";
 import { analyzeStoryboardDirection } from "../shared/directorAdvisories.js";
-import { computeDirectoryHash } from "../shared/hash.js";
+import { computeDirectoryHash, shortId } from "../shared/hash.js";
+import {
+  cropImageAsset,
+  extractVideoFrameAsset,
+  sliceAudioAsset,
+  transcribeAudioAssetAsr,
+  trimVideoAsset,
+} from "../shared/mediaEdit.js";
 import { resolveContainedPath } from "../shared/paths.js";
 import {
   getAllowedCustomShotImports,
@@ -258,6 +273,12 @@ export function createMediaHandlers(options: MediaServerOptions) {
   const readLegacySnapshot = (skipProbes = true) =>
     loadOrCreatePluginRegistry(repoRoot, options.legacyPluginsConfigPath, { skipProbes });
   const readLegacyConfig = () => readLegacySnapshot(true).config;
+  // Plan A: hydrate PlatformConfigContext at boot so Option B enabled=false gates apply on the very first tool call.
+  try {
+    readLegacySnapshot(true);
+  } catch {
+    // Allow isolated temp-dir tests without a registry file to start cleanly.
+  }
 
   const loadEnabledStylePack = (stylePackId?: string) => {
     if (!stylePackId) return undefined;
@@ -266,7 +287,10 @@ export function createMediaHandlers(options: MediaServerOptions) {
     if (!entry.enabled) {
       throw new ResourceDisabledError("promptPacks", stylePackId);
     }
-    const target = resolveContainedPath(repoRoot, entry.rootPath);
+    const target =
+      entry.source === "external_pack" && path.isAbsolute(entry.rootPath)
+        ? entry.rootPath
+        : resolveContainedPath(repoRoot, entry.rootPath);
     const jsonFile = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()
       ? path.join(target, "pack.json")
       : target;
@@ -276,6 +300,42 @@ export function createMediaHandlers(options: MediaServerOptions) {
     if (parsed.success) return parsed.data;
     const userParsed = UserStylePackSchema.safeParse(raw);
     return userParsed.success ? userParsed.data : undefined;
+  };
+
+  const resolveStylePackArg = (args: Record<string, unknown>, fallbackStylePackId?: string) => {
+    if (args.stylePack) {
+      const sp = StylePackSpecSchema.safeParse(args.stylePack);
+      if (sp.success) return sp.data;
+      return UserStylePackSchema.parse(args.stylePack);
+    }
+    const packId =
+      typeof args.stylePackId === "string" && args.stylePackId.trim()
+        ? args.stylePackId.trim()
+        : fallbackStylePackId;
+    return loadEnabledStylePack(packId);
+  };
+
+  const evaluateProjectPromptGate = (
+    projectId: string,
+    mode: "strict" | "advisory",
+    allowOverride = false,
+  ) => {
+    const project = workspace.loadProject(projectId);
+    const effectiveStylePack = loadEnabledStylePack(project.storyboard.stylePackId);
+    const compiled = compileStoryboardShotPrompts(project.storyboard, {
+      references: project.references,
+      stylePack: effectiveStylePack,
+    });
+    const audit = evaluateMetaPromptEnrichment(compiled.spec, compiled.bible, {
+      stylePack: effectiveStylePack,
+    });
+    const gate = evaluatePromptGate(audit, { mode });
+    if (mode === "strict" && !gate.passed && !allowOverride) {
+      throw new Error(
+        `Prompt gate blocked operation on project '${projectId}' (overall=${gate.overallScore}/${gate.minOverallScore}, blockingDimensions=[${gate.blockingDimensions.join(", ")}]): ${gate.blockers.join("; ")} (run prompt_manage(compile_storyboard) and enrich the storyboard, or pass promptGateMode='advisory' / allowGateOverride=true).`,
+      );
+    }
+    return gate;
   };
 
   const summarizeLegacyRegistry = (snapshot: ReturnType<typeof readLegacySnapshot>) => {
@@ -413,7 +473,14 @@ export function createMediaHandlers(options: MediaServerOptions) {
           args.scope === "domain" ||
           (!options.legacyPluginsConfigPath && !args.detail && args.scope !== "registry")
         ) {
-          return { data: loadDomainPluginConfig(configPath) };
+          return {
+            data: loadDomainSliceRegistry({
+              repoRoot,
+              domain: "media",
+              rootConfigPath: options.legacyPluginsConfigPath,
+              fallbackDomainConfigPath: configPath,
+            }),
+          };
         }
         const snapshot = readLegacySnapshot(false);
         return {
@@ -432,6 +499,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
         };
       }
       if (action === "configure") {
+        cachedOrchestrator = undefined;
         if (args.patch && typeof args.patch === "object") {
           const patchPayload = {
             ...(args.patch as Record<string, unknown>),
@@ -459,17 +527,17 @@ export function createMediaHandlers(options: MediaServerOptions) {
         }
         const nextConfig = DomainPluginRegistryFileSchema.parse(args.config);
         return {
-          data: saveDomainPluginConfig({
-            configPath,
+          data: saveDomainSliceRegistry({
+            repoRoot,
+            domain: "media",
             nextConfig,
+            rootConfigPath: options.legacyPluginsConfigPath,
+            fallbackDomainConfigPath: configPath,
             target: args.target === "base" ? "base" : "local",
-            approveEnable: args.approveEnable === true || args.userApprovedEnableToggle === true,
-            reason:
-              typeof args.reason === "string"
-                ? args.reason
-                : typeof args.approvalNote === "string"
-                  ? args.approvalNote
-                  : undefined,
+            approveEnable: args.approveEnable === true,
+            userApprovedEnableToggle: args.userApprovedEnableToggle === true,
+            approvalNote: typeof args.approvalNote === "string" ? args.approvalNote : undefined,
+            reason: typeof args.reason === "string" ? args.reason : undefined,
             auditDir: dataRoot,
           }),
         };
@@ -631,6 +699,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
           args.creationMode === "direct_generate" || args.creationMode === "guided_debug"
             ? args.creationMode
             : undefined;
+        const blankCustom = args.blankCustom === true;
         const created = workspace.createProject({
           id: requestedProjectId,
           projectDir: resolvedRoot.projectDir,
@@ -650,7 +719,10 @@ export function createMediaHandlers(options: MediaServerOptions) {
                 ? undefined
                 : projectKind === "image"
                   ? "motion_poster"
-                  : "product_promo",
+                  : blankCustom
+                    ? "narrative_story"
+                    : "product_promo",
+          blankCustom,
           theme: typeof args.theme === "string" ? (args.theme as any) : undefined,
           aspect: typeof args.aspect === "string" ? (args.aspect as any) : undefined,
           fps: typeof args.fps === "number" ? args.fps : undefined,
@@ -790,17 +862,78 @@ export function createMediaHandlers(options: MediaServerOptions) {
           ),
         };
       }
+      if (action === "dispatch_director") {
+        const directorResult = await dispatchPlatformDirector({
+          repoRoot,
+          dataRoot,
+          projectId: String(args.projectId ?? "media-default"),
+          domain: "media",
+          mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
+          brief: String(args.brief ?? args.notes ?? ""),
+          userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+          model: typeof args.model === "string" ? args.model : undefined,
+          effort: typeof args.effort === "string" ? args.effort : undefined,
+          skills: Array.isArray(args.skills)
+            ? args.skills.filter((s): s is string => typeof s === "string")
+            : undefined,
+          skillSearchRoots: ["host/skills", "domains/media/skills"],
+          dryRun: args.dryRun === true,
+        });
+        return { data: directorResult };
+      }
       throw new Error(`Unknown media_ideation action '${action}'`);
     },
 
     prompt_manage: async (args) => {
       const action = String(args.action ?? "evaluate");
       if (action === "expand_contract") {
-        const brief = MetaPromptBriefSchema.parse(
-          loadJsonArg(args.brief, args.briefFilePath, "brief"),
+        const rawBrief = loadJsonArg<Record<string, unknown>>(
+          args.brief,
+          args.briefFilePath,
+          "brief",
         );
-        const pack = args.stylePack ? UserStylePackSchema.parse(args.stylePack) : undefined;
-        return { data: buildMetaPromptExpansionContract(brief, pack) };
+        const projectIdStr =
+          typeof args.projectId === "string" && args.projectId.trim()
+            ? args.projectId.trim()
+            : undefined;
+        let lockedProposal: Record<string, unknown> | undefined;
+        if (projectIdStr) {
+          const lockedBundle = store
+            .listProposalBundles({ projectId: projectIdStr })
+            .find((b) => Boolean(b.selectedProposalId));
+          if (lockedBundle?.selectedProposalId) {
+            const option = lockedBundle.bundle.proposals.find(
+              (p) => p.id === lockedBundle.selectedProposalId,
+            );
+            if (option) {
+              lockedProposal = {
+                bundleId: lockedBundle.id,
+                selectedProposalId: lockedBundle.selectedProposalId,
+                title: option.title,
+                styleDirection: option.styleDirection,
+                visualWorld: option.visualWorld,
+              };
+            }
+          }
+        }
+        const seededBrief =
+          lockedProposal && !rawBrief.userStyleNotes
+            ? {
+                ...rawBrief,
+                userStyleNotes: `Locked direction '${String(lockedProposal.title)}': ${String(lockedProposal.styleDirection ?? "")}`,
+              }
+            : rawBrief;
+        const brief = MetaPromptBriefSchema.parse(seededBrief);
+        const fallbackPackId =
+          projectIdStr && workspace.projectExists(projectIdStr)
+            ? workspace.loadProject(projectIdStr).storyboard.stylePackId
+            : undefined;
+        const pack = resolveStylePackArg(args, fallbackPackId);
+        const contract = buildMetaPromptExpansionContract(brief, pack);
+        return {
+          data: lockedProposal ? { ...contract, lockedProposal } : contract,
+        };
       }
       if (action === "list") {
         return {
@@ -832,9 +965,17 @@ export function createMediaHandlers(options: MediaServerOptions) {
       if (action === "compile_storyboard") {
         const project = workspace.loadProject(String(args.projectId ?? ""));
         const videoProviders = readLegacyConfig().videoProviders;
-        const effectiveStylePack = args.stylePack
-          ? UserStylePackSchema.parse(args.stylePack)
-          : loadEnabledStylePack(project.storyboard.stylePackId);
+        const effectiveStylePack = resolveStylePackArg(args, project.storyboard.stylePackId);
+        let storyboardTarget = args.target
+          ? TargetCapabilityDescriptorSchema.parse(args.target)
+          : undefined;
+        if (!storyboardTarget && typeof args.videoProviderId === "string") {
+          const provider = videoProviders.find((entry) => entry.id === args.videoProviderId);
+          if (!provider) {
+            throw new Error(`Unknown videoProviderId '${args.videoProviderId}' in videoProviders.`);
+          }
+          storyboardTarget = describeVideoProviderCapabilities(provider);
+        }
         const compiled = compileStoryboardShotPrompts(project.storyboard, {
           references: project.references,
           genreGrammar: Array.isArray(args.genreGrammar) ? (args.genreGrammar as any) : undefined,
@@ -844,27 +985,111 @@ export function createMediaHandlers(options: MediaServerOptions) {
               ? (args.defaultVisualDriver as any)
               : undefined,
           stylePack: effectiveStylePack,
-          target: args.target ? TargetCapabilityDescriptorSchema.parse(args.target) : undefined,
+          target: storyboardTarget,
         });
         const routing = compiled.spec.shots.map((shot) =>
           routeShotVisualDriver(shot, videoProviders),
         );
         const enrichmentAudit = evaluateMetaPromptEnrichment(compiled.spec, compiled.bible, {
           stylePack: effectiveStylePack,
+          requirePerSceneReference: args.requirePerSceneReference !== false,
+          allowCodeOnlyExemption: args.allowCodeOnlyExemption !== false,
         });
+        const gateMode =
+          args.gateMode === "strict" || args.enforceGate === true ? "strict" : "advisory";
+        const gate = evaluatePromptGate(enrichmentAudit, { mode: gateMode });
+        if (gateMode === "strict" && !gate.passed && args.allowGateOverride !== true) {
+          throw new Error(
+            `Prompt gate blocked storyboard '${project.id}' (overall=${gate.overallScore}/${gate.minOverallScore}, blockingDimensions=[${gate.blockingDimensions.join(", ")}]): ${gate.blockers.join("; ")} (enrich the storyboard or pass gateMode='advisory' / allowGateOverride=true).`,
+          );
+        }
+        let persistedCompiledPath: string | undefined;
+        if (args.persist !== false) {
+          const { projectDir } = workspace.getProjectPaths(project.id);
+          const targetFile = resolveContainedPath(projectDir, "prompts/compiled-storyboard.json");
+          fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+          const shotSpecById = new Map(compiled.spec.shots.map((s) => [s.id, s]));
+          const combinedAntiDrift = [
+            ...new Set([
+              ...(compiled.spec.antiDriftNegatives ?? []),
+              ...(compiled.bible?.antiDriftNegatives ?? []),
+              ...(project.storyboard.antiDriftNegatives ?? []),
+              ...(project.storyboard.styleBible?.antiDriftNegatives ?? []),
+            ]),
+          ];
+          const persistedPayload = {
+            compiledAt: new Date().toISOString(),
+            gate,
+            enrichmentAudit,
+            bible: compiled.bible,
+            ...(compiled.storyboardPackage.executionTokens
+              ? { executionTokens: compiled.storyboardPackage.executionTokens }
+              : {}),
+            ...(combinedAntiDrift.length > 0 ? { antiDriftNegatives: combinedAntiDrift } : {}),
+            shots: Object.fromEntries(
+              compiled.shotPackages.map((entry) => {
+                const shotSpec = shotSpecById.get(entry.shotId);
+                return [
+                  entry.shotId,
+                  {
+                    visualDriver: entry.visualDriver,
+                    positivePrompt: entry.compiled.positivePrompt,
+                    negativePrompt: entry.compiled.negativePrompt,
+                    ...(entry.compiled.executionTokens
+                      ? { executionTokens: entry.compiled.executionTokens }
+                      : {}),
+                    ...(shotSpec?.handoff ? { handoff: shotSpec.handoff } : {}),
+                  },
+                ];
+              }),
+            ),
+          };
+          fs.writeFileSync(targetFile, `${JSON.stringify(persistedPayload, null, 2)}\n`, "utf8");
+          const specFile = resolveContainedPath(projectDir, "prompts/compiled-spec.json");
+          fs.writeFileSync(
+            specFile,
+            `${JSON.stringify(
+              {
+                compiledAt: persistedPayload.compiledAt,
+                domain: "video",
+                projectId: project.id,
+                gate,
+                enrichmentAudit,
+                bible: compiled.bible,
+                spec: compiled.spec,
+                positivePrompt: compiled.storyboardPackage.positivePrompt,
+                negativePrompt: compiled.storyboardPackage.negativePrompt,
+                ...(compiled.storyboardPackage.executionTokens
+                  ? { executionTokens: compiled.storyboardPackage.executionTokens }
+                  : {}),
+                ...(combinedAntiDrift.length > 0 ? { antiDriftNegatives: combinedAntiDrift } : {}),
+              },
+              null,
+              2,
+            )}\n`,
+            "utf8",
+          );
+          persistedCompiledPath = targetFile;
+        }
         return {
           data: {
             ...compiled,
             routing,
             enrichmentAudit,
             audit: enrichmentAudit,
+            gate,
+            ...(persistedCompiledPath ? { persistedCompiledPath } : {}),
             ...(effectiveStylePack ? { appliedStylePackId: effectiveStylePack.id } : {}),
           },
         };
       }
 
       const spec = PromptSpecInputSchema.parse(loadJsonArg(args.spec, args.specFilePath, "spec"));
-      const pack = args.stylePack ? UserStylePackSchema.parse(args.stylePack) : undefined;
+      const fallbackStylePackId =
+        typeof args.projectId === "string" && workspace.projectExists(args.projectId.trim())
+          ? workspace.loadProject(args.projectId.trim()).storyboard.stylePackId
+          : undefined;
+      const pack = resolveStylePackArg(args, fallbackStylePackId);
       const baseBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
       const effectiveBible = pack ? applyUserStylePack(baseBible, pack) : baseBible;
       let effectiveTarget = args.target
@@ -881,12 +1106,18 @@ export function createMediaHandlers(options: MediaServerOptions) {
       }
 
       if (action === "evaluate") {
+        const audit = evaluateMetaPromptEnrichment(spec, effectiveBible, {
+          stylePack: pack,
+          requirePerSceneReference: args.requirePerSceneReference !== false,
+          allowCodeOnlyExemption: args.allowCodeOnlyExemption !== false,
+        });
+        const gateMode = args.gateMode === "advisory" ? "advisory" : "strict";
+        const gate = evaluatePromptGate(audit, { mode: gateMode });
         return {
-          data: evaluateMetaPromptEnrichment(spec, effectiveBible, {
-            stylePack: pack,
-            requirePerSceneReference: args.requirePerSceneReference !== false,
-            allowCodeOnlyExemption: args.allowCodeOnlyExemption !== false,
-          }),
+          data: {
+            ...audit,
+            gate,
+          },
         };
       }
       if (action === "compile_spec") {
@@ -899,7 +1130,19 @@ export function createMediaHandlers(options: MediaServerOptions) {
           bible: effectiveBible,
           target: effectiveTarget,
         });
-        const audit = evaluateMetaPromptEnrichment(spec, effectiveBible, { stylePack: pack });
+        const audit = evaluateMetaPromptEnrichment(spec, effectiveBible, {
+          stylePack: pack,
+          requirePerSceneReference: args.requirePerSceneReference !== false,
+          allowCodeOnlyExemption: args.allowCodeOnlyExemption !== false,
+        });
+        const gateMode =
+          args.gateMode === "strict" || args.enforceGate === true ? "strict" : "advisory";
+        const gate = evaluatePromptGate(audit, { mode: gateMode });
+        if (gateMode === "strict" && !gate.passed && args.allowGateOverride !== true) {
+          throw new Error(
+            `Prompt gate blocked prompt_manage(save) (overall=${gate.overallScore}/${gate.minOverallScore}, blockingDimensions=[${gate.blockingDimensions.join(", ")}]): ${gate.blockers.join("; ")} (enrich the spec or pass gateMode='advisory' / allowGateOverride=true).`,
+          );
+        }
         const record = store.savePromptSpec({
           id: typeof args.specId === "string" ? args.specId : platformShortId("spec"),
           projectId: String(args.projectId ?? "media-default"),
@@ -908,7 +1151,51 @@ export function createMediaHandlers(options: MediaServerOptions) {
           spec,
           compiled,
         });
-        return { data: { record, audit, enrichmentAudit: audit } };
+        let persistedSpecPath: string | undefined;
+        if (typeof args.projectId === "string" && args.projectId.trim()) {
+          try {
+            const { projectDir } = workspace.getProjectPaths(args.projectId.trim());
+            if (fs.statSync(projectDir, { throwIfNoEntry: false })?.isDirectory()) {
+              const specFile = resolveContainedPath(projectDir, "prompts/compiled-spec.json");
+              fs.mkdirSync(path.dirname(specFile), { recursive: true });
+              fs.writeFileSync(
+                specFile,
+                `${JSON.stringify(
+                  {
+                    compiledAt: compiled.createdAt,
+                    domain: spec.domain,
+                    projectId: args.projectId.trim(),
+                    specId: record.id,
+                    gate,
+                    enrichmentAudit: audit,
+                    bible: effectiveBible,
+                    spec,
+                    positivePrompt: compiled.positivePrompt,
+                    negativePrompt: compiled.negativePrompt,
+                    ...(compiled.executionTokens
+                      ? { executionTokens: compiled.executionTokens }
+                      : {}),
+                  },
+                  null,
+                  2,
+                )}\n`,
+                "utf8",
+              );
+              persistedSpecPath = specFile;
+            }
+          } catch {
+            // Optional projectDir persistence when projectId is not yet an active video workspace.
+          }
+        }
+        return {
+          data: {
+            record,
+            audit,
+            enrichmentAudit: audit,
+            gate,
+            ...(persistedSpecPath ? { persistedSpecPath } : {}),
+          },
+        };
       }
       throw new Error(`Unknown prompt_manage action '${action}'`);
     },
@@ -961,7 +1248,10 @@ export function createMediaHandlers(options: MediaServerOptions) {
       }
       if (action === "validate") {
         const project = projectId ? workspace.loadProject(projectId) : undefined;
-        const candidate = args.storyboard ?? project?.storyboard;
+        const candidate =
+          args.storyboard !== undefined || typeof args.storyboardFilePath === "string"
+            ? loadJsonArg(args.storyboard, args.storyboardFilePath, "storyboard")
+            : project?.storyboard;
         const parsed = StoryboardSchema.safeParse(candidate);
         return {
           data: parsed.success
@@ -1036,6 +1326,10 @@ export function createMediaHandlers(options: MediaServerOptions) {
             title: typeof args.title === "string" ? args.title : undefined,
             durationInFrames:
               typeof args.durationInFrames === "number" ? args.durationInFrames : undefined,
+            props:
+              args.props && typeof args.props === "object" && !Array.isArray(args.props)
+                ? (args.props as Record<string, unknown>)
+                : undefined,
             allowedImports,
           }),
         };
@@ -1063,7 +1357,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
         return {
           data: importLibraryAsset(workspace, repoRoot, projectId, {
             source: String(args.source ?? "vectors") as any,
-            itemId: String(args.id ?? ""),
+            itemId: String(args.itemId ?? args.id ?? ""),
             assetId: typeof args.assetId === "string" ? args.assetId : undefined,
           } as any),
         };
@@ -1073,6 +1367,93 @@ export function createMediaHandlers(options: MediaServerOptions) {
       }
       if (action === "prune") {
         return { data: workspace.pruneUnusedAssets(projectId) };
+      }
+      if (action === "trim_video") {
+        const result = await trimVideoAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          startSec: typeof args.startSec === "number" ? args.startSec : undefined,
+          endSec: typeof args.endSec === "number" ? args.endSec : undefined,
+          durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
+          cropRect: args.cropRect as any,
+          focalPoint: args.focalPoint as any,
+          width: typeof args.width === "number" ? args.width : undefined,
+          height: typeof args.height === "number" ? args.height : undefined,
+          fps: typeof args.fps === "number" ? args.fps : undefined,
+          mute: args.mute === true,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return { data: result };
+      }
+      if (action === "crop_image") {
+        const result = await cropImageAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          cropRect: args.cropRect as any,
+          focalPoint: args.focalPoint as any,
+          width: typeof args.width === "number" ? args.width : undefined,
+          height: typeof args.height === "number" ? args.height : undefined,
+          format:
+            args.format === "png" || args.format === "jpg" || args.format === "webp"
+              ? args.format
+              : undefined,
+          engine:
+            args.engine === "auto" || args.engine === "ffmpeg" || args.engine === "imagemagick"
+              ? args.engine
+              : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        const cropMime = /\.png$/i.test(result.absolutePath)
+          ? "image/png"
+          : /\.webp$/i.test(result.absolutePath)
+            ? "image/webp"
+            : /\.jpe?g$/i.test(result.absolutePath)
+              ? "image/jpeg"
+              : undefined;
+        return {
+          data: result,
+          inlineImages:
+            args.returnImage !== false && cropMime
+              ? [{ path: result.absolutePath, mimeType: cropMime }]
+              : undefined,
+        };
+      }
+      if (action === "slice_audio") {
+        const result = await sliceAudioAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          startSec: typeof args.startSec === "number" ? args.startSec : undefined,
+          endSec: typeof args.endSec === "number" ? args.endSec : undefined,
+          durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
+          fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : undefined,
+          fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : undefined,
+          gainDb: typeof args.gainDb === "number" ? args.gainDb : undefined,
+          normalize: args.normalize === true,
+          format: args.format === "wav" || args.format === "mp3" ? args.format : undefined,
+          engine:
+            args.engine === "auto" || args.engine === "ffmpeg" || args.engine === "sox"
+              ? args.engine
+              : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return { data: result };
+      }
+      if (action === "extract_frame") {
+        const result = await extractVideoFrameAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          timestampSec: typeof args.timestampSec === "number" ? args.timestampSec : undefined,
+          frame: typeof args.frame === "number" ? args.frame : undefined,
+          fps: typeof args.fps === "number" ? args.fps : undefined,
+          cropRect: args.cropRect as any,
+          focalPoint: args.focalPoint as any,
+          width: typeof args.width === "number" ? args.width : undefined,
+          height: typeof args.height === "number" ? args.height : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: result,
+          inlineImages:
+            args.returnImage !== false
+              ? [{ path: result.absolutePath, mimeType: "image/png" }]
+              : undefined,
+        };
       }
       throw new Error(`Unknown asset_manage action '${action}'`);
     },
@@ -1165,6 +1546,18 @@ export function createMediaHandlers(options: MediaServerOptions) {
             : out,
         };
       }
+      if (action === "transcribe_asr") {
+        const result = await transcribeAudioAssetAsr(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          repoRoot,
+          model: typeof args.model === "string" ? args.model : undefined,
+          language: typeof args.language === "string" ? args.language : undefined,
+          device: typeof args.device === "string" ? args.device : undefined,
+          computeType: typeof args.computeType === "string" ? args.computeType : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return { data: result };
+      }
       throw new Error(`Unknown audio_manage action '${action}'`);
     },
 
@@ -1216,11 +1609,78 @@ export function createMediaHandlers(options: MediaServerOptions) {
                 .join("; ")} (fix the issue or pass allowLintErrors=true to override).`,
             );
           }
-          prompt = compiled.positivePrompt;
-          negativePrompt = negativePrompt ?? (compiled.negativePrompt || undefined);
+          const diffusionDirectives =
+            compiled.executionTokens?.forDiffusion?.conciseStyleDirectives?.filter(Boolean) ?? [];
+          prompt =
+            diffusionDirectives.length > 0 &&
+            !compiled.positivePrompt.includes(diffusionDirectives[0]!)
+              ? `${compiled.positivePrompt}\nStyle directives: ${diffusionDirectives.join(", ")}`
+              : compiled.positivePrompt;
+          const mergedNegatives = [
+            ...new Set(
+              [
+                negativePrompt,
+                compiled.negativePrompt,
+                ...(compiled.executionTokens?.forDiffusion?.antiDriftNegatives ?? []),
+              ]
+                .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+                .flatMap((s) =>
+                  s
+                    .split(",")
+                    .map((p) => p.trim())
+                    .filter(Boolean),
+                ),
+            ),
+          ];
+          negativePrompt = mergedNegatives.length > 0 ? mergedNegatives.join(", ") : undefined;
           if (referenceImages === undefined) {
             const mapped = mapCompiledReferenceBindings(compiled.referenceBindings, rawSpec);
             if (mapped.length > 0) referenceImages = mapped;
+          }
+        }
+        if (!prompt && !args.blueprint && typeof args.shotId === "string" && args.shotId.trim()) {
+          try {
+            const compiledSbPath = resolveContainedPath(
+              workspace.getProjectPaths(projectId).projectDir,
+              "prompts/compiled-storyboard.json",
+            );
+            if (fs.statSync(compiledSbPath, { throwIfNoEntry: false })?.isFile()) {
+              const compiledSb = JSON.parse(fs.readFileSync(compiledSbPath, "utf8")) as {
+                antiDriftNegatives?: string[];
+                executionTokens?: { forDiffusion?: { conciseStyleDirectives?: string[] } };
+                shots?: Record<
+                  string,
+                  {
+                    positivePrompt?: string;
+                    negativePrompt?: string;
+                    executionTokens?: { forDiffusion?: { conciseStyleDirectives?: string[] } };
+                  }
+                >;
+              };
+              const shotEntry = compiledSb.shots?.[args.shotId.trim()];
+              if (shotEntry?.positivePrompt) {
+                const directives =
+                  shotEntry.executionTokens?.forDiffusion?.conciseStyleDirectives ??
+                  compiledSb.executionTokens?.forDiffusion?.conciseStyleDirectives ??
+                  [];
+                prompt =
+                  directives.length > 0
+                    ? `${shotEntry.positivePrompt}\nStyle directives: ${directives.join(", ")}`
+                    : shotEntry.positivePrompt;
+                const mergedNeg = [
+                  ...new Set(
+                    [
+                      negativePrompt,
+                      shotEntry.negativePrompt,
+                      ...(compiledSb.antiDriftNegatives ?? []),
+                    ].filter((s): s is string => typeof s === "string" && s.trim().length > 0),
+                  ),
+                ];
+                negativePrompt = mergedNeg.length > 0 ? mergedNeg.join(", ") : undefined;
+              }
+            }
+          } catch {
+            // Optional fallback to compiled storyboard shot prompt.
           }
         }
         if (!prompt && !args.blueprint) {
@@ -1228,6 +1688,14 @@ export function createMediaHandlers(options: MediaServerOptions) {
             "reference_manage(generate) requires 'prompt', 'blueprint', 'promptSpec', or 'promptSpecId'.",
           );
         }
+        const promptGate =
+          args.promptGateMode === "strict" || args.promptGateMode === "advisory"
+            ? evaluateProjectPromptGate(
+                projectId,
+                args.promptGateMode,
+                args.allowGateOverride === true,
+              )
+            : undefined;
         const effectiveInput = {
           ...(args as Record<string, unknown>),
           prompt,
@@ -1249,7 +1717,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
               )
             : undefined;
         return {
-          data: outcome,
+          data: promptGate ? { ...outcome, promptGate } : outcome,
           inlineImages:
             args.returnImage !== false && previewPath
               ? [{ path: previewPath, mimeType: "image/png" }]
@@ -1369,7 +1837,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
         };
       }
       if (action === "record") {
-        return { data: await recordWebScene(workspace, projectId, args as any) };
+        return { data: await recordWebScene(workspace, projectId, { ...args, repoRoot } as any) };
       }
       throw new Error(`Unknown web_capture action '${action}'`);
     },
@@ -1393,7 +1861,15 @@ export function createMediaHandlers(options: MediaServerOptions) {
         };
       }
       if (action === "shader") {
-        return { data: await renderShader(workspace, repoRoot, projectId, args as any) };
+        const res = await renderShader(workspace, repoRoot, projectId, args as any);
+        const abs = workspace.resolveAssetAbsolutePath(projectId, res.asset.id);
+        return {
+          data: res,
+          inlineImages:
+            args.returnImage !== false && res.asset.kind === "image" && fs.existsSync(abs)
+              ? [{ path: abs, mimeType: "image/png" }]
+              : undefined,
+        };
       }
       if (action === "manim") {
         return { data: await renderManimScene(workspace, repoRoot, projectId, args as any) };
@@ -1432,6 +1908,98 @@ export function createMediaHandlers(options: MediaServerOptions) {
             createdAt: now,
             updatedAt: now,
           });
+          let effectiveDiffPrompt = typeof args.prompt === "string" ? args.prompt : "";
+          let effectiveDiffNegative =
+            typeof args.negativePrompt === "string" ? args.negativePrompt : undefined;
+          const configuredVideoProviders = readLegacyConfig().videoProviders;
+          const activeVideoProvider =
+            typeof args.providerId === "string"
+              ? configuredVideoProviders.find((p) => p.id === args.providerId)
+              : undefined;
+          const diffTarget = activeVideoProvider
+            ? describeVideoProviderCapabilities(activeVideoProvider)
+            : undefined;
+          if (
+            !effectiveDiffPrompt.trim() &&
+            (args.promptSpec || typeof args.promptSpecId === "string")
+          ) {
+            const saved =
+              typeof args.promptSpecId === "string"
+                ? store.getPromptSpec(args.promptSpecId)
+                : undefined;
+            if (typeof args.promptSpecId === "string" && !saved) {
+              throw new Error(`Unknown prompt spec '${args.promptSpecId}'.`);
+            }
+            const rawSpec = args.promptSpec
+              ? PromptSpecInputSchema.parse(args.promptSpec)
+              : saved!.spec;
+            const pack = resolveStylePackArg(
+              args,
+              projectId && workspace.projectExists(projectId)
+                ? workspace.loadProject(projectId).storyboard.stylePackId
+                : undefined,
+            );
+            const baseBible =
+              saved?.bible ??
+              (projectId && workspace.projectExists(projectId)
+                ? styleBibleToProjectBible(workspace.loadProject(projectId).storyboard.styleBible)
+                : undefined);
+            const effectiveBible = pack ? applyUserStylePack(baseBible, pack) : baseBible;
+            const compiled = compilePromptSpec(rawSpec, {
+              bible: effectiveBible,
+              target: diffTarget,
+            });
+            const directives =
+              compiled.executionTokens?.forDiffusion?.conciseStyleDirectives?.filter(Boolean) ?? [];
+            effectiveDiffPrompt =
+              directives.length > 0
+                ? `${compiled.positivePrompt}\nStyle directives: ${directives.join(", ")}`
+                : compiled.positivePrompt;
+            const mergedNeg = [
+              ...new Set(
+                [
+                  effectiveDiffNegative,
+                  compiled.negativePrompt,
+                  ...(compiled.executionTokens?.forDiffusion?.antiDriftNegatives ?? []),
+                ].filter((s): s is string => typeof s === "string" && s.trim().length > 0),
+              ),
+            ];
+            effectiveDiffNegative = mergedNeg.length > 0 ? mergedNeg.join(", ") : undefined;
+          } else if (
+            !effectiveDiffPrompt.trim() &&
+            projectId &&
+            workspace.projectExists(projectId) &&
+            typeof args.shotId === "string"
+          ) {
+            try {
+              const compiledSbPath = resolveContainedPath(
+                workspace.getProjectPaths(projectId).projectDir,
+                "prompts/compiled-storyboard.json",
+              );
+              if (fs.statSync(compiledSbPath, { throwIfNoEntry: false })?.isFile()) {
+                const compiledSb = JSON.parse(fs.readFileSync(compiledSbPath, "utf8")) as {
+                  antiDriftNegatives?: string[];
+                  shots?: Record<string, { positivePrompt?: string; negativePrompt?: string }>;
+                };
+                const shotEntry = compiledSb.shots?.[args.shotId.trim()];
+                if (shotEntry?.positivePrompt) {
+                  effectiveDiffPrompt = shotEntry.positivePrompt;
+                  const mergedNeg = [
+                    ...new Set(
+                      [
+                        effectiveDiffNegative,
+                        shotEntry.negativePrompt,
+                        ...(compiledSb.antiDriftNegatives ?? []),
+                      ].filter((s): s is string => typeof s === "string" && s.trim().length > 0),
+                    ),
+                  ];
+                  effectiveDiffNegative = mergedNeg.length > 0 ? mergedNeg.join(", ") : undefined;
+                }
+              }
+            } catch {
+              // Optional fallback to compiled storyboard shot prompt.
+            }
+          }
           const task = PlanTaskRecordSchema.parse({
             id: platformShortId("task"),
             planId: "plan-direct",
@@ -1442,14 +2010,24 @@ export function createMediaHandlers(options: MediaServerOptions) {
             workspaceKind: "video",
             capability: "video.generate_diffusion",
             parameters: {
-              prompt: String(args.prompt ?? ""),
-              negativePrompt:
-                typeof args.negativePrompt === "string" ? args.negativePrompt : undefined,
+              prompt: effectiveDiffPrompt,
+              negativePrompt: effectiveDiffNegative,
               mode: (typeof args.mode === "string" ? args.mode : "i2v") as VideoGenMode,
               providerId: typeof args.providerId === "string" ? args.providerId : undefined,
               durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
               aspectRatio: typeof args.aspectRatio === "string" ? args.aspectRatio : undefined,
               model: typeof args.model === "string" ? args.model : undefined,
+              seed: typeof args.seed === "number" ? args.seed : undefined,
+              draftOnly: typeof args.draftOnly === "boolean" ? args.draftOnly : undefined,
+              sourceWorkRef:
+                typeof args.sourceWorkRef === "string" ? args.sourceWorkRef : undefined,
+              workflowId: typeof args.workflowId === "string" ? args.workflowId : undefined,
+              referenceUrls:
+                args.referenceUrls &&
+                typeof args.referenceUrls === "object" &&
+                !Array.isArray(args.referenceUrls)
+                  ? args.referenceUrls
+                  : undefined,
               generateAudio:
                 typeof args.generateAudio === "boolean" ? args.generateAudio : undefined,
               outputFilename:
@@ -1628,6 +2206,13 @@ export function createMediaHandlers(options: MediaServerOptions) {
         const rendered = await renderer.renderStoryboardPreviewSheet(projectId, {
           repoRoot,
           scale: typeof args.scale === "number" ? args.scale : 0.45,
+          sampleMode:
+            args.sampleMode === "mid" || args.sampleMode === "tri" || args.sampleMode === "seam"
+              ? args.sampleMode
+              : undefined,
+          columns: typeof args.columns === "number" ? args.columns : undefined,
+          maxShots: typeof args.maxShots === "number" ? args.maxShots : undefined,
+          force: args.force === true,
         });
         return {
           data: rendered,
@@ -1724,15 +2309,124 @@ export function createMediaHandlers(options: MediaServerOptions) {
         };
       }
       if (action === "submit_review") {
-        const reviewInput =
-          args.review && typeof args.review === "object"
-            ? args.review
-            : {
-                verdict: String(args.verdict ?? "pass"),
-                summary: String(args.summary ?? ""),
-                issues: Array.isArray(args.issues) ? args.issues : [],
-                affectedShotIds: Array.isArray(args.affectedShotIds) ? args.affectedShotIds : [],
+        const raw =
+          args.review && typeof args.review === "object" && !Array.isArray(args.review)
+            ? (args.review as Record<string, unknown>)
+            : (args as Record<string, unknown>);
+        const rawVerdict = String(raw.verdict ?? "approve")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s-]+/g, "_");
+        const normalizedVerdict =
+          rawVerdict === "approve" ||
+          rawVerdict === "approved" ||
+          rawVerdict === "pass" ||
+          rawVerdict === "passed" ||
+          rawVerdict === "ok"
+            ? "approve"
+            : rawVerdict === "revise" ||
+                rawVerdict === "fail" ||
+                rawVerdict === "failed" ||
+                rawVerdict === "reject" ||
+                rawVerdict === "rejected" ||
+                rawVerdict === "changes_requested"
+              ? "revise"
+              : raw.verdict;
+        const existingReviews = workspace.listVisualReviews(projectId);
+        const existingMaxRound = existingReviews.reduce(
+          (max, item) => Math.max(max, item.round),
+          0,
+        );
+        const rawAffected = Array.isArray(raw.affectedShotIds)
+          ? raw.affectedShotIds.map((id) => String(id).trim()).filter(Boolean)
+          : undefined;
+        const validCategories = new Set([
+          "layout",
+          "legibility",
+          "timing",
+          "brand",
+          "content",
+          "other",
+        ]);
+        const normalizedIssues = Array.isArray(raw.issues)
+          ? raw.issues.map((entry) => {
+              const item =
+                entry && typeof entry === "object" && !Array.isArray(entry)
+                  ? (entry as Record<string, unknown>)
+                  : { message: String(entry ?? "") };
+              const msg = String(item.message ?? item.description ?? "Visual issue noted")
+                .trim()
+                .slice(0, 300);
+              const rawSev = String(item.severity ?? "suggestion")
+                .trim()
+                .toLowerCase();
+              const severity =
+                rawSev === "blocking" || rawSev === "error" || rawSev === "critical"
+                  ? "blocking"
+                  : "suggestion";
+              const rawCat = String(item.category ?? "other")
+                .trim()
+                .toLowerCase();
+              const category = validCategories.has(rawCat) ? rawCat : "other";
+              const shotId =
+                typeof item.shotId === "string" && item.shotId.trim()
+                  ? item.shotId.trim()
+                  : (rawAffected?.[0] ?? "project");
+              const suggestedFix = String(
+                item.suggestedFix ?? item.fix ?? (msg || "Adjust shot framing or styling"),
+              )
+                .trim()
+                .slice(0, 300);
+              return {
+                shotId,
+                severity,
+                category,
+                message: msg || "Visual issue noted",
+                suggestedFix: suggestedFix || "Adjust shot framing or styling",
               };
+            })
+          : [];
+        const derivedAffectedShotIds = rawAffected ?? [
+          ...new Set(normalizedIssues.map((i) => i.shotId).filter((id) => id !== "project")),
+        ];
+        const summaryText =
+          typeof raw.summary === "string" && raw.summary.trim()
+            ? raw.summary.trim().slice(0, 600)
+            : normalizedVerdict === "approve"
+              ? "Visual review approved."
+              : "Visual review requested revisions.";
+        const reviewInput = {
+          reviewId:
+            typeof raw.reviewId === "string" && raw.reviewId.trim()
+              ? raw.reviewId.trim()
+              : shortId("review"),
+          projectId:
+            typeof raw.projectId === "string" && raw.projectId.trim()
+              ? raw.projectId.trim()
+              : projectId,
+          round:
+            typeof raw.round === "number" && Number.isInteger(raw.round) && raw.round >= 1
+              ? raw.round
+              : existingMaxRound + 1,
+          reviewerExecutor:
+            typeof raw.reviewerExecutor === "string" && raw.reviewerExecutor.trim()
+              ? raw.reviewerExecutor.trim()
+              : typeof raw.reviewer === "string" && raw.reviewer.trim()
+                ? raw.reviewer.trim()
+                : "external_brain",
+          contentHash:
+            typeof raw.contentHash === "string" && raw.contentHash.length === 64
+              ? raw.contentHash
+              : workspace.computeLiveContentHash(projectId),
+          verdict: normalizedVerdict,
+          summary: summaryText,
+          issues: normalizedIssues,
+          affectedShotIds: derivedAffectedShotIds,
+          createdAt:
+            typeof raw.createdAt === "string" && raw.createdAt.trim()
+              ? raw.createdAt.trim()
+              : new Date().toISOString(),
+        };
         const review = VisualReviewReportSchema.parse(reviewInput);
         return { data: workspace.saveVisualReview(projectId, review) };
       }
@@ -1751,6 +2445,73 @@ export function createMediaHandlers(options: MediaServerOptions) {
       if (action === "show_report") {
         return { data: reportBuilder.showReport(projectId) };
       }
+      if (action === "visual_review") {
+        const project = workspace.loadProject(projectId);
+        const dir = workspace.getProjectPaths(projectId).projectDir;
+        const defaultImages: Array<{ path: string; kind: "contact_sheet" | "keyframe" }> = [];
+        let defaultQcPassed: boolean | undefined;
+        try {
+          const shown = qcVerifier.showQc(projectId);
+          defaultQcPassed = shown.report.state === "passed";
+          const sheetPath = path.join(dir, shown.report.contactSheetRelativePath);
+          if (fs.existsSync(sheetPath)) {
+            defaultImages.push({ path: sheetPath, kind: "contact_sheet" });
+          }
+        } catch {
+          // Allow caller-supplied evidence images before full QC exists.
+        }
+        const styleFidelityChecks: string[] = Array.isArray(args.styleFidelityChecks)
+          ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
+          : [];
+        if (styleFidelityChecks.length === 0) {
+          try {
+            const specFile = resolveContainedPath(dir, "prompts/compiled-spec.json");
+            if (fs.statSync(specFile, { throwIfNoEntry: false })?.isFile()) {
+              const parsedSpec = JSON.parse(fs.readFileSync(specFile, "utf8")) as {
+                executionTokens?: {
+                  forVisualReviewer?: {
+                    styleFidelityChecks?: string[];
+                    mustRejectArtifacts?: string[];
+                  };
+                };
+              };
+              const revTokens = parsedSpec.executionTokens?.forVisualReviewer;
+              if (revTokens?.styleFidelityChecks?.length) {
+                styleFidelityChecks.push(...revTokens.styleFidelityChecks);
+              }
+              if (revTokens?.mustRejectArtifacts?.length) {
+                styleFidelityChecks.push(
+                  ...revTokens.mustRejectArtifacts.map((a) => `Reject artifact: ${a}`),
+                );
+              }
+            }
+          } catch {
+            // Optional compiled-spec.json enrichment for visual reviewer.
+          }
+        }
+        const evidence = PlatformVisualEvidenceBundleSchema.parse({
+          domain: "media",
+          projectId,
+          evidenceImages: defaultImages,
+          qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : defaultQcPassed,
+          styleFidelityChecks,
+          ...((args.evidence as Record<string, unknown> | undefined) ?? {}),
+        });
+        const reviewResult = await dispatchPlatformVisualReview({
+          repoRoot,
+          dataRoot,
+          evidence,
+          brief:
+            typeof args.brief === "string"
+              ? args.brief
+              : `Audit video deliverables for project '${project.name}' (${project.storyboard.title}).`,
+          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+          model: typeof args.model === "string" ? args.model : undefined,
+          effort: typeof args.effort === "string" ? args.effort : undefined,
+          dryRun: args.dryRun === true,
+        });
+        return { data: reviewResult };
+      }
       throw new Error(`Unknown qc_and_report action '${action}'`);
     },
 
@@ -1768,9 +2529,18 @@ export function createMediaHandlers(options: MediaServerOptions) {
         };
       }
       if (action === "worker_start") {
+        const projectId = String(args.projectId ?? "");
+        const promptGate =
+          projectId && (args.promptGateMode === "strict" || args.promptGateMode === "advisory")
+            ? evaluateProjectPromptGate(
+                projectId,
+                args.promptGateMode,
+                args.allowGateOverride === true,
+              )
+            : undefined;
         const orch = requireOrchestrator();
         const dispatchOpts = {
-          projectId: String(args.projectId ?? ""),
+          projectId,
           triggeredBy: "external_brain" as const,
           role: String(args.role ?? "shot_coder") as any,
           brief: String(args.taskBrief ?? args.brief ?? ""),
@@ -1797,29 +2567,54 @@ export function createMediaHandlers(options: MediaServerOptions) {
               ? args.includeVideoCreatorMcp
               : undefined,
           autoApply: typeof args.autoApply === "boolean" ? args.autoApply : undefined,
+          smokePreview: typeof args.smokePreview === "boolean" ? args.smokePreview : undefined,
+          maxSelfRepairs: typeof args.maxSelfRepairs === "number" ? args.maxSelfRepairs : undefined,
           timeoutSec: typeof args.timeoutSec === "number" ? args.timeoutSec : undefined,
           idleTimeoutSec: typeof args.idleTimeoutSec === "number" ? args.idleTimeoutSec : undefined,
           dryRun: args.dryRun === true,
         };
         if (args.async === false || args.dryRun === true) {
-          return { data: await orch.dispatchWorker(dispatchOpts) };
+          const result = await orch.dispatchWorker(dispatchOpts);
+          return { data: promptGate ? { ...result, promptGate } : result };
         }
-        return { data: { async: true, job: orch.startWorkerJob(dispatchOpts) } };
+        return {
+          data: {
+            async: true,
+            job: orch.startWorkerJob(dispatchOpts),
+            ...(promptGate ? { promptGate } : {}),
+          },
+        };
       }
       if (action === "worker_batch") {
+        const projectId = String(args.projectId ?? "");
+        const promptGate =
+          projectId && (args.promptGateMode === "strict" || args.promptGateMode === "advisory")
+            ? evaluateProjectPromptGate(
+                projectId,
+                args.promptGateMode,
+                args.allowGateOverride === true,
+              )
+            : undefined;
         const orch = requireOrchestrator();
         const tasks = Array.isArray(args.tasks) ? (args.tasks as any[]) : [];
         const batchOpts = {
-          projectId: String(args.projectId ?? ""),
+          projectId,
           triggeredBy: "external_brain" as const,
           tasks,
           maxConcurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
           dryRun: args.dryRun === true,
         };
         if (args.async === false || args.dryRun === true) {
-          return { data: await orch.dispatchWorkers(batchOpts) };
+          const result = await orch.dispatchWorkers(batchOpts);
+          return { data: promptGate ? { ...result, promptGate } : result };
         }
-        return { data: { async: true, ...orch.startWorkerBatch(batchOpts) } };
+        return {
+          data: {
+            async: true,
+            ...orch.startWorkerBatch(batchOpts),
+            ...(promptGate ? { promptGate } : {}),
+          },
+        };
       }
       if (action === "worker_wait") {
         const ids = Array.isArray(args.jobIds)
@@ -2135,7 +2930,18 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       title: z.string().optional(),
       name: z.string().optional(),
       templateId: z.string().optional(),
-      category: z.string().optional(),
+      blankCustom: z
+        .boolean()
+        .optional()
+        .describe(
+          "Create a clean template-free custom-shot project shell (default 16:9 narrative_story).",
+        ),
+      category: z
+        .string()
+        .optional()
+        .describe(
+          "Video category: product_promo | ui_demo | tech_explainer | data_viz | motion_poster | marketing_batch | narrative_story (alias: narrative_storytelling) | cultural_explainer | cinematic_short.",
+        ),
       theme: z.string().optional(),
       themeOverrides: z.record(z.string(), z.unknown()).optional(),
       aspect: z.string().optional(),
@@ -2162,9 +2968,9 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "media_ideation",
-    "Save, list, inspect, or select persisted CreativeProposalBundle proposals for image or video projects.",
+    "Save, list, inspect, select persisted CreativeProposalBundle proposals, or dispatch single-instance platform Director for image/video projects.",
     z.object({
-      action: z.enum(["save", "get", "list", "select"]).default("list"),
+      action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
       domain: z.enum(["image", "video"]).optional(),
       bundleId: z.string().optional(),
@@ -2173,6 +2979,14 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       bundleFilePath: z.string().optional(),
       selectedProposalId: z.string().optional(),
       notes: z.string().optional(),
+      directorMode: DirectorModeSchema.optional(),
+      brief: z.string().optional(),
+      userStyleNotes: z.string().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      skills: z.array(z.string()).optional(),
+      dryRun: z.boolean().optional(),
     }),
   );
   register(
@@ -2202,6 +3016,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       brief: z.record(z.string(), z.unknown()).optional(),
       briefFilePath: z.string().optional(),
       bible: z.record(z.string(), z.unknown()).optional(),
+      stylePackId: z.string().optional(),
       stylePack: z.record(z.string(), z.unknown()).optional(),
       target: z.record(z.string(), z.unknown()).optional(),
       videoProviderId: z.string().optional(),
@@ -2212,6 +3027,10 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       includeExamplePacks: z.boolean().optional(),
       requirePerSceneReference: z.boolean().optional(),
       allowCodeOnlyExemption: z.boolean().optional(),
+      gateMode: z.enum(["strict", "advisory"]).optional(),
+      enforceGate: z.boolean().optional(),
+      allowGateOverride: z.boolean().optional(),
+      persist: z.boolean().optional(),
     }),
   );
   register(
@@ -2221,7 +3040,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       action: z
         .enum(["get", "replace", "upsert_shot", "delete_shot", "set_props", "validate"])
         .default("get"),
-      projectId: z.string().min(1),
+      projectId: z.string().optional(),
       shotId: z.string().optional(),
       insertIndex: z.number().int().optional(),
       storyboard: z.record(z.string(), z.unknown()).optional(),
@@ -2234,7 +3053,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "shot_code",
-    "Author sandboxed custom Remotion TSX shots (single or batch), shared helper modules, or apply shot presets.",
+    "Author sandboxed custom Remotion TSX shots (single or batch), shared helper modules (.ts or .tsx; JSX auto-detects .tsx when extension is omitted), or apply shot presets.",
     z.object({
       action: z
         .enum(["write_shot", "write_shared", "write_batch", "apply_preset"])
@@ -2253,25 +3072,75 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "asset_manage",
-    "Import local files or media library assets, delete assets, or prune unused assets.",
+    "Import local files or media library assets, perform non-destructive derived edits (trim_video, crop_image, slice_audio, extract_frame -> assets/derived/*), delete assets, or prune unused assets.",
     z.object({
-      action: z.enum(["import", "import_library", "delete", "prune"]).default("import"),
+      action: z
+        .enum([
+          "import",
+          "import_library",
+          "delete",
+          "prune",
+          "trim_video",
+          "crop_image",
+          "slice_audio",
+          "extract_frame",
+        ])
+        .default("import"),
       projectId: z.string().min(1),
       sourcePath: z.string().optional(),
       source: z.string().optional(),
       id: z.string().optional(),
+      itemId: z.string().optional(),
       assetId: z.string().optional(),
+      sourceAssetId: z.string().optional(),
+      outputAssetId: z.string().optional(),
       kind: z.string().optional(),
       filename: z.string().optional(),
+      startSec: z.number().nonnegative().optional(),
+      endSec: z.number().positive().optional(),
+      durationSec: z.number().positive().optional(),
+      timestampSec: z.number().nonnegative().optional(),
+      frame: z.number().int().nonnegative().optional(),
+      fps: z.number().positive().optional(),
+      cropRect: z
+        .object({
+          x: z.number().min(0).max(1),
+          y: z.number().min(0).max(1),
+          width: z.number().gt(0).max(1),
+          height: z.number().gt(0).max(1),
+        })
+        .optional(),
+      focalPoint: z
+        .object({
+          x: z.number().min(0).max(1),
+          y: z.number().min(0).max(1),
+        })
+        .optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
+      fadeInSec: z.number().nonnegative().optional(),
+      fadeOutSec: z.number().nonnegative().optional(),
+      gainDb: z.number().optional(),
+      normalize: z.boolean().optional(),
+      mute: z.boolean().optional(),
+      format: z.enum(["png", "jpg", "webp", "wav", "mp3"]).optional(),
+      engine: z.enum(["auto", "ffmpeg", "imagemagick", "sox"]).optional(),
+      returnImage: z.boolean().optional(),
     }),
   );
   register(
     "audio_manage",
-    "Deterministically analyze audio BPM/beats/drops or synthesize and sync TTS narration/BGM timeline.",
+    "Deterministically analyze audio BPM/beats/drops, transcribe audio via asr-whisper driver, or synthesize and sync TTS narration/BGM timeline.",
     z.object({
-      action: z.enum(["analyze", "sync_timeline"]).default("analyze"),
+      action: z.enum(["analyze", "sync_timeline", "transcribe_asr"]).default("analyze"),
       projectId: z.string().min(1),
       assetId: z.string().optional(),
+      sourceAssetId: z.string().optional(),
+      outputAssetId: z.string().optional(),
+      model: z.string().optional(),
+      language: z.string().optional(),
+      device: z.string().optional(),
+      computeType: z.string().optional(),
       fps: z.number().positive().optional(),
       sensitivity: z.number().positive().optional(),
       paddingSec: z.number().nonnegative().optional(),
@@ -2336,6 +3205,8 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       scale: z.number().positive().optional(),
       notes: z.string().optional(),
       returnImage: z.boolean().optional(),
+      promptGateMode: z.enum(["strict", "advisory", "off"]).optional(),
+      allowGateOverride: z.boolean().optional(),
     }),
   );
   register(
@@ -2346,6 +3217,18 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       projectId: z.string().min(1),
       url: z.string().optional(),
       htmlContent: z.string().optional(),
+      assetId: z.string().optional(),
+      filename: z.string().optional(),
+      kind: z.enum(["ui_capture", "image"]).optional(),
+      waitForSelector: z.string().optional(),
+      waitMs: z.number().int().nonnegative().optional(),
+      fullPage: z.boolean().optional(),
+      actions: z.array(z.record(z.string(), z.unknown())).optional(),
+      localDir: z.string().optional(),
+      entryFile: z.string().optional(),
+      libraryItemId: z.string().optional(),
+      clean: z.boolean().optional(),
+      frameMode: z.enum(["canvas", "page"]).optional(),
       width: z.number().int().positive().optional(),
       height: z.number().int().positive().optional(),
       durationSec: z.number().positive().optional(),
@@ -2366,11 +3249,28 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       imageAssetId: z.string().optional(),
       fontId: z.string().optional(),
       assetId: z.string().optional(),
+      output: z.enum(["image", "video"]).optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
+      fps: z.number().int().positive().optional(),
+      timeSec: z.number().nonnegative().optional(),
+      fromAssetId: z.string().optional(),
+      toAssetId: z.string().optional(),
+      quality: z.enum(["preview", "high"]).optional(),
+      promptSpecId: z.string().optional(),
+      promptSpec: z.record(z.string(), z.unknown()).optional(),
+      stylePackId: z.string().optional(),
+      stylePack: z.record(z.string(), z.unknown()).optional(),
       prompt: z.string().optional(),
       negativePrompt: z.string().optional(),
       mode: z.enum(["t2v", "i2v", "first_last", "full_ref"]).optional(),
       providerId: z.string().optional(),
       model: z.string().optional(),
+      seed: z.number().int().optional(),
+      draftOnly: z.boolean().optional(),
+      sourceWorkRef: z.string().optional(),
+      workflowId: z.string().optional(),
+      referenceUrls: z.record(z.string(), z.string()).optional(),
       durationSec: z.number().positive().optional(),
       aspectRatio: z.string().optional(),
       generateAudio: z.boolean().optional(),
@@ -2393,31 +3293,63 @@ export function createMediaMcpServer(options: MediaServerOptions) {
         .enum(["still", "preview_sheet", "shot", "final", "status", "cancel", "batch"])
         .default("still"),
       projectId: z.string().optional(),
+      projectDir: z.string().optional(),
       shotId: z.string().optional(),
       jobId: z.string().optional(),
       async: z.boolean().optional(),
       frame: z.number().int().nonnegative().optional(),
       scale: z.number().positive().optional(),
+      sampleMode: z.enum(["mid", "tri", "seam"]).optional(),
+      columns: z.number().int().positive().optional(),
+      maxShots: z.number().int().positive().optional(),
+      force: z.boolean().optional(),
       ensureAudioTrack: z.boolean().optional(),
       codec: z.string().optional(),
       normalizeLoudness: z.boolean().optional(),
       lutId: z.string().optional(),
       segmented: z.union([z.boolean(), z.literal("auto")]).optional(),
+      templateId: z.string().optional(),
+      rows: z.array(z.record(z.string(), z.unknown())).optional(),
+      concurrency: z.number().int().positive().optional(),
+      runQc: z.boolean().optional(),
+      theme: z.string().optional(),
+      aspect: z.string().optional(),
+      fps: z.number().int().positive().optional(),
+      outputDir: z.string().optional(),
       returnImage: z.boolean().optional(),
     }),
   );
   register(
     "qc_and_report",
-    "Run machine QC + contact-sheet extraction, inspect keyframes, submit visual reviews, and build/show delivery reports (returns inline 3x2 contact-sheet PNG).",
+    "Run machine QC + contact-sheet extraction, inspect keyframes, dispatch multimodal visual_review, submit visual reviews, and build/show delivery reports (returns inline 3x2 contact-sheet PNG).",
     z.object({
       action: z
-        .enum(["verify_qc", "show_qc", "keyframes", "submit_review", "build_report", "show_report"])
+        .enum([
+          "verify_qc",
+          "show_qc",
+          "keyframes",
+          "visual_review",
+          "submit_review",
+          "build_report",
+          "show_report",
+        ])
         .default("verify_qc"),
       projectId: z.string().min(1),
       sampleMode: z.enum(["even", "uniform", "per_shot"]).optional(),
       requireAudio: z.boolean().optional(),
       cleanupBuild: z.boolean().optional(),
+      evidence: z.record(z.string(), z.unknown()).optional(),
+      brief: z.string().optional(),
+      styleFidelityChecks: z.array(z.string()).optional(),
+      qcPassed: z.boolean().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      dryRun: z.boolean().optional(),
       review: z.record(z.string(), z.unknown()).optional(),
+      reviewId: z.string().optional(),
+      round: z.number().int().positive().optional(),
+      reviewerExecutor: z.string().optional(),
       verdict: z.string().optional(),
       summary: z.string().optional(),
       issues: z.array(z.record(z.string(), z.unknown())).optional(),
@@ -2457,6 +3389,8 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       attachments: z.array(z.string()).optional(),
       includeVideoCreatorMcp: z.boolean().optional(),
       autoApply: z.boolean().optional(),
+      smokePreview: z.boolean().optional(),
+      maxSelfRepairs: z.number().int().min(0).max(1).optional(),
       timeoutSec: z.number().positive().optional(),
       idleTimeoutSec: z.number().positive().optional(),
       async: z.boolean().optional(),
@@ -2479,6 +3413,8 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       outputDir: z.string().optional(),
       projectDir: z.string().optional(),
       requirePassedChecks: z.boolean().optional(),
+      promptGateMode: z.enum(["strict", "advisory", "off"]).optional(),
+      allowGateOverride: z.boolean().optional(),
     }),
   );
 

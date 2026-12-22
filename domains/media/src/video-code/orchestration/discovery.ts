@@ -219,6 +219,9 @@ export function validateAgentsConfig(raw: unknown): AgentsConfig {
   for (const role of WorkerRoleSchema.options) {
     check(`workers.${role}.primary`, config.workers[role].primary);
     check(`workers.${role}.fallback`, config.workers[role].fallback);
+    for (const candidate of config.workers[role].candidates ?? []) {
+      check(`workers.${role}.candidates`, candidate.executorId);
+    }
   }
   return config;
 }

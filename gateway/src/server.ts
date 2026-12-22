@@ -1,14 +1,11 @@
+import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import {
-  checkMagpieAlignment,
-  type MagpieReadOptions,
-  type MagpieSyncTarget,
-} from "../../platform/config/magpieSync.js";
+import { loadRootPluginRegistry, ResourceDisabledError } from "../../platform/config/index.js";
 import { buildMcpErrorResult } from "../../platform/mcp/errorEnvelope.js";
 import { discoverDomainSkills, readDomainSkill } from "../../platform/skills/loader.js";
 
@@ -62,40 +59,6 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
   },
 };
 
-export function defaultMagpieSyncTargets(repoRoot: string): MagpieSyncTarget[] {
-  const root = path.resolve(repoRoot);
-  return [
-    {
-      domain: "modeling",
-      configPath: path.join(root, "domains", "modeling", "modeling.plugins.json"),
-      pool: "modelingTools",
-      resourceId: "sculta-mcp",
-      magpieName: "sculta",
-    },
-    {
-      domain: "media",
-      configPath: path.join(root, "domains", "media", "media.plugins.json"),
-      pool: "browserCapture",
-      resourceId: "playwright-mcp",
-      magpieName: "playwright_local",
-    },
-    {
-      domain: "media",
-      configPath: path.join(root, "domains", "media", "media.plugins.json"),
-      pool: "imageProviders",
-      resourceId: "comfyui-mcp",
-      magpieName: "comfy",
-    },
-    {
-      domain: "media",
-      configPath: path.join(root, "domains", "media", "media.plugins.json"),
-      pool: "videoProviders",
-      resourceId: "comfyui-video-mcp",
-      magpieName: "comfy",
-    },
-  ];
-}
-
 export interface DomainChildHandle {
   client: Client;
   close(): Promise<void>;
@@ -107,8 +70,6 @@ export interface GatewayServerOptions {
   idleTtlMs?: number;
   callTimeoutMs?: number;
   spawnDomainChild?: (domain: GatewayDomain) => Promise<DomainChildHandle>;
-  magpieTargets?: MagpieSyncTarget[];
-  magpieReadOptions?: MagpieReadOptions;
 }
 
 interface ManagedChild {
@@ -121,14 +82,13 @@ interface ManagedChild {
 }
 
 export const GATEWAY_INSTRUCTIONS =
-  "Thin AgentForge router (4 tools) for media, modeling, game, and control. Use domain_discover (list/inspect/evict/magpie_status), domain_call (forwards projectDir & inline PNGs), domain_resource (videocreator://* resources), and domain_skill (in-process SKILL.md). Always pass absolute projectDir on creation/output calls.";
+  "Thin AgentForge router (4 tools) for media, modeling, game, and control. Use domain_discover (list/inspect/evict), domain_call (forwards projectDir & inline PNGs), domain_resource (videocreator://* resources), and domain_skill (in-process SKILL.md). Always pass absolute projectDir on creation/output calls.";
 
 export function createGatewayMcpServer(options: GatewayServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = options.dataRoot ? path.resolve(options.dataRoot) : undefined;
   const idleTtlMs = options.idleTtlMs ?? 10 * 60 * 1000;
   const callTimeoutMs = options.callTimeoutMs ?? 10 * 60 * 1000;
-  const magpieTargets = options.magpieTargets ?? defaultMagpieSyncTargets(repoRoot);
   const children = new Map<GatewayDomain, ManagedChild>();
   const pendingSpawns = new Map<GatewayDomain, Promise<ManagedChild>>();
 
@@ -221,9 +181,9 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_discover",
     {
       description:
-        "List domains (media/modeling/game/control), inspect tools, evict warm child, or check Magpie alignment.",
+        "List domains (media/modeling/game/control), inspect tools, or evict a warm child MCP.",
       inputSchema: z.object({
-        action: z.enum(["list", "inspect", "evict", "magpie_status"]).optional(),
+        action: z.enum(["list", "inspect", "evict"]).optional(),
         domain: GatewayDomainSchema.optional(),
         includeSchemas: z.boolean().optional(),
       }),
@@ -231,13 +191,6 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     async ({ action, domain, includeSchemas }): Promise<CallToolResult> => {
       try {
         const effectiveAction = action ?? (domain ? "inspect" : "list");
-
-        if (effectiveAction === "magpie_status") {
-          const report = checkMagpieAlignment(magpieTargets, options.magpieReadOptions);
-          return {
-            content: [{ type: "text", text: JSON.stringify(report, null, 2) }],
-          };
-        }
 
         if (effectiveAction === "evict") {
           const targets = domain ? [domain] : ([...children.keys()] as GatewayDomain[]);
@@ -405,17 +358,37 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     },
     async ({ domain, skillId, subPath }): Promise<CallToolResult> => {
       try {
+        const disabledSkills = new Set<string>();
+        const rootPluginsPath = path.join(repoRoot, "agentforge.plugins.json");
+        if (fs.existsSync(rootPluginsPath)) {
+          try {
+            const loaded = loadRootPluginRegistry(repoRoot, {
+              configPath: rootPluginsPath,
+              hydrateContext: false,
+            });
+            for (const skill of loaded.config.skills) {
+              if (skill.enabled === false) disabledSkills.add(skill.id);
+            }
+          } catch {
+            // Fall back cleanly if custom test repo has no valid root registry.
+          }
+        }
         const roots = GATEWAY_DOMAINS[domain].skillDirs.map((rel) => path.join(repoRoot, rel));
         if (!skillId) {
-          const skills = discoverDomainSkills(roots).map((s) => ({
-            id: s.id,
-            name: s.name,
-            description: s.description,
-            references: s.references,
-          }));
+          const skills = discoverDomainSkills(roots)
+            .filter((s) => !disabledSkills.has(s.id))
+            .map((s) => ({
+              id: s.id,
+              name: s.name,
+              description: s.description,
+              references: s.references,
+            }));
           return {
             content: [{ type: "text", text: JSON.stringify({ domain, skills }, null, 2) }],
           };
+        }
+        if (disabledSkills.has(skillId.trim())) {
+          throw new ResourceDisabledError("skills", skillId.trim());
         }
         const doc = readDomainSkill(roots, skillId, subPath);
         return {

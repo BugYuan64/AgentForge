@@ -1,5 +1,6 @@
 import path from "node:path";
 import { loadDomainPluginConfig } from "../../../platform/config/registryCore.js";
+import { loadDomainSliceRegistry } from "../../../platform/config/registryKernel.js";
 import { ResourceDisabledError } from "../../../platform/config/runtimeContext.js";
 import {
   type CompanionMcpCallResult,
@@ -11,19 +12,29 @@ import {
 export type ScultaMcpAction = "eval" | "inspect" | "export" | "tx";
 
 /**
- * Resolves the internalized `sculta-mcp` companion configuration from
- * `domains/modeling/modeling.plugins.json` (+ gitignored `.local.json`).
+ * Resolves the internalized `sculta-mcp` companion configuration from the
+ * Plan A single-source root registry (`agentforge.plugins.json` + `.local.json`),
+ * falling back to `domains/modeling/modeling.plugins.json` in standalone deployments
+ * or when an explicit domain configPath is passed.
  * Invokes Sculta strictly across an OS process boundary (stdio MCP) to stay
  * decoupled from external Agent global MCP configs and preserve GPLv3 hygiene.
  */
 export function resolveScultaCompanionEndpoint(
   repoRoot: string,
-  configPath = path.join(repoRoot, "domains/modeling/modeling.plugins.json"),
+  configPath?: string,
 ): CompanionMcpEndpoint {
-  const { config } = loadDomainPluginConfig(configPath);
+  const defaultDomainConfigPath = path.join(repoRoot, "domains/modeling/modeling.plugins.json");
+  const { config, configPath: effectivePath } =
+    configPath && path.resolve(configPath) !== path.resolve(defaultDomainConfigPath)
+      ? loadDomainPluginConfig(configPath)
+      : loadDomainSliceRegistry({
+          repoRoot,
+          domain: "modeling",
+          fallbackDomainConfigPath: defaultDomainConfigPath,
+        });
   const slot = config.pools.modelingTools?.find((entry) => entry.id === "sculta-mcp");
   if (!slot) {
-    throw new Error(`'sculta-mcp' is not configured in ${configPath}`);
+    throw new Error(`'sculta-mcp' is not configured in ${effectivePath}`);
   }
   return {
     id: slot.id,

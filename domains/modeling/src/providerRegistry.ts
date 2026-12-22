@@ -16,6 +16,7 @@ import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
+import { buildResourceProviderFromMeta } from "../../../platform/plugins/capabilityProvider.js";
 import { buildSafeSpawnInvocation } from "../../../platform/workers/processUtils.js";
 import {
   MODELING_PROVIDER_IDS,
@@ -594,10 +595,22 @@ export class ModelingProviderRegistry {
     return MODELING_PROVIDER_IDS.builtin;
   }
 
-  probeAllTools(ctx: ModelingToolProbeContext): AdapterToolProbe[] {
+  probeAllTools(
+    ctx: ModelingToolProbeContext,
+    requiredTools?: ReadonlySet<string>,
+  ): AdapterToolProbe[] {
     const probes = new Map<string, AdapterToolProbe>();
     for (const module of this.modules.values()) {
+      if (
+        requiredTools &&
+        requiredTools.size > 0 &&
+        !module.requiredTools.some((t) => requiredTools.has(t)) &&
+        (!module.toolId || !requiredTools.has(module.toolId))
+      ) {
+        continue;
+      }
       for (const probe of module.probeTools(ctx)) {
+        if (requiredTools && requiredTools.size > 0 && !requiredTools.has(probe.toolId)) continue;
         if (!probes.has(probe.toolId)) probes.set(probe.toolId, probe);
       }
     }
@@ -607,24 +620,26 @@ export class ModelingProviderRegistry {
   toGenerateResourceSet(options?: { isEnabled?: (toolId: string) => boolean }): ResourceSet {
     return {
       ...generateSet,
-      providers: this.list().map((mod) => ({
-        id: mod.providerId,
-        resourceSetId: generateSet.id,
-        name: mod.name,
-        description: mod.description,
-        kind: "adapter",
-        adapterId: "modeling",
-        features: [...mod.features],
-        outputKinds: [...mod.outputKinds],
-        requiredTools: [...mod.requiredTools],
-        optionalTools: [],
-        priority: mod.priority,
-        estimatedCost: mod.estimatedCost,
-        enabled: mod.toolId
-          ? !isToolDisabled(mod.toolId) && (options?.isEnabled?.(mod.toolId) ?? true)
-          : true,
-        notes: "",
-      })),
+      providers: this.list().map((mod) =>
+        buildResourceProviderFromMeta(
+          {
+            id: mod.providerId,
+            domain: "modeling",
+            pool: "modelingTools",
+            resourceSetId: generateSet.id,
+            adapterId: "modeling",
+            name: mod.name,
+            description: mod.description,
+            features: mod.features,
+            outputKinds: mod.outputKinds,
+            requiredTools: mod.requiredTools,
+            priority: mod.priority,
+            estimatedCost: mod.estimatedCost,
+            toolId: mod.toolId,
+          },
+          mod.toolId ? (options?.isEnabled?.(mod.toolId) ?? true) : true,
+        ),
+      ),
     };
   }
 }

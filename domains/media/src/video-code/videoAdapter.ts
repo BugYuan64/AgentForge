@@ -1,4 +1,5 @@
-﻿import { execFile, spawnSync } from "node:child_process";
+﻿import "../drivers/index.js";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -14,6 +15,7 @@ import {
 } from "../../../../platform/config/index.js";
 import {
   type AdapterEnvironmentProbe,
+  type AdapterProbeOptions,
   type AdapterTaskContext,
   type AdapterTaskExecutionResult,
   type AdapterToolProbe,
@@ -35,6 +37,12 @@ import {
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../../platform/core/workspaceRegistry.js";
+import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
+import { buildSafeSpawnInvocation } from "../../../../platform/workers/processUtils.js";
+import {
+  defaultImageProviderRegistry,
+  type ImageProviderRegistry,
+} from "../image/imageProviderRegistry.js";
 import { analyzeAudioTrack, buildFallbackCaptions } from "../shared/audio.js";
 import {
   Model3DShowcasePropsSchema,
@@ -400,21 +408,105 @@ export class VideoDomainAdapter implements DomainAdapter {
       qcVerifier: QcVerifier;
       getPluginRegistryConfig?: () => PluginRegistryConfig;
       ttsProviderRegistry?: TtsProviderRegistry;
+      imageProviderRegistry?: ImageProviderRegistry;
       renderImageTemplateFn?: typeof renderImageTemplate;
       renderManimSceneFn?: typeof renderManimScene;
       generateReferenceFn?: typeof generateReference;
     },
   ) {}
 
-  probe(): AdapterEnvironmentProbe {
-    const requiredTools = [probeTool("ffmpeg"), probeTool("ffprobe")];
-    const optionalTools = [
-      probeChromium(),
-      probeOptionalBinary("manim", "manim"),
-      probeOptionalBinary("edge-tts", "edge-tts"),
-      probeOptionalBinary("kokoro-local", "python"),
-      probeOpenAiTts(),
-    ];
+  probe(options?: AdapterProbeOptions): AdapterEnvironmentProbe {
+    const requested = options?.requiredTools?.length ? new Set(options.requiredTools) : undefined;
+    const include = (toolId: string) => !requested || requested.has(toolId);
+    const requiredTools = (["ffmpeg", "ffprobe"] as const)
+      .filter((id) => include(id))
+      .map((id) => probeTool(id));
+    const optionalTools: AdapterToolProbe[] = [];
+    if (include("chromium")) optionalTools.push(probeChromium());
+    if (include("manim")) optionalTools.push(probeOptionalBinary("manim", "manim"));
+    if (include("edge-tts")) optionalTools.push(probeOptionalBinary("edge-tts", "edge-tts"));
+    if (include("kokoro-local")) {
+      if (isToolDisabled("kokoro-local")) {
+        optionalTools.push({
+          toolId: "kokoro-local",
+          available: false,
+          required: false,
+          detail: "Resource 'kokoro-local' is disabled in plugin registry (enabled: false)",
+        });
+      } else {
+        const scriptPath = path.join(this.deps.repoRoot, "domains/media/tools/kokoro_tts.py");
+        const pyCmd = resolveRuntimeToolCommand("kokoro-local", "python");
+        if (!fs.statSync(scriptPath, { throwIfNoEntry: false })?.isFile()) {
+          optionalTools.push({
+            toolId: "kokoro-local",
+            available: false,
+            required: false,
+            detail: "Kokoro TTS script 'domains/media/tools/kokoro_tts.py' not found.",
+          });
+        } else {
+          const inv = buildSafeSpawnInvocation(pyCmd, [scriptPath, "--probe"]);
+          const res = spawnSync(inv.command, inv.args, {
+            encoding: "utf8",
+            windowsHide: true,
+            windowsVerbatimArguments: inv.windowsVerbatimArguments,
+            timeout: 8_000,
+          });
+          optionalTools.push({
+            toolId: "kokoro-local",
+            available: !res.error && res.status === 0,
+            required: false,
+            resolvedPath: pyCmd,
+            detail:
+              !res.error && res.status === 0
+                ? res.stdout.trim().split(/\r?\n/, 1)[0] || "kokoro-local ready"
+                : (
+                    res.stderr.trim() ||
+                    res.stdout.trim() ||
+                    res.error?.message ||
+                    "kokoro-local unavailable"
+                  ).slice(0, 200),
+          });
+        }
+      }
+    }
+    if (include("openai-tts")) optionalTools.push(probeOpenAiTts());
+    for (const driverId of ["asr-whisper", "imagemagick", "sox"] as const) {
+      if (!requested?.has(driverId)) continue;
+      const driver = defaultToolDriverRegistry.get(driverId);
+      if (!driver) continue;
+      const probed = driver.probe(undefined, { repoRoot: this.deps.repoRoot });
+      if (!("then" in probed)) {
+        optionalTools.push({
+          toolId: driverId,
+          available: probed.available,
+          required: false,
+          resolvedPath: probed.resolvedPath,
+          detail: probed.detail,
+        });
+      }
+    }
+
+    const imageRegistry = this.deps.imageProviderRegistry ?? defaultImageProviderRegistry;
+    const regConfig =
+      this.deps.getPluginRegistryConfig?.() ?? buildDefaultPluginRegistry(this.deps.repoRoot);
+    for (const imgProvider of regConfig.imageProviders) {
+      if (
+        imgProvider.kind === "external_brain_agent" ||
+        imgProvider.kind === "external_agent_import"
+      ) {
+        continue;
+      }
+      if (!include(imgProvider.id)) continue;
+      const probed = imageRegistry.probeProvider(imgProvider, regConfig);
+      optionalTools.push({
+        toolId: imgProvider.id,
+        available: probed.available,
+        required: false,
+        resolvedPath: probed.resolvedCommand,
+        detail: probed.detail,
+      });
+    }
+
     const tools = [...requiredTools, ...optionalTools];
     return {
       adapterId: this.id,
@@ -423,7 +515,7 @@ export class VideoDomainAdapter implements DomainAdapter {
       tools,
       capabilities: this.capabilities(),
       notes:
-        "FFmpeg/FFprobe checked with -version; Chromium, optional Manim, and TTS providers checked cleanly without spawning disabled tools.",
+        "FFmpeg/FFprobe checked with -version; Chromium, optional Manim, TTS, and independent image providers probed cleanly with scoped requiredTools filtering.",
     };
   }
 

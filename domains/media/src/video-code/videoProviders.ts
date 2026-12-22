@@ -1,7 +1,11 @@
-import { isToolDisabled } from "../../../../platform/config/runtimeContext.js";
 import type { ResourceProvider, ResourceSet } from "../../../../platform/contracts/index.js";
-import { allImageProviders, type PluginRegistryConfig } from "../shared/contracts/index.js";
-import { buildDefaultPluginRegistry } from "../shared/pluginRegistry.js";
+import {
+  defaultImageProviderRegistry,
+  IMAGE_REFERENCE_CAPABILITY,
+  IMAGE_REFERENCE_RESOURCE_SET_ID,
+  type ImageProviderRegistry,
+} from "../image/imageProviderRegistry.js";
+import type { PluginRegistryConfig } from "../shared/contracts/index.js";
 import {
   AUDIO_TTS_RESOURCE_SET_ID,
   defaultTtsProviderRegistry,
@@ -18,9 +22,7 @@ export const VIDEO_RESOURCE_SET_IDS = {
   manim: "video.manim",
 } as const;
 
-export const IMAGE_REFERENCE_RESOURCE_SET_ID = "image.generate_reference" as const;
-export const IMAGE_REFERENCE_CAPABILITY = "image.generate_reference" as const;
-export { AUDIO_TTS_RESOURCE_SET_ID };
+export { AUDIO_TTS_RESOURCE_SET_ID, IMAGE_REFERENCE_CAPABILITY, IMAGE_REFERENCE_RESOURCE_SET_ID };
 
 function provider(
   resourceSetId: string,
@@ -196,36 +198,11 @@ export function videoResourceSets(): ResourceSet[] {
   ];
 }
 
-export function imageReferenceResourceSet(config?: PluginRegistryConfig): ResourceSet {
-  const effectiveConfig = config ?? buildDefaultPluginRegistry(".");
-  const providers: ResourceProvider[] = allImageProviders(effectiveConfig).map((entry, index) => ({
-    id: entry.id,
-    resourceSetId: IMAGE_REFERENCE_RESOURCE_SET_ID,
-    name: entry.name,
-    description:
-      entry.purpose?.trim() ||
-      entry.notes?.trim() ||
-      `Reference image generation via '${entry.id}'.`,
-    kind: "adapter",
-    adapterId: "video",
-    features: [...new Set(["image", "reference", entry.kind, ...entry.mediaKinds])],
-    outputKinds: entry.mediaKinds.includes("video") ? ["image_png", "video_clip"] : ["image_png"],
-    requiredTools: [],
-    optionalTools: [],
-    priority: entry.isDefault ? 120 : Math.max(10, 100 - index * 5),
-    estimatedCost: entry.kind === "mcp_tool" ? "medium" : "low",
-    enabled: entry.enabled && !isToolDisabled(entry.id),
-    notes: entry.notes ?? "",
-  }));
-  return {
-    id: IMAGE_REFERENCE_RESOURCE_SET_ID,
-    name: "Reference image generation",
-    description:
-      "Independent image generation providers from imageProviders with explicit per-provider enabled governance.",
-    capability: IMAGE_REFERENCE_CAPABILITY,
-    workspaceKind: "video",
-    providers,
-  };
+export function imageReferenceResourceSet(
+  config?: PluginRegistryConfig,
+  registry: ImageProviderRegistry = defaultImageProviderRegistry,
+): ResourceSet {
+  return registry.toResourceSet(config);
 }
 
 export function audioTtsResourceSet(
@@ -238,6 +215,10 @@ export function audioTtsResourceSet(
 export function projectedMultiProviderResourceSets(
   config?: PluginRegistryConfig,
   ttsRegistry: TtsProviderRegistry = defaultTtsProviderRegistry,
+  imageRegistry: ImageProviderRegistry = defaultImageProviderRegistry,
 ): ResourceSet[] {
-  return [imageReferenceResourceSet(config), audioTtsResourceSet(config, ttsRegistry)];
+  return [
+    imageReferenceResourceSet(config, imageRegistry),
+    audioTtsResourceSet(config, ttsRegistry),
+  ];
 }

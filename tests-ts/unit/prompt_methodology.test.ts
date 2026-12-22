@@ -63,14 +63,14 @@ describe("prompt style and expansion", () => {
 
   it("fits longer style pack entries into the project bible limits", () => {
     const forbiddenPatterns = Array.from({ length: 31 }, (_, i) => `ban-${i}`);
-    const notes = "n".repeat(390);
+    const notes = "n".repeat(1190);
     const bible = ProjectBibleSchema.parse({ forbiddenPatterns, notes });
     const oversized = StylePackSpecSchema.parse({
       ...pack,
       bannedPatterns: ["x".repeat(180), "overflow"],
     });
     const merged = ProjectBibleSchema.parse(applyUserStylePack(bible, oversized));
-    expect(merged.notes).toHaveLength(400);
+    expect(merged.notes).toHaveLength(1200);
     expect(merged.notes).toContain(notes);
     expect(merged.forbiddenPatterns).toHaveLength(32);
     expect(merged.forbiddenPatterns?.slice(0, 31)).toEqual(forbiddenPatterns);

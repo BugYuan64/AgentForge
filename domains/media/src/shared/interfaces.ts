@@ -7,11 +7,11 @@ import type {
   Shot,
   Storyboard,
   ThemeId,
-  VideoCategory,
   VideoCreationMode,
   VisualComparisonReport,
   VisualReviewReport,
 } from "./contracts/index.js";
+import type { VideoCategoryInput } from "./contracts/templates.js";
 
 export interface ProjectPaths {
   projectDir: string;
@@ -33,7 +33,9 @@ export interface CreateProjectOptions {
   id?: string;
   name: string;
   templateId?: string;
-  category?: VideoCategory;
+  /** Create a template-free project shell with one custom shot when no storyboard is supplied. */
+  blankCustom?: boolean;
+  category?: VideoCategoryInput;
   theme?: ThemeId;
   aspect?: AspectPreset;
   fps?: number;
@@ -79,6 +81,9 @@ export interface IVideoWorkspace {
       width?: number;
       height?: number;
       sourceUrl?: string;
+      derivedFromAssetId?: string;
+      editOperation?: string;
+      editParams?: Record<string, unknown>;
     },
   ): { project: ProjectState; asset: AssetRecord };
   writeAssetBuffer(
@@ -92,6 +97,9 @@ export interface IVideoWorkspace {
       width?: number;
       height?: number;
       sourceUrl?: string;
+      derivedFromAssetId?: string;
+      editOperation?: string;
+      editParams?: Record<string, unknown>;
     },
   ): { project: ProjectState; asset: AssetRecord };
   resolveAssetAbsolutePath(projectId: string, assetId: string): string;

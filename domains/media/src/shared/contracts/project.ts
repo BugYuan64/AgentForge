@@ -10,6 +10,7 @@ import { StyleBibleSchema } from "./promptBlueprint.js";
 import { ReferenceArtifactSchema, VisualComparisonReportSchema } from "./reference.js";
 import {
   ComponentIdSchema,
+  normalizedEnum,
   ThemeIdSchema,
   VideoCategorySchema,
   validateComponentProps,
@@ -26,43 +27,85 @@ export const ASPECT_DIMENSIONS: Record<AspectPreset, { width: number; height: nu
   "1:1": { width: 1080, height: 1080 },
 };
 
-export const TransitionTypeSchema = z.enum([
-  "cut",
-  "fade",
-  "slide_left",
-  "zoom",
-  "whip_pan",
-  "flash_cut",
-  "wipe_ink",
-]);
+export const TransitionTypeSchema = normalizedEnum(
+  ["cut", "fade", "slide_left", "zoom", "whip_pan", "flash_cut", "wipe_ink"],
+  {
+    none: "cut",
+    hard_cut: "cut",
+    jump_cut: "cut",
+    dissolve: "fade",
+    crossfade: "fade",
+    cross_dissolve: "fade",
+    wipe: "wipe_ink",
+  },
+);
 export type TransitionType = z.infer<typeof TransitionTypeSchema>;
 
 export const TimingModeSchema = z.enum(["narration", "music_beats", "manual"]);
 export type TimingMode = z.infer<typeof TimingModeSchema>;
 
-export const ShotScaleSchema = z.enum([
-  "extreme_wide",
-  "wide",
-  "medium",
-  "closeup",
-  "extreme_closeup",
-  "top_down",
-]);
+export const ShotScaleSchema = normalizedEnum(
+  [
+    "extreme_wide",
+    "wide",
+    "medium_wide",
+    "medium",
+    "medium_close",
+    "closeup",
+    "extreme_closeup",
+    "top_down",
+  ],
+  {
+    close_up: "closeup",
+    cu: "closeup",
+    extreme_close_up: "extreme_closeup",
+    ecu: "extreme_closeup",
+    medium_closeup: "medium_close",
+    mcu: "medium_close",
+    ms: "medium",
+    medium_shot: "medium",
+    mws: "medium_wide",
+    ws: "wide",
+    long_shot: "wide",
+    full_shot: "wide",
+    ls: "wide",
+    ews: "extreme_wide",
+    establishing: "extreme_wide",
+    overhead: "top_down",
+    birds_eye: "top_down",
+  },
+);
 export type ShotScale = z.infer<typeof ShotScaleSchema>;
 
-export const BeatIntentSchema = z.enum([
-  "hook",
-  "setup",
-  "establish",
-  "escalation",
-  "twist",
-  "freeze",
-  "breathe",
-  "silence",
-  "montage",
-  "drop",
-  "payoff",
-]);
+export const BeatIntentSchema = normalizedEnum(
+  [
+    "hook",
+    "setup",
+    "establish",
+    "escalation",
+    "twist",
+    "freeze",
+    "breathe",
+    "silence",
+    "montage",
+    "drop",
+    "payoff",
+  ],
+  {
+    climax: "payoff",
+    peak: "payoff",
+    resolution: "payoff",
+    outro: "payoff",
+    intro: "hook",
+    opening: "hook",
+    build: "escalation",
+    rising: "escalation",
+    pause: "breathe",
+    rest: "breathe",
+    turn: "twist",
+    reveal: "twist",
+  },
+);
 export type BeatIntent = z.infer<typeof BeatIntentSchema>;
 
 const SfxCueObjectSchema = z.object({
@@ -85,16 +128,32 @@ export const SfxCueSchema = z.preprocess((raw) => {
 }, SfxCueObjectSchema);
 export type SfxCue = z.infer<typeof SfxCueSchema>;
 
-export const MusicTrackSchema = z.object({
-  id: z.string().min(1).max(64).optional(),
-  assetId: z.string().min(1),
-  startFrame: z.number().int().nonnegative().default(0),
-  endFrame: z.number().int().positive().optional(),
-  volume: z.number().min(0).max(2).optional(),
-  fadeInFrames: z.number().int().nonnegative().max(600).optional(),
-  fadeOutFrames: z.number().int().nonnegative().max(600).optional(),
-  loop: z.boolean().optional(),
-});
+export const MusicTrackSchema = z
+  .object({
+    id: z.string().min(1).max(64).optional(),
+    assetId: z.string().min(1),
+    startFrame: z.number().int().nonnegative().default(0),
+    endFrame: z.number().int().positive().optional(),
+    sourceTrimStartSec: z.number().min(0).max(7200).optional(),
+    sourceTrimEndSec: z.number().positive().max(7200).optional(),
+    volume: z.number().min(0).max(2).optional(),
+    fadeInFrames: z.number().int().nonnegative().max(600).optional(),
+    fadeOutFrames: z.number().int().nonnegative().max(600).optional(),
+    fadeInSec: z.number().min(0).max(30).optional(),
+    fadeOutSec: z.number().min(0).max(30).optional(),
+    loop: z.boolean().optional(),
+  })
+  .refine((t) => t.endFrame === undefined || t.endFrame > t.startFrame, {
+    message: "endFrame must be greater than startFrame",
+    path: ["endFrame"],
+  })
+  .refine(
+    (t) => t.sourceTrimEndSec === undefined || t.sourceTrimEndSec > (t.sourceTrimStartSec ?? 0),
+    {
+      message: "sourceTrimEndSec must be greater than sourceTrimStartSec",
+      path: ["sourceTrimEndSec"],
+    },
+  );
 export type MusicTrack = z.infer<typeof MusicTrackSchema>;
 
 export const AudioDuckingCueSchema = z.object({
@@ -271,8 +330,8 @@ const ShotBaseSchema = z.object({
   timingMode: TimingModeSchema.optional(),
   sceneGroup: z.string().min(1).max(64).optional(),
   metaPrompt: z.string().max(2000).optional(),
-  place: z.string().min(1).max(64).optional(),
-  view: z.string().min(1).max(64).optional(),
+  place: z.string().min(1).max(160).optional(),
+  view: z.string().min(1).max(120).optional(),
   shotScale: ShotScaleSchema.optional(),
   cameraAngle: z
     .enum(["eye_level", "low_angle", "high_angle", "dutch", "over_shoulder", "birds_eye"])
@@ -341,6 +400,7 @@ export const StoryboardSchema = z
     showProgressBar: z.boolean().optional(),
     subtitleStyle: SubtitleStyleSchema.optional(),
     styleBible: StyleBibleSchema.optional(),
+    antiDriftNegatives: z.array(z.string().min(1).max(160)).max(32).optional(),
     shots: z.array(ShotSchema).min(1).max(120),
   })
   .superRefine((sb, ctx) => {
@@ -407,6 +467,9 @@ export const AssetRecordSchema = z.object({
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
   sourceUrl: z.string().optional(),
+  derivedFromAssetId: z.string().min(1).max(64).optional(),
+  editOperation: z.string().min(1).max(64).optional(),
+  editParams: z.record(z.string(), z.unknown()).optional(),
   createdAt: z.string(),
 });
 export type AssetRecord = z.infer<typeof AssetRecordSchema>;

@@ -10,6 +10,7 @@ import {
   ASPECT_DIMENSIONS,
   type AssetRecord,
   AssetRecordSchema,
+  type CustomShot,
   ProjectIdSchema,
   type ProjectState,
   ProjectStateSchema,
@@ -22,6 +23,8 @@ import {
   type Storyboard,
   StoryboardSchema,
   TEMPLATE_PRESETS,
+  type VideoCategory,
+  VideoCategorySchema,
   type VisualComparisonReport,
   VisualComparisonReportSchema,
   type VisualReviewReport,
@@ -39,11 +42,19 @@ const CONTENT_HASH_IGNORES = [
   "qc",
   "reports",
   "reviews",
+  "prompts",
   "audio-analysis",
   ".cache",
   ".tmp",
   "state.json",
 ];
+const STARTER_SHOT_SOURCE = `import React from "react";
+import { AbsoluteFill } from "remotion";
+
+export default function Shot01(): React.ReactElement {
+  return <AbsoluteFill style={{ backgroundColor: "#101014" }} />;
+}
+`;
 const MAX_EMBEDDED_ASSET_BYTES = 16 * 1024 * 1024;
 const EMBEDDED_MIME_TYPES = new Map([
   [".png", "image/png"],
@@ -86,6 +97,23 @@ function checkRevision(project: ProjectState, expectedRevision?: number): void {
   if (expectedRevision !== undefined && project.revision !== expectedRevision) {
     throw new RevisionConflictError(project.id, expectedRevision, project.revision);
   }
+}
+
+function resolveTemplatePreset(
+  templateId: string | undefined,
+  category: VideoCategory = "product_promo",
+) {
+  const preset = TEMPLATE_PRESETS.find((entry) =>
+    templateId === undefined ? entry.category === category : entry.id === templateId,
+  );
+  if (!preset) {
+    throw new Error(
+      templateId === undefined
+        ? `No template preset for category '${category}'`
+        : `Unknown template preset '${templateId}'`,
+    );
+  }
+  return preset;
 }
 
 function normalizeFilePath(filename: string): string {
@@ -152,6 +180,8 @@ export class VideoWorkspace implements IVideoWorkspace {
 
   createProject(options: CreateProjectOptions): ProjectState {
     const id = ProjectIdSchema.parse(options.id ?? shortId("project"));
+    const requestedCategory =
+      options.category === undefined ? undefined : VideoCategorySchema.parse(options.category);
     const explicitProjectDir = options.projectDir
       ? resolveUserProjectDir(options.projectDir, { repoRoot: this.repoRoot })
       : undefined;
@@ -177,46 +207,46 @@ export class VideoWorkspace implements IVideoWorkspace {
     const paths = this.getProjectPaths(id);
 
     let storyboard: Storyboard;
+    let starterShot: CustomShot | undefined;
     let templateId = options.templateId;
     if (options.storyboard) {
       storyboard = StoryboardSchema.parse(options.storyboard);
     } else {
-      const category = options.category ?? "product_promo";
-      const fallbackCategory =
-        category === "cultural_explainer"
-          ? "tech_explainer"
-          : category === "narrative_story" || category === "cinematic_short"
-            ? "motion_poster"
-            : undefined;
       const preset =
-        templateId === undefined
-          ? (TEMPLATE_PRESETS.find((entry) => entry.category === category) ??
-            (fallbackCategory
-              ? TEMPLATE_PRESETS.find((entry) => entry.category === fallbackCategory)
-              : undefined))
-          : TEMPLATE_PRESETS.find((entry) => entry.id === templateId);
-      if (!preset) {
-        throw new Error(
-          templateId === undefined
-            ? `No template preset for category '${category}'`
-            : `Unknown template preset '${templateId}'`,
-        );
-      }
-      templateId = preset.id;
+        options.blankCustom === true
+          ? undefined
+          : resolveTemplatePreset(templateId, requestedCategory);
+      templateId = preset?.id;
+      const category = requestedCategory ?? preset?.category ?? "narrative_story";
+      const fps = options.fps ?? preset?.fps ?? 30;
       const isNarrativeCategory =
         category === "narrative_story" ||
         category === "cultural_explainer" ||
         category === "cinematic_short";
+      if (!preset) {
+        starterShot = {
+          id: "shot-01",
+          kind: "custom",
+          customFile: "shots/shot-01.tsx",
+          title: options.name,
+          durationInFrames: fps * 3,
+          transition: "cut",
+          beatIntent: "hook",
+          props: {},
+        };
+      }
       storyboard = StoryboardSchema.parse({
         title: options.name,
-        category: options.category ?? preset.category,
-        theme: options.theme ?? preset.theme,
-        fps: options.fps ?? preset.fps,
-        ...ASPECT_DIMENSIONS[options.aspect ?? preset.aspect],
+        category,
+        theme: options.theme ?? preset?.theme ?? "obsidian-editorial",
+        fps,
+        ...ASPECT_DIMENSIONS[options.aspect ?? preset?.aspect ?? "16:9"],
         ...(isNarrativeCategory
           ? { subtitleStyle: { mode: "cinema_clean", fontFamily: "serif" } }
           : {}),
-        shots: preset.sampleShots.map((shot) => ({ ...shot, kind: "template" })),
+        shots: preset
+          ? preset.sampleShots.map((shot) => ({ ...shot, kind: "template" }))
+          : [starterShot],
       });
     }
 
@@ -251,7 +281,22 @@ export class VideoWorkspace implements IVideoWorkspace {
     for (const directory of directories) {
       fs.mkdirSync(directory, { recursive: true });
     }
-    return this.saveProject(initialState);
+    if (!starterShot) return this.saveProject(initialState);
+
+    const relativePath = starterShot.customFile;
+    const target = resolveContainedPath(paths.projectDir, relativePath);
+    fs.writeFileSync(target, STARTER_SHOT_SOURCE, { flag: "wx" });
+    initialState.customShots[starterShot.id] = {
+      relativePath,
+      sha256: sha256String(STARTER_SHOT_SOURCE),
+      updatedAt: now,
+    };
+    try {
+      return this.saveProject(initialState);
+    } catch (error) {
+      fs.rmSync(target, { force: true });
+      throw error;
+    }
   }
 
   loadProject(projectId: string): ProjectState {
@@ -440,6 +485,9 @@ export class VideoWorkspace implements IVideoWorkspace {
       width: options.width,
       height: options.height,
       sourceUrl: options.sourceUrl,
+      ...(options.derivedFromAssetId ? { derivedFromAssetId: options.derivedFromAssetId } : {}),
+      ...(options.editOperation ? { editOperation: options.editOperation } : {}),
+      ...(options.editParams ? { editParams: options.editParams } : {}),
       createdAt: new Date().toISOString(),
     });
     const index = project.assets.findIndex((entry) => entry.id === id);

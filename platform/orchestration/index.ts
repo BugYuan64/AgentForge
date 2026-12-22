@@ -25,11 +25,13 @@ export * from "./adapterRegistry.js";
 export * from "./bundleBuilder.js";
 export * from "./cliWorkerExecutor.js";
 export * from "./coordinator.js";
+export * from "./expertDispatch.js";
 export * from "./planService.js";
 export * from "./resourceClaims.js";
 export * from "./resourceSetRegistry.js";
 export * from "./scheduler.js";
 export * from "./taskRunner.js";
+export * from "./visualReview.js";
 export * from "./workflowNodeRegistry.js";
 
 export interface PlatformRuntime {

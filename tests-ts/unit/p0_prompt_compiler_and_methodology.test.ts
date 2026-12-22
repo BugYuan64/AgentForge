@@ -484,7 +484,7 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
     expect(merged.notes).toContain("8% perimeter clearance");
     expect(merged.notes).toContain("25% quiet sky band");
     expect(merged.notes).toContain("Inspect closed");
-    expect(merged.notes!.length).toBeLessThanOrEqual(400);
+    expect(merged.notes!.length).toBeLessThanOrEqual(1200);
     expect(merged.forbiddenPatterns).toEqual([
       "glossy plastic shine",
       "floating unsupported panels",
@@ -526,8 +526,8 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
     });
 
     expect(ProjectBibleSchema.parse(bible)).toEqual(bible);
-    expect(bible.notes!.length).toBeLessThanOrEqual(400);
-    expect(bible.worldMedium!.length).toBeLessThanOrEqual(200);
+    expect(bible.notes!.length).toBeLessThanOrEqual(1200);
+    expect(bible.worldMedium!.length).toBeLessThanOrEqual(600);
     expect(bible.soundPalette!.length).toBeLessThanOrEqual(300);
     expect(bible.thematicLens!.length).toBeLessThanOrEqual(240);
     expect(bible.forbiddenPatterns!.length).toBeLessThanOrEqual(32);

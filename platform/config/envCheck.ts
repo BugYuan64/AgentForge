@@ -94,6 +94,13 @@ export function resolveCommandOnPath(command: string): string | undefined {
   }
 }
 
+/** Canonical Godot 4.x semantic version extractor shared across domains and preflight. */
+export function normalizeGodotVersion(raw: string): string | undefined {
+  return /^\s*(4\.\d+(?:\.\d+)?\.(?:stable|dev\d+|alpha\d+|beta\d+|rc\d+))(?=\.|\s|$)/im
+    .exec(raw)?.[1]
+    ?.toLowerCase();
+}
+
 /** Installed official export templates, grouped by their Godot version directory. */
 export function findGodotTemplateVersions(directory: string): string[] {
   const releaseTemplate =

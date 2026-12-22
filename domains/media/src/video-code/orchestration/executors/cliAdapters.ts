@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -14,6 +14,10 @@ import {
   type WorkerAuditSummary,
   type WorkerMcpSpec,
 } from "../../../../../../platform/workers/index.js";
+import {
+  killProcessSignal,
+  terminateProcessTree,
+} from "../../../../../../platform/workers/processUtils.js";
 import type { ExecutorDefinition } from "../../../shared/contracts/index.js";
 import { resolveContainedPath } from "../../../shared/paths.js";
 import {
@@ -27,12 +31,7 @@ import type { IsolatedWorkerBundle } from "../injector.js";
 import { buildRolePrompt, executionFailure, parseRoleOutput } from "./apiAdapter.js";
 import type { IRoleExecutor, RoleExecutionRequest, RoleExecutionResult } from "./types.js";
 
-const orchestratorTools = [
-  "set_shot_props",
-  "write_custom_shot",
-  "render_shot_preview",
-  "submit_review",
-];
+const orchestratorTools = ["storyboard_manage", "shot_code", "render_media", "qc_and_report"];
 
 function resolveModel(def: ExecutorDefinition, req: RoleExecutionRequest): string | undefined {
   const raw = (req.modelOverride ?? def.model)?.trim();
@@ -156,7 +155,9 @@ export function buildGeminiCliArgs(req: RoleExecutionRequest, def: ExecutorDefin
     "Follow the task supplied on stdin.",
     "--output-format",
     "json",
-    ...(allowedMcps.length > 0 ? ["--allowed-mcp-server-names", allowedMcps.join(",")] : []),
+    // An explicit empty allowlist prevents inheriting host MCPs.
+    "--allowed-mcp-server-names",
+    allowedMcps.join(","),
     ...modelArgs(def, req),
     ...def.extraArgs,
   ];
@@ -272,6 +273,32 @@ function readRoleOutputFromDisk(
           },
         };
       }
+      if (req.directorMode === "refine") {
+        const file = path.join(outputDir, "refined-spec.json");
+        if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        const obj = outputObject(parsed);
+        return {
+          outputFilePath: file,
+          payload: {
+            summary: extractedSummary ?? "Authored refined spec via output/refined-spec.json",
+            refinedSpec: (obj?.refinedSpec as Record<string, unknown> | undefined) ?? parsed,
+          },
+        };
+      }
+      if (req.directorMode === "plan") {
+        const file = path.join(outputDir, "plan-draft.json");
+        if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        const obj = outputObject(parsed);
+        return {
+          outputFilePath: file,
+          payload: {
+            summary: extractedSummary ?? "Authored plan draft via output/plan-draft.json",
+            planDraft: obj?.planDraft ?? parsed,
+          },
+        };
+      }
       const file = path.join(outputDir, "storyboard.json");
       if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
       const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -371,29 +398,34 @@ function runChild(
     req.onPid?.(child.pid);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
+    const pid = child.pid;
     let error: string | undefined;
     let stopping = false;
+    let forceKillTimer: NodeJS.Timeout | undefined;
+    const killRemainingGroup = () => {
+      if (pid === undefined) return;
+      try {
+        killProcessSignal(-pid, "SIGKILL");
+      } catch (failure) {
+        error = `${error} (${failure instanceof Error ? failure.message : String(failure)})`;
+      }
+    };
     const stop = (reason: string) => {
       if (stopping) return;
       stopping = true;
       error = reason;
-      const pid = child.pid;
-      if (!pid) return;
-      if (windows) {
-        execFile(
-          "taskkill.exe",
-          ["/pid", String(pid), "/t", "/f"],
-          { timeout: 5_000, windowsHide: true },
-          (failure) => {
-            if (failure) child.kill("SIGKILL");
-          },
-        );
-      } else {
-        try {
-          process.kill(-pid, "SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
+      if (pid === undefined) return;
+      try {
+        terminateProcessTree(pid);
+      } catch (failure) {
+        error = `${reason} (${failure instanceof Error ? failure.message : String(failure)})`;
+      }
+      if (!windows) {
+        // Preserve forced termination if the process group ignores SIGTERM.
+        forceKillTimer = setTimeout(() => {
+          forceKillTimer = undefined;
+          killRemainingGroup();
+        }, 1_000).unref();
       }
     };
     const cancel = () =>
@@ -437,6 +469,10 @@ function runChild(
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (idleTimer) clearTimeout(idleTimer);
+      if (forceKillTimer) {
+        clearTimeout(forceKillTimer);
+        killRemainingGroup();
+      }
       req.signal?.removeEventListener("abort", cancel);
       req.onPid?.(undefined);
       closeLogFd();

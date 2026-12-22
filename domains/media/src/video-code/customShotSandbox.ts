@@ -125,6 +125,25 @@ function forbiddenApiName(node: ts.Node): string | undefined {
   return node.text;
 }
 
+export function containsJsxSyntax(sourceCode: string): boolean {
+  const source = ts.createSourceFile(
+    "SharedModule.tsx",
+    sourceCode,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  function visit(node: ts.Node): boolean {
+    return (
+      ts.isJsxElement(node) ||
+      ts.isJsxSelfClosingElement(node) ||
+      ts.isJsxFragment(node) ||
+      ts.forEachChild(node, visit) === true
+    );
+  }
+  return visit(source);
+}
+
 export function validateCustomShotSource(
   tsxCode: string,
   options?: {
@@ -523,8 +542,6 @@ export async function writeSharedShotModule(
     diagnostics,
   });
   try {
-    const relativePath = assertSharedShotCodePath(moduleName);
-    const project = workspace.loadProject(projectId);
     const diagnostics = validateCustomShotSource(tsxCode, {
       ...options,
       requireComponentExport: false,
@@ -534,6 +551,10 @@ export async function writeSharedShotModule(
       return failure(diagnostics);
     }
 
+    const relativePath = assertSharedShotCodePath(moduleName, {
+      preferTsx: containsJsxSyntax(tsxCode),
+    });
+    const project = workspace.loadProject(projectId);
     const { projectDir } = workspace.getProjectPaths(projectId);
     const target = resolveContainedPath(projectDir, relativePath);
     const existing = fs.lstatSync(target, { throwIfNoEntry: false });

@@ -10,6 +10,10 @@ import {
   type VideoVisualDriver,
 } from "../../../../platform/contracts/index.js";
 import {
+  buildResourceProviderFromMeta,
+  buildResourceSetFromProviders,
+} from "../../../../platform/plugins/capabilityProvider.js";
+import {
   type PluginRegistryConfig,
   type VideoProviderPlugin,
   VideoProviderPluginSchema,
@@ -119,42 +123,47 @@ export function videoDiffusionResourceSet(config?: PluginRegistryConfig): Resour
   const source = config?.videoProviders?.length
     ? config.videoProviders
     : BUILT_IN_VIDEO_PROVIDER_TEMPLATES;
-  const providers: ResourceProvider[] = source.map((entry, index) => ({
-    id: entry.id,
-    resourceSetId: VIDEO_DIFFUSION_RESOURCE_SET_ID,
-    name: entry.name,
-    description:
-      entry.purpose?.trim() || entry.notes?.trim() || `Video generation via '${entry.id}'.`,
-    kind: "adapter",
-    adapterId: VIDEO_DIFFUSION_ADAPTER_ID,
-    features: [
-      ...new Set([
-        "video",
-        "diffusion",
-        entry.kind,
-        ...entry.modes,
-        ...(entry.supportsNativeAudio ? ["native_audio"] : []),
-        ...(entry.supportsDraftToFinal ? ["draft_to_final"] : []),
-        ...(entry.supportsElements ? ["elements"] : []),
-        ...(entry.supportsMotionControl ? ["motion_control"] : []),
-      ]),
-    ],
-    outputKinds: ["video_clip"],
-    requiredTools: [],
-    optionalTools: [],
-    priority: entry.isDefault ? 120 : Math.max(10, 100 - index * 5),
-    estimatedCost: entry.kind === "http_video_api" ? "high" : "medium",
-    enabled: entry.enabled && !isToolDisabled(entry.id),
-    notes: (entry.notes ?? "").slice(0, 300),
-  }));
-  return {
+  const providers: ResourceProvider[] = source.map((entry, index) =>
+    buildResourceProviderFromMeta(
+      {
+        id: entry.id,
+        domain: "media",
+        pool: "videoProviders",
+        resourceSetId: VIDEO_DIFFUSION_RESOURCE_SET_ID,
+        adapterId: VIDEO_DIFFUSION_ADAPTER_ID,
+        name: entry.name,
+        description:
+          entry.purpose?.trim() || entry.notes?.trim() || `Video generation via '${entry.id}'.`,
+        features: [
+          ...new Set([
+            "video",
+            "diffusion",
+            entry.kind,
+            ...entry.modes,
+            ...(entry.supportsNativeAudio ? ["native_audio"] : []),
+            ...(entry.supportsDraftToFinal ? ["draft_to_final"] : []),
+            ...(entry.supportsElements ? ["elements"] : []),
+            ...(entry.supportsMotionControl ? ["motion_control"] : []),
+          ]),
+        ],
+        outputKinds: ["video_clip"],
+        requiredTools: entry.kind === "external_brain_agent" ? [] : [entry.id],
+        priority: entry.isDefault ? 120 : Math.max(10, 100 - index * 5),
+        estimatedCost: entry.kind === "http_video_api" ? "high" : "medium",
+        toolId: entry.id,
+        notes: entry.notes,
+      },
+      entry.enabled,
+    ),
+  );
+  return buildResourceSetFromProviders({
     id: VIDEO_DIFFUSION_RESOURCE_SET_ID,
     name: "Diffusion video generation",
     description: "Generate video clips using the configured videoProviders.",
     capability: VIDEO_DIFFUSION_CAPABILITY,
     workspaceKind: "video",
     providers,
-  };
+  });
 }
 
 export function describeVideoProviderCapabilities(

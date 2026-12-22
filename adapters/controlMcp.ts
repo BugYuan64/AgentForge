@@ -1,13 +1,16 @@
+import "../platform/drivers/index.js";
+import "../domains/media/src/drivers/index.js";
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { computeDirectoryHash } from "../domains/media/src/shared/hash.js";
-import { loadOrCreatePluginRegistry } from "../domains/media/src/shared/pluginRegistry.js";
 import { VideoWorkspace } from "../domains/media/src/shared/workspace.js";
 import { runPreflightCheck } from "../domains/media/src/video-code/orchestration/preflight.js";
 import { QcVerifier } from "../domains/media/src/video-code/qc.js";
 import { VideoRenderer } from "../domains/media/src/video-code/renderer.js";
+import { loadRootPluginRegistry } from "../platform/config/index.js";
+import { PluginRegistryConfigSchema } from "../platform/contracts/index.js";
 import { registerPlatformControlTools } from "../platform/mcp/controlTools.js";
 import { buildMcpErrorResult } from "../platform/mcp/errorEnvelope.js";
 import { createDefaultPlatformRuntime } from "./index.js";
@@ -38,7 +41,12 @@ export function createControlMcpServer(options: ControlMcpServerOptions) {
     renderer,
     qcVerifier,
     getPluginRegistryConfig: () =>
-      loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath, { skipProbes: true }).config,
+      loadRootPluginRegistry(repoRoot, {
+        configPath: pluginsConfigPath,
+        defaultConfig: () =>
+          PluginRegistryConfigSchema.parse({ schemaVersion: 3, mode: "headless_pluggable" }),
+        hydrateContext: true,
+      }).config,
   });
 
   const serverVersion = "0.4.0";
@@ -66,6 +74,7 @@ export function createControlMcpServer(options: ControlMcpServerOptions) {
 
   const registeredTools: string[] = [];
   registerPlatformControlTools(server, platform, {
+    repoRoot,
     registerResources: options.registerResources !== false,
     onToolRegistered: (name) => registeredTools.push(name),
   });

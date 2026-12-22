@@ -9,6 +9,7 @@ import {
   type QcReport,
   QcReportSchema,
   type QcShowResult,
+  type Shot,
   type Storyboard,
   totalStoryboardFrames,
 } from "../shared/contracts/index.js";
@@ -22,6 +23,8 @@ interface ProbeStream {
   codec_name?: string;
   avg_frame_rate?: string;
   r_frame_rate?: string;
+  nb_frames?: string | number;
+  nb_read_frames?: string | number;
   duration?: string;
   width?: number;
   height?: number;
@@ -66,11 +69,15 @@ export function probeMedia(videoPath: string): MediaProbe {
   };
   const video = streams.find((stream) => stream.codec_type === "video");
   const audio = streams.find((stream) => stream.codec_type === "audio");
+  const nbFrames = [video?.nb_frames, video?.nb_read_frames]
+    .map(nonnegative)
+    .find((count) => count !== undefined && Number.isSafeInteger(count) && count > 0);
   return MediaProbeSchema.parse({
     durationSec: nonnegative(format?.duration) ?? nonnegative(video?.duration) ?? 0,
     width: video?.width ?? 0,
     height: video?.height ?? 0,
     fps: frameRate(video?.avg_frame_rate) || frameRate(video?.r_frame_rate),
+    nbFrames,
     videoCodec: video?.codec_name ?? "unknown",
     hasAudio: Boolean(audio),
     audioCodec: audio?.codec_name,
@@ -137,6 +144,67 @@ export function detectSilenceRatio(videoPath: string, durationSec: number): numb
   return detectedRatio(output, /silence_duration:\s*([\d.eE+-]+)/g, durationSec);
 }
 
+export function measureAudioLoudness(
+  videoPath: string,
+): { integratedLufs: number; truePeakDbtp?: number; lra?: number } | undefined {
+  const output = runFfmpeg(
+    ["-i", path.resolve(videoPath), "-af", "ebur128=peak=true", "-vn", "-f", "null", "-"],
+    { log: true },
+  );
+  // The periodic meter readings also contain I and LRA. Only use the final summary.
+  const summaryStart = output.lastIndexOf("Summary:");
+  if (summaryStart < 0) return undefined;
+  const summary = output.slice(summaryStart);
+  const integratedLufs = Number(/I:\s*([-+\d.]+)\s*LUFS/.exec(summary)?.[1]);
+  if (!Number.isFinite(integratedLufs) || integratedLufs <= -70) return undefined;
+  const truePeakDbtp = Number(/Peak:\s*([-+\d.]+)\s*dBFS/.exec(summary)?.[1]);
+  const lra = Number(/LRA:\s*([-+\d.]+)\s*LU/.exec(summary)?.[1]);
+  return {
+    integratedLufs,
+    truePeakDbtp: Number.isFinite(truePeakDbtp) ? truePeakDbtp : undefined,
+    lra: Number.isFinite(lra) ? lra : undefined,
+  };
+}
+
+const dynamicCameraMoves = new Set(["orbit", "crane", "whip_pan", "crash_zoom", "handheld"]);
+const complexMotionCue =
+  /\b(?:3d|blender|flight|flythrough|particle|physics|bezier|spline|trajectory|cloth|fluid)\b|飞行|粒子|物理|轨迹|曲线|3D/i;
+
+export function classifyShotMotionRisk(shot: Shot): {
+  level: "high" | "standard";
+  reasons: string[];
+} {
+  const reasons: string[] = [];
+  if (
+    shot.visualDriver === "diffusion_i2v" ||
+    shot.visualDriver === "diffusion_first_last" ||
+    shot.visualDriver === "diffusion_t2v"
+  ) {
+    reasons.push("diffusion_motion");
+  }
+  if (shot.kind === "template" && shot.componentId === "model_3d_showcase") {
+    reasons.push("3d_showcase_motion");
+  }
+  const moves = [shot.cameraMove, shot.cameraDirection?.cameraMove];
+  if (moves.some((move) => move && dynamicCameraMoves.has(move))) {
+    reasons.push("dynamic_camera_move");
+  }
+  if (complexMotionCue.test([shot.title, shot.notes, shot.metaPrompt].join(" "))) {
+    reasons.push("complex_motion_cue");
+  }
+  return { level: reasons.length ? "high" : "standard", reasons };
+}
+
+function computeEvenSampleTimestamps(durationSec: number, fps: number, count: number): number[] {
+  const lastFrame = fps > 0 ? Math.max(0, Math.floor(durationSec * fps + 0.001) - 1) : undefined;
+  return Array.from({ length: count }, (_, index) => {
+    const fraction = (index + 0.5) / count;
+    return lastFrame === undefined
+      ? fraction * durationSec
+      : Math.round(fraction * lastFrame) / fps;
+  });
+}
+
 export function extractKeyframesAndContactSheet(
   videoPath: string,
   outDir: string,
@@ -148,14 +216,7 @@ export function extractKeyframesAndContactSheet(
   if (!Number.isFinite(durationSec) || durationSec <= 0)
     throw new Error("Keyframes require a positive video duration");
 
-  const fps = probeMedia(videoPath).fps;
-  const lastFrame = fps > 0 ? Math.max(0, Math.floor(durationSec * fps + 0.001) - 1) : undefined;
-  const timestamps = Array.from({ length: count }, (_, index) => {
-    const fraction = (index + 0.5) / count;
-    return lastFrame === undefined
-      ? fraction * durationSec
-      : Math.round(fraction * lastFrame) / fps;
-  });
+  const timestamps = computeEvenSampleTimestamps(durationSec, probeMedia(videoPath).fps, count);
   // For counts above six, choose representative frames across the whole sequence.
   const selection =
     count > 6
@@ -365,10 +426,16 @@ export class QcVerifier {
     const expectedWidth = useRecordedGeometry ? latestFinalRender!.width : storyboard.width;
     const expectedHeight = useRecordedGeometry ? latestFinalRender!.height : storyboard.height;
     const expectedFps = storyboard.fps;
-    const expectedDurationSec = totalStoryboardFrames(storyboard) / expectedFps;
+    const expectedFrames = totalStoryboardFrames(storyboard);
+    const expectedDurationSec = expectedFrames / expectedFps;
+    const highMotionRiskShotIds = storyboard.shots
+      .filter((shot) => classifyShotMotionRisk(shot).level === "high")
+      .map((shot) => shot.id);
     const requireAudio =
       options?.requireAudio ??
       (Boolean(storyboard.backgroundAudioAssetId) ||
+        Boolean(storyboard.musicTracks?.length) ||
+        Boolean(storyboard.sfxCues?.length) ||
         storyboard.shots.some((shot) => Boolean(shot.audioAssetId)));
     const maxBlackFrameRatio = options?.maxBlackFrameRatio ?? 0.35;
     const durationToleranceSec = options?.durationToleranceSec ?? 0.45;
@@ -447,6 +514,19 @@ export class QcVerifier {
       `${probe.durationSec.toFixed(3)}s`,
       "Compare against the sum of storyboard shot durations",
     );
+    if (probe.nbFrames !== undefined && probe.nbFrames > 0) {
+      const frameDifference = Math.abs(probe.nbFrames - expectedFrames);
+      const frameTolerance = Math.max(2, Math.round(expectedFps * durationToleranceSec));
+      addCheck(
+        "frame_count_match",
+        "Frame count",
+        frameDifference <= 1,
+        `${expectedFrames} ± 1 frames`,
+        `${probe.nbFrames} frames`,
+        `Differences above ${frameTolerance} frames block delivery`,
+        frameDifference > frameTolerance ? "blocking" : "warning",
+      );
+    }
     if (requireAudio) {
       addCheck(
         "audio_present",
@@ -478,6 +558,8 @@ export class QcVerifier {
     );
 
     let silentRatio: number | undefined;
+    let loudnessLufs: number | undefined;
+    let truePeakDbtp: number | undefined;
     if (probe.hasAudio) {
       try {
         silentRatio = detectSilenceRatio(videoPath, probe.durationSec);
@@ -501,6 +583,29 @@ export class QcVerifier {
           "warning",
         );
       }
+
+      let loudnessError: string | undefined;
+      try {
+        const loudness = measureAudioLoudness(videoPath);
+        loudnessLufs = loudness?.integratedLufs;
+        truePeakDbtp = loudness?.truePeakDbtp;
+        if (!loudness) loudnessError = "FFmpeg reported no integrated loudness above -70 LUFS";
+      } catch (error) {
+        loudnessError = errorMessage(error);
+      }
+      const peak = truePeakDbtp === undefined ? "" : `, ${truePeakDbtp} dBTP`;
+      addCheck(
+        "audio_loudness_ebur128",
+        "Audio loudness (EBU R128)",
+        loudnessLufs !== undefined &&
+          loudnessLufs >= -32 &&
+          loudnessLufs <= -8 &&
+          (truePeakDbtp === undefined || truePeakDbtp <= 0.5),
+        "-32 to -8 LUFS, true peak ≤ 0.5 dBTP",
+        loudnessLufs === undefined ? "Unavailable" : `${loudnessLufs} LUFS${peak}`,
+        loudnessError ?? "Measured using FFmpeg ebur128 with true peak detection",
+        "warning",
+      );
     }
 
     const contactSheetRelativePath = `qc/${qcId}/contact-sheet.png`;
@@ -508,33 +613,47 @@ export class QcVerifier {
     let keyframeRelativePaths: string[] = [];
     if (!probeError && probe.width > 0 && probe.durationSec > 0) {
       try {
-        let evidence: { keyframePaths: string[]; contactSheetPath: string };
-        if (options?.sampleMode === "per_shot") {
-          const allTimestamps = computePerShotSampleTimestamps(storyboard, probe.durationSec);
-          if (allTimestamps.length <= 18) {
-            evidence = extractKeyframesAtTimestamps(videoPath, outDir, allTimestamps);
-          } else {
-            const sampledIndices = selectStratifiedShotIndices(storyboard, allTimestamps.length);
-            const sampledTimestamps = sampledIndices.map((index) => allTimestamps[index]!);
-            evidence = extractKeyframesAtTimestamps(videoPath, outDir, sampledTimestamps, {
-              maxCols: 6,
-            });
-            fs.writeFileSync(
-              path.join(outDir, "per-shot-sampling.json"),
-              `${JSON.stringify(
-                {
-                  totalShots: allTimestamps.length,
-                  sampledShotIndices: sampledIndices,
-                  sampledTimestampsSec: sampledTimestamps,
-                },
-                null,
-                2,
-              )}\n`,
-              "utf8",
-            );
-          }
-        } else {
-          evidence = extractKeyframesAndContactSheet(videoPath, outDir, probe.durationSec);
+        const fps = Math.max(1, probe.fps || expectedFps);
+        const tailSec = Math.max(0, Math.min(probe.durationSec - 0.8, probe.durationSec - 1 / fps));
+        const perShot = options?.sampleMode === "per_shot";
+        const allTimestamps = perShot
+          ? computePerShotSampleTimestamps(storyboard, probe.durationSec)
+          : computeEvenSampleTimestamps(probe.durationSec, fps, 5);
+        const sampledIndices =
+          allTimestamps.length > 18
+            ? selectStratifiedShotIndices(storyboard, allTimestamps.length)
+            : undefined;
+        const sampledTimestamps =
+          sampledIndices?.map((index) => allTimestamps[index]!) ?? allTimestamps;
+        const lastSec = sampledTimestamps.at(-1);
+        const coversTail = lastSec !== undefined && Math.abs(lastSec - tailSec) <= 0.15;
+        let sheetTimestamps = sampledTimestamps;
+        if (!coversTail) {
+          sheetTimestamps = [...sampledTimestamps, tailSec];
+        } else if (!perShot) {
+          // Redistribute the five even samples to keep six tiles when the last covers the tail.
+          sheetTimestamps = [
+            ...computeEvenSampleTimestamps(tailSec || probe.durationSec, fps, 5),
+            tailSec,
+          ];
+        }
+        const evidence = extractKeyframesAtTimestamps(videoPath, outDir, sheetTimestamps, {
+          maxCols: sampledIndices ? 6 : 3,
+        });
+        if (sampledIndices) {
+          fs.writeFileSync(
+            path.join(outDir, "per-shot-sampling.json"),
+            `${JSON.stringify(
+              {
+                totalShots: allTimestamps.length,
+                sampledShotIndices: sampledIndices,
+                sampledTimestampsSec: sampledTimestamps,
+              },
+              null,
+              2,
+            )}\n`,
+            "utf8",
+          );
         }
         contactSheetSha256 = sha256File(evidence.contactSheetPath).sha256;
         keyframeRelativePaths = evidence.keyframePaths.map((filename) =>
@@ -564,14 +683,19 @@ export class QcVerifier {
       expectedWidth,
       expectedHeight,
       expectedFps,
+      expectedFrames,
       expectedDurationSec,
       requireAudio,
       probe,
       blackFrameRatio,
       silentRatio,
+      loudnessLufs,
+      truePeakDbtp,
       contactSheetRelativePath,
       contactSheetSha256,
       keyframeRelativePaths,
+      tailHoldKeyframeRelativePath: keyframeRelativePaths.at(-1),
+      highMotionRiskShotIds,
       checks,
       state,
       unverifiedItems: [...unverifiedItems],

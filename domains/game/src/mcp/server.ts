@@ -10,22 +10,38 @@ import {
   saveDomainPluginConfig,
 } from "../../../../platform/config/registryCore.js";
 import {
+  hydrateDomainFallbackContext,
+  loadDomainSliceRegistry,
+  saveDomainSliceRegistry,
+} from "../../../../platform/config/registryKernel.js";
+import {
+  isSkillDisabled,
+  ResourceDisabledError,
+} from "../../../../platform/config/runtimeContext.js";
+import {
   CreationProjectSchema,
   CreativeProposalBundleSchema,
+  DirectorModeSchema,
   GamePromptSpecSchema,
   MetaPromptBriefSchema,
   PlanTaskRecordSchema,
+  PlatformVisualEvidenceBundleSchema,
   ProjectBibleSchema,
   UserStylePackSchema,
 } from "../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../platform/core/handoff.js";
 import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
+import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import {
   ProjectRootRegistry,
   resolveDomainOutputRoot,
 } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
 import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
+import {
+  dispatchPlatformDirector,
+  dispatchPlatformVisualReview,
+} from "../../../../platform/orchestration/index.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   applyUserStylePack,
@@ -175,9 +191,30 @@ function makeTempGameTaskContext(
 export function createGameHandlers(options: GameServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = path.resolve(options.dataRoot ?? path.join(repoRoot, "domains/game/.local"));
-  const configPath = path.resolve(
-    options.configPath ?? path.join(repoRoot, "domains/game/game.plugins.json"),
-  );
+  const defaultFallbackConfigPath = path.resolve(repoRoot, "domains/game/game.plugins.json");
+  const explicitCustomConfigPath =
+    options.configPath && path.resolve(options.configPath) !== defaultFallbackConfigPath
+      ? path.resolve(options.configPath)
+      : undefined;
+  const configPath = explicitCustomConfigPath ?? defaultFallbackConfigPath;
+  const loadGameRegistry = () => {
+    if (explicitCustomConfigPath) {
+      const loaded = loadDomainPluginConfig(explicitCustomConfigPath);
+      hydrateDomainFallbackContext(repoRoot, loaded.config);
+      return loaded;
+    }
+    return loadDomainSliceRegistry({
+      repoRoot,
+      domain: "game",
+      fallbackDomainConfigPath: defaultFallbackConfigPath,
+    });
+  };
+  // Plan A: hydrate PlatformConfigContext on boot so Option B enabled=false cannot be bypassed.
+  try {
+    loadGameRegistry();
+  } catch {
+    // Allow isolated temp-dir tests without any registry file to still start cleanly.
+  }
   const skillsRoots = [path.join(repoRoot, "domains/game/skills")];
   fs.mkdirSync(dataRoot, { recursive: true });
   const store = new PlatformStore(dataRoot);
@@ -211,7 +248,7 @@ export function createGameHandlers(options: GameServerOptions) {
 
   const effectiveProbeOptions = (): GodotProbeOptions => {
     if (options.probeOptions) return options.probeOptions;
-    const { config } = loadDomainPluginConfig(configPath);
+    const { config } = loadGameRegistry();
     const godotSlot = config.pools.gameTools?.find((t) => t.id === "godot");
     const templatesSlot = config.pools.gameTools?.find((t) => t.id === "godot-export-templates");
     return {
@@ -246,21 +283,39 @@ export function createGameHandlers(options: GameServerOptions) {
         };
       }
       if (action === "registry") {
-        return { data: loadDomainPluginConfig(configPath) };
+        return { data: loadGameRegistry() };
       }
       if (action === "probe_godot") {
         return { data: probeGodotEnvironment(effectiveProbeOptions()) };
       }
       if (action === "configure") {
         const nextConfig = DomainPluginRegistryFileSchema.parse(args.config);
-        const saved = saveDomainPluginConfig({
-          configPath,
-          nextConfig,
-          target: args.target === "base" ? "base" : "local",
-          approveEnable: args.approveEnable === true,
-          reason: typeof args.reason === "string" ? args.reason : undefined,
-          auditDir: dataRoot,
-        });
+        const saved = explicitCustomConfigPath
+          ? saveDomainPluginConfig({
+              configPath: explicitCustomConfigPath,
+              nextConfig,
+              target: args.target === "base" ? "base" : "local",
+              approveEnable: args.approveEnable === true || args.userApprovedEnableToggle === true,
+              reason:
+                typeof args.reason === "string"
+                  ? args.reason
+                  : typeof args.approvalNote === "string"
+                    ? args.approvalNote
+                    : undefined,
+              auditDir: dataRoot,
+            })
+          : saveDomainSliceRegistry({
+              repoRoot,
+              domain: "game",
+              nextConfig,
+              fallbackDomainConfigPath: defaultFallbackConfigPath,
+              target: args.target === "base" ? "base" : "local",
+              approveEnable: args.approveEnable === true,
+              userApprovedEnableToggle: args.userApprovedEnableToggle === true,
+              approvalNote: typeof args.approvalNote === "string" ? args.approvalNote : undefined,
+              reason: typeof args.reason === "string" ? args.reason : undefined,
+              auditDir: dataRoot,
+            });
         return { data: saved };
       }
       throw new Error(`Unknown game_env action '${action}'`);
@@ -269,13 +324,21 @@ export function createGameHandlers(options: GameServerOptions) {
     game_skills: async (args) => {
       const action = String(args.action ?? "list");
       if (action === "list") {
-        return { data: { skills: discoverDomainSkills(skillsRoots) } };
+        return {
+          data: {
+            skills: discoverDomainSkills(skillsRoots).filter((s) => !isSkillDisabled(s.id)),
+          },
+        };
       }
       if (action === "read") {
+        const skillId = String(args.skillId ?? "game-godot-4");
+        if (isSkillDisabled(skillId)) {
+          throw new ResourceDisabledError("skills", skillId);
+        }
         return {
           data: readDomainSkill(
             skillsRoots,
-            String(args.skillId ?? "game-godot-4"),
+            skillId,
             typeof args.subPath === "string" ? args.subPath : undefined,
           ),
         };
@@ -323,6 +386,26 @@ export function createGameHandlers(options: GameServerOptions) {
           ),
         };
       }
+      if (action === "dispatch_director") {
+        const directorResult = await dispatchPlatformDirector({
+          repoRoot,
+          dataRoot,
+          projectId: String(args.projectId ?? "game-default"),
+          domain: "game",
+          mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
+          brief: String(args.brief ?? args.notes ?? ""),
+          userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+          model: typeof args.model === "string" ? args.model : undefined,
+          effort: typeof args.effort === "string" ? args.effort : undefined,
+          skills: Array.isArray(args.skills)
+            ? args.skills.filter((s): s is string => typeof s === "string")
+            : ["game-godot-4"],
+          skillSearchRoots: ["host/skills", "domains/game/skills"],
+          dryRun: args.dryRun === true,
+        });
+        return { data: directorResult };
+      }
       throw new Error(`Unknown game_ideation action '${action}'`);
     },
 
@@ -359,11 +442,56 @@ export function createGameHandlers(options: GameServerOptions) {
       const baseBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
       const effectiveBible = pack ? applyUserStylePack(baseBible, pack) : baseBible;
 
+      const persistCompiledSpec = (
+        compiled: ReturnType<typeof compilePromptSpec>,
+        specId?: string,
+      ): string => {
+        const rawProjId = String(args.projectId ?? "game-default");
+        const safeProjId =
+          rawProjId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "game-default";
+        const registeredDir = projectRoots.get(rawProjId);
+        const outRoot =
+          (typeof args.projectDir === "string" && args.projectDir.trim()) || registeredDir
+            ? resolveDomainOutputRoot({
+                dataRoot,
+                repoRoot,
+                toolName: "game_prompt",
+                projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+                registeredProjectDir: registeredDir,
+                subDir: "prompts",
+              }).rootDir
+            : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
+        fs.mkdirSync(outRoot, { recursive: true });
+        const specFile = path.join(outRoot, "compiled-spec.json");
+        fs.writeFileSync(
+          specFile,
+          `${JSON.stringify(
+            {
+              compiledAt: compiled.createdAt,
+              domain: "game",
+              projectId: rawProjId,
+              ...(specId ? { specId } : {}),
+              bible: effectiveBible,
+              spec,
+              positivePrompt: compiled.positivePrompt,
+              negativePrompt: compiled.negativePrompt,
+              ...(compiled.executionTokens ? { executionTokens: compiled.executionTokens } : {}),
+            },
+            null,
+            2,
+          )}\n`,
+          "utf8",
+        );
+        return specFile;
+      };
+
       if (action === "evaluate") {
         return { data: evaluateMetaPromptEnrichment(spec, effectiveBible, { stylePack: pack }) };
       }
       if (action === "compile") {
-        return { data: compilePromptSpec(spec, { bible: effectiveBible }) };
+        const compiled = compilePromptSpec(spec, { bible: effectiveBible });
+        const persistedSpecPath = persistCompiledSpec(compiled);
+        return { data: { ...compiled, persistedSpecPath } };
       }
       if (action === "save") {
         const compiled = compilePromptSpec(spec, { bible: effectiveBible });
@@ -376,7 +504,8 @@ export function createGameHandlers(options: GameServerOptions) {
           spec,
           compiled,
         });
-        return { data: { record: saved, audit } };
+        const persistedSpecPath = persistCompiledSpec(compiled, saved.id);
+        return { data: { record: saved, audit, persistedSpecPath } };
       }
       throw new Error(`Unknown game_prompt action '${action}'`);
     },
@@ -551,6 +680,32 @@ export function createGameHandlers(options: GameServerOptions) {
       const projectId = String(args.projectId ?? "");
       const workspaceId = String(args.workspaceId ?? "main");
       const check = String(args.check ?? "workspace_lint");
+      if (check === "visual_review") {
+        const evidence = PlatformVisualEvidenceBundleSchema.parse({
+          domain: "game",
+          projectId: projectId || "game-default",
+          graphicalSessionAvailable:
+            typeof args.graphicalSessionAvailable === "boolean"
+              ? args.graphicalSessionAvailable
+              : undefined,
+          qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
+          styleFidelityChecks: Array.isArray(args.styleFidelityChecks)
+            ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
+            : [],
+          ...((args.evidence as Record<string, unknown> | undefined) ?? {}),
+        });
+        const reviewResult = await dispatchPlatformVisualReview({
+          repoRoot,
+          dataRoot,
+          evidence,
+          brief: typeof args.brief === "string" ? args.brief : undefined,
+          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+          model: typeof args.model === "string" ? args.model : undefined,
+          effort: typeof args.effort === "string" ? args.effort : undefined,
+          dryRun: args.dryRun === true,
+        });
+        return { data: reviewResult };
+      }
       const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
       if (check === "workspace_lint") {
         return { data: { check, root, result: validateGodotWorkspace(root) } };
@@ -708,12 +863,14 @@ export function createGameMcpServer(options: GameServerOptions) {
 
   register(
     "game_env",
-    "Inspect, probe, or configure game.plugins.json (godot, godot-export-templates) with Option B approval lock.",
+    "Inspect, probe, or configure the game slice of root agentforge.plugins.json (fallback: game.plugins.json) with Option B approval lock.",
     z.object({
       action: z.enum(["info", "registry", "probe_godot", "configure"]).default("info"),
       config: z.record(z.string(), z.unknown()).optional(),
       target: z.enum(["local", "base"]).optional(),
       approveEnable: z.boolean().optional(),
+      userApprovedEnableToggle: z.boolean().optional(),
+      approvalNote: z.string().optional(),
       reason: z.string().optional(),
     }),
   );
@@ -728,15 +885,24 @@ export function createGameMcpServer(options: GameServerOptions) {
   );
   register(
     "game_ideation",
-    "Save, list, inspect, or select persisted game creative proposal bundles (CreativeProposalBundle).",
+    "Save, list, inspect, select game proposal bundles, or dispatch single-instance platform Director.",
     z.object({
-      action: z.enum(["save", "get", "list", "select"]).default("list"),
+      action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
       bundleId: z.string().optional(),
       title: z.string().optional(),
       bundle: z.record(z.string(), z.unknown()).optional(),
       selectedProposalId: z.string().optional(),
       notes: z.string().optional(),
+      directorMode: DirectorModeSchema.optional(),
+      brief: z.string().optional(),
+      userStyleNotes: z.string().optional(),
+      entryMode: z.enum(["ideation_then_refine", "direct_refine"]).optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      skills: z.array(z.string()).optional(),
+      dryRun: z.boolean().optional(),
     }),
   );
   register(
@@ -747,6 +913,7 @@ export function createGameMcpServer(options: GameServerOptions) {
         .enum(["evaluate", "compile", "expand_contract", "save", "get", "list"])
         .default("evaluate"),
       projectId: z.string().optional(),
+      projectDir: z.string().optional(),
       specId: z.string().optional(),
       title: z.string().optional(),
       spec: z.record(z.string(), z.unknown()).optional(),
@@ -805,16 +972,31 @@ export function createGameMcpServer(options: GameServerOptions) {
   );
   register(
     "godot_verify",
-    "Run honest Godot verification (workspace_lint, headless_check, visual_capture, export_readiness). Never treats unavailable graphics as passed.",
+    "Run honest Godot verification (workspace_lint, headless_check, visual_capture, export_readiness, visual_review).",
     z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
       check: z
-        .enum(["workspace_lint", "headless_check", "visual_capture", "export_readiness"])
+        .enum([
+          "workspace_lint",
+          "headless_check",
+          "visual_capture",
+          "export_readiness",
+          "visual_review",
+        ])
         .default("workspace_lint"),
       testScript: z.string().optional(),
       scene: z.string().optional(),
+      evidence: z.record(z.string(), z.unknown()).optional(),
+      brief: z.string().optional(),
+      graphicalSessionAvailable: z.boolean().optional(),
+      styleFidelityChecks: z.array(z.string()).optional(),
+      qcPassed: z.boolean().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      dryRun: z.boolean().optional(),
       returnImage: z.boolean().optional(),
     }),
   );
@@ -831,6 +1013,35 @@ export function createGameMcpServer(options: GameServerOptions) {
       projectDir: z.string().optional(),
       title: z.string().optional(),
       outputDir: z.string().optional(),
+    }),
+  );
+
+  server.registerResource(
+    "game-skills",
+    "videocreator://skills",
+    { mimeType: "application/json" },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify((await ctx.handlers.game_skills!({ action: "list" })).data, null, 2),
+        },
+      ],
+    }),
+  );
+  server.registerResource(
+    "game-capabilities",
+    "videocreator://game-capabilities",
+    { mimeType: "application/json" },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify((await ctx.handlers.game_env!({ action: "info" })).data, null, 2),
+        },
+      ],
     }),
   );
 

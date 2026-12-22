@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { atomicWritePlatformFile, resolveContainedPlatformPath } from "../core/paths.js";
+import { assertNoPlaintextSecrets } from "./registryKernel.js";
 
 export const DomainPluginPoolItemSchema = z
   .object({
@@ -130,24 +131,33 @@ export function detectDomainEnableChanges(
   next: DomainPluginRegistryFile,
 ): DomainPendingEnableApproval[] {
   const changes: DomainPendingEnableApproval[] = [];
-  const checkPool = (
+  const checkItems = (
     poolName: string,
-    prevItems: DomainPluginPoolItem[],
-    nextItems: DomainPluginPoolItem[],
+    prevItems: Array<{ id: string; name?: string; enabled?: boolean }>,
+    nextItems: Array<{ id: string; name?: string; enabled?: boolean }>,
   ) => {
     const prevById = new Map(prevItems.map((item) => [item.id, item]));
+    const nextById = new Map(nextItems.map((item) => [item.id, item]));
     for (const item of nextItems) {
-      const wasEnabled = prevById.get(item.id)?.enabled === true;
-      if (item.enabled === true && !wasEnabled) {
+      const prev = prevById.get(item.id);
+      const wasEnabled = prev?.enabled === true;
+      const nowEnabled = item.enabled === true;
+      if (wasEnabled !== nowEnabled) {
         changes.push({ pool: poolName, id: item.id, label: item.name });
+      }
+    }
+    for (const prev of prevItems) {
+      if (!nextById.has(prev.id) && prev.enabled === true) {
+        changes.push({ pool: poolName, id: prev.id, label: prev.name });
       }
     }
   };
   const poolNames = new Set([...Object.keys(previous.pools), ...Object.keys(next.pools)]);
   for (const poolName of poolNames) {
-    checkPool(poolName, previous.pools[poolName] ?? [], next.pools[poolName] ?? []);
+    checkItems(poolName, previous.pools[poolName] ?? [], next.pools[poolName] ?? []);
   }
-  checkPool("promptPacks", previous.promptPacks, next.promptPacks);
+  checkItems("assetPacks", previous.assetPacks, next.assetPacks);
+  checkItems("promptPacks", previous.promptPacks, next.promptPacks);
   return changes;
 }
 
@@ -206,6 +216,7 @@ export function saveDomainPluginConfig(options: {
     localOverridePath,
   } = loadDomainPluginConfig(options.configPath);
   const next = DomainPluginRegistryFileSchema.parse(options.nextConfig);
+  assertNoPlaintextSecrets(next, next.domain);
   const enabledResources = detectDomainEnableChanges(previous, next);
   if (enabledResources.length > 0 && options.approveEnable !== true) {
     throw new DomainResourceEnableApprovalError(enabledResources);

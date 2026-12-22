@@ -10,13 +10,18 @@ import {
   buildAgyIsolationSettings,
   buildClaudeIsolationBundle,
   buildCodexProfileExecArgs,
+  buildSafeSpawnInvocation,
+  defaultRoleExecutorRegistry,
   defaultWorkerCircuitBreaker,
   diffWorkDirFiles,
   executePlatformApiWorker,
   executePlatformDeterministicWorker,
   isProcessAlive,
   killProcessSignal,
+  normalizeExecutorModel,
+  type RoleExecutorRegistry,
   readCodexUserConfigMeta,
+  runRoleExecutor,
   sanitizeWorkerEnv,
   snapshotWorkDirFiles,
   syncCodexWorkerProfile,
@@ -38,7 +43,7 @@ export interface CliWorkerCommandSpec {
   profileName?: string;
   cleanup?: () => void;
   stdinPayload?: string;
-  executorKind?: "codex_cli" | "claude_cli" | "agy_cli" | "gemini_cli";
+  executorKind?: "codex_cli" | "claude_cli" | "agy_cli" | "gemini_cli" | (string & {});
   allowedMcpIds?: string[];
 }
 
@@ -74,51 +79,90 @@ export function readCodexUserMcpServerIds(codexHome?: string): string[] {
   return readCodexUserConfigMeta(codexHome).mcpServers.map((server) => server.id);
 }
 
-function normalizeModel(model?: string): string | undefined {
-  const trimmed = model?.trim();
-  if (!trimmed || trimmed.toLowerCase() === "inherit") return undefined;
-  return trimmed;
-}
-
 export function buildDefaultCliWorkerCommand(
   unit: ScheduledWorkUnit,
   bundle: TaskAttemptBundle,
+  registry: RoleExecutorRegistry = defaultRoleExecutorRegistry,
 ): CliWorkerCommandSpec {
   const { executorId = unit.executorId, model: rawModel, effort } = unit.task.executorPolicy;
-  const model = normalizeModel(rawModel);
+  const model = normalizeExecutorModel(rawModel);
+
+  const readBundledMcps = () => {
+    const { mcpServers } = JSON.parse(fs.readFileSync(bundle.mcpConfigPath, "utf8")) as {
+      mcpServers?: { videocreator?: { command: string; args: string[]; cwd?: string } };
+    };
+    const allowedMcps: NonNullable<Parameters<typeof syncCodexWorkerProfile>[0]>["allowedMcps"] =
+      [];
+    if (mcpServers?.videocreator) {
+      const { command, args, cwd } = mcpServers.videocreator;
+      allowedMcps.push({
+        id: "videocreator_worker",
+        transport: "stdio",
+        command,
+        args,
+        cwd,
+        approvedTools: [...PLATFORM_WORKER_TOOLS],
+      });
+    }
+    // Narrow exception #2: explicitly whitelisted single-purpose deterministic companion MCPs.
+    const rawCompanions = unit.task.parameters.companionMcps;
+    if (Array.isArray(rawCompanions)) {
+      for (const entry of rawCompanions) {
+        if (!entry || typeof entry !== "object") continue;
+        const item = entry as Record<string, unknown>;
+        const id = typeof item.id === "string" ? item.id.trim() : "";
+        const transport = item.transport === "http" ? "http" : "stdio";
+        if (!id || id === "videocreator" || id === "videocreator_worker") continue;
+        if (transport === "http" && typeof item.url === "string" && item.url.trim()) {
+          allowedMcps.push({
+            id,
+            transport: "http",
+            url: item.url.trim(),
+            approvedTools: Array.isArray(item.approvedTools)
+              ? item.approvedTools.filter((t): t is string => typeof t === "string")
+              : [],
+          });
+        } else if (
+          transport === "stdio" &&
+          typeof item.command === "string" &&
+          item.command.trim()
+        ) {
+          allowedMcps.push({
+            id,
+            transport: "stdio",
+            command: item.command.trim(),
+            args: Array.isArray(item.args)
+              ? item.args.filter((a): a is string => typeof a === "string")
+              : [],
+            cwd: typeof item.cwd === "string" ? item.cwd : undefined,
+            approvedTools: Array.isArray(item.approvedTools)
+              ? item.approvedTools.filter((t): t is string => typeof t === "string")
+              : [],
+          });
+        }
+      }
+    }
+    return { mcpServers, allowedMcps };
+  };
 
   switch (executorId) {
     case "codex":
     case "codex-cli": {
-      const { mcpServers } = JSON.parse(fs.readFileSync(bundle.mcpConfigPath, "utf8")) as {
-        mcpServers: { videocreator: { command: string; args: string[]; cwd?: string } };
-      };
-      const { command, args, cwd } = mcpServers.videocreator;
+      const { allowedMcps } = readBundledMcps();
       const profile = syncCodexWorkerProfile({
         profileBaseName: "vc-worker",
         memories: false,
         omitSkillDescriptions: true,
         approvalPolicy: "never",
-        allowedMcps: [
-          {
-            id: "videocreator_worker",
-            transport: "stdio",
-            command,
-            args,
-            cwd,
-            approvedTools: [...PLATFORM_WORKER_TOOLS],
-          },
-        ],
+        allowedMcps,
       });
-      const effectiveServerId =
-        profile.effectiveMcpIds.videocreator_worker ?? "videocreator_worker";
       return {
         command: "codex",
         cwd: bundle.workDir,
         profileName: profile.profileName,
         cleanup: profile.cleanup,
         executorKind: "codex_cli",
-        allowedMcpIds: [effectiveServerId],
+        allowedMcpIds: Object.values(profile.effectiveMcpIds),
         args: buildCodexProfileExecArgs({
           workDir: bundle.workDir,
           profileName: profile.profileName,
@@ -130,28 +174,23 @@ export function buildDefaultCliWorkerCommand(
     }
     case "claude":
     case "claude-cli": {
-      const { mcpServers } = JSON.parse(fs.readFileSync(bundle.mcpConfigPath, "utf8")) as {
-        mcpServers: { videocreator: { command: string; args: string[]; cwd?: string } };
-      };
-      const { command, args, cwd } = mcpServers.videocreator;
+      const { mcpServers, allowedMcps } = readBundledMcps();
+      const hasVc = Boolean(mcpServers?.videocreator);
+      const claudeMcps = allowedMcps.map((entry) =>
+        entry.id === "videocreator_worker" ? { ...entry, id: "videocreator" } : entry,
+      );
       const claudeBundle = buildClaudeIsolationBundle(
         {
           model,
           effort,
-          allowedMcps: [
-            {
-              id: "videocreator",
-              transport: "stdio",
-              command,
-              args,
-              cwd,
-            },
-          ],
+          allowedMcps: claudeMcps,
         },
         bundle.workDir,
         {
           disableBuiltins: true,
-          allowedTools: PLATFORM_WORKER_TOOLS.map((name) => `mcp__videocreator__${name}`),
+          allowedTools: hasVc
+            ? PLATFORM_WORKER_TOOLS.map((name) => `mcp__videocreator__${name}`)
+            : [],
         },
       );
       return {
@@ -160,6 +199,28 @@ export function buildDefaultCliWorkerCommand(
         executorKind: "claude_cli",
         allowedMcpIds: claudeBundle.allowedMcpIds,
         args: claudeBundle.args,
+      };
+    }
+    case "gemini":
+    case "gemini-cli": {
+      const { allowedMcps } = readBundledMcps();
+      const allowedMcpIds = allowedMcps.map((m) =>
+        m.id === "videocreator_worker" ? "videocreator" : m.id,
+      );
+      return {
+        command: "gemini",
+        cwd: bundle.workDir,
+        executorKind: "gemini_cli",
+        allowedMcpIds,
+        args: [
+          "--prompt",
+          "Follow the task supplied on stdin.",
+          "--output-format",
+          "json",
+          "--allowed-mcp-server-names",
+          allowedMcpIds.join(","),
+          ...(model ? ["--model", model] : []),
+        ],
       };
     }
     case "agy":
@@ -184,8 +245,41 @@ export function buildDefaultCliWorkerCommand(
         args: agy.args,
       };
     }
-    default:
+    default: {
+      const customKind = executorId.replaceAll("-", "_");
+      const plugin = registry.get(executorId) ?? registry.get(customKind);
+      if (plugin?.prepareCliLaunch) {
+        const { allowedMcps } = readBundledMcps();
+        const maybePrepared = plugin.prepareCliLaunch({
+          executorId,
+          def: { id: executorId, kind: plugin.kind, model, effort },
+          workDir: bundle.workDir,
+          prompt: fs.existsSync(bundle.contractPath)
+            ? fs.readFileSync(bundle.contractPath, "utf8")
+            : `Complete task ${unit.task.id}: ${unit.task.objective}`,
+          sandbox: "workspace-write",
+          model,
+          effort,
+          allowedMcps,
+          mcpConfigPath: bundle.mcpConfigPath,
+        });
+        if (!(maybePrepared instanceof Promise)) {
+          return {
+            command: maybePrepared.binary,
+            args: maybePrepared.args,
+            cwd: bundle.workDir,
+            env: maybePrepared.env,
+            passEnv: maybePrepared.passEnv,
+            profileName: maybePrepared.profileName,
+            cleanup: maybePrepared.cleanup,
+            stdinPayload: maybePrepared.stdin,
+            executorKind: plugin.kind,
+            allowedMcpIds: maybePrepared.allowedMcpIds,
+          };
+        }
+      }
       throw new Error(`No CLI worker command configured for executor '${executorId}'`);
+    }
   }
 }
 
@@ -210,18 +304,6 @@ function windowsCommandPath(command: string, cwd: string, env: NodeJS.ProcessEnv
     }
   }
   return command;
-}
-
-function windowsBatchArguments(command: string, args: string[]): string[] {
-  // cmd.exe removes the outer quotes. The inner quotes protect spaces and shell metacharacters.
-  const quoted = [command, ...args].map((value) => {
-    if (/[\r\n\0]/.test(value)) throw new Error("Windows batch arguments must fit on one line");
-    return `"${value
-      .replace(/(\\*)"/g, '$1$1""')
-      .replace(/(\\*)$/, "$1$1")
-      .replace(/%/g, "%%cd:~,%")}"`;
-  });
-  return ["/d", "/v:off", "/s", "/c", `"${quoted.join(" ")}"`];
 }
 
 function appendTail(tail: Buffer, chunk: Buffer): Buffer {
@@ -258,7 +340,9 @@ export function createCliWorkerExecutor(options: {
   store: PlatformStore;
   resolveCommand?: CliWorkerCommandResolver;
   allowExplicitWorkerCommand?: boolean;
+  executorRegistry?: RoleExecutorRegistry;
 }): ExternalWorkerExecutor {
+  const registry = options.executorRegistry ?? defaultRoleExecutorRegistry;
   return async ({ unit, bundle, signal }) => {
     signal.throwIfAborted();
     const supplied = options.resolveCommand?.({ unit, bundle });
@@ -284,6 +368,48 @@ export function createCliWorkerExecutor(options: {
         const out = await executePlatformDeterministicWorker({ unit, bundle });
         return { submission: out.submission, logs: out.logs };
       }
+      const customPlugin =
+        registry.get(resolvedExecutorId) ?? registry.get(resolvedExecutorId.replaceAll("-", "_"));
+      if (customPlugin?.executeDirect && !customPlugin.prepareCliLaunch) {
+        const contractText = fs.existsSync(bundle.contractPath)
+          ? fs.readFileSync(bundle.contractPath, "utf8")
+          : `Complete task ${unit.task.id}: ${unit.task.objective}`;
+        const run = await runRoleExecutor({
+          registry,
+          request: {
+            executorId: resolvedExecutorId,
+            def: {
+              id: resolvedExecutorId,
+              kind: customPlugin.kind,
+              model: unit.task.executorPolicy.model,
+              effort: unit.task.executorPolicy.effort,
+            },
+            workDir: bundle.workDir,
+            prompt: contractText,
+            sandbox: "workspace-write",
+            model: unit.task.executorPolicy.model,
+            effort: unit.task.executorPolicy.effort,
+          },
+          allowedWritePrefixes: ["staging", "submission.json"],
+          signal,
+          useCircuitBreaker: true,
+        });
+        if (!run.ok) throw new Error(run.error ?? `Executor '${resolvedExecutorId}' failed`);
+        const submissionPath = resolveContainedPlatformPath(bundle.workDir, "submission.json");
+        const rawSubmission = fs.lstatSync(submissionPath, { throwIfNoEntry: false })?.isFile()
+          ? JSON.parse(fs.readFileSync(submissionPath, "utf8"))
+          : (run.parsed.json ?? {});
+        const submission = WorkerSubmissionSchema.parse({
+          attemptId: unit.attempt.attemptId,
+          taskId: unit.task.id,
+          ...(rawSubmission && typeof rawSubmission === "object" ? rawSubmission : {}),
+        });
+        fs.writeFileSync(submissionPath, `${JSON.stringify(submission, null, 2)}\n`, "utf8");
+        return {
+          submission,
+          logs: `[${customPlugin.kind}]\n${run.stdout}\n[audit]\n${JSON.stringify(run.audit)}\n`,
+        };
+      }
     }
 
     const model = unit.task.executorPolicy.model;
@@ -305,7 +431,9 @@ export function createCliWorkerExecutor(options: {
       const prompt =
         spec.stdinPayload ??
         (supplied === undefined && !explicit
-          ? "Use the task-scoped MCP tools to complete this task: call worker_get_task_contract to read your contract and objective, call worker_read_input_artifact for declared inputs, call worker_stage_output to write staged outputs, and call worker_submit_result to submit the final result.\n"
+          ? spec.allowedMcpIds?.length === 0
+            ? "Zero-MCP mode: read TASK_CONTRACT.md, inspect inputs/ and any designated skills under skills/, and write all requested outputs strictly inside staging/.\n"
+            : "Use the task-scoped MCP tools to complete this task: call worker_get_task_contract to read your contract and objective, call worker_read_input_artifact for declared inputs, call worker_stage_output to write staged outputs, and call worker_submit_result to submit the final result.\n"
           : undefined);
       const { attempt } = unit;
       const { store } = options;
@@ -317,7 +445,7 @@ export function createCliWorkerExecutor(options: {
       const env = sanitizeWorkerEnv(spec.env, { passEnv: spec.passEnv });
       const windows = process.platform === "win32";
       const command = windows ? windowsCommandPath(spec.command, cwd, env) : spec.command;
-      const batch = windows && /\.(cmd|bat)$/i.test(command);
+      const invocation = buildSafeSpawnInvocation(command, spec.args);
       const streamLogPath = resolveContainedPlatformPath(bundle.workDir, "worker.stream.log");
       let logFd: number | undefined;
       try {
@@ -346,18 +474,14 @@ export function createCliWorkerExecutor(options: {
         }
         logFd = undefined;
       };
-      const child = spawn(
-        batch ? (process.env.ComSpec ?? "cmd.exe") : command,
-        batch ? windowsBatchArguments(command, spec.args) : spec.args,
-        {
-          cwd,
-          env,
-          windowsHide: true,
-          windowsVerbatimArguments: batch,
-          detached: !windows,
-          stdio: ["pipe", "pipe", "pipe"],
-        },
-      );
+      const child = spawn(invocation.command, invocation.args, {
+        cwd,
+        env,
+        windowsHide: true,
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        detached: !windows,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
       let stdout: Buffer = Buffer.alloc(0);
       let stderr: Buffer = Buffer.alloc(0);
       let executionError: unknown;
@@ -464,8 +588,16 @@ export function createCliWorkerExecutor(options: {
       const changedFiles = diffWorkDirFiles(beforeFiles, bundle.workDir).filter(
         (file) => file !== "worker.log" && file !== "worker.stream.log",
       );
+      const auditKind: "codex_cli" | "claude_cli" | "gemini_cli" | "agy_cli" =
+        spec.executorKind === "claude_cli"
+          ? "claude_cli"
+          : spec.executorKind === "gemini_cli"
+            ? "gemini_cli"
+            : spec.executorKind === "agy_cli"
+              ? "agy_cli"
+              : "codex_cli";
       const audit = auditWorkerRun({
-        kind: spec.executorKind ?? "codex_cli",
+        kind: auditKind,
         stdout: stdoutStr,
         stderr: stderrStr,
         exitCode: status.code,

@@ -27,7 +27,7 @@
       ],
       "args": [],
       "timeoutSec": 120,
-      "notes": "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `import_reference`."
+      "notes": "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `reference_manage(action='import')`."
     },
     {
       "id": "agy-image",
@@ -272,45 +272,9 @@
         "--version"
       ],
       "notes": "Browser binary for Remotion rendering and Playwright live UI capture (leave command empty to auto-detect)."
-    },
-    {
-      "id": "playwright-mcp",
-      "name": "Playwright Live Browser Automation MCP",
-      "category": "browser_capture",
-      "enabled": false,
-      "required": false,
-      "transport": "stdio",
-      "command": "npx",
-      "args": [
-        "-y",
-        "@playwright/mcp"
-      ],
-      "env": {
-        "DO_NOT_TRACK": "1"
-      },
-      "probeArgs": [],
-      "purpose": "Interactive browser navigation, multi-step UI state capture, and DOM inspection for live product demos.",
-      "recommendedFor": [
-        "ui_demo",
-        "product_promo"
-      ],
-      "notes": "Self-contained Playwright browser automation MCP resource inside the browser capture domain pool."
     }
   ],
   "audioTools": [
-    {
-      "id": "python-audio",
-      "name": "Python Procedural Audio & SFX Runtime",
-      "category": "audio_synth",
-      "enabled": true,
-      "required": false,
-      "command": "python",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Optional Python runtime for procedural BGM/SFX synthesis (numpy/scipy) and custom helper scripts."
-    },
     {
       "id": "edge-tts",
       "name": "Edge-TTS Neural Voiceover CLI",
@@ -375,34 +339,6 @@
       "voiceEnv": "VIDEOCREATOR_TTS_VOICE",
       "defaultVoice": "alloy",
       "notes": "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env."
-    },
-    {
-      "id": "asr-whisper",
-      "name": "Faster-Whisper ASR & Word-Level Captions CLI",
-      "category": "asr_captions",
-      "enabled": false,
-      "required": false,
-      "command": "python",
-      "args": [
-        "domains/media/tools/asr_transcribe.py"
-      ],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Local faster-whisper CLI producing @remotion/captions word-level JSON timestamps from voiceover audio."
-    },
-    {
-      "id": "sox",
-      "name": "SoX Audio Mastering & SFX Slot",
-      "category": "audio_synth",
-      "enabled": false,
-      "required": false,
-      "command": "sox",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Reserved slot for audio normalization, EQ, compression and procedural sound effects."
     }
   ],
   "mediaTools": [
@@ -433,19 +369,6 @@
       "notes": "Frame rate, codec, resolution, duration and audio stream verification for machine QC."
     },
     {
-      "id": "imagemagick",
-      "name": "ImageMagick Compositing & Sprite Slot",
-      "category": "media_processor",
-      "enabled": false,
-      "required": false,
-      "command": "magick",
-      "args": [],
-      "probeArgs": [
-        "-version"
-      ],
-      "notes": "Reserved slot for advanced raster masking, sprite sheets and batch image processing."
-    },
-    {
       "id": "manim",
       "name": "Manim Mathematical Animation Slot",
       "category": "animation_cli",
@@ -457,19 +380,6 @@
         "--version"
       ],
       "notes": "Reserved slot for formula, graph and algorithm explainer clips imported as video assets."
-    },
-    {
-      "id": "yt-dlp",
-      "name": "yt-dlp Reference & B-Roll Fetcher Slot",
-      "category": "asset_fetcher",
-      "enabled": false,
-      "required": false,
-      "command": "yt-dlp",
-      "args": [],
-      "probeArgs": [
-        "--version"
-      ],
-      "notes": "Reserved slot for downloading authorized reference clips or B-roll media."
     }
   ],
   "gameTools": [
@@ -655,7 +565,7 @@
         "shot",
         "authoring"
       ],
-      "description": "Sandbox rules, VideoCreator animation primitives (videocreator/primitives), allowlisted Remotion/Lucide/Three.js packages, and fast render_shot_still iteration loop for shot_coder workers writing custom TSX shots."
+      "description": "Sandbox rules, VideoCreator animation primitives (videocreator/primitives), allowlisted Remotion/Lucide/Three.js packages, and fast render_media(action='still') iteration loop for shot_coder workers writing custom TSX shots."
     },
     {
       "id": "data-viz",
@@ -765,7 +675,7 @@
         "videocreator",
         "platform"
       ],
-      "description": "Route VideoCreator MCP work across 3D modeling and studio stills, precision and diffusion imaging, and programmatic video with optional worker dispatch."
+      "description": "Route external-agent creation across 3D modeling and studio stills, precision and diffusion imaging, programmatic and diffusion video, and Godot 4.x games through Gateway/domain MCPs or planned DAGs."
     },
     {
       "id": "visual-qc-review",
@@ -910,6 +820,25 @@
         "recommendedRoles": [],
         "notes": ""
       },
+      "agy-cli": {
+        "enabled": true,
+        "kind": "agy_cli",
+        "binary": "agy",
+        "extraArgs": [],
+        "effort": "max",
+        "tier": "high",
+        "maxConcurrency": 2,
+        "capabilities": [
+          "multimodal",
+          "director",
+          "visual_reviewer"
+        ],
+        "recommendedRoles": [
+          "director",
+          "visual_reviewer"
+        ],
+        "notes": "Antigravity CLI multimodal executor for Director and Visual Reviewer slots."
+      },
       "deterministic-local": {
         "enabled": true,
         "kind": "deterministic_local",
@@ -923,8 +852,24 @@
     },
     "slots": {
       "director": {
-        "primary": "deterministic-local",
-        "fallback": "deterministic-local",
+        "enabled": true,
+        "primary": "agy-cli",
+        "fallback": "codex-cli",
+        "candidates": [
+          {
+            "executorId": "agy-cli",
+            "enabled": true,
+            "priority": 100,
+            "notes": "Antigravity CLI multimodal creative director"
+          },
+          {
+            "executorId": "codex-cli",
+            "enabled": true,
+            "priority": 90,
+            "notes": "Codex CLI structured planning and spec refinement director"
+          }
+        ],
+        "maxConcurrency": 1,
         "timeoutSec": 180,
         "maxRetries": 1,
         "skills": [
@@ -936,8 +881,24 @@
         "mcps": []
       },
       "template_filler": {
+        "enabled": true,
         "primary": "deterministic-local",
         "fallback": "deterministic-local",
+        "candidates": [
+          {
+            "executorId": "deterministic-local",
+            "enabled": true,
+            "priority": 100,
+            "notes": "Deterministic local template props filler"
+          },
+          {
+            "executorId": "codex-cli",
+            "enabled": false,
+            "priority": 90,
+            "notes": "Optional Codex CLI template props filler (enable via Option B)"
+          }
+        ],
+        "maxConcurrency": 4,
         "timeoutSec": 180,
         "maxRetries": 1,
         "skills": [
@@ -947,8 +908,30 @@
         "mcps": []
       },
       "shot_coder": {
+        "enabled": true,
         "primary": "deterministic-local",
         "fallback": "deterministic-local",
+        "candidates": [
+          {
+            "executorId": "deterministic-local",
+            "enabled": true,
+            "priority": 100,
+            "notes": "Default deterministic local fallback shot coder"
+          },
+          {
+            "executorId": "codex-cli",
+            "enabled": false,
+            "priority": 95,
+            "notes": "Optional Codex CLI parallel Remotion TSX shot coder (enable via Option B)"
+          },
+          {
+            "executorId": "agy-cli",
+            "enabled": false,
+            "priority": 85,
+            "notes": "Optional Antigravity CLI shot coder (enable via Option B)"
+          }
+        ],
+        "maxConcurrency": 4,
         "timeoutSec": 180,
         "maxRetries": 1,
         "skills": [
@@ -958,12 +941,55 @@
         "mcps": []
       },
       "visual_reviewer": {
-        "primary": "deterministic-local",
-        "fallback": "deterministic-local",
+        "enabled": true,
+        "primary": "agy-cli",
+        "fallback": "codex-cli",
+        "candidates": [
+          {
+            "executorId": "agy-cli",
+            "enabled": true,
+            "priority": 100,
+            "notes": "Antigravity CLI multimodal visual reviewer"
+          },
+          {
+            "executorId": "codex-cli",
+            "enabled": true,
+            "priority": 90,
+            "notes": "Codex CLI multimodal visual reviewer with image attachments"
+          }
+        ],
+        "maxConcurrency": 1,
+        "requiresMultimodal": true,
         "timeoutSec": 180,
         "maxRetries": 1,
         "skills": [
           "visual-qc-review"
+        ],
+        "mcps": []
+      },
+      "blender_scene_coder": {
+        "enabled": true,
+        "primary": "codex-cli",
+        "fallback": "agy-cli",
+        "candidates": [
+          {
+            "executorId": "codex-cli",
+            "enabled": true,
+            "priority": 100,
+            "notes": "Codex CLI parallel Blender 5.3+ scene script coder"
+          },
+          {
+            "executorId": "agy-cli",
+            "enabled": true,
+            "priority": 90,
+            "notes": "Antigravity CLI fallback Blender scene coder"
+          }
+        ],
+        "maxConcurrency": 4,
+        "timeoutSec": 240,
+        "maxRetries": 1,
+        "skills": [
+          "3d-blender-modeling"
         ],
         "mcps": []
       }

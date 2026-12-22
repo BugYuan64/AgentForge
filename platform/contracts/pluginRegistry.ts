@@ -1,0 +1,677 @@
+import { z } from "zod";
+import { PlatformExpertSlotCandidateSchema } from "./expertSlots.js";
+
+export const REFERENCE_PROTOCOL_VERSION = "videocreator.reference.v1" as const;
+export const VIDEO_PROTOCOL_VERSION = "videocreator.video.v1" as const;
+
+export const CoreWorkerRoleSchema = z.enum([
+  "director",
+  "template_filler",
+  "shot_coder",
+  "visual_reviewer",
+  "blender_scene_coder",
+]);
+export type CoreWorkerRole = z.infer<typeof CoreWorkerRoleSchema>;
+
+/** Standard built-in executor kinds plus arbitrary custom plugin kinds registered at runtime. */
+export const BuiltinExecutorKindSchema = z.enum([
+  "codex_cli",
+  "claude_cli",
+  "gemini_cli",
+  "agy_cli",
+  "builtin_api",
+  "deterministic_local",
+]);
+export type BuiltinExecutorKind = z.infer<typeof BuiltinExecutorKindSchema>;
+
+export const ExtensibleExecutorKindSchema = z.union([
+  BuiltinExecutorKindSchema,
+  z.string().min(1).max(64),
+]);
+export type ExtensibleExecutorKind = BuiltinExecutorKind | (string & {});
+
+export const RegistryExecutorEffortSchema = z.enum([
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+]);
+export type RegistryExecutorEffort = z.infer<typeof RegistryExecutorEffortSchema>;
+
+export const RegistryExecutorTierSchema = z.enum(["fast", "balanced", "high"]);
+export type RegistryExecutorTier = z.infer<typeof RegistryExecutorTierSchema>;
+
+export const RegistryExecutorDefinitionSchema = z.object({
+  kind: ExtensibleExecutorKindSchema,
+  enabled: z.boolean().default(true),
+  binary: z.string().optional(),
+  model: z.string().optional(),
+  apiBaseUrl: z.string().optional(),
+  apiKeyEnv: z.string().optional(),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
+  extraArgs: z.array(z.string()).default([]),
+  effort: RegistryExecutorEffortSchema.optional(),
+  tier: RegistryExecutorTierSchema.default("balanced"),
+  maxConcurrency: z.number().int().min(1).max(16).default(2),
+  capabilities: z.array(z.string().min(1)).default([]),
+  recommendedRoles: z.array(CoreWorkerRoleSchema).default([]),
+  notes: z.string().max(240).default(""),
+});
+export type RegistryExecutorDefinition = z.infer<typeof RegistryExecutorDefinitionSchema>;
+
+export const RegistryRoleBindingSchema = z.object({
+  enabled: z.boolean().optional(),
+  primary: z.string().min(1),
+  fallback: z.string().min(1).optional(),
+  candidates: z.array(PlatformExpertSlotCandidateSchema).optional(),
+  maxConcurrency: z.number().int().min(1).max(16).optional(),
+  requiresMultimodal: z.boolean().optional(),
+  timeoutSec: z.number().int().min(10).max(900).default(180),
+  maxRetries: z.number().int().min(0).max(3).default(1),
+  skills: z.array(z.string().min(1)).default([]),
+  mcps: z.array(z.string().min(1)).default([]),
+});
+export type RegistryRoleBinding = z.infer<typeof RegistryRoleBindingSchema>;
+
+export const ExternalBrainPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  protocol: z.literal("mcp").default("mcp"),
+  enabled: z.boolean().default(true),
+  preferred: z.boolean().default(false),
+  hostHint: z.string().max(120).default("antigravity / claude-code / codex / cursor"),
+  notes: z.string().max(400).default(""),
+});
+export type ExternalBrainPlugin = z.infer<typeof ExternalBrainPluginSchema>;
+
+export const DiffusionProviderKindSchema = z.enum([
+  "external_brain_agent",
+  "mcp_tool",
+  "external_agent_import",
+  "cli_agent",
+  "agy_cli",
+  "codex_cli",
+  "openai_compatible_image",
+  "http_protocol",
+]);
+export type DiffusionProviderKind = z.infer<typeof DiffusionProviderKindSchema>;
+
+export const DiffusionProviderPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  kind: DiffusionProviderKindSchema,
+  enabled: z.boolean().default(true),
+  isDefault: z.boolean().default(false),
+  optional: z.literal(true).default(true),
+  protocolVersion: z.literal(REFERENCE_PROTOCOL_VERSION).default(REFERENCE_PROTOCOL_VERSION),
+  mediaKinds: z
+    .array(z.enum(["image", "video"]))
+    .min(1)
+    .default(["image"]),
+  transport: z.enum(["stdio", "http"]).optional(),
+  mcpServerId: z.string().optional(),
+  mcpToolName: z.string().optional(),
+  mcpArgsTemplate: z.record(z.string(), z.unknown()).optional(),
+  command: z.string().optional(),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).optional(),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
+  url: z.string().url().optional(),
+  baseUrlEnv: z.string().optional(),
+  apiKeyEnv: z.string().optional(),
+  modelEnv: z.string().optional(),
+  defaultModel: z.string().max(120).optional(),
+  endpointUrl: z.string().optional(),
+  timeoutSec: z.number().int().min(5).max(600).default(120),
+  purpose: z.string().max(240).optional(),
+  recommendedFor: z.array(z.string().min(1)).optional(),
+  licenseNote: z.string().max(160).optional(),
+  notes: z.string().max(400).default(""),
+});
+export type DiffusionProviderPlugin = z.infer<typeof DiffusionProviderPluginSchema>;
+
+export const VideoProviderKindSchema = z.enum([
+  "http_video_api",
+  "mcp_tool",
+  "cli_agent",
+  "external_brain_agent",
+]);
+export type VideoProviderKind = z.infer<typeof VideoProviderKindSchema>;
+
+export const VideoProviderModeSchema = z.enum(["t2v", "i2v", "first_last", "full_ref"]);
+export type VideoProviderMode = z.infer<typeof VideoProviderModeSchema>;
+
+export const VideoProviderPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  kind: VideoProviderKindSchema,
+  enabled: z.boolean().default(false),
+  isDefault: z.boolean().default(false),
+  optional: z.literal(true).default(true),
+  protocolVersion: z.literal(VIDEO_PROTOCOL_VERSION).default(VIDEO_PROTOCOL_VERSION),
+  modes: z.array(VideoProviderModeSchema).min(1).default(["i2v"]),
+  supportsNativeAudio: z.boolean().default(false),
+  durationRangeSec: z.tuple([z.number().positive(), z.number().positive()]).optional(),
+  promptCharLimit: z.number().int().positive().max(64000).default(8000),
+  negativeCharLimit: z.number().int().nonnegative().max(16000).default(2500),
+  baseUrlEnv: z.string().optional(),
+  apiKeyEnv: z.string().optional(),
+  modelEnv: z.string().optional(),
+  defaultModel: z.string().max(120).optional(),
+  endpointPath: z.string().max(200).optional(),
+  statusPathTemplate: z.string().max(200).optional(),
+  transport: z.enum(["stdio", "http"]).optional(),
+  command: z.string().optional(),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).optional(),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
+  url: z.string().url().optional(),
+  mcpToolName: z.string().min(1).max(120).optional(),
+  mcpArgsTemplate: z.record(z.string(), z.unknown()).optional(),
+  region: z.enum(["cn", "global"]).optional(),
+  supportsDraftToFinal: z.boolean().optional(),
+  supportsElements: z.boolean().optional(),
+  supportsMotionControl: z.boolean().optional(),
+  timeoutSec: z.number().int().min(10).max(1800).default(300),
+  purpose: z.string().max(240).optional(),
+  recommendedFor: z.array(z.string().min(1)).optional(),
+  licenseNote: z.string().max(160).optional(),
+  notes: z.string().max(400).default(""),
+});
+export type VideoProviderPlugin = z.infer<typeof VideoProviderPluginSchema>;
+
+export const ExternalMcpPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  enabled: z.boolean().default(false),
+  transport: z.enum(["stdio", "http"]).default("stdio"),
+  command: z.string().min(1).optional(),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).default({}),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
+  url: z.string().url().optional(),
+  purpose: z.string().max(240).default(""),
+  recommendedFor: z.array(z.string().min(1)).default([]),
+  licenseNote: z.string().max(160).optional(),
+});
+export type ExternalMcpPlugin = z.infer<typeof ExternalMcpPluginSchema>;
+
+export const SkillPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  enabled: z.boolean().default(true),
+  source: z.literal("builtin_preset").default("builtin_preset"),
+  path: z.string().min(1),
+  tags: z.array(z.string().min(1)).default([]),
+  description: z.string().max(300).default(""),
+});
+export type SkillPlugin = z.infer<typeof SkillPluginSchema>;
+
+export const EngineLibraryKindSchema = z.enum([
+  "remotion_core",
+  "remotion_three_3d",
+  "animation_primitives",
+  "sculta_3d_companion",
+  "external_cli_renderer",
+  "custom_shot_library",
+]);
+export type EngineLibraryKind = z.infer<typeof EngineLibraryKindSchema>;
+
+export const EngineLibraryPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  kind: EngineLibraryKindSchema,
+  enabled: z.boolean().default(true),
+  packageName: z.string().max(120).optional(),
+  command: z.string().max(240).optional(),
+  args: z.array(z.string()).default([]),
+  supportedAssetKinds: z.array(z.string().min(1)).default([]),
+  allowedCustomShotImports: z.array(z.string().min(1)).default([]),
+  notes: z.string().max(300).default(""),
+});
+export type EngineLibraryPlugin = z.infer<typeof EngineLibraryPluginSchema>;
+
+export const ToolchainCategorySchema = z.enum([
+  "media_processor",
+  "media_probe",
+  "browser_runtime",
+  "browser_capture",
+  "tts",
+  "asr_captions",
+  "audio_synth",
+  "modeling_3d",
+  "game_engine",
+  "game_engine_addon",
+  "animation_cli",
+  "asset_fetcher",
+  "custom_cli",
+]);
+export type ToolchainCategory = z.infer<typeof ToolchainCategorySchema>;
+
+export const ToolchainPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  category: ToolchainCategorySchema,
+  enabled: z.boolean().default(true),
+  required: z.boolean().default(false),
+  engineId: z.string().min(1).max(64).optional(),
+  parentToolId: z.string().min(1).max(64).optional(),
+  transport: z.enum(["stdio", "http"]).optional(),
+  command: z.string().max(260).optional(),
+  args: z.array(z.string()).default([]),
+  env: z.record(z.string(), z.string()).optional(),
+  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
+  url: z.string().url().optional(),
+  probeArgs: z.array(z.string()).default(["--version"]),
+  baseUrlEnv: z.string().optional(),
+  apiKeyEnv: z.string().optional(),
+  modelEnv: z.string().optional(),
+  voiceEnv: z.string().optional(),
+  defaultVoice: z.string().max(80).optional(),
+  responseFormat: z.enum(["wav", "mp3", "opus", "flac"]).optional(),
+  supportsInstructions: z.boolean().optional(),
+  voices: z.array(z.string().min(1).max(80)).max(64).optional(),
+  purpose: z.string().max(240).optional(),
+  recommendedFor: z.array(z.string().min(1)).optional(),
+  licenseNote: z.string().max(160).optional(),
+  notes: z.string().max(400).default(""),
+});
+export type ToolchainPlugin = z.infer<typeof ToolchainPluginSchema>;
+
+export const AssetPackSourceSchema = z.enum([
+  "builtin_presets",
+  "builtin_library",
+  "external_pack",
+]);
+export type AssetPackSource = z.infer<typeof AssetPackSourceSchema>;
+
+export const AssetPackCategorySchema = z.enum([
+  "*",
+  "library",
+  "hdri",
+  "audio",
+  "materials",
+  "models",
+  "fonts",
+  "vectors",
+  "style-anchors",
+  "blender-rigs",
+  "shots",
+  "luts",
+  "shaders",
+  "image-templates",
+  "manim",
+  "workflows",
+]);
+export type AssetPackCategory = z.infer<typeof AssetPackCategorySchema>;
+
+export const AssetPackPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  enabled: z.boolean().default(true),
+  source: AssetPackSourceSchema.default("external_pack"),
+  rootPath: z.string().min(1).max(300),
+  categories: z.array(AssetPackCategorySchema).min(1).default(["*"]),
+  priority: z.number().int().min(0).max(1000).default(100),
+  licenseNote: z.string().max(160).optional(),
+  notes: z.string().max(400).default(""),
+});
+export type AssetPackPlugin = z.infer<typeof AssetPackPluginSchema>;
+
+export const PromptPackSourceSchema = z.enum(["builtin_prompt_pack", "external_pack"]);
+export type PromptPackSource = z.infer<typeof PromptPackSourceSchema>;
+
+export const PromptPackCategorySchema = z.enum([
+  "style_pack",
+  "cinematic_motion",
+  "static_visual",
+  "directing_grammar",
+  "mixed",
+]);
+export type PromptPackCategory = z.infer<typeof PromptPackCategorySchema>;
+
+export const PromptPackPluginSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  enabled: z.boolean().default(true),
+  source: PromptPackSourceSchema.default("builtin_prompt_pack"),
+  rootPath: z.string().min(1).max(300),
+  category: PromptPackCategorySchema.default("style_pack"),
+  subdomain: z.enum(["video_code", "video_diffusion", "hybrid"]).optional(),
+  priority: z.number().int().min(0).max(1000).default(100),
+  tags: z.array(z.string().min(1).max(48)).max(16).default([]),
+  licenseNote: z.string().max(160).optional(),
+  notes: z.string().max(400).default(""),
+});
+export type PromptPackPlugin = z.infer<typeof PromptPackPluginSchema>;
+
+export const WorkersSlotsSchema = z
+  .object({
+    director: RegistryRoleBindingSchema,
+    template_filler: RegistryRoleBindingSchema,
+    shot_coder: RegistryRoleBindingSchema,
+    visual_reviewer: RegistryRoleBindingSchema,
+    blender_scene_coder: RegistryRoleBindingSchema.optional(),
+  })
+  .catchall(RegistryRoleBindingSchema);
+export type WorkersSlots = z.infer<typeof WorkersSlotsSchema>;
+
+export const WorkersPluginSectionSchema = z.object({
+  enabled: z.boolean().default(false),
+  notes: z
+    .string()
+    .max(300)
+    .default(
+      "Optional pluggable worker orchestration. Disabled by default when external MCP brains drive the headless engine directly.",
+    ),
+  executors: z.record(z.string(), RegistryExecutorDefinitionSchema).default({}),
+  slots: WorkersSlotsSchema.optional(),
+});
+export type WorkersPluginSection = z.infer<typeof WorkersPluginSectionSchema>;
+
+export const DOMAIN_TOOL_POOLS = [
+  "modelingTools",
+  "browserCapture",
+  "audioTools",
+  "mediaTools",
+  "gameTools",
+] as const;
+export type DomainToolPoolKey = (typeof DOMAIN_TOOL_POOLS)[number];
+
+export const RESOURCE_POOLS = [
+  "brains",
+  "imageProviders",
+  "videoProviders",
+  ...DOMAIN_TOOL_POOLS,
+  "engines",
+  "skills",
+  "assetPacks",
+  "promptPacks",
+] as const;
+export type ResourcePoolKey = (typeof RESOURCE_POOLS)[number];
+
+export type PluginDomainId = "media" | "modeling" | "game";
+
+/** Logical domain slices projected from the single-source root registry (Plan A). */
+export const DOMAIN_POOL_SLICES: Record<PluginDomainId, readonly string[]> = {
+  media: [
+    "imageProviders",
+    "videoProviders",
+    "browserCapture",
+    "audioTools",
+    "mediaTools",
+    "engines",
+  ],
+  modeling: ["modelingTools"],
+  game: ["gameTools"],
+} as const;
+
+export const PluginRegistryConfigSchema = z.object({
+  schemaVersion: z.union([z.literal(2), z.literal(3)]).default(3),
+  mode: z.literal("headless_pluggable").default("headless_pluggable"),
+  brains: z.array(ExternalBrainPluginSchema).default([]),
+  imageProviders: z.array(DiffusionProviderPluginSchema).default([]),
+  videoProviders: z.array(VideoProviderPluginSchema).default([]),
+  modelingTools: z.array(ToolchainPluginSchema).default([]),
+  browserCapture: z.array(ToolchainPluginSchema).default([]),
+  audioTools: z.array(ToolchainPluginSchema).default([]),
+  mediaTools: z.array(ToolchainPluginSchema).default([]),
+  gameTools: z.array(ToolchainPluginSchema).default([]),
+  engines: z.array(EngineLibraryPluginSchema).default([]),
+  skills: z.array(SkillPluginSchema).default([]),
+  assetPacks: z.array(AssetPackPluginSchema).default([]),
+  promptPacks: z.array(PromptPackPluginSchema).default([]),
+  workers: WorkersPluginSectionSchema.default({}),
+  /** Legacy v2 compatibility fields (automatically migrated into domain pools on load). */
+  diffusionProviders: z.array(DiffusionProviderPluginSchema).optional(),
+  mcps: z.array(ExternalMcpPluginSchema).optional(),
+  tools: z.array(ToolchainPluginSchema).optional(),
+});
+export type PluginRegistryConfig = z.infer<typeof PluginRegistryConfigSchema>;
+
+export const EnableChangeActionSchema = z.enum(["toggled", "added_enabled", "removed"]);
+export type EnableChangeAction = z.infer<typeof EnableChangeActionSchema>;
+
+export const PendingEnableApprovalSchema = z.object({
+  category: z.string().min(1),
+  id: z.string().min(1),
+  action: EnableChangeActionSchema,
+  previousEnabled: z.boolean().nullable(),
+  requestedEnabled: z.boolean().nullable(),
+});
+export type PendingEnableApproval = z.infer<typeof PendingEnableApprovalSchema>;
+
+export const EnableAuditRecordSchema = z.object({
+  timestamp: z.string().min(1),
+  category: z.string().min(1),
+  id: z.string().min(1),
+  action: EnableChangeActionSchema,
+  previousEnabled: z.boolean().nullable(),
+  nextEnabled: z.boolean().nullable(),
+  approvalNote: z.string().min(1).max(400),
+});
+export type EnableAuditRecord = z.infer<typeof EnableAuditRecordSchema>;
+
+export class ResourceEnableApprovalError extends Error {
+  readonly code = "RESOURCE_ENABLE_APPROVAL_REQUIRED" as const;
+
+  constructor(
+    readonly pendingApproval: PendingEnableApproval[],
+    message?: string,
+  ) {
+    const summary = pendingApproval
+      .map(
+        (item) =>
+          `${item.category}.${item.id} (${String(item.previousEnabled)} -> ${String(item.requestedEnabled)})`,
+      )
+      .join(", ");
+    super(
+      message ??
+        `Modifying resource 'enabled' flags requires explicit user approval (${summary}). Ask the user first; only pass userApprovedEnableToggle=true with approvalNote after explicit user confirmation.`,
+    );
+    this.name = "ResourceEnableApprovalError";
+  }
+}
+
+export const PluginProbeItemSchema = z.object({
+  category: z.enum([
+    "brains",
+    "imageProviders",
+    "videoProviders",
+    "modelingTools",
+    "browserCapture",
+    "audioTools",
+    "mediaTools",
+    "gameTools",
+    "diffusionProviders",
+    "mcps",
+    "skills",
+    "engines",
+    "tools",
+    "assetPacks",
+    "promptPacks",
+    "workers",
+  ]),
+  id: z.string().min(1),
+  enabled: z.boolean(),
+  available: z.boolean(),
+  status: z.enum([
+    "ready",
+    "optional_unconfigured",
+    "disabled",
+    "unavailable",
+    "unimplemented_slot",
+  ]),
+  detail: z.string(),
+});
+export type PluginProbeItem = z.infer<typeof PluginProbeItemSchema>;
+
+/**
+ * Tool IDs that have a real runtime adapter implementation ("adapt before pooling").
+ * Unadapted L0 stub IDs (`playwright-mcp`, `yt-dlp`, `python-audio`) are excluded from defaults
+ * and reported honestly as `unimplemented_slot` if manually configured.
+ * Optional adapted Layer-2A drivers (`asr-whisper`, `imagemagick`, `sox`) are registered below
+ * and remain opt-in outside default pools.
+ */
+export const UNADAPTED_L0_TOOL_IDS = new Set<string>(["playwright-mcp", "yt-dlp", "python-audio"]);
+
+const registeredAdaptedToolIds = new Set<string>([
+  "blender-3d",
+  "sculta-mcp",
+  "chromium",
+  "edge-tts",
+  "kokoro-local",
+  "openai-tts",
+  "asr-whisper",
+  "sox",
+  "ffmpeg",
+  "ffprobe",
+  "imagemagick",
+  "manim",
+  "godot",
+  "godot-export-templates",
+]);
+
+export function registerAdaptedToolId(toolId: string): void {
+  const id = toolId.trim();
+  if (!id) return;
+  registeredAdaptedToolIds.add(id);
+  UNADAPTED_L0_TOOL_IDS.delete(id);
+}
+
+export function isUnadaptedL0ToolId(toolId: string): boolean {
+  return UNADAPTED_L0_TOOL_IDS.has(toolId.trim()) && !registeredAdaptedToolIds.has(toolId.trim());
+}
+
+/** Classifies a flat ToolchainPlugin into its canonical v3 functional domain pool. */
+export function domainPoolForTool(
+  tool: Pick<ToolchainPlugin, "id" | "category">,
+): DomainToolPoolKey {
+  if (tool.category === "modeling_3d" || tool.id === "sculta-mcp" || tool.id === "blender-3d") {
+    return "modelingTools";
+  }
+  if (
+    tool.category === "browser_runtime" ||
+    tool.category === "browser_capture" ||
+    tool.id === "chromium" ||
+    tool.id === "playwright-mcp"
+  ) {
+    return "browserCapture";
+  }
+  if (
+    tool.category === "tts" ||
+    tool.category === "asr_captions" ||
+    tool.category === "audio_synth"
+  ) {
+    return "audioTools";
+  }
+  if (tool.category === "game_engine" || tool.category === "game_engine_addon") {
+    return "gameTools";
+  }
+  return "mediaTools";
+}
+
+/** Returns all image generation providers across v3 (`imageProviders`) and legacy v2 (`diffusionProviders`). */
+export function allImageProviders(config: PluginRegistryConfig): DiffusionProviderPlugin[] {
+  if (config.imageProviders.length > 0) return config.imageProviders;
+  return config.diffusionProviders ?? [];
+}
+
+/** Returns all functional domain tools aggregated across the 5 domain tool pools (plus legacy v2 `tools`). */
+export function allDomainTools(config: PluginRegistryConfig): ToolchainPlugin[] {
+  const byId = new Map<string, ToolchainPlugin>();
+  for (const pool of DOMAIN_TOOL_POOLS) {
+    for (const item of config[pool]) {
+      byId.set(item.id, item);
+    }
+  }
+  for (const legacy of config.tools ?? []) {
+    if (!byId.has(legacy.id)) byId.set(legacy.id, legacy);
+  }
+  return [...byId.values()];
+}
+
+export function findDomainTool(
+  config: PluginRegistryConfig,
+  id: string,
+): { pool: DomainToolPoolKey | "tools"; tool: ToolchainPlugin } | undefined {
+  for (const pool of DOMAIN_TOOL_POOLS) {
+    const found = config[pool].find((item) => item.id === id);
+    if (found) return { pool, tool: found };
+  }
+  const legacy = config.tools?.find((item) => item.id === id);
+  return legacy ? { pool: "tools", tool: legacy } : undefined;
+}
+
+/** Projects all MCP-transport resources across domain pools (and legacy v2 `mcps`) into ExternalMcpPlugin records. */
+export function collectMcpCapableResources(
+  config: PluginRegistryConfig,
+  options: { enabledOnly?: boolean } = {},
+): Array<ExternalMcpPlugin & { sourcePool: string }> {
+  const byId = new Map<string, ExternalMcpPlugin & { sourcePool: string }>();
+  const registerMcp = (sourcePool: string, entry: ExternalMcpPlugin) => {
+    if (options.enabledOnly && !entry.enabled) return;
+    if (!byId.has(entry.id)) {
+      byId.set(entry.id, { ...entry, sourcePool });
+    }
+  };
+  for (const pool of DOMAIN_TOOL_POOLS) {
+    for (const item of config[pool]) {
+      if (!item.transport) continue;
+      registerMcp(pool, {
+        id: item.id,
+        name: item.name,
+        enabled: item.enabled,
+        transport: item.transport,
+        command: item.command,
+        args: item.args,
+        env: item.env ?? {},
+        passEnv: item.passEnv,
+        url: item.url,
+        purpose: item.purpose ?? item.notes ?? "",
+        recommendedFor: item.recommendedFor ?? [],
+        licenseNote: item.licenseNote,
+      });
+    }
+  }
+  for (const provider of allImageProviders(config)) {
+    if (!provider.transport) continue;
+    registerMcp("imageProviders", {
+      id: provider.id,
+      name: provider.name,
+      enabled: provider.enabled,
+      transport: provider.transport,
+      command: provider.command,
+      args: provider.args,
+      env: provider.env ?? {},
+      passEnv: provider.passEnv,
+      url: provider.url,
+      purpose: provider.purpose ?? provider.notes ?? "",
+      recommendedFor: provider.recommendedFor ?? [],
+      licenseNote: provider.licenseNote,
+    });
+  }
+  for (const provider of config.videoProviders) {
+    if (!provider.transport) continue;
+    registerMcp("videoProviders", {
+      id: provider.id,
+      name: provider.name,
+      enabled: provider.enabled,
+      transport: provider.transport,
+      command: provider.command,
+      args: provider.args,
+      env: provider.env ?? {},
+      passEnv: provider.passEnv,
+      url: provider.url,
+      purpose: provider.purpose ?? provider.notes ?? "",
+      recommendedFor: provider.recommendedFor ?? [],
+      licenseNote: provider.licenseNote,
+    });
+  }
+  for (const legacy of config.mcps ?? []) {
+    registerMcp("mcps", legacy);
+  }
+  return [...byId.values()];
+}

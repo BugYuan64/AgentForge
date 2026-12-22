@@ -89,8 +89,9 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
     ];
   }
 
-  probe(_options?: AdapterProbeOptions): AdapterEnvironmentProbe {
-    const list = this.providers();
+  probe(options?: AdapterProbeOptions): AdapterEnvironmentProbe {
+    const requested = options?.requiredTools?.length ? new Set(options.requiredTools) : undefined;
+    const list = this.providers().filter((p) => !requested || requested.has(p.id));
     const tools = list.map((provider) => {
       const result = this.providerRegistry.probeProvider(provider);
       return {

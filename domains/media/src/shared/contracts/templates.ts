@@ -1,17 +1,49 @@
 import { z } from "zod";
+import type { BeatIntent } from "./project.js";
 
-export const VideoCategorySchema = z.enum([
-  "product_promo",
-  "ui_demo",
-  "tech_explainer",
-  "data_viz",
-  "motion_poster",
-  "marketing_batch",
-  "narrative_story",
-  "cultural_explainer",
-  "cinematic_short",
-]);
+export function normalizedEnum<const Values extends [string, ...string[]]>(
+  values: Values,
+  aliases: Record<string, Values[number]>,
+) {
+  const base = z.enum(values);
+  const schema = z.preprocess((value) => {
+    if (typeof value !== "string") return value;
+    const key = value
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
+    return aliases[key] ?? key;
+  }, base);
+  return Object.assign(schema, { options: base.options, enum: base.enum });
+}
+
+const VIDEO_CATEGORY_ALIASES = {
+  narrative_storytelling: "narrative_story",
+  storytelling: "narrative_story",
+  narrative: "narrative_story",
+  short_film: "cinematic_short",
+  film: "cinematic_short",
+  documentary: "cultural_explainer",
+  cultural: "cultural_explainer",
+  explainer: "tech_explainer",
+} as const;
+
+export const VideoCategorySchema = normalizedEnum(
+  [
+    "product_promo",
+    "ui_demo",
+    "tech_explainer",
+    "data_viz",
+    "motion_poster",
+    "marketing_batch",
+    "narrative_story",
+    "cultural_explainer",
+    "cinematic_short",
+  ],
+  VIDEO_CATEGORY_ALIASES,
+);
 export type VideoCategory = z.infer<typeof VideoCategorySchema>;
+export type VideoCategoryInput = VideoCategory | keyof typeof VIDEO_CATEGORY_ALIASES;
 
 export const ThemeIdSchema = z.enum([
   "obsidian-editorial",
@@ -165,6 +197,24 @@ export const Model3DShowcasePropsSchema = z.object({
 });
 export type Model3DShowcaseProps = z.infer<typeof Model3DShowcasePropsSchema>;
 
+export const NormalizedCropRectSchema = z
+  .object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().gt(0).max(1),
+    height: z.number().gt(0).max(1),
+  })
+  .refine((rect) => rect.x + rect.width <= 1.0001 && rect.y + rect.height <= 1.0001, {
+    message: "cropRect x+width and y+height must stay within [0, 1]",
+  });
+export type NormalizedCropRect = z.infer<typeof NormalizedCropRectSchema>;
+
+export const NormalizedFocalPointSchema = z.object({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+});
+export type NormalizedFocalPoint = z.infer<typeof NormalizedFocalPointSchema>;
+
 export const VideoClipPropsSchema = z.object({
   kicker: z.string().max(60).optional(),
   title: z.string().max(100).optional(),
@@ -173,6 +223,9 @@ export const VideoClipPropsSchema = z.object({
   videoAssetId: z.string().min(1).optional(),
   videoSrc: z.string().min(1).optional(),
   trimStartSec: z.number().min(0).max(3600).default(0),
+  trimEndSec: z.number().positive().max(3600).optional(),
+  cropRect: NormalizedCropRectSchema.optional(),
+  focalPoint: NormalizedFocalPointSchema.optional(),
   playbackRate: z.number().min(0.25).max(4).default(1),
   muted: z.boolean().default(true),
   volume: z.number().min(0).max(2).default(1),
@@ -212,7 +265,14 @@ export const COMPONENT_CATALOG: ComponentCatalogItem[] = [
   {
     id: "title_card",
     name: "Kinetic Title Card",
-    categories: ["product_promo", "tech_explainer", "motion_poster"],
+    categories: [
+      "product_promo",
+      "tech_explainer",
+      "motion_poster",
+      "narrative_story",
+      "cinematic_short",
+      "cultural_explainer",
+    ],
     description:
       "Bold opening or section title card with kicker, animated headline, subtitle, and highlight pills.",
     requiredProps: ["headline"],
@@ -389,6 +449,9 @@ export const COMPONENT_CATALOG: ComponentCatalogItem[] = [
       "videoAssetId",
       "videoSrc",
       "trimStartSec",
+      "trimEndSec",
+      "cropRect",
+      "focalPoint",
       "playbackRate",
       "muted",
       "volume",
@@ -425,6 +488,7 @@ export interface TemplatePreset {
     title: string;
     componentId: ComponentId;
     durationInFrames: number;
+    beatIntent?: BeatIntent;
     props: Record<string, unknown>;
     subtitle?: string;
   }>;
@@ -683,6 +747,105 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
       },
     ],
   },
+  {
+    id: "tpl-narrative-story",
+    name: "Narrative Story (16:9)",
+    category: "narrative_story",
+    track: "component_hybrid",
+    theme: "obsidian-editorial",
+    aspect: "16:9",
+    fps: 30,
+    description: "Two centered title cards tell a short story in the first person.",
+    primaryComponent: "title_card",
+    sampleShots: [
+      {
+        id: "letter",
+        title: "The Letter",
+        componentId: "title_card",
+        durationInFrames: 90,
+        beatIntent: "hook",
+        props: {
+          kicker: "YESTERDAY",
+          headline: "I mailed a letter to my future self.",
+          alignment: "center",
+        },
+      },
+      {
+        id: "reply",
+        title: "The Reply",
+        componentId: "title_card",
+        durationInFrames: 90,
+        beatIntent: "payoff",
+        props: { kicker: "THIS MORNING", headline: "I got a reply.", alignment: "center" },
+      },
+    ],
+  },
+  {
+    id: "tpl-cinematic-short",
+    name: "Cinematic Short (16:9)",
+    category: "cinematic_short",
+    track: "component_hybrid",
+    theme: "obsidian-editorial",
+    aspect: "16:9",
+    fps: 30,
+    description: "Two cinematic title cards set the scene and reveal a signal in the dark.",
+    primaryComponent: "title_card",
+    sampleShots: [
+      {
+        id: "blackout",
+        title: "Blackout",
+        componentId: "title_card",
+        durationInFrames: 90,
+        beatIntent: "hook",
+        props: {
+          kicker: "MIDNIGHT",
+          headline: "Every light in the city went out.",
+          alignment: "center",
+        },
+      },
+      {
+        id: "signal",
+        title: "The Signal",
+        componentId: "title_card",
+        durationInFrames: 90,
+        beatIntent: "payoff",
+        props: {
+          kicker: "ACROSS THE BAY",
+          headline: "One window blinked in Morse code.",
+          alignment: "center",
+        },
+      },
+    ],
+  },
+  {
+    id: "tpl-cultural-explainer",
+    name: "Cultural Explainer (16:9)",
+    category: "cultural_explainer",
+    track: "component_hybrid",
+    theme: "ivory-press",
+    aspect: "16:9",
+    fps: 30,
+    description: "Two editorial title cards introduce a craft through a question and answer.",
+    primaryComponent: "title_card",
+    sampleShots: [
+      {
+        id: "bowl",
+        title: "The Broken Bowl",
+        componentId: "title_card",
+        durationInFrames: 90,
+        beatIntent: "hook",
+        props: { kicker: "KINTSUGI", headline: "Why do these cracks shine?" },
+      },
+      {
+        id: "repair",
+        title: "The Repair",
+        componentId: "title_card",
+        durationInFrames: 90,
+        beatIntent: "payoff",
+        props: { kicker: "THE REPAIR", headline: "Gold powder coats the lacquer seams." },
+      },
+    ],
+  },
 ];
 
 export function validateComponentProps(
@@ -692,7 +855,19 @@ export function validateComponentProps(
   const schema = COMPONENT_PROP_SCHEMAS[componentId];
   const parsed = schema.safeParse(rawProps);
   if (parsed.success) {
-    return { ok: true, data: parsed.data as Record<string, unknown> };
+    const data = parsed.data as Record<string, unknown>;
+    if (
+      componentId === "video_clip" &&
+      typeof data.trimEndSec === "number" &&
+      typeof data.trimStartSec === "number" &&
+      data.trimEndSec <= data.trimStartSec
+    ) {
+      return {
+        ok: false,
+        issues: ["trimEndSec: trimEndSec must be greater than trimStartSec"],
+      };
+    }
+    return { ok: true, data };
   }
   return {
     ok: false,

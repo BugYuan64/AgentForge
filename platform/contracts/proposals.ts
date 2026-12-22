@@ -3,8 +3,40 @@ import { z } from "zod";
 export const CreativeDomainSchema = z.enum(["video", "image", "modeling", "game"]);
 export type CreativeDomain = z.infer<typeof CreativeDomainSchema>;
 
-export const DirectorModeSchema = z.enum(["ideation", "storyboard"]);
+export const DirectorModeSchema = z.enum(["ideation", "storyboard", "refine", "plan"]);
 export type DirectorMode = z.infer<typeof DirectorModeSchema>;
+
+export const PlanDraftTaskSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  title: z.string().trim().min(1).max(160),
+  capability: z.string().trim().min(1).max(120),
+  objective: z.string().trim().min(1).max(1200),
+  workspaceKind: z.enum(["media", "modeling", "game"]).optional(),
+  dependsOn: z.array(z.string().trim().min(1).max(64)).max(24).default([]),
+  skills: z.array(z.string().trim().min(1).max(64)).max(6).default([]),
+  highMotionRisk: z.boolean().default(false),
+  parameters: z.record(z.string(), z.unknown()).default({}),
+  outputSpec: z.record(z.string(), z.unknown()).default({}),
+  checks: z.array(z.string().trim().min(1).max(120)).max(12).default([]),
+});
+export type PlanDraftTask = z.infer<typeof PlanDraftTaskSchema>;
+
+export const PlanDraftSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  title: z.string().trim().min(1).max(160),
+  goal: z.string().trim().min(1).max(1200),
+  domains: z
+    .array(z.enum(["media", "modeling", "game"]))
+    .min(1)
+    .max(3),
+  sharedFoundation: z.array(z.string().trim().min(1).max(240)).max(16).default([]),
+  styleFidelityChecks: z.array(z.string().trim().min(1).max(240)).max(12).default([]),
+  reviewGates: z.array(z.string().trim().min(1).max(240)).max(12).default([]),
+  tasks: z.array(PlanDraftTaskSchema).min(1).max(60),
+  openQuestions: z.array(z.string().trim().min(1).max(240)).max(5).default([]),
+  notes: z.string().trim().max(800).optional(),
+});
+export type PlanDraft = z.infer<typeof PlanDraftSchema>;
 
 export const CreativeAuthoringModeSchema = z.enum([
   "preset_accelerated",

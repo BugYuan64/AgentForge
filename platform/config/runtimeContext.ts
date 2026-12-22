@@ -63,6 +63,7 @@ export class ResourceDisabledError extends Error {
 export class PlatformConfigContext {
   private readonly activeTools = new Map<string, RuntimeToolSlot>();
   private readonly disabledTools = new Set<string>();
+  private readonly disabledSkills = new Set<string>();
   private activeAssetPacks?: { repoRoot: string; packs: RuntimeAssetPackRef[] };
   private activePromptPacks?: { repoRoot: string; packs: RuntimePromptPackRef[] };
 
@@ -84,6 +85,22 @@ export class PlatformConfigContext {
 
   isToolDisabled(id: string): boolean {
     return this.disabledTools.has(id);
+  }
+
+  setDisabledSkills(skillIds: readonly string[]): void {
+    this.disabledSkills.clear();
+    for (const id of skillIds) {
+      const trimmed = id.trim();
+      if (trimmed) this.disabledSkills.add(trimmed);
+    }
+  }
+
+  isSkillDisabled(id: string): boolean {
+    return this.disabledSkills.has(id.trim());
+  }
+
+  listDisabledSkills(): string[] {
+    return [...this.disabledSkills];
   }
 
   getActiveToolConfig(id: string): RuntimeToolSlot | undefined {
@@ -150,6 +167,7 @@ export class PlatformConfigContext {
   reset(): void {
     this.activeTools.clear();
     this.disabledTools.clear();
+    this.disabledSkills.clear();
     this.resetActiveAssetPacks();
     this.resetActivePromptPacks();
   }
@@ -162,6 +180,12 @@ export function createPlatformConfigContext(): PlatformConfigContext {
 export const defaultPlatformConfigContext = createPlatformConfigContext();
 
 export const isToolDisabled = defaultPlatformConfigContext.isToolDisabled.bind(
+  defaultPlatformConfigContext,
+);
+export const isSkillDisabled = defaultPlatformConfigContext.isSkillDisabled.bind(
+  defaultPlatformConfigContext,
+);
+export const listDisabledSkills = defaultPlatformConfigContext.listDisabledSkills.bind(
   defaultPlatformConfigContext,
 );
 

@@ -3,6 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveCommandOnPath } from "../../../../platform/config/envCheck.js";
+import {
+  defaultRoleExecutorRegistry,
+  type RoleExecutorRegistry,
+} from "../../../../platform/workers/index.js";
 import type {
   EffectiveValueSource,
   ExecutorDefinition,
@@ -10,6 +14,7 @@ import type {
   ExecutorKind,
   ModelRoutingAdvisory,
   ResolvedWorkerRuntime,
+  WorkerRole,
 } from "../shared/contracts/index.js";
 
 export interface LocalCliDefaults {
@@ -26,6 +31,7 @@ export interface RuntimeInspectOptions {
   env?: NodeJS.ProcessEnv;
   binary?: string;
   probeAgy?: boolean | "if_missing";
+  executorRegistry?: RoleExecutorRegistry;
 }
 
 const MAX_CONFIG_BYTES = 512 * 1024;
@@ -341,10 +347,29 @@ export function inspectLocalCliDefaults(
         defaultEffortSource: "builtin",
         availableModels: ["deterministic-local"],
       };
+    default: {
+      const registry = options.executorRegistry ?? defaultRoleExecutorRegistry;
+      const plugin = registry.get(kind);
+      if (!plugin) {
+        return {
+          availableModels: [],
+          unavailableReason: `No RoleExecutorPlugin registered for executor kind '${kind}'`,
+        };
+      }
+      return {
+        defaultModel: plugin.kind,
+        defaultModelSource: "builtin",
+        availableModels: [plugin.kind],
+      };
+    }
   }
 }
 
-function isExecutorAvailable(def: ExecutorDefinition, env: NodeJS.ProcessEnv): boolean {
+function isExecutorAvailable(
+  def: ExecutorDefinition,
+  env: NodeJS.ProcessEnv,
+  registry: RoleExecutorRegistry = defaultRoleExecutorRegistry,
+): boolean {
   if (def.kind === "deterministic_local") return true;
   if (def.kind === "builtin_api") {
     return Boolean(
@@ -354,6 +379,20 @@ function isExecutorAvailable(def: ExecutorDefinition, env: NodeJS.ProcessEnv): b
         env.OPENAI_API_KEY?.trim() ||
         env.ANTHROPIC_API_KEY?.trim(),
     );
+  }
+  if (
+    def.kind !== "codex_cli" &&
+    def.kind !== "claude_cli" &&
+    def.kind !== "gemini_cli" &&
+    def.kind !== "agy_cli"
+  ) {
+    const plugin = registry.get(def.kind);
+    if (!plugin) return false;
+    const pluginBin = def.binary?.trim() || plugin.defaultBinary?.trim();
+    if (!pluginBin) return Boolean(plugin.executeDirect);
+    return path.isAbsolute(pluginBin)
+      ? (fs.statSync(pluginBin, { throwIfNoEntry: false })?.isFile() ?? false)
+      : Boolean(resolveCommandOnPath(pluginBin));
   }
   const bin =
     def.binary?.trim() ||
@@ -467,7 +506,10 @@ export function resolveExecutorRuntime(
     enabled,
     binary: def.binary,
     tier: def.tier,
-    available: def.kind === "agy_cli" ? !reason : isExecutorAvailable(def, env),
+    available:
+      def.kind === "agy_cli"
+        ? !reason
+        : isExecutorAvailable(def, env, options.executorRegistry ?? defaultRoleExecutorRegistry),
     configuredModel,
     effectiveModel,
     effectiveModelSource,
@@ -497,6 +539,7 @@ export function resolveAllWorkerRuntimes(
 export function buildModelRoutingAdvisory(
   workersEnabled: boolean,
   runtimes: ResolvedWorkerRuntime[],
+  slots?: Partial<Record<WorkerRole, { primary?: string; fallback?: string }>>,
 ): ModelRoutingAdvisory {
   if (!workersEnabled) {
     return {
@@ -507,6 +550,31 @@ export function buildModelRoutingAdvisory(
   }
   const llmWorkers = runtimes.filter((r) => r.enabled && r.kind !== "deterministic_local");
   const warnings: string[] = [];
+
+  if (slots) {
+    const reviewerRt = runtimes.find((r) => r.executorId === slots.visual_reviewer?.primary);
+    const directorRt = runtimes.find((r) => r.executorId === slots.director?.primary);
+    const coderRt = runtimes.find((r) => r.executorId === slots.shot_coder?.primary);
+    if (reviewerRt?.kind === "deterministic_local") {
+      warnings.push(
+        "visual_reviewer slot is bound to non-multimodal 'deterministic-local' (supportsMultimodal=false); visual review will return 'needs_brain_visual_review' until bound to a multimodal CLI executor.",
+      );
+    } else if (reviewerRt?.enabled) {
+      const model = reviewerRt.effectiveModel;
+      const resolvedModel = model !== "cli-default (unresolved)" && model !== "deterministic-local";
+      const sharesAuthor = [directorRt, coderRt].some(
+        (rt) =>
+          rt &&
+          (rt.executorId === reviewerRt.executorId ||
+            (resolvedModel && rt.effectiveModel === model)),
+      );
+      if (sharesAuthor) {
+        warnings.push(
+          "visual_reviewer shares an executor or effective model with the director or shot_coder. Use a heterogeneous VLM model for visual_reviewer to reduce author blindness.",
+        );
+      }
+    }
+  }
 
   // Warn if any worker is configured below maximum thinking effort.
   const downgradedEffort = llmWorkers.filter(

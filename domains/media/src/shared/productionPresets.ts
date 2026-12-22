@@ -7,6 +7,7 @@ import {
   embedGlbPbrMaterial,
   type GlbPbrTextureMap,
 } from "../../../../platform/core/glbMaterial.js";
+import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import { captureUiPage, recordWebScene, renderPageAt } from "../image/capture.js";
 import { writeCustomShot } from "../video-code/customShotSandbox.js";
 import { probeMedia } from "../video-code/qc.js";
@@ -140,46 +141,39 @@ export async function renderBlenderPreset(
       elevation = 14,
       placement = "center",
     } = options;
-    const args = [
-      "--background",
-      "--factory-startup",
-      "--disable-autoexec",
-      "--python-exit-code",
-      "1",
-      "--python",
-      resolveContainedPath(repoRoot, "domains/modeling/tools/blender_helper.py"),
-      "--",
-      "render",
-      "--product-studio",
-      "--engine",
-      "CYCLES",
-      "--transparent",
-      "--input",
-      input,
-      "--output",
-      output,
-      "--hdri",
-      resolvePresetFile(repoRoot, "hdri", env),
-      "--placement",
-      placement,
-      "--width",
-      String(width),
-      "--height",
-      String(height),
-      "--samples",
-      String(samples),
-      "--azimuth",
-      String(azimuth),
-      "--elevation",
-      String(elevation),
-    ];
-    if (screen) args.push("--screen", workspace.resolveAssetAbsolutePath(projectId, screen.id));
-    await promisify(execFile)(blender, args, {
-      cwd: dir,
-      windowsHide: true,
-      timeout: 600000,
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-    });
+    const screenImagePath = screen
+      ? workspace.resolveAssetAbsolutePath(projectId, screen.id)
+      : undefined;
+    if (!defaultToolDriverRegistry.has("blender-3d")) {
+      throw new Error(
+        "ToolDriverPlugin 'blender-3d' is not registered in this process. Load the modeling domain driver or invoke modeling MCP 'render_studio_still'.",
+      );
+    }
+    const invokeResult = await defaultToolDriverRegistry.invoke(
+      "blender-3d",
+      { id: "blender-3d", enabled: true, command: blender },
+      {
+        action: "render_product_studio",
+        repoRoot,
+        cwd: dir,
+        args: {
+          inputGlbPath: input,
+          outputPngPath: output,
+          hdriPath: resolvePresetFile(repoRoot, "hdri", env),
+          ...(screenImagePath ? { screenImagePath } : {}),
+          width,
+          height,
+          samples,
+          azimuth,
+          elevation,
+          placement,
+          engine: "CYCLES",
+        },
+      },
+    );
+    if (!invokeResult.ok) {
+      throw new Error(invokeResult.error || "Blender driver failed to render product preset");
+    }
     const png = fs.readFileSync(output);
     if (
       png.toString("ascii", 1, 4) !== "PNG" ||

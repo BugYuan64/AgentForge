@@ -10,22 +10,39 @@ import {
   saveDomainPluginConfig,
 } from "../../../../platform/config/registryCore.js";
 import {
+  hydrateDomainFallbackContext,
+  loadDomainSliceRegistry,
+  resolveRootPluginConfigPath,
+  saveDomainSliceRegistry,
+} from "../../../../platform/config/registryKernel.js";
+import {
+  isSkillDisabled,
+  ResourceDisabledError,
+} from "../../../../platform/config/runtimeContext.js";
+import {
   CreationProjectSchema,
   CreativeProposalBundleSchema,
+  DirectorModeSchema,
   MetaPromptBriefSchema,
   ModelingPromptSpecSchema,
   PlanTaskRecordSchema,
+  PlatformVisualEvidenceBundleSchema,
   ProjectBibleSchema,
   UserStylePackSchema,
 } from "../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../platform/core/handoff.js";
 import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
+import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import {
   ProjectRootRegistry,
   resolveDomainOutputRoot,
 } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
 import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
+import {
+  dispatchPlatformDirector,
+  dispatchPlatformVisualReview,
+} from "../../../../platform/orchestration/index.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   applyUserStylePack,
@@ -33,11 +50,19 @@ import {
   evaluateMetaPromptEnrichment,
 } from "../../../../platform/prompt/methodology.js";
 import { discoverDomainSkills, readDomainSkill } from "../../../../platform/skills/loader.js";
+import { verifyBlenderScript } from "../blenderVerify.js";
+import {
+  dispatchBlenderSceneWorker,
+  dispatchBlenderSceneWorkers,
+  renderBlenderSceneFinal,
+  smokeVerifyBlenderScene,
+} from "../blenderWorker.js";
 import { inspectGlbFile, ModelingDomainAdapter } from "../modelingAdapter.js";
 import {
   findModelingPreset,
-  MODELING_PRESETS_ROOT,
+  listModelingPresets,
   type ModelingPresetSource,
+  resolveModelingPresetFile,
 } from "../modelingPresets.js";
 import { embedMaterialBuffer } from "../modelMaterial.js";
 import { invokeScultaMcp, listScultaMcpTools } from "../scultaClient.js";
@@ -59,25 +84,33 @@ function listModelingCatalog(
   repoRoot: string,
   source?: ModelingPresetSource,
   query?: string,
-): Array<{ source: ModelingPresetSource; id: string; name?: string; relativePath: string }> {
+): Array<{
+  source: ModelingPresetSource;
+  id: string;
+  name?: string;
+  packId?: string;
+  relativePath: string;
+}> {
   const sources = source ? [source] : MODELING_SOURCES;
   const q = query?.trim().toLowerCase();
   const out: Array<{
     source: ModelingPresetSource;
     id: string;
     name?: string;
+    packId?: string;
     relativePath: string;
   }> = [];
   for (const src of sources) {
-    const file = path.join(repoRoot, MODELING_PRESETS_ROOT, src, "catalog.json");
-    if (!fs.existsSync(file)) continue;
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as {
-      assets?: Array<{ id: string; name?: string; relativePath: string }>;
-    };
-    for (const item of parsed.assets ?? []) {
+    for (const item of listModelingPresets(repoRoot, src)) {
       const hay = `${item.id} ${item.name ?? ""} ${item.relativePath}`.toLowerCase();
       if (q && !hay.includes(q)) continue;
-      out.push({ source: src, id: item.id, name: item.name, relativePath: item.relativePath });
+      out.push({
+        source: src,
+        id: item.id,
+        name: item.name,
+        ...(item.packId ? { packId: item.packId } : {}),
+        relativePath: item.relativePath,
+      });
     }
   }
   return out;
@@ -185,9 +218,38 @@ function makeTempTaskContext(
 export function createModelingHandlers(options: ModelingServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = path.resolve(options.dataRoot ?? path.join(repoRoot, "domains/modeling/.local"));
-  const configPath = path.resolve(
-    options.configPath ?? path.join(repoRoot, "domains/modeling/modeling.plugins.json"),
+  const defaultFallbackConfigPath = path.resolve(
+    repoRoot,
+    "domains/modeling/modeling.plugins.json",
   );
+  const explicitCustomConfigPath =
+    options.configPath && path.resolve(options.configPath) !== defaultFallbackConfigPath
+      ? path.resolve(options.configPath)
+      : undefined;
+  const configPath = explicitCustomConfigPath ?? defaultFallbackConfigPath;
+  const workerConfigPath = (() => {
+    if (explicitCustomConfigPath) return explicitCustomConfigPath;
+    const rootCfg = resolveRootPluginConfigPath(repoRoot);
+    return fs.existsSync(rootCfg) ? rootCfg : defaultFallbackConfigPath;
+  })();
+  const loadModelingRegistry = () => {
+    if (explicitCustomConfigPath) {
+      const loaded = loadDomainPluginConfig(explicitCustomConfigPath);
+      hydrateDomainFallbackContext(repoRoot, loaded.config);
+      return loaded;
+    }
+    return loadDomainSliceRegistry({
+      repoRoot,
+      domain: "modeling",
+      fallbackDomainConfigPath: defaultFallbackConfigPath,
+    });
+  };
+  // Plan A: hydrate PlatformConfigContext on boot so Option B enabled=false cannot be bypassed.
+  try {
+    loadModelingRegistry();
+  } catch {
+    // Allow isolated temp-dir tests without any registry file to still start cleanly.
+  }
   const skillsRoots = [path.join(repoRoot, "domains/modeling/skills")];
   fs.mkdirSync(dataRoot, { recursive: true });
   const store = new PlatformStore(dataRoot);
@@ -197,7 +259,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
   const resolveModelingOutputDir = (
     toolName: string,
     args: Record<string, unknown>,
-    subDir: "outputs" | "renders" | "handoffs",
+    subDir: "outputs" | "renders" | "handoffs" | "prompts",
   ): string => {
     const projectId =
       typeof args.projectId === "string" && args.projectId.trim() ? args.projectId.trim() : "";
@@ -234,26 +296,46 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "registry") {
-          return { data: loadDomainPluginConfig(configPath) };
+          return { data: loadModelingRegistry() };
         }
         if (action === "preflight") {
+          const registry = loadModelingRegistry();
           return {
             data: {
               probe: adapter.probe(),
-              registry: loadDomainPluginConfig(configPath),
+              registry,
             },
           };
         }
         if (action === "configure") {
           const nextConfig = DomainPluginRegistryFileSchema.parse(args.config);
-          const saved = saveDomainPluginConfig({
-            configPath,
-            nextConfig,
-            target: args.target === "base" ? "base" : "local",
-            approveEnable: args.approveEnable === true,
-            reason: typeof args.reason === "string" ? args.reason : undefined,
-            auditDir: dataRoot,
-          });
+          const saved = explicitCustomConfigPath
+            ? saveDomainPluginConfig({
+                configPath: explicitCustomConfigPath,
+                nextConfig,
+                target: args.target === "base" ? "base" : "local",
+                approveEnable:
+                  args.approveEnable === true || args.userApprovedEnableToggle === true,
+                reason:
+                  typeof args.reason === "string"
+                    ? args.reason
+                    : typeof args.approvalNote === "string"
+                      ? args.approvalNote
+                      : undefined,
+                auditDir: dataRoot,
+              })
+            : saveDomainSliceRegistry({
+                repoRoot,
+                domain: "modeling",
+                nextConfig,
+                fallbackDomainConfigPath: defaultFallbackConfigPath,
+                target: args.target === "base" ? "base" : "local",
+                approveEnable: args.approveEnable === true,
+                userApprovedEnableToggle: args.userApprovedEnableToggle === true,
+                approvalNote: typeof args.approvalNote === "string" ? args.approvalNote : undefined,
+                reason: typeof args.reason === "string" ? args.reason : undefined,
+                auditDir: dataRoot,
+              });
           return { data: saved };
         }
         throw new Error(`Unknown modeling_env action '${action}'`);
@@ -269,10 +351,17 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           return { data: { count: items.length, items } };
         }
         if (action === "list_skills") {
-          return { data: { skills: discoverDomainSkills(skillsRoots) } };
+          return {
+            data: {
+              skills: discoverDomainSkills(skillsRoots).filter((s) => !isSkillDisabled(s.id)),
+            },
+          };
         }
         if (action === "read_skill") {
           const skillId = String(args.skillId ?? "");
+          if (isSkillDisabled(skillId)) {
+            throw new ResourceDisabledError("skills", skillId);
+          }
           const subPath = typeof args.subPath === "string" ? args.subPath : undefined;
           return { data: readDomainSkill(skillsRoots, skillId, subPath) };
         }
@@ -318,6 +407,27 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             ),
           };
         }
+        if (action === "dispatch_director") {
+          const directorResult = await dispatchPlatformDirector({
+            repoRoot,
+            dataRoot,
+            projectId: String(args.projectId ?? "modeling-default"),
+            domain: "modeling",
+            mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
+            brief: String(args.brief ?? args.notes ?? ""),
+            userStyleNotes:
+              typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? args.effort : undefined,
+            skills: Array.isArray(args.skills)
+              ? args.skills.filter((s): s is string => typeof s === "string")
+              : ["3d-blender-modeling"],
+            skillSearchRoots: ["host/skills", "domains/modeling/skills"],
+            dryRun: args.dryRun === true,
+          });
+          return { data: directorResult };
+        }
         throw new Error(`Unknown modeling_ideation action '${action}'`);
       },
 
@@ -354,11 +464,49 @@ export function createModelingHandlers(options: ModelingServerOptions) {
         const baseBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
         const effectiveBible = pack ? applyUserStylePack(baseBible, pack) : baseBible;
 
+        const persistCompiledSpec = (
+          compiled: ReturnType<typeof compilePromptSpec>,
+          specId?: string,
+        ): string | undefined => {
+          const rawProjId = String(args.projectId ?? "modeling-default");
+          const safeProjId =
+            rawProjId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "modeling-default";
+          const registeredDir = projectRoots.get(rawProjId);
+          const outRoot =
+            (typeof args.projectDir === "string" && args.projectDir.trim()) || registeredDir
+              ? resolveModelingOutputDir("modeling_prompt", args, "prompts")
+              : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
+          fs.mkdirSync(outRoot, { recursive: true });
+          const specFile = path.join(outRoot, "compiled-spec.json");
+          fs.writeFileSync(
+            specFile,
+            `${JSON.stringify(
+              {
+                compiledAt: compiled.createdAt,
+                domain: "modeling",
+                projectId: rawProjId,
+                ...(specId ? { specId } : {}),
+                bible: effectiveBible,
+                spec,
+                positivePrompt: compiled.positivePrompt,
+                negativePrompt: compiled.negativePrompt,
+                ...(compiled.executionTokens ? { executionTokens: compiled.executionTokens } : {}),
+              },
+              null,
+              2,
+            )}\n`,
+            "utf8",
+          );
+          return specFile;
+        };
+
         if (action === "evaluate") {
           return { data: evaluateMetaPromptEnrichment(spec, effectiveBible, { stylePack: pack }) };
         }
         if (action === "compile") {
-          return { data: compilePromptSpec(spec, { bible: effectiveBible }) };
+          const compiled = compilePromptSpec(spec, { bible: effectiveBible });
+          const persistedSpecPath = persistCompiledSpec(compiled);
+          return { data: { ...compiled, persistedSpecPath } };
         }
         if (action === "save") {
           const compiled = compilePromptSpec(spec, { bible: effectiveBible });
@@ -371,7 +519,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             spec,
             compiled,
           });
-          return { data: { record: saved, audit } };
+          const persistedSpecPath = persistCompiledSpec(compiled, saved.id);
+          return { data: { record: saved, audit, persistedSpecPath } };
         }
         throw new Error(`Unknown modeling_prompt action '${action}'`);
       },
@@ -443,12 +592,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
         } else if (typeof args.presetModelId === "string") {
           const model = findModelingPreset(repoRoot, "models", args.presetModelId);
           defaultBodyName = model.bodyMaterialName;
-          sourcePath = path.join(
-            repoRoot,
-            MODELING_PRESETS_ROOT,
-            "models",
-            model.relativePath.replace(/^.*models\//, ""),
-          );
+          sourcePath = resolveModelingPresetFile(repoRoot, "models", model);
         } else {
           throw new Error("apply_material requires either inputGlbPath or presetModelId");
         }
@@ -457,11 +601,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             typeof args.bodyMaterialName === "string" ? args.bodyMaterialName : defaultBodyName,
           label: path.basename(sourcePath),
         });
-        const filename =
-          typeof args.outputFilename === "string"
-            ? args.outputFilename
+        const rawFilename =
+          typeof args.outputFilename === "string" && args.outputFilename.trim()
+            ? args.outputFilename.trim()
             : `${path.basename(sourcePath, ".glb")}-${materialId}.glb`;
-        const finalPath = path.join(outputDir, filename);
+        const finalPath = resolveContainedPlatformPath(outputDir, rawFilename);
+        fs.mkdirSync(path.dirname(finalPath), { recursive: true });
         fs.writeFileSync(finalPath, embedded);
         const inspection = inspectGlbFile(finalPath);
         const { sha256, size } = sha256FileStream(finalPath);
@@ -471,11 +616,211 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       },
 
       inspect_glb: async (args) => {
+        if (args.action === "visual_review") {
+          const rawImages = Array.isArray(args.framePaths)
+            ? args.framePaths
+                .filter((p): p is string => typeof p === "string")
+                .map((p) => ({ path: p, kind: "turnaround" as const }))
+            : [];
+          const evidence = PlatformVisualEvidenceBundleSchema.parse({
+            domain: "modeling",
+            projectId: String(args.projectId ?? "modeling-default"),
+            evidenceImages: rawImages,
+            machineChecksSummary: typeof args.renderLogs === "string" ? args.renderLogs : undefined,
+            qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
+            styleFidelityChecks: Array.isArray(args.styleFidelityChecks)
+              ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
+              : [],
+            ...((args.evidence as Record<string, unknown> | undefined) ?? {}),
+          });
+          const result = await dispatchPlatformVisualReview({
+            repoRoot,
+            dataRoot,
+            evidence,
+            brief: typeof args.brief === "string" ? args.brief : undefined,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? args.effort : undefined,
+            dryRun: args.dryRun === true,
+          });
+          return { data: result };
+        }
+        if (
+          args.action === "verify_blender_script" ||
+          typeof args.scriptPath === "string" ||
+          typeof args.scriptCode === "string"
+        ) {
+          if (args.smokeRender === true && typeof args.scriptPath === "string") {
+            const smokeOutDir = resolveModelingOutputDir("inspect_glb(smoke)", args, "renders");
+            const smoke = await smokeVerifyBlenderScene({
+              repoRoot,
+              scriptPath: path.resolve(args.scriptPath),
+              smokeOutDir: path.join(smokeOutDir, platformShortId("smoke")),
+              frames: Array.isArray(args.frames)
+                ? args.frames.filter((n): n is number => typeof n === "number")
+                : undefined,
+              width: typeof args.width === "number" ? args.width : 640,
+              height: typeof args.height === "number" ? args.height : 360,
+              samples: typeof args.samples === "number" ? args.samples : 8,
+              engine: args.engine === "CYCLES" || args.engine === "EEVEE" ? args.engine : undefined,
+              device:
+                args.device === "auto" || args.device === "gpu" || args.device === "cpu"
+                  ? args.device
+                  : "auto",
+              runSmokeRender: true,
+            });
+            return {
+              data: smoke,
+              inlineImages:
+                args.returnImage !== false && smoke.renderedFrames[0]
+                  ? [{ path: smoke.renderedFrames[0], mimeType: "image/png" }]
+                  : undefined,
+            };
+          }
+          const report = verifyBlenderScript({
+            scriptPath: typeof args.scriptPath === "string" ? args.scriptPath : undefined,
+            scriptCode: typeof args.scriptCode === "string" ? args.scriptCode : undefined,
+            framePaths: Array.isArray(args.framePaths)
+              ? args.framePaths.filter((p): p is string => typeof p === "string")
+              : undefined,
+            renderLogs: typeof args.renderLogs === "string" ? args.renderLogs : undefined,
+            repoRoot,
+          });
+          return { data: report };
+        }
         const glbPath = path.resolve(String(args.glbPath ?? ""));
         return { data: { glbPath, report: inspectGlbFile(glbPath) } };
       },
 
       render_studio_still: async (args) => {
+        const action = String(args.action ?? "still");
+        if (action === "author_scene") {
+          const outDir = resolveModelingOutputDir(
+            "render_studio_still(author_scene)",
+            args,
+            "outputs",
+          );
+          const rawSceneId = typeof args.sceneId === "string" ? args.sceneId : "scene_01";
+          const sceneId =
+            rawSceneId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "scene_01";
+          const result = await dispatchBlenderSceneWorker({
+            repoRoot,
+            dataRoot,
+            configPath: workerConfigPath,
+            sceneId,
+            brief: String(args.brief ?? args.taskBrief ?? ""),
+            outputScriptPath: resolveContainedPlatformPath(outDir, `${sceneId}.py`),
+            common3dPath: typeof args.common3dPath === "string" ? args.common3dPath : undefined,
+            storyboardSnapshotPath:
+              typeof args.storyboardSnapshotPath === "string"
+                ? args.storyboardSnapshotPath
+                : undefined,
+            skills: Array.isArray(args.skills)
+              ? args.skills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            attachments: Array.isArray(args.attachments)
+              ? args.attachments.filter((s): s is string => typeof s === "string")
+              : undefined,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+            smokeRender: args.smokeRender !== false,
+            smokeFrames: Array.isArray(args.frames)
+              ? args.frames.filter((n): n is number => typeof n === "number")
+              : undefined,
+            dryRun: args.dryRun === true,
+          });
+          return {
+            data: result,
+            inlineImages:
+              args.returnImage !== false && result.smoke?.renderedFrames?.[0]
+                ? [{ path: result.smoke.renderedFrames[0], mimeType: "image/png" }]
+                : undefined,
+          };
+        }
+        if (action === "author_batch") {
+          const outDir = resolveModelingOutputDir(
+            "render_studio_still(author_batch)",
+            args,
+            "outputs",
+          );
+          const rawTasks = Array.isArray(args.tasks)
+            ? (args.tasks as Record<string, unknown>[])
+            : [];
+          const tasks = rawTasks.map((t, idx) => {
+            const rawSceneId = typeof t.sceneId === "string" ? t.sceneId : `scene_${idx + 1}`;
+            const sceneId =
+              rawSceneId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") ||
+              `scene_${idx + 1}`;
+            return {
+              sceneId,
+              brief: String(t.brief ?? t.taskBrief ?? ""),
+              outputScriptPath: resolveContainedPlatformPath(outDir, `${sceneId}.py`),
+              common3dPath:
+                typeof t.common3dPath === "string"
+                  ? t.common3dPath
+                  : typeof args.common3dPath === "string"
+                    ? args.common3dPath
+                    : undefined,
+              storyboardSnapshotPath:
+                typeof t.storyboardSnapshotPath === "string"
+                  ? t.storyboardSnapshotPath
+                  : typeof args.storyboardSnapshotPath === "string"
+                    ? args.storyboardSnapshotPath
+                    : undefined,
+              skills: Array.isArray(t.skills)
+                ? t.skills.filter((s): s is string => typeof s === "string")
+                : undefined,
+              smokeFrames: Array.isArray(t.frames)
+                ? t.frames.filter((n): n is number => typeof n === "number")
+                : undefined,
+            };
+          });
+          const batch = await dispatchBlenderSceneWorkers({
+            repoRoot,
+            dataRoot,
+            configPath: workerConfigPath,
+            tasks,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+            maxConcurrency:
+              typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+            smokeRender: args.smokeRender !== false,
+            dryRun: args.dryRun === true,
+          });
+          return { data: batch };
+        }
+        if (action === "render_scene") {
+          const outDir = resolveModelingOutputDir(
+            "render_studio_still(render_scene)",
+            args,
+            "renders",
+          );
+          const rendered = await renderBlenderSceneFinal({
+            repoRoot,
+            scriptPath: path.resolve(String(args.scriptPath ?? "")),
+            outDir,
+            frames: Array.isArray(args.frames)
+              ? args.frames.filter((n): n is number => typeof n === "number")
+              : undefined,
+            width: typeof args.width === "number" ? args.width : 1920,
+            height: typeof args.height === "number" ? args.height : 1080,
+            samples: typeof args.samples === "number" ? args.samples : undefined,
+            engine: args.engine === "CYCLES" || args.engine === "EEVEE" ? args.engine : undefined,
+            device:
+              args.device === "auto" || args.device === "gpu" || args.device === "cpu"
+                ? args.device
+                : "auto",
+          });
+          return {
+            data: rendered,
+            inlineImages:
+              args.returnImage !== false && rendered.renderedFrames[0]
+                ? [{ path: rendered.renderedFrames[0], mimeType: "image/png" }]
+                : undefined,
+          };
+        }
         const outputDir = resolveModelingOutputDir("render_studio_still", args, "renders");
         const filename =
           typeof args.outputFilename === "string"
@@ -616,12 +961,14 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
 
   register(
     "modeling_env",
-    "Inspect or configure modeling.plugins.json (blender-3d, sculta-mcp) with Option B approval lock.",
+    "Inspect or configure the modeling slice of root agentforge.plugins.json (fallback: modeling.plugins.json) with Option B approval lock.",
     z.object({
       action: z.enum(["info", "registry", "preflight", "configure"]).default("info"),
       config: z.record(z.string(), z.unknown()).optional(),
       target: z.enum(["local", "base"]).optional(),
       approveEnable: z.boolean().optional(),
+      userApprovedEnableToggle: z.boolean().optional(),
+      approvalNote: z.string().optional(),
       reason: z.string().optional(),
     }),
   );
@@ -638,15 +985,24 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "modeling_ideation",
-    "Save, list, inspect, or select persisted 3D creative proposal bundles (CreativeProposalBundle).",
+    "Save, list, inspect, select 3D proposal bundles, or dispatch single-instance platform Director.",
     z.object({
-      action: z.enum(["save", "get", "list", "select"]).default("list"),
+      action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
       bundleId: z.string().optional(),
       title: z.string().optional(),
       bundle: z.record(z.string(), z.unknown()).optional(),
       selectedProposalId: z.string().optional(),
       notes: z.string().optional(),
+      directorMode: DirectorModeSchema.optional(),
+      brief: z.string().optional(),
+      userStyleNotes: z.string().optional(),
+      entryMode: z.enum(["ideation_then_refine", "direct_refine"]).optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      skills: z.array(z.string()).optional(),
+      dryRun: z.boolean().optional(),
     }),
   );
   register(
@@ -657,6 +1013,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
         .enum(["evaluate", "compile", "expand_contract", "save", "get", "list"])
         .default("evaluate"),
       projectId: z.string().optional(),
+      projectDir: z.string().optional(),
       specId: z.string().optional(),
       title: z.string().optional(),
       spec: z.record(z.string(), z.unknown()).optional(),
@@ -706,15 +1063,61 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "inspect_glb",
-    "Inspect GLB 2.0 header, mesh/primitive/material counts, and finite POSITION bounds.",
-    z.object({ glbPath: z.string().min(1) }),
+    "Inspect GLB 2.0, run blender_script_verify, or dispatch multimodal visual_review.",
+    z.object({
+      action: z.enum(["glb", "verify_blender_script", "visual_review"]).optional(),
+      glbPath: z.string().optional(),
+      scriptPath: z.string().optional(),
+      scriptCode: z.string().optional(),
+      framePaths: z.array(z.string()).optional(),
+      renderLogs: z.string().optional(),
+      evidence: z.record(z.string(), z.unknown()).optional(),
+      brief: z.string().optional(),
+      styleFidelityChecks: z.array(z.string()).optional(),
+      qcPassed: z.boolean().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      dryRun: z.boolean().optional(),
+      smokeRender: z.boolean().optional(),
+      frames: z.array(z.number().int().positive()).optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
+      samples: z.number().int().positive().optional(),
+      engine: z.enum(["EEVEE", "CYCLES"]).optional(),
+      device: z.enum(["auto", "gpu", "cpu"]).optional(),
+      projectId: z.string().optional(),
+      projectDir: z.string().optional(),
+      outputDir: z.string().optional(),
+      returnImage: z.boolean().optional(),
+    }),
   );
   register(
     "render_studio_still",
-    "Render a Blender Cycles studio still PNG from a custom or preset GLB (returns inline PNG).",
+    "Render Blender stills/scenes (serialized gpu_render lock) or dispatch parallel Zero-MCP Blender 5.3 scene workers (write-render separation).",
     z.object({
+      action: z.enum(["still", "author_scene", "author_batch", "render_scene"]).optional(),
       inputGlbPath: z.string().optional(),
       presetModelId: z.string().optional(),
+      scriptPath: z.string().optional(),
+      sceneId: z.string().optional(),
+      brief: z.string().optional(),
+      taskBrief: z.string().optional(),
+      common3dPath: z.string().optional(),
+      storyboardSnapshotPath: z.string().optional(),
+      skills: z.array(z.string()).optional(),
+      attachments: z.array(z.string()).optional(),
+      tasks: z.array(z.record(z.string(), z.unknown())).optional(),
+      maxConcurrency: z.number().int().positive().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.string().optional(),
+      smokeRender: z.boolean().optional(),
+      dryRun: z.boolean().optional(),
+      frames: z.array(z.number().int().positive()).optional(),
+      engine: z.enum(["EEVEE", "CYCLES"]).optional(),
+      device: z.enum(["auto", "gpu", "cpu"]).optional(),
+      bloom: z.boolean().optional(),
       hdriId: z.string().optional(),
       transparent: z.boolean().optional(),
       productStudio: z.boolean().optional(),
@@ -745,6 +1148,43 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       projectDir: z.string().optional(),
       title: z.string().optional(),
       outputDir: z.string().optional(),
+    }),
+  );
+
+  server.registerResource(
+    "modeling-skills",
+    "videocreator://skills",
+    { mimeType: "application/json" },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(
+            (await ctx.handlers.modeling_catalog!({ action: "list_skills" })).data,
+            null,
+            2,
+          ),
+        },
+      ],
+    }),
+  );
+  server.registerResource(
+    "modeling-presets",
+    "videocreator://modeling-presets",
+    { mimeType: "application/json" },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(
+            (await ctx.handlers.modeling_catalog!({ action: "search" })).data,
+            null,
+            2,
+          ),
+        },
+      ],
     }),
   );
 

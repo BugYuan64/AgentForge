@@ -6,6 +6,11 @@ import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium, type Page } from "playwright-core";
+import {
+  isToolDisabled,
+  ResourceDisabledError,
+} from "../../../../platform/config/runtimeContext.js";
+import { getChromiumLaunchFlags } from "../../../../platform/drivers/chromiumDriver.js";
 import type { AssetRecord, ProjectState } from "../shared/contracts/index.js";
 import { sha256String, shortId } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
@@ -121,9 +126,13 @@ export async function captureUiPage(
   actions.forEach(validateAction);
   workspace.loadProject(projectId);
 
+  if (isToolDisabled("chromium")) {
+    throw new ResourceDisabledError("browserCapture", "chromium");
+  }
   const browser = await chromium.launch({
     executablePath: options.browserExecutablePath ?? resolveConfiguredBrowserExecutable(),
     headless: true,
+    args: getChromiumLaunchFlags(),
   });
   let png: Buffer;
   try {
@@ -429,10 +438,9 @@ export async function recordWebScene(
       executablePath: options.browserExecutablePath ?? resolveConfiguredBrowserExecutable(),
       headless: true,
       // The default Windows D3D backend can spend several minutes linking Brushwild's shaders.
-      args:
-        process.platform === "win32" && item?.id === "26-brushwild-procedural-rpg"
-          ? ["--use-gl=angle", "--use-angle=gl"]
-          : ["--use-gl=angle"],
+      args: getChromiumLaunchFlags({
+        preferAngleGl: process.platform === "win32" && item?.id === "26-brushwild-procedural-rpg",
+      }),
     });
     try {
       const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });

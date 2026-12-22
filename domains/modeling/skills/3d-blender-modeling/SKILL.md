@@ -18,9 +18,9 @@ For a new 3D modeling or scene brief (unless the user already locked exact specs
 
 ## Product stills and reusable rigs
 
-Use `get_plugin_registry` to check `blender-3d`. The external Brain can create a transparent product still directly with `render_blender_preset({ projectId, presetId: "phone", materialId: "brushed-metal", hdriId: "photostudio-softbox", screenAssetId: "screen", placement: "right", assetId: "product" })`. `screen` is a project image or UI capture. Omit `screenAssetId` on models without a `Screen` mesh. Use `render_image_template({ projectId, presetId: "launch-orbit", imageAssetId: "product" })` to typeset the result. For a vertical pack shot, choose `width: 1080, height: 1920, placement: "lower"` and `amber-fragrance`.
+Use `modeling_env(action="registry"|"preflight")` to check `blender-3d`. Create transparent product stills via Modeling MCP `render_studio_still({ action: "still", projectDir, presetModelId: "phone", hdriId: "photostudio-softbox", placement: "right", width: 1920, height: 1080 })` (after `apply_material` for PBR embedding), then import the PNG into Media (`asset_manage(action="import")`) and typeset via `media_produce(action="image_template")`.
 
-For custom scenes, inspect `search_resource_library({ source: "blender-rigs", itemId: "product-turntable", includeSource: true })` (or `modeling_catalog` in standalone `domains/modeling` MCP/CLI). Each entry includes a module path and example. In a Blender 5 background script, add `domains/modeling/presets/blender-rigs` to `sys.path` and import the functions you need.
+For custom scenes, inspect `modeling_catalog({ action: "search", source: "blender-rigs" })` (honors active `assetPacks`) or `media_catalog({ action: "search_library", source: "blender-rigs", itemId: "product-turntable", includeSource: true })`. Each entry includes a module path and example. In a Blender 5 background script, add `domains/modeling/presets/blender-rigs` to `sys.path` and import the functions you need.
 
 | Module | Function | Use |
 | --- | --- | --- |
@@ -46,6 +46,11 @@ blender --background --python domains/modeling/tools/blender_helper.py -- render
 blender --background --python domains/modeling/tools/blender_helper.py -- turntable --input out/model.glb --out-dir out/tt --frames 60 --engine EEVEE --hdri domains/modeling/presets/hdri/dramatic-rim.hdr
 ```
 
+## Blender 5.3+ Compatibility & Write-Render Separation
+- Read `references/blender-5.3-eevee-compat.md` whenever writing custom `bpy` compositing, EEVEE lighting, Cycles GPU, or Blender 5.x animation scripts.
+- `domains/modeling/tools/blender_helper.py` exports reusable compatibility helpers (`configure_cycles_device`, `configure_eevee_safe_defaults`, `setup_compositor_glare`) and supports `--device auto|gpu|cpu`, `--shadow-pool-size`, `--shadow-resolution-scale`, `--bloom`, and `run-script` for low-res 3–5 frame smoke checks (`640×360`, `8` samples).
+- Always run deterministic verification (`inspect_glb(action="verify_blender_script", ...)` — Python AST primary + TS fallback, checking `py_compile`, deprecated 4.x APIs, non-black/non-transparent frames, and EEVEE `Shadow buffer full` logs) and parallel write-render separation (`render_studio_still(action="author_scene"|"author_batch")` -> `render_studio_still(action="render_scene")` serialized behind `gpu_render`).
+
 ## Importing into VideoCreator & Modeling DAG
-1. **Direct video track**: import `.glb` (`import_asset(kind="model_3d")`) and HDRI (`import_library_asset(source="hdri", itemId="photostudio-softbox")`), bind on `model_3d_showcase`, inspect via `render_shot_still`; or encode Cycles turntables to H.264 MP4 and bind to `video_clip`.
-2. **Planned Modeling DAG**: start from `dag-3d-product-studio` or `dag-cross-domain-3d-to-video-and-game` using `modeling.generate_glb` (+ `modeling.glb_verify`), `modeling.apply_material` (supports any upstream staged `.glb` or catalog preset), and `modeling.render_still` before parallel fan-out to `video.import_model_showcase` and `game.godot.import_asset`.
+1. **Direct video track**: export `.glb` via `handoff_bundle(action="export")` (or `asset_manage(action="import", kind="model_3d")`) and HDRI (`asset_manage(action="import_library", source="hdri", itemId="photostudio-softbox")`), bind on `model_3d_showcase`, inspect via `render_media(action="still")`; or encode Cycles turntables to H.264 MP4 and bind to `video_clip`.
+2. **Planned Modeling DAG**: start from `dag-3d-product-studio` or `dag-cross-domain-3d-to-video-and-game` using `modeling.generate_glb` (+ `modeling.glb_verify`), `modeling.apply_material`, and `modeling.render_still` before parallel fan-out to `video.import_model_showcase` and `game.godot.import_asset`.

@@ -3,6 +3,7 @@ import path from "node:path";
 import type {
   AdapterEnvironmentProbe,
   AdapterPatchContext,
+  AdapterProbeOptions,
   AdapterTaskContext,
   AdapterTaskExecutionResult,
   CapabilityDeclaration,
@@ -23,6 +24,10 @@ import {
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../platform/core/workspaceRegistry.js";
+import { withRenderLock } from "../../../platform/workers/renderLock.js";
+import { verifyBlenderScript } from "./blenderVerify.js";
+import { smokeVerifyBlenderScene } from "./blenderWorker.js";
+import "./drivers/index.js";
 import { findModelingPreset, resolveModelingPresetFile } from "./modelingPresets.js";
 import { MODELING_GENERATE_CAPABILITY, MODELING_PROVIDER_IDS } from "./modelingProviders.js";
 import { embedMaterial, embedMaterialBuffer } from "./modelMaterial.js";
@@ -398,12 +403,14 @@ export class ModelingDomainAdapter implements DomainAdapter {
     return [this.scenePatch({ project, task }, artifact)];
   }
 
-  probe(): AdapterEnvironmentProbe {
+  probe(options?: AdapterProbeOptions): AdapterEnvironmentProbe {
+    const requested = options?.requiredTools?.length ? new Set(options.requiredTools) : undefined;
+    const tools = this.providerRegistry.probeAllTools({ repoRoot: this.deps.repoRoot }, requested);
     return {
       adapterId: this.id,
       workspaceKind: this.workspaceKind,
       available: true,
-      tools: this.providerRegistry.probeAllTools({ repoRoot: this.deps.repoRoot }),
+      tools,
       capabilities: this.capabilities(),
       notes:
         "Preset assembly, material embedding, GLB inspection and procedural meshes run locally.",
@@ -450,6 +457,15 @@ export class ModelingDomainAdapter implements DomainAdapter {
           "Embed a catalog PBR material into an upstream staged GLB artifact or catalog preset GLB and bind it in the modeling scene.",
         outputKinds: ["model_3d"],
         mutatesWorkspace: true,
+      },
+      {
+        ...defaults,
+        capability: "modeling.author_blender_scene",
+        description:
+          "Author and deterministically verify a Blender 5.3+ bpy scene script under write-render separation (low-res smoke check + blender_script_verify).",
+        outputKinds: ["script", "image"],
+        optionalTools: ["blender-3d"],
+        supportsWorkers: true,
       },
     ];
   }
@@ -513,6 +529,41 @@ export class ModelingDomainAdapter implements DomainAdapter {
         metadata = { valid: report.valid };
         break;
       }
+      case "modeling.author_blender_scene": {
+        filename = outputFilename(parameters, "scene.py");
+        mimeType = "text/x-python";
+        const inlineScript = stringParameter(parameters, "bpyScript");
+        const sourceScriptPath = stringParameter(parameters, "scriptPath");
+        const targetScript = resolveContainedPlatformPath(root, filename);
+        if (inlineScript) {
+          atomicWritePlatformFile(root, targetScript, `${inlineScript.trimEnd()}\n`);
+        } else if (sourceScriptPath) {
+          fs.copyFileSync(path.resolve(sourceScriptPath), targetScript);
+        } else {
+          throw new Error("modeling.author_blender_scene requires bpyScript or scriptPath");
+        }
+        const smoke = await smokeVerifyBlenderScene({
+          repoRoot: this.deps.repoRoot,
+          scriptPath: targetScript,
+          smokeOutDir: path.join(context.workDir, "smoke"),
+          runSmokeRender: parameters.smokeRender === true,
+          frames: Array.isArray(parameters.frames)
+            ? parameters.frames.filter((n): n is number => typeof n === "number")
+            : undefined,
+          width: typeof parameters.width === "number" ? parameters.width : 640,
+          height: typeof parameters.height === "number" ? parameters.height : 360,
+          samples: typeof parameters.samples === "number" ? parameters.samples : 8,
+          signal: context.signal,
+        });
+        logs = smoke.renderLogs;
+        metadata = { verification: smoke.verify, renderedFrames: smoke.renderedFrames };
+        if (!smoke.ok) {
+          throw new Error(
+            `Blender scene verification failed: ${smoke.verify.blockingIssues.join("; ")}`,
+          );
+        }
+        break;
+      }
       default:
         throw new Error(`Unsupported modeling capability '${capability}'`);
     }
@@ -540,6 +591,32 @@ export class ModelingDomainAdapter implements DomainAdapter {
   async runCheck(
     input: Parameters<NonNullable<DomainAdapter["runCheck"]>>[0],
   ): Promise<Omit<CheckResult, "id" | "createdAt">> {
+    if (input.checkerId === "modeling.blender_script_verify") {
+      const report = verifyBlenderScript({
+        scriptPath: input.artifactPath,
+        repoRoot: this.deps.repoRoot,
+      });
+      const summary = report.ok
+        ? "Blender script passed syntax and 5.3+ compatibility verification"
+        : report.blockingIssues.join("; ").slice(0, 600);
+      return {
+        projectId: input.project.id,
+        planId: input.task.planId,
+        taskId: input.task.id,
+        attemptId: input.attempt.attemptId,
+        checkerId: input.checkerId,
+        kind: "automatic",
+        verdict: report.ok ? "passed" : "failed",
+        blocking: true,
+        summary,
+        metrics: {
+          syntaxOk: report.syntaxOk,
+          deprecatedApiCount: report.deprecatedApiIssues.length,
+          blockingCount: report.blockingIssues.length,
+        },
+        evidence: [],
+      };
+    }
     if (input.checkerId !== "modeling.glb_verify")
       throw new Error(`Unsupported modeling checker '${input.checkerId}'`);
     const report = inspectGlbFile(input.artifactPath ?? "");
@@ -761,8 +838,25 @@ export class ModelingDomainAdapter implements DomainAdapter {
       }
       args.push("--elevation", String(parameters.elevation));
     }
+    const device = stringParameter(parameters, "device");
+    if (device !== undefined) {
+      if (!["auto", "gpu", "cpu"].includes(device.toLowerCase())) {
+        throw new Error(`device must be auto, gpu, or cpu (received '${device}')`);
+      }
+      args.push("--device", device.toLowerCase());
+    }
+    if (parameters.bloom === true) args.push("--bloom");
     try {
-      const logs = await runModelingTool(command, args, context);
+      const logs = await withRenderLock(
+        {
+          lockName: "gpu_render",
+          maxConcurrency: 1,
+          repoRoot: this.deps.repoRoot,
+          label: `modeling.render_still:${filename}`,
+          signal: context.signal,
+        },
+        () => runModelingTool(command, args, context),
+      );
       context.signal.throwIfAborted();
       const png = fs.readFileSync(temporary);
       if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {

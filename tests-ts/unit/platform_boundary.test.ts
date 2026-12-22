@@ -103,6 +103,19 @@ it("keeps gateway thin and decoupled from domain, host, and adapter implementati
   }
 });
 
+it("forbids cross-domain string tool paths in domains/media (e.g. domains/modeling/tools/*)", () => {
+  const mediaFiles = sourceFiles(path.join(repoRoot, "domains", "media", "src"));
+  const forbidden = /\bdomains[/\\](?:modeling|game)[/\\]tools[/\\]/;
+  for (const filename of mediaFiles) {
+    const code = withoutComments(fs.readFileSync(filename, "utf8"));
+    const match = forbidden.exec(code);
+    expect(
+      match,
+      `${path.relative(repoRoot, filename)} must not hardcode cross-domain tool paths`,
+    ).toBeNull();
+  }
+});
+
 it("keeps legacy monolith MCP directories permanently removed", () => {
   expect(fs.existsSync(path.join(repoRoot, "host", "mcp"))).toBe(false);
   expect(fs.existsSync(path.join(repoRoot, "domains", "media", "src", "video-code", "mcp"))).toBe(
@@ -112,4 +125,31 @@ it("keeps legacy monolith MCP directories permanently removed", () => {
   expect(
     fs.existsSync(path.join(repoRoot, "host", "skills", "videocreator-platform", "SKILL.md")),
   ).toBe(true);
+});
+
+it("keeps magpie sync files permanently removed", () => {
+  expect(fs.existsSync(path.join(repoRoot, "platform", "config", "magpieSync.ts"))).toBe(false);
+  expect(fs.existsSync(path.join(repoRoot, "gateway", "src", "syncMagpieCli.ts"))).toBe(false);
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")) as {
+    scripts?: Record<string, string>;
+  };
+  expect(pkg.scripts?.["sync:magpie"]).toBeUndefined();
+});
+
+it("keeps adapters decoupled from media pluginRegistry and contracts/plugins", () => {
+  const adapterFiles = sourceFiles(path.join(repoRoot, "adapters"));
+  expect(adapterFiles.length).toBeGreaterThan(0);
+  const forbidden =
+    /domains\/media\/src\/shared\/(?:pluginRegistry|contracts\/plugins)(?:\.[jt]s)?$/;
+  for (const filename of adapterFiles) {
+    const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
+    const violations = importedFiles.filter(({ fileName }) => {
+      const specifier = fileName.replaceAll("\\", "/");
+      const target = specifier.startsWith(".")
+        ? path.relative(repoRoot, path.resolve(path.dirname(filename), specifier))
+        : specifier;
+      return forbidden.test(target.replaceAll("\\", "/"));
+    });
+    expect(violations, path.relative(repoRoot, filename)).toEqual([]);
+  }
 });

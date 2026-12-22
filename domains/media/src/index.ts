@@ -1,3 +1,5 @@
+import "./drivers/index.js";
+
 export * from "./shared/promptBridge.js";
 export * from "./video-code/videoAdapter.js";
 export * from "./video-code/videoProviders.js";

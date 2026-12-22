@@ -15,7 +15,7 @@ import {
 import { runEnvDoctor } from "../../platform/config/envCheck.js";
 
 describe("V0/V1 contracts, paths, hashing & environment doctor", () => {
-  it("provides all 6 video categories across templates and component catalog", () => {
+  it("provides all 9 video categories across templates and component catalog", () => {
     const categories = new Set(TEMPLATE_PRESETS.map((t) => t.category));
     expect(categories).toEqual(
       new Set([
@@ -25,6 +25,9 @@ describe("V0/V1 contracts, paths, hashing & environment doctor", () => {
         "data_viz",
         "motion_poster",
         "marketing_batch",
+        "narrative_story",
+        "cultural_explainer",
+        "cinematic_short",
       ]),
     );
     expect(COMPONENT_CATALOG.length).toBe(8);

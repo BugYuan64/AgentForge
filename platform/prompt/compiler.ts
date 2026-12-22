@@ -2,6 +2,8 @@ import {
   type CompiledPromptPackage,
   CompiledPromptPackageSchema,
   type EntityLedgerEntry,
+  type ExecutionTokens,
+  ExecutionTokensSchema,
   type GamePromptSpec,
   type GenreGrammar,
   type ImagePromptSpec,
@@ -132,16 +134,33 @@ function formatBibleBlocks(
     }
   }
 
+  const craftNormal: string[] = [];
+  if (clean(bible.microSurface)) craftNormal.push(`- Micro-surface: ${clean(bible.microSurface)}`);
+  if (clean(bible.lightingArchitecture)) {
+    craftNormal.push(`- Lighting architecture: ${clean(bible.lightingArchitecture)}`);
+  }
+  if (clean(bible.opticalLook)) craftNormal.push(`- Optical look: ${clean(bible.opticalLook)}`);
+  if (clean(bible.motionTexture)) {
+    craftNormal.push(`- Motion texture: ${clean(bible.motionTexture)}`);
+  }
+  if (bible.stepOnFrames !== undefined) {
+    craftNormal.push(`- Frame cadence: step-on-${bible.stepOnFrames}`);
+  }
   if (bible.colorScript?.length) {
-    extras.push("- Color script:");
+    craftNormal.push("- Color script:");
     for (const act of bible.colorScript) {
       const details = [
         `palette=[${act.palette.join(", ")}]`,
         clean(act.mood) ? `mood=${clean(act.mood)}` : undefined,
         clean(act.lighting) ? `lighting=${clean(act.lighting)}` : undefined,
       ].filter(Boolean);
-      extras.push(`  - ${act.label} (${act.actId}): ${details.join("; ")}`);
+      craftNormal.push(`  - ${act.label} (${act.actId}): ${details.join("; ")}`);
     }
+  }
+  if (bible.antiDriftNegatives?.length) {
+    craftNormal.push(
+      `- Anti-drift guardrails: ${dedupeStrings(bible.antiDriftNegatives).join(", ")}`,
+    );
   }
   if (clean(bible.soundPalette)) extras.push(`- Sound palette: ${clean(bible.soundPalette)}`);
   if (clean(bible.notes)) extras.push(`- Bible notes: ${clean(bible.notes)}`);
@@ -149,6 +168,12 @@ function formatBibleBlocks(
   const blocks: PromptBlock[] = [];
   if (critical.length) {
     blocks.push({ text: `## Project Bible\n${critical.join("\n")}`, priority: "critical" });
+  }
+  if (craftNormal.length) {
+    blocks.push({
+      text: `## Color Script & Style Craft\n${craftNormal.join("\n")}`,
+      priority: "normal",
+    });
   }
   if (extras.length) {
     blocks.push({ text: `## World Context & Sound\n${extras.join("\n")}`, priority: "low" });
@@ -213,6 +238,12 @@ function buildImageBlocks(spec: ImagePromptSpec): PromptBlock[] {
     spec.language ? `Language context: ${spec.language}` : undefined,
     `Subject truth: ${spec.subjectTruth}`,
     spec.styleDirection ? `Style direction: ${spec.styleDirection}` : undefined,
+    clean(spec.microSurface) ? `Micro-surface: ${clean(spec.microSurface)}` : undefined,
+    clean(spec.lightingArchitecture)
+      ? `Lighting architecture: ${clean(spec.lightingArchitecture)}`
+      : undefined,
+    clean(spec.opticalLook) ? `Optical look: ${clean(spec.opticalLook)}` : undefined,
+    clean(spec.valueGrouping) ? `Value grouping: ${clean(spec.valueGrouping)}` : undefined,
   ].filter(Boolean);
   blocks.push({ text: `## Image Spec\n${task.join("\n")}`, priority: "critical" });
 
@@ -318,6 +349,9 @@ function formatShotLine(shot: ShotPromptSpec, index: number, actionEnabled: bool
     const materials = dedupeStrings(shot.sceneDetail.materials ?? []);
     const sceneDetails = [
       materials.length ? `materials=[${materials.join(", ")}]` : undefined,
+      clean(shot.sceneDetail.microSurface)
+        ? `microSurface=${clean(shot.sceneDetail.microSurface)}`
+        : undefined,
       clean(shot.sceneDetail.environmentLife)
         ? `environmentLife=${clean(shot.sceneDetail.environmentLife)}`
         : undefined,
@@ -327,7 +361,22 @@ function formatShotLine(shot: ShotPromptSpec, index: number, actionEnabled: bool
       clean(shot.sceneDetail.keyLightDirection)
         ? `keyLight=${clean(shot.sceneDetail.keyLightDirection)}`
         : undefined,
+      clean(shot.sceneDetail.lightingArchitecture)
+        ? `lightingArch=${clean(shot.sceneDetail.lightingArchitecture)}`
+        : undefined,
       shot.sceneDetail.lightContrast ? `contrast=${shot.sceneDetail.lightContrast}` : undefined,
+      clean(shot.sceneDetail.opticalLook)
+        ? `opticalLook=${clean(shot.sceneDetail.opticalLook)}`
+        : undefined,
+      clean(shot.sceneDetail.valueGrouping)
+        ? `valueGrouping=${clean(shot.sceneDetail.valueGrouping)}`
+        : undefined,
+      clean(shot.sceneDetail.motionTexture)
+        ? `motionTexture=${clean(shot.sceneDetail.motionTexture)}`
+        : undefined,
+      shot.sceneDetail.stepOnFrames !== undefined
+        ? `stepOnFrames=${shot.sceneDetail.stepOnFrames}`
+        : undefined,
     ].filter(Boolean);
     if (sceneDetails.length) lines.push(`- Scene detail: ${sceneDetails.join("; ")}`);
   }
@@ -418,16 +467,24 @@ function buildVideoBlocks(
 function buildModelingBlocks(spec: ModelingPromptSpec): PromptBlock[] {
   const lines = [
     spec.title ? `Title: ${spec.title}` : undefined,
+    spec.purposeMode ? `Purpose mode: ${spec.purposeMode}` : undefined,
     `Subject truth: ${spec.subjectTruth}`,
     `Structure kind: ${spec.structureKind}`,
+    clean(spec.silhouetteAndCraft)
+      ? `Silhouette & craft: ${clean(spec.silhouetteAndCraft)}`
+      : undefined,
     clean(spec.proportions) ? `Proportions: ${clean(spec.proportions)}` : undefined,
     spec.dimensionsMm ? `Dimensions (mm): ${spec.dimensionsMm.join(" x ")}` : undefined,
     `Watertight: ${spec.watertight ? "required" : "optional"}`,
     spec.toleranceMm !== undefined ? `Tolerance: ${spec.toleranceMm} mm` : undefined,
     spec.materials.length ? `Materials: ${spec.materials.join(", ")}` : undefined,
+    spec.pbrMaterialSpecs?.length
+      ? `PBR material specs: ${spec.pbrMaterialSpecs.join("; ")}`
+      : undefined,
     spec.views.length ? `Views: ${spec.views.join(", ")}` : undefined,
     spec.polycountBudget !== undefined ? `Polycount budget: ${spec.polycountBudget}` : undefined,
     clean(spec.lightingMood) ? `Studio lighting mood: ${clean(spec.lightingMood)}` : undefined,
+    clean(spec.lookdevLighting) ? `Lookdev lighting: ${clean(spec.lookdevLighting)}` : undefined,
   ].filter(Boolean);
   return [{ text: `## 3D Modeling Spec\n${lines.join("\n")}`, priority: "critical" }];
 }
@@ -438,6 +495,13 @@ function buildGameBlocks(spec: GamePromptSpec): PromptBlock[] {
     `Core loop: ${spec.coreLoop}`,
     clean(spec.genre) ? `Genre: ${clean(spec.genre)}` : undefined,
     clean(spec.artDirection) ? `Art direction: ${clean(spec.artDirection)}` : undefined,
+    clean(spec.figureGroundReadability)
+      ? `Figure-ground readability: ${clean(spec.figureGroundReadability)}`
+      : undefined,
+    spec.numericEconomy?.length ? `Numeric economy: ${spec.numericEconomy.join("; ")}` : undefined,
+    clean(spec.cameraViewportSpec)
+      ? `Camera & viewport: ${clean(spec.cameraViewportSpec)}`
+      : undefined,
     spec.playerControls.length ? `Controls: ${spec.playerControls.join("; ")}` : undefined,
     spec.gameFeel.length ? `Game feel / juice: ${spec.gameFeel.join("; ")}` : undefined,
     spec.levels.length ? `Levels / pacing: ${spec.levels.join("; ")}` : undefined,
@@ -489,7 +553,12 @@ function buildNegativePrompt(
     adaptations.push("stripped_negatives_unsupported");
     return "";
   }
-  const items: (string | undefined)[] = [...spec.negatives, ...(bible?.forbiddenPatterns ?? [])];
+  const items: (string | undefined)[] = [
+    ...spec.negatives,
+    ...(spec.antiDriftNegatives ?? []),
+    ...(bible?.antiDriftNegatives ?? []),
+    ...(bible?.forbiddenPatterns ?? []),
+  ];
   if (spec.domain === "image" && spec.textPolicy === "no_text_in_image") {
     items.unshift("text", "letters", "typography", "watermark", "logo");
   }
@@ -552,6 +621,220 @@ export function adaptPromptForTarget(
     negativePrompt,
     referenceBindings,
     adaptationsApplied: dedupeStrings(adaptations),
+  });
+}
+
+export function buildExecutionTokens(
+  spec: PromptSpecInput,
+  bible: ProjectBible | undefined,
+  effectiveGrammar: readonly GenreGrammar[] = [],
+): ExecutionTokens {
+  const antiDriftNegatives = dedupeStrings([
+    ...(spec.antiDriftNegatives ?? []),
+    ...(bible?.antiDriftNegatives ?? []),
+    ...(bible?.forbiddenPatterns ?? []),
+    ...spec.negatives,
+  ])
+    .slice(0, 32)
+    .map((entry) => safeTruncate(entry, 160));
+
+  const shotMicroSurfaces =
+    spec.domain === "video" ? spec.shots.map((shot) => clean(shot.sceneDetail?.microSurface)) : [];
+  const shotLightingArches =
+    spec.domain === "video"
+      ? spec.shots.map((shot) => clean(shot.sceneDetail?.lightingArchitecture ?? shot.lightingMood))
+      : [];
+  const shotOpticalLooks =
+    spec.domain === "video" ? spec.shots.map((shot) => clean(shot.sceneDetail?.opticalLook)) : [];
+  const shotMotionTextures =
+    spec.domain === "video" ? spec.shots.map((shot) => clean(shot.sceneDetail?.motionTexture)) : [];
+  const shotStepOnFrames =
+    spec.domain === "video"
+      ? spec.shots.find((shot) => shot.sceneDetail?.stepOnFrames !== undefined)?.sceneDetail
+          ?.stepOnFrames
+      : undefined;
+  const shotMaterials =
+    spec.domain === "video" ? spec.shots.flatMap((shot) => shot.sceneDetail?.materials ?? []) : [];
+  const shotColors =
+    spec.domain === "video"
+      ? spec.shots.flatMap((shot) => [
+          ...(shot.colorDirection?.dominantColors ?? []),
+          shot.colorDirection?.accentColor,
+        ])
+      : [];
+
+  const conciseStyleDirectives = dedupeStrings([
+    clean(bible?.worldMedium),
+    spec.domain === "image" ? clean(spec.styleDirection) : undefined,
+    clean(bible?.microSurface),
+    spec.domain === "image" ? clean(spec.microSurface) : undefined,
+    shotMicroSurfaces[0],
+    clean(bible?.lightingArchitecture ?? bible?.lightingAndLens),
+    spec.domain === "image" ? clean(spec.lightingArchitecture) : undefined,
+    spec.domain === "modeling" ? clean(spec.lookdevLighting ?? spec.lightingMood) : undefined,
+    shotLightingArches[0],
+    clean(bible?.opticalLook),
+    spec.domain === "image" ? clean(spec.opticalLook) : undefined,
+    shotOpticalLooks[0],
+    spec.domain === "game" ? clean(spec.artDirection) : undefined,
+  ])
+    .slice(0, 8)
+    .map((entry) => safeTruncate(entry, 240));
+
+  const semanticColors = Object.values(bible?.semanticColorPairs ?? {}).flatMap((v) =>
+    Array.isArray(v) ? v : [v],
+  );
+  const paletteTokens = dedupeStrings([...(bible?.palette ?? []), ...semanticColors, ...shotColors])
+    .slice(0, 16)
+    .map((entry) => safeTruncate(entry, 60));
+
+  const surfaceHintSource = dedupeStrings([
+    clean(bible?.worldMedium),
+    clean(bible?.microSurface),
+    clean(bible?.opticalLook),
+    spec.domain === "image" ? clean(spec.microSurface ?? spec.opticalLook) : undefined,
+    shotOpticalLooks[0],
+  ])[0];
+  const blendMode =
+    surfaceHintSource &&
+    /\b(?:paper|ink|scroll|watercolor|silk|canvas)\b|宣纸|绢本|水墨/i.test(surfaceHintSource)
+      ? "multiply"
+      : surfaceHintSource &&
+          /\b(?:halation|bloom|glow|film|grain|neon)\b|辉光|颗粒/i.test(surfaceHintSource)
+        ? "screen"
+        : undefined;
+
+  const stepOnFrames = bible?.stepOnFrames ?? shotStepOnFrames;
+  const motionPhysics = clean(
+    dedupeStrings([clean(bible?.motionTexture), shotMotionTextures[0]]).join("; ") || undefined,
+  );
+
+  const bsdfGuidance = dedupeStrings([
+    ...(spec.domain === "modeling" ? (spec.pbrMaterialSpecs ?? []) : []),
+    ...(spec.domain === "modeling" ? spec.materials : []),
+    clean(bible?.microSurface),
+    ...shotMaterials,
+  ])
+    .slice(0, 16)
+    .map((entry) => safeTruncate(entry, 240));
+
+  const blenderLighting = clean(
+    dedupeStrings([
+      spec.domain === "modeling" ? clean(spec.lookdevLighting ?? spec.lightingMood) : undefined,
+      clean(bible?.lightingArchitecture),
+      clean(bible?.lightingAndLens),
+      shotLightingArches[0],
+    ]).join("; ") || undefined,
+  );
+  const blenderColorManagement = clean(
+    dedupeStrings([
+      spec.domain === "modeling" && spec.lookdevLighting && /agx|filmic/i.test(spec.lookdevLighting)
+        ? clean(spec.lookdevLighting)
+        : undefined,
+      bible?.opticalLook && /agx|filmic/i.test(bible.opticalLook)
+        ? clean(bible.opticalLook)
+        : undefined,
+      spec.domain === "modeling" || bsdfGuidance.length > 0
+        ? "AgX color management (Medium High Contrast look) with calibrated roughness/bump response"
+        : undefined,
+    ])[0],
+  );
+  const compositorLook = clean(
+    dedupeStrings([
+      clean(bible?.opticalLook),
+      spec.domain === "image" ? clean(spec.opticalLook) : undefined,
+      shotOpticalLooks[0],
+    ])[0],
+  );
+
+  const gameFeelTokens =
+    spec.domain === "game"
+      ? dedupeStrings([...spec.gameFeel, ...(spec.numericEconomy ?? [])])
+          .slice(0, 16)
+          .map((entry) => safeTruncate(entry, 180))
+      : [];
+
+  const reviewerChecks: string[] = [];
+  if (clean(bible?.worldMedium)) {
+    reviewerChecks.push(
+      `Preserve declared visual medium (${safeTruncate(clean(bible!.worldMedium)!, 90)}) without drifting into generic SaaS or glossy plastic templates.`,
+    );
+  }
+  if (antiDriftNegatives.length > 0) {
+    reviewerChecks.push(
+      `Reject anti-drift violations: ${safeTruncate(antiDriftNegatives.slice(0, 6).join(", "), 180)}.`,
+    );
+  }
+  if (spec.domain === "modeling") {
+    reviewerChecks.push(
+      "Verify bevel highlights, PBR roughness/metalness separation, grounded contact shadows, and zero inverted normals or uniform plastic sheen.",
+    );
+    if (spec.purposeMode) {
+      reviewerChecks.push(
+        `Confirm geometry matches purposeMode='${spec.purposeMode}' scale and tolerances.`,
+      );
+    }
+  } else if (spec.domain === "game") {
+    reviewerChecks.push(
+      "Verify figure-ground contrast: calm backdrop, legible interactive/hazard silhouettes, unobstructed HUD safe zones, and honest graphical capture status.",
+    );
+  } else if (spec.domain === "image") {
+    reviewerChecks.push(
+      "Verify focal value grouping, calm safe zones, exact typography policy, and micro-surface fidelity without AI smoothing artifacts.",
+    );
+  } else {
+    reviewerChecks.push(
+      "Verify shot-to-shot exposure/color-temperature continuity on seam strips, readable text/subtitles, intact tail hold frame, and motivated motion cadence.",
+    );
+    if (effectiveGrammar.includes("action")) {
+      reviewerChecks.push(
+        "Verify contact-triggered VFX boundaries and frame-to-frame motion continuity without mid-air flicker or sliding.",
+      );
+    }
+  }
+
+  return ExecutionTokensSchema.parse({
+    forDiffusion: {
+      conciseStyleDirectives,
+      antiDriftNegatives,
+    },
+    forRemotion: {
+      ...(surfaceHintSource ? { surfaceOverlay: safeTruncate(surfaceHintSource, 240) } : {}),
+      ...(blendMode ? { blendMode } : {}),
+      paletteTokens,
+      ...(clean(bible?.typographyVoice)
+        ? { typographyVoice: safeTruncate(clean(bible!.typographyVoice)!, 200) }
+        : {}),
+      ...(motionPhysics ? { motionPhysics: safeTruncate(motionPhysics, 320) } : {}),
+      ...(stepOnFrames !== undefined ? { stepOnFrames } : {}),
+    },
+    forBlender: {
+      ...(blenderColorManagement
+        ? { colorManagement: safeTruncate(blenderColorManagement, 240) }
+        : {}),
+      bsdfGuidance,
+      ...(blenderLighting ? { lightingSetup: safeTruncate(blenderLighting, 360) } : {}),
+      ...(compositorLook ? { compositorLook: safeTruncate(compositorLook, 260) } : {}),
+    },
+    forGodot: {
+      ...(spec.domain === "game" && (clean(spec.artDirection) || clean(bible?.opticalLook))
+        ? {
+            worldEnvironment: safeTruncate(clean(spec.artDirection ?? bible?.opticalLook)!, 280),
+          }
+        : {}),
+      ...(spec.domain === "game" && clean(spec.figureGroundReadability)
+        ? { figureGroundRules: safeTruncate(clean(spec.figureGroundReadability)!, 360) }
+        : {}),
+      ...(spec.domain === "game" && clean(bible?.worldMedium ?? spec.artDirection)
+        ? {
+            shaderAndOutline: safeTruncate(clean(bible?.worldMedium ?? spec.artDirection)!, 260),
+          }
+        : {}),
+      gameFeelTokens,
+    },
+    forVisualReviewer: dedupeStrings(reviewerChecks)
+      .slice(0, 12)
+      .map((entry) => safeTruncate(entry, 240)),
   });
 }
 
@@ -622,6 +905,8 @@ export function compilePromptSpec(
     });
   }
 
+  const executionTokens = buildExecutionTokens(spec, bible, effectiveGrammar);
+
   return CompiledPromptPackageSchema.parse({
     ...(options.specId ? { specId: options.specId } : {}),
     ...(options.revision !== undefined ? { revision: options.revision } : {}),
@@ -635,6 +920,7 @@ export function compilePromptSpec(
       hasBible: Boolean(bible),
       spec,
     },
+    executionTokens,
     referenceBindings,
     lintIssues,
     adaptationsApplied: dedupeStrings(adaptations),

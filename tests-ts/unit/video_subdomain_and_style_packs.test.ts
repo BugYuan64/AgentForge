@@ -378,7 +378,8 @@ describe("promptBridge, directorAdvisories & worker injector upgrades", () => {
         { id: "r2", scope: "shot", shotId: "s1", role: "backdrop_candidate", notes: "grid" },
       ],
     });
-    expect(bible.worldMedium).toBe(papercraft.visualRules.medium);
+    expect(bible.worldMedium).toContain(papercraft.visualRules.medium);
+    expect(bible.worldMedium).toContain("finish:");
     expect(spec.shots[0]?.cameraMove).toBe("slow_push");
     expect(spec.shots[1]?.cameraMove).toBe("still_breathe");
     expect(spec.shots[2]?.cameraMove).toBe("dramatic_pull");

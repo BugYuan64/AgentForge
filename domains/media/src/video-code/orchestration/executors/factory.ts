@@ -1,20 +1,121 @@
-﻿import type {
+﻿import {
+  defaultRoleExecutorRegistry,
+  type RoleExecutorRegistry,
+  runRoleExecutor,
+} from "../../../../../../platform/workers/index.js";
+import type {
   AgentsConfig,
   ExecutorDefinition,
   RoleBinding,
   WorkerRole,
 } from "../../../shared/contracts/index.js";
 import { AgentsConfigError, validateAgentsConfig } from "../discovery.js";
-import { BuiltinApiExecutor, DeterministicLocalExecutor } from "./apiAdapter.js";
+import {
+  BuiltinApiExecutor,
+  buildRolePrompt,
+  DeterministicLocalExecutor,
+  executionFailure,
+  parseRoleOutput,
+} from "./apiAdapter.js";
 import {
   AgyCliAdapter,
   ClaudeCodeCliAdapter,
   CodexCliAdapter,
   GeminiCliAdapter,
 } from "./cliAdapters.js";
-import type { IRoleExecutor } from "./types.js";
+import type { IRoleExecutor, RoleExecutionRequest, RoleExecutionResult } from "./types.js";
 
-function createExecutor(id: string, definition: ExecutorDefinition): IRoleExecutor {
+class PluginBackedRoleExecutor implements IRoleExecutor {
+  readonly id: string;
+  readonly kind: ExecutorDefinition["kind"];
+  readonly supportsMultimodal: boolean;
+
+  constructor(
+    id: string,
+    private readonly definition: ExecutorDefinition,
+    private readonly executorRegistry: RoleExecutorRegistry = defaultRoleExecutorRegistry,
+  ) {
+    this.id = id;
+    this.kind = definition.kind;
+    this.supportsMultimodal = this.executorRegistry.supportsMultimodal(definition.kind);
+  }
+
+  isAvailable(): boolean {
+    const plugin = this.executorRegistry.get(this.kind);
+    if (!plugin) return false;
+    if (plugin.resolveBinary) {
+      return Boolean(plugin.resolveBinary({ binary: this.definition.binary }));
+    }
+    return Boolean(plugin.executeDirect);
+  }
+
+  async execute(req: RoleExecutionRequest): Promise<RoleExecutionResult> {
+    const prompt = buildRolePrompt(req, true);
+    const run = await runRoleExecutor({
+      registry: this.executorRegistry,
+      request: {
+        executorId: this.id,
+        def: {
+          id: this.id,
+          kind: this.definition.kind,
+          binary: this.definition.binary,
+          model: this.definition.model,
+          effort: this.definition.effort,
+          extraArgs: this.definition.extraArgs,
+          passEnv: this.definition.passEnv,
+          apiBaseUrl: this.definition.apiBaseUrl,
+          apiKeyEnv: this.definition.apiKeyEnv,
+        },
+        workDir: req.bundle.workerDir,
+        prompt,
+        sandbox: "workspace-write",
+        model: req.modelOverride ?? this.definition.model,
+        effort: req.effortOverride ?? this.definition.effort,
+        attachments: [
+          ...(req.bundle.stagedAttachmentPaths ?? []),
+          ...(req.contactSheetPath ? [req.contactSheetPath] : []),
+          ...(req.attachments ?? []),
+        ],
+        allowedMcps: [],
+      },
+      timeoutSec: req.timeoutSec,
+      idleTimeoutSec: req.idleTimeoutSec,
+      allowedWritePrefixes: ["output"],
+      signal: req.signal,
+    });
+    if (!run.ok) {
+      return {
+        ...executionFailure(this.id, run.durationMs, run.error ?? "Executor plugin run failed"),
+        audit: run.audit,
+        profileName: run.profileName,
+      };
+    }
+    const payload = run.parsed.json ?? run.parsed.text ?? run.stdout;
+    try {
+      return {
+        ...parseRoleOutput(payload, req, this.id, run.durationMs),
+        audit: run.audit,
+        profileName: run.profileName,
+      };
+    } catch (error) {
+      return {
+        ...executionFailure(
+          this.id,
+          run.durationMs,
+          error instanceof Error ? error.message : String(error),
+        ),
+        audit: run.audit,
+        profileName: run.profileName,
+      };
+    }
+  }
+}
+
+function createExecutor(
+  id: string,
+  definition: ExecutorDefinition,
+  executorRegistry: RoleExecutorRegistry = defaultRoleExecutorRegistry,
+): IRoleExecutor {
   switch (definition.kind) {
     case "codex_cli":
       return new CodexCliAdapter(id, definition);
@@ -28,6 +129,13 @@ function createExecutor(id: string, definition: ExecutorDefinition): IRoleExecut
       return new BuiltinApiExecutor(id, definition);
     case "deterministic_local":
       return new DeterministicLocalExecutor(id);
+    default:
+      if (executorRegistry.has(definition.kind)) {
+        return new PluginBackedRoleExecutor(id, definition, executorRegistry);
+      }
+      throw new AgentsConfigError(
+        `Unsupported executor kind '${String(definition.kind)}' for '${id}'`,
+      );
   }
 }
 
@@ -35,12 +143,18 @@ export class ExecutorFactory {
   private readonly config: AgentsConfig;
   private readonly executors = new Map<string, IRoleExecutor>();
 
-  constructor(config: AgentsConfig, overrides: Record<string, IRoleExecutor> = {}) {
+  constructor(
+    config: AgentsConfig,
+    overrides: Record<string, IRoleExecutor> = {},
+    executorRegistry: RoleExecutorRegistry = defaultRoleExecutorRegistry,
+  ) {
     this.config = validateAgentsConfig(config);
     for (const [id, definition] of Object.entries(this.config.executors)) {
       this.executors.set(
         id,
-        Object.hasOwn(overrides, id) ? overrides[id]! : createExecutor(id, definition),
+        Object.hasOwn(overrides, id)
+          ? overrides[id]!
+          : createExecutor(id, definition, executorRegistry),
       );
     }
   }

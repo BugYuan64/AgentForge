@@ -169,16 +169,54 @@ export const VideoClipShot: FC<{
                 ))}
               </div>
             )}
-            <div style={{ position: "relative", containerType: "size", flex: 1, minHeight: 0 }}>
+            <div
+              style={{
+                position: "relative",
+                containerType: "size",
+                flex: 1,
+                minHeight: 0,
+                overflow: "hidden",
+              }}
+            >
               {src ? (
-                <OffthreadVideo
-                  src={src}
-                  startFrom={Math.round(props.trimStartSec * fps)}
-                  playbackRate={props.playbackRate}
-                  muted={props.muted}
-                  volume={props.volume}
-                  style={{ width: "100%", height: "100%", objectFit: props.fit }}
-                />
+                (() => {
+                  const crop = props.cropRect;
+                  const focal = props.focalPoint;
+                  const objectPosition = focal
+                    ? `${Math.round(focal.x * 1000) / 10}% ${Math.round(focal.y * 1000) / 10}%`
+                    : "50% 50%";
+                  const startFrom = Math.round(props.trimStartSec * fps);
+                  const endAt =
+                    props.trimEndSec !== undefined && props.trimEndSec > props.trimStartSec
+                      ? Math.round(props.trimEndSec * fps)
+                      : undefined;
+                  const videoStyle = crop
+                    ? {
+                        width: `${100 / crop.width}%`,
+                        height: `${100 / crop.height}%`,
+                        transform: `translate(${-crop.x * 100}%, ${-crop.y * 100}%)`,
+                        transformOrigin: "top left",
+                        // Avoid double-zooming or letterboxing inside the expanded crop viewport.
+                        objectFit: "fill" as const,
+                      }
+                    : {
+                        width: "100%",
+                        height: "100%",
+                        objectFit: props.fit,
+                        objectPosition,
+                      };
+                  return (
+                    <OffthreadVideo
+                      src={src}
+                      startFrom={startFrom}
+                      endAt={endAt}
+                      playbackRate={props.playbackRate}
+                      muted={props.muted}
+                      volume={props.volume}
+                      style={videoStyle}
+                    />
+                  );
+                })()
               ) : (
                 <AbsoluteFill
                   style={{

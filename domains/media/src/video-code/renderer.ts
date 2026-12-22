@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -16,7 +16,17 @@ import {
   renderStill,
   selectComposition,
 } from "@remotion/renderer";
+import {
+  isToolDisabled,
+  ResourceDisabledError,
+} from "../../../../platform/config/runtimeContext.js";
 import { isPathInsideDir } from "../../../../platform/core/projectRoots.js";
+import { REMOTION_CHROMIUM_OPTIONS } from "../../../../platform/drivers/chromiumDriver.js";
+import {
+  resolveFfmpegBinary,
+  resolveFilterComplexFileFlag,
+} from "../../../../platform/drivers/ffmpegDriver.js";
+import { withRenderLock } from "../../../../platform/workers/renderLock.js";
 import {
   computeShotTimeline,
   type ProjectState,
@@ -38,6 +48,11 @@ import {
   resolveRuntimeToolCommand,
 } from "../shared/pluginRegistry.js";
 import { findPreset, resolvePresetFile } from "../shared/presetCatalog.js";
+import {
+  composePreviewStrip,
+  type PreviewStripReport,
+  planBeatSampleFrames,
+} from "./previewInspect.js";
 import { probeMedia } from "./qc.js";
 
 export interface RenderProgressUpdate {
@@ -201,7 +216,7 @@ export function computeSegmentCachePayload(
 }
 
 export interface PreviewSheetOptions {
-  sampleMode?: "mid" | "tri";
+  sampleMode?: "mid" | "tri" | "seam";
   scale?: number;
   columns?: number;
   maxShots?: number;
@@ -226,11 +241,12 @@ export function planPreviewSheetTargets(
   if (!Number.isSafeInteger(maxShots) || maxShots < 1) {
     throw new RangeError("Preview sheet maxShots must be a positive integer");
   }
-  const timeline = computeShotTimeline(storyboard);
-  return timeline.slice(0, maxShots).flatMap(({ shot, startFrame, overlapWithPrev }, i) => {
+  const timeline = computeShotTimeline(storyboard).slice(0, maxShots);
+  const endpoints = (entry: (typeof timeline)[number], index: number) => {
+    const { shot, startFrame, overlapWithPrev } = entry;
     const lastFrame = shot.durationInFrames - 1;
     const mid = Math.floor(shot.durationInFrames / 2);
-    const nextOverlap = timeline[i + 1]?.overlapWithPrev ?? 0;
+    const nextOverlap = timeline[index + 1]?.overlapWithPrev ?? 0;
     // Sample outside cross-shot transitions and let standalone fades settle.
     const edge =
       shot.transition === "cut" ? 0 : Math.ceil(Math.min(storyboard.fps * 0.23, lastFrame / 4));
@@ -243,9 +259,27 @@ export function planPreviewSheetTargets(
       globalFrame: startFrame + localFrame,
       tag,
     });
-    return options?.sampleMode === "tri"
-      ? [target(open, "open"), target(mid, "mid"), target(end, "end")]
-      : [target(mid, "mid")];
+    return { open: target(open, "open"), mid: target(mid, "mid"), end: target(end, "end") };
+  };
+
+  if (options?.sampleMode === "seam") {
+    if (timeline.length === 0) return [];
+    if (timeline.length === 1) {
+      const single = endpoints(timeline[0]!, 0);
+      return [single.open, single.end];
+    }
+    const pairs: PreviewSheetTarget[] = [];
+    for (let i = 1; i < timeline.length; i++) {
+      const prev = endpoints(timeline[i - 1]!, i - 1);
+      const curr = endpoints(timeline[i]!, i);
+      pairs.push(prev.end, curr.open);
+    }
+    return pairs;
+  }
+
+  return timeline.flatMap((entry, i) => {
+    const pts = endpoints(entry, i);
+    return options?.sampleMode === "tri" ? [pts.open, pts.mid, pts.end] : [pts.mid];
   });
 }
 
@@ -287,6 +321,8 @@ export interface AudioClip {
   loop?: boolean;
   fadeInSec?: number;
   fadeOutSec?: number;
+  sourceTrimStartSec?: number;
+  sourceTrimEndSec?: number;
   duckUnderWindowsSec?: Array<{ startSec: number; endSec: number }>;
   duckFactor?: number;
   duckCuesSec?: Array<{ startSec: number; endSec: number; gainDb: number }>;
@@ -591,8 +627,20 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
       durationInFrames: endFrame - track.startFrame,
       volume: track.volume ?? 0.22,
       loop: track.loop ?? true,
-      fadeInSec: track.fadeInFrames ? track.fadeInFrames / fps : undefined,
-      fadeOutSec: track.fadeOutFrames ? track.fadeOutFrames / fps : undefined,
+      fadeInSec:
+        track.fadeInSec !== undefined
+          ? track.fadeInSec
+          : track.fadeInFrames
+            ? track.fadeInFrames / fps
+            : undefined,
+      fadeOutSec:
+        track.fadeOutSec !== undefined
+          ? track.fadeOutSec
+          : track.fadeOutFrames
+            ? track.fadeOutFrames / fps
+            : undefined,
+      sourceTrimStartSec: track.sourceTrimStartSec,
+      sourceTrimEndSec: track.sourceTrimEndSec,
       duckUnderWindowsSec: narrationWindows,
       duckFactor,
       duckCuesSec: globalDuckCuesSec,
@@ -631,28 +679,7 @@ function videoEncoding(lutPath?: string) {
   ];
 }
 
-const filterComplexFileFlagCache = new Map<string, "-/filter_complex" | "-filter_complex_script">();
-
-function resolveFilterComplexFileFlag(
-  ffmpegPath: string,
-): "-/filter_complex" | "-filter_complex_script" {
-  const cached = filterComplexFileFlagCache.get(ffmpegPath);
-  if (cached) return cached;
-  const probe = spawnSync(ffmpegPath, ["-hide_banner", "-h", "long"], {
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: 5_000,
-  });
-  const helpText = `${probe.stdout ?? ""}\n${probe.stderr ?? ""}`;
-  // FFmpeg 8.x removed `-filter_complex_script` in favor of universal `-/filter_complex <file>`.
-  const flag: "-/filter_complex" | "-filter_complex_script" = /\bfilter_complex_script\b/.test(
-    helpText,
-  )
-    ? "-filter_complex_script"
-    : "-/filter_complex";
-  filterComplexFileFlagCache.set(ffmpegPath, flag);
-  return flag;
-}
+// FFmpeg 8.x `-/filter_complex` compatibility shim lives in `platform/drivers/ffmpegDriver.ts`.
 
 export function buildMuxAudioArgs(params: {
   source: string;
@@ -716,7 +743,14 @@ export function buildMuxAudioArgs(params: {
     clips.forEach((clip, index) => {
       const resolved = resolveAsset(clip.assetId);
       if (clip.kind === "bgm" && clip.loop) {
-        args.push("-stream_loop", "-1", "-i", resolved);
+        const hasSourceTrim =
+          clip.sourceTrimStartSec !== undefined || clip.sourceTrimEndSec !== undefined;
+        if (hasSourceTrim) {
+          // Looping a source-trimmed slice happens inside the filter graph via atrim + aloop.
+          args.push("-i", resolved);
+        } else {
+          args.push("-stream_loop", "-1", "-i", resolved);
+        }
         clipInputIndices.set(index, nextInputIdx);
         nextInputIdx += 1;
         return;
@@ -755,13 +789,39 @@ export function buildMuxAudioArgs(params: {
         const chain: string[] = [
           `aformat=sample_rates=${sampleRate}:channel_layouts=stereo`,
           "asetpts=PTS-STARTPTS",
-          `atrim=duration=${fmtNum(trimSec)}`,
         ];
+        let effectiveSourceDur: number | undefined;
+        if (clip.sourceTrimStartSec !== undefined || clip.sourceTrimEndSec !== undefined) {
+          const trimParts: string[] = [];
+          const startVal = clip.sourceTrimStartSec ?? 0;
+          if (clip.sourceTrimStartSec !== undefined && clip.sourceTrimStartSec > 0) {
+            trimParts.push(`start=${fmtNum(clip.sourceTrimStartSec)}`);
+          }
+          if (clip.sourceTrimEndSec !== undefined && clip.sourceTrimEndSec > startVal) {
+            trimParts.push(`end=${fmtNum(clip.sourceTrimEndSec)}`);
+            effectiveSourceDur = clip.sourceTrimEndSec - startVal;
+          }
+          if (trimParts.length > 0) {
+            chain.push(`atrim=${trimParts.join(":")}`, "asetpts=PTS-STARTPTS");
+            if (clip.kind === "bgm" && clip.loop) {
+              const loopSamples =
+                effectiveSourceDur !== undefined
+                  ? Math.max(1, Math.round(effectiveSourceDur * sampleRate))
+                  : 2_147_483_647;
+              chain.push(`aloop=loop=-1:size=${loopSamples}`);
+            }
+          }
+        }
+        const effectiveOutSec =
+          !clip.loop && effectiveSourceDur !== undefined
+            ? Math.min(trimSec, effectiveSourceDur)
+            : trimSec;
+        chain.push(`atrim=duration=${fmtNum(trimSec)}`);
         if (clip.fadeInSec !== undefined && clip.fadeInSec > 0) {
           chain.push(`afade=t=in:st=0:d=${fmtNum(clip.fadeInSec)}`);
         }
         if (clip.fadeOutSec !== undefined && clip.fadeOutSec > 0) {
-          const fadeOutStart = Math.max(0, trimSec - clip.fadeOutSec);
+          const fadeOutStart = Math.max(0, effectiveOutSec - clip.fadeOutSec);
           chain.push(`afade=t=out:st=${fmtNum(fadeOutStart)}:d=${fmtNum(clip.fadeOutSec)}`);
         }
         if (clip.kind === "bgm") {
@@ -809,9 +869,7 @@ export function buildMuxAudioArgs(params: {
     }
     if (params.filterScriptPath) {
       fs.writeFileSync(params.filterScriptPath, filters.join(";"), "utf8");
-      const flag =
-        params.filterScriptFlag ??
-        resolveFilterComplexFileFlag(resolveRuntimeToolCommand("ffmpeg", "ffmpeg"));
+      const flag = params.filterScriptFlag ?? resolveFilterComplexFileFlag(resolveFfmpegBinary());
       args.push(flag, params.filterScriptPath);
     } else {
       args.push("-filter_complex", filters.join(";"));
@@ -1516,6 +1574,22 @@ export class VideoRenderer {
     shotId: string,
     options?: RenderStillOptions,
   ): Promise<{ artifact: RenderArtifactRecord; absolutePath: string; frames: ShotStill[] }> {
+    return withRenderLock(
+      {
+        lockName: "preview_render",
+        maxConcurrency: 2,
+        repoRoot: this.resolveRepoRoot(options),
+        label: `still:${projectId}:${shotId}`,
+      },
+      () => this.renderShotStillUnlocked(projectId, shotId, options),
+    );
+  }
+
+  private async renderShotStillUnlocked(
+    projectId: string,
+    shotId: string,
+    options?: RenderStillOptions,
+  ): Promise<{ artifact: RenderArtifactRecord; absolutePath: string; frames: ShotStill[] }> {
     const project = this.workspace.loadProject(projectId);
     const shot = project.storyboard.shots.find((item) => item.id === shotId);
     if (!shot) throw new Error(`Shot ${shotId} does not exist in project ${projectId}`);
@@ -1594,7 +1668,7 @@ export class VideoRenderer {
             scale,
             imageFormat: stillFormat,
             output,
-            chromiumOptions: { gl: "angle" },
+            chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
           });
           if (imageFormat === "webp") {
             await runFile(
@@ -1641,6 +1715,21 @@ export class VideoRenderer {
     projectId: string,
     options?: PreviewSheetOptions,
   ): Promise<PreviewSheetResult> {
+    return withRenderLock(
+      {
+        lockName: "preview_render",
+        maxConcurrency: 2,
+        repoRoot: this.resolveRepoRoot(options),
+        label: `preview_sheet:${projectId}:${options?.sampleMode ?? "mid"}`,
+      },
+      () => this.renderStoryboardPreviewSheetUnlocked(projectId, options),
+    );
+  }
+
+  private async renderStoryboardPreviewSheetUnlocked(
+    projectId: string,
+    options?: PreviewSheetOptions,
+  ): Promise<PreviewSheetResult> {
     const started = Date.now();
     const project = this.workspace.loadProject(projectId);
     const { storyboard } = project;
@@ -1648,9 +1737,11 @@ export class VideoRenderer {
     if (tiles.length === 0) throw new Error("The storyboard has no preview frames");
     const columns =
       options?.columns ??
-      (options?.sampleMode === "tri"
-        ? 3
-        : Math.min(4, Math.max(2, Math.ceil(Math.sqrt(tiles.length)))));
+      (options?.sampleMode === "seam"
+        ? 2
+        : options?.sampleMode === "tri"
+          ? 3
+          : Math.min(4, Math.max(2, Math.ceil(Math.sqrt(tiles.length)))));
     if (!Number.isSafeInteger(columns) || columns < 1) {
       throw new RangeError("Preview sheet columns must be a positive integer");
     }
@@ -1713,7 +1804,7 @@ export class VideoRenderer {
     let browser: HeadlessBrowser | undefined;
     try {
       assetServer = await startLoopbackAssetServer(this.workspace, project, repoRoot);
-      const chromiumOptions = { gl: "angle" } as const;
+      const chromiumOptions = REMOTION_CHROMIUM_OPTIONS;
       browser = await openBrowser("chrome", {
         browserExecutable: browserExecutablePath,
         chromiumOptions,
@@ -1779,6 +1870,138 @@ export class VideoRenderer {
     }
   }
 
+  /**
+   * Renders 3-5 low-res semantic beat frames of a candidate custom shot TSX in isolation
+   * (without mutating `shots/<shotId>.tsx` or checking whole-project `contentHash`),
+   * avoiding concurrent `Project changed during rendering` errors during parallel worker batches.
+   */
+  async renderIsolatedShotPreviewStrip(
+    projectId: string,
+    shotId: string,
+    candidateTsxCode: string,
+    options?: {
+      scale?: number;
+      maxFrames?: number;
+      outputDir?: string;
+      repoRoot?: string;
+      browserExecutablePath?: string;
+    },
+  ): Promise<PreviewStripReport> {
+    const repoRoot = this.resolveRepoRoot(options);
+    return withRenderLock(
+      {
+        lockName: "preview_render",
+        maxConcurrency: 2,
+        repoRoot,
+        label: `isolated_strip:${projectId}:${shotId}`,
+      },
+      async () => {
+        const project = this.workspace.loadProject(projectId);
+        const targetShot = project.storyboard.shots.find((item) => item.id === shotId);
+        if (!targetShot) throw new Error(`Shot ${shotId} does not exist in project ${projectId}`);
+        const { projectDir } = this.workspace.getProjectPaths(project.id);
+        const scale = renderScale(options?.scale ?? 0.5);
+        const beatFrames = planBeatSampleFrames(targetShot, project.storyboard.fps, {
+          maxFrames: options?.maxFrames ?? 5,
+        });
+        if (beatFrames.length === 0) {
+          throw new Error(`Shot ${shotId} has no frames to preview`);
+        }
+
+        const outBase = options?.outputDir
+          ? path.resolve(options.outputDir)
+          : resolveContainedPath(projectDir, "renders/stills");
+        fs.mkdirSync(outBase, { recursive: true });
+        const stripPath = path.join(outBase, `preview-strip-${shotId}-${shortId("s")}.png`);
+        const tempDir = fs.mkdtempSync(path.join(outBase, `.isolated-${shotId}-`));
+        const candidatePath = path.join(tempDir, `${shotId}.tsx`);
+        fs.writeFileSync(candidatePath, candidateTsxCode, "utf8");
+
+        const sharedSrc = resolveContainedPath(projectDir, "shots/_shared");
+        if (fs.statSync(sharedSrc, { throwIfNoEntry: false })?.isDirectory()) {
+          const sharedDst = path.join(tempDir, "_shared");
+          fs.mkdirSync(sharedDst, { recursive: true });
+          for (const entry of fs.readdirSync(sharedSrc, { withFileTypes: true })) {
+            if (!entry.isFile() || !/\.(?:ts|tsx|js|jsx)$/i.test(entry.name)) continue;
+            fs.copyFileSync(path.join(sharedSrc, entry.name), path.join(sharedDst, entry.name));
+          }
+        }
+
+        const isolatedShot: Shot = {
+          ...targetShot,
+          kind: "custom",
+          customFile: `shots/${shotId}.tsx`,
+          props: targetShot.props ?? {},
+        };
+        const isolatedProject: ProjectState = {
+          ...project,
+          storyboard: { ...project.storyboard, shots: [isolatedShot] },
+        };
+        const sources: CustomShotSource[] = [
+          {
+            id: shotId,
+            filename: candidatePath,
+            sha256: sha256File(candidatePath).sha256,
+          },
+        ];
+        const sharedModulesHash = computeSharedModulesHash(projectDir);
+        const browserExecutablePath = this.resolveBrowserExecutable(options);
+        let assetServer: LoopbackAssetServer | undefined;
+        let browser: HeadlessBrowser | undefined;
+        try {
+          assetServer = await startLoopbackAssetServer(
+            this.workspace,
+            isolatedProject,
+            repoRoot,
+            isolatedShot,
+          );
+          const chromiumOptions = REMOTION_CHROMIUM_OPTIONS;
+          browser = await openBrowser("chrome", {
+            browserExecutable: browserExecutablePath,
+            chromiumOptions,
+            forceDeviceScaleFactor: scale,
+          });
+          const setup = await this.prepareRender(
+            isolatedProject,
+            sources,
+            sharedModulesHash,
+            assetServer.assetUrls,
+            { repoRoot, browserExecutablePath },
+            isolatedShot,
+            browser,
+          );
+          const renderedFrames: Array<(typeof beatFrames)[number] & { imagePath: string }> = [];
+          for (const [idx, beat] of beatFrames.entries()) {
+            const framePath = path.join(tempDir, `beat-${idx}.png`);
+            await renderStill({
+              ...setup,
+              frame: beat.frame,
+              scale,
+              imageFormat: "png",
+              output: framePath,
+              chromiumOptions,
+              puppeteerInstance: browser,
+            });
+            renderedFrames.push({ ...beat, imagePath: framePath });
+          }
+          return await composePreviewStrip(renderedFrames, stripPath, {
+            tileWidth: Math.min(640, Math.round(project.storyboard.width * scale)),
+          });
+        } finally {
+          try {
+            await browser?.close({ silent: true });
+          } finally {
+            try {
+              await assetServer?.close();
+            } finally {
+              fs.rmSync(tempDir, { recursive: true, force: true });
+            }
+          }
+        }
+      },
+    );
+  }
+
   private shotInputs(
     project: ProjectState,
     shot: Shot,
@@ -1822,6 +2045,9 @@ export class VideoRenderer {
   }
 
   private resolveBrowserExecutable(options?: { browserExecutablePath?: string }) {
+    if (isToolDisabled("chromium")) {
+      throw new ResourceDisabledError("browserCapture", "chromium");
+    }
     return (
       options?.browserExecutablePath ??
       this.options.browserExecutablePath ??
@@ -1854,7 +2080,7 @@ export class VideoRenderer {
       inputProps,
       browserExecutable,
       puppeteerInstance,
-      chromiumOptions: { gl: "angle" },
+      chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
     });
     return { serveUrl, inputProps, browserExecutable, composition };
   }
@@ -2071,7 +2297,7 @@ export class VideoRenderer {
             pixelFormat: "yuv420p",
             frameRange: [startFrame, endFrame],
             muted: true,
-            chromiumOptions: { gl: "angle" },
+            chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
             cancelSignal: options?.cancelSignal,
             outputLocation: temp,
             onProgress: ({ renderedFrames, progress }) =>
@@ -2098,6 +2324,29 @@ export class VideoRenderer {
     project: ProjectState,
     options?: RenderOptions,
     shot?: Shot,
+  ): Promise<{
+    artifact: RenderArtifactRecord;
+    absolutePath: string;
+  }> {
+    const controller = new AbortController();
+    options?.cancelSignal?.(() => controller.abort());
+    return withRenderLock(
+      {
+        lockName: "gpu_render",
+        maxConcurrency: 1,
+        repoRoot: this.resolveRepoRoot(options),
+        label: shot ? `remotion_shot:${project.id}:${shot.id}` : `remotion_final:${project.id}`,
+        signal: controller.signal,
+      },
+      () => this.renderUnlocked(project, options, shot, controller),
+    );
+  }
+
+  private async renderUnlocked(
+    project: ProjectState,
+    options?: RenderOptions,
+    shot?: Shot,
+    sharedController?: AbortController,
   ): Promise<{
     artifact: RenderArtifactRecord;
     absolutePath: string;
@@ -2156,8 +2405,8 @@ export class VideoRenderer {
     const stats: SegmentProgress | undefined = segments
       ? { segmented: true, cachedSegments: 0, totalSegments: segments.length }
       : undefined;
-    const controller = new AbortController();
-    if (segments) options?.cancelSignal?.(() => controller.abort());
+    const controller = sharedController ?? new AbortController();
+    if (segments && !sharedController) options?.cancelSignal?.(() => controller.abort());
     options?.onProgress?.({
       ...stats,
       phase: "bundling",
@@ -2242,7 +2491,7 @@ export class VideoRenderer {
         await renderMedia({
           ...setup,
           scale,
-          chromiumOptions: { gl: "angle" },
+          chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
           codec,
           ...(codec === "vp9" && { audioCodec: "opus" }),
           ...(codec === "vp9" && transparent && { imageFormat: "png", pixelFormat: "yuva420p" }),

@@ -17,6 +17,14 @@ Read `TASK_BRIEF.md`, the staged `context/storyboard.snapshot.json` and `context
 - Return `{"summary":"...","outputFile":"output/storyboard.json"}` or `{"summary":"...","storyboard":{...}}` in a read-only executor.
 - Keep shot copy crisp, legible at target resolution, and bounded to the schema max lengths.
 
+## Mode C - Refine (`directorMode: "refine"`)
+- Enrich a locked proposal or user-specified style brief into a validated prompt spec + `ProjectBible` (preserving explicit user style cues verbatim, zero template gravity), complete with cross-engine `executionTokens` and `antiDriftNegatives`, written to `output/refined-spec.json`.
+- Return `{"summary":"...","outputFile":"output/refined-spec.json"}` or `{"summary":"...","refinedSpec":{...}}`.
+
+## Mode D - Plan (`directorMode: "plan"`)
+- Author a `PlanDraftSchema` JSON draft (`title`, `goal`, `domains`, `sharedFoundation`, `styleFidelityChecks`, `reviewGates`, `tasks`) in `output/plan-draft.json` for Brain approval and `plan_manage(action="import_plan_draft")`.
+- Return `{"summary":"...","outputFile":"output/plan-draft.json"}` or `{"summary":"...","planDraft":{...}}`.
+
 ## Hard Prohibitions
 - Zero-MCP is the default. Use only MCPs explicitly attached by the Orchestrator.
 - You MUST NOT edit TypeScript/TSX shot files, Remotion engine files, QC code, or host configuration.

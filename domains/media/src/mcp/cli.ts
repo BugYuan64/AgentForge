@@ -1,28 +1,40 @@
 import { Console } from "node:console";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadProjectEnv } from "../../../../platform/config/envLoader.js";
 import { createMediaMcpServer } from "./server.js";
 
-function parseFlag(argv: string[], flag: string): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx === -1 ? undefined : argv[idx + 1];
-}
-
 async function main() {
   globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
-  const argv = process.argv.slice(2);
+  const { values } = parseArgs({
+    options: {
+      "repo-root": { type: "string" },
+      "data-root": { type: "string" },
+      config: { type: "string" },
+      "plugins-config": { type: "string" },
+      // Optional worker launch metadata for the role, project ID, and shot ID.
+      role: { type: "string" },
+      project: { type: "string" },
+      shot: { type: "string" },
+    },
+    strict: false,
+  });
+  const stringOption = (name: string) => {
+    const value = values[name];
+    return typeof value === "string" ? value : undefined;
+  };
   const defaultRoot = path.resolve(fileURLToPath(new URL("../../../..", import.meta.url)));
   const repoRoot = path.resolve(
-    parseFlag(argv, "--repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,
+    stringOption("repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,
   );
   loadProjectEnv(repoRoot);
   const { server } = createMediaMcpServer({
     repoRoot,
-    dataRoot: parseFlag(argv, "--data-root") ?? process.env.AGENTFORGE_MEDIA_DATA_ROOT,
-    configPath: parseFlag(argv, "--config"),
-    legacyPluginsConfigPath: parseFlag(argv, "--plugins-config"),
+    dataRoot: stringOption("data-root") ?? process.env.AGENTFORGE_MEDIA_DATA_ROOT,
+    configPath: stringOption("config"),
+    legacyPluginsConfigPath: stringOption("plugins-config"),
   });
   const transport = new StdioServerTransport();
   transport.onclose = () => {

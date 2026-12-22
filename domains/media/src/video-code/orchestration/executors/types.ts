@@ -4,6 +4,7 @@ import type {
   DirectorMode,
   ExecutorEffort,
   ExecutorKind,
+  PlanDraft,
   ProjectState,
   QcReport,
   Storyboard,
@@ -44,6 +45,8 @@ export interface RoleExecutionResult {
   error?: string;
   storyboard?: Storyboard;
   proposals?: CreativeProposalBundle;
+  refinedSpec?: Record<string, unknown>;
+  planDraft?: PlanDraft;
   shotPropsPatch?: Record<string, unknown>;
   customShotCode?: string;
   review?: Omit<VisualReviewReport, "reviewId" | "createdAt">;
@@ -55,6 +58,7 @@ export interface RoleExecutionResult {
 export interface IRoleExecutor {
   readonly id: string;
   readonly kind: ExecutorKind;
+  readonly supportsMultimodal?: boolean;
   isAvailable(): boolean;
   execute(req: RoleExecutionRequest): Promise<RoleExecutionResult>;
 }

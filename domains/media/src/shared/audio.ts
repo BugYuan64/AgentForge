@@ -3,6 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  isToolDisabled,
+  ResourceDisabledError,
+} from "../../../../platform/config/runtimeContext.js";
+import {
   type AudioAnalysis,
   AudioAnalysisSchema,
   type AudioSilenceRange,
@@ -708,6 +712,9 @@ export class EdgeTtsProvider implements TtsProvider {
     defaultRate?: string;
     defaultPitch?: string;
   }) {
+    if (isToolDisabled("edge-tts")) {
+      throw new ResourceDisabledError("audioTools", "edge-tts");
+    }
     const slot = getActiveToolConfig("edge-tts");
     this.command = options?.command ?? resolveRuntimeToolCommand("edge-tts", "edge-tts");
     this.defaultVoice = options?.defaultVoice ?? slot?.defaultVoice ?? "zh-CN-XiaoxiaoNeural";

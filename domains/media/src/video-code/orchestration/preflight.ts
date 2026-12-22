@@ -5,12 +5,17 @@ import path from "node:path";
 import {
   findBrowserExecutable,
   findGodotTemplateVersions,
+  normalizeGodotVersion,
   resolveCommandOnPath,
 } from "../../../../../platform/config/envCheck.js";
 import {
   classifyUpstreamWorkerFailure,
   defaultWorkerCircuitBreaker,
 } from "../../../../../platform/workers/circuitBreaker.js";
+import {
+  defaultRoleExecutorRegistry,
+  type RoleExecutorRegistry,
+} from "../../../../../platform/workers/index.js";
 import {
   buildAgyIsolationSettings,
   buildClaudeIsolationBundle,
@@ -29,6 +34,7 @@ import {
   type DiffusionProviderPlugin,
   type ExecutorDefinition,
   type ExternalMcpPlugin,
+  isUnadaptedL0ToolId,
   type ToolchainPlugin,
   type VideoProviderPlugin,
 } from "../../shared/contracts/index.js";
@@ -191,12 +197,13 @@ async function probeHttpReachable(
   }
 }
 
-function probeExecutorTarget(
+async function probeExecutorTarget(
   target: string,
   def: ExecutorDefinition,
   runtime: ReturnType<typeof resolveExecutorRuntime>,
   codexHome?: string,
-): PreflightTargetResult {
+  executorRegistry: RoleExecutorRegistry = defaultRoleExecutorRegistry,
+): Promise<PreflightTargetResult> {
   const started = performance.now();
   const env = workerProcessEnv(
     codexHome && def.kind === "codex_cli" ? { CODEX_HOME: codexHome } : undefined,
@@ -230,6 +237,75 @@ function probeExecutorTarget(
       fallbackHint: runtime.available
         ? undefined
         : "Set API key in .env or switch to an available CLI worker (e.g. codex-cli).",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
+
+  if (
+    def.kind !== "codex_cli" &&
+    def.kind !== "claude_cli" &&
+    def.kind !== "gemini_cli" &&
+    def.kind !== "agy_cli"
+  ) {
+    const plugin = executorRegistry.get(def.kind);
+    if (!plugin) {
+      return {
+        target,
+        kind: "executor",
+        status: "blocked",
+        detail: `No RoleExecutorPlugin registered for executor kind '${def.kind}'.`,
+        effectiveModel: runtime.effectiveModel,
+        effectiveEffort: runtime.effectiveEffort,
+        fallbackHint:
+          "Register a RoleExecutorPlugin for this kind before enabling or dispatching it.",
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+    const runtimeDef = {
+      id: target,
+      kind: def.kind,
+      binary: def.binary,
+      model: def.model,
+      effort: def.effort,
+      extraArgs: def.extraArgs,
+      passEnv: def.passEnv,
+      apiBaseUrl: def.apiBaseUrl,
+      apiKeyEnv: def.apiKeyEnv,
+    };
+    if (plugin.probe) {
+      const probeResult = await plugin.probe(runtimeDef, {
+        codexHome,
+        probeMode: "fast",
+      });
+      return {
+        target,
+        kind: "executor",
+        status: probeResult.status,
+        resolvedPath: probeResult.resolvedPath,
+        effectiveModel: probeResult.effectiveModel ?? runtime.effectiveModel,
+        effectiveEffort: probeResult.effectiveEffort ?? runtime.effectiveEffort,
+        profileName: probeResult.profileName,
+        disabledUserMcps: probeResult.disabledUserMcps,
+        detail: probeResult.detail,
+        fallbackHint: probeResult.fallbackHint,
+        latencyMs: Math.round(performance.now() - started),
+      };
+    }
+    const resolvedBinary = plugin.resolveBinary?.({ binary: def.binary });
+    const available = Boolean(resolvedBinary || plugin.executeDirect);
+    return {
+      target,
+      kind: "executor",
+      status: available ? "ready" : "blocked",
+      resolvedPath: resolvedBinary,
+      effectiveModel: runtime.effectiveModel,
+      effectiveEffort: runtime.effectiveEffort,
+      detail: available
+        ? `RoleExecutorPlugin '${plugin.kind}' ready.`
+        : `RoleExecutorPlugin '${plugin.kind}' binary '${def.binary ?? plugin.defaultBinary ?? "(unset)"}' not found.`,
+      fallbackHint: available
+        ? undefined
+        : "Verify the plugin runtime/binary or route tasks to another ready executor.",
       latencyMs: Math.round(performance.now() - started),
     };
   }
@@ -553,7 +629,7 @@ async function checkLiveHandshake(
     };
   } finally {
     if (cwd && path.dirname(cwd) === tempRoot) {
-      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
     }
   }
 }
@@ -571,18 +647,21 @@ function resolveToolCommand(repoRoot: string, command: string): string | undefin
   return resolveWorkerCommand(trimmed) ?? resolveCommandOnPath(trimmed);
 }
 
-function normalizeGodotMajorVersion(raw: string): string | undefined {
-  return /^\s*(4\.\d+(?:\.\d+)?\.(?:stable|dev\d+|alpha\d+|beta\d+|rc\d+))(?=\.|\s|$)/im
-    .exec(raw)?.[1]
-    ?.toLowerCase();
-}
-
 function probeToolTarget(
   tool: ToolchainPlugin,
   repoRoot: string,
   tools: ToolchainPlugin[],
 ): PreflightTargetResult {
   const started = performance.now();
+  if (isUnadaptedL0ToolId(tool.id)) {
+    return {
+      target: tool.id,
+      kind: "tool",
+      status: "blocked",
+      detail: `No runtime plugin adapter is registered for '${tool.id}' yet (unimplemented_slot — adapt before pooling).`,
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
   if (tool.id === "chromium") {
     const customCmd = tool.command?.trim();
     const resolvedPath =
@@ -604,13 +683,17 @@ function probeToolTarget(
 
   if (tool.id === "openai-tts") {
     const keyConfigured = Boolean(tool.apiKeyEnv && process.env[tool.apiKeyEnv]?.trim());
+    const baseConfigured = !tool.baseUrlEnv || Boolean(process.env[tool.baseUrlEnv]?.trim());
+    const ready = keyConfigured && baseConfigured;
     return {
       target: tool.id,
       kind: "tool",
-      status: keyConfigured ? "ready" : "blocked",
-      detail: keyConfigured
+      status: ready ? "ready" : "blocked",
+      detail: ready
         ? `OpenAI-compatible TTS configured via ${tool.apiKeyEnv}.`
-        : `Missing ${tool.apiKeyEnv ?? "VIDEOCREATOR_TTS_API_KEY"} env variable.`,
+        : !keyConfigured
+          ? `Missing ${tool.apiKeyEnv ?? "VIDEOCREATOR_TTS_API_KEY"} env variable.`
+          : `Missing ${tool.baseUrlEnv} env variable.`,
       fallbackHint: "Use edge-tts (local neural TTS) or deterministic TTS.",
       latencyMs: Math.round(performance.now() - started),
     };
@@ -639,7 +722,7 @@ function probeToolTarget(
       ? resolveToolCommand(repoRoot, godotTool.command)
       : undefined;
     const godotVersion = godotPath
-      ? normalizeGodotMajorVersion(runVersionProbe(godotPath, ["--version"]).output)
+      ? normalizeGodotVersion(runVersionProbe(godotPath, ["--version"]).output)
       : undefined;
     const matched = godotVersion ? versions.includes(godotVersion) : versions.length > 0;
     return {
@@ -682,22 +765,25 @@ function probeToolTarget(
     };
   }
 
-  const probeArgs = tool.probeArgs?.length ? tool.probeArgs : ["--version"];
-  const scriptArgs =
-    tool.id === "asr-whisper" && tool.args.length > 0
-      ? tool.args.map((arg) =>
-          arg.endsWith(".py") && !path.isAbsolute(arg) ? path.resolve(repoRoot, arg) : arg,
-        )
-      : [];
-  const effectiveProbeArgs = [...scriptArgs, ...probeArgs];
-  const probe = runVersionProbe(resolvedPath, effectiveProbeArgs);
+  const probeArgs = (tool.probeArgs?.length ? tool.probeArgs : ["--version"]).map((arg) => {
+    if (
+      !arg.startsWith("-") &&
+      !path.isAbsolute(arg) &&
+      /[\\/]/.test(arg) &&
+      fs.statSync(path.resolve(repoRoot, arg), { throwIfNoEntry: false })?.isFile()
+    ) {
+      return path.resolve(repoRoot, arg);
+    }
+    return arg;
+  });
+  const probe = runVersionProbe(resolvedPath, probeArgs);
   if (!probe.ok) {
     return {
       target: tool.id,
       kind: "tool",
       status: "blocked",
       resolvedPath,
-      detail: `'${command} ${effectiveProbeArgs.join(" ")}' failed: ${probe.stderr || probe.output || "non-zero exit"}`,
+      detail: `'${command} ${probeArgs.join(" ")}' failed: ${probe.stderr || probe.output || "non-zero exit"}`,
       latencyMs: Math.round(performance.now() - started),
     };
   }
@@ -830,13 +916,23 @@ async function probeDiffusionTarget(
   }
   if (provider.kind === "openai_compatible_image") {
     const hasKey = Boolean(provider.apiKeyEnv && process.env[provider.apiKeyEnv]?.trim());
+    const hasBaseUrl = Boolean(
+      provider.endpointUrl?.trim() ||
+        (provider.baseUrlEnv && process.env[provider.baseUrlEnv]?.trim()),
+    );
+    const hasModel = Boolean(!provider.modelEnv || process.env[provider.modelEnv]?.trim());
+    const ready = hasKey && hasBaseUrl && hasModel;
     return {
       target: provider.id,
       kind: "diffusion",
-      status: hasKey ? "ready" : "blocked",
-      detail: hasKey
+      status: ready ? "ready" : "blocked",
+      detail: ready
         ? `OpenAI-compatible image provider configured via ${provider.apiKeyEnv}.`
-        : `Missing ${provider.apiKeyEnv ?? "API key"} env variable.`,
+        : !hasKey
+          ? `Missing ${provider.apiKeyEnv ?? "API key"} env variable.`
+          : !hasBaseUrl
+            ? `Missing endpointUrl or ${provider.baseUrlEnv ?? "baseUrlEnv"} configuration.`
+            : `Missing ${provider.modelEnv ?? "modelEnv"} env variable.`,
       latencyMs: Math.round(performance.now() - started),
     };
   }
@@ -958,7 +1054,7 @@ async function probeVideoDiffusionTarget(
 }
 
 const DOMAIN_TARGET_GROUPS: Record<string, string[]> = {
-  video: ["ffmpeg", "ffprobe", "chromium", "edge-tts", "kokoro-local", "asr-whisper"],
+  video: ["ffmpeg", "ffprobe", "chromium", "edge-tts", "kokoro-local"],
   video_diffusion: [
     "cloud-video-generic",
     "kling-api",
@@ -1006,9 +1102,11 @@ export async function runPreflightCheck(options: {
   codexHome?: string;
   probeMode?: "fast" | "live";
   liveProbeTimeoutMs?: number;
+  executorRegistry?: RoleExecutorRegistry;
 }): Promise<PreflightCheckReport> {
   const started = performance.now();
   const { probeMode = "fast", liveProbeTimeoutMs = 20_000 } = options;
+  const executorRegistry = options.executorRegistry ?? defaultRoleExecutorRegistry;
   const codexHome = options.codexHome ? path.resolve(options.codexHome) : undefined;
   const snapshot = loadOrCreatePluginRegistry(options.repoRoot, options.pluginsConfigPath, {
     skipProbes: true,
@@ -1055,6 +1153,7 @@ export async function runPreflightCheck(options: {
             ? { env: { ...process.env, CODEX_HOME: codexHome } }
             : {}),
           probeAgy: def.kind === "agy_cli" ? ("if_missing" as const) : false,
+          executorRegistry,
         };
         const runtime = resolveExecutorRuntime(target, def, undefined, runtimeOptions);
         const { open, kind, reason, cooldownUntil } = defaultWorkerCircuitBreaker.check(
@@ -1074,7 +1173,7 @@ export async function runPreflightCheck(options: {
             latencyMs: Math.round(performance.now() - started),
           };
         }
-        const result = probeExecutorTarget(target, def, runtime, codexHome);
+        const result = await probeExecutorTarget(target, def, runtime, codexHome, executorRegistry);
         result.latencyMs = Math.round(performance.now() - started);
         const model =
           runtime.effectiveModelSource === "cli_default" ? undefined : runtime.effectiveModel;

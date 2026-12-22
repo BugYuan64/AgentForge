@@ -24,7 +24,6 @@
     "mcp:media": "tsx domains/media/src/mcp/cli.ts",
     "mcp:modeling": "tsx domains/modeling/src/mcp/cli.ts",
     "mcp:game": "tsx domains/game/src/mcp/cli.ts",
-    "sync:magpie": "tsx gateway/src/syncMagpieCli.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check platform adapters gateway/src domains/game/src domains/modeling/src domains/media/src tests-ts",
     "test": "vitest run tests-ts/unit",

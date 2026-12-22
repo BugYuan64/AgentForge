@@ -11,6 +11,9 @@ import {
   type ModelingPromptSpec,
   type ProjectBible,
   ProjectBibleSchema,
+  type PromptGateMode,
+  type PromptGateVerdict,
+  PromptGateVerdictSchema,
   type PromptSpecInput,
   PromptSpecInputSchema,
   type ShotPromptSpec,
@@ -26,13 +29,25 @@ import { hasAntiLeakageClause, lintPromptSpec } from "./linter.js";
 
 const DIMENSION_PASS_SCORE = 60;
 const DIMENSION_HARD_FLOOR = 40;
-const MAX_WORLD_MEDIUM_LENGTH = 200;
+const MAX_WORLD_MEDIUM_LENGTH = 600;
 const MAX_ACCENT_RULE_LENGTH = 240;
-const MAX_LIGHTING_AND_LENS_LENGTH = 300;
+const MAX_LIGHTING_AND_LENS_LENGTH = 800;
 const MAX_SOUND_PALETTE_LENGTH = 300;
-const MAX_BIBLE_NOTES_LENGTH = 400;
+const MAX_BIBLE_NOTES_LENGTH = 1200;
 const MAX_FORBIDDEN_PATTERNS = 32;
 const MAX_FORBIDDEN_PATTERN_LENGTH = 160;
+
+const CONCRETE_STYLE_CUE_RE =
+  /\b(?:film(?:ic)?|grain(?:y)?|agx|watercolou?r|ink|oil(?: paint(?:ing)?)?|ceramic|brushed|roughness|sss|pbr|metalness|backlight(?:ing)?|rim[- ]light(?:ing)?|chiaroscuro|matte|glossy|pixel[- ]art|low[- ]poly|cel[- ]shad(?:ed|ing)|bokeh|halation|claymation|stop[- ]motion)\b|宋画|宣纸|水墨|青绿|胶片|磨砂|颗粒|逆光|拉丝|粗糙度|次表面|厚涂|写实|赛博|[粘黏]土|定格/gi;
+
+const DEEP_SURFACE_OR_OPTICAL_CRAFT_RE =
+  /\b(?:brushed|weathered|matte|satin|grain\w*|rough\w*|worn|patina|bevel\w*|translucen\w*|sss|bokeh|halation|agx|filmic|vignett\w*|fib(?:er|re|rous)\w*|brushstroke\w*|oxidation|scratch\w*|dust\w*|moisture|mist\w*|spray|briny|rim|practical|gobo|volumetric|\d{4}\s*k)\b|做旧|颗粒|磨砂|氧化|划痕|纤维|肌理|晕染|漫反射|粗糙度|次表面|辉光|暗角|体积光|逆光|轮廓光/i;
+
+const PBR_MATERIAL_CUE_RE =
+  /\b(?:pbr|roughness|metalness|metallic|ior|sss|subsurface|brushed|anodi[sz]\w*|matte|satin|wear|worn|patina|specular|transmission|clear[- ]?coat|anisotrop\w*)\b|粗糙度|金属度|折射率|次表面|拉丝|阳极氧化|磨砂|磨损/i;
+
+const LOOKDEV_LIGHTING_CUE_RE =
+  /\b(?:agx|filmic|hdri|(?:three|3)[- ]point|contact[- ]shadows?|rim[- ]light|key[- ]to[- ]fill)\b|三点布光|接触阴影|轮廓光/i;
 
 const IMAGE_OPTICS_OR_ANGLE_RE =
   /\b(?:\d{2,3}\s*mm|wide|medium|close[- ]?up|macro|telephoto|eye[- ]?level|low[- ]?angle|high[- ]?angle|top[- ]?down|overhead|bird['’]?s[- ]?eye|three[- ]?quarter|isometric|orthographic|perspective|depth[- ]?of[- ]?field|shallow|bokeh|rule[- ]?of[- ]?thirds|foreground|midground|background|framing|angle)\b/i;
@@ -52,7 +67,9 @@ export interface EnrichmentEvaluationOptions {
 
 export interface MetaPromptExpansionContract {
   neutralBaseline: boolean;
+  entryMode: "ideation_then_refine" | "direct_refine";
   appliedStyleOrigin: string;
+  userStyleNotes?: string;
   requiredDimensions: EnrichmentDimension[];
   systemChecklist: string[];
   targetSchemaHints: Record<string, unknown>;
@@ -75,6 +92,16 @@ function safeTruncate(text: string, limit: number): string {
 function nonEmpty(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+function hasDeepSurfaceOrOpticalCraft(text: string): boolean {
+  return DEEP_SURFACE_OR_OPTICAL_CRAFT_RE.test(text);
+}
+
+function hasAntiDriftGuardrails(spec: PromptSpecInput, bible: ProjectBible | undefined): boolean {
+  return [spec.antiDriftNegatives, bible?.antiDriftNegatives, bible?.forbiddenPatterns].some(
+    (entries) => entries?.some((entry) => Boolean(nonEmpty(entry))),
+  );
 }
 
 function fitPartsWithinLimit(
@@ -222,10 +249,25 @@ function evaluateVideoDimensions(
   let richScoreSum = 0;
   let missingLayersCount = 0;
   let missingMaterialCount = 0;
+  let shallowSurfaceCount = 0;
   let missingLightCount = 0;
+  let hasStyleCues = Boolean(
+    nonEmpty(bible?.worldMedium) ||
+      nonEmpty(bible?.microSurface) ||
+      nonEmpty(bible?.lightingArchitecture) ||
+      nonEmpty(bible?.lightingAndLens) ||
+      nonEmpty(bible?.opticalLook) ||
+      nonEmpty(bible?.motionTexture) ||
+      bible?.stepOnFrames !== undefined ||
+      bible?.palette?.length ||
+      bible?.colorScript?.length ||
+      spec.sceneLock?.match(CONCRETE_STYLE_CUE_RE) ||
+      spec.references.some((ref) => ref.role === "style_reference"),
+  );
   for (const shot of shots) {
     let shotPoints = 0;
-    if (hasDepthLayers(shot)) {
+    const hasFullDepth = hasDepthLayers(shot);
+    if (hasFullDepth) {
       shotPoints += 40;
     } else if (hasPartialDepthLayers(shot)) {
       shotPoints += 20;
@@ -233,21 +275,33 @@ function evaluateVideoDimensions(
     } else {
       missingLayersCount += 1;
     }
-    const hasSurfaceOrLife = Boolean(
-      (shot.sceneDetail?.materials?.length ?? 0) > 0 ||
-        nonEmpty(shot.sceneDetail?.environmentLife) ||
-        nonEmpty(shot.sceneDetail?.atmosphere) ||
-        nonEmpty(shot.environmentFeedback),
+    const detail = shot.sceneDetail;
+    const materials = (detail?.materials ?? []).map((material) => material.trim()).filter(Boolean);
+    const hasDeepMaterial = materials.some(hasDeepSurfaceOrOpticalCraft);
+    const hasSceneCraft = Boolean(
+      nonEmpty(detail?.microSurface) ||
+        nonEmpty(detail?.environmentLife) ||
+        nonEmpty(detail?.atmosphere) ||
+        nonEmpty(detail?.opticalLook) ||
+        nonEmpty(detail?.lightingArchitecture),
     );
-    if (hasSurfaceOrLife) {
+    const hasSurfaceOrLife = Boolean(
+      materials.length || hasSceneCraft || nonEmpty(shot.environmentFeedback),
+    );
+    if (materials.length === 1 && !/\s/.test(materials[0]!) && !hasDeepMaterial && !hasSceneCraft) {
+      shotPoints += 10;
+      shallowSurfaceCount += 1;
+    } else if (hasSurfaceOrLife) {
       shotPoints += 30;
     } else {
       missingMaterialCount += 1;
     }
     const hasLight = Boolean(
       nonEmpty(shot.lightingMood) ||
-        nonEmpty(shot.sceneDetail?.keyLightDirection) ||
-        shot.sceneDetail?.lightContrast,
+        nonEmpty(detail?.keyLightDirection) ||
+        nonEmpty(detail?.lightingArchitecture) ||
+        nonEmpty(bible?.lightingArchitecture) ||
+        detail?.lightContrast,
     );
     if (hasLight) {
       shotPoints += 20;
@@ -256,10 +310,19 @@ function evaluateVideoDimensions(
     }
     const descriptiveLen =
       (nonEmpty(shot.action)?.length ?? 0) + (nonEmpty(shot.metaPrompt)?.length ?? 0);
-    if (descriptiveLen >= 24 || (hasDepthLayers(shot) && hasSurfaceOrLife)) {
+    if (descriptiveLen >= 24 || (hasFullDepth && hasSurfaceOrLife)) {
       shotPoints += 10;
     }
     richScoreSum += shotPoints;
+    hasStyleCues ||= Boolean(
+      hasSceneCraft ||
+        hasDeepMaterial ||
+        nonEmpty(detail?.motionTexture) ||
+        detail?.stepOnFrames !== undefined ||
+        shot.colorDirection?.dominantColors.length ||
+        [shot.metaPrompt, shot.action, shot.lightingMood].join(" ").match(CONCRETE_STYLE_CUE_RE) ||
+        shot.references.some((ref) => ref.role === "style_reference"),
+    );
   }
   if (missingLayersCount > 0) {
     sceneFindings.push(`${missingLayersCount}/${total} shots lack full fg/mg/bg depth layers.`);
@@ -275,12 +338,27 @@ function evaluateVideoDimensions(
       "Add tactile materials, ambient movement, and atmospheric depth tailored to the user's subject.",
     );
   }
+  if (shallowSurfaceCount > 0) {
+    sceneFindings.push(
+      `${shallowSurfaceCount}/${total} shots name only a generic one-word material and omit surface, lighting, and optical craft.`,
+    );
+    sceneSuggestions.push(
+      "Describe a material-specific imperfection in sceneDetail.microSurface, such as worn edges, pores, or directional grain.",
+      "Define key, fill, and rim behavior in lightingArchitecture and specify focus falloff or highlight response in opticalLook.",
+      "Specify motionTexture for held poses with stepOnFrames or for spring physics with defined damping.",
+    );
+  }
   if (missingLightCount > 0) {
     sceneFindings.push(
       `${missingLightCount}/${total} shots lack keyLightDirection, lightContrast, or lightingMood.`,
     );
     sceneSuggestions.push(
       "Specify light direction, contrast ratio, and mood for each scene without imposing a preset style.",
+    );
+  }
+  if (hasStyleCues && !hasAntiDriftGuardrails(spec, bible)) {
+    sceneSuggestions.push(
+      "Add antiDriftNegatives that name incompatible finishes, lighting artifacts, or motion treatments specific to the chosen style.",
     );
   }
   const sceneRichness = makeDimension(
@@ -323,7 +401,8 @@ function evaluateVideoDimensions(
       Number((cd?.dominantColors?.length ?? 0) > 0) +
       Number(Boolean(nonEmpty(cd?.accentColor))) +
       Number(Boolean(cd?.colorTemperature)) +
-      Number(Boolean(nonEmpty(cd?.moodShiftNote)));
+      Number(Boolean(nonEmpty(cd?.moodShiftNote))) +
+      Number(Boolean(nonEmpty(shot.sceneDetail?.valueGrouping)));
     if (fields >= 3) shotColorComplete += 1;
     else if (fields >= 1) shotColorComplete += 0.5;
   }
@@ -419,6 +498,18 @@ function evaluateVideoDimensions(
       );
       break;
     }
+  }
+  if (
+    total >= 2 &&
+    shots
+      .slice(0, -1)
+      .every((shot) => !shot.handoff?.outgoingTransition && !nonEmpty(shot.handoff?.exitStateNote))
+  ) {
+    arrangementScore -= 10;
+    arrangementFindings.push("All non-final shots lack handoff information for shot continuity.");
+    arrangementSuggestions.push(
+      "Set handoff.outgoingTransition or handoff.exitStateNote to show how shots connect.",
+    );
   }
   const shotArrangement = makeDimension(
     "shot_arrangement",
@@ -537,7 +628,9 @@ function evaluateVideoDimensions(
     (shot) =>
       shot.cameraDirection?.lensMm !== undefined ||
       shot.cameraDirection?.depthOfField !== undefined ||
-      Boolean(nonEmpty(shot.cameraDirection?.focusTarget)),
+      Boolean(
+        nonEmpty(shot.cameraDirection?.focusTarget) || nonEmpty(shot.sceneDetail?.opticalLook),
+      ),
   ).length;
   if (withOptics < total) {
     angleScore -= 15 * ((total - withOptics) / total);
@@ -683,14 +776,21 @@ function evaluateImageDimensions(
   const hasBibleMedium = Boolean(nonEmpty(bible?.worldMedium) || nonEmpty(bible?.lightingAndLens));
   const hasBiblePalette =
     (bible?.palette?.length ?? 0) > 0 || Object.keys(bible?.semanticColorPairs ?? {}).length > 0;
-  const hasNegatives = spec.negatives.length > 0 || (bible?.forbiddenPatterns?.length ?? 0) > 0;
+  const microSurface = nonEmpty(spec.microSurface) ?? nonEmpty(bible?.microSurface);
+  const lightingArchitecture =
+    nonEmpty(spec.lightingArchitecture) ?? nonEmpty(bible?.lightingArchitecture);
+  const opticalLook = nonEmpty(spec.opticalLook) ?? nonEmpty(bible?.opticalLook);
+  const valueGrouping = nonEmpty(spec.valueGrouping);
+  const hasAntiDrift = hasAntiDriftGuardrails(spec, bible);
+  const hasNegatives = spec.negatives.some((entry) => Boolean(nonEmpty(entry))) || hasAntiDrift;
 
   // 1. Scene richness (subject truth, materials/medium, guardrails)
   const sceneFindings: string[] = [];
   const sceneSuggestions: string[] = [];
+  const hasCraftInProse = hasDeepSurfaceOrOpticalCraft([spec.subjectTruth, styleDir].join(" "));
   let sceneScore = 0;
-  if (subjectLen >= 80) sceneScore += 40;
-  else if (subjectLen >= 40) sceneScore += 25;
+  if (subjectLen >= 80) sceneScore += 30;
+  else if (subjectLen >= 40) sceneScore += 20;
   else if (subjectLen >= 20) sceneScore += 15;
   if (subjectLen < 40) {
     sceneFindings.push(
@@ -701,9 +801,9 @@ function evaluateImageDimensions(
     );
   }
   if (styleDir && styleDir.length >= 24) {
-    sceneScore += 35;
-  } else if (styleDir || hasBibleMedium) {
     sceneScore += 25;
+  } else if (styleDir || hasBibleMedium) {
+    sceneScore += 15;
   } else {
     sceneFindings.push(
       "Image spec lacks visual medium or surface treatment (styleDirection or bible.worldMedium).",
@@ -712,11 +812,31 @@ function evaluateImageDimensions(
       "Populate styleDirection or ProjectBible worldMedium and lightingAndLens cues.",
     );
   }
-  if (hasNegatives) {
-    sceneScore += 15;
-  } else {
-    sceneFindings.push("No anti-artifact negatives or bible.forbiddenPatterns are declared.");
-    sceneSuggestions.push("Add targeted negatives to guard against visual artifacts or drift.");
+  if (hasAntiDrift) sceneScore += 10;
+  else if (hasNegatives) sceneScore += 5;
+  if (microSurface) sceneScore += 15;
+  else if (hasCraftInProse) sceneScore += 10;
+  if (lightingArchitecture) sceneScore += 5;
+  if (opticalLook) sceneScore += 5;
+  if (valueGrouping) sceneScore += 5;
+  if (!hasCraftInProse && !microSurface && !lightingArchitecture && !opticalLook) {
+    sceneFindings.push(
+      "Image direction lacks tactile surface, lighting architecture, and optical craft.",
+    );
+    sceneSuggestions.push(
+      "Describe a material-specific finish or imperfection in microSurface, the key and fill setup in lightingArchitecture, and focus falloff or highlight response in opticalLook.",
+    );
+    if (!valueGrouping) {
+      sceneSuggestions.push(
+        "Use valueGrouping to separate the subject, background, and reserved copy space by value.",
+      );
+    }
+  }
+  if (!hasAntiDrift) {
+    sceneFindings.push("No style-specific anti-drift guardrails are declared.");
+    sceneSuggestions.push(
+      "Add antiDriftNegatives for unwanted finishes, lighting artifacts, or reference leakage.",
+    );
   }
   if (
     nonEmpty(spec.title) ||
@@ -732,7 +852,7 @@ function evaluateImageDimensions(
   let colorScore = 0;
   if (hasBiblePalette) {
     colorScore += 35;
-  } else if (styleDir && IMAGE_COLOR_OR_LIGHT_RE.test(styleDir)) {
+  } else if (lightingArchitecture || (styleDir && IMAGE_COLOR_OR_LIGHT_RE.test(styleDir))) {
     colorScore += 25;
   } else {
     colorFindings.push("No color palette, semanticColorPairs, or tonal lighting cues specified.");
@@ -740,19 +860,20 @@ function evaluateImageDimensions(
       "Define bible.palette / semanticColorPairs or specify concrete palette and lighting mood in styleDirection.",
     );
   }
-  if (styleDir && styleDir.length >= 24) {
-    colorScore += 40;
-  } else if (styleDir) {
-    colorScore += 20;
+  if (lightingArchitecture || valueGrouping) {
+    colorScore += lightingArchitecture && valueGrouping ? 40 : 30;
   } else if (nonEmpty(bible?.accentRule) || nonEmpty(bible?.lightingAndLens)) {
-    colorScore += 30;
+    colorScore += 25;
+  } else if (styleDir) {
+    colorScore += styleDir.length >= 24 ? 25 : 15;
   } else {
     colorFindings.push("Missing styleDirection or accent/lighting strategy.");
     colorSuggestions.push(
-      "Describe dominant tones, accent contrast, and key lighting direction in styleDirection or bible.accentRule.",
+      "Set lightingArchitecture and valueGrouping to control the key, accent contrast, and silhouette separation.",
     );
   }
   if (
+    opticalLook ||
     nonEmpty(bible?.accentRule) ||
     nonEmpty(bible?.lightingAndLens) ||
     spec.references.some((r) => r.role === "style_reference" || r.role === "texture_anchor")
@@ -858,6 +979,7 @@ function evaluateImageDimensions(
     .filter(Boolean)
     .join(" ");
   if (
+    opticalLook ||
     IMAGE_OPTICS_OR_ANGLE_RE.test(framingCorpus) ||
     nonEmpty(bible?.lightingAndLens) ||
     (spec.seriesQuota &&
@@ -904,31 +1026,63 @@ function evaluateModelingDimensions(
   const subjectLen = nonEmpty(spec.subjectTruth)?.length ?? 0;
   const proportions = nonEmpty(spec.proportions);
   const lightingMood = nonEmpty(spec.lightingMood);
+  const lookdevLighting = nonEmpty(spec.lookdevLighting);
+  const silhouetteAndCraft = nonEmpty(spec.silhouetteAndCraft);
+  const pbrMaterialSpecs = spec.pbrMaterialSpecs ?? [];
+  const antiDriftNegatives = [
+    ...(spec.antiDriftNegatives ?? []),
+    ...(bible?.antiDriftNegatives ?? []),
+  ];
   const hasScale = Boolean(spec.dimensionsMm || proportions);
   const hasEngineeringBudget = spec.toleranceMm !== undefined || spec.polycountBudget !== undefined;
+  const materialCorpus = [...spec.materials, ...pbrMaterialSpecs, spec.subjectTruth].join(" ");
+  const hasDeepPbr = pbrMaterialSpecs.length > 0 || PBR_MATERIAL_CUE_RE.test(materialCorpus);
+  const lightingCorpus = [lightingMood, lookdevLighting, bible?.lightingAndLens]
+    .filter(Boolean)
+    .join(" ");
+  const hasDeepLookdev = Boolean(lookdevLighting) || LOOKDEV_LIGHTING_CUE_RE.test(lightingCorpus);
 
-  // 1. Scene richness (geometry truth, PBR materials, structural scale)
+  // 1. Scene richness (purpose mode, silhouette/bevel/seam craft, concrete PBR materials, physical scale)
   const sceneFindings: string[] = [];
   const sceneSuggestions: string[] = [];
   let sceneScore = 0;
-  if (subjectLen >= 60) sceneScore += 35;
-  else if (subjectLen >= 24) sceneScore += 20;
+  if (subjectLen >= 60) sceneScore += 25;
+  else if (subjectLen >= 24) sceneScore += 15;
   else {
     sceneFindings.push(
       "Modeling subjectTruth is too brief to define silhouette, joints, and geometric features.",
     );
     sceneSuggestions.push(
-      "Describe primary silhouette, secondary forms, seams, bevels, and functional components in subjectTruth.",
+      "Describe primary/secondary/tertiary silhouette, seams, bevels, and functional components in subjectTruth or silhouetteAndCraft.",
     );
   }
-  if (spec.materials.length >= 2) sceneScore += 35;
-  else if (spec.materials.length === 1) {
+  if (silhouetteAndCraft || spec.purposeMode) {
+    sceneScore += 15;
+  } else {
+    sceneFindings.push("Modeling spec omits purposeMode and silhouetteAndCraft detailing.");
+    sceneSuggestions.push(
+      "Set purposeMode (cad_precision, hero_prop_asset, or 3d_scene_env) and specify bevel radii, seams, and silhouette hierarchy in silhouetteAndCraft.",
+    );
+  }
+  if (hasDeepPbr && (pbrMaterialSpecs.length >= 1 || spec.materials.length >= 2)) {
+    sceneScore += 35;
+  } else if (spec.materials.length >= 2) {
     sceneScore += 20;
-    sceneSuggestions.push("Consider specifying secondary/accent surface materials for realism.");
+    sceneFindings.push(
+      "Modeling materials list only generic surface names without PBR roughness, metalness, IOR, SSS, or wear parameters.",
+    );
+    sceneSuggestions.push(
+      "Populate pbrMaterialSpecs with concrete roughness ranges, metalness/IOR/SSS, noise bump scale, and edge wear to prevent uniform plastic sheen.",
+    );
+  } else if (spec.materials.length === 1) {
+    sceneScore += 12;
+    sceneSuggestions.push(
+      "Specify secondary/accent PBR materials with roughness, metalness, and micro-wear parameters.",
+    );
   } else {
     sceneFindings.push("Modeling spec has no surface material definitions.");
     sceneSuggestions.push(
-      "Specify concrete PBR materials and finishes (e.g. brushed brass, matte ceramic, ribbed glass).",
+      "Specify concrete PBR materials and finishes (e.g. brushed brass roughness 0.25-0.38, matte ceramic, ribbed glass IOR 1.52).",
     );
   }
   if (hasScale) sceneScore += 15;
@@ -936,34 +1090,63 @@ function evaluateModelingDimensions(
     sceneFindings.push("Modeling spec has no physical scale anchor (dimensionsMm or proportions).");
     sceneSuggestions.push("Add dimensionsMm ([width, depth, height]) or relative proportions.");
   }
-  if (hasEngineeringBudget || spec.negatives.length > 0) sceneScore += 15;
+  if (hasEngineeringBudget || antiDriftNegatives.length > 0 || spec.negatives.length > 0) {
+    sceneScore += 10;
+  }
+  if (!hasDeepPbr && !silhouetteAndCraft) {
+    sceneScore = Math.min(sceneScore, 75);
+  }
 
-  // 2. Color richness (lookdev lighting mood, material contrast, palette/texture cues)
+  // 2. Color richness (lookdev lighting, AgX/HDRI/three-point setup, PBR contrast, anti-drift guardrails)
   const colorFindings: string[] = [];
   const colorSuggestions: string[] = [];
   let colorScore = 0;
-  if (lightingMood && lightingMood.length >= 16) colorScore += 45;
-  else if (lightingMood) colorScore += 30;
-  else {
-    colorFindings.push("Missing lightingMood for lookdev and showcase shading.");
+  if (hasDeepLookdev) {
+    colorScore += 45;
+  } else if (lightingMood && lightingMood.length >= 16) {
+    colorScore += 30;
+    colorFindings.push(
+      "Lookdev lighting lacks explicit AgX/Filmic color management, HDRI/three-point ratio, or ground contact shadow guidance.",
+    );
     colorSuggestions.push(
-      "Define lightingMood (e.g. soft three-point key, rim highlight, neutral cyclorama backdrop).",
+      "Populate lookdevLighting with Blender AgX contrast look, HDRI/three-point key-fill-rim ratio, and grounded contact shadows.",
+    );
+  } else if (lightingMood) {
+    colorScore += 20;
+    colorFindings.push(
+      "Studio lightingMood is too generic to guide lookdev shading and material readability.",
+    );
+    colorSuggestions.push(
+      "Expand lookdevLighting (e.g. AgX Medium High Contrast, three-point key/rim ratio, soft ground contact shadow).",
+    );
+  } else {
+    colorFindings.push("Missing lightingMood and lookdevLighting for showcase shading.");
+    colorSuggestions.push(
+      "Define lookdevLighting (AgX color management, soft three-point key/rim, grounded contact shadow).",
     );
   }
-  if (spec.materials.length >= 2) colorScore += 30;
-  else if (spec.materials.length === 1) colorScore += 15;
+  if (hasDeepPbr) colorScore += 30;
+  else if (spec.materials.length >= 2) colorScore += 18;
+  else if (spec.materials.length === 1) colorScore += 10;
   else {
     colorFindings.push("No material finish contrast defined across parts.");
     colorSuggestions.push("Contrast roughness, metalness, and color finish across distinct parts.");
   }
   if (
+    antiDriftNegatives.length > 0 ||
     (bible?.palette?.length ?? 0) > 0 ||
     nonEmpty(bible?.lightingAndLens) ||
     spec.references.some((r) => r.role === "texture_anchor" || r.role === "style_reference")
   ) {
     colorScore += 25;
-  } else if (lightingMood && spec.materials.length >= 2) {
-    colorScore += 15;
+  } else {
+    if (lightingMood && spec.materials.length >= 2) colorScore += 10;
+    colorSuggestions.push(
+      "Add antiDriftNegatives (e.g. uniform plastic specular, inverted normals, floating shadowless base) to guard lookdev fidelity.",
+    );
+  }
+  if (!hasDeepLookdev && !hasDeepPbr) {
+    colorScore = Math.min(colorScore, 75);
   }
 
   // 3. Shot arrangement (physical dimensions, proportions, tolerances & topology budget)
@@ -1083,22 +1266,45 @@ function evaluateGameDimensions(
   const genre = nonEmpty(spec.genre);
   const artDirection = nonEmpty(spec.artDirection);
   const targetEngineId = nonEmpty(spec.targetEngineId);
+  const figureGround = nonEmpty(spec.figureGroundReadability);
+  const numericEconomy = spec.numericEconomy ?? [];
+  const cameraViewport = nonEmpty(spec.cameraViewportSpec);
+  const antiDriftNegatives = [
+    ...(spec.antiDriftNegatives ?? []),
+    ...(bible?.antiDriftNegatives ?? []),
+  ];
+  const hasDualTrackVerification =
+    spec.verificationCriteria.some((c) => /headless|logic|script|boot/i.test(c)) &&
+    spec.verificationCriteria.some((c) => /visual|screenshot|capture|render|hud|frame/i.test(c));
 
-  // 1. Scene richness (core loop depth, entities, genre & engine grounding)
+  // 1. Scene richness (core loop depth, numeric economy, entities, genre & engine grounding)
   const sceneFindings: string[] = [];
   const sceneSuggestions: string[] = [];
   let sceneScore = 0;
-  if (coreLoopLen >= 40) sceneScore += 30;
-  else if (coreLoopLen >= 20) sceneScore += 20;
+  if (coreLoopLen >= 40) sceneScore += 25;
+  else if (coreLoopLen >= 20) sceneScore += 15;
   else {
     sceneFindings.push("coreLoop is too brief to define moment-to-moment gameplay mechanics.");
     sceneSuggestions.push(
       "Expand coreLoop with player action, immediate feedback, challenge escalation, and reward cycle.",
     );
   }
-  if (spec.entities.length >= 3) sceneScore += 35;
+  if (numericEconomy.length >= 2) {
+    sceneScore += 15;
+  } else if (numericEconomy.length === 1) {
+    sceneScore += 8;
+    sceneSuggestions.push(
+      "Add more numericEconomy tuning anchors (movement speed, cooldowns, i-frames, difficulty curve).",
+    );
+  } else {
+    sceneFindings.push("Game spec omits numericEconomy tuning ranges.");
+    sceneSuggestions.push(
+      "Populate numericEconomy with concrete speed, cooldown, invulnerability frame, and escalation ranges.",
+    );
+  }
+  if (spec.entities.length >= 3) sceneScore += 30;
   else if (spec.entities.length >= 1) {
-    sceneScore += 20;
+    sceneScore += 18;
     sceneSuggestions.push(
       "List additional actors, hazards, collectibles, or interactive props in entities.",
     );
@@ -1115,25 +1321,39 @@ function evaluateGameDimensions(
       "Specify genre (e.g. 2D top-down action, puzzle platformer, isometric tactics).",
     );
   }
-  if (targetEngineId || artDirection || nonEmpty(bible?.worldMedium)) sceneScore += 20;
+  if (targetEngineId || artDirection || nonEmpty(bible?.worldMedium)) sceneScore += 15;
   else {
     sceneSuggestions.push("Specify targetEngineId and artDirection to ground implementation.");
   }
 
-  // 2. Color richness (art direction, audio cues, readability & atmosphere)
+  // 2. Color richness (art direction, figure-ground readability, audio cues, anti-drift guardrails)
   const colorFindings: string[] = [];
   const colorSuggestions: string[] = [];
   let colorScore = 0;
-  if (artDirection && artDirection.length >= 24) colorScore += 45;
-  else if (artDirection) colorScore += 30;
-  else {
-    colorFindings.push("Missing artDirection for figure-ground readability, palette, and tone.");
+  if (figureGround) {
+    colorScore += 35;
+  } else if (artDirection && artDirection.length >= 24) {
+    colorScore += 25;
+    colorFindings.push(
+      "Missing dedicated figureGroundReadability contract separating low-saturation backdrop from hazards, interactables, and HUD.",
+    );
     colorSuggestions.push(
-      "Define artDirection specifying visual style, silhouette contrast, and HUD readability.",
+      "Populate figureGroundReadability specifying background luminance suppression, hazard silhouette contrast, and HUD safe zones.",
+    );
+  } else if (artDirection) {
+    colorScore += 15;
+    colorSuggestions.push(
+      "Expand artDirection and figureGroundReadability with silhouette contrast and HUD hierarchy.",
+    );
+  } else {
+    colorFindings.push("Missing artDirection and figureGroundReadability for visual clarity.");
+    colorSuggestions.push(
+      "Define artDirection and figureGroundReadability specifying backdrop contrast, interactive silhouettes, and HUD legibility.",
     );
   }
-  if (spec.audioCues.length >= 2) colorScore += 25;
-  else if (spec.audioCues.length === 1) colorScore += 15;
+  if (artDirection && artDirection.length >= 20) colorScore += 20;
+  if (spec.audioCues.length >= 2) colorScore += 20;
+  else if (spec.audioCues.length === 1) colorScore += 12;
   else {
     colorFindings.push("No audioCues defined for gameplay feedback or ambience.");
     colorSuggestions.push(
@@ -1141,16 +1361,23 @@ function evaluateGameDimensions(
     );
   }
   if (
+    antiDriftNegatives.length > 0 ||
     (bible?.palette?.length ?? 0) > 0 ||
     Object.keys(bible?.semanticColorPairs ?? {}).length > 0 ||
     spec.references.length > 0 ||
     spec.gameFeel.length >= 2
   ) {
-    colorScore += 20;
+    colorScore += 15;
   }
-  if (spec.negatives.length > 0 || nonEmpty(bible?.soundPalette)) colorScore += 10;
+  if (antiDriftNegatives.length > 0 || spec.negatives.length > 0 || nonEmpty(bible?.soundPalette)) {
+    colorScore += 10;
+  } else {
+    colorSuggestions.push(
+      "Add antiDriftNegatives (e.g. noisy competing backdrop, hitbox-visual mismatch, HUD blocking center playfield).",
+    );
+  }
 
-  // 3. Shot arrangement (controls, win conditions, verification criteria)
+  // 3. Shot arrangement (controls, win conditions, dual-track verification criteria)
   const arrangementFindings: string[] = [];
   const arrangementSuggestions: string[] = [];
   let arrangementScore = 0;
@@ -1160,18 +1387,24 @@ function evaluateGameDimensions(
     arrangementFindings.push("No playerControls defined.");
     arrangementSuggestions.push("Define concrete input bindings and movement/action controls.");
   }
-  if (spec.winConditions.length >= 1) arrangementScore += 35;
+  if (spec.winConditions.length >= 1) arrangementScore += 30;
   else {
     arrangementFindings.push("No winConditions or failure states defined.");
     arrangementSuggestions.push("Specify explicit winConditions and round completion/loss rules.");
   }
-  if (spec.verificationCriteria.length >= 1) arrangementScore += 30;
-  else {
+  if (hasDualTrackVerification) {
+    arrangementScore += 35;
+  } else if (spec.verificationCriteria.length >= 1) {
+    arrangementScore += 22;
+    arrangementSuggestions.push(
+      "Cover both headless logic checks (boot/input/win-loss) and graphical screenshot capture states in verificationCriteria.",
+    );
+  } else {
     arrangementFindings.push(
-      "No verificationCriteria defined for playtest or headless verification.",
+      "No verificationCriteria defined for headless logic and graphical visual verification.",
     );
     arrangementSuggestions.push(
-      "Add observable verificationCriteria covering boot, core loop input, and win/loss state transitions.",
+      "Add observable verificationCriteria covering headless boot/loop/win-loss and graphical HUD/readability captures.",
     );
   }
 
@@ -1179,38 +1412,51 @@ function evaluateGameDimensions(
   const pacingFindings: string[] = [];
   const pacingSuggestions: string[] = [];
   let pacingScore = 0;
-  if (spec.levels.length >= 2) pacingScore += 40;
-  else if (spec.levels.length === 1) pacingScore += 25;
+  if (spec.levels.length >= 2) pacingScore += 35;
+  else if (spec.levels.length === 1) pacingScore += 22;
   else {
     pacingFindings.push("No levels or progression stages defined.");
     pacingSuggestions.push("Outline level stages, waves, or difficulty ramp in spec.levels.");
   }
   if (spec.gameFeel.length >= 2) pacingScore += 40;
-  else if (spec.gameFeel.length === 1) pacingScore += 25;
+  else if (spec.gameFeel.length === 1) pacingScore += 22;
   else {
     pacingFindings.push("No gameFeel / juice feedback cues specified.");
     pacingSuggestions.push(
-      "Specify tactile gameFeel cues such as hitstop, screen shake, coyote time, particles, or hit flashes.",
+      "Specify tactile gameFeel cues such as input buffer, coyote time, hitstop, screen shake, hit flashes, and particles.",
     );
   }
-  if (spec.audioCues.length >= 1) pacingScore += 20;
+  if (numericEconomy.length >= 1) pacingScore += 10;
+  if (spec.audioCues.length >= 1) pacingScore += 15;
   else {
     pacingSuggestions.push("Pair level beats and gameFeel moments with reactive audioCues.");
   }
 
-  // 5. Camera angles (playable camera perspective, spatial entities, arenas & viewport framing)
+  // 5. Camera angles (cameraViewportSpec, playable perspective, spatial entities, arenas)
   const angleFindings: string[] = [];
   const angleSuggestions: string[] = [];
   let angleScore = 0;
-  const cameraCorpus = [genre, artDirection, spec.coreLoop, ...spec.levels, bible?.lightingAndLens]
+  const cameraCorpus = [
+    cameraViewport,
+    genre,
+    artDirection,
+    spec.coreLoop,
+    ...spec.levels,
+    bible?.lightingAndLens,
+  ]
     .filter(Boolean)
     .join(" ");
-  if (GAME_CAMERA_OR_VIEW_RE.test(cameraCorpus) || nonEmpty(bible?.lightingAndLens)) {
-    angleScore += 35;
+  if (cameraViewport) {
+    angleScore += 40;
+  } else if (GAME_CAMERA_OR_VIEW_RE.test(cameraCorpus) || nonEmpty(bible?.lightingAndLens)) {
+    angleScore += 25;
+    angleSuggestions.push(
+      "Populate cameraViewportSpec with viewport zoom, follow smoothing/deadzone, look-ahead offset, and arena bounds.",
+    );
   } else {
     angleFindings.push("No playable camera perspective or viewport framing specified.");
     angleSuggestions.push(
-      "Declare camera perspective (e.g. 2D top-down, side-scrolling, isometric, third-person follow) in genre or artDirection.",
+      "Declare cameraViewportSpec (perspective, zoom, deadzone/smoothing, look-ahead, and world bounds).",
     );
   }
   if (spec.entities.length >= 2) angleScore += 25;
@@ -1224,9 +1470,9 @@ function evaluateGameDimensions(
     angleFindings.push("No level arenas or spatial stages specified.");
     angleSuggestions.push("Describe at least one playable stage layout in spec.levels.");
   }
-  if (spec.playerControls.length >= 1 && (artDirection || targetEngineId)) angleScore += 20;
+  if (spec.playerControls.length >= 1 && (artDirection || targetEngineId)) angleScore += 15;
 
-  const refCorpus = [spec.coreLoop, artDirection, genre].filter(Boolean).join(" ");
+  const refCorpus = [spec.coreLoop, artDirection, figureGround, genre].filter(Boolean).join(" ");
   return [
     makeDimension("scene_richness", sceneScore, sceneFindings, sceneSuggestions),
     makeDimension("color_richness", colorScore, colorFindings, colorSuggestions),
@@ -1495,6 +1741,9 @@ export function applyUserStylePack(
     ...(accentRule ? { accentRule } : {}),
     ...(lightingAndLens ? { lightingAndLens } : {}),
     ...(soundPalette ? { soundPalette } : {}),
+    ...(base.stepOnFrames === undefined && pack.pacingRules.stepOnFrames !== undefined
+      ? { stepOnFrames: pack.pacingRules.stepOnFrames }
+      : {}),
     ...(mergedBans.length ? { forbiddenPatterns: mergedBans } : {}),
     ...(mergedNotes ? { notes: mergedNotes } : {}),
   });
@@ -1533,31 +1782,92 @@ export function evaluateMetaPromptEnrichment(
   });
 }
 
-function buildDomainExpansionChecklist(parsedBrief: MetaPromptBrief): {
+export function evaluatePromptGate(
+  audit: EnrichmentAuditReport,
+  options: { mode?: PromptGateMode; minOverallScore?: number; minDimensionScore?: number } = {},
+): PromptGateVerdict {
+  const {
+    mode = "strict",
+    minOverallScore = DIMENSION_PASS_SCORE,
+    minDimensionScore = DIMENSION_HARD_FLOOR,
+  } = options;
+  const { overallScore, dimensions } = audit;
+  const blockingDimensions: EnrichmentDimension[] = [];
+  const blockers: string[] = [];
+  if (overallScore < minOverallScore) {
+    blockers.push(`Overall score ${overallScore} is below the minimum of ${minOverallScore}.`);
+  }
+  for (const { dimension, score, findings } of dimensions) {
+    if (score >= minDimensionScore) continue;
+    blockingDimensions.push(dimension);
+    const reason = `${dimension} scored ${score}, below the minimum of ${minDimensionScore}.`;
+    blockers.push(findings[0] ? `${reason} ${findings[0]}` : reason);
+  }
+  return PromptGateVerdictSchema.parse({
+    mode,
+    passed: overallScore >= minOverallScore && blockingDimensions.length === 0,
+    overallScore,
+    minOverallScore,
+    minDimensionScore,
+    blockingDimensions,
+    blockers,
+  });
+}
+
+function resolveEffectiveEntryMode(
+  parsedBrief: MetaPromptBrief,
+  normalizedPack: UserStylePack | undefined,
+): "ideation_then_refine" | "direct_refine" {
+  if (
+    parsedBrief.entryMode === "direct_refine" ||
+    parsedBrief.entryMode === "ideation_then_refine"
+  ) {
+    return parsedBrief.entryMode;
+  }
+  if (normalizedPack) return "direct_refine";
+  if ((nonEmpty(parsedBrief.userStyleNotes)?.length ?? 0) >= 24) return "direct_refine";
+  const cueMatches = parsedBrief.userMetaPrompt.match(CONCRETE_STYLE_CUE_RE);
+  if (cueMatches && new Set(cueMatches.map((m) => m.toLowerCase())).size >= 2) {
+    return "direct_refine";
+  }
+  return "ideation_then_refine";
+}
+
+function buildDomainExpansionChecklist(
+  parsedBrief: MetaPromptBrief,
+  entryMode: "ideation_then_refine" | "direct_refine",
+): {
   systemChecklist: string[];
   requiredShotFields: string[];
 } {
-  const baselineRule =
-    "Keep the enrichment style-neutral unless the user explicitly supplies styleNotes or a UserStylePack.";
+  const entryRule =
+    entryMode === "direct_refine"
+      ? "Direct refinement mode: lock the user's supplied style and specification verbatim; deepen physical micro-surface, lighting architecture, optical/motion or engineering craft, antiDriftNegatives, and engine-routed executionTokens without overriding the user's chosen look."
+      : "Two-phase entry (ideation -> refine): keep enrichment style-neutral during ideation (3-6 distinct options) until a direction is locked, then deepen all domain craft dimensions and engine tokens.";
 
   if (parsedBrief.targetDomain === "image") {
     return {
       systemChecklist: [
-        baselineRule,
-        "Scene & subject richness: expand subjectTruth with concrete form, tactile materials, lighting direction, and environmental details; include styleDirection and targeted anti-artifact negatives.",
+        entryRule,
+        "Scene & micro-surface richness: expand subjectTruth with concrete form, macro/micro surface texture and aging imperfections (microSurface), lighting architecture (key/fill/rim, color temp contrast, gobo/atmosphere), opticalLook (rolloff, grain, halation, vignette), and targeted antiDriftNegatives.",
         "Color & tone richness: define dominant palette, accent hierarchy, and lighting mood via ProjectBible or styleDirection.",
-        "Composition & safe zones: declare aspectRatio, layoutIntent, safeZoneIntents for calm negative space or copy, and explicit textPolicy (no_text_in_image or allow_exact_copy with exactCopy).",
-        "Series cadence & visual hierarchy: for multi-image series populate seriesQuota (count, closeups, mediums, wides, maxSimilarPoses, canaryPages); for single stills balance focal mass against clear negative space.",
+        "Composition, value grouping & safe zones: declare aspectRatio, layoutIntent, valueGrouping (3-value focal anchor), safeZoneIntents for negative space or copy, and explicit textPolicy.",
+        "Series cadence & visual hierarchy: for multi-image series populate seriesQuota (count, closeups, mediums, wides, maxSimilarPoses, canaryPages); for single stills balance focal mass against calm negative space.",
         "Camera perspective & optics: specify concrete viewpoint, framing scale, and lens or depth-of-field cues without bare image-index shorthands.",
-        "Reference isolation: isolate supplied reference roles (style_reference, layout_skeleton, identity_truth, prop_sheet, texture_anchor, edit_target) with explicit anti-leakage wording.",
+        "Reference isolation: isolate supplied reference roles with explicit anti-leakage wording and split engine tokens without bloating diffusion prompts.",
       ],
       requiredShotFields: [
         "subjectTruth",
         "styleDirection",
+        "microSurface",
+        "lightingArchitecture",
+        "opticalLook",
+        "valueGrouping",
         "aspectRatio",
         "layoutIntent",
         "safeZoneIntents",
         "textPolicy",
+        "antiDriftNegatives",
         "negatives",
         "references",
       ],
@@ -1567,24 +1877,29 @@ function buildDomainExpansionChecklist(parsedBrief: MetaPromptBrief): {
   if (parsedBrief.targetDomain === "modeling") {
     return {
       systemChecklist: [
-        baselineRule,
-        "Geometry & material richness: expand subjectTruth with exact form, structureKind (hard_surface, organic, architectural, assembly), and concrete PBR materials and finishes.",
-        "Lookdev & lighting richness: define studio lightingMood and contrasting material roughness or metalness so bevels and silhouettes read cleanly.",
-        "Dimensions & tolerances: specify physical dimensionsMm ([width, depth, height]) and proportions, plus watertight constraints, toleranceMm, and polycountBudget.",
-        "Turnaround & inspection coverage: declare multi-angle orthographic and showcase views (front, side, back, top, three_quarter, or exploded for assemblies).",
-        "Inspection camera angles: pair orthographic blueprint angles with a three_quarter showcase angle so seams, clearances, and backfaces are verifiable.",
+        entryRule,
+        "Purpose & silhouette craft: set purposeMode (cad_precision, hero_prop_asset, or 3d_scene_env), structureKind, and primary/secondary/tertiary silhouette, bevel radii, and seam craftsmanship in silhouetteAndCraft.",
+        "PBR material & micro-wear depth: populate pbrMaterialSpecs with explicit roughness ranges, metalness, IOR/SSS, noise bump scale, and edge wear instead of bare generic material nouns.",
+        "Lookdev lighting & color management: specify lookdevLighting with Blender AgX contrast look, HDRI/three-point key-rim ratio, and grounded contact shadows.",
+        "Dimensions, watertight & polycount budgets: specify physical dimensionsMm ([width, depth, height]), proportions, watertight/toleranceMm, and polycountBudget.",
+        "Turnaround & inspection angles: combine orthographic blueprint views (front/side/top) with a hero three_quarter/exploded angle and antiDriftNegatives (no uniform plastic sheen, inverted normals, or floating shadowless bases).",
         "Reference isolation: isolate blueprint, prop_sheet, texture_anchor, and style_reference roles cleanly with explicit anti-leakage wording.",
       ],
       requiredShotFields: [
+        "purposeMode",
         "subjectTruth",
         "structureKind",
+        "silhouetteAndCraft",
         "dimensionsMm",
         "proportions",
         "materials",
+        "pbrMaterialSpecs",
         "views",
         "watertight",
         "lightingMood",
+        "lookdevLighting",
         "polycountBudget",
+        "antiDriftNegatives",
         "references",
       ],
     };
@@ -1593,18 +1908,21 @@ function buildDomainExpansionChecklist(parsedBrief: MetaPromptBrief): {
   if (parsedBrief.targetDomain === "game") {
     return {
       systemChecklist: [
-        baselineRule,
-        "Core loop & world entities: expand coreLoop with concrete moment-to-moment gameplay, declare genre and targetEngineId, and enumerate playable entities (player, hazards, collectibles, interactive props).",
-        "Art direction & audio feedback: define artDirection with figure-ground contrast and HUD readability, plus reactive audioCues for actions and state transitions.",
-        "Controls & win structure: define concrete playerControls, explicit winConditions, and observable verificationCriteria for headless and playtest verification.",
-        "Progression & game feel: specify levels or difficulty stages alongside tactile gameFeel cues (hitstop, screen shake, timing windows, particles).",
-        "Playable camera & framing: declare the playable camera perspective (e.g. 2D top-down, side-scrolling, isometric, third-person follow) and viewport layout in genre and artDirection.",
+        entryRule,
+        "Core loop & numeric economy: expand coreLoop with player action/feedback/risk-reward loop, enumerate entities, and specify numericEconomy tuning ranges (speed, cooldowns, i-frames, difficulty curve).",
+        "Figure-ground readability & audio: define artDirection and figureGroundReadability (low-saturation backdrop, high-contrast interactive/hazard silhouettes, HUD safe zones) plus reactive audioCues and antiDriftNegatives.",
+        "Controls, win structure & dual-track verification: define playerControls, winConditions, and verificationCriteria covering BOTH headless logic assertions and graphical capture checks.",
+        "Progression & Game Feel / Juice: specify levels alongside tactile gameFeel cues (input buffer, coyote time, hitstop, screen shake, hit flash, particles).",
+        "Playable camera & viewport contract: declare cameraViewportSpec (perspective, zoom, deadzone/smoothing, look-ahead offset, and world bounds).",
         "Reference isolation: isolate art, palette, prop_sheet, and layout references cleanly with explicit anti-leakage wording.",
       ],
       requiredShotFields: [
         "coreLoop",
         "genre",
         "artDirection",
+        "figureGroundReadability",
+        "numericEconomy",
+        "cameraViewportSpec",
         "playerControls",
         "gameFeel",
         "levels",
@@ -1613,6 +1931,7 @@ function buildDomainExpansionChecklist(parsedBrief: MetaPromptBrief): {
         "winConditions",
         "verificationCriteria",
         "targetEngineId",
+        "antiDriftNegatives",
         "references",
       ],
     };
@@ -1620,11 +1939,11 @@ function buildDomainExpansionChecklist(parsedBrief: MetaPromptBrief): {
 
   return {
     systemChecklist: [
-      baselineRule,
-      "Scene richness: expand each scene with foreground/midground/background depth layers, tactile materials, ambient life, atmosphere, and key light direction/contrast.",
-      "Color richness: establish a cohesive palette and semanticColorPairs, add multi-act colorScript shifts, and populate per-shot dominantColors, accentColor, colorTemperature, and moodShiftNote.",
-      "Shot arrangement: alternate shot scales, open with an intentional hook beat, vary transitions, and avoid zoom-cut repeats at the same scene and angle.",
-      "Pacing & rhythm: vary shot durations, shape a dynamic 1–5 energy curve, include breathing/silence beats on longer sequences, and avoid unmotivated static holds >6s.",
+      entryRule,
+      "Scene, micro-surface & optical richness: expand each scene with fg/mg/bg depth layers, tactile materials + microSurface imperfections, lightingArchitecture (key/fill/rim, color temp clash, practical lights, gobo, atmosphere), opticalLook (AgX/Filmic rolloff, grain, halation), and valueGrouping.",
+      "Color richness: establish a cohesive palette and semanticColorPairs, multi-act colorScript shifts, per-shot colorDirection, and style-locked antiDriftNegatives.",
+      "Shot arrangement: alternate shot scales, open with an intentional hook beat, vary transitions, avoid zoom-cuts, and fill handoff continuity notes.",
+      "Pacing, rhythm & motion texture: vary durations and 1-5 energy curves, insert breathing beats, and define temporal craft (stepOnFrames cadence, spring weight/overshoot, secondary motion, parallax ratios).",
       "Camera angles: vary cameraAngle and cameraMove across adjacent shots, adding lensMm, depthOfField, and focusTarget cues.",
       parsedBrief.requirePerSceneReference
         ? parsedBrief.allowCodeOnlyExemption
@@ -1653,13 +1972,20 @@ export function buildMetaPromptExpansionContract(
 ): MetaPromptExpansionContract {
   const parsedBrief = MetaPromptBriefSchema.parse(brief);
   const normalizedPack = normalizeUserStylePack(stylePack);
-  const { systemChecklist, requiredShotFields } = buildDomainExpansionChecklist(parsedBrief);
+  const userStyleNotes = nonEmpty(parsedBrief.userStyleNotes);
+  const entryMode = resolveEffectiveEntryMode(parsedBrief, normalizedPack);
+  const { systemChecklist, requiredShotFields } = buildDomainExpansionChecklist(
+    parsedBrief,
+    entryMode,
+  );
 
   const targetSchemaHints: Record<string, unknown> =
     parsedBrief.targetDomain === "video"
       ? {
           domain: parsedBrief.targetDomain,
+          entryMode,
           metaPrompt: parsedBrief.userMetaPrompt,
+          ...(userStyleNotes ? { userStyleNotes } : {}),
           sceneCountHint: parsedBrief.sceneCountHint,
           totalDurationSec: parsedBrief.totalDurationSec,
           aspectRatio: parsedBrief.aspectRatio,
@@ -1670,7 +1996,9 @@ export function buildMetaPromptExpansionContract(
         }
       : {
           domain: parsedBrief.targetDomain,
+          entryMode,
           metaPrompt: parsedBrief.userMetaPrompt,
+          ...(userStyleNotes ? { userStyleNotes } : {}),
           ...(parsedBrief.aspectRatio ? { aspectRatio: parsedBrief.aspectRatio } : {}),
           ...(parsedBrief.audience ? { audience: parsedBrief.audience } : {}),
           requiredShotFields,
@@ -1678,7 +2006,10 @@ export function buildMetaPromptExpansionContract(
 
   return {
     neutralBaseline: !normalizedPack,
-    appliedStyleOrigin: normalizedPack?.origin ?? "neutral_baseline",
+    entryMode,
+    appliedStyleOrigin:
+      normalizedPack?.origin ?? (userStyleNotes ? "user_style_notes" : "neutral_baseline"),
+    ...(userStyleNotes ? { userStyleNotes } : {}),
     requiredDimensions: [...EnrichmentDimensionSchema.options],
     systemChecklist,
     targetSchemaHints,

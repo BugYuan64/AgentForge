@@ -481,7 +481,7 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       };
       expect(routerJson.id).toBe("videocreator-platform");
       expect(routerJson.content).toContain("Track 1");
-      expect(routerJson.content).toContain("render_blender_preset");
+      expect(routerJson.content).toContain("render_studio_still");
 
       const current = loadOrCreatePluginRegistry(repoRoot, pluginsConfigPath);
       const skill = current.config.skills.find((entry) => entry.id === "product-promo")!;
@@ -561,9 +561,9 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
     }
   });
 
-  it("keeps tracked configs and built-in skills free of personal paths or proxy model names", () => {
+  it("keeps tracked configs and built-in skills free of personal host paths or local tool overrides", () => {
     const forbidden =
-      /BaiUo|apc-cpa|GPT-6\.2-Sol|GPT-Image-2\.6-Sunburst|gemini-4-neon|\.local\/media-tools/;
+      /(?:[A-Za-z]:[/\\]Users[/\\][^/\\\s"']+|\/Users\/[^/\s"']+|\/home\/[^/\s"']+|file:\/\/\/[A-Za-z]:\/|\.local\/media-tools)/;
     const skillRoots = [
       "host/skills",
       "domains/modeling/skills",

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Ultra-thin ~600-token 3-tool MCP Gateway that lazily spawns domain MCP servers (media, modeling, game) with idle-TTL caching and native inline PNG passthrough.",
+  "description": "Ultra-thin ~620-token 4-tool MCP Gateway that lazily spawns domain & control MCP servers (media, modeling, game, control) with idle-TTL caching, resource proxying, and native inline PNG passthrough.",
   "bin": {
     "agentforge-gateway": "./src/cli.ts"
   },

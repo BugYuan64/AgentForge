@@ -88,18 +88,30 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
     expect(defaults.modelingTools.find((t) => t.id === "sculta-mcp")).toMatchObject({
       transport: "stdio",
     });
-    expect(defaults.browserCapture.find((t) => t.id === "playwright-mcp")).toMatchObject({
-      transport: "stdio",
-    });
+    expect(defaults.browserCapture.map((t) => t.id)).toEqual(["chromium"]);
     expect(defaults.mediaTools.some((t) => t.id === "ffmpeg" && t.required === true)).toBe(true);
     expect(defaults.mediaTools.some((t) => t.id === "ffprobe" && t.required === true)).toBe(true);
     expect(defaults.browserCapture.find((t) => t.id === "chromium")).toMatchObject({
       required: true,
     });
     expect(defaults.audioTools.some((t) => t.id === "edge-tts" && t.category === "tts")).toBe(true);
-    expect(defaults.audioTools.find((t) => t.id === "asr-whisper")).toMatchObject({
-      enabled: false,
-    });
+    // Unadapted L0 stubs (playwright-mcp, yt-dlp, python-audio) and optional opt-in Layer-2A drivers
+    // (imagemagick, sox, asr-whisper) are kept out of default pools.
+    for (const stubId of [
+      "playwright-mcp",
+      "imagemagick",
+      "yt-dlp",
+      "sox",
+      "python-audio",
+      "asr-whisper",
+    ]) {
+      const allIds = [
+        ...defaults.browserCapture,
+        ...defaults.audioTools,
+        ...defaults.mediaTools,
+      ].map((t) => t.id);
+      expect(allIds).not.toContain(stubId);
+    }
     expect(defaults.gameTools.some((t) => t.id === "godot" && t.enabled === false)).toBe(true);
 
     const allowed = getAllowedCustomShotImports(defaults);

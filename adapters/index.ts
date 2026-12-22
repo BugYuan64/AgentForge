@@ -1,3 +1,5 @@
+import "../platform/drivers/index.js";
+import "../domains/media/src/drivers/index.js";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -6,17 +8,9 @@ import {
   type GodotProbeOptions,
 } from "../domains/game/src/index.js";
 import {
-  allImageProviders,
-  DOMAIN_TOOL_POOLS,
-  type DomainToolPoolKey,
-  type PluginRegistryConfig,
-} from "../domains/media/src/shared/contracts/index.js";
-import {
-  buildDefaultPluginRegistry,
-  mergePluginRegistryConfigs,
-  resolveLocalOverridePath,
-  validatePluginRegistryConfig,
-} from "../domains/media/src/shared/pluginRegistry.js";
+  defaultImageProviderRegistry,
+  type ImageProviderRegistry,
+} from "../domains/media/src/image/imageProviderRegistry.js";
 import {
   AUDIO_TTS_RESOURCE_SET_ID,
   defaultTtsProviderRegistry,
@@ -48,6 +42,12 @@ import {
   type ModelingProviderRegistry,
   modelingResourceSets,
 } from "../domains/modeling/src/index.js";
+import {
+  loadRootPluginRegistry,
+  mergePluginRegistryConfigs,
+  resolveLocalOverridePath,
+  validatePluginRegistryConfig,
+} from "../platform/config/index.js";
 import { isToolDisabled, ResourceDisabledError } from "../platform/config/runtimeContext.js";
 import type {
   ControlGateOption,
@@ -55,6 +55,13 @@ import type {
   Plan,
   PlanTaskRecord,
   WorkflowNodeDefinition,
+} from "../platform/contracts/index.js";
+import {
+  allImageProviders,
+  DOMAIN_TOOL_POOLS,
+  type DomainToolPoolKey,
+  type PluginRegistryConfig,
+  PluginRegistryConfigSchema,
 } from "../platform/contracts/index.js";
 import {
   type CliWorkerCommandResolver,
@@ -70,6 +77,7 @@ import {
 import { seedBuiltInPlanTemplates } from "../platform/orchestration/planTemplates.js";
 
 export * from "../domains/game/src/index.js";
+export * from "../domains/media/src/image/imageProviderRegistry.js";
 export * from "../domains/media/src/video-code/videoAdapter.js";
 export * from "../domains/media/src/video-code/videoProviders.js";
 export * from "../domains/media/src/video-code/videoWorkspace.js";
@@ -81,16 +89,19 @@ export * from "../domains/modeling/src/index.js";
 
 function readPluginConfigReadOnly(repoRoot: string): PluginRegistryConfig {
   const basePath = path.join(repoRoot, "agentforge.plugins.json");
-  const localPath = resolveLocalOverridePath(basePath);
-  const readJson = (file: string): unknown =>
-    JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-  let config = fs.existsSync(basePath)
-    ? validatePluginRegistryConfig(readJson(basePath))
-    : buildDefaultPluginRegistry(repoRoot);
-  if (fs.existsSync(localPath)) {
-    config = mergePluginRegistryConfigs(config, readJson(localPath));
+  if (fs.existsSync(basePath)) {
+    return loadRootPluginRegistry(repoRoot, {
+      configPath: basePath,
+      hydrateContext: false,
+    }).config;
   }
-  return config;
+  const localPath = resolveLocalOverridePath(basePath);
+  const base = PluginRegistryConfigSchema.parse({ schemaVersion: 3, mode: "headless_pluggable" });
+  if (fs.existsSync(localPath)) {
+    const raw = JSON.parse(fs.readFileSync(localPath, "utf8").replace(/^\uFEFF/, ""));
+    return mergePluginRegistryConfigs(base, raw);
+  }
+  return validatePluginRegistryConfig(base);
 }
 
 function isDomainToolPoolKey(key: string): key is DomainToolPoolKey {
@@ -106,6 +117,7 @@ export function createDefaultPlatformRuntime(options: {
   godotProbeOptions?: GodotProbeOptions;
   gameEngineRegistry?: GameEngineRegistry;
   modelingProviderRegistry?: ModelingProviderRegistry;
+  imageProviderRegistry?: ImageProviderRegistry;
   ttsProviderRegistry?: TtsProviderRegistry;
   videoGenProviderRegistry?: VideoGenProviderRegistry;
   workflowNodes?: WorkflowNodeRegistry;
@@ -121,6 +133,7 @@ export function createDefaultPlatformRuntime(options: {
   const gameEngineRegistry = options.gameEngineRegistry ?? createDefaultGameEngineRegistry();
   const modelingProviderRegistry =
     options.modelingProviderRegistry ?? createDefaultModelingProviderRegistry();
+  const imageProviderRegistry = options.imageProviderRegistry ?? defaultImageProviderRegistry;
   const ttsProviderRegistry = options.ttsProviderRegistry ?? defaultTtsProviderRegistry;
   const videoGenProviderRegistry =
     options.videoGenProviderRegistry ?? defaultVideoGenProviderRegistry;
@@ -493,28 +506,33 @@ export function createDefaultPlatformRuntime(options: {
     return (slot ? slot.enabled : true) && !isToolDisabled(toolId);
   };
 
+  const isSlotEnabled = (
+    items: ReadonlyArray<{ id: string; enabled: boolean }>,
+    id: string,
+    fallbackEnabled: boolean,
+  ): boolean => {
+    const slot = items.find((item) => item.id === id);
+    return (slot ? slot.enabled : fallbackEnabled) && !isToolDisabled(id);
+  };
+
   const resolveProviderEnabled: ProviderEnabledResolver = (provider, set) => {
     const config = readConfig();
     if (set.id === IMAGE_REFERENCE_RESOURCE_SET_ID) {
-      const entry = allImageProviders(config).find((item) => item.id === provider.id);
-      return (entry ? entry.enabled : provider.enabled) && !isToolDisabled(provider.id);
+      return isSlotEnabled(allImageProviders(config), provider.id, provider.enabled);
     }
     if (set.id === VIDEO_DIFFUSION_RESOURCE_SET_ID) {
-      const entry = config.videoProviders.find((item) => item.id === provider.id);
-      return (entry ? entry.enabled : provider.enabled) && !isToolDisabled(provider.id);
+      return isSlotEnabled(config.videoProviders, provider.id, provider.enabled);
     }
     if (set.id === AUDIO_TTS_RESOURCE_SET_ID) {
-      const mod = ttsProviderRegistry.get(provider.id);
-      const toolId = mod?.toolId ?? provider.requiredTools[0] ?? provider.id;
-      const slot = config.audioTools.find((item) => item.id === toolId);
-      return (slot ? slot.enabled : provider.enabled) && !isToolDisabled(toolId);
+      const toolId =
+        ttsProviderRegistry.get(provider.id)?.toolId ?? provider.requiredTools[0] ?? provider.id;
+      return isSlotEnabled(config.audioTools, toolId, provider.enabled);
     }
     if (set.workspaceKind === "modeling") {
-      const mod = modelingProviderRegistry.get(provider.id);
-      const toolId = mod?.toolId ?? provider.requiredTools[0];
-      if (!toolId) return provider.enabled;
-      const slot = config.modelingTools.find((item) => item.id === toolId);
-      return (slot ? slot.enabled : provider.enabled) && !isToolDisabled(toolId);
+      const toolId = modelingProviderRegistry.get(provider.id)?.toolId ?? provider.requiredTools[0];
+      return toolId
+        ? isSlotEnabled(config.modelingTools, toolId, provider.enabled)
+        : provider.enabled;
     }
     if (set.workspaceKind === "game") {
       if (options.godotProbeOptions?.godotCommand && !options.getPluginRegistryConfig) {
@@ -526,9 +544,7 @@ export function createDefaultPlatformRuntime(options: {
       const toolIds = new Set<string>(provider.requiredTools);
       if (engine) toolIds.add(engine.toolId);
       for (const toolId of toolIds) {
-        if (isToolDisabled(toolId)) return false;
-        const slot = config.gameTools.find((item) => item.id === toolId);
-        if (slot && !slot.enabled) return false;
+        if (!isSlotEnabled(config.gameTools, toolId, true)) return false;
       }
       return provider.enabled;
     }
@@ -546,7 +562,16 @@ export function createDefaultPlatformRuntime(options: {
       }),
     ],
     adapters: [
-      new VideoDomainAdapter({ repoRoot, dataRoot, videoWorkspace, renderer, qcVerifier }),
+      new VideoDomainAdapter({
+        repoRoot,
+        dataRoot,
+        videoWorkspace,
+        renderer,
+        qcVerifier,
+        getPluginRegistryConfig: readConfig,
+        ttsProviderRegistry,
+        imageProviderRegistry,
+      }),
       new VideoDiffusionDomainAdapter({
         repoRoot,
         dataRoot,
@@ -566,7 +591,11 @@ export function createDefaultPlatformRuntime(options: {
         modelingProviderRegistry.toGenerateResourceSet({ isEnabled: isModelingToolEnabled }),
       ),
       ...videoResourceSets(),
-      ...projectedMultiProviderResourceSets(initialConfig, ttsProviderRegistry),
+      ...projectedMultiProviderResourceSets(
+        initialConfig,
+        ttsProviderRegistry,
+        imageProviderRegistry,
+      ),
       videoDiffusionResourceSet(initialConfig),
       ...gameEngineRegistry.listResourceSets(),
     ],
@@ -581,6 +610,10 @@ export function createDefaultPlatformRuntime(options: {
         const config = readConfig();
         if (config.workers?.enabled === false) {
           throw new ResourceDisabledError("workers", context.unit.attempt.executorId);
+        }
+        const execEntry = config.workers?.executors?.[context.unit.attempt.executorId];
+        if (execEntry && execEntry.enabled === false) {
+          throw new ResourceDisabledError("workers.executors", context.unit.attempt.executorId);
         }
         return createCliWorkerExecutor({
           store: runtimeRef!.store,

@@ -11,7 +11,9 @@ import {
   type CompanionMcpEndpoint,
   callCompanionMcpTool,
 } from "../../../../platform/mcp/companionClient.js";
+import { buildSafeSpawnInvocation } from "../../../../platform/workers/processUtils.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
+import { expandMcpArgsTemplate } from "../shared/mcpTemplateUtils.js";
 import {
   downloadHttpVideoFile,
   pollHttpCloudVideoJob,
@@ -197,28 +199,12 @@ function expandMcpVideoArgs(
     firstFramePath,
     lastFramePath,
   };
-  const expand = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(expand).filter((item) => item !== undefined);
-    if (value && typeof value === "object") {
-      return Object.fromEntries(
-        Object.entries(value)
-          .map(([key, item]) => [key, expand(item)])
-          .filter(([, item]) => item !== undefined),
-      );
-    }
-    if (typeof value !== "string") return value;
-    const exact = /^{{(\w+)}}$/.exec(value)?.[1];
-    if (exact && Object.hasOwn(variables, exact)) return variables[exact];
-    return value.replace(/{{(\w+)}}/g, (match, key: string) =>
-      Object.hasOwn(variables, key) ? String(variables[key] ?? "") : match,
-    );
-  };
   const template = provider.mcpArgsTemplate ?? {
     prompt: "{{prompt}}",
     mode: "{{mode}}",
     outputPath: "{{outputPath}}",
   };
-  return expand(template) as Record<string, unknown>;
+  return expandMcpArgsTemplate(template, variables);
 }
 
 function parseMcpPathCandidate(raw: string): string {
@@ -408,16 +394,17 @@ function runCommand(
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
+  const invocation = buildSafeSpawnInvocation(binary, args);
   return new Promise((resolve, reject) => {
     const child = execFile(
-      binary,
-      args,
+      invocation.command,
+      invocation.args,
       {
         env,
         timeout: timeoutMs,
         windowsHide: true,
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
         maxBuffer: 4 * 1024 * 1024,
-        shell: process.platform === "win32" && /\.cmd$/i.test(binary),
         signal,
       },
       (error, stdout, stderr) => {
@@ -579,39 +566,68 @@ export function createDefaultVideoGenProviderRegistry(
     { asKindFallback: true },
   );
 
+  registry.register({
+    id: "kling-cli",
+    kind: "cli_agent",
+    probe(provider, env = process.env) {
+      const resolved = resolveKlingPluginCommand(provider.command, env);
+      return {
+        available: Boolean(resolved),
+        status: resolved ? "ready" : "optional_unconfigured",
+        resolvedCommand: resolved,
+        detail: resolved
+          ? `kling-plugin CLI resolved at ${resolved} (region=${provider.region ?? "cn"}; login via 'kling-plugin login').`
+          : "kling-plugin CLI not found on PATH or ~/.kling/bin. Install @klingai/plugin-cn or @klingai/plugin-global.",
+      };
+    },
+    async generate(provider, input, env = process.env) {
+      assertProviderEnabled(provider);
+      const binary = resolveKlingPluginCommand(provider.command, env);
+      if (!binary) {
+        throw new Error(
+          `kling-plugin CLI not found for '${provider.id}'. Install @klingai/plugin-${provider.region ?? "cn"} and run 'kling-plugin login'.`,
+        );
+      }
+      fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
+      const args = buildKlingCliArgs(input, provider);
+      const { stdout } = await runCommand(
+        binary,
+        args,
+        provider.timeoutSec * 1000,
+        env,
+        input.signal,
+      );
+      return parseKlingCliResponse(provider.id, stdout, input.outputPath);
+    },
+  });
+
   registry.register(
     {
-      id: "kling-cli",
+      id: "cli-video-default",
       kind: "cli_agent",
-      probe(provider, env = process.env) {
-        const resolved = resolveKlingPluginCommand(provider.command, env);
+      probe(provider) {
+        const cmd = provider.command?.trim();
+        const resolved = cmd
+          ? path.isAbsolute(cmd)
+            ? fs.statSync(cmd, { throwIfNoEntry: false })?.isFile()
+              ? cmd
+              : undefined
+            : resolveCommandOnPath(cmd)
+          : undefined;
         return {
           available: Boolean(resolved),
           status: resolved ? "ready" : "optional_unconfigured",
           resolvedCommand: resolved,
           detail: resolved
-            ? `kling-plugin CLI resolved at ${resolved} (region=${provider.region ?? "cn"}; login via 'kling-plugin login').`
-            : "kling-plugin CLI not found on PATH or ~/.kling/bin. Install @klingai/plugin-cn or @klingai/plugin-global.",
+            ? `CLI video provider '${provider.id}' binary resolved at ${resolved}.`
+            : `CLI video provider '${provider.id}' binary '${cmd ?? "(unset)"}' not found on PATH.`,
         };
       },
-      async generate(provider, input, env = process.env) {
+      async generate(provider) {
         assertProviderEnabled(provider);
-        const binary = resolveKlingPluginCommand(provider.command, env);
-        if (!binary) {
-          throw new Error(
-            `kling-plugin CLI not found for '${provider.id}'. Install @klingai/plugin-${provider.region ?? "cn"} and run 'kling-plugin login'.`,
-          );
-        }
-        fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
-        const args = buildKlingCliArgs(input, provider);
-        const { stdout } = await runCommand(
-          binary,
-          args,
-          provider.timeoutSec * 1000,
-          env,
-          input.signal,
+        throw new Error(
+          `No dedicated CLI runner registered for video provider '${provider.id}'. Register a VideoGenProviderModule in VideoGenProviderRegistry.`,
         );
-        return parseKlingCliResponse(provider.id, stdout, input.outputPath);
       },
     },
     { asKindFallback: true },
@@ -632,7 +648,13 @@ export function createDefaultVideoGenProviderRegistry(
               : "HTTP MCP video provider has no url configured.",
           };
         }
-        const resolved = provider.command ? resolveCommandOnPath(provider.command) : undefined;
+        const resolved = provider.command
+          ? path.isAbsolute(provider.command)
+            ? fs.statSync(provider.command, { throwIfNoEntry: false })?.isFile()
+              ? provider.command
+              : undefined
+            : resolveCommandOnPath(provider.command)
+          : undefined;
         return {
           available: Boolean(resolved),
           status: resolved ? "ready" : "optional_unconfigured",

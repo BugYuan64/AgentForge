@@ -9,6 +9,12 @@ import type {
 } from "../contracts/index.js";
 import type { ArtifactRegistry } from "../core/artifactRegistry.js";
 import { PlatformPathError, resolveContainedPlatformPath } from "../core/paths.js";
+import {
+  formatSkillDesignationSection,
+  type SkillCatalogEntryLike,
+  type StagedSkillRecord,
+  stageDesignatedSkills,
+} from "../skills/staging.js";
 
 export interface TaskAttemptBundle {
   workDir: string;
@@ -17,6 +23,10 @@ export interface TaskAttemptBundle {
   logPath: string;
   contractPath: string;
   mcpConfigPath: string;
+  stagedSkills?: StagedSkillRecord[];
+  skillPaths?: string[];
+  compiledSpecPath?: string;
+  zeroMcp?: boolean;
   stagedInputs: Record<
     string,
     {
@@ -40,6 +50,11 @@ type BundleInput = {
   resolvedInputs: Record<string, Artifact>;
   artifactRegistry: ArtifactRegistry;
   mcpServerEntryArgs?: string[];
+  skills?: ReadonlyArray<string>;
+  skillSearchRoots?: ReadonlyArray<string>;
+  skillCatalog?: ReadonlyArray<SkillCatalogEntryLike>;
+  compiledSpecPath?: string;
+  zeroMcp?: boolean;
 };
 
 export class TaskInputIntegrityError extends Error {}
@@ -180,11 +195,61 @@ export function buildTaskAttemptBundle(input: BundleInput): TaskAttemptBundle {
     stagedInputs[key] = staged;
   }
 
+  const requestedSkills = input.skills
+    ? [...input.skills]
+    : Array.isArray(task.parameters.skills)
+      ? task.parameters.skills.filter(
+          (s): s is string => typeof s === "string" && s.trim().length > 0,
+        )
+      : [];
+  const skillSearchRoots = input.skillSearchRoots
+    ? [...input.skillSearchRoots]
+    : Array.isArray(task.parameters._skillSearchRoots)
+      ? task.parameters._skillSearchRoots.filter(
+          (r): r is string => typeof r === "string" && r.trim().length > 0,
+        )
+      : [];
+  const stagedSkills =
+    requestedSkills.length > 0
+      ? stageDesignatedSkills({
+          repoRoot,
+          targetDir: workDir,
+          skills: requestedSkills,
+          skillSearchRoots,
+          skillCatalog: input.skillCatalog,
+        })
+      : [];
+  const skillPaths = stagedSkills.map((s) => s.stagedSkillPath);
+  const zeroMcp = input.zeroMcp === true || task.parameters.zeroMcp === true;
+
+  const rawCompiledSpecPath =
+    input.compiledSpecPath ??
+    (typeof task.parameters.compiledSpecPath === "string"
+      ? task.parameters.compiledSpecPath
+      : undefined);
+  let stagedCompiledSpecPath: string | undefined;
+  if (rawCompiledSpecPath) {
+    const resolvedSpec = path.resolve(rawCompiledSpecPath);
+    if (fs.statSync(resolvedSpec, { throwIfNoEntry: false })?.isFile()) {
+      const contextDir = resolveContainedPlatformPath(workDir, "context");
+      fs.mkdirSync(contextDir, { recursive: true });
+      stagedCompiledSpecPath = resolveContainedPlatformPath(contextDir, "compiled-spec.json");
+      fs.copyFileSync(resolvedSpec, stagedCompiledSpecPath);
+    }
+  }
+
   const contract = [
     `# Task ${task.id} — ${task.title}`,
     "## Objective",
     task.objective,
     `Capability: \`${task.capability}\``,
+    formatSkillDesignationSection(stagedSkills),
+    ...(stagedCompiledSpecPath
+      ? [
+          "## Staged Compiled Spec (Read-Only)",
+          "- `context/compiled-spec.json` (refined prompt spec, anti-drift guardrails, and engine execution tokens)",
+        ]
+      : []),
     "## Parameters",
     `\`\`\`json\n${JSON.stringify(task.parameters, null, 2)}\n\`\`\``,
     "## Allowed input artifacts",
@@ -199,7 +264,9 @@ export function buildTaskAttemptBundle(input: BundleInput): TaskAttemptBundle {
     "## Budget",
     `\`\`\`json\n${JSON.stringify(task.budget, null, 2)}\n\`\`\``,
     "## Staging rules",
-    "Write ALL output files strictly inside `staging/`; never modify shared project files directly; return structured domain patches via `worker_submit_result`.",
+    zeroMcp
+      ? "Zero-MCP mode: no MCP servers are attached. Write ALL output files strictly inside `staging/`; never modify shared project files directly."
+      : "Write ALL output files strictly inside `staging/`; never modify shared project files directly; return structured domain patches via `worker_submit_result`.",
     `Staging directory: \`${stagingDir}\``,
   ].join("\n\n");
   fs.writeFileSync(contractPath, `${contract}\n`, { flag: "wx" });
@@ -233,10 +300,24 @@ export function buildTaskAttemptBundle(input: BundleInput): TaskAttemptBundle {
     "--data-root",
     path.resolve(dataRoot),
   ];
-  const mcpServers = {
-    videocreator: { command: process.execPath, args, cwd: path.resolve(repoRoot) },
-  };
+  const mcpServers = zeroMcp
+    ? {}
+    : {
+        videocreator: { command: process.execPath, args, cwd: path.resolve(repoRoot) },
+      };
   fs.writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers }, null, 2)}\n`, { flag: "wx" });
 
-  return { workDir, inputsDir, stagingDir, logPath, contractPath, mcpConfigPath, stagedInputs };
+  return {
+    workDir,
+    inputsDir,
+    stagingDir,
+    logPath,
+    contractPath,
+    mcpConfigPath,
+    stagedSkills,
+    skillPaths,
+    ...(stagedCompiledSpecPath ? { compiledSpecPath: stagedCompiledSpecPath } : {}),
+    zeroMcp,
+    stagedInputs,
+  };
 }

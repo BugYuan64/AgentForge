@@ -20,7 +20,7 @@ async function main() {
   const ctx = createMediaHandlers({
     repoRoot,
     dataRoot: parseFlag(argv, "--data-root") ?? process.env.AGENTFORGE_MEDIA_DATA_ROOT,
-    configPath: parseFlag(argv, "--config"),
+    configPath: parseFlag(argv, "--plugins-config") ?? parseFlag(argv, "--config"),
   });
 
   try {
@@ -78,8 +78,22 @@ async function main() {
 }
 
 main().catch((error) => {
+  const errObj = error as {
+    code?: string;
+    pendingApproval?: unknown;
+    category?: string;
+    resourceId?: string;
+  };
   process.stderr.write(
-    `${JSON.stringify({ ok: false, domain: "media", error: error instanceof Error ? error.message : String(error) })}\n`,
+    `${JSON.stringify({
+      ok: false,
+      domain: "media",
+      ...(errObj?.code ? { code: errObj.code } : {}),
+      ...(errObj?.pendingApproval ? { pendingApproval: errObj.pendingApproval } : {}),
+      ...(errObj?.category ? { category: errObj.category } : {}),
+      ...(errObj?.resourceId ? { resourceId: errObj.resourceId } : {}),
+      error: error instanceof Error ? error.message : String(error),
+    })}\n`,
   );
   process.exit(1);
 });

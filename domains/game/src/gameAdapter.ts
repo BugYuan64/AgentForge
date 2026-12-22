@@ -6,6 +6,7 @@ import {
   findGodotTemplateVersions,
   getActiveToolConfig,
   isToolDisabled,
+  normalizeGodotVersion,
   ResourceDisabledError,
   resolveRuntimeToolCommand,
 } from "../../../platform/config/index.js";
@@ -28,6 +29,7 @@ import { sha256Buffer } from "../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../platform/core/workspaceRegistry.js";
 import { buildSafeSpawnInvocation } from "../../../platform/workers/processUtils.js";
+import { defaultGodotTemplatesDir } from "./drivers/godotDriver.js";
 import {
   buildGodotProjectConfig,
   fileHeader,
@@ -49,28 +51,10 @@ export interface GodotProbeOptions {
   probeGraphicalContext?: (godotPath: string) => GraphicalContextProbe;
 }
 
-export function normalizeGodotVersion(raw: string): string | undefined {
-  return /^\s*(4\.\d+(?:\.\d+)?\.(?:stable|dev\d+|alpha\d+|beta\d+|rc\d+))(?=\.|\s|$)/im
-    .exec(raw)?.[1]
-    ?.toLowerCase();
-}
+export { normalizeGodotVersion };
 
 function defaultTemplatesDir(): string {
-  if (process.platform === "win32") {
-    return path.join(
-      process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"),
-      "Godot",
-      "export_templates",
-    );
-  }
-  if (process.platform === "darwin") {
-    return path.join(os.homedir(), "Library", "Application Support", "Godot", "export_templates");
-  }
-  return path.join(
-    process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"),
-    "godot",
-    "export_templates",
-  );
+  return defaultGodotTemplatesDir();
 }
 
 const missingGodot = "Godot 4.x binary not configured or not found on PATH";
@@ -86,7 +70,7 @@ function resolveGodotSpawn(command: string, args: string[]) {
 }
 
 function godotDisabled(options?: GodotProbeOptions): boolean {
-  return !options?.godotCommand && !process.env.GODOT4_BIN && isToolDisabled("godot");
+  return !options?.godotCommand && isToolDisabled("godot");
 }
 
 function probeGodot(options: GodotProbeOptions): AdapterToolProbe {
@@ -223,12 +207,7 @@ export function probeGodotEnvironment(options: GodotProbeOptions = {}): {
 
 function probeExportTemplates(options: GodotProbeOptions, godot = probeGodot(options)) {
   const parentDisabled = godotDisabled(options);
-  if (
-    parentDisabled ||
-    (!options.exportTemplatesDir &&
-      !process.env.GODOT_EXPORT_TEMPLATES_DIR &&
-      isToolDisabled("godot-export-templates"))
-  ) {
+  if (parentDisabled || (!options.exportTemplatesDir && isToolDisabled("godot-export-templates"))) {
     return {
       godot,
       exportTemplates: {
@@ -742,6 +721,9 @@ export class GameDomainAdapter implements DomainAdapter {
   }
 
   async runCheck(input: CheckInput): Promise<Omit<CheckResult, "id" | "createdAt">> {
+    if (godotDisabled(this.deps.probeOptions)) {
+      throw new ResourceDisabledError("gameTools", "godot");
+    }
     const params = input.params ?? {};
     const { project, task, attempt, checkerId } = input;
     let result: CheckOutcome;

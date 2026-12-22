@@ -3,6 +3,7 @@ import path from "node:path";
 import { ResourceDisabledError } from "../../../../../platform/config/runtimeContext.js";
 import {
   type CircuitCheckResult,
+  defaultExpertSlotLock,
   defaultWorkerCircuitBreaker,
   PersistedWorkerJobManager,
   type WorkerAuditSummary,
@@ -28,6 +29,8 @@ import {
   PipelineBudgetSchema,
   type PipelineRunState,
   PipelineRunStateSchema,
+  type PlanDraft,
+  PlanDraftSchema,
   type PluginRegistryConfig,
   type ProjectState,
   type QcReport,
@@ -44,7 +47,9 @@ import {
 import { shortId } from "../../shared/hash.js";
 import type { IVideoWorkspace } from "../../shared/interfaces.js";
 import { resolveContainedPath } from "../../shared/paths.js";
-import { writeCustomShot } from "../customShotSandbox.js";
+import { getAllowedCustomShotImports } from "../../shared/pluginRegistry.js";
+import { validateCustomShotSource, writeCustomShot } from "../customShotSandbox.js";
+import type { PreviewStripReport } from "../previewInspect.js";
 import type { QcVerifier } from "../qc.js";
 import type { VideoRenderer } from "../renderer.js";
 import type { ReportBuilder } from "../report.js";
@@ -238,6 +243,8 @@ function workerJobOutputMeta(
       questionCount: proposals.openQuestions.length,
       ...(out.outputFilePath ? {} : { proposals }),
     }),
+    ...(out.refinedSpec ? { hasRefinedSpec: true } : {}),
+    ...(out.planDraft ? { planDraftTaskCount: out.planDraft.tasks.length } : {}),
   };
 }
 
@@ -360,7 +367,12 @@ export class PipelineOrchestrator {
         run.stage("visual_review");
         const review = await this.review(run, qc, issues);
         const qcFailed = qc !== undefined && qc.state !== "passed";
-        if (!qcFailed && review.verdict === "approve") break;
+        if (
+          !qcFailed &&
+          (review.verdict === "approve" || review.verdict === "needs_brain_visual_review")
+        ) {
+          break;
+        }
 
         const qcIssues = qcBlockingIssues(this.workspace.loadProject(projectId), qc);
         targets = new Set(review.affectedShotIds);
@@ -491,6 +503,8 @@ export class PipelineOrchestrator {
     attachments?: string[];
     includeVideoCreatorMcp?: boolean;
     autoApply?: boolean;
+    smokePreview?: boolean;
+    maxSelfRepairs?: number;
     timeoutSec?: number;
     idleTimeoutSec?: number;
     dryRun?: boolean;
@@ -520,10 +534,14 @@ export class PipelineOrchestrator {
     outputFilePath?: string;
     audit?: WorkerAuditSummary;
     applied?: boolean;
+    selfRepairCount?: number;
+    previewStrip?: PreviewStripReport;
     attempt?: WorkerAttemptRecord;
     project?: ProjectState;
     review?: VisualReviewReport;
     proposals?: CreativeProposalBundle;
+    refinedSpec?: Record<string, unknown>;
+    planDraft?: PlanDraft;
   }> {
     const role = WorkerRoleSchema.parse(options.role);
     const { projectId, shotId, brief, directorMode = "storyboard" } = options;
@@ -636,7 +654,11 @@ export class PipelineOrchestrator {
       if (role === "director") {
         const original = project;
         const ideation = directorMode === "ideation";
+        const refine = directorMode === "refine";
+        const planMode = directorMode === "plan";
         let proposals: CreativeProposalBundle | undefined;
+        let refinedSpec: Record<string, unknown> | undefined;
+        let planDraft: PlanDraft | undefined;
         const attempt = await this.invokeRoleWithFallback(
           run,
           "director",
@@ -653,6 +675,17 @@ export class PipelineOrchestrator {
             capturedMeta = { profileName: res.profileName, outputFilePath: res.outputFilePath };
             if (ideation) {
               proposals = CreativeProposalBundleSchema.parse(res.proposals);
+              return;
+            }
+            if (refine) {
+              if (!res.refinedSpec || typeof res.refinedSpec !== "object") {
+                throw new Error("Director refine mode did not return a refinedSpec object");
+              }
+              refinedSpec = res.refinedSpec;
+              return;
+            }
+            if (planMode) {
+              planDraft = PlanDraftSchema.parse(res.planDraft);
               return;
             }
             const storyboard = StoryboardSchema.parse(res.storyboard);
@@ -676,9 +709,11 @@ export class PipelineOrchestrator {
           mcpConfigPath: path.join(attempt.isolatedWorkDir, "mcp-config.json"),
           ...capturedMeta,
           audit: attempt.audit,
-          applied: !ideation && autoApply,
+          applied: !ideation && !refine && !planMode && autoApply,
           attempt,
           ...(proposals && { proposals }),
+          ...(refinedSpec && { refinedSpec }),
+          ...(planDraft && { planDraft }),
           project: this.workspace.loadProject(projectId),
         };
       }
@@ -716,6 +751,137 @@ export class PipelineOrchestrator {
         };
       }
       const targetShot = project.storyboard.shots.find((s) => s.id === shotId)!;
+      if (role === "shot_coder" && options.smokePreview === true) {
+        const maxSelfRepairs = Math.max(0, Math.min(1, options.maxSelfRepairs ?? 1));
+        let repairIssues: VisualReviewIssue[] = [];
+        let repairAttachments: string[] = [...(options.attachments ?? [])];
+        let latestStrip: PreviewStripReport | undefined;
+        let finalAttempt: WorkerAttemptRecord | undefined;
+        let selfRepairCount = 0;
+
+        for (let repairRound = 0; repairRound <= maxSelfRepairs; repairRound++) {
+          let candidateCode: string | undefined;
+          const attempt = await this.invokeRoleWithFallback(
+            run,
+            role,
+            {
+              project,
+              shotId: targetShot.id,
+              brief,
+              previousIssues: repairIssues.length > 0 ? repairIssues : undefined,
+              attachments: repairAttachments,
+              includeVideoCreatorMcp,
+              onPid: options.onPid,
+              onActivity: options.onActivity,
+            },
+            (res) => {
+              capturedMeta = { profileName: res.profileName, outputFilePath: res.outputFilePath };
+              if (!res.customShotCode) throw new Error("Worker did not return custom shot code");
+              candidateCode = res.customShotCode;
+            },
+          );
+          this.requireSuccess(attempt);
+          finalAttempt = attempt;
+
+          const staticDiags = validateCustomShotSource(candidateCode!);
+          if (staticDiags.length > 0) {
+            if (repairRound < maxSelfRepairs) {
+              selfRepairCount++;
+              repairIssues = staticDiags.map((diag) => ({
+                shotId: targetShot.id,
+                severity: "blocking" as const,
+                category: "content" as const,
+                message: diag.slice(0, 300),
+                suggestedFix:
+                  "Fix the static sandbox/export violation in output/shot.tsx and re-check with tsc.",
+              }));
+              continue;
+            }
+            throw new Error(staticDiags.join("; "));
+          }
+
+          latestStrip = await this.renderer.renderIsolatedShotPreviewStrip(
+            projectId,
+            targetShot.id,
+            candidateCode!,
+            {
+              scale: 0.5,
+              outputDir: path.join(attempt.isolatedWorkDir, "smoke"),
+              repoRoot: this.repoRoot,
+            },
+          );
+          const triggerVisualRepair =
+            latestStrip.hasBlockingAlert ||
+            (latestStrip.frozenFrameAlert && targetShot.durationInFrames >= project.storyboard.fps);
+          if (triggerVisualRepair && repairRound < maxSelfRepairs) {
+            selfRepairCount++;
+            repairIssues = latestStrip.warnings.map((warning) => ({
+              shotId: targetShot.id,
+              severity: "blocking" as const,
+              category: "layout" as const,
+              message: warning.slice(0, 300),
+              suggestedFix:
+                "Inspect the attached preview-strip.png and fix black/white/frozen frames or edge clipping in output/shot.tsx.",
+            }));
+            repairAttachments = [...(options.attachments ?? []), latestStrip.stripPath];
+            continue;
+          }
+
+          if (autoApply) {
+            const written = await writeCustomShot(
+              this.workspace,
+              projectId,
+              targetShot.id,
+              candidateCode!,
+              {
+                repoRoot: this.repoRoot,
+                allowedImports: this.pluginRegistry
+                  ? getAllowedCustomShotImports(this.pluginRegistry)
+                  : undefined,
+              },
+            );
+            if (!written.ok) {
+              if (repairRound < maxSelfRepairs) {
+                selfRepairCount++;
+                repairIssues = written.diagnostics.map((diag) => ({
+                  shotId: targetShot.id,
+                  severity: "blocking" as const,
+                  category: "content" as const,
+                  message: diag.slice(0, 300),
+                  suggestedFix: "Resolve the TypeScript diagnostic in output/shot.tsx.",
+                }));
+                continue;
+              }
+              throw new Error(written.diagnostics.join("; "));
+            }
+          }
+          break;
+        }
+
+        const attempt = finalAttempt!;
+        return {
+          mode: "executed",
+          role,
+          projectId,
+          shotId: targetShot.id,
+          selectedExecutorId: attempt.executorId,
+          ...metaFor(attempt.executorId, !attempt.usedFallback),
+          fallbackExecutorId: resolved.fallback?.id,
+          selectedSkills: resolved.skills,
+          selectedMcps: resolved.companionMcps.map((m) => m.id),
+          isolatedWorkDir: attempt.isolatedWorkDir,
+          stagedSkillPaths: listStagedSkillPaths(attempt.isolatedWorkDir),
+          mcpConfigPath: path.join(attempt.isolatedWorkDir, "mcp-config.json"),
+          ...capturedMeta,
+          audit: attempt.audit,
+          applied: autoApply,
+          selfRepairCount,
+          previewStrip: latestStrip,
+          attempt,
+          project: this.workspace.loadProject(projectId),
+        };
+      }
+
       const attempt = await this.invokeRoleWithFallback(
         run,
         role,
@@ -738,7 +904,12 @@ export class PipelineOrchestrator {
                 projectId,
                 targetShot.id,
                 res.customShotCode,
-                { repoRoot: this.repoRoot },
+                {
+                  repoRoot: this.repoRoot,
+                  allowedImports: this.pluginRegistry
+                    ? getAllowedCustomShotImports(this.pluginRegistry)
+                    : undefined,
+                },
               );
               if (!written.ok) throw new Error(written.diagnostics.join("; "));
             }
@@ -799,6 +970,8 @@ export class PipelineOrchestrator {
       attachments?: string[];
       includeVideoCreatorMcp?: boolean;
       autoApply?: boolean;
+      smokePreview?: boolean;
+      maxSelfRepairs?: number;
       timeoutSec?: number;
       idleTimeoutSec?: number;
     }>;
@@ -833,6 +1006,8 @@ export class PipelineOrchestrator {
       applied?: boolean;
       attemptId?: string;
       proposals?: CreativeProposalBundle;
+      refinedSpec?: Record<string, unknown>;
+      planDraft?: PlanDraft;
       error?: string;
     }>;
   }> {
@@ -841,11 +1016,20 @@ export class PipelineOrchestrator {
     }
     const seenShots = new Set<string>();
     let directorTasks = 0;
+    let reviewerTasks = 0;
     for (const task of options.tasks) {
       if (task.role === "director") {
         directorTasks++;
         if (directorTasks > 1) {
           throw new Error("Cannot dispatch multiple 'director' tasks concurrently on one project.");
+        }
+      }
+      if (task.role === "visual_reviewer") {
+        reviewerTasks++;
+        if (reviewerTasks > 1) {
+          throw new Error(
+            "Cannot dispatch multiple 'visual_reviewer' tasks concurrently on one project.",
+          );
         }
       }
       if (task.shotId) {
@@ -885,6 +1069,8 @@ export class PipelineOrchestrator {
       applied?: boolean;
       attemptId?: string;
       proposals?: CreativeProposalBundle;
+      refinedSpec?: Record<string, unknown>;
+      planDraft?: PlanDraft;
       error?: string;
     }>(indexed.length);
 
@@ -922,6 +1108,8 @@ export class PipelineOrchestrator {
             applied: out.applied,
             attemptId: out.attempt?.attemptId,
             ...(out.proposals && { proposals: out.proposals }),
+            ...(out.refinedSpec && { refinedSpec: out.refinedSpec }),
+            ...(out.planDraft && { planDraft: out.planDraft }),
           };
         } catch (error) {
           results[index] = {
@@ -1038,6 +1226,8 @@ export class PipelineOrchestrator {
       attachments?: string[];
       includeVideoCreatorMcp?: boolean;
       autoApply?: boolean;
+      smokePreview?: boolean;
+      maxSelfRepairs?: number;
       timeoutSec?: number;
       idleTimeoutSec?: number;
     }>;
@@ -1050,11 +1240,20 @@ export class PipelineOrchestrator {
     }
     const seenShots = new Set<string>();
     let directorTasks = 0;
+    let reviewerTasks = 0;
     for (const task of options.tasks) {
       if (task.role === "director") {
         directorTasks++;
         if (directorTasks > 1) {
           throw new Error("Cannot dispatch multiple 'director' tasks concurrently on one project.");
+        }
+      }
+      if (task.role === "visual_reviewer") {
+        reviewerTasks++;
+        if (reviewerTasks > 1) {
+          throw new Error(
+            "Cannot dispatch multiple 'visual_reviewer' tasks concurrently on one project.",
+          );
         }
       }
       if (task.shotId) {
@@ -1296,7 +1495,12 @@ export class PipelineOrchestrator {
             projectId,
             shot.id,
             result.customShotCode,
-            { repoRoot: this.repoRoot },
+            {
+              repoRoot: this.repoRoot,
+              allowedImports: this.pluginRegistry
+                ? getAllowedCustomShotImports(this.pluginRegistry)
+                : undefined,
+            },
           );
           if (!written.ok) throw new Error(written.diagnostics.join("; "));
         } else {
@@ -1414,6 +1618,8 @@ export class PipelineOrchestrator {
     primaryMaxConcurrency: number;
     fallback?: IRoleExecutor;
     fallbackMaxConcurrency?: number;
+    fallbackModelOverride?: string;
+    fallbackEffortOverride?: ExecutorEffort;
     maxRetries: number;
     modelOverride?: string;
     effortOverride?: ExecutorEffort;
@@ -1423,19 +1629,49 @@ export class PipelineOrchestrator {
     companionMcps: ExternalMcpPlugin[];
   } {
     const binding = this.config.workers[role];
-    const primaryId = override?.executorId ?? binding.primary;
-    if (this.isExecutorDisabled(primaryId)) {
-      throw new ResourceDisabledError("workers.executors", primaryId);
+    const registrySlot = this.pluginRegistry?.workers.slots?.[role];
+    const slotEnabled = registrySlot?.enabled ?? binding.enabled ?? true;
+    if (!slotEnabled) {
+      throw new ResourceDisabledError("workers.slots", role);
+    }
+    const candidates = registrySlot?.candidates ?? binding.candidates ?? [];
+    const sortedEnabledCandidates = [...candidates]
+      .sort((a, b) => (b.priority ?? 100) - (a.priority ?? 100))
+      .filter((c) => c.enabled && !this.isExecutorDisabled(c.executorId));
+    const isCandidateDisabled = (id: string): boolean => {
+      const entry = candidates.find((c) => c.executorId === id);
+      return entry !== undefined && entry.enabled === false;
+    };
+
+    let primaryId = override?.executorId ?? binding.primary;
+    if (override?.executorId) {
+      if (this.isExecutorDisabled(primaryId) || isCandidateDisabled(primaryId)) {
+        throw new ResourceDisabledError("workers.executors", primaryId);
+      }
+    } else if (this.isExecutorDisabled(primaryId) || isCandidateDisabled(primaryId)) {
+      if (sortedEnabledCandidates.length > 0) {
+        primaryId = sortedEnabledCandidates[0]!.executorId;
+      } else {
+        throw new ResourceDisabledError("workers.executors", primaryId);
+      }
     }
     const primary = this.factory.getExecutor(primaryId);
     const primaryDef = this.factory.getDefinition(primaryId);
-    const fallbackId =
+    const fallbackCandidateId =
       override?.fallbackExecutorId === null
         ? undefined
-        : (override?.fallbackExecutorId ?? binding.fallback);
+        : (override?.fallbackExecutorId ??
+          (binding.fallback &&
+          binding.fallback !== primaryId &&
+          !this.isExecutorDisabled(binding.fallback) &&
+          !isCandidateDisabled(binding.fallback)
+            ? binding.fallback
+            : sortedEnabledCandidates.find((c) => c.executorId !== primaryId)?.executorId));
     const fallback =
-      fallbackId && !this.isExecutorDisabled(fallbackId)
-        ? this.factory.getExecutor(fallbackId)
+      fallbackCandidateId &&
+      !this.isExecutorDisabled(fallbackCandidateId) &&
+      !isCandidateDisabled(fallbackCandidateId)
+        ? this.factory.getExecutor(fallbackCandidateId)
         : undefined;
     const fallbackDef = fallback ? this.factory.getDefinition(fallback.id) : undefined;
     const timeoutSec = override?.timeoutSec ?? binding.timeoutSec;
@@ -1473,17 +1709,24 @@ export class PipelineOrchestrator {
       }
     }
 
+    const primaryCandidate = candidates.find((c) => c.executorId === primaryId);
+    const fallbackCandidate = fallback
+      ? candidates.find((c) => c.executorId === fallback.id)
+      : undefined;
+
     return {
       primary,
       primaryTier: primaryDef.tier,
-      primaryModel: primaryDef.model,
-      primaryEffort: primaryDef.effort,
+      primaryModel: primaryCandidate?.model ?? primaryDef.model,
+      primaryEffort: primaryCandidate?.effort ?? primaryDef.effort,
       primaryMaxConcurrency: primaryDef.maxConcurrency,
       fallback,
       fallbackMaxConcurrency: fallbackDef?.maxConcurrency,
+      fallbackModelOverride: fallbackCandidate?.model,
+      fallbackEffortOverride: fallbackCandidate?.effort,
       maxRetries: binding.maxRetries,
-      modelOverride: override?.model,
-      effortOverride: override?.effort,
+      modelOverride: override?.model ?? primaryCandidate?.model,
+      effortOverride: override?.effort ?? primaryCandidate?.effort,
       timeoutSec,
       idleTimeoutSec,
       skills,
@@ -1504,6 +1747,20 @@ export class PipelineOrchestrator {
     input: WorkerInput,
     apply: ApplyResult,
   ): Promise<WorkerAttemptRecord> {
+    if (role === "director" || role === "visual_reviewer") {
+      return defaultExpertSlotLock.withExclusiveSlot(run.options.projectId, role, () =>
+        this.invokeRoleWithFallbackLocked(run, role, input, apply),
+      );
+    }
+    return this.invokeRoleWithFallbackLocked(run, role, input, apply);
+  }
+
+  private async invokeRoleWithFallbackLocked(
+    run: RunContext,
+    role: WorkerRole,
+    input: WorkerInput,
+    apply: ApplyResult,
+  ): Promise<WorkerAttemptRecord> {
     const parsedOrchestration = run.options.orchestration
       ? DynamicOrchestrationSchema.parse(run.options.orchestration)
       : undefined;
@@ -1518,11 +1775,12 @@ export class PipelineOrchestrator {
       );
     let lastAttempt: WorkerAttemptRecord | undefined;
     let primaryCircuit = checkPrimary();
+    let retryInput = workerInput;
     for (let retry = 0; retry <= plan.maxRetries && !primaryCircuit.open; retry++) {
       const { attempt, retryable } = await this.invokeWorker(
         run,
         role,
-        workerInput,
+        retryInput,
         apply,
         plan.primary,
         false,
@@ -1538,6 +1796,22 @@ export class PipelineOrchestrator {
       lastAttempt = attempt;
       primaryCircuit = checkPrimary();
       if (!retryable) break;
+      if (attempt.summary) {
+        retryInput = {
+          ...workerInput,
+          previousIssues: [
+            ...(workerInput.previousIssues ?? []),
+            {
+              shotId: workerInput.shotId ?? "project",
+              severity: "blocking",
+              category: "content",
+              message: attempt.summary.slice(0, 300),
+              suggestedFix:
+                "Fix the reported error from the previous attempt and regenerate output.",
+            },
+          ],
+        };
+      }
     }
 
     const primaryFailure = primaryCircuit.open
@@ -1545,7 +1819,11 @@ export class PipelineOrchestrator {
       : lastAttempt?.summary;
     const secondary = plan.fallback && plan.fallback !== plan.primary ? plan.fallback : undefined;
     if (secondary) {
-      const fallbackModel = this.circuitModel(secondary);
+      const fallbackModel = this.circuitModel(
+        secondary,
+        plan.fallbackModelOverride,
+        plan.fallbackEffortOverride,
+      );
       const fallbackCircuit = this.circuitBreaker.check(secondary.id, fallbackModel);
       if (fallbackCircuit.open) {
         throw new Error(`${primaryFailure}. ${openCircuitMessage(secondary.id, fallbackCircuit)}`);
@@ -1561,8 +1839,8 @@ export class PipelineOrchestrator {
         plan.skills,
         plan.companionMcps,
         plan.fallbackMaxConcurrency ?? 2,
-        undefined,
-        undefined,
+        plan.fallbackModelOverride,
+        plan.fallbackEffortOverride,
         plan.idleTimeoutSec,
       );
       return attempt;

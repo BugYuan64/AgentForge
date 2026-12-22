@@ -1,12 +1,13 @@
+import "../platform/drivers/index.js";
+import "../domains/media/src/drivers/index.js";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { loadOrCreatePluginRegistry } from "../domains/media/src/shared/pluginRegistry.js";
 import { VideoWorkspace } from "../domains/media/src/shared/workspace.js";
 import { QcVerifier } from "../domains/media/src/video-code/qc.js";
 import { VideoRenderer } from "../domains/media/src/video-code/renderer.js";
-import { loadProjectEnv } from "../platform/config/index.js";
+import { loadProjectEnv, loadRootPluginRegistry } from "../platform/config/index.js";
 import { createDefaultPlatformRuntime } from "./index.js";
 
 function milliseconds(name: string, value: string, minimum: number): number {
@@ -36,7 +37,7 @@ async function main(): Promise<void> {
 
   loadProjectEnv(repoRoot);
   if (fs.existsSync(path.join(repoRoot, "agentforge.plugins.json"))) {
-    loadOrCreatePluginRegistry(repoRoot, undefined, { skipProbes: true });
+    loadRootPluginRegistry(repoRoot, { hydrateContext: true });
   }
   const videoWorkspace = new VideoWorkspace(dataRoot);
   const runtime = createDefaultPlatformRuntime({

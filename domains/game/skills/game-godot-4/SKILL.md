@@ -5,7 +5,11 @@ description: Plan Godot 4.x games in GDScript, import immutable GLB assets, and 
 
 # Godot 4.x / GDScript
 
-Open [Gameplay loop and scene craft](references/gameplay-loop-and-scene-craft.md) with `read_skill({ skillId: "game-godot-4", relativePath: "references/gameplay-loop-and-scene-craft.md" })` when planning or reviewing this track.
+Open [Gameplay loop and scene craft](references/gameplay-loop-and-scene-craft.md) via Gateway `domain_skill` or `game_skills({ action: "read", skillId: "game-godot-4", subPath: "references/gameplay-loop-and-scene-craft.md" })` when planning or reviewing this track.
+
+## Standalone Game MCP (9 tools) & Control DAG
+- **Standalone Game MCP (`npm run mcp:game` / `vc:game` / Gateway `domain_call("game", ...)`)**: `game_env` (`info|registry|probe_godot|configure`), `game_skills` (`list|read`), `game_ideation` (`save|get|list|select|dispatch_director`), `game_prompt` (`expand_contract|evaluate|compile|save|get|list`), `godot_scaffold(projectDir=...)`, `godot_import_asset` (supports `handoffBundlePath`), `godot_author`, `godot_verify` (`workspace_lint|headless_check|visual_capture|export_readiness|visual_review`), and `handoff_bundle`.
+- **Cross-Domain Control Plane DAG (`npm run mcp:control`)**: compose `game.godot.*` tasks below alongside `modeling.generate_glb`.
 
 ## Start and build
 

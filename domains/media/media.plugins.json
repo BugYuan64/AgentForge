@@ -10,7 +10,7 @@
         "enabled": true,
         "isDefault": true,
         "timeoutSec": 120,
-        "notes": "Delegates image generation to external Brain and imports via import_reference."
+        "notes": "Delegates image generation to external Brain and imports via reference_manage(action='import')."
       },
       {
         "id": "agy-image",
@@ -119,20 +119,9 @@
         "name": "Chromium / Chrome Browser Runtime",
         "enabled": true,
         "args": []
-      },
-      {
-        "id": "playwright-mcp",
-        "name": "Playwright Browser Automation MCP",
-        "enabled": false,
-        "transport": "stdio",
-        "command": "npx",
-        "args": ["-y", "@playwright/mcp"],
-        "env": { "DO_NOT_TRACK": "1" },
-        "timeoutSec": 120
       }
     ],
     "audioTools": [
-      { "id": "python-audio", "name": "Python Audio Runtime", "enabled": true, "command": "python" },
       { "id": "edge-tts", "name": "Edge-TTS CLI", "enabled": true, "command": "edge-tts" },
       {
         "id": "kokoro-local",
@@ -141,22 +130,19 @@
         "command": "python",
         "args": ["domains/media/tools/kokoro_tts.py"]
       },
-      { "id": "openai-tts", "name": "OpenAI-Compatible Cloud TTS", "enabled": false },
-      {
-        "id": "asr-whisper",
-        "name": "Faster-Whisper ASR CLI",
-        "enabled": false,
-        "command": "python",
-        "args": ["domains/media/tools/asr_transcribe.py"]
-      },
-      { "id": "sox", "name": "SoX Audio Mastering", "enabled": false, "command": "sox" }
+      { "id": "openai-tts", "name": "OpenAI-Compatible Cloud TTS", "enabled": false }
     ],
     "mediaTools": [
       { "id": "ffmpeg", "name": "FFmpeg", "enabled": true, "command": "ffmpeg" },
       { "id": "ffprobe", "name": "FFprobe", "enabled": true, "command": "ffprobe" },
-      { "id": "imagemagick", "name": "ImageMagick", "enabled": false, "command": "magick" },
-      { "id": "manim", "name": "Manim", "enabled": false, "command": "manim" },
-      { "id": "yt-dlp", "name": "yt-dlp", "enabled": false, "command": "yt-dlp" }
+      { "id": "manim", "name": "Manim", "enabled": false, "command": "manim" }
+    ],
+    "engines": [
+      { "id": "remotion-core", "name": "Remotion Core", "enabled": true },
+      { "id": "animation-primitives", "name": "Animation Primitives", "enabled": true },
+      { "id": "remotion-motion-ecosystem", "name": "Remotion Motion Ecosystem", "enabled": true },
+      { "id": "lucide-icons", "name": "Lucide Icons", "enabled": true },
+      { "id": "remotion-three-3d", "name": "Remotion Three.js 3D", "enabled": true }
     ]
   },
   "assetPacks": [
