@@ -333,6 +333,16 @@ export function buildCodexProfileExecArgs(options: {
   extraArgs?: string[];
   outputLastMessagePath?: string;
 }): string[] {
+  const extraArgs = options.extraArgs ?? [];
+  const conflictingFlags = new Set(["-s", "--sandbox", "-p", "--profile", "-C", "--cd"]);
+  for (const arg of extraArgs) {
+    const flag = arg.split("=")[0]!;
+    if (conflictingFlags.has(flag)) {
+      throw new Error(
+        `buildCodexProfileExecArgs received duplicate flag '${flag}' in extraArgs; pass it via structured options instead.`,
+      );
+    }
+  }
   return [
     "exec",
     "--ephemeral",
@@ -348,7 +358,7 @@ export function buildCodexProfileExecArgs(options: {
     ...(options.effort ? ["-c", `model_reasoning_effort=${JSON.stringify(options.effort)}`] : []),
     ...(options.outputLastMessagePath ? ["-o", options.outputLastMessagePath] : []),
     ...(options.attachments ?? []).flatMap((file) => ["-i", file]),
-    ...(options.extraArgs ?? []),
+    ...extraArgs,
     "-",
   ];
 }

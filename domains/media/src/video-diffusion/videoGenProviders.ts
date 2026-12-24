@@ -93,6 +93,36 @@ export const BUILT_IN_VIDEO_PROVIDER_TEMPLATES: VideoProviderPlugin[] =
       notes:
         "Disabled by default and independent from imageProviders.comfyui-mcp. Requires explicit user approval to enable.",
     },
+    {
+      id: "muse-video2",
+      name: "Muse Video HTTP API (muse-video2)",
+      kind: "http_api",
+      enabled: false,
+      baseUrlEnv: "MUSE_BASE_URL",
+      apiKeyEnv: "MUSE_API_KEY",
+      modelEnv: "MUSE_VIDEO_MODEL",
+      defaultModel: "muse-video2",
+      endpointPath: "/videos",
+      statusPathTemplate: "/videos/{jobId}",
+      contentPathTemplate: "/videos/{jobId}/content",
+      modes: ["t2v", "i2v", "first_last"],
+      supportedResolutions: ["480p", "720p", "1080p"],
+      defaultDraftResolution: "480p",
+      defaultFinalResolution: "1080p",
+      supportsNativeAudio: true,
+      durationRangeSec: [4, 16],
+      minDurationSec: 4,
+      supportsDraftToFinal: false,
+      supportsSeed: false,
+      supportsFirstFrameDataUrl: true,
+      promptCharLimit: 8000,
+      negativeCharLimit: 2000,
+      timeoutSec: 600,
+      purpose:
+        "Direct HTTP API video generation via OpenAI/Sora-compatible POST /v1/videos and GET /v1/videos/{jobId} polling.",
+      notes:
+        "Disabled by default. Min duration 4s (server clamps <4s to 4s); no draft_to_final_video or seed lock (re-generates on upscale); i2v accepts first_frame base64 data URL. Set MUSE_BASE_URL/MUSE_API_KEY in .env, then request user approval to enable.",
+    },
   ]);
 
 export function videoDiffusionResourceSet(config?: PluginRegistryConfig): ResourceSet {

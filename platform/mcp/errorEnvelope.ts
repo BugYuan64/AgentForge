@@ -1,7 +1,11 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { DomainResourceEnableApprovalError } from "../config/registryCore.js";
-import { ResourceDisabledError } from "../config/runtimeContext.js";
+import {
+  buildApprovalRequiredHint,
+  ResourceDisabledError,
+  ResourceFallbackExhaustedError,
+} from "../config/runtimeContext.js";
 import { ResourceEnableApprovalError } from "../contracts/pluginRegistry.js";
 import { WorkflowNodeEnableApprovalError } from "../contracts/workflowNode.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
@@ -106,13 +110,34 @@ export function formatMcpErrorEnvelope(error: unknown, tool?: string): McpErrorE
       details: { pendingApproval: error.pendingApprovals },
     };
   }
+  if (error instanceof ResourceFallbackExhaustedError) {
+    return {
+      ok: false,
+      code: error.code,
+      ...context,
+      hint: buildApprovalRequiredHint(error.category, error.approvalCandidates),
+      details: {
+        category: error.category,
+        approvalRequired: true,
+        attemptedEnabled: error.attemptedEnabled,
+        approvalCandidates: error.approvalCandidates,
+      },
+    };
+  }
   if (error instanceof ResourceDisabledError) {
     return {
       ok: false,
       code: error.code,
       ...context,
-      hint: "Resource is disabled (enabled=false). Ask the user for explicit approval before enabling it.",
-      details: { category: error.category, resourceId: error.resourceId },
+      hint: buildApprovalRequiredHint(error.category, error.approvalCandidates),
+      details: {
+        category: error.category,
+        resourceId: error.resourceId,
+        approvalRequired: true,
+        ...(error.approvalCandidates?.length
+          ? { approvalCandidates: error.approvalCandidates }
+          : {}),
+      },
     };
   }
   if (error instanceof ExpertSlotConcurrencyError) {
@@ -121,6 +146,35 @@ export function formatMcpErrorEnvelope(error: unknown, tool?: string): McpErrorE
       code: "EXPERT_SLOT_BUSY",
       ...context,
       hint: "Director and Visual Reviewer are single-instance slots (maxConcurrency=1). Wait for the active run to finish.",
+    };
+  }
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "ANCHOR_REQUIRED_NO_SILENT_T2V"
+  ) {
+    const anchorErr = error as Error & {
+      code: string;
+      shotId?: string;
+      requestedMode?: string;
+      visualBibleLocked?: boolean;
+      suggestedActions?: string[];
+    };
+    return {
+      ok: false,
+      code: anchorErr.code,
+      ...context,
+      hint:
+        anchorErr.suggestedActions?.[0] ??
+        "Generate or import a 'first_frame' anchor inheriting VisualBibleLock, switch to plate_animated, or request explicit user approval before enabling another provider.",
+      details: {
+        ...(anchorErr.shotId ? { shotId: anchorErr.shotId } : {}),
+        ...(anchorErr.requestedMode ? { requestedMode: anchorErr.requestedMode } : {}),
+        visualBibleLocked: anchorErr.visualBibleLocked === true,
+        ...(anchorErr.suggestedActions?.length
+          ? { suggestedActions: anchorErr.suggestedActions }
+          : {}),
+      },
     };
   }
   if (

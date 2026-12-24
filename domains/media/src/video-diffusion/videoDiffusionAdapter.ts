@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { readDiffusionDefaults } from "../../../../platform/config/diffusionDefaultsStore.js";
 import type {
   AdapterEnvironmentProbe,
   AdapterProbeOptions,
@@ -8,6 +9,7 @@ import type {
   AdapterTaskExecutionResult,
   CapabilityDeclaration,
   CreationProject,
+  DiffusionReusableParams,
   DomainAdapter,
   PlanTaskRecord,
 } from "../../../../platform/contracts/index.js";
@@ -16,10 +18,15 @@ import {
   VideoGenModeSchema,
   VideoResolutionSchema,
 } from "../../../../platform/contracts/index.js";
+import { sha256FileStream } from "../../../../platform/core/hash.js";
 import { WorkerCircuitBreaker } from "../../../../platform/workers/circuitBreaker.js";
 import { withRenderLock } from "../../../../platform/workers/renderLock.js";
 import type { PluginRegistryConfig, VideoProviderPlugin } from "../shared/contracts/index.js";
 import { shortId } from "../shared/hash.js";
+import {
+  resolveEffectiveDiffusionParams,
+  resolvePreferredProviderId,
+} from "./diffusionDefaults.js";
 import {
   assertDiffusionBudget,
   assertIsolatedReferenceRole,
@@ -31,8 +38,10 @@ import {
   extractDraftPromotionHint,
   isDraftClipRole,
   isReferenceSheetRole,
+  readProjectDiffusionParams,
   resolveDiffusionPromptPackage,
   resolveTargetVideoProvider,
+  tryWritebackDiffusionDefaults,
 } from "./diffusionService.js";
 import { DiffusionJobLedger, type DiffusionJobRecord } from "./jobLedger.js";
 import {
@@ -88,6 +97,8 @@ const DiffusionTaskParamsSchema = z.object({
   sourceWorkRef: z.string().min(1).max(400).optional(),
   workflowId: z.string().min(1).max(120).optional(),
   skipCache: z.boolean().optional(),
+  persistDefaults: z.boolean().optional(),
+  persistSeed: z.boolean().optional(),
   diffusionDir: z.string().min(1).max(1024).optional(),
   projectDir: z.string().min(1).max(1024).optional(),
   ledgerJobId: z.string().min(1).max(120).optional(),
@@ -117,6 +128,7 @@ export interface VideoDiffusionAdapterOptions {
   resolveDiffusionDir?: (context: AdapterTaskContext) => string;
   circuitBreaker?: WorkerCircuitBreaker;
   budget?: DiffusionBudgetConfig;
+  defaultsStorePath?: string;
 }
 
 export class VideoDiffusionDomainAdapter implements DomainAdapter {
@@ -127,6 +139,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
   private readonly resolveDiffusionDirOverride?: (context: AdapterTaskContext) => string;
   readonly circuitBreaker: WorkerCircuitBreaker;
   private readonly defaultBudget?: DiffusionBudgetConfig;
+  private readonly defaultsStorePath?: string;
 
   constructor(options: VideoDiffusionAdapterOptions) {
     this.getConfig = options.getPluginRegistryConfig;
@@ -134,6 +147,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
     this.resolveDiffusionDirOverride = options.resolveDiffusionDir;
     this.circuitBreaker = options.circuitBreaker ?? new WorkerCircuitBreaker();
     this.defaultBudget = options.budget;
+    this.defaultsStorePath = options.defaultsStorePath;
   }
 
   private providers(): VideoProviderPlugin[] {
@@ -249,6 +263,8 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
 
     const requestedDraftJobId = params.draftJobId ?? draftHint.draftJobId;
     const requestedSourceWorkRef = params.sourceWorkRef ?? draftHint.sourceWorkRef;
+    const defaultsData = readDiffusionDefaults(context.dataRoot, this.defaultsStorePath);
+    const projectDiffusion = readProjectDiffusionParams(projectDir, params.shotId);
     const approvedDraft =
       requestedDraftJobId || requestedSourceWorkRef
         ? ledger.assertCanPromoteDraft({
@@ -257,26 +273,10 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
           })
         : undefined;
 
-    const effectiveDraftOnly = approvedDraft
-      ? false
-      : typeof params.draftOnly === "boolean"
-        ? params.draftOnly
-        : undefined;
-    const effectiveStage: "draft" | "final" = approvedDraft
-      ? "final"
-      : params.stage
-        ? params.stage
-        : effectiveDraftOnly
-          ? "draft"
-          : "final";
+    const isDraftToFinal = Boolean(approvedDraft || requestedSourceWorkRef);
     const effectiveWorkRef = requestedSourceWorkRef ?? approvedDraft?.workRef;
-    const effectiveSeed = params.seed ?? approvedDraft?.seed;
-    const effectiveModel = params.model ?? approvedDraft?.model;
-    const effectiveDurationSec = params.durationSec ?? approvedDraft?.durationSec;
-    const effectiveAspectRatio = params.aspectRatio ?? approvedDraft?.aspectRatio;
-    const effectiveWorkflowId = params.workflowId ?? approvedDraft?.workflowId;
 
-    // Resolve prompt package before choosing provider when shotId can supply inherited providerId/mode.
+    // Resolve prompt package before choosing provider when shotId can supply inherited providerId/mode/params.
     const provisionalMode = params.mode ?? approvedDraft?.mode ?? "i2v";
     const prePrompt = resolveDiffusionPromptPackage({
       prompt: params.prompt,
@@ -287,28 +287,132 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       projectDir,
       shotId: params.shotId,
     });
-    const effectiveMode = params.mode ?? approvedDraft?.mode ?? prePrompt.inheritedMode ?? "i2v";
-    const requestedId =
-      params.providerId ??
-      (typeof context.task.executorPolicy.providerId === "string"
-        ? context.task.executorPolicy.providerId
-        : undefined) ??
-      approvedDraft?.providerId ??
-      prePrompt.inheritedProviderId;
+    if (projectDir && prePrompt.referenceBindings) {
+      for (const [role, sourcePath] of Object.entries(prePrompt.referenceBindings)) {
+        if (
+          Object.hasOwn(context.inputArtifacts, role) ||
+          isDraftClipRole(role) ||
+          isReferenceSheetRole(role)
+        ) {
+          continue;
+        }
+        const resolved = path.resolve(projectDir, sourcePath);
+        if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) continue;
+        assertIsolatedReferenceRole(role, resolved);
+        referencePaths.push({ role, path: resolved });
+        refHashes[role] = sha256FileStream(resolved).sha256;
+      }
+    }
 
-    const provider = resolveTargetVideoProvider(this.providers(), requestedId, effectiveMode, {
-      durationSec: effectiveDurationSec,
-      resolution: params.resolution,
-      requiresDraftToFinal: Boolean(effectiveWorkRef),
+    const explicitParams: DiffusionReusableParams = {
+      ...(params.providerId ? { providerId: params.providerId } : {}),
+      ...(params.model ? { model: params.model } : {}),
+      ...(params.mode ? { mode: params.mode } : {}),
+      ...(params.durationSec !== undefined ? { durationSec: params.durationSec } : {}),
+      ...(params.aspectRatio ? { aspectRatio: params.aspectRatio } : {}),
+      ...(params.resolution ? { resolution: params.resolution } : {}),
+      ...(params.stage ? { stage: params.stage } : {}),
+      ...(params.enableAudio !== undefined || params.generateAudio !== undefined
+        ? { enableAudio: params.enableAudio ?? params.generateAudio }
+        : {}),
+      ...(params.noWatermark !== undefined ? { noWatermark: params.noWatermark } : {}),
+      ...(params.hdr ? { hdr: params.hdr } : {}),
+      ...(params.imageCount !== undefined ? { imageCount: params.imageCount } : {}),
+      ...(params.keepOriginalSound !== undefined
+        ? { keepOriginalSound: params.keepOriginalSound }
+        : {}),
+      ...(params.workflowId ? { workflowId: params.workflowId } : {}),
+      ...(params.seed !== undefined ? { seed: params.seed } : {}),
+    };
+    const approvedDraftParams: DiffusionReusableParams | undefined = approvedDraft
+      ? {
+          providerId: approvedDraft.providerId,
+          ...(approvedDraft.model ? { model: approvedDraft.model } : {}),
+          mode: approvedDraft.mode,
+          ...(approvedDraft.durationSec !== undefined
+            ? { durationSec: approvedDraft.durationSec }
+            : {}),
+          ...(approvedDraft.aspectRatio ? { aspectRatio: approvedDraft.aspectRatio } : {}),
+          ...(approvedDraft.workflowId ? { workflowId: approvedDraft.workflowId } : {}),
+          ...(approvedDraft.seed !== undefined ? { seed: approvedDraft.seed } : {}),
+          stage: "final",
+        }
+      : undefined;
+
+    const preferredProvider = resolvePreferredProviderId({
+      providers: this.providers(),
+      defaults: defaultsData,
+      explicitProviderId:
+        params.providerId ??
+        (typeof context.task.executorPolicy.providerId === "string"
+          ? context.task.executorPolicy.providerId
+          : undefined),
+      approvedDraftProviderId: approvedDraft?.providerId,
+      shotProviderId: projectDiffusion.shotParams?.providerId,
+      compiledProviderId: prePrompt.inheritedProviderId,
+      storyboardProviderId: projectDiffusion.storyboardDefaults?.providerId,
+    });
+    const provisionalResolvedMode =
+      params.mode ??
+      approvedDraft?.mode ??
+      projectDiffusion.shotParams?.mode ??
+      prePrompt.inheritedMode ??
+      projectDiffusion.storyboardDefaults?.mode ??
+      "i2v";
+    const provisionalDuration =
+      params.durationSec ??
+      approvedDraft?.durationSec ??
+      projectDiffusion.shotParams?.durationSec ??
+      prePrompt.inheritedParams?.durationSec ??
+      projectDiffusion.storyboardDefaults?.durationSec;
+
+    const provider = resolveTargetVideoProvider(
+      this.providers(),
+      preferredProvider.providerId,
+      provisionalResolvedMode,
+      {
+        durationSec: provisionalDuration,
+        resolution: params.resolution,
+        requiresDraftToFinal: Boolean(effectiveWorkRef),
+      },
+    );
+
+    const submittedAtMs = Date.now();
+    const resolved = resolveEffectiveDiffusionParams({
+      provider,
+      defaults: defaultsData,
+      explicit: explicitParams,
+      approvedDraft: approvedDraftParams,
+      shot: projectDiffusion.shotParams,
+      compiled: prePrompt.inheritedParams,
+      storyboard: projectDiffusion.storyboardDefaults,
+      availableRefRoles: referencePaths.map((entry) => entry.role),
+      allowModeFallback: !params.mode && !approvedDraft?.mode && !prePrompt.inheritedMode,
+      isDraftToFinal,
+      draftOnly: params.draftOnly,
+      persistDefaults: params.persistDefaults,
+      persistSeed: params.persistSeed,
+      submittedAtMs,
     });
 
-    const effectiveResolution =
-      params.resolution ??
-      (effectiveDraftOnly
-        ? (provider.defaultDraftResolution ?? "480p")
-        : approvedDraft
-          ? (provider.defaultFinalResolution ?? "1080p")
-          : undefined);
+    const effectiveStage = resolved.stage;
+    const effectiveDraftOnly = isDraftToFinal
+      ? false
+      : typeof params.draftOnly === "boolean"
+        ? params.draftOnly
+        : effectiveStage === "draft";
+    const effectiveMode = resolved.resolvedMode;
+    const effectiveResolution = resolved.effective.resolution;
+    const effectiveModel = resolved.effective.model;
+    const effectiveDurationSec = resolved.effective.durationSec;
+    const effectiveAspectRatio = resolved.effective.aspectRatio;
+    const effectiveWorkflowId = resolved.effective.workflowId;
+    const effectiveSeed = resolved.effective.seed;
+    const effectiveEnableAudio = resolved.effective.enableAudio;
+    const effectiveNoWatermark = resolved.effective.noWatermark;
+    const effectiveHdr = resolved.effective.hdr;
+    const effectiveImageCount = resolved.effective.imageCount;
+    const effectiveKeepOriginalSound = resolved.effective.keepOriginalSound;
 
     // Re-compile/strip negativePrompt against the RESOLVED provider (fixes auto mode mismatch).
     const finalPromptPkg = resolveDiffusionPromptPackage({
@@ -342,7 +446,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       aspectRatio: effectiveAspectRatio,
       seed: effectiveSeed,
       workflowId: effectiveWorkflowId,
-      generateAudio: params.generateAudio,
+      generateAudio: effectiveEnableAudio,
       refHashes,
       referenceUrls: params.referenceUrls,
       sourceWorkRef: effectiveWorkRef,
@@ -350,6 +454,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
 
     fs.mkdirSync(context.stagingDir, { recursive: true });
     const outputPath = path.join(context.stagingDir, params.outputFilename);
+    const durableTargetPath = path.join(diffusionDir, `${jobId}.mp4`);
 
     if (!params.skipCache && !managedByExternalLedger) {
       const cached = ledger.findCachedCompleted(cacheKey);
@@ -428,6 +533,9 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       cacheKey,
       workRef: effectiveWorkRef,
       sourceDraftJobId: approvedDraft?.jobId,
+      targetOutputPath: durableTargetPath,
+      submittedAtMs,
+      writebackContext: resolved.writebackContext,
       now,
     });
 
@@ -440,17 +548,17 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
         aspectRatio: effectiveAspectRatio,
         seed: effectiveSeed,
         model: effectiveModel,
-        generateAudio: params.generateAudio,
+        generateAudio: effectiveEnableAudio,
         draftOnly: effectiveDraftOnly,
         resolution: effectiveResolution,
         stage: effectiveStage,
         poll: params.poll,
         pollTimeoutSec: params.pollTimeoutSec,
-        noWatermark: params.noWatermark,
-        hdr: params.hdr,
-        imageCount: params.imageCount,
-        keepOriginalSound: params.keepOriginalSound,
-        enableAudio: params.enableAudio,
+        noWatermark: effectiveNoWatermark,
+        hdr: effectiveHdr,
+        imageCount: effectiveImageCount,
+        keepOriginalSound: effectiveKeepOriginalSound,
+        enableAudio: effectiveEnableAudio,
         allowEmptyPrompt: params.allowEmptyPrompt,
         elements: params.elements,
         motionId: params.motionId,
@@ -559,6 +667,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       ledger.upsert({
         ...baseRecord,
         status: result.status,
+        ...(result.model ? { model: result.model } : {}),
         ...(result.jobId ? { providerJobId: result.jobId } : {}),
         ...(result.workRef ? { workRef: result.workRef } : {}),
         ...(result.videoUrl ? { videoUrl: result.videoUrl } : {}),
@@ -572,6 +681,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
         ...(result.canUpscaleFinal !== undefined
           ? { canUpscaleFinal: result.canUpscaleFinal }
           : {}),
+        targetOutputPath: durableTargetPath,
         updatedAt: new Date().toISOString(),
       });
       throw new VideoGenExecutionError(
@@ -619,10 +729,12 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       );
     }
     const resolvedSeed = effectiveSeed ?? result.seed;
-    ledger.upsert({
+    const resolvedModel = result.model ?? effectiveModel ?? provider.defaultModel;
+    const completedRecord = ledger.upsert({
       ...baseRecord,
       providerId: provider.id,
       providerJobId: result.jobId,
+      model: resolvedModel,
       workRef: result.workRef ?? baseRecord.workRef,
       ...(resolvedSeed !== undefined ? { seed: resolvedSeed } : {}),
       ...(result.creditsConsumed !== undefined ? { creditsConsumed: result.creditsConsumed } : {}),
@@ -631,7 +743,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       videoUrl: result.videoUrl,
       ...(result.urlWithoutWatermark ? { urlWithoutWatermark: result.urlWithoutWatermark } : {}),
       ...(result.previewUrl ? { previewUrl: result.previewUrl } : {}),
-      ...(params.noWatermark !== undefined ? { noWatermark: params.noWatermark } : {}),
+      ...(effectiveNoWatermark !== undefined ? { noWatermark: effectiveNoWatermark } : {}),
       ...(params.taskTraceId ? { taskTraceId: params.taskTraceId } : {}),
       ...(durableOutputPath ? { outputPath: durableOutputPath } : {}),
       status: "completed",
@@ -639,6 +751,19 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       ...(consistencySummary ? { consistencySummary } : {}),
       updatedAt: new Date().toISOString(),
     });
+    const defaultsWriteback = !managedByExternalLedger
+      ? tryWritebackDiffusionDefaults({
+          dataRoot: context.dataRoot,
+          defaultsStorePath: this.defaultsStorePath,
+          job: completedRecord,
+          resolvedModel,
+          resolvedSeed,
+          writebackContext: resolved.writebackContext,
+        })
+      : undefined;
+    if (defaultsWriteback) {
+      ledger.attachDefaultsWriteback(jobId, defaultsWriteback);
+    }
 
     return {
       submission: {
@@ -658,10 +783,9 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
               stage: effectiveStage,
               ledgerJobId: jobId,
               ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
-              ...((effectiveModel ?? provider.defaultModel)
-                ? { model: effectiveModel ?? provider.defaultModel }
-                : {}),
+              ...(resolvedModel ? { model: resolvedModel } : {}),
               ...(resolvedSeed !== undefined ? { seed: resolvedSeed } : {}),
+              ...(defaultsWriteback ? { defaultsWriteback } : {}),
               ...(result.creditsConsumed !== undefined
                 ? { creditsConsumed: result.creditsConsumed }
                 : {}),

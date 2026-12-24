@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
+import { resolveCommandOnPath } from "../config/envCheck.js";
 
 export const WINDOWS_APPS_PATTERN = /(?:^|[\\/])WindowsApps(?:[\\/]|$)/i;
 
@@ -158,4 +160,45 @@ export function sanitizeWorkerEnv(
     }
   }
   return env;
+}
+
+/**
+ * Resolves a CLI worker executable while skipping WindowsApps Store aliases
+ * that fail under restricted sandboxes (`CreateProcessAsUserW: 5`).
+ */
+export function resolveWorkerCommand(binary: string): string | undefined {
+  if (process.platform !== "win32") {
+    return path.isAbsolute(binary)
+      ? fs.existsSync(binary)
+        ? binary
+        : undefined
+      : resolveCommandOnPath(binary);
+  }
+  const launchable = (filename: string) =>
+    !WINDOWS_APPS_PATTERN.test(filename) && /\.(exe|com|cmd|bat)$/i.test(filename);
+  const resolved = path.isAbsolute(binary) ? binary : resolveCommandOnPath(binary);
+  if (
+    resolved &&
+    launchable(resolved) &&
+    fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()
+  ) {
+    return resolved;
+  }
+  const directories = path.isAbsolute(binary)
+    ? [path.dirname(binary)]
+    : (Object.entries(sanitizeWorkerEnv()).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "")
+        .split(path.delimiter)
+        .filter(Boolean);
+  for (const directory of directories) {
+    for (const extension of ["", ".exe", ".com", ".cmd", ".bat"]) {
+      const candidate = path.resolve(
+        directory.replaceAll('"', ""),
+        path.basename(binary) + extension,
+      );
+      if (launchable(candidate) && fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+        return candidate;
+      }
+    }
+  }
+  return undefined;
 }

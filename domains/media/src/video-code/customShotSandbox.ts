@@ -539,6 +539,9 @@ export async function writeCustomShotsBatch(
             shot ? `Shot '${shotId}' is not a custom shot` : `Unknown shot '${shotId}'`,
           );
         }
+        if (typeof tsxCode !== "string" || !tsxCode.trim()) {
+          throw new Error(`Custom shot '${shotId}' source code cannot be empty.`);
+        }
         result.diagnostics = validateCustomShotSource(tsxCode, {
           allowedImports: options?.allowedImports,
         });
@@ -640,6 +643,9 @@ export async function writeSharedShotModule(
     diagnostics,
   });
   try {
+    if (typeof tsxCode !== "string" || !tsxCode.trim()) {
+      return failure([`Shared module '${moduleName}' source code cannot be empty.`]);
+    }
     const diagnostics = validateCustomShotSource(tsxCode, {
       ...options,
       requireComponentExport: false,

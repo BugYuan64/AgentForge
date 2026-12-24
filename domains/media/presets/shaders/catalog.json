@@ -557,6 +557,207 @@
         "video",
         "game"
       ]
+    },
+    {
+      "id": "light-leak-warm",
+      "name": "Warm leak · 暖色胶片漏光",
+      "relativePath": "presets/shaders/light-leak-warm.glsl",
+      "useCases": [
+        "mv",
+        "light-leak",
+        "film",
+        "漏光",
+        "转场"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_beatEnergy": "float"
+      },
+      "summary": "Beat-reactive warm analog light leaks sweeping softly across the frame.",
+      "whyGood": "Adds instant cinematic warmth and optical pulse without obscuring subjects.",
+      "tagsZh": [
+        "胶片漏光",
+        "暖色光晕",
+        "卡点光效"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "6c6cbe09fd7737d8070589136463d97f014b04509a6126188da10611eee87214"
+    },
+    {
+      "id": "chromatic-hit",
+      "name": "Chromatic hit · 节拍色散重击",
+      "relativePath": "presets/shaders/chromatic-hit.glsl",
+      "useCases": [
+        "mv",
+        "beat-drop",
+        "rgb-split",
+        "色散",
+        "重拍"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_beatEnergy": "float"
+      },
+      "summary": "Expanding RGB chromatic rings and edge dispersion pulsing on audio beat energy.",
+      "whyGood": "Sells heavy drop impacts and chorus hits with crisp optical energy.",
+      "tagsZh": [
+        "节拍色散",
+        "重击光环",
+        "副歌冲击"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "7f5c761e1698e76f939347021cd36a44a8c5429e90abdd1bbad03a64f95f324b"
+    },
+    {
+      "id": "film-halation",
+      "name": "Film halation · 胶片红晕光感",
+      "relativePath": "presets/shaders/film-halation.glsl",
+      "useCases": [
+        "mv",
+        "film",
+        "halation",
+        "红晕",
+        "质感"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_beatEnergy": "float"
+      },
+      "summary": "Soft red-orange analog halation glowing along top and side frame edges.",
+      "whyGood": "Unifies mixed AI plates and programmatic overlays under one optical stock feel.",
+      "tagsZh": [
+        "胶片红晕",
+        "边缘光感",
+        "统一质感"
+      ],
+      "domains": [
+        "video",
+        "image"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "5e5d7f0654d29a5fdc14e52950157d674e11445d04a6d4bfae7718ecb95efb37"
+    },
+    {
+      "id": "bokeh-drift",
+      "name": "Bokeh drift · 景深散景光斑",
+      "relativePath": "presets/shaders/bokeh-drift.glsl",
+      "useCases": [
+        "mv",
+        "bokeh",
+        "atmosphere",
+        "散景",
+        "光斑"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_beatEnergy": "float"
+      },
+      "summary": "Soft drifting amber and cyan depth-of-field bokeh discs reacting gently to beats.",
+      "whyGood": "Creates foreground atmospheric separation over still plates or lyric stages.",
+      "tagsZh": [
+        "散景光斑",
+        "景深氛围",
+        "虚化光点"
+      ],
+      "domains": [
+        "video",
+        "image",
+        "game"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "ea8f56543120043f0710c094932a405ef5775c8b290a9b2875e40006dff6d0bd"
+    },
+    {
+      "id": "paper-tear-wipe",
+      "name": "Paper tear · 手工撕纸转场",
+      "relativePath": "presets/shaders/paper-tear-wipe.glsl",
+      "useCases": [
+        "mv",
+        "collage",
+        "paper",
+        "撕纸",
+        "转场"
+      ],
+      "kind": "transition",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_from": "sampler2D",
+        "u_to": "sampler2D"
+      },
+      "summary": "Organic torn-paper transition reveal with fibrous warm deckle edge and cast shadow.",
+      "whyGood": "Replaces harsh rectangular wipes with tactile editorial collage craftsmanship.",
+      "tagsZh": [
+        "撕纸转场",
+        "拼贴质感",
+        "纸纤维边缘"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "40a35482a6e7ee6646f19c7e66c39a838516cc70231a210eabfbab57cfc4b266"
+    },
+    {
+      "id": "radial-zoom-blur",
+      "name": "Radial surge · 径向速度线冲击",
+      "relativePath": "presets/shaders/radial-zoom-blur.glsl",
+      "useCases": [
+        "mv",
+        "anime",
+        "drop",
+        "速度线",
+        "冲击"
+      ],
+      "kind": "background",
+      "uniforms": {
+        "u_resolution": "vec2",
+        "u_time": "float",
+        "u_progress": "float",
+        "u_beatEnergy": "float"
+      },
+      "summary": "Beat-synced radial anime speed-line burst expanding around frame edges.",
+      "whyGood": "Amplifies climax drops and rapid montage cuts without blocking central focal action.",
+      "tagsZh": [
+        "速度线",
+        "径向冲击",
+        "高潮爆发"
+      ],
+      "domains": [
+        "video",
+        "game"
+      ],
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "sha256": "b5357211851a826f0de154292af3875cb302560162546d1440fe3e42a5b38e7b"
     }
   ]
 }

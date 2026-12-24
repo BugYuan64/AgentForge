@@ -18,8 +18,8 @@ import {
   importReference,
 } from "../../domains/media/src/shared/reference.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
 import { collectAudioClips } from "../../domains/media/src/video-code/renderer.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());

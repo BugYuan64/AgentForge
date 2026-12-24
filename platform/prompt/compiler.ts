@@ -463,10 +463,38 @@ function buildVideoBlocks(
   if (overview.length) {
     blocks.push({ text: `## Video Direction\n${overview.join("\n")}`, priority: "immutable" });
   }
-  const shotText = spec.shots
-    .map((shot, index) => formatShotLine(shot, index, actionEnabled))
-    .join("\n\n");
-  blocks.push({ text: `## Shot Sequence\n${shotText}`, priority: "critical" });
+  const { openingPlan, beatBpm, beatPhaseSec, musicSections } = spec;
+  if (openingPlan || beatBpm !== undefined || musicSections?.length) {
+    const contract = [
+      openingPlan ? `Focal subject: ${openingPlan.focalSubject}` : undefined,
+      openingPlan
+        ? `First readable frame: ${openingPlan.firstReadableFrame}; title policy: ${openingPlan.titlePolicy}`
+        : undefined,
+      openingPlan?.openingBeatHitFrame !== undefined
+        ? `Opening beat hit frame: ${openingPlan.openingBeatHitFrame}`
+        : undefined,
+      beatBpm !== undefined ? `Tempo: ${beatBpm} BPM` : undefined,
+      beatPhaseSec !== undefined ? `Beat phase: ${beatPhaseSec}s` : undefined,
+      musicSections?.length
+        ? `Sections: ${musicSections
+            .map(
+              ({ role, startFrame, endFrame, targetEnergy }) =>
+                `${role}@${startFrame}-${endFrame}(E${targetEnergy})`,
+            )
+            .join(", ")}`
+        : undefined,
+    ].filter(Boolean);
+    blocks.push({
+      text: `## Opening & Beat Contract\n${contract.join("\n")}`,
+      priority: "immutable",
+    });
+  }
+  for (const [index, shot] of spec.shots.entries()) {
+    blocks.push({
+      text: `## Shot ${index + 1}/${spec.shots.length}: ${shot.id}\n${formatShotLine(shot, index, actionEnabled)}`,
+      priority: "critical",
+    });
+  }
   return blocks;
 }
 
@@ -573,30 +601,25 @@ function fitBlocksToLimit(
       .join("\n\n");
   if (join().length <= limit) return join();
 
-  // Shed lowest-priority blocks first while preserving user-core immutable intent to the very end.
-  for (const tier of ["low", "normal", "critical"] as const) {
+  const hasImmutable = working.some((b) => b.priority === "immutable" && b.text.length > 0);
+  // Shed the opening shot and reference isolation only after other critical blocks.
+  for (const pass of ["low", "normal", "critical", "opening", "reference"] as const) {
     if (join().length <= limit) break;
-    if (tier === "critical") {
-      // Only shed critical blocks when an immutable block exists to protect user core intent.
-      const hasImmutable = working.some((b) => b.priority === "immutable" && b.text.length > 0);
-      if (!hasImmutable) break;
-      // Protect Reference Role Isolation (anti-leakage) until non-reference critical blocks are shed.
-      for (let i = working.length - 1; i >= 0 && join().length > limit; i--) {
-        if (
-          working[i]!.priority !== tier ||
-          working[i]!.text.startsWith("## Reference Role Isolation")
-        ) {
-          continue;
-        }
-        working[i]!.text = "";
-        adaptations.push(`shed_${tier}_priority_section`);
-      }
-      if (join().length <= limit) break;
-    }
     for (let i = working.length - 1; i >= 0 && join().length > limit; i--) {
-      if (working[i]!.priority !== tier) continue;
-      working[i]!.text = "";
-      adaptations.push(`shed_${tier}_priority_section`);
+      const block = working[i]!;
+      if (!block.text || block.priority === "immutable") continue;
+      const isShot = block.text.startsWith("## Shot ");
+      const isOpening = block.text.startsWith("## Shot 1/");
+      const isReference = block.text.startsWith("## Reference Role Isolation");
+      const blockPass = isOpening ? "opening" : isReference ? "reference" : block.priority;
+      if (blockPass !== pass) continue;
+      // A later shot can be shed even when the opening shot is the only core intent available.
+      if (block.priority === "critical" && !hasImmutable && (!isShot || isOpening)) continue;
+      block.text = "";
+      adaptations.push(`shed_${block.priority}_priority_section`);
+      if (isShot && !adaptations.includes("shot_sequence_budget_trimmed")) {
+        adaptations.push("shot_sequence_budget_trimmed");
+      }
     }
   }
   const combined = join();
@@ -1005,6 +1028,15 @@ export function compilePromptSpec(
     target,
     compiledPrompt: positivePrompt,
   });
+  if (adaptations.includes("shot_sequence_budget_trimmed")) {
+    lintIssues.push({
+      code: "SHOT_SEQUENCE_TRIMMED",
+      severity: "warning",
+      field: "positivePrompt",
+      message: "The prompt character limit omitted one or more shots.",
+      suggestedFix: "Shorten shot descriptions or use a target with a larger prompt limit.",
+    });
+  }
 
   if (
     referenceBindings.some(

@@ -14,6 +14,7 @@ import {
 import { buildSafeSpawnInvocation } from "../../../../platform/workers/processUtils.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
 import { expandMcpArgsTemplate } from "../shared/mcpTemplateUtils.js";
+import { createHttpApiVideoProviderModule } from "./httpVideoProvider.js";
 
 export interface VideoGenProbeResult {
   available: boolean;
@@ -333,6 +334,7 @@ export interface VideoGenJobResult {
   status: "queued" | "running" | "succeeded" | "failed" | "delegate_to_brain";
   providerId: string;
   jobId?: string;
+  model?: string;
   outputPath?: string;
   videoUrl?: string;
   urlWithoutWatermark?: string;
@@ -464,14 +466,25 @@ export function resolveKlingPluginCommand(
   );
 }
 
-function expandMcpVideoArgs(
+export function expandMcpVideoArgs(
   provider: VideoProviderPlugin,
   input: VideoGenJobInput,
 ): Record<string, unknown> {
-  const firstFramePath =
-    input.referencePaths?.find((entry) => entry.role === "first_frame")?.path ??
-    input.referencePaths?.[0]?.path;
-  const lastFramePath = input.referencePaths?.find((entry) => entry.role === "last_frame")?.path;
+  const firstFramePath = input.referencePaths?.find((entry) => {
+    const role = entry.role.trim().toLowerCase();
+    return role === "first_frame" || role === "subject_image";
+  })?.path;
+  const lastFramePath = input.referencePaths?.find(
+    (entry) => entry.role.trim().toLowerCase() === "last_frame",
+  )?.path;
+  const referenceVideoPath = input.referencePaths?.find((entry) => {
+    const role = entry.role.trim().toLowerCase();
+    return role === "pacing_video" || role === "motion_video" || role === "video";
+  })?.path;
+  const audioRefPath = input.referencePaths?.find((entry) => {
+    const role = entry.role.trim().toLowerCase();
+    return role === "audio_ref" || role === "audio";
+  })?.path;
   const variables: Record<string, unknown> = {
     prompt: input.prompt,
     negativePrompt: provider.negativeCharLimit === 0 ? undefined : input.negativePrompt,
@@ -486,13 +499,15 @@ function expandMcpVideoArgs(
     sourceWorkRef: input.sourceWorkRef,
     seed: input.seed,
     model: input.model ?? provider.defaultModel,
-    generateAudio: input.generateAudio,
+    generateAudio: input.generateAudio ?? input.enableAudio,
     workflowId: input.workflowId,
     outputPath: input.outputPath,
     referencePaths: input.referencePaths ?? [],
     referenceUrls: input.referenceUrls ?? [],
     firstFramePath,
     lastFramePath,
+    referenceVideoPath,
+    audioRefPath,
   };
   const template = provider.mcpArgsTemplate ?? {
     prompt: "{{prompt}}",
@@ -858,7 +873,7 @@ export function buildKlingCliArgs(
     if (input.enableAudio !== undefined) {
       args.push("--enableAudio", input.enableAudio ? "true" : "false");
     } else if (input.generateAudio !== undefined) {
-      args.push("--enable_audio", input.generateAudio ? "true" : "false");
+      args.push("--enableAudio", input.generateAudio ? "true" : "false");
     }
     if (input.negativePrompt?.trim() && provider?.negativeCharLimit !== 0) {
       args.push("--negative_prompt", input.negativePrompt.trim());
@@ -1901,6 +1916,8 @@ export function createDefaultVideoGenProviderRegistry(
     },
     { asKindFallback: true },
   );
+
+  registry.register(createHttpApiVideoProviderModule(), { asKindFallback: true });
 
   return registry;
 }

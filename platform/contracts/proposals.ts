@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DiffusionParamSourceSchema, DiffusionReusableParamsSchema } from "./diffusionDefaults.js";
 
 export const CreativeDomainSchema = z.enum(["video", "image", "modeling", "game"]);
 export type CreativeDomain = z.infer<typeof CreativeDomainSchema>;
@@ -160,6 +161,8 @@ export const CreativeProposalOptionSchema = z.object({
   preservedUserConstraints: z.array(z.string().trim().min(1).max(320)).max(24).optional(),
   creativeExpansions: z.array(z.string().trim().min(1).max(320)).max(16).optional(),
   roleModelPlan: z.array(ProposalRoleModelAssignmentSchema).max(8).optional(),
+  diffusionConfig: DiffusionReusableParamsSchema.optional(),
+  diffusionConfigSource: z.record(z.string(), DiffusionParamSourceSchema).optional(),
   recommendedTheme: ProposalThemeIdSchema.optional(),
   themeOverrides: ProposalThemeOverridesSchema.optional(),
   authoringMode: CreativeAuthoringModeSchema.optional(),
@@ -192,6 +195,8 @@ export const CreativeProposalBundleSchema = z
     briefSummary: z.string().trim().min(1).max(1200),
     userIntentAnchor: UserIntentAnchorSchema.optional(),
     roleModelPlan: z.array(ProposalRoleModelAssignmentSchema).max(8).optional(),
+    diffusionConfig: DiffusionReusableParamsSchema.optional(),
+    diffusionConfigSource: z.record(z.string(), DiffusionParamSourceSchema).optional(),
     proposals: z.array(CreativeProposalOptionSchema).min(3).max(6),
     recommendedProposalId: z.string().trim().min(1).max(64),
     comparisonSummary: z.string().trim().min(1).max(1200),

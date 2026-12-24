@@ -20,6 +20,8 @@ export interface CompareVideoSequenceOptions {
   outputDir?: string;
   sampleCount?: number;
   sceneThreshold?: number;
+  candidateCutTimesSec?: number[];
+  referenceCutTimesSec?: number[];
 }
 
 interface MotionScanResult {
@@ -159,6 +161,47 @@ function pearson(a: number[], b: number[]): number {
   return Math.max(-1, Math.min(1, cov / Math.sqrt(varA * varB)));
 }
 
+function medianValue(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
+}
+
+function chooseSafeSegmentSampleTimes(
+  startSec: number,
+  endSec: number,
+  durationSec: number,
+  cutsSec: readonly number[],
+): number[] {
+  const maxTime = Math.max(0, durationSec - 0.04);
+  const clampedStart = Math.max(0, Math.min(maxTime, startSec));
+  const clampedEnd = Math.max(clampedStart, Math.min(maxTime, endSec));
+  const span = clampedEnd - clampedStart;
+  if (span <= 0.12) {
+    return [Math.min(maxTime, Math.max(0, (clampedStart + clampedEnd) / 2))];
+  }
+  const margin = Math.min(0.14, span * 0.18);
+  const safeLo = clampedStart + margin;
+  const safeHi = Math.max(safeLo, clampedEnd - margin);
+  const nearCut = (t: number) => cutsSec.some((cut) => Math.abs(cut - t) <= 0.12);
+  const rawTargets = [0.35, 0.5, 0.65].map((frac) => clampedStart + span * frac);
+  const chosen: number[] = [];
+  for (const target of rawTargets) {
+    let candidate = Math.max(safeLo, Math.min(safeHi, target));
+    if (nearCut(candidate)) {
+      const nudges = [0.18, -0.18, 0.3, -0.3, 0.45, -0.45];
+      const safeAlt = nudges
+        .map((delta) => Math.max(safeLo, Math.min(safeHi, candidate + delta)))
+        .find((alt) => !nearCut(alt));
+      if (safeAlt !== undefined) candidate = safeAlt;
+    }
+    if (chosen.every((prev) => Math.abs(prev - candidate) > 0.04)) {
+      chosen.push(candidate);
+    }
+  }
+  return chosen.length > 0 ? chosen : [Math.min(maxTime, (safeLo + safeHi) / 2)];
+}
 function extractFrame(videoPath: string, timeSec: number, outPath: string): void {
   const res = runFfmpegSync([
     "-hide_banner",
@@ -291,25 +334,26 @@ export async function compareVideoSequences(
   const comparisonStripPath = path.join(outputDir, `${comparisonId}-strip.png`);
 
   try {
+    const refCuts = options.referenceCutTimesSec ?? refScan.cutsSec;
+    const candCuts = options.candidateCutTimesSec ?? candScan.cutsSec;
     const sampleSpecs: Array<{
       segmentId: string;
-      refSec: number;
-      candSec: number;
+      refStartSec: number;
+      refEndSec: number;
+      candStartSec: number;
+      candEndSec: number;
       existingRefPng?: string;
     }> = options.breakdown?.segments?.length
       ? options.breakdown.segments.slice(0, 16).map((seg) => {
-          const refMid = (seg.startSec + seg.endSec) / 2;
-          const frac = Math.max(
-            0,
-            Math.min(0.99, refMid / Math.max(0.05, options.breakdown!.probe.durationSec)),
-          );
+          const refTotal = Math.max(0.05, options.breakdown!.probe.durationSec);
+          const startFrac = Math.max(0, Math.min(0.99, seg.startSec / refTotal));
+          const endFrac = Math.max(startFrac, Math.min(1, seg.endSec / refTotal));
           return {
             segmentId: seg.segmentId,
-            refSec: Math.min(Math.max(0, refProbe.durationSec - 0.04), refMid),
-            candSec: Math.min(
-              Math.max(0, candProbe.durationSec - 0.04),
-              frac * candProbe.durationSec,
-            ),
+            refStartSec: seg.startSec,
+            refEndSec: seg.endSec,
+            candStartSec: startFrac * candProbe.durationSec,
+            candEndSec: endFrac * candProbe.durationSec,
             existingRefPng: fs.statSync(seg.keyframePaths.mid, { throwIfNoEntry: false })?.isFile()
               ? seg.keyframePaths.mid
               : undefined,
@@ -318,17 +362,14 @@ export async function compareVideoSequences(
       : (() => {
           const sampleLen = Math.max(2, Math.min(12, options.sampleCount ?? 6));
           return Array.from({ length: sampleLen }, (_, i) => {
-            const frac = (i + 0.5) / sampleLen;
+            const startFrac = i / sampleLen;
+            const endFrac = (i + 1) / sampleLen;
             return {
               segmentId: `sample_${String(i + 1).padStart(2, "0")}`,
-              refSec: Math.min(
-                Math.max(0, refProbe.durationSec - 0.04),
-                frac * refProbe.durationSec,
-              ),
-              candSec: Math.min(
-                Math.max(0, candProbe.durationSec - 0.04),
-                frac * candProbe.durationSec,
-              ),
+              refStartSec: startFrac * refProbe.durationSec,
+              refEndSec: endFrac * refProbe.durationSec,
+              candStartSec: startFrac * candProbe.durationSec,
+              candEndSec: endFrac * candProbe.durationSec,
             };
           });
         })();
@@ -337,31 +378,73 @@ export async function compareVideoSequences(
     const pairs: Array<{ ref: string; cand: string }> = [];
 
     for (const spec of sampleSpecs) {
-      const refPng = spec.existingRefPng ?? path.join(tmpDir, `${spec.segmentId}-ref.png`);
-      if (!spec.existingRefPng) extractFrame(referenceVideoPath, spec.refSec, refPng);
-      const candPng = path.join(tmpDir, `${spec.segmentId}-cand.png`);
-      extractFrame(candidateVideoPath, spec.candSec, candPng);
-
-      const refTokens = extractImageVisualTokens(refPng);
-      const candTokens = extractImageVisualTokens(candPng);
-      const metrics = computePairAlignmentMetrics(
-        refPng,
-        candPng,
-        refTokens,
-        candTokens,
-        "style_reference",
+      const refTimes = chooseSafeSegmentSampleTimes(
+        spec.refStartSec,
+        spec.refEndSec,
+        refProbe.durationSec,
+        refCuts,
       );
+      const candTimes = chooseSafeSegmentSampleTimes(
+        spec.candStartSec,
+        spec.candEndSec,
+        candProbe.durationSec,
+        candCuts,
+      );
+      const sampleCount = Math.min(refTimes.length, candTimes.length);
+      const subSamples: Array<{
+        refSec: number;
+        candSec: number;
+        refPng: string;
+        candPng: string;
+        metrics: ReturnType<typeof computePairAlignmentMetrics>;
+      }> = [];
+      for (let idx = 0; idx < sampleCount; idx++) {
+        const refSec = refTimes[idx]!;
+        const candSec = candTimes[idx]!;
+        const useExisting = idx === 0 && sampleCount === 1 && spec.existingRefPng;
+        const refPng = useExisting
+          ? spec.existingRefPng!
+          : path.join(tmpDir, `${spec.segmentId}-ref-${idx}.png`);
+        if (!useExisting) extractFrame(referenceVideoPath, refSec, refPng);
+        const candPng = path.join(tmpDir, `${spec.segmentId}-cand-${idx}.png`);
+        extractFrame(candidateVideoPath, candSec, candPng);
+        const refTokens = extractImageVisualTokens(refPng);
+        const candTokens = extractImageVisualTokens(candPng);
+        const metrics = computePairAlignmentMetrics(
+          refPng,
+          candPng,
+          refTokens,
+          candTokens,
+          "style_reference",
+        );
+        subSamples.push({ refSec, candSec, refPng, candPng, metrics });
+      }
+      const medColor = round1(medianValue(subSamples.map((s) => s.metrics.colorHarmonyScore)));
+      const medLuma = round1(medianValue(subSamples.map((s) => s.metrics.lumaDelta)));
+      const medContrast = round1(medianValue(subSamples.map((s) => s.metrics.contrastDelta)));
+      const medLayout = round1(medianValue(subSamples.map((s) => s.metrics.layoutSimilarity)));
+      const representative = [...subSamples].sort(
+        (a, b) =>
+          Math.abs(a.metrics.colorHarmonyScore - medColor) -
+          Math.abs(b.metrics.colorHarmonyScore - medColor),
+      )[0]!;
+      const overallHint =
+        medColor >= 70 && medLayout >= 65
+          ? "strong"
+          : medColor >= 45 || medLayout >= 45
+            ? "moderate"
+            : "divergent";
       segments.push({
         segmentId: spec.segmentId,
-        referenceMidSec: round3(spec.refSec),
-        candidateMidSec: round3(spec.candSec),
-        colorHarmonyScore: metrics.colorHarmonyScore,
-        lumaDelta: metrics.lumaDelta,
-        contrastDelta: metrics.contrastDelta,
-        layoutSimilarity: metrics.layoutSimilarity,
-        overallAlignmentHint: metrics.overallAlignmentHint,
+        referenceMidSec: round3(representative.refSec),
+        candidateMidSec: round3(representative.candSec),
+        colorHarmonyScore: medColor,
+        lumaDelta: medLuma,
+        contrastDelta: medContrast,
+        layoutSimilarity: medLayout,
+        overallAlignmentHint: overallHint,
       });
-      pairs.push({ ref: refPng, cand: candPng });
+      pairs.push({ ref: representative.refPng, cand: representative.candPng });
     }
 
     composeTopBottomStrip(pairs, comparisonStripPath);

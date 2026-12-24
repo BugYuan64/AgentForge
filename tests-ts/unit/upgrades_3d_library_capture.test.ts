@@ -26,9 +26,9 @@ import {
   validateCustomShotSource,
   writeCustomShot,
 } from "../../domains/media/src/video-code/customShotSandbox.js";
-import { buildCodexExecArgs } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
-import type { RoleExecutionRequest } from "../../domains/media/src/video-code/orchestration/executors/types.js";
 import { buildMuxAudioArgs } from "../../domains/media/src/video-code/renderer.js";
+import { buildCodexExecArgs } from "../../domains/media/src/workers/executors/cliAdapters.js";
+import type { RoleExecutionRequest } from "../../domains/media/src/workers/executors/types.js";
 
 const tempDirs: string[] = [];
 

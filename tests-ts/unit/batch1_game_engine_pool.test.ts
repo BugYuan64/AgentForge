@@ -18,9 +18,9 @@ import {
   syncActiveToolchain,
 } from "../../domains/media/src/shared/pluginRegistry.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
 import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   type CreationProject,

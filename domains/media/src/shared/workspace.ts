@@ -46,6 +46,7 @@ const CONTENT_HASH_IGNORES = [
   "audio-analysis",
   ".cache",
   ".tmp",
+  ".state.lock",
   "state.json",
 ];
 const STARTER_SHOT_SOURCE = `import React from "react";
@@ -128,13 +129,119 @@ function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+const PROJECT_LOCK_SLEEP = new Int32Array(new SharedArrayBuffer(4));
+const HELD_PROJECT_LOCKS = new Set<string>();
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+export function withProjectDirLock<T>(
+  projectDir: string,
+  fn: () => T,
+  timeoutMs = 15_000,
+  staleMs = 30_000,
+): T {
+  const lockPath = path.resolve(projectDir, ".state.lock");
+  if (HELD_PROJECT_LOCKS.has(lockPath)) {
+    return fn();
+  }
+  fs.mkdirSync(projectDir, { recursive: true });
+  const deadline = Date.now() + timeoutMs;
+  const token = `${process.pid}-${randomUUID()}`;
+  let acquired = false;
+  while (!acquired) {
+    try {
+      const fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeFileSync(
+          fd,
+          JSON.stringify({ pid: process.pid, token, acquiredAtMs: Date.now() }),
+          "utf8",
+        );
+      } finally {
+        fs.closeSync(fd);
+      }
+      acquired = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+      let stale = false;
+      try {
+        const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
+        if (!stat) continue;
+        if (Date.now() - stat.mtimeMs > staleMs) {
+          stale = true;
+        } else {
+          const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
+            pid?: number;
+            acquiredAtMs?: number;
+          };
+          if (
+            typeof parsed.acquiredAtMs === "number" &&
+            Date.now() - parsed.acquiredAtMs > staleMs
+          ) {
+            stale = true;
+          } else if (typeof parsed.pid === "number" && !isPidAlive(parsed.pid)) {
+            stale = true;
+          }
+        }
+      } catch {
+        const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
+        if (stat && Date.now() - stat.mtimeMs > 2_000) stale = true;
+      }
+      if (stale) {
+        fs.rmSync(lockPath, { force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out after ${timeoutMs}ms waiting for project lock at '${lockPath}'`);
+      }
+      Atomics.wait(PROJECT_LOCK_SLEEP, 0, 0, 15 + Math.floor(Math.random() * 20));
+    }
+  }
+  HELD_PROJECT_LOCKS.add(lockPath);
+  try {
+    return fn();
+  } finally {
+    HELD_PROJECT_LOCKS.delete(lockPath);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { token?: string };
+      if (parsed.token === token) fs.rmSync(lockPath, { force: true });
+    } catch {
+      // Lock already cleaned up or reclaimed.
+    }
+  }
+}
+
 function atomicWrite(projectDir: string, target: string, data: string | Buffer): void {
   const tempDir = resolveContainedPath(projectDir, ".tmp");
   fs.mkdirSync(tempDir, { recursive: true });
   const temporary = path.join(tempDir, `${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temporary, data, { flag: "wx" });
-    fs.renameSync(temporary, target);
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        fs.renameSync(temporary, target);
+        lastErr = undefined;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+          Atomics.wait(PROJECT_LOCK_SLEEP, 0, 0, 15 * (attempt + 1));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (lastErr) throw lastErr;
   } finally {
     fs.rmSync(temporary, { force: true });
   }
@@ -338,43 +445,45 @@ export class VideoWorkspace implements IVideoWorkspace {
   saveProject(state: ProjectState, bumpRevision = false): ProjectState {
     const project = ProjectStateSchema.parse(state);
     const { projectDir } = this.getProjectPaths(project.id);
-    const storyboardFile = resolveContainedPath(projectDir, "storyboard.json");
-    const stateFile = resolveContainedPath(projectDir, "state.json");
-    const previousStoryboard = fs.existsSync(storyboardFile)
-      ? fs.readFileSync(storyboardFile)
-      : undefined;
-    const storyboardJson = json(project.storyboard);
-    const storyboardChanged = previousStoryboard?.toString("utf8") !== storyboardJson;
-    if (storyboardChanged) {
-      atomicWrite(projectDir, storyboardFile, storyboardJson);
-    }
-
-    try {
-      const contentHash = this.computeLiveContentHash(project.id);
-      if (bumpRevision) {
-        project.revision += 1;
-        if (
-          contentHash !== project.contentHash &&
-          (project.status === "qc_passed" || project.status === "approved")
-        ) {
-          project.status = "stale";
-        }
-      }
-      project.storyboardHash = sha256Json(project.storyboard);
-      project.contentHash = contentHash;
-      project.updatedAt = new Date().toISOString();
-      atomicWrite(projectDir, stateFile, json(project));
-      return project;
-    } catch (error) {
+    return withProjectDirLock(projectDir, () => {
+      const storyboardFile = resolveContainedPath(projectDir, "storyboard.json");
+      const stateFile = resolveContainedPath(projectDir, "state.json");
+      const previousStoryboard = fs.existsSync(storyboardFile)
+        ? fs.readFileSync(storyboardFile)
+        : undefined;
+      const storyboardJson = json(project.storyboard);
+      const storyboardChanged = previousStoryboard?.toString("utf8") !== storyboardJson;
       if (storyboardChanged) {
-        if (previousStoryboard) {
-          atomicWrite(projectDir, storyboardFile, previousStoryboard);
-        } else {
-          fs.rmSync(storyboardFile, { force: true });
-        }
+        atomicWrite(projectDir, storyboardFile, storyboardJson);
       }
-      throw error;
-    }
+
+      try {
+        const contentHash = this.computeLiveContentHash(project.id);
+        if (bumpRevision) {
+          project.revision += 1;
+          if (
+            contentHash !== project.contentHash &&
+            (project.status === "qc_passed" || project.status === "approved")
+          ) {
+            project.status = "stale";
+          }
+        }
+        project.storyboardHash = sha256Json(project.storyboard);
+        project.contentHash = contentHash;
+        project.updatedAt = new Date().toISOString();
+        atomicWrite(projectDir, stateFile, json(project));
+        return project;
+      } catch (error) {
+        if (storyboardChanged) {
+          if (previousStoryboard) {
+            atomicWrite(projectDir, storyboardFile, previousStoryboard);
+          } else {
+            fs.rmSync(storyboardFile, { force: true });
+          }
+        }
+        throw error;
+      }
+    });
   }
 
   updateStoryboard(
@@ -382,10 +491,13 @@ export class VideoWorkspace implements IVideoWorkspace {
     storyboard: Storyboard,
     expectedRevision?: number,
   ): ProjectState {
-    const project = this.loadProject(projectId);
-    checkRevision(project, expectedRevision);
-    project.storyboard = StoryboardSchema.parse(storyboard);
-    return this.saveProject(project, true);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      checkRevision(project, expectedRevision);
+      project.storyboard = StoryboardSchema.parse(storyboard);
+      return this.saveProject(project, true);
+    });
   }
 
   setShotProps(
@@ -394,20 +506,23 @@ export class VideoWorkspace implements IVideoWorkspace {
     props: Record<string, unknown>,
     expectedRevision?: number,
   ): ProjectState {
-    const project = this.loadProject(projectId);
-    checkRevision(project, expectedRevision);
-    const shot = project.storyboard.shots.find((entry) => entry.id === shotId);
-    if (shot?.kind !== "template") {
-      throw new Error(
-        shot ? `Shot '${shotId}' is not a template shot` : `Unknown shot '${shotId}'`,
-      );
-    }
-    const merged = validateComponentProps(shot.componentId, { ...shot.props, ...props });
-    if (!merged.ok) {
-      throw new Error(`Invalid props for shot '${shotId}': ${merged.issues.join("; ")}`);
-    }
-    shot.props = merged.data;
-    return this.updateStoryboard(projectId, project.storyboard, project.revision);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      checkRevision(project, expectedRevision);
+      const shot = project.storyboard.shots.find((entry) => entry.id === shotId);
+      if (shot?.kind !== "template") {
+        throw new Error(
+          shot ? `Shot '${shotId}' is not a template shot` : `Unknown shot '${shotId}'`,
+        );
+      }
+      const merged = validateComponentProps(shot.componentId, { ...shot.props, ...props });
+      if (!merged.ok) {
+        throw new Error(`Invalid props for shot '${shotId}': ${merged.issues.join("; ")}`);
+      }
+      shot.props = merged.data;
+      return this.updateStoryboard(projectId, project.storyboard, project.revision);
+    });
   }
 
   upsertShot(
@@ -415,36 +530,42 @@ export class VideoWorkspace implements IVideoWorkspace {
     rawShot: Shot,
     options?: { index?: number; expectedRevision?: number },
   ): ProjectState {
-    const project = this.loadProject(projectId);
-    checkRevision(project, options?.expectedRevision);
-    const shot = ShotSchema.parse(rawShot);
-    const shots = [...project.storyboard.shots];
-    const existingIndex = shots.findIndex((entry) => entry.id === shot.id);
-    if (existingIndex >= 0) {
-      shots[existingIndex] = shot;
-    } else if (
-      options?.index !== undefined &&
-      options.index >= 0 &&
-      options.index <= shots.length
-    ) {
-      shots.splice(options.index, 0, shot);
-    } else {
-      shots.push(shot);
-    }
-    return this.updateStoryboard(projectId, { ...project.storyboard, shots }, project.revision);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      checkRevision(project, options?.expectedRevision);
+      const shot = ShotSchema.parse(rawShot);
+      const shots = [...project.storyboard.shots];
+      const existingIndex = shots.findIndex((entry) => entry.id === shot.id);
+      if (existingIndex >= 0) {
+        shots[existingIndex] = shot;
+      } else if (
+        options?.index !== undefined &&
+        options.index >= 0 &&
+        options.index <= shots.length
+      ) {
+        shots.splice(options.index, 0, shot);
+      } else {
+        shots.push(shot);
+      }
+      return this.updateStoryboard(projectId, { ...project.storyboard, shots }, project.revision);
+    });
   }
 
   deleteShot(projectId: string, shotId: string, expectedRevision?: number): ProjectState {
-    const project = this.loadProject(projectId);
-    checkRevision(project, expectedRevision);
-    const shots = project.storyboard.shots.filter((entry) => entry.id !== shotId);
-    if (shots.length === project.storyboard.shots.length) {
-      throw new Error(`Unknown shot '${shotId}' in project '${projectId}'`);
-    }
-    if (shots.length === 0) {
-      throw new Error("Storyboard must retain at least one shot");
-    }
-    return this.updateStoryboard(projectId, { ...project.storyboard, shots }, project.revision);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      checkRevision(project, expectedRevision);
+      const shots = project.storyboard.shots.filter((entry) => entry.id !== shotId);
+      if (shots.length === project.storyboard.shots.length) {
+        throw new Error(`Unknown shot '${shotId}' in project '${projectId}'`);
+      }
+      if (shots.length === 0) {
+        throw new Error("Storyboard must retain at least one shot");
+      }
+      return this.updateStoryboard(projectId, { ...project.storyboard, shots }, project.revision);
+    });
   }
 
   registerAssetFromFile(
@@ -452,8 +573,84 @@ export class VideoWorkspace implements IVideoWorkspace {
     sourcePath: string,
     options: FileAssetOptions,
   ): { project: ProjectState; asset: AssetRecord } {
-    const filename = options.filename ?? path.basename(sourcePath);
-    return this.writeAssetBuffer(projectId, fs.readFileSync(sourcePath), { ...options, filename });
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const explicitFilename = Boolean(options.filename?.trim());
+      let filename = options.filename ?? path.basename(sourcePath);
+      const project = this.loadProject(projectId);
+      const findPathCollision = (rel: string) =>
+        project.assets.find((entry) => {
+          const existing = normalizeSafeRelativePath(entry.relativePath);
+          return process.platform === "win32"
+            ? existing.toLowerCase() === rel.toLowerCase()
+            : existing === rel;
+        });
+      let relativePath = `assets/${normalizeFilePath(filename)}`;
+      let samePath = findPathCollision(relativePath);
+      const id = options.id ?? samePath?.id ?? shortId("asset");
+      if (samePath && samePath.id !== id) {
+        if (!explicitFilename) {
+          const ext = path.extname(filename);
+          const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "_");
+          filename = `${safeId}${ext}`;
+          relativePath = `assets/${normalizeFilePath(filename)}`;
+          samePath = findPathCollision(relativePath);
+        }
+        if (samePath && samePath.id !== id) {
+          throw new Error(`Asset path '${relativePath}' is already used by '${samePath.id}'`);
+        }
+      }
+      if (options.linkMode === "hardlink") {
+        const resolvedSource = path.resolve(sourcePath);
+        const target = resolveContainedPath(projectDir, relativePath);
+        const stat = fs.statSync(resolvedSource);
+        const buffer = fs.readFileSync(resolvedSource);
+        const asset = AssetRecordSchema.parse({
+          id,
+          kind: options.kind,
+          relativePath,
+          sha256: sha256String(buffer),
+          bytes: stat.size,
+          durationSec: options.durationSec,
+          width: options.width,
+          height: options.height,
+          sourceUrl: options.sourceUrl,
+          ...(options.derivedFromAssetId ? { derivedFromAssetId: options.derivedFromAssetId } : {}),
+          ...(options.editOperation ? { editOperation: options.editOperation } : {}),
+          ...(options.editParams ? { editParams: options.editParams } : {}),
+          createdAt: new Date().toISOString(),
+        });
+        const index = project.assets.findIndex((entry) => entry.id === id);
+        if (index === -1) project.assets.push(asset);
+        else project.assets[index] = asset;
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const sameInode = (() => {
+          try {
+            const tStat = fs.statSync(target);
+            return tStat.dev === stat.dev && tStat.ino === stat.ino && stat.ino !== 0;
+          } catch {
+            return false;
+          }
+        })();
+        if (!sameInode) {
+          const tempTarget = `${target}.${randomUUID()}.tmp`;
+          try {
+            fs.linkSync(resolvedSource, tempTarget);
+            fs.renameSync(tempTarget, target);
+          } catch {
+            fs.rmSync(tempTarget, { force: true });
+            // Fallback to atomic copy across volumes/filesystems.
+            atomicWrite(projectDir, target, buffer);
+          }
+        }
+        return { project: this.saveProject(project, true), asset };
+      }
+      return this.writeAssetBuffer(projectId, fs.readFileSync(sourcePath), {
+        ...options,
+        id,
+        filename,
+      });
+    });
   }
 
   writeAssetBuffer(
@@ -461,55 +658,57 @@ export class VideoWorkspace implements IVideoWorkspace {
     buffer: Buffer,
     options: BufferAssetOptions,
   ): { project: ProjectState; asset: AssetRecord } {
-    const relativePath = `assets/${normalizeFilePath(options.filename)}`;
-    const project = this.loadProject(projectId);
     const { projectDir } = this.getProjectPaths(projectId);
-    const target = resolveContainedPath(projectDir, relativePath);
-    const samePath = project.assets.find((entry) => {
-      const existing = normalizeSafeRelativePath(entry.relativePath);
-      return process.platform === "win32"
-        ? existing.toLowerCase() === relativePath.toLowerCase()
-        : existing === relativePath;
-    });
-    const id = options.id ?? samePath?.id ?? shortId("asset");
-    if (samePath && samePath.id !== id) {
-      throw new Error(`Asset path '${relativePath}' is already used by '${samePath.id}'`);
-    }
-    const asset = AssetRecordSchema.parse({
-      id,
-      kind: options.kind,
-      relativePath,
-      sha256: sha256String(buffer),
-      bytes: buffer.byteLength,
-      durationSec: options.durationSec,
-      width: options.width,
-      height: options.height,
-      sourceUrl: options.sourceUrl,
-      ...(options.derivedFromAssetId ? { derivedFromAssetId: options.derivedFromAssetId } : {}),
-      ...(options.editOperation ? { editOperation: options.editOperation } : {}),
-      ...(options.editParams ? { editParams: options.editParams } : {}),
-      createdAt: new Date().toISOString(),
-    });
-    const index = project.assets.findIndex((entry) => entry.id === id);
-    if (index === -1) {
-      project.assets.push(asset);
-    } else {
-      project.assets[index] = asset;
-    }
-
-    const previous = fs.existsSync(target) ? fs.readFileSync(target) : undefined;
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    atomicWrite(projectDir, target, buffer);
-    try {
-      return { project: this.saveProject(project, true), asset };
-    } catch (error) {
-      if (previous) {
-        atomicWrite(projectDir, target, previous);
-      } else {
-        fs.rmSync(target, { force: true });
+    return withProjectDirLock(projectDir, () => {
+      const relativePath = `assets/${normalizeFilePath(options.filename)}`;
+      const project = this.loadProject(projectId);
+      const target = resolveContainedPath(projectDir, relativePath);
+      const samePath = project.assets.find((entry) => {
+        const existing = normalizeSafeRelativePath(entry.relativePath);
+        return process.platform === "win32"
+          ? existing.toLowerCase() === relativePath.toLowerCase()
+          : existing === relativePath;
+      });
+      const id = options.id ?? samePath?.id ?? shortId("asset");
+      if (samePath && samePath.id !== id) {
+        throw new Error(`Asset path '${relativePath}' is already used by '${samePath.id}'`);
       }
-      throw error;
-    }
+      const asset = AssetRecordSchema.parse({
+        id,
+        kind: options.kind,
+        relativePath,
+        sha256: sha256String(buffer),
+        bytes: buffer.byteLength,
+        durationSec: options.durationSec,
+        width: options.width,
+        height: options.height,
+        sourceUrl: options.sourceUrl,
+        ...(options.derivedFromAssetId ? { derivedFromAssetId: options.derivedFromAssetId } : {}),
+        ...(options.editOperation ? { editOperation: options.editOperation } : {}),
+        ...(options.editParams ? { editParams: options.editParams } : {}),
+        createdAt: new Date().toISOString(),
+      });
+      const index = project.assets.findIndex((entry) => entry.id === id);
+      if (index === -1) {
+        project.assets.push(asset);
+      } else {
+        project.assets[index] = asset;
+      }
+
+      const previous = fs.existsSync(target) ? fs.readFileSync(target) : undefined;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      atomicWrite(projectDir, target, buffer);
+      try {
+        return { project: this.saveProject(project, true), asset };
+      } catch (error) {
+        if (previous) {
+          atomicWrite(projectDir, target, previous);
+        } else {
+          fs.rmSync(target, { force: true });
+        }
+        throw error;
+      }
+    });
   }
 
   resolveAssetAbsolutePath(projectId: string, assetId: string): string {
@@ -555,6 +754,7 @@ export class VideoWorkspace implements IVideoWorkspace {
     const registeredAssetIds = new Set(project.assets.map((asset) => asset.id));
 
     addRef(project.storyboard.backgroundAudioAssetId);
+    addRef(project.storyboard.lyricsAssetId);
     addRef(project.storyboard.fontAssetId);
     addRef(project.storyboard.sansFontAssetId);
     addRef(project.storyboard.monoFontAssetId);
@@ -615,125 +815,129 @@ export class VideoWorkspace implements IVideoWorkspace {
     assetId: string,
     options?: { force?: boolean; expectedRevision?: number },
   ): { project: ProjectState; deletedAsset: AssetRecord } {
-    const project = this.loadProject(projectId);
-    checkRevision(project, options?.expectedRevision);
-    const index = project.assets.findIndex((entry) => entry.id === assetId);
-    if (index === -1) {
-      throw new Error(`Unknown asset '${assetId}' in project '${projectId}'`);
-    }
-    const deletedAsset = project.assets[index]!;
-    if (options?.force !== true) {
-      const referenced = this.listReferencedAssetIds(projectId);
-      if (referenced.has(assetId)) {
-        throw new Error(
-          `Asset '${assetId}' is still referenced by the storyboard, references, or custom shots. Pass force=true to delete anyway.`,
-        );
-      }
-    }
-
     const { projectDir } = this.getProjectPaths(projectId);
-    const target = resolveContainedPath(projectDir, deletedAsset.relativePath);
-    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
-    if (stat && !stat.isFile()) {
-      throw new Error(`Asset path '${deletedAsset.relativePath}' must be a regular file`);
-    }
-
-    const stagingPath = stat
-      ? resolveContainedPath(projectDir, `.tmp/delete-asset-${randomUUID()}.bak`)
-      : undefined;
-    if (stagingPath) {
-      fs.mkdirSync(path.dirname(stagingPath), { recursive: true });
-      fs.renameSync(target, stagingPath);
-    }
-
-    project.assets = project.assets.filter((entry) => entry.id !== assetId);
-    let saved: ProjectState;
-    try {
-      saved = this.saveProject(project, true);
-    } catch (error) {
-      if (stagingPath && fs.existsSync(stagingPath)) {
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.renameSync(stagingPath, target);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      checkRevision(project, options?.expectedRevision);
+      const index = project.assets.findIndex((entry) => entry.id === assetId);
+      if (index === -1) {
+        throw new Error(`Unknown asset '${assetId}' in project '${projectId}'`);
       }
-      throw error;
-    }
-    if (stagingPath) {
-      fs.rmSync(stagingPath, { force: true });
-    }
-    return { project: saved, deletedAsset };
+      const deletedAsset = project.assets[index]!;
+      if (options?.force !== true) {
+        const referenced = this.listReferencedAssetIds(projectId);
+        if (referenced.has(assetId)) {
+          throw new Error(
+            `Asset '${assetId}' is still referenced by the storyboard, references, or custom shots. Pass force=true to delete anyway.`,
+          );
+        }
+      }
+
+      const target = resolveContainedPath(projectDir, deletedAsset.relativePath);
+      const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (stat && !stat.isFile()) {
+        throw new Error(`Asset path '${deletedAsset.relativePath}' must be a regular file`);
+      }
+
+      const stagingPath = stat
+        ? resolveContainedPath(projectDir, `.tmp/delete-asset-${randomUUID()}.bak`)
+        : undefined;
+      if (stagingPath) {
+        fs.mkdirSync(path.dirname(stagingPath), { recursive: true });
+        fs.renameSync(target, stagingPath);
+      }
+
+      project.assets = project.assets.filter((entry) => entry.id !== assetId);
+      let saved: ProjectState;
+      try {
+        saved = this.saveProject(project, true);
+      } catch (error) {
+        if (stagingPath && fs.existsSync(stagingPath)) {
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.renameSync(stagingPath, target);
+        }
+        throw error;
+      }
+      if (stagingPath) {
+        fs.rmSync(stagingPath, { force: true });
+      }
+      return { project: saved, deletedAsset };
+    });
   }
 
   pruneUnusedAssets(
     projectId: string,
     expectedRevision?: number,
   ): { project: ProjectState; removedAssetIds: string[]; freedBytes: number } {
-    const project = this.loadProject(projectId);
-    checkRevision(project, expectedRevision);
-    const referenced = this.listReferencedAssetIds(projectId);
-    const unused = project.assets.filter((asset) => !referenced.has(asset.id));
-    if (unused.length === 0) {
-      return { project, removedAssetIds: [], freedBytes: 0 };
-    }
-
     const { projectDir } = this.getProjectPaths(projectId);
-    const planned: Array<{ asset: AssetRecord; target: string; exists: boolean; size: number }> =
-      [];
-    for (const asset of unused) {
-      const target = resolveContainedPath(projectDir, asset.relativePath);
-      const stat = fs.lstatSync(target, { throwIfNoEntry: false });
-      if (stat && !stat.isFile()) {
-        throw new Error(`Asset path '${asset.relativePath}' must be a regular file`);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      checkRevision(project, expectedRevision);
+      const referenced = this.listReferencedAssetIds(projectId);
+      const unused = project.assets.filter((asset) => !referenced.has(asset.id));
+      if (unused.length === 0) {
+        return { project, removedAssetIds: [], freedBytes: 0 };
       }
-      planned.push({
-        asset,
-        target,
-        exists: Boolean(stat),
-        size: stat ? stat.size : 0,
-      });
-    }
 
-    const stagingDir = planned.some((item) => item.exists)
-      ? resolveContainedPath(projectDir, `.tmp/prune-${randomUUID()}`)
-      : undefined;
-    const moved: Array<{ target: string; stagedPath: string }> = [];
-    const removedAssetIds = planned.map((item) => item.asset.id);
-    const removedSet = new Set(removedAssetIds);
-    const freedBytes = planned.reduce((sum, item) => sum + item.size, 0);
+      const planned: Array<{ asset: AssetRecord; target: string; exists: boolean; size: number }> =
+        [];
+      for (const asset of unused) {
+        const target = resolveContainedPath(projectDir, asset.relativePath);
+        const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+        if (stat && !stat.isFile()) {
+          throw new Error(`Asset path '${asset.relativePath}' must be a regular file`);
+        }
+        planned.push({
+          asset,
+          target,
+          exists: Boolean(stat),
+          size: stat ? stat.size : 0,
+        });
+      }
 
-    let saved: ProjectState;
-    try {
-      if (stagingDir) {
-        fs.mkdirSync(stagingDir, { recursive: true });
-        for (let idx = 0; idx < planned.length; idx++) {
-          const item = planned[idx]!;
-          if (!item.exists) {
-            continue;
+      const stagingDir = planned.some((item) => item.exists)
+        ? resolveContainedPath(projectDir, `.tmp/prune-${randomUUID()}`)
+        : undefined;
+      const moved: Array<{ target: string; stagedPath: string }> = [];
+      const removedAssetIds = planned.map((item) => item.asset.id);
+      const removedSet = new Set(removedAssetIds);
+      const freedBytes = planned.reduce((sum, item) => sum + item.size, 0);
+
+      let saved: ProjectState;
+      try {
+        if (stagingDir) {
+          fs.mkdirSync(stagingDir, { recursive: true });
+          for (let idx = 0; idx < planned.length; idx++) {
+            const item = planned[idx]!;
+            if (!item.exists) {
+              continue;
+            }
+            const stagedPath = path.join(stagingDir, `${idx}.bak`);
+            fs.renameSync(item.target, stagedPath);
+            moved.push({ target: item.target, stagedPath });
           }
-          const stagedPath = path.join(stagingDir, `${idx}.bak`);
-          fs.renameSync(item.target, stagedPath);
-          moved.push({ target: item.target, stagedPath });
         }
-      }
-      project.assets = project.assets.filter((asset) => !removedSet.has(asset.id));
-      saved = this.saveProject(project, true);
-    } catch (error) {
-      for (let idx = moved.length - 1; idx >= 0; idx--) {
-        const entry = moved[idx]!;
-        if (fs.existsSync(entry.stagedPath)) {
-          fs.mkdirSync(path.dirname(entry.target), { recursive: true });
-          fs.renameSync(entry.stagedPath, entry.target);
+        project.assets = project.assets.filter((asset) => !removedSet.has(asset.id));
+        saved = this.saveProject(project, true);
+      } catch (error) {
+        for (let idx = moved.length - 1; idx >= 0; idx--) {
+          const entry = moved[idx]!;
+          if (fs.existsSync(entry.stagedPath)) {
+            fs.mkdirSync(path.dirname(entry.target), { recursive: true });
+            fs.renameSync(entry.stagedPath, entry.target);
+          }
         }
+        if (stagingDir) {
+          fs.rmSync(stagingDir, { recursive: true, force: true });
+        }
+        throw error;
       }
+
       if (stagingDir) {
         fs.rmSync(stagingDir, { recursive: true, force: true });
       }
-      throw error;
-    }
-
-    if (stagingDir) {
-      fs.rmSync(stagingDir, { recursive: true, force: true });
-    }
-    return { project: saved, removedAssetIds, freedBytes };
+      return { project: saved, removedAssetIds, freedBytes };
+    });
   }
 
   recordShotRender(projectId: string, artifact: RenderArtifactRecord): ProjectState {
@@ -741,9 +945,12 @@ export class VideoWorkspace implements IVideoWorkspace {
     if (render.kind !== "shot_preview" || !render.shotId) {
       throw new Error("A shot render must be a shot_preview artifact with a shotId");
     }
-    const project = this.loadProject(projectId);
-    project.shotRenders = { ...project.shotRenders, [render.shotId]: render };
-    return this.writeRenderMetadata(project);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      project.shotRenders = { ...project.shotRenders, [render.shotId!]: render };
+      return this.writeRenderMetadata(project);
+    });
   }
 
   recordShotStill(projectId: string, artifact: RenderArtifactRecord): ProjectState {
@@ -751,9 +958,12 @@ export class VideoWorkspace implements IVideoWorkspace {
     if (render.kind !== "shot_still" || !render.shotId) {
       throw new Error("A shot still must be a shot_still artifact with a shotId");
     }
-    const project = this.loadProject(projectId);
-    project.shotStills = { ...project.shotStills, [render.shotId]: render };
-    return this.writeRenderMetadata(project);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      project.shotStills = { ...project.shotStills, [render.shotId!]: render };
+      return this.writeRenderMetadata(project);
+    });
   }
 
   recordFinalRender(projectId: string, artifact: RenderArtifactRecord): ProjectState {
@@ -761,9 +971,12 @@ export class VideoWorkspace implements IVideoWorkspace {
     if (render.kind !== "final") {
       throw new Error("A final render must be a final artifact");
     }
-    const project = this.loadProject(projectId);
-    project.latestFinalRender = render;
-    return this.writeRenderMetadata(project);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      project.latestFinalRender = render;
+      return this.writeRenderMetadata(project);
+    });
   }
 
   clearProjectBuildMetadata(
@@ -774,30 +987,36 @@ export class VideoWorkspace implements IVideoWorkspace {
       clearComparisons?: boolean;
     },
   ): ProjectState {
-    const project = this.loadProject(projectId);
-    let dirty = false;
-    if (options.clearShotRenders && Object.keys(project.shotRenders).length > 0) {
-      project.shotRenders = {};
-      dirty = true;
-    }
-    if (options.clearShotStills && Object.keys(project.shotStills).length > 0) {
-      project.shotStills = {};
-      dirty = true;
-    }
-    if (options.clearComparisons && project.comparisons.length > 0) {
-      project.comparisons = [];
-      dirty = true;
-    }
-    return dirty ? this.writeRenderMetadata(project) : project;
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      let dirty = false;
+      if (options.clearShotRenders && Object.keys(project.shotRenders).length > 0) {
+        project.shotRenders = {};
+        dirty = true;
+      }
+      if (options.clearShotStills && Object.keys(project.shotStills).length > 0) {
+        project.shotStills = {};
+        dirty = true;
+      }
+      if (options.clearComparisons && project.comparisons.length > 0) {
+        project.comparisons = [];
+        dirty = true;
+      }
+      return dirty ? this.writeRenderMetadata(project) : project;
+    });
   }
 
   recordReference(projectId: string, rawRef: ReferenceArtifact): ProjectState {
-    const reference = ReferenceArtifactSchema.parse(rawRef);
-    const project = this.loadProject(projectId);
-    const next = project.references.filter((item) => item.id !== reference.id);
-    next.unshift(reference);
-    project.references = next;
-    return this.writeRenderMetadata(project);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const reference = ReferenceArtifactSchema.parse(rawRef);
+      const project = this.loadProject(projectId);
+      const next = project.references.filter((item) => item.id !== reference.id);
+      next.unshift(reference);
+      project.references = next;
+      return this.writeRenderMetadata(project);
+    });
   }
 
   listReferences(projectId: string, shotId?: string): ReferenceArtifact[] {
@@ -807,13 +1026,16 @@ export class VideoWorkspace implements IVideoWorkspace {
 
   recordComparison(projectId: string, rawComparison: VisualComparisonReport): ProjectState {
     const comparison = VisualComparisonReportSchema.parse(rawComparison);
-    const project = this.loadProject(projectId);
-    const next = project.comparisons.filter(
-      (item) => item.comparisonId !== comparison.comparisonId,
-    );
-    next.unshift(comparison);
-    project.comparisons = next;
-    return this.writeRenderMetadata(project);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      const next = project.comparisons.filter(
+        (item) => item.comparisonId !== comparison.comparisonId,
+      );
+      next.unshift(comparison);
+      project.comparisons = next;
+      return this.writeRenderMetadata(project);
+    });
   }
 
   listComparisons(projectId: string, shotId?: string): VisualComparisonReport[] {
@@ -823,9 +1045,11 @@ export class VideoWorkspace implements IVideoWorkspace {
 
   private writeRenderMetadata(project: ProjectState): ProjectState {
     const { projectDir } = this.getProjectPaths(project.id);
-    project.updatedAt = new Date().toISOString();
-    atomicWrite(projectDir, resolveContainedPath(projectDir, "state.json"), json(project));
-    return project;
+    return withProjectDirLock(projectDir, () => {
+      project.updatedAt = new Date().toISOString();
+      atomicWrite(projectDir, resolveContainedPath(projectDir, "state.json"), json(project));
+      return project;
+    });
   }
 
   saveVisualReview(projectId: string, review: VisualReviewReport): VisualReviewReport {

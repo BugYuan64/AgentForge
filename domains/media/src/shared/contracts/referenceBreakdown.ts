@@ -5,7 +5,12 @@ import {
   VideoVisualDriverSchema,
 } from "../../../../../platform/contracts/prompt.js";
 import { ShotIdSchema } from "./ids.js";
-import { AudioSilenceRangeSchema, ThemeOverridesSchema, TransitionTypeSchema } from "./project.js";
+import {
+  AudioSilenceRangeSchema,
+  BpmCandidateSchema,
+  ThemeOverridesSchema,
+  TransitionTypeSchema,
+} from "./project.js";
 import { VisualTokenSummarySchema } from "./reference.js";
 
 export const ReferenceBoundarySourceSchema = z.enum([
@@ -77,6 +82,11 @@ export type ReferenceSegment = z.infer<typeof ReferenceSegmentSchema>;
 export const ReferenceAudioSummarySchema = z.object({
   extractedAudioAssetId: z.string().min(1).optional(),
   estimatedBpm: z.number().nonnegative().optional(),
+  bpmConfidence: z.number().min(0).max(1).optional(),
+  bpmCandidates: z.array(BpmCandidateSchema).optional(),
+  beatPhaseSec: z.number().nonnegative().optional(),
+  beatGridFrames: z.array(z.number().int().nonnegative()).optional(),
+  analysisMethod: z.string().min(1).max(64).optional(),
   beatFrames: z.array(z.number().int().nonnegative()).default([]),
   dropFrames: z.array(z.number().int().nonnegative()).default([]),
   silenceRanges: z.array(AudioSilenceRangeSchema).default([]),
@@ -132,6 +142,15 @@ export const ReferenceReplicationSegmentAnnotationSchema = z.object({
   title: z.string().min(1).max(100).optional(),
   prompt: z.string().max(4000).optional(),
   negativePrompt: z.string().max(1500).optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+  aspectRatio: z.string().trim().min(1).max(32).optional(),
+  resolution: z.enum(["480p", "720p", "1080p", "4k"]).optional(),
+  stage: z.enum(["draft", "final"]).optional(),
+  enableAudio: z.boolean().optional(),
+  noWatermark: z.boolean().optional(),
+  hdr: z.enum(["none", "hdr"]).optional(),
+  workflowId: z.string().trim().min(1).max(120).optional(),
+  seed: z.number().int().optional(),
   semanticHints: ReferenceSegmentSemanticHintsSchema.optional(),
 });
 export type ReferenceReplicationSegmentAnnotation = z.infer<
@@ -142,10 +161,17 @@ export const ReferenceDiffusionShotPlanSchema = z.object({
   shotId: ShotIdSchema,
   segmentId: z.string().min(1).max(64),
   providerId: z.string().min(1).max(64).optional(),
+  model: z.string().trim().min(1).max(160).optional(),
   videoMode: z.enum(["t2v", "i2v", "first_last", "full_ref"]),
   durationSec: z.number().positive(),
-  resolution: z.enum(["480p", "720p", "1080p"]).default("480p"),
+  aspectRatio: z.string().trim().min(1).max(32).optional(),
+  resolution: z.enum(["480p", "720p", "1080p", "4k"]).default("480p"),
   stage: z.enum(["draft", "final"]).default("draft"),
+  enableAudio: z.boolean().optional(),
+  noWatermark: z.boolean().optional(),
+  hdr: z.enum(["none", "hdr"]).optional(),
+  workflowId: z.string().trim().min(1).max(120).optional(),
+  seed: z.number().int().optional(),
   positivePrompt: z.string().min(1),
   negativePrompt: z.string().optional(),
   referenceBindings: z.record(z.string(), z.string()),

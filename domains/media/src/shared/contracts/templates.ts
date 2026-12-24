@@ -26,6 +26,10 @@ const VIDEO_CATEGORY_ALIASES = {
   documentary: "cultural_explainer",
   cultural: "cultural_explainer",
   explainer: "tech_explainer",
+  mv: "music_video",
+  beat_sync_mv: "music_video",
+  audio_mv: "music_video",
+  music_mv: "music_video",
 } as const;
 
 export const VideoCategorySchema = normalizedEnum(
@@ -39,6 +43,7 @@ export const VideoCategorySchema = normalizedEnum(
     "narrative_story",
     "cultural_explainer",
     "cinematic_short",
+    "music_video",
   ],
   VIDEO_CATEGORY_ALIASES,
 );
@@ -224,6 +229,28 @@ export const VideoColorGradeSchema = z.object({
 });
 export type VideoColorGrade = z.infer<typeof VideoColorGradeSchema>;
 
+export const VideoSubclipSchema = z.object({
+  trimStartSec: z.number().min(0).max(3600),
+  trimEndSec: z.number().positive().max(3600).optional(),
+  durationInFrames: z.number().int().min(4).max(3600),
+  cropRect: NormalizedCropRectSchema.optional(),
+  focalPoint: NormalizedFocalPointSchema.optional(),
+  playbackRate: z.number().min(0.25).max(4).optional(),
+  zoomPunch: z.number().min(0).max(0.3).optional(),
+  flashOnCut: z.boolean().optional(),
+});
+export type VideoSubclip = z.infer<typeof VideoSubclipSchema>;
+
+export const VideoBeatImpactSchema = z.object({
+  enabled: z.boolean().default(true),
+  zoomPunch: z.number().min(0).max(0.25).optional(),
+  flashOpacity: z.number().min(0).max(0.6).optional(),
+  rgbSplitPx: z.number().min(0).max(24).optional(),
+  shakePx: z.number().min(0).max(32).optional(),
+  useAudioEnergy: z.boolean().optional(),
+});
+export type VideoBeatImpact = z.infer<typeof VideoBeatImpactSchema>;
+
 export const VideoClipPropsSchema = z.object({
   kicker: z.string().max(60).optional(),
   title: z.string().max(100).optional(),
@@ -239,6 +266,8 @@ export const VideoClipPropsSchema = z.object({
   cropRect: NormalizedCropRectSchema.optional(),
   focalPoint: NormalizedFocalPointSchema.optional(),
   playbackRate: z.number().min(0.25).max(4).default(1),
+  subclips: z.array(VideoSubclipSchema).max(32).optional(),
+  beatImpact: VideoBeatImpactSchema.optional(),
   muted: z.boolean().default(true),
   volume: z.number().min(0).max(2).default(1),
   fit: z.enum(["cover", "contain"]).default("cover"),
@@ -284,6 +313,7 @@ export const COMPONENT_CATALOG: ComponentCatalogItem[] = [
       "narrative_story",
       "cinematic_short",
       "cultural_explainer",
+      "music_video",
     ],
     description:
       "Bold opening or section title card with kicker, animated headline, subtitle, and highlight pills.",
@@ -855,6 +885,44 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
         durationInFrames: 90,
         beatIntent: "payoff",
         props: { kicker: "THE REPAIR", headline: "Gold powder coats the lacquer seams." },
+      },
+    ],
+  },
+  {
+    id: "tpl-music-video",
+    name: "Beat-Sync Music Video (16:9)",
+    category: "music_video",
+    track: "component_hybrid",
+    theme: "obsidian-editorial",
+    aspect: "16:9",
+    fps: 24,
+    description:
+      "Audio-first beat-sync MV starter with 0–3s cold-open hook, drop escalation, and payoff beat slots.",
+    primaryComponent: "video_clip",
+    sampleShots: [
+      {
+        id: "cold-open",
+        title: "Cold Open",
+        componentId: "title_card",
+        durationInFrames: 64,
+        beatIntent: "hook",
+        props: {
+          kicker: "COLD OPEN",
+          headline: "Hit the focal image on frame one.",
+          alignment: "center",
+        },
+      },
+      {
+        id: "drop-hit",
+        title: "Chorus Drop",
+        componentId: "title_card",
+        durationInFrames: 48,
+        beatIntent: "drop",
+        props: {
+          kicker: "DROP",
+          headline: "Escalate pace and visual energy on the drop.",
+          alignment: "center",
+        },
       },
     ],
   },

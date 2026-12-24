@@ -1,13 +1,34 @@
 import { z } from "zod";
+import { DiffusionReusableParamsSchema } from "../../../../../platform/contracts/diffusionDefaults.js";
 import {
+  type BeatSyncEvent,
+  BeatSyncEventSchema,
   CameraDirectionSchema,
   ColorDirectionSchema,
+  type MusicSection,
+  type MusicSectionRole,
+  MusicSectionRoleSchema,
+  MusicSectionSchema,
+  type OpeningPlan,
+  OpeningPlanSchema,
   PromptBeatIntentSchema,
   PromptShotScaleSchema,
   SceneDetailEnrichmentSchema,
   VideoCameraMoveSchema,
   VideoVisualDriverSchema,
 } from "../../../../../platform/contracts/prompt.js";
+
+export {
+  type BeatSyncEvent,
+  BeatSyncEventSchema,
+  type MusicSection,
+  type MusicSectionRole,
+  MusicSectionRoleSchema,
+  MusicSectionSchema,
+  type OpeningPlan,
+  OpeningPlanSchema,
+};
+
 import { ProjectIdSchema, ShotIdSchema } from "./ids.js";
 import { StyleBibleSchema } from "./promptBlueprint.js";
 import { ReferenceArtifactSchema, VisualComparisonReportSchema } from "./reference.js";
@@ -31,7 +52,18 @@ export const ASPECT_DIMENSIONS: Record<AspectPreset, { width: number; height: nu
 };
 
 export const TransitionTypeSchema = normalizedEnum(
-  ["cut", "fade", "slide_left", "zoom", "whip_pan", "flash_cut", "wipe_ink"],
+  [
+    "cut",
+    "fade",
+    "slide_left",
+    "zoom",
+    "whip_pan",
+    "flash_cut",
+    "wipe_ink",
+    "curtain",
+    "iris",
+    "steam_cloud",
+  ],
   {
     none: "cut",
     hard_cut: "cut",
@@ -40,6 +72,11 @@ export const TransitionTypeSchema = normalizedEnum(
     crossfade: "fade",
     cross_dissolve: "fade",
     wipe: "wipe_ink",
+    curtain_wipe: "curtain",
+    circle_iris: "iris",
+    iris_wipe: "iris",
+    steam: "steam_cloud",
+    cloud_wipe: "steam_cloud",
   },
 );
 export type TransitionType = z.infer<typeof TransitionTypeSchema>;
@@ -116,13 +153,66 @@ export const AudioSilenceRangeSchema = z.object({
 });
 export type AudioSilenceRange = z.infer<typeof AudioSilenceRangeSchema>;
 
+export const BpmCandidateSchema = z.object({
+  bpm: z.number().positive(),
+  confidence: z.number().min(0).max(1),
+  ratioLabel: z.string().min(1).max(32).optional(),
+});
+export type BpmCandidate = z.infer<typeof BpmCandidateSchema>;
+
+export const AudioMasteringModeSchema = z.enum(["auto", "broadcast_lufs14", "music_preserve"]);
+export type AudioMasteringMode = z.infer<typeof AudioMasteringModeSchema>;
+
+export const UnifiedLookPresetSchema = z.enum([
+  "none",
+  "film_warm",
+  "cinema_noir",
+  "dreamy_halation",
+  "neon_cyber",
+  "papercraft_grain",
+]);
+export type UnifiedLookPreset = z.infer<typeof UnifiedLookPresetSchema>;
+
+export const AudioFrameEnergyEnvelopeSchema = z.object({
+  fps: z.number().int().min(15).max(60),
+  kick: z.array(z.number().min(0).max(1)).max(24000),
+  vocal: z.array(z.number().min(0).max(1)).max(24000),
+  hihat: z.array(z.number().min(0).max(1)).max(24000),
+  rms: z.array(z.number().min(0).max(1)).max(24000),
+});
+export type AudioFrameEnergyEnvelope = z.infer<typeof AudioFrameEnergyEnvelopeSchema>;
+
+export const VisualBibleLockSchema = z.object({
+  locked: z.boolean().default(true),
+  identityTruthRefId: z.string().min(1).max(64).optional(),
+  styleReferenceRefId: z.string().min(1).max(64).optional(),
+  characterDescription: z.string().max(600).optional(),
+  worldStyleNotes: z.string().max(600).optional(),
+  colorPaletteHex: z
+    .array(z.string().regex(/^#[0-9a-fA-F]{6}$/))
+    .max(8)
+    .optional(),
+  allowUnanchoredT2v: z.boolean().default(false),
+  lockedAt: z.string().optional(),
+});
+export type VisualBibleLock = z.infer<typeof VisualBibleLockSchema>;
+
 export const AudioAnalysisSchema = z.object({
   assetId: z.string().min(1),
   durationSec: z.number().positive(),
   fps: z.number().int().min(15).max(60),
   estimatedBpm: z.number().nonnegative(),
+  bpmConfidence: z.number().min(0).max(1).optional(),
+  bpmCandidates: z.array(BpmCandidateSchema).optional(),
+  beatPhaseSec: z.number().nonnegative().optional(),
+  beatGridFrames: z.array(z.number().int().nonnegative()).optional(),
+  analysisMethod: z.string().min(1).max(64).optional(),
   beatFrames: z.array(z.number().int().nonnegative()),
   dropFrames: z.array(z.number().int().nonnegative()),
+  sections: z.array(MusicSectionSchema).max(32).optional(),
+  frameEnergyEnvelope: AudioFrameEnergyEnvelopeSchema.optional(),
+  integratedLufs: z.number().optional(),
+  audioMasteringRecommendation: z.enum(["broadcast_lufs14", "music_preserve"]).optional(),
   silenceRanges: z.array(AudioSilenceRangeSchema),
   analysisRelativePath: z.string().min(1),
 });
@@ -131,6 +221,19 @@ export type AudioAnalysis = z.infer<typeof AudioAnalysisSchema>;
 const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const ColorGradientPairSchema = z.tuple([HexColorSchema, HexColorSchema]);
 
+export const SubtitleBackdropPresetSchema = z.enum(["none", "ticket", "ribbon", "glass_pill"]);
+export type SubtitleBackdropPreset = z.infer<typeof SubtitleBackdropPresetSchema>;
+
+export const SubtitleEditCorrectionSchema = z.object({
+  from: z.string().min(1).max(80),
+  to: z.string().min(1).max(80),
+  triggerOffsetFrames: z.number().int().nonnegative().default(6),
+  badge: z.string().max(40).optional(),
+  strikeColor: HexColorSchema.optional(),
+  replacementColor: HexColorSchema.optional(),
+});
+export type SubtitleEditCorrection = z.infer<typeof SubtitleEditCorrectionSchema>;
+
 export const SubtitleSpanSchema = z.object({
   text: z.string().min(1).max(240),
   tone: z.string().min(1).max(32).optional(),
@@ -138,6 +241,7 @@ export const SubtitleSpanSchema = z.object({
   gradient: ColorGradientPairSchema.optional(),
   scale: z.number().min(0.75).max(2.2).optional(),
   bold: z.boolean().optional(),
+  strike: z.boolean().optional(),
 });
 export type SubtitleSpan = z.infer<typeof SubtitleSpanSchema>;
 
@@ -149,6 +253,9 @@ export const SubtitleCueSchema = z.object({
   position: z.enum(["bottom", "center", "top"]).optional(),
   scale: z.number().min(0.75).max(2.2).optional(),
   kicker: z.string().max(160).optional(),
+  backdropPreset: SubtitleBackdropPresetSchema.optional(),
+  karaokeSweep: z.boolean().optional(),
+  editCorrection: SubtitleEditCorrectionSchema.optional(),
 });
 export type SubtitleCue = z.infer<typeof SubtitleCueSchema>;
 
@@ -179,6 +286,11 @@ export const SubtitleStyleSchema = z.object({
   textShadow: z.string().max(200).optional(),
   letterSpacing: z.string().max(24).optional(),
   fontWeight: z.number().int().min(300).max(900).optional(),
+  backdropPreset: SubtitleBackdropPresetSchema.optional(),
+  karaokeSweep: z.boolean().optional(),
+  karaokeHighlightColor: HexColorSchema.optional(),
+  karaokeBaseColor: HexColorSchema.optional(),
+  accentStripeColor: HexColorSchema.optional(),
 });
 export type SubtitleStyle = z.infer<typeof SubtitleStyleSchema>;
 
@@ -266,6 +378,10 @@ const ShotBaseSchema = z.object({
   subtitleStyleOverride: SubtitleStyleSchema.optional(),
   voiceConfig: VoiceConfigSchema.optional(),
   timingMode: TimingModeSchema.optional(),
+  sectionId: z.string().min(1).max(64).optional(),
+  sectionRole: MusicSectionRoleSchema.optional(),
+  beatEvents: z.array(BeatSyncEventSchema).max(64).optional(),
+  singleViewStyle: z.boolean().optional(),
   sceneGroup: z.string().min(1).max(64).optional(),
   metaPrompt: z.string().max(2000).optional(),
   place: z.string().min(1).max(160).optional(),
@@ -279,6 +395,7 @@ const ShotBaseSchema = z.object({
   beatIntent: BeatIntentSchema.optional(),
   impactProfile: ShotImpactProfileSchema.optional(),
   visualDriver: VisualDriverSchema.optional(),
+  diffusionParams: DiffusionReusableParamsSchema.optional(),
   referenceId: z.string().min(1).max(64).optional(),
   endReferenceId: z.string().min(1).max(64).optional(),
   tensionReferenceId: z.string().min(1).max(64).optional(),
@@ -326,10 +443,24 @@ export const StoryboardSchema = z
     sansFontAssetId: z.string().min(1).max(64).optional(),
     monoFontAssetId: z.string().min(1).max(64).optional(),
     backgroundAudioAssetId: z.string().min(1).optional(),
+    lyricsAssetId: z.string().min(1).max(64).optional(),
+    lyricStylePreset: z.enum(["paper_ticket", "karaoke_poster", "verse_clean"]).optional(),
     backgroundAudioLoop: z.boolean().optional(),
     backgroundAudioVolume: z.number().min(0).max(2).optional(),
     backgroundAudioDuckingDb: z.number().min(-40).max(0).optional(),
     timingMode: TimingModeSchema.optional(),
+    audioMasteringMode: AudioMasteringModeSchema.optional(),
+    lutId: z.string().min(1).max(64).optional(),
+    lookPreset: UnifiedLookPresetSchema.optional(),
+    lookIntensity: z.number().min(0).max(1).optional(),
+    openingPlan: OpeningPlanSchema.optional(),
+    singleViewStyle: z.boolean().optional(),
+    beatBpm: z.number().positive().max(400).optional(),
+    beatPhaseSec: z.number().min(0).max(60).optional(),
+    beatFrames: z.array(z.number().int().nonnegative()).max(4000).optional(),
+    musicSections: z.array(MusicSectionSchema).max(32).optional(),
+    audioEnergyEnvelope: AudioFrameEnergyEnvelopeSchema.optional(),
+    visualBibleLock: VisualBibleLockSchema.optional(),
     musicTracks: z.array(MusicTrackSchema).max(16).optional(),
     audioDuckingCues: z.array(AudioDuckingCueSchema).max(64).optional(),
     sfxCues: z.array(SfxCueSchema).max(300).optional(),
@@ -337,6 +468,7 @@ export const StoryboardSchema = z
     showProgressBar: z.boolean().optional(),
     subtitleStyle: SubtitleStyleSchema.optional(),
     styleBible: StyleBibleSchema.optional(),
+    diffusionDefaults: DiffusionReusableParamsSchema.optional(),
     antiDriftNegatives: z.array(z.string().min(1).max(160)).max(32).optional(),
     shots: z.array(ShotSchema).min(1).max(120),
   })
@@ -529,6 +661,7 @@ export const ProjectStateSchema = z.object({
   shotRenders: z.record(z.string(), RenderArtifactRecordSchema).default({}),
   shotStills: z.record(z.string(), RenderArtifactRecordSchema).default({}),
   latestFinalRender: RenderArtifactRecordSchema.optional(),
+  visualBibleLock: VisualBibleLockSchema.optional(),
   references: z.array(ReferenceArtifactSchema).default([]),
   comparisons: z.array(VisualComparisonReportSchema).default([]),
   latestQcId: z.string().optional(),

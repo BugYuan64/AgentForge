@@ -43,6 +43,18 @@ def parse_args() -> argparse.Namespace:
         default=True,
         help="Enable or disable Silero VAD filter (--vad-filter / --no-vad-filter; enabled by default).",
     )
+    parser.add_argument(
+        "--separate-vocals",
+        action="store_true",
+        default=False,
+        help="Opt-in vocal separation using local demucs CLI if installed on PATH. Never downloads models automatically.",
+    )
+    parser.add_argument(
+        "--music-mode",
+        action="store_true",
+        default=False,
+        help="Relax VAD filtering for sung vocals with background music and emit music-mode guidance warnings.",
+    )
     return parser.parse_args()
 
 
@@ -70,57 +82,114 @@ def main() -> int:
         sys.stderr.write(f"Input file not found: {input_path}\n")
         return 2
 
+    warnings: list[str] = []
+    transcribe_input = input_path
+    temp_demucs_dir: Path | None = None
+    if args.separate_vocals:
+        import shutil
+        import subprocess
+        import tempfile
+
+        demucs_bin = shutil.which("demucs")
+        if not demucs_bin:
+            warnings.append(
+                "Requested --separate-vocals, but 'demucs' is not installed on PATH. Proceeding on mixed audio; prefer importing .lrc/.srt lyrics via audio_manage(action='import_lyrics')."
+            )
+        else:
+            temp_demucs_dir = Path(tempfile.mkdtemp(prefix="vc-demucs-"))
+            try:
+                proc = subprocess.run(
+                    [demucs_bin, "--two-stems=vocals", "-o", str(temp_demucs_dir), str(input_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                    check=False,
+                )
+                vocals_matches = list(temp_demucs_dir.rglob("vocals.wav"))
+                if proc.returncode == 0 and vocals_matches:
+                    transcribe_input = vocals_matches[0]
+                else:
+                    warnings.append(
+                        f"demucs vocal separation did not produce vocals.wav (exit {proc.returncode}); falling back to mixed audio."
+                    )
+            except Exception as exc:
+                warnings.append(f"demucs vocal separation failed ({exc}); falling back to mixed audio.")
+
+    effective_vad = False if args.music_mode else args.vad_filter
+    if args.music_mode and str(args.model).lower() in {"tiny", "base"}:
+        warnings.append(
+            f"music_mode enabled with Whisper '{args.model}' model: accuracy on vocal music with BGM is limited. Prefer audio_manage(action='import_lyrics') with .lrc/.srt or a larger model ('small'/'medium') with vocal separation."
+        )
+
     model = faster_whisper.WhisperModel(
         args.model,
         device=args.device,
         compute_type=args.compute_type,
     )
-    segments, info = model.transcribe(
-        str(input_path),
-        language=args.language,
-        word_timestamps=True,
-        vad_filter=args.vad_filter,
-    )
-
-    captions: list[dict[str, object]] = []
-    segment_records: list[dict[str, object]] = []
-
-    for seg in segments:
-        seg_start_ms = max(0, int(round(seg.start * 1000)))
-        seg_end_ms = max(seg_start_ms + 1, int(round(seg.end * 1000)))
-        segment_records.append(
-            {
-                "text": seg.text.strip(),
-                "startMs": seg_start_ms,
-                "endMs": seg_end_ms,
-            }
+    try:
+        segments, info = model.transcribe(
+            str(transcribe_input),
+            language=args.language,
+            word_timestamps=True,
+            vad_filter=effective_vad,
         )
-        words = getattr(seg, "words", None) or []
-        if words:
-            for idx, word in enumerate(words):
-                w_start = max(0, int(round(word.start * 1000)))
-                w_end = max(w_start + 1, int(round(word.end * 1000)))
-                raw_text = word.word
-                text = raw_text if (idx > 0 or raw_text.startswith(" ")) else raw_text.lstrip()
-                captions.append(
-                    {
-                        "text": text,
-                        "startMs": w_start,
-                        "endMs": w_end,
-                        "timestampMs": int(round((w_start + w_end) / 2)),
-                        "confidence": round(float(getattr(word, "probability", 1.0)), 4),
-                    }
-                )
-        elif seg.text.strip():
-            captions.append(
+
+        captions: list[dict[str, object]] = []
+        segment_records: list[dict[str, object]] = []
+
+        for seg in segments:
+            seg_start_ms = max(0, int(round(seg.start * 1000)))
+            seg_end_ms = max(seg_start_ms + 1, int(round(seg.end * 1000)))
+            segment_records.append(
                 {
                     "text": seg.text.strip(),
                     "startMs": seg_start_ms,
                     "endMs": seg_end_ms,
-                    "timestampMs": int(round((seg_start_ms + seg_end_ms) / 2)),
-                    "confidence": 1.0,
                 }
             )
+            words = getattr(seg, "words", None) or []
+            if words:
+                for idx, word in enumerate(words):
+                    w_start = max(0, int(round(word.start * 1000)))
+                    w_end = max(w_start + 1, int(round(word.end * 1000)))
+                    raw_text = word.word
+                    text = raw_text if (idx > 0 or raw_text.startswith(" ")) else raw_text.lstrip()
+                    captions.append(
+                        {
+                            "text": text,
+                            "startMs": w_start,
+                            "endMs": w_end,
+                            "timestampMs": int(round((w_start + w_end) / 2)),
+                            "confidence": round(float(getattr(word, "probability", 1.0)), 4),
+                        }
+                    )
+            elif seg.text.strip():
+                captions.append(
+                    {
+                        "text": seg.text.strip(),
+                        "startMs": seg_start_ms,
+                        "endMs": seg_end_ms,
+                        "timestampMs": int(round((seg_start_ms + seg_end_ms) / 2)),
+                        "confidence": 1.0,
+                    }
+                )
+    finally:
+        if temp_demucs_dir is not None:
+            import shutil
+
+            shutil.rmtree(temp_demucs_dir, ignore_errors=True)
+
+    duration_sec = round(float(getattr(info, "duration", 0.0)), 3)
+    avg_conf = (
+        sum(float(c["confidence"]) for c in captions) / len(captions) if captions else 0.0
+    )
+    sparse_output = duration_sec >= 8.0 and len(captions) <= max(4, int(duration_sec / 6.0))
+    if (str(args.model).lower() in {"tiny", "base"} and (avg_conf < 0.5 or sparse_output)) or (
+        captions and avg_conf < 0.4
+    ):
+        warnings.append(
+            f"Low ASR confidence ({avg_conf:.2f}) or sparse tokens ({len(captions)} in {duration_sec:.1f}s). For songs/BGM, Whisper '{args.model}' degrades sharply; import .lrc/.srt via audio_manage(action='import_lyrics') or use 'small'/'medium' with --separate-vocals."
+        )
 
     payload = {
         "ok": True,
@@ -128,7 +197,11 @@ def main() -> int:
         "model": args.model,
         "language": getattr(info, "language", args.language),
         "languageProbability": round(float(getattr(info, "language_probability", 1.0)), 4),
-        "durationSec": round(float(getattr(info, "duration", 0.0)), 3),
+        "durationSec": duration_sec,
+        "averageConfidence": round(avg_conf, 4),
+        "musicMode": bool(args.music_mode),
+        "vocalsSeparated": transcribe_input != input_path,
+        "warnings": warnings,
         "captions": captions,
         "segments": segment_records,
     }
@@ -138,7 +211,18 @@ def main() -> int:
         out_path = Path(args.output).resolve()
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(serialized + "\n", encoding="utf-8")
-        sys.stdout.write(json.dumps({"ok": True, "outputPath": str(out_path), "captionCount": len(captions)}) + "\n")
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "ok": True,
+                    "outputPath": str(out_path),
+                    "captionCount": len(captions),
+                    "warnings": warnings,
+                },
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
     else:
         sys.stdout.write(serialized + "\n")
     return 0

@@ -32,12 +32,12 @@ import { scaffoldResourceEntry, validateResourceLibrary } from "../shared/resour
 import { defaultTtsProviderRegistry } from "../shared/ttsRegistry.js";
 import { compareShotWithReference } from "../shared/visualCompare.js";
 import { VideoWorkspace } from "../shared/workspace.js";
+import { detectLocalAgents } from "../workers/discovery.js";
+import { PipelineOrchestrator } from "../workers/orchestrator.js";
 import { parseCsvRows, runBatchRender } from "./batch.js";
 import { cleanupProjectBuild, clearCache } from "./cleanup.js";
 import { writeCustomShot, writeSharedShotModule } from "./customShotSandbox.js";
 import { type EvalExecutionMode, runBenchmarkSuite } from "./eval/runner.js";
-import { detectLocalAgents } from "./orchestration/discovery.js";
-import { PipelineOrchestrator } from "./orchestration/orchestrator.js";
 import { QcVerifier } from "./qc.js";
 import { ANIMATION_PRIMITIVES_CATALOG } from "./remotion/primitives/index.js";
 import { VideoRenderer } from "./renderer.js";

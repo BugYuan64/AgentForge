@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { analyzeTemporalMetricsSync } from "../shared/clipVerify.js";
 import {
+  type CrossShotStyleDrift,
   computeShotTimeline,
   type MediaProbe,
   type QcCheckResult,
@@ -11,6 +12,7 @@ import {
   type QcShowResult,
   type Shot,
   type Storyboard,
+  type TripleReviewSheets,
   totalStoryboardFrames,
 } from "../shared/contracts/index.js";
 import { sha256File, shortId } from "../shared/hash.js";
@@ -76,6 +78,117 @@ export function detectBlackFrames(videoPath: string, durationSec: number): numbe
   return detectedRatio(output, /black_duration:\s*([\d.eE+-]+)/g, durationSec);
 }
 
+export function measureOpeningHookActivity(videoPath: string, durationSec: number, _fps: number) {
+  const winSec = Math.min(3, durationSec);
+  if (!(winSec > 0)) throw new Error("Opening hook measurement requires a positive duration");
+
+  const sampleFps = 2;
+  const width = 160;
+  const height = 90;
+  const frameBytes = width * height * 3;
+  const result = spawnSync(
+    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-loglevel",
+      "error",
+      "-i",
+      path.resolve(videoPath),
+      "-map",
+      "0:v:0",
+      "-t",
+      String(winSec),
+      "-vf",
+      `fps=${sampleFps},scale=${width}:${height}:flags=area`,
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "pipe:1",
+    ],
+    {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 1024 * 1024,
+    },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `FFmpeg exited with ${result.signal ?? result.status}: ${result.stderr.toString("utf8").trim()}`,
+    );
+  }
+
+  const frames = result.stdout;
+  const sampledFrames = Math.floor(frames.length / frameBytes);
+  if (sampledFrames === 0) throw new Error("FFmpeg returned no opening frames");
+
+  const firstSecondFrames = Math.min(sampledFrames, sampleFps);
+  let blackPixels = 0;
+  for (let offset = 0; offset < firstSecondFrames * frameBytes; offset += 3) {
+    // Scale the Rec. 709 coefficients by 10,000 to keep the cutoff exact.
+    const luma = 2126 * frames[offset]! + 7152 * frames[offset + 1]! + 722 * frames[offset + 2]!;
+    if (luma < 18 * 10000) blackPixels++;
+  }
+
+  let deltaSum = 0;
+  let stillRun = 0;
+  let maxStillRun = 0;
+  for (let frame = 1; frame < sampledFrames; frame++) {
+    const start = frame * frameBytes;
+    let channelDeltaSum = 0;
+    for (let offset = start; offset < start + frameBytes; offset++) {
+      channelDeltaSum += Math.abs(frames[offset]! - frames[offset - frameBytes]!);
+    }
+    const delta = channelDeltaSum / frameBytes;
+    deltaSum += delta;
+    stillRun = delta < 2 ? stillRun + 1 : 0;
+    maxStillRun = Math.max(maxStillRun, stillRun);
+  }
+
+  return {
+    opening1sBlackRatio: blackPixels / (firstSecondFrames * width * height),
+    opening3sMeanDelta: sampledFrames > 1 ? deltaSum / (sampledFrames - 1) : 0,
+    maxStillRunSec: maxStillRun / sampleFps,
+    sampledFrames,
+  };
+}
+
+export function evaluateBeatCutAlignment(storyboard: Storyboard) {
+  const { beatFrames, category, fps, timingMode } = storyboard;
+  if (
+    (timingMode !== "music_beats" && category !== "music_video") ||
+    !beatFrames ||
+    beatFrames.length < 4 ||
+    storyboard.shots.length < 2
+  ) {
+    return undefined;
+  }
+
+  const errorsMs = computeShotTimeline(storyboard)
+    .slice(1)
+    .map(({ startFrame }) => {
+      let deltaFrames = Infinity;
+      for (const beatFrame of beatFrames) {
+        deltaFrames = Math.min(deltaFrames, Math.abs(startFrame - beatFrame));
+      }
+      return (deltaFrames / fps) * 1000;
+    })
+    .sort((a, b) => a - b);
+  const cutCount = errorsMs.length;
+  const middle = Math.floor(cutCount / 2);
+  const medianErrorMs =
+    cutCount % 2 === 0 ? (errorsMs[middle - 1]! + errorsMs[middle]!) / 2 : errorsMs[middle]!;
+  return {
+    cutCount,
+    medianErrorMs,
+    maxErrorMs: errorsMs[cutCount - 1]!,
+    within55msPct: (errorsMs.filter((error) => error <= 55).length / cutCount) * 100,
+    passed: medianErrorMs <= 55,
+  };
+}
+
 export function detectSilenceRatio(videoPath: string, durationSec: number): number {
   if (!(durationSec > 0)) return 0;
   const output = runFfmpeg(
@@ -108,32 +221,90 @@ export function measureAudioLoudness(
 }
 
 const dynamicCameraMoves = new Set(["orbit", "crane", "whip_pan", "crash_zoom", "handheld"]);
+const explicitComplexMotionCue = /3d|\b(?:physics|cloth|fluid)\b|物理|布料|流体/i;
 const complexMotionCue =
-  /\b(?:3d|blender|flight|flythrough|particle|physics|bezier|spline|trajectory|cloth|fluid)\b|飞行|粒子|物理|轨迹|曲线|3D/i;
+  /\b(?:blender|flight|flythrough|particle|bezier|spline|trajectory)\b|飞行|粒子|轨迹|曲线/i;
 
 export function classifyShotMotionRisk(shot: Shot): {
   level: "high" | "standard";
   reasons: string[];
 } {
   const reasons: string[] = [];
+  let score = 0;
   if (
     shot.visualDriver === "diffusion_i2v" ||
     shot.visualDriver === "diffusion_first_last" ||
     shot.visualDriver === "diffusion_t2v"
   ) {
     reasons.push("diffusion_motion");
+    score += 1;
   }
   if (shot.kind === "template" && shot.componentId === "model_3d_showcase") {
     reasons.push("3d_showcase_motion");
+    score += 2;
   }
   const moves = [shot.cameraMove, shot.cameraDirection?.cameraMove];
   if (moves.some((move) => move && dynamicCameraMoves.has(move))) {
     reasons.push("dynamic_camera_move");
+    score += 2;
   }
-  if (complexMotionCue.test([shot.title, shot.notes, shot.metaPrompt].join(" "))) {
+  const motionText = [shot.title, shot.notes, shot.metaPrompt].join(" ");
+  const explicitMotion = explicitComplexMotionCue.test(motionText);
+  if (explicitMotion || complexMotionCue.test(motionText)) {
     reasons.push("complex_motion_cue");
+    score += explicitMotion ? 2 : 1.5;
   }
-  return { level: reasons.length ? "high" : "standard", reasons };
+  if (
+    (shot.impactProfile?.energy ?? 0) >= 4 &&
+    (score > 0 ||
+      shot.visualDriver === "plate_animated" ||
+      shot.visualDriver === "diffusion_full_ref")
+  ) {
+    reasons.push("high_impact_energy");
+    score += 1;
+  }
+  return { level: score >= 2 ? "high" : "standard", reasons };
+}
+
+export function filterSpikesOutsideCutWindows(
+  spikeTimestampsSec: readonly number[],
+  storyboard: Storyboard,
+  fps: number,
+): { unexpected: number[]; masked: number[]; maskedBeatImpacts: number[] } {
+  const timeline = computeShotTimeline(storyboard);
+  const cutWindows = timeline.slice(1).map(({ shot, startFrame, overlapWithPrev }) => {
+    const hasFlashOrWhipEdge = shot.transition === "flash_cut" || shot.transition === "whip_pan";
+    return {
+      startSec: (startFrame - (hasFlashOrWhipEdge ? 3 : 2)) / fps,
+      endSec: (startFrame + Math.max(overlapWithPrev + 2, hasFlashOrWhipEdge ? 4 : 2)) / fps,
+    };
+  });
+  const { beatFrames } = storyboard;
+  const impactWindows = beatFrames?.length
+    ? timeline
+        .filter(({ shot }) => shot.beatIntent === "drop" || (shot.impactProfile?.energy ?? 0) >= 4)
+        .map(({ shot, startFrame }) => ({
+          startSec: startFrame / fps,
+          endSec: (startFrame + shot.durationInFrames) / fps,
+        }))
+    : [];
+  const unexpected: number[] = [];
+  const masked: number[] = [];
+  const maskedBeatImpacts: number[] = [];
+  for (const timestamp of spikeTimestampsSec) {
+    const isCutSpike = cutWindows.some(
+      ({ startSec, endSec }) => timestamp >= startSec && timestamp <= endSec,
+    );
+    const isBeatImpact =
+      impactWindows.some(({ startSec, endSec }) => timestamp >= startSec && timestamp < endSec) &&
+      beatFrames?.some(
+        (frame) => timestamp >= (frame - 1.5) / fps && timestamp <= (frame + 1.5) / fps,
+      );
+    if (isCutSpike) masked.push(timestamp);
+    if (isBeatImpact) maskedBeatImpacts.push(timestamp);
+    if (!isCutSpike && !isBeatImpact) unexpected.push(timestamp);
+  }
+  return { unexpected, masked, maskedBeatImpacts };
 }
 
 function computeEvenSampleTimestamps(durationSec: number, fps: number, count: number): number[] {
@@ -187,6 +358,333 @@ export function computePerShotSampleTimestamps(
     const frame = visibleStart + Math.floor((visibleEnd - visibleStart) * 0.55);
     return Math.max(0, Math.min(frame / storyboard.fps, maxSafeSec));
   });
+}
+
+function sampleReviewShots(storyboard: Storyboard, durationSec: number) {
+  const timestamps = computePerShotSampleTimestamps(storyboard, durationSec);
+  const count = Math.min(16, timestamps.length);
+  return Array.from({ length: count }, (_, index) => {
+    const shotIndex =
+      count === timestamps.length
+        ? index
+        : Math.round((index * (timestamps.length - 1)) / (count - 1));
+    return { shotId: storyboard.shots[shotIndex]!.id, timestamp: timestamps[shotIndex]! };
+  });
+}
+
+function formatFrameSeek(timestamp: number): string {
+  return (Math.floor(timestamp * 1_000_000) / 1_000_000).toFixed(6);
+}
+
+function measureFrameStyle(videoPath: string, timestamp: number) {
+  const width = 64;
+  const height = 36;
+  const pixelCount = width * height;
+  const result = spawnSync(
+    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-loglevel",
+      "error",
+      "-ss",
+      formatFrameSeek(timestamp),
+      "-i",
+      path.resolve(videoPath),
+      "-frames:v",
+      "1",
+      "-vf",
+      `scale=${width}:${height}:flags=area`,
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgb24",
+      "pipe:1",
+    ],
+    { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0 || result.stdout.length !== pixelCount * 3) {
+    const detail = result.stderr.toString().trim() || "No complete RGB frame";
+    throw new Error(`Could not extract a style sample at ${timestamp.toFixed(3)}s: ${detail}`);
+  }
+
+  const luma = new Float64Array(pixelCount);
+  let saturationSum = 0;
+  let lumaSum = 0;
+  let lumaSquaredSum = 0;
+  let gradientSum = 0;
+  for (let index = 0; index < pixelCount; index++) {
+    const offset = index * 3;
+    const red = result.stdout[offset]!;
+    const green = result.stdout[offset + 1]!;
+    const blue = result.stdout[offset + 2]!;
+    const max = Math.max(red, green, blue);
+    if (max > 0) saturationSum += (max - Math.min(red, green, blue)) / max;
+
+    const value = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    luma[index] = value;
+    lumaSum += value;
+    lumaSquaredSum += value * value;
+    if (index % width > 0) gradientSum += Math.abs(value - luma[index - 1]!);
+    if (index >= width) gradientSum += Math.abs(value - luma[index - width]!);
+  }
+  return {
+    saturation: saturationSum / pixelCount,
+    contrast: Math.sqrt(Math.max(0, lumaSquaredSum / pixelCount - (lumaSum / pixelCount) ** 2)),
+    edgeDensity: gradientSum / (height * (width - 1) + width * (height - 1)),
+  };
+}
+
+export function measureCrossShotStyleDrift(
+  videoPath: string,
+  storyboard: Storyboard,
+  durationSec: number,
+): CrossShotStyleDrift | undefined {
+  if (storyboard.shots.length < 3 || !(durationSec > 0)) return undefined;
+
+  const samples = sampleReviewShots(storyboard, durationSec).map(({ shotId, timestamp }) => ({
+    shotId,
+    ...measureFrameStyle(videoPath, timestamp),
+  }));
+  const median = (metric: "saturation" | "contrast" | "edgeDensity") => {
+    const values = samples.map((sample) => sample[metric]).sort((a, b) => a - b);
+    const middle = Math.floor(values.length / 2);
+    return (values[Math.floor((values.length - 1) / 2)]! + values[middle]!) / 2;
+  };
+  const medianSaturation = median("saturation");
+  const medianContrast = median("contrast");
+  const medianEdgeDensity = median("edgeDensity");
+  const outlierShotIds: string[] = [];
+  let maxDriftScore = 0;
+  for (const { shotId, saturation, contrast, edgeDensity } of samples) {
+    const score = Math.hypot(
+      (saturation - medianSaturation) / Math.max(0.12, medianSaturation * 0.4),
+      (contrast - medianContrast) / Math.max(12, medianContrast * 0.45),
+      (edgeDensity - medianEdgeDensity) / Math.max(2.5, medianEdgeDensity * 0.5),
+    );
+    if (score >= 2.8) outlierShotIds.push(shotId);
+    maxDriftScore = Math.max(maxDriftScore, score);
+  }
+  const round = (value: number) => Number(value.toFixed(3));
+  return {
+    sampledShotIds: samples.map(({ shotId }) => shotId),
+    outlierShotIds,
+    maxDriftScore: round(maxDriftScore),
+    medianContrast: round(medianContrast),
+    medianSaturation: round(medianSaturation),
+    medianEdgeDensity: round(medianEdgeDensity),
+    passed: outlierShotIds.length === 0,
+  };
+}
+
+function extractSheetAtTimestamps(
+  videoPath: string,
+  outDir: string,
+  sheetName: string,
+  timestampsSec: number[],
+  cols: number,
+  rows: number,
+  prefix: string,
+): string {
+  const input = path.resolve(videoPath);
+  const outputDir = path.resolve(outDir);
+  fs.mkdirSync(outputDir, { recursive: true });
+  const tempFiles: string[] = [];
+  try {
+    timestampsSec.forEach((timestamp, index) => {
+      const filename = `${prefix}-${String(index + 1).padStart(2, "0")}.png`;
+      tempFiles.push(path.join(outputDir, filename));
+      runFfmpeg(
+        [
+          "-y",
+          "-ss",
+          formatFrameSeek(timestamp),
+          "-i",
+          input,
+          "-frames:v",
+          "1",
+          "-threads",
+          "1",
+          "-update",
+          "1",
+          filename,
+        ],
+        { cwd: outputDir },
+      );
+      if (!fs.existsSync(path.join(outputDir, filename))) {
+        throw new Error(`No video frame was found at ${timestamp.toFixed(3)}s`);
+      }
+    });
+    runFfmpeg(
+      [
+        "-y",
+        "-framerate",
+        "1",
+        "-start_number",
+        "1",
+        "-t",
+        String(timestampsSec.length),
+        "-i",
+        `${prefix}-%02d.png`,
+        "-vf",
+        `scale=480:-1:flags=lanczos,tile=${cols}x${rows}:color=0x232833`,
+        "-frames:v",
+        "1",
+        "-threads",
+        "1",
+        "-update",
+        "1",
+        sheetName,
+      ],
+      { cwd: outputDir },
+    );
+    const sheetPath = path.join(outputDir, sheetName);
+    if (!fs.existsSync(sheetPath)) {
+      throw new Error(`FFmpeg produced no review sheet: ${sheetName}`);
+    }
+    return sheetPath;
+  } finally {
+    for (const tmp of tempFiles) {
+      fs.rmSync(tmp, { force: true });
+    }
+  }
+}
+
+function findClimaxFrameRange(
+  storyboard: Storyboard,
+  fps: number,
+): { startFrame: number; endFrame: number } | undefined {
+  const timeline = computeShotTimeline(storyboard);
+  const musicSections = storyboard.musicSections ?? [];
+  const dropShots = timeline.flatMap(({ shot, startFrame }, index) => {
+    if (shot.beatIntent !== "drop") return [];
+    const endFrame = startFrame + shot.durationInFrames;
+    let meanRmsDb = -Infinity;
+    let targetEnergy = 0;
+    for (const section of musicSections) {
+      if (section.startFrame >= endFrame || section.endFrame <= startFrame) continue;
+      meanRmsDb = Math.max(meanRmsDb, section.meanRmsDb ?? -Infinity);
+      targetEnergy = Math.max(targetEnergy, section.targetEnergy ?? 0);
+    }
+    return [{ index, startFrame, endFrame, meanRmsDb, targetEnergy }];
+  });
+  const drop = dropShots.sort((a, b) =>
+    a.meanRmsDb === b.meanRmsDb
+      ? b.targetEnergy - a.targetEnergy || b.startFrame - a.startFrame
+      : b.meanRmsDb - a.meanRmsDb,
+  )[0];
+  if (drop) {
+    let { startFrame, endFrame } = drop;
+    const maxSpanFrames = Math.floor(fps * 4.5);
+    for (let index = drop.index - 1; index >= 0; index--) {
+      const { shot, startFrame: previousStart } = timeline[index]!;
+      if (shot.beatIntent !== "drop" || endFrame - previousStart > maxSpanFrames) break;
+      startFrame = previousStart;
+    }
+    for (let index = drop.index + 1; index < timeline.length; index++) {
+      const { shot, startFrame: nextStart } = timeline[index]!;
+      const nextEnd = nextStart + shot.durationInFrames;
+      if (shot.beatIntent !== "drop" || nextEnd - startFrame > maxSpanFrames) break;
+      endFrame = nextEnd;
+    }
+    return { startFrame, endFrame };
+  }
+
+  const climaxSection = musicSections
+    .filter(({ role }) => role === "drop" || role === "chorus")
+    .sort(
+      (a, b) =>
+        (b.targetEnergy ?? 0) - (a.targetEnergy ?? 0) ||
+        (b.meanRmsDb ?? -99) - (a.meanRmsDb ?? -99) ||
+        (b.lowBandMean ?? 0) - (a.lowBandMean ?? 0),
+    )[0];
+  if (climaxSection) return climaxSection;
+
+  const climaxEntry = timeline.find(
+    ({ shot }) => shot.beatIntent === "payoff" || shot.beatIntent === "escalation",
+  );
+  if (!climaxEntry) return undefined;
+  const { startFrame, shot } = climaxEntry;
+  return { startFrame, endFrame: startFrame + shot.durationInFrames };
+}
+
+export function extractTripleReviewSheets(
+  videoPath: string,
+  outDir: string,
+  storyboard: Storyboard,
+  durationSec: number,
+  relativeToDir?: string,
+): TripleReviewSheets {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    throw new Error("Triple review sheets require a positive video duration");
+  }
+  const fps = Math.max(1, storyboard.fps || 24);
+  const maxSafeSec = Math.max(0, durationSec - 1 / fps);
+  const baseDir = relativeToDir ?? outDir;
+  const rel = (abs: string) => relativeVideoPath(baseDir, abs);
+
+  // 1. Opening strip (0–3s, 6 evenly sampled frames in 6×1 row)
+  const openingEnd = Math.min(3.0, maxSafeSec);
+  const openingCount = 6;
+  const openingTimes = Array.from({ length: openingCount }, (_, index) =>
+    Math.min(maxSafeSec, (openingEnd * (index + 0.5)) / openingCount),
+  );
+  const openingAbs = extractSheetAtTimestamps(
+    videoPath,
+    outDir,
+    "opening-strip-0-3s.png",
+    openingTimes,
+    openingCount,
+    1,
+    "_opening",
+  );
+
+  // 2. Continuity sheet (per-shot representative frames, up to 16 in 4×N grid)
+  const continuityShots = sampleReviewShots(storyboard, durationSec);
+  const continuityTimes = continuityShots.map((item) => Math.min(maxSafeSec, item.timestamp));
+  const continuityCols = Math.min(4, Math.max(1, continuityTimes.length));
+  const continuityRows = Math.max(1, Math.ceil(continuityTimes.length / continuityCols));
+  const continuityAbs = extractSheetAtTimestamps(
+    videoPath,
+    outDir,
+    "continuity-sheet.png",
+    continuityTimes,
+    continuityCols,
+    continuityRows,
+    "_continuity",
+  );
+
+  // 3. Drop / climax strip (drop shots, music sections, narrative beats, or 60–85% window)
+  const climaxRange = findClimaxFrameRange(storyboard, fps);
+  const climaxStart = Math.max(
+    0,
+    Math.min(maxSafeSec, climaxRange ? climaxRange.startFrame / fps : durationSec * 0.6),
+  );
+  const climaxEnd = Math.max(
+    climaxStart,
+    Math.min(maxSafeSec, climaxRange ? climaxRange.endFrame / fps : durationSec * 0.85),
+  );
+  const climaxCount = 6;
+  const climaxSpan = Math.max(0, climaxEnd - climaxStart);
+  const climaxTimes = Array.from({ length: climaxCount }, (_, index) =>
+    Math.min(maxSafeSec, climaxStart + (climaxSpan * (index + 0.5)) / climaxCount),
+  );
+  const climaxAbs = extractSheetAtTimestamps(
+    videoPath,
+    outDir,
+    "drop-climax-strip.png",
+    climaxTimes,
+    climaxCount,
+    1,
+    "_climax",
+  );
+
+  return {
+    openingStripRelativePath: rel(openingAbs),
+    continuitySheetRelativePath: rel(continuityAbs),
+    dropClimaxStripRelativePath: rel(climaxAbs),
+  };
 }
 
 export function extractKeyframesAtTimestamps(
@@ -246,7 +744,7 @@ function extractFramesAndSheet(
   const filters = [
     selection && `select=${selection}`,
     "scale=640:-1:flags=lanczos",
-    `tile=${cols}x${rows}`,
+    `tile=${cols}x${rows}:color=0x232833`,
   ]
     .filter(Boolean)
     .join(",");
@@ -351,6 +849,7 @@ export class QcVerifier {
       durationToleranceSec?: number;
       sampleMode?: QcSampleMode;
       strictDelivery?: boolean;
+      includeTripleSheets?: boolean;
     },
   ): QcReport {
     const project = this.workspace.loadProject(projectId);
@@ -440,6 +939,48 @@ export class QcVerifier {
       `${probe.width} × ${probe.height}`,
       "Compare against the expected render dimensions",
     );
+    const referencedAssetIds = this.workspace.listReferencedAssetIds(projectId);
+    for (const { props } of storyboard.shots) {
+      for (const [key, value] of Object.entries(props)) {
+        if (typeof value === "string" && /[Aa]ssetId$/.test(key)) referencedAssetIds.add(value);
+      }
+    }
+    const minVideoHeight = Math.round(expectedHeight * 0.9);
+    const minImageHeight = Math.round(expectedHeight * 0.85);
+    const upscaledItems: string[] = [];
+    let inspectedCount = 0;
+    for (const asset of project.assets) {
+      if (!referencedAssetIds.has(asset.id) || (asset.kind !== "video" && asset.kind !== "image")) {
+        continue;
+      }
+      try {
+        const absPath = resolveContainedPath(projectDir, asset.relativePath);
+        if (!isFile(absPath)) continue;
+        let { width, height } = asset;
+        if (width === undefined || height === undefined) {
+          ({ width, height } = probeMedia(absPath));
+        }
+        if (!(height > 0)) continue;
+        inspectedCount++;
+        const minHeight = asset.kind === "video" ? minVideoHeight : minImageHeight;
+        if (height < minHeight) upscaledItems.push(`${asset.id} (${width}×${height})`);
+      } catch {
+        // Continue QC when a source cannot be resolved or probed.
+      }
+    }
+    if (inspectedCount > 0) {
+      addCheck(
+        "source_resolution_fidelity",
+        "Source resolution fidelity",
+        upscaledItems.length === 0,
+        `Video ≥ ${minVideoHeight}p, image ≥ ${minImageHeight}p for ${expectedWidth}×${expectedHeight}`,
+        upscaledItems.length > 0
+          ? `${upscaledItems.length} upscaled: ${upscaledItems.join(", ")}`
+          : `All ${inspectedCount} visual assets meet native resolution floor`,
+        `Regenerate final clips at ${expectedHeight}p or upscale plates via asset_manage(upscale_image) before strict delivery`,
+        strictDelivery ? "blocking" : "warning",
+      );
+    }
     addCheck(
       "fps_match",
       "Frame rate",
@@ -522,6 +1063,49 @@ export class QcVerifier {
       blackError ?? "Measured using FFmpeg blackdetect",
     );
 
+    if (!probeError && probe.durationSec >= 1.5) {
+      const expected = "≤25% black pixels in the first second and <1.5s still run";
+      try {
+        const opening = measureOpeningHookActivity(
+          videoPath,
+          probe.durationSec,
+          probe.fps || expectedFps,
+        );
+        addCheck(
+          "opening_hook_activity",
+          "Opening hook activity",
+          opening.opening1sBlackRatio <= 0.25 && opening.maxStillRunSec < 1.5,
+          expected,
+          `${(opening.opening1sBlackRatio * 100).toFixed(1)}% black, mean RGB delta ${opening.opening3sMeanDelta.toFixed(2)}, ${opening.maxStillRunSec.toFixed(1)}s max still run`,
+          `Sampled ${opening.sampledFrames} opening frames at 2 fps`,
+          "warning",
+        );
+      } catch (error) {
+        addCheck(
+          "opening_hook_activity",
+          "Opening hook activity",
+          false,
+          expected,
+          "Unavailable",
+          errorMessage(error),
+          "warning",
+        );
+      }
+    }
+
+    const alignment = evaluateBeatCutAlignment(storyboard);
+    if (alignment) {
+      addCheck(
+        "beat_cut_alignment",
+        "Beat cut alignment",
+        alignment.passed,
+        "Median cut error ≤55 ms",
+        `Median ${alignment.medianErrorMs.toFixed(1)} ms, max ${alignment.maxErrorMs.toFixed(1)} ms, ${alignment.within55msPct.toFixed(1)}% within 55 ms`,
+        `Measured ${alignment.cutCount} internal shot starts against storyboard beat frames`,
+        "warning",
+      );
+    }
+
     if (!probeError && probe.durationSec > 0) {
       try {
         const temporal = analyzeTemporalMetricsSync(
@@ -540,20 +1124,31 @@ export class QcVerifier {
             : "Measured using FFmpeg tblend+signalstats",
           "warning",
         );
-        // Multi-shot cuts trigger scdet legitimately; flag only abnormal diff spikes on full videos.
-        const multiShot = storyboard.shots.length > 1;
-        const jitterTriggered = multiShot
-          ? temporal.diffSpikeCount >= 2 && temporal.maxFrameDiff >= 60
-          : temporal.jitterAlert;
+        // The temporal analyzer reports timestamps rounded to milliseconds.
+        const spikeFps = probe.fps || expectedFps;
+        const { unexpected, masked, maskedBeatImpacts } = filterSpikesOutsideCutWindows(
+          temporal.diffSpikeTimestamps.map((time) => Math.round(time * spikeFps) / spikeFps),
+          storyboard,
+          spikeFps,
+        );
+        const jitterTriggered = unexpected.length >= 2;
+        const spikeTimes = `, unexpectedSpikes=${unexpected.length} [${unexpected.map((time) => time.toFixed(3)).join(", ")}]s, maskedCutSpikes=${masked.length} [${masked.map((time) => time.toFixed(3)).join(", ")}]s`;
+        const beatImpactStats =
+          maskedBeatImpacts.length > 0 ? `, maskedBeatImpacts=${maskedBeatImpacts.length}` : "";
+        const beatImpactMessage =
+          maskedBeatImpacts.length > 0
+            ? ` Masked ${maskedBeatImpacts.length} beat-impact spike(s).`
+            : "";
+        const jitterMessage = jitterTriggered
+          ? "Detected possible frame-jump jitter or Z-fighting spikes"
+          : "Measured using FFmpeg scdet+tblend";
         addCheck(
           "temporal_jitter",
           "Temporal jitter",
           !jitterTriggered,
-          multiShot ? "no extreme spikes across shots" : "no abrupt cuts or spikes",
-          `maxDiff=${temporal.maxFrameDiff}, spikes=${temporal.diffSpikeCount}, sceneChanges=${temporal.sceneChangeCount}`,
-          jitterTriggered
-            ? "Detected possible frame-jump jitter or Z-fighting spikes"
-            : "Measured using FFmpeg scdet+tblend",
+          "fewer than 2 unexpected intra-shot spikes",
+          `maxDiff=${temporal.maxFrameDiff}, spikes=${temporal.diffSpikeCount}, sceneChanges=${temporal.sceneChangeCount}${spikeTimes}${beatImpactStats}`,
+          `${jitterMessage}. Found ${unexpected.length} unexpected intra-shot spike(s) and masked ${masked.length} cut/transition spike(s).${beatImpactMessage}`,
           "warning",
         );
         addCheck(
@@ -637,6 +1232,38 @@ export class QcVerifier {
     const contactSheetRelativePath = `qc/${qcId}/contact-sheet.png`;
     let contactSheetSha256 = unavailableHash;
     let keyframeRelativePaths: string[] = [];
+    let tripleReviewSheets: TripleReviewSheets | undefined;
+    let crossShotStyleDrift: CrossShotStyleDrift | undefined;
+    if (!probeError && probe.durationSec > 0 && storyboard.shots.length >= 3) {
+      try {
+        crossShotStyleDrift = measureCrossShotStyleDrift(videoPath, storyboard, probe.durationSec);
+        if (crossShotStyleDrift) {
+          addCheck(
+            "cross_shot_style_drift",
+            "Cross-shot style drift",
+            crossShotStyleDrift.passed,
+            "0 outlier shots (drift score < 2.8)",
+            crossShotStyleDrift.passed
+              ? `Max drift ${crossShotStyleDrift.maxDriftScore.toFixed(2)} across ${crossShotStyleDrift.sampledShotIds.length} shots`
+              : `Outliers: ${crossShotStyleDrift.outlierShotIds.join(", ")} (max drift ${crossShotStyleDrift.maxDriftScore.toFixed(2)})`,
+            crossShotStyleDrift.passed
+              ? "Saturation, contrast, and edge density remain cohesive across shots"
+              : "Detected visual style cliff across shots; inspect continuity-sheet.png",
+            "warning",
+          );
+        }
+      } catch (error) {
+        addCheck(
+          "cross_shot_style_drift",
+          "Cross-shot style drift",
+          false,
+          "0 outlier shots (drift score < 2.8)",
+          "Unavailable",
+          errorMessage(error),
+          "warning",
+        );
+      }
+    }
     if (!probeError && probe.width > 0 && probe.durationSec > 0) {
       try {
         const fps = Math.max(1, probe.fps || expectedFps);
@@ -691,6 +1318,15 @@ export class QcVerifier {
         keyframeRelativePaths = evidence.keyframePaths.map((filename) =>
           relativeVideoPath(projectDir, filename),
         );
+        if (options?.includeTripleSheets) {
+          tripleReviewSheets = extractTripleReviewSheets(
+            videoPath,
+            outDir,
+            storyboard,
+            probe.durationSec,
+            projectDir,
+          );
+        }
       } catch (error) {
         addCheck(
           "contact_sheet",
@@ -727,6 +1363,8 @@ export class QcVerifier {
       contactSheetSha256,
       keyframeRelativePaths,
       tailHoldKeyframeRelativePath: keyframeRelativePaths.at(-1),
+      ...(tripleReviewSheets ? { tripleReviewSheets } : {}),
+      ...(crossShotStyleDrift ? { crossShotStyleDrift } : {}),
       highMotionRiskShotIds,
       checks,
       state,

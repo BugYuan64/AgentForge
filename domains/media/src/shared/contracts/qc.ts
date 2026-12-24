@@ -34,6 +34,33 @@ export const QcCheckResultSchema = z.object({
 });
 export type QcCheckResult = z.infer<typeof QcCheckResultSchema>;
 
+export const CrossShotStyleDriftSchema = z.object({
+  sampledShotIds: z.array(z.string()),
+  outlierShotIds: z.array(z.string()),
+  maxDriftScore: z.number().nonnegative(),
+  medianContrast: z.number().nonnegative(),
+  medianSaturation: z.number().nonnegative(),
+  medianEdgeDensity: z.number().nonnegative(),
+  passed: z.boolean(),
+});
+export type CrossShotStyleDrift = z.infer<typeof CrossShotStyleDriftSchema>;
+
+export const TripleReviewSheetsSchema = z.object({
+  openingStripRelativePath: z.string().min(1).optional(),
+  continuitySheetRelativePath: z.string().min(1).optional(),
+  dropClimaxStripRelativePath: z.string().min(1).optional(),
+});
+export type TripleReviewSheets = z.infer<typeof TripleReviewSheetsSchema>;
+
+export const DeliveryGateStatusSchema = z.enum([
+  "delivery_approved",
+  "pending_visual_review",
+  "visual_review_failed",
+  "tech_qc_failed",
+  "stale",
+]);
+export type DeliveryGateStatus = z.infer<typeof DeliveryGateStatusSchema>;
+
 export const QcReportSchema = z.object({
   qcId: z.string().min(1),
   projectId: z.string().min(1),
@@ -56,6 +83,8 @@ export const QcReportSchema = z.object({
   contactSheetSha256: z.string().length(64),
   keyframeRelativePaths: z.array(z.string()),
   tailHoldKeyframeRelativePath: z.string().min(1).optional(),
+  tripleReviewSheets: TripleReviewSheetsSchema.optional(),
+  crossShotStyleDrift: CrossShotStyleDriftSchema.optional(),
   highMotionRiskShotIds: z.array(z.string().min(1)).optional(),
   checks: z.array(QcCheckResultSchema),
   state: QcStateSchema,
@@ -96,8 +125,23 @@ export const ReviewReportPackageSchema = z.object({
   contentHash: z.string().length(64),
   recordedState: z.enum(["passed", "failed", "unverified", "stale"]),
   effectiveState: z.enum(["passed", "failed", "unverified", "stale"]),
+  deliveryGateStatus: DeliveryGateStatusSchema.optional(),
   validForCurrentProject: z.boolean(),
   staleOrTamperReason: z.string().optional(),
+  reviewSheets: TripleReviewSheetsSchema.optional(),
+  aestheticScorecard: z
+    .object({
+      openingHook: z.number().min(0).max(10),
+      compositionDepth: z.number().min(0).max(10),
+      identityCohesion: z.number().min(0).max(10),
+      motionBeatEnergy: z.number().min(0).max(10),
+      typographyIntegration: z.number().min(0).max(10),
+      lightingFinish: z.number().min(0).max(10),
+      minAxisScore: z.number().min(0).max(10),
+      meanScore: z.number().min(0).max(10),
+      passedFloor: z.boolean(),
+    })
+    .optional(),
   storyboardSummary: z.object({
     title: z.string(),
     category: z.string(),

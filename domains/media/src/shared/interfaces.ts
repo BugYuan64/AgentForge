@@ -84,6 +84,7 @@ export interface IVideoWorkspace {
       derivedFromAssetId?: string;
       editOperation?: string;
       editParams?: Record<string, unknown>;
+      linkMode?: "copy" | "hardlink";
     },
   ): { project: ProjectState; asset: AssetRecord };
   writeAssetBuffer(

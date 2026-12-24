@@ -32,9 +32,12 @@ import {
 } from "../../../shared/contracts/index.js";
 import {
   AtmosphericParticles,
+  BeatGridProvider,
   type CustomShotProps,
+  KineticLyricStage,
   ProceduralBorderFrame,
   TextureOverlay,
+  UnifiedLookLayer,
   VolumetricLightBloom,
 } from "../primitives/index.js";
 import { resolveSubtitleFontFamily, resolveTheme, type ThemeTokens } from "../themes.js";
@@ -244,6 +247,110 @@ function wipeInkPresentation(): TransitionPresentation<Record<string, never>> {
   return { component: WipeInkTransitionComponent, props: {} };
 }
 
+const CurtainTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => {
+  const isEntering = presentationDirection === "entering";
+  if (!isEntering) {
+    return <AbsoluteFill>{children}</AbsoluteFill>;
+  }
+  const p = interpolate(presentationProgress, [0, 1], [0, 1], {
+    ...clamp,
+    easing: Easing.inOut(Easing.cubic),
+  });
+  const half = p * 50;
+  return (
+    <AbsoluteFill>
+      <AbsoluteFill style={{ clipPath: `inset(0 ${50 - half}% 0 ${50 - half}%)` }}>
+        {children}
+      </AbsoluteFill>
+      {p > 0.01 && p < 0.99 && (
+        <>
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: `${50 - half}%`,
+              width: 3,
+              background: "rgba(255, 224, 150, 0.85)",
+              pointerEvents: "none",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              right: `${50 - half}%`,
+              width: 3,
+              background: "rgba(255, 224, 150, 0.85)",
+              pointerEvents: "none",
+            }}
+          />
+        </>
+      )}
+    </AbsoluteFill>
+  );
+};
+
+const IrisTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => {
+  const isEntering = presentationDirection === "entering";
+  if (!isEntering) {
+    return <AbsoluteFill>{children}</AbsoluteFill>;
+  }
+  const radiusPct = interpolate(presentationProgress, [0, 1], [0, 145], {
+    ...clamp,
+    easing: Easing.inOut(Easing.cubic),
+  });
+  return (
+    <AbsoluteFill>
+      <AbsoluteFill style={{ clipPath: `circle(${radiusPct}% at 50% 50%)` }}>
+        {children}
+      </AbsoluteFill>
+    </AbsoluteFill>
+  );
+};
+
+const SteamCloudTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => {
+  const isEntering = presentationDirection === "entering";
+  const visible = isEntering ? presentationProgress >= 0.48 : presentationProgress < 0.48;
+  const puff = Math.sin(Math.PI * presentationProgress);
+  const drift = interpolate(presentationProgress, [0, 1], [-18, 18], clamp);
+  return (
+    <AbsoluteFill>
+      <AbsoluteFill style={{ opacity: visible ? 1 : 0 }}>{children}</AbsoluteFill>
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          opacity: Math.min(0.95, puff * 1.15),
+          background: [
+            `radial-gradient(ellipse 46% 38% at ${26 + drift}% 48%, rgba(250,247,240,0.92), transparent 72%)`,
+            `radial-gradient(ellipse 52% 44% at ${52 - drift * 0.6}% 56%, rgba(242,238,230,0.95), transparent 74%)`,
+            `radial-gradient(ellipse 48% 40% at ${76 + drift * 0.8}% 42%, rgba(252,250,246,0.9), transparent 72%)`,
+          ].join(", "),
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+function curtainPresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: CurtainTransitionComponent, props: {} };
+}
+
+function irisPresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: IrisTransitionComponent, props: {} };
+}
+
+function steamCloudPresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: SteamCloudTransitionComponent, props: {} };
+}
+
 function getTransitionPresentation(
   transition: TransitionType,
 ): TransitionPresentation<Record<string, never>> {
@@ -260,6 +367,12 @@ function getTransitionPresentation(
       return flashCutPresentation();
     case "wipe_ink":
       return wipeInkPresentation();
+    case "curtain":
+      return curtainPresentation();
+    case "iris":
+      return irisPresentation();
+    case "steam_cloud":
+      return steamCloudPresentation();
     default:
       return fade() as unknown as TransitionPresentation<Record<string, never>>;
   }
@@ -507,6 +620,35 @@ const ShotTransition: React.FC<
       }
       break;
     }
+    case "curtain": {
+      if (visibility < 0.999) {
+        const half = visibility * 50;
+        style.clipPath = `inset(0 ${50 - half}% 0 ${50 - half}%)`;
+      }
+      break;
+    }
+    case "iris": {
+      if (visibility < 0.999) {
+        style.clipPath = `circle(${visibility * 145}% at 50% 50%)`;
+      }
+      break;
+    }
+    case "steam_cloud": {
+      if (visibility < 0.999) {
+        const cloudOpacity = Math.min(0.95, (1 - visibility) * 1.15);
+        transitionExtra = (
+          <AbsoluteFill
+            style={{
+              pointerEvents: "none",
+              opacity: cloudOpacity,
+              background:
+                "radial-gradient(ellipse 52% 44% at 32% 48%, rgba(250,247,240,0.92), transparent 72%), radial-gradient(ellipse 58% 48% at 68% 54%, rgba(242,238,230,0.92), transparent 74%)",
+            }}
+          />
+        );
+      }
+      break;
+    }
   }
   return (
     <AbsoluteFill style={style}>
@@ -655,6 +797,9 @@ const RichSubtitleText: React.FC<SubtitleRenderProps> = ({
               baseColor,
             fontWeight: span.bold ? Math.min(900, baseFontWeight + 150) : baseFontWeight,
             ...(span.scale && span.scale !== 1 ? { fontSize: fontSize * span.scale } : {}),
+            ...(span.strike
+              ? { textDecoration: "line-through", textDecorationThickness: "0.1em", opacity: 0.72 }
+              : {}),
           }}
           {...paint}
         />
@@ -885,6 +1030,7 @@ const ShotFrame: React.FC<
     showProgressBar: boolean;
     subtitleStyle?: SubtitleStyle;
     resolvedCaptionsUri?: string;
+    suppressSubtitleCues?: boolean;
     exitTransitionOverlap?: number;
     skipEnterEdge?: boolean;
     skipExitEdge?: boolean;
@@ -897,6 +1043,7 @@ const ShotFrame: React.FC<
   showProgressBar,
   subtitleStyle,
   resolvedCaptionsUri,
+  suppressSubtitleCues = false,
   exitTransitionOverlap = 0,
   skipEnterEdge,
   skipExitEdge,
@@ -916,7 +1063,7 @@ const ShotFrame: React.FC<
   const policy = shot.subtitlePolicy ?? "inherit";
   const mode = policy === "hidden" ? "hidden" : (effectiveSubtitleStyle?.mode ?? "bar");
   const subtitle = shot.subtitle?.trim();
-  const subtitleCues = shot.subtitleCues;
+  const subtitleCues = suppressSubtitleCues ? undefined : shot.subtitleCues;
   const hasSubtitleCues = Array.isArray(subtitleCues);
   const activeCue = useMemo<SubtitleCue | undefined>(
     () => subtitleCues?.find((cue) => frame >= cue.startFrame && frame < cue.endFrame),
@@ -1037,11 +1184,104 @@ const ShotFrame: React.FC<
     />
   );
 
+  const backdropPreset =
+    activeCue?.backdropPreset ?? effectiveSubtitleStyle?.backdropPreset ?? "none";
+  const karaokeEnabled = activeCue?.karaokeSweep ?? effectiveSubtitleStyle?.karaokeSweep ?? false;
+  const karaokeBaseColor = effectiveSubtitleStyle?.karaokeBaseColor ?? baseColor;
+  const karaokeHighlightColor = effectiveSubtitleStyle?.karaokeHighlightColor ?? highlightColor;
+  const accentStripeColor = effectiveSubtitleStyle?.accentStripeColor ?? highlightColor;
+  const karaokeProgress = activeCue
+    ? Math.max(0, Math.min(1, (frame - cueStart) / Math.max(1, cueEnd - cueStart)))
+    : 0;
+
+  const renderEditCorrectionChip = (cue: SubtitleCue, size: number) => {
+    const corr = cue.editCorrection;
+    if (!corr) return null;
+    const triggerFrame = cue.startFrame + corr.triggerOffsetFrames;
+    const localAge = frame - triggerFrame;
+    const strikeProgress = Math.max(0, Math.min(1, localAge / 5));
+    const popProgress =
+      localAge < 0
+        ? 0
+        : Math.max(
+            0,
+            Math.min(
+              1,
+              interpolate(localAge, [0, 6], [0, 1], {
+                ...clamp,
+                easing: Easing.out(Easing.back(1.6)),
+              }),
+            ),
+          );
+    const strikeColor = corr.strikeColor ?? "#E04A32";
+    const replacementColor = corr.replacementColor ?? "#FFD166";
+    return (
+      <div
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 10 * scale,
+          marginLeft: 12 * scale,
+          verticalAlign: "middle",
+        }}
+      >
+        <span
+          style={{
+            position: "relative",
+            display: "inline-block",
+            opacity: 1 - strikeProgress * 0.35,
+          }}
+        >
+          <span>{corr.from}</span>
+          <span
+            aria-hidden
+            style={{
+              position: "absolute",
+              left: -2 * scale,
+              top: "52%",
+              height: Math.max(2, size * 0.09),
+              width: `calc(${Math.round(strikeProgress * 100)}% + ${4 * scale}px)`,
+              background: strikeColor,
+              transform: "rotate(-8deg)",
+              transformOrigin: "left center",
+              borderRadius: 2,
+            }}
+          />
+        </span>
+        {localAge >= 0 && (
+          <span
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6 * scale,
+              padding: `${2 * scale}px ${10 * scale}px`,
+              borderRadius: 8 * scale,
+              background: "rgba(18, 20, 28, 0.92)",
+              border: `1.5px solid ${replacementColor}`,
+              color: replacementColor,
+              fontWeight: 800,
+              fontSize: size * 0.92,
+              transform: `translateY(${(1 - popProgress) * -10 * scale}px) scale(${0.75 + popProgress * 0.25})`,
+              opacity: Math.min(1, popProgress * 1.25),
+            }}
+          >
+            {corr.badge ? (
+              <span style={{ fontSize: "0.62em", opacity: 0.85, letterSpacing: "0.06em" }}>
+                {corr.badge}
+              </span>
+            ) : null}
+            <span>{corr.to}</span>
+          </span>
+        )}
+      </div>
+    );
+  };
+
   const renderCueBody = (cue: SubtitleCue, size: number) => {
-    const content = cue.spans ? (
+    const rawBody = cue.spans ? (
       <RichSubtitleText
         spans={cue.spans}
-        baseColor={baseColor}
+        baseColor={karaokeEnabled ? karaokeBaseColor : baseColor}
         fontSize={size}
         baseFontWeight={baseFontWeight}
         emphasisPalette={emphasisPalette}
@@ -1051,6 +1291,69 @@ const ShotFrame: React.FC<
     ) : cue.text ? (
       renderTextBody(cue.text, size)
     ) : null;
+    const content =
+      karaokeEnabled && cue.text ? (
+        <span style={{ position: "relative", display: "inline-block", whiteSpace: "pre-wrap" }}>
+          <span
+            style={{
+              color: karaokeBaseColor,
+              WebkitTextStroke: `${strokeWidth}px ${strokeColor}`,
+              paintOrder: "stroke fill",
+              textShadow,
+            }}
+          >
+            {cue.text}
+          </span>
+          <span
+            aria-hidden
+            style={{
+              position: "absolute",
+              inset: 0,
+              color: karaokeHighlightColor,
+              clipPath: `inset(0 ${(1 - karaokeProgress) * 100}% 0 0)`,
+              WebkitTextStroke: `${strokeWidth}px ${strokeColor}`,
+              paintOrder: "stroke fill",
+              textShadow,
+              pointerEvents: "none",
+            }}
+          >
+            {cue.text}
+          </span>
+        </span>
+      ) : (
+        rawBody
+      );
+    const backdropStyle: React.CSSProperties =
+      backdropPreset === "ticket"
+        ? {
+            display: "inline-block",
+            padding: `${10 * scale}px ${26 * scale}px`,
+            background: "rgba(18, 16, 22, 0.88)",
+            border: `2px dashed ${accentStripeColor}`,
+            borderRadius: 6 * scale,
+            boxShadow: `0 0 0 ${3 * scale}px rgba(18,16,22,0.88), 0 8px 24px rgba(0,0,0,0.45)`,
+          }
+        : backdropPreset === "ribbon"
+          ? {
+              display: "inline-block",
+              padding: `${9 * scale}px ${28 * scale}px`,
+              background: "rgba(10, 12, 18, 0.86)",
+              borderLeft: `${6 * scale}px solid ${accentStripeColor}`,
+              borderBottom: `${3 * scale}px solid ${accentStripeColor}`,
+              transform: "skewX(-6deg)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+            }
+          : backdropPreset === "glass_pill"
+            ? {
+                display: "inline-block",
+                padding: `${9 * scale}px ${26 * scale}px`,
+                background: "rgba(12, 16, 24, 0.68)",
+                border: `1px solid ${theme.border}`,
+                borderRadius: 999 * scale,
+                backdropFilter: "blur(8px)",
+                boxShadow: "0 8px 24px rgba(0,0,0,0.38)",
+              }
+            : {};
     return (
       <>
         {cue.kicker ? (
@@ -1071,7 +1374,18 @@ const ShotFrame: React.FC<
             {cue.kicker}
           </div>
         ) : null}
-        {content}
+        <div style={backdropStyle}>
+          <span
+            style={
+              backdropPreset === "ribbon"
+                ? { display: "inline-block", transform: "skewX(6deg)" }
+                : undefined
+            }
+          >
+            {content}
+            {renderEditCorrectionChip(cue, size)}
+          </span>
+        </div>
       </>
     );
   };
@@ -1244,6 +1558,44 @@ function useProjectFont(
   return id ? `"${family}", ` : "";
 }
 
+const AutoKineticLyricsLayer: React.FC<{
+  captionsUri?: string;
+  preset?: "paper_ticket" | "karaoke_poster" | "verse_clean";
+  theme: ThemeTokens;
+  fps: number;
+  hiddenRanges?: ReadonlyArray<{ startFrame: number; endFrame: number }>;
+}> = ({ captionsUri, preset, theme, fps, hiddenRanges }) => {
+  const frame = useCurrentFrame();
+  const captions = useMemo(() => decodeCaptionPayload(captionsUri), [captionsUri]);
+  if (captions.length === 0) return null;
+  if (hiddenRanges?.some((r) => frame >= r.startFrame && frame < r.endFrame)) return null;
+  const nowMs = (frame / Math.max(1, fps)) * 1000;
+  const active = captions.find((c) => nowMs >= c.startMs && nowMs < c.endMs);
+  if (!active?.text.trim()) return null;
+  const startFrame = Math.floor((active.startMs / 1000) * fps);
+  const endFrame = Math.max(startFrame + 1, Math.ceil((active.endMs / 1000) * fps));
+  const mode = preset === "karaoke_poster" ? "drop" : "verse";
+  const ticketStyle: React.CSSProperties =
+    preset === "paper_ticket"
+      ? {
+          zIndex: 35,
+          filter: "drop-shadow(0 6px 18px rgba(10, 14, 24, 0.55))",
+        }
+      : { zIndex: 35 };
+  return (
+    <KineticLyricStage
+      text={active.text.trim()}
+      startFrame={startFrame}
+      endFrame={endFrame}
+      fontFamily={theme.fontDisplay}
+      accentColor={theme.accent}
+      baseColor={preset === "paper_ticket" ? "#FFF7E6" : theme.text}
+      forceMode={mode}
+      style={ticketStyle}
+    />
+  );
+};
+
 export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
   storyboard,
   assetDataUris,
@@ -1264,6 +1616,9 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
     activeShotId === undefined
       ? undefined
       : (storyboard.shots.find((shot) => shot.id === activeShotId) ?? storyboard.shots[0]);
+  const lookLayer = storyboard.lookPreset && storyboard.lookPreset !== "none" && (
+    <UnifiedLookLayer preset={storyboard.lookPreset} intensity={storyboard.lookIntensity} />
+  );
 
   if (activeShot) {
     return (
@@ -1274,23 +1629,35 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
           from={0}
           durationInFrames={activeShot.durationInFrames}
         >
-          <ShotFrame
-            shot={activeShot}
-            theme={theme}
-            from={0}
-            total={activeShot.durationInFrames}
-            showProgressBar={storyboard.showProgressBar !== false}
-            subtitleStyle={storyboard.subtitleStyle}
-            resolvedCaptionsUri={resolveAsset(assetDataUris, activeShot.captionAssetId)}
+          <BeatGridProvider
+            value={{
+              bpm: storyboard.beatBpm,
+              phaseSec: storyboard.beatPhaseSec,
+              beatFrames: storyboard.beatFrames,
+              sections: storyboard.musicSections,
+              energyEnvelope: storyboard.audioEnergyEnvelope,
+              shotOffsetFrame: 0,
+            }}
           >
-            <ShotContent
+            <ShotFrame
               shot={activeShot}
               theme={theme}
-              assetDataUris={assetDataUris}
-              customShotRenderers={customShotRenderers}
-            />
-          </ShotFrame>
+              from={0}
+              total={activeShot.durationInFrames}
+              showProgressBar={storyboard.showProgressBar !== false}
+              subtitleStyle={storyboard.subtitleStyle}
+              resolvedCaptionsUri={resolveAsset(assetDataUris, activeShot.captionAssetId)}
+            >
+              <ShotContent
+                shot={activeShot}
+                theme={theme}
+                assetDataUris={assetDataUris}
+                customShotRenderers={customShotRenderers}
+              />
+            </ShotFrame>
+          </BeatGridProvider>
         </Sequence>
+        {lookLayer}
       </AbsoluteFill>
     );
   }
@@ -1298,6 +1665,18 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
   const timeline = computeShotTimeline(storyboard);
   const total = totalStoryboardFrames(storyboard);
   const useCrossShotTransitions = timeline.some((entry) => entry.overlapWithPrev > 0);
+  const globalLyricsUri = storyboard.lyricsAssetId
+    ? resolveAsset(assetDataUris, storyboard.lyricsAssetId)
+    : undefined;
+  const showGlobalLyrics = Boolean(
+    globalLyricsUri && (storyboard.lyricStylePreset || storyboard.subtitleStyle?.mode !== "hidden"),
+  );
+  const hiddenLyricRanges = timeline
+    .filter(({ shot }) => shot.subtitlePolicy === "hidden")
+    .map(({ shot, startFrame }) => ({
+      startFrame,
+      endFrame: startFrame + shot.durationInFrames,
+    }));
 
   if (useCrossShotTransitions) {
     return (
@@ -1318,30 +1697,63 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
                   name={shot.title}
                   durationInFrames={shot.durationInFrames}
                 >
-                  <ShotFrame
-                    shot={shot}
-                    theme={theme}
-                    from={startFrame}
-                    total={total}
-                    showProgressBar={storyboard.showProgressBar !== false}
-                    subtitleStyle={storyboard.subtitleStyle}
-                    resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
-                    skipEnterEdge={overlapWithPrev > 0}
-                    skipExitEdge={exitTransitionOverlap > 0}
-                    exitTransitionOverlap={exitTransitionOverlap}
+                  <BeatGridProvider
+                    value={{
+                      bpm: storyboard.beatBpm,
+                      phaseSec: storyboard.beatPhaseSec,
+                      beatFrames: storyboard.beatFrames,
+                      sections: storyboard.musicSections,
+                      energyEnvelope: storyboard.audioEnergyEnvelope,
+                      shotOffsetFrame: startFrame,
+                    }}
                   >
-                    <ShotContent
+                    <ShotFrame
                       shot={shot}
                       theme={theme}
-                      assetDataUris={assetDataUris}
-                      customShotRenderers={customShotRenderers}
-                    />
-                  </ShotFrame>
+                      from={startFrame}
+                      total={total}
+                      showProgressBar={storyboard.showProgressBar !== false}
+                      subtitleStyle={storyboard.subtitleStyle}
+                      resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
+                      suppressSubtitleCues={showGlobalLyrics}
+                      skipEnterEdge={overlapWithPrev > 0}
+                      skipExitEdge={exitTransitionOverlap > 0}
+                      exitTransitionOverlap={exitTransitionOverlap}
+                    >
+                      <ShotContent
+                        shot={shot}
+                        theme={theme}
+                        assetDataUris={assetDataUris}
+                        customShotRenderers={customShotRenderers}
+                      />
+                    </ShotFrame>
+                  </BeatGridProvider>
                 </TransitionSeries.Sequence>
               </React.Fragment>
             );
           })}
         </TransitionSeries>
+        {showGlobalLyrics && (
+          <BeatGridProvider
+            value={{
+              bpm: storyboard.beatBpm,
+              phaseSec: storyboard.beatPhaseSec,
+              beatFrames: storyboard.beatFrames,
+              sections: storyboard.musicSections,
+              energyEnvelope: storyboard.audioEnergyEnvelope,
+              shotOffsetFrame: 0,
+            }}
+          >
+            <AutoKineticLyricsLayer
+              captionsUri={globalLyricsUri}
+              preset={storyboard.lyricStylePreset}
+              theme={theme}
+              fps={storyboard.fps}
+              hiddenRanges={hiddenLyricRanges}
+            />
+          </BeatGridProvider>
+        )}
+        {lookLayer}
       </AbsoluteFill>
     );
   }
@@ -1355,24 +1767,57 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
           from={startFrame}
           durationInFrames={shot.durationInFrames}
         >
-          <ShotFrame
-            shot={shot}
-            theme={theme}
-            from={startFrame}
-            total={total}
-            showProgressBar={storyboard.showProgressBar !== false}
-            subtitleStyle={storyboard.subtitleStyle}
-            resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
+          <BeatGridProvider
+            value={{
+              bpm: storyboard.beatBpm,
+              phaseSec: storyboard.beatPhaseSec,
+              beatFrames: storyboard.beatFrames,
+              sections: storyboard.musicSections,
+              energyEnvelope: storyboard.audioEnergyEnvelope,
+              shotOffsetFrame: startFrame,
+            }}
           >
-            <ShotContent
+            <ShotFrame
               shot={shot}
               theme={theme}
-              assetDataUris={assetDataUris}
-              customShotRenderers={customShotRenderers}
-            />
-          </ShotFrame>
+              from={startFrame}
+              total={total}
+              showProgressBar={storyboard.showProgressBar !== false}
+              subtitleStyle={storyboard.subtitleStyle}
+              resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
+              suppressSubtitleCues={showGlobalLyrics}
+            >
+              <ShotContent
+                shot={shot}
+                theme={theme}
+                assetDataUris={assetDataUris}
+                customShotRenderers={customShotRenderers}
+              />
+            </ShotFrame>
+          </BeatGridProvider>
         </Sequence>
       ))}
+      {showGlobalLyrics && (
+        <BeatGridProvider
+          value={{
+            bpm: storyboard.beatBpm,
+            phaseSec: storyboard.beatPhaseSec,
+            beatFrames: storyboard.beatFrames,
+            sections: storyboard.musicSections,
+            energyEnvelope: storyboard.audioEnergyEnvelope,
+            shotOffsetFrame: 0,
+          }}
+        >
+          <AutoKineticLyricsLayer
+            captionsUri={globalLyricsUri}
+            preset={storyboard.lyricStylePreset}
+            theme={theme}
+            fps={storyboard.fps}
+            hiddenRanges={hiddenLyricRanges}
+          />
+        </BeatGridProvider>
+      )}
+      {lookLayer}
     </AbsoluteFill>
   );
 };

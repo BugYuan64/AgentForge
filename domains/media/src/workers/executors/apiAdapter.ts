@@ -1,10 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { normalizeApiBaseUrl } from "../../../../../../platform/config/envLoader.js";
-import {
-  auditWorkerRun,
-  type WorkerAuditSummary,
-} from "../../../../../../platform/workers/index.js";
+import { normalizeApiBaseUrl } from "../../../../../platform/config/envLoader.js";
+import { auditWorkerRun, type WorkerAuditSummary } from "../../../../../platform/workers/index.js";
 import {
   ASPECT_DIMENSIONS,
   COMPONENT_CATALOG,
@@ -21,11 +18,11 @@ import {
   VisualReviewReportSchema,
   validateComponentProps,
   type WorkerRole,
-} from "../../../shared/contracts/index.js";
-import { analyzeStoryboardDirection } from "../../../shared/directorAdvisories.js";
-import { sha256Json } from "../../../shared/hash.js";
-import { resolveContainedPath } from "../../../shared/paths.js";
-import { validateCustomShotSource } from "../../customShotSandbox.js";
+} from "../../shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../shared/directorAdvisories.js";
+import { sha256Json } from "../../shared/hash.js";
+import { resolveContainedPath } from "../../shared/paths.js";
+import { validateCustomShotSource } from "../../video-code/customShotSandbox.js";
 import type { IRoleExecutor, RoleExecutionRequest, RoleExecutionResult } from "./types.js";
 
 const reviewSchema = VisualReviewReportSchema.pick({

@@ -3,6 +3,7 @@ import {
   type Shot,
   type Storyboard,
   type SubtitleCue,
+  type VisualBibleLock,
 } from "./contracts/project.js";
 import { stripSubtitleMarkup } from "./contracts/subtitleMarkup.js";
 
@@ -12,8 +13,12 @@ export interface DirectorAdvisory {
     | "long_static_hold"
     | "long_cinema_subtitle"
     | "missing_opening_hook"
+    | "weak_opening_plan"
     | "robotic_uniform_durations"
+    | "beat_cut_misaligned"
+    | "transition_overlap_shifts_beat_cuts"
     | "missing_visual_world_bible"
+    | "visual_bible_unlocked"
     | "missing_visual_breathing_beat"
     | "missing_scene_reference"
     | "zoom_cut_same_place_view"
@@ -35,7 +40,12 @@ export interface DirectorAdvisory {
   suggestedFix: string;
 }
 
-const narrativeCategories = new Set(["narrative_story", "cultural_explainer", "cinematic_short"]);
+const narrativeCategories = new Set([
+  "narrative_story",
+  "cultural_explainer",
+  "cinematic_short",
+  "music_video",
+]);
 const breathingBeatIntents = new Set(["freeze", "breathe", "silence", "montage"]);
 const sceneReferenceCategories = new Set([
   ...narrativeCategories,
@@ -49,6 +59,7 @@ const latinWord = /\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*/gu;
 const closeScales = new Set(["closeup", "extreme_closeup"]);
 const wideScales = new Set(["wide", "extreme_wide"]);
 const isDiffusionShot = (shot: Shot) => Boolean(shot.visualDriver?.startsWith("diffusion_"));
+const openingTitleMetadata = /\b\d{2,3}\s*bpm\b|扩散版|代码版|diffusion\s*v\d|render\s*test/i;
 const diffusionTextInFrame =
   /(?:画面内文字|画面里写|生成文字|render text|exact text|baked[- ]in (?:text|caption|title)|in[- ]frame text)/i;
 
@@ -90,11 +101,19 @@ function isLongCinemaSubtitle(text: string, isPortrait: boolean): boolean {
   );
 }
 
-function* consecutiveRuns(shots: Shot[], field: "shotScale" | "transition") {
+function effectiveShotScale(shot: Shot) {
+  return shot.cameraDirection?.shotScale ?? shot.shotScale;
+}
+
+function effectiveCameraAngle(shot: Shot) {
+  return shot.cameraDirection?.cameraAngle ?? shot.cameraAngle;
+}
+
+function* consecutiveRuns(shots: Shot[], getValue: (shot: Shot) => string | undefined) {
   for (let start = 0; start < shots.length; ) {
-    const value = shots[start]?.[field];
+    const value = getValue(shots[start]!);
     let end = start + 1;
-    while (end < shots.length && shots[end]?.[field] === value) end++;
+    while (end < shots.length && getValue(shots[end]!) === value) end++;
     if (value) yield { start, end, value };
     start = end;
   }
@@ -105,8 +124,8 @@ function normalizeLabel(value?: string): string {
 }
 
 function isZoomCut(previous: Shot, shot: Shot): boolean {
-  const from = previous.shotScale;
-  const to = shot.shotScale;
+  const from = effectiveShotScale(previous);
+  const to = effectiveShotScale(shot);
   if (!from || !to || from === to) return false;
   if (closeScales.has(from) && wideScales.has(to)) return false;
   if (wideScales.has(from) && closeScales.has(to)) return false;
@@ -114,6 +133,10 @@ function isZoomCut(previous: Shot, shot: Shot): boolean {
   const view = normalizeLabel(shot.view);
   if (!place || !view) return false;
   return place === normalizeLabel(previous.place) && view === normalizeLabel(previous.view);
+}
+
+function averageShotDuration(shots: Shot[]): number {
+  return shots.reduce((sum, shot) => sum + shot.durationInFrames, 0) / shots.length;
 }
 
 function exceedsNarrationBudget(shot: Shot, fps: number): boolean {
@@ -144,9 +167,10 @@ export function analyzeStoryboardDirection(
       supportsNativeAudio?: boolean;
     }>;
     enableCompositionAudio?: boolean;
+    visualBibleLock?: VisualBibleLock;
   },
 ): DirectorAdvisory[] {
-  const { shots, fps, width, height } = storyboard;
+  const { shots, fps, width, height, openingPlan, beatFrames, musicSections } = storyboard;
   const { projectReferences: references, videoProviders } = options ?? {};
   const imageReferences = references?.filter(
     ({ mediaKind }) => mediaKind === undefined || mediaKind === "image",
@@ -156,11 +180,15 @@ export function analyzeStoryboardDirection(
   const isPortrait = height > width;
   const advisories: DirectorAdvisory[] = [];
   const narrative = narrativeCategories.has(storyboard.category);
-  const openingFrames = fps * 6;
+  const musicVideo = storyboard.category === "music_video";
+  const beatSynced = storyboard.timingMode === "music_beats" || musicVideo;
+  const timedOpening = musicVideo || openingPlan !== undefined;
+  const openingFrames = fps * (timedOpening ? 3 : 6);
+  const timeline = computeShotTimeline(storyboard);
   const shotIds = shots.map(({ id }) => id);
   const scaleFix = "Alternate wide establishing shots with closeups for stronger scale contrast.";
 
-  for (const { start, end, value: scale } of consecutiveRuns(shots, "shotScale")) {
+  for (const { start, end, value: scale } of consecutiveRuns(shots, effectiveShotScale)) {
     if (end - start >= 4) {
       advisories.push({
         code: "monotonous_shot_scale",
@@ -172,7 +200,7 @@ export function analyzeStoryboardDirection(
     }
   }
 
-  if (narrative && shots.length >= 5 && shots.every((shot) => shot.shotScale === undefined)) {
+  if (narrative && shots.length >= 5 && shots.every((shot) => !effectiveShotScale(shot))) {
     advisories.push({
       code: "monotonous_shot_scale",
       severity: "warning",
@@ -183,7 +211,10 @@ export function analyzeStoryboardDirection(
   }
 
   if (narrative) {
-    for (const { start, end, value: transition } of consecutiveRuns(shots, "transition")) {
+    for (const { start, end, value: transition } of consecutiveRuns(
+      shots,
+      (shot) => shot.transition,
+    )) {
       if (transition === "cut" || end - start < 3) continue;
       advisories.push({
         code: "repeated_transition_in_narrative",
@@ -246,7 +277,7 @@ export function analyzeStoryboardDirection(
     const hasDiffusionMotion =
       diffusionShot && shot.cameraMove !== undefined && shot.cameraMove !== "static";
     if (
-      shot.durationInFrames > openingFrames &&
+      shot.durationInFrames > fps * 6 &&
       !isSilentBreathing &&
       !hasSubtitleProgression(shot.subtitleCues, shot.durationInFrames) &&
       (!hasDiffusionMotion ||
@@ -372,34 +403,170 @@ export function analyzeStoryboardDirection(
     }
   }
 
-  if (narrative && shots.length >= 3) {
-    const opening = computeShotTimeline(storyboard).filter(
-      ({ startFrame }) => startFrame < openingFrames,
-    );
+  if ((narrative || timedOpening) && shots.length >= 3) {
+    const opening = timeline.filter(({ startFrame }) => startFrame < openingFrames);
     if (!opening.some(({ shot }) => shot.beatIntent === "hook")) {
       advisories.push({
         code: "missing_opening_hook",
         severity: "warning",
         shotIds: opening.map(({ shot }) => shot.id),
-        message: "No shot starts with a hook beat in the first six seconds.",
-        suggestedFix:
-          "Stage a 3–6 second cold-open visual hook and tag it with the hook beat intent.",
+        message: timedOpening
+          ? "No shot starts with a hook beat in the first three seconds."
+          : "No shot starts with a hook beat in the first six seconds.",
+        suggestedFix: timedOpening
+          ? "Start a cold-open visual hook before 3s and tag it with the hook beat intent."
+          : "Stage a 3–6 second cold-open visual hook and tag it with the hook beat intent.",
       });
     }
   }
 
+  const firstShot = shots[0];
+  const openingFindings: string[] = [];
+  if (openingPlan) {
+    if (openingPlan.firstReadableFrame > Math.round(fps * 0.5)) {
+      openingFindings.push("The opening focal subject becomes readable after 0.5s.");
+    }
+    if (
+      openingPlan.openingBeatHitFrame !== undefined &&
+      openingPlan.openingBeatHitFrame > Math.round(fps * 1.5)
+    ) {
+      openingFindings.push("The opening beat hit lands after 1.5s.");
+    }
+  }
   if (
-    shots.length >= 5 &&
-    shots.every((shot) => shot.durationInFrames === shots[0]?.durationInFrames)
+    openingPlan?.titlePolicy !== "none" &&
+    [storyboard.title, firstShot?.title, firstShot?.subtitle].some((text) =>
+      openingTitleMetadata.test(text ?? ""),
+    )
   ) {
+    openingFindings.push("The opening title or subtitle contains production metadata.");
+  }
+  if (openingFindings.length > 0) {
     advisories.push({
-      code: "robotic_uniform_durations",
-      severity: "suggestion",
-      shotIds,
-      message: "Every shot has exactly the same duration.",
+      code: "weak_opening_plan",
+      severity: "warning",
+      shotIds: firstShot ? [firstShot.id] : [],
+      message: openingFindings.join(" "),
       suggestedFix:
-        "Use fast cuts for movement or escalation and hold on beats that need emphasis.",
+        "Show the focal subject by 0.5s, place any opening beat hit by 1.5s, and keep production metadata out of viewer-facing copy.",
     });
+  }
+
+  if (shots.length >= 5) {
+    const durations = shots.map((shot) => shot.durationInFrames);
+    const isUniform = new Set(durations).size === 1;
+    const mean = averageShotDuration(shots);
+    const variance = durations.reduce((sum, duration) => sum + (duration - mean) ** 2, 0);
+    const cv = Math.sqrt(variance / shots.length) / mean;
+    if (isUniform || (cv < 0.08 && !shots.some((shot) => shot.beatEvents?.length))) {
+      advisories.push({
+        code: "robotic_uniform_durations",
+        severity: "suggestion",
+        shotIds,
+        message: isUniform
+          ? "Every shot has exactly the same duration."
+          : `Shot durations are near-uniform (pacing CV ${(cv * 100).toFixed(1)}%).`,
+        suggestedFix:
+          "Use fast cuts for movement or escalation and hold on beats that need emphasis.",
+      });
+    }
+  }
+
+  if (beatSynced) {
+    const totalOverlapFrames = timeline.reduce(
+      (sum, { overlapWithPrev }) => sum + overlapWithPrev,
+      0,
+    );
+    if (totalOverlapFrames > 0) {
+      const toleranceFrames = Math.max(1, Math.round(fps * 0.055));
+      const firstOverlapIdx = timeline.findIndex(({ overlapWithPrev }) => overlapWithPrev > 0);
+      const downstreamShifted =
+        !beatFrames?.length ||
+        timeline.slice(Math.max(1, firstOverlapIdx)).some(({ startFrame }) => {
+          const err = beatFrames.reduce(
+            (nearest, bf) => Math.min(nearest, Math.abs(startFrame - bf)),
+            Infinity,
+          );
+          return err > toleranceFrames;
+        });
+      if (downstreamShifted) {
+        advisories.push({
+          code: "transition_overlap_shifts_beat_cuts",
+          severity: "warning",
+          shotIds: timeline
+            .filter(({ overlapWithPrev }) => overlapWithPrev > 0)
+            .map(({ shot }) => shot.id),
+          message: `Non-zero transition overlaps remove ${totalOverlapFrames} frame(s) (${(totalOverlapFrames / fps).toFixed(2)}s) from the beat-synced timeline and shift downstream cuts off beatFrames.`,
+          suggestedFix:
+            'Use transition="cut" (0 overlap) for beat-locked MV cuts, or pass compensateTransitionOverlaps=true in storyboard_manage(replace).',
+        });
+      }
+    }
+  }
+
+  if (beatSynced && beatFrames && beatFrames.length >= 4 && shots.length >= 2) {
+    const cuts = timeline.slice(1);
+    const errors = cuts.map(({ startFrame }) =>
+      beatFrames.reduce(
+        (nearest, beatFrame) => Math.min(nearest, Math.abs(startFrame - beatFrame)),
+        Infinity,
+      ),
+    );
+    const sortedErrors = [...errors].sort((a, b) => a - b);
+    const middle = Math.floor(sortedErrors.length / 2);
+    const medianErrorFrames =
+      (sortedErrors[middle]! + sortedErrors[Math.floor((sortedErrors.length - 1) / 2)]!) / 2;
+    const toleranceFrames = Math.max(1, Math.round(fps * 0.055));
+    if (medianErrorFrames > toleranceFrames) {
+      const medianErrorMs = Number(((medianErrorFrames * 1000) / fps).toFixed(2));
+      advisories.push({
+        code: "beat_cut_misaligned",
+        severity: "warning",
+        shotIds: cuts.filter((_, i) => errors[i]! > toleranceFrames).map(({ shot }) => shot.id),
+        message: `Median cut-to-beat error is ${medianErrorFrames} frames (${medianErrorMs} ms).`,
+        suggestedFix: "Move cut starts closer to the nearest beat frame.",
+      });
+    }
+  }
+
+  if (musicSections?.length) {
+    const groups = musicSections.map((section) => ({ section, shots: [] as Shot[] }));
+    for (const { shot, startFrame } of timeline) {
+      const byId = groups.find(({ section }) => section.id === shot.sectionId);
+      const candidates = shot.sectionRole
+        ? groups.filter(({ section }) => section.role === shot.sectionRole)
+        : groups;
+      const group =
+        byId ??
+        candidates.find(
+          ({ section }) => startFrame >= section.startFrame && startFrame < section.endFrame,
+        ) ??
+        (shot.sectionRole && candidates.length === 1 ? candidates[0] : undefined);
+      group?.shots.push(shot);
+    }
+    const verseShots = groups
+      .filter(({ section }) => section.role === "verse")
+      .flatMap((group) => group.shots);
+    if (verseShots.length > 0) {
+      const verseMean = averageShotDuration(verseShots);
+      const slowSections = groups.filter(
+        ({ section, shots: sectionShots }) =>
+          (section.role === "drop" || section.role === "chorus") &&
+          sectionShots.length > 0 &&
+          !sectionShots.some((shot) => shot.beatEvents?.length) &&
+          averageShotDuration(sectionShots) >= verseMean,
+      );
+      if (slowSections.length > 0) {
+        advisories.push({
+          code: "beat_cut_misaligned",
+          severity: "suggestion",
+          shotIds: slowSections.flatMap((group) => group.shots.map(({ id }) => id)),
+          message:
+            "Drop or chorus shots average at least as long as verse shots and have no beat events.",
+          suggestedFix: "Cut faster or add beatEvents hits during the drop or chorus.",
+        });
+      }
+    }
   }
 
   if (narrative && shots.length >= 4 && storyboard.styleBible === undefined) {
@@ -410,6 +577,21 @@ export function analyzeStoryboardDirection(
       message: "The storyboard has no styleBible to carry the visual world across cuts.",
       suggestedFix: "Lock worldMedium, semanticColorPairs, and recurringSymbols in styleBible.",
     });
+  }
+
+  const effectiveLock = options?.visualBibleLock ?? storyboard.visualBibleLock;
+  if (shots.length >= 3 && !effectiveLock?.locked) {
+    const diffusionShots = shots.filter(isDiffusionShot);
+    if (diffusionShots.length >= 2) {
+      advisories.push({
+        code: "visual_bible_unlocked",
+        severity: "warning",
+        shotIds: diffusionShots.map(({ id }) => id),
+        message: "Multiple diffusion shots share an unlocked visual bible.",
+        suggestedFix:
+          'Call reference_manage(action="lock_bible") with identity_truth and style_reference before multi-shot diffusion.',
+      });
+    }
   }
 
   if (
@@ -472,9 +654,12 @@ export function analyzeStoryboardDirection(
       const mg = shot.sceneDetail?.midground ?? shot.layerPlan?.midground;
       const bg = shot.sceneDetail?.background ?? shot.layerPlan?.background;
       const hasLight = Boolean(
-        shot.lightingMood || shot.sceneDetail?.keyLightDirection || shot.sceneDetail?.lightContrast,
+        shot.lightingMood ||
+          shot.sceneDetail?.keyLightDirection ||
+          shot.sceneDetail?.lightingArchitecture ||
+          shot.sceneDetail?.lightContrast,
       );
-      return !(fg && mg && bg) && !hasLight;
+      return !(fg && mg && bg) || !hasLight;
     })
     .map(({ id }) => id);
   if (shots.length >= 3 && thinSceneIds.length >= Math.ceil(shots.length * 0.5)) {
@@ -482,9 +667,9 @@ export function analyzeStoryboardDirection(
       code: "thin_scene_detail",
       severity: "suggestion",
       shotIds: thinSceneIds,
-      message: "Most shots lack fg/mg/bg depth layers and lighting direction cues.",
+      message: "Many shots lack full fg/mg/bg depth layers or lighting cues.",
       suggestedFix:
-        "Enrich sceneDetail (foreground/midground/background, materials, atmosphere, keyLightDirection) or layerPlan/lightingMood based on the user's meta-prompt.",
+        "Fill in foreground, midground, and background in sceneDetail or layerPlan. Specify lighting in sceneDetail or lightingMood.",
     });
   }
 
@@ -503,23 +688,49 @@ export function analyzeStoryboardDirection(
     });
   }
 
-  const angles = shots.map((shot) => shot.cameraDirection?.cameraAngle ?? shot.cameraAngle);
-  let angleRunStart = 0;
-  while (angleRunStart < angles.length) {
-    const val = angles[angleRunStart];
-    let angleRunEnd = angleRunStart + 1;
-    while (angleRunEnd < angles.length && angles[angleRunEnd] === val) angleRunEnd++;
-    if (val && angleRunEnd - angleRunStart >= 3) {
+  const angleFix =
+    "Vary camera perspectives (eye_level, low_angle, high_angle, over_shoulder, birds_eye, dutch) across cuts.";
+  for (const { start, end, value: angle } of consecutiveRuns(shots, effectiveCameraAngle)) {
+    if (end - start >= 3) {
       advisories.push({
         code: "monotonous_camera_angle",
         severity: "suggestion",
-        shotIds: shotIds.slice(angleRunStart, angleRunEnd),
-        message: `${angleRunEnd - angleRunStart} consecutive shots repeat cameraAngle '${val}'.`,
-        suggestedFix:
-          "Vary camera perspectives (eye_level, low_angle, high_angle, over_shoulder, birds_eye, dutch) across consecutive cuts.",
+        shotIds: shotIds.slice(start, end),
+        message: `${end - start} consecutive shots repeat cameraAngle '${angle}'.`,
+        suggestedFix: angleFix,
       });
     }
-    angleRunStart = angleRunEnd;
+  }
+  if (shots.length >= 4 && !storyboard.singleViewStyle) {
+    const shotsByAngle = new Map<string, string[]>();
+    let definedAngles = 0;
+    for (const shot of shots) {
+      const angle = effectiveCameraAngle(shot);
+      if (!angle) continue;
+      const ids = shotsByAngle.get(angle) ?? [];
+      ids.push(shot.id);
+      shotsByAngle.set(angle, ids);
+      definedAngles++;
+    }
+    const dominant = [...shotsByAngle].find(([, ids]) => ids.length / definedAngles >= 0.75);
+    if (definedAngles >= 4 && dominant) {
+      const [angle, ids] = dominant;
+      const alreadyFlagged = advisories.some(
+        (advisory) =>
+          advisory.code === "monotonous_camera_angle" &&
+          advisory.shotIds.length === ids.length &&
+          ids.every((id, index) => advisory.shotIds[index] === id),
+      );
+      if (!alreadyFlagged) {
+        advisories.push({
+          code: "monotonous_camera_angle",
+          severity: "suggestion",
+          shotIds: ids,
+          message: `${ids.length}/${definedAngles} shots with a camera angle use '${angle}'.`,
+          suggestedFix: angleFix,
+        });
+      }
+    }
   }
 
   if (shots.length >= 4) {

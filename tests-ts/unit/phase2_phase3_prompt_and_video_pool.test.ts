@@ -439,12 +439,14 @@ describe("Phase 3 — videoProviders Pool, Routing & MCP Integration", () => {
     expect(snapshot.config.videoProviders.map((p) => p.id)).toEqual([
       "kling-cli",
       "comfyui-video-mcp",
+      "muse-video2",
     ]);
     expect(snapshot.config.videoProviders.every((p) => p.enabled === false)).toBe(true);
 
     const set = videoDiffusionResourceSet(snapshot.config);
     expect(set.id).toBe(VIDEO_DIFFUSION_RESOURCE_SET_ID);
-    expect(set.providers).toHaveLength(2);
+    expect(set.providers).toHaveLength(3);
+    expect(set.providers.find((p) => p.id === "muse-video2")?.features).toContain("http_api");
     expect(set.providers.every((p) => p.enabled === false)).toBe(true);
     expect(set.providers.every((p) => p.adapterId === "video-diffusion")).toBe(true);
     expect(set.providers.find((p) => p.id === "kling-cli")?.features).toContain("native_audio");

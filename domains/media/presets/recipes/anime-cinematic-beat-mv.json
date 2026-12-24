@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "anime-cinematic-beat-mv",
+  "name": "Anime Cinematic Beat MV · 高燃动画卡点 MV",
+  "category": "music_video",
+  "timingMode": "music_beats",
+  "audioMasteringMode": "music_preserve",
+  "recommendedFps": 24,
+  "lutId": "film-print",
+  "lookPreset": "film_warm",
+  "lookIntensity": 0.65,
+  "shaders": ["light-leak-warm", "film-halation", "radial-zoom-blur"],
+  "sfxProfile": {
+    "autoPlan": true,
+    "preDropRiser": "riser-tension",
+    "dropImpact": "bass-drop",
+    "transitionWhoosh": "whoosh-fast"
+  },
+  "openingPlanTemplate": {
+    "focalSubject": "Lead character silhouette catching warm station lamp light with immediate camera push",
+    "firstReadableFrame": 0,
+    "openingBeatHitFrame": 24,
+    "titlePolicy": "clean"
+  },
+  "cadenceBeatsPerCut": {
+    "cold_open": [1, 4],
+    "verse": [4, 8],
+    "pre_drop": [2, 4],
+    "drop": [0.5, 2],
+    "chorus": [1, 3],
+    "outro": [4, 8]
+  },
+  "requiredSteps": [
+    "audio_manage(action='analyze', applyBeatGridToStoryboard=true)",
+    "reference_manage(action='lock_bible') with identity_truth + style_reference before any shot anchor",
+    "Generate isolated shot first_frames inheriting VisualBibleLock (NO silent downgrade to unanchored t2v)",
+    "Apply asset_manage(action='speed_ramp_video', speedPreset='drop_slam') and VideoClipShot subclips + beatImpact",
+    "Run audio_manage(action='auto_sfx_plan', applyToStoryboard=true)",
+    "Verify via qc_and_report(action='verify_qc', includeTripleSheets=true) and submit 6-axis aestheticScorecard >= 7.5"
+  ],
+  "primitives": ["BeatImpactStack", "KineticLyricStage", "WebGLShaderLayer", "UnifiedLookLayer"]
+}

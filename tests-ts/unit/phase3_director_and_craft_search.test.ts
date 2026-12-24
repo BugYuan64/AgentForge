@@ -10,8 +10,8 @@ import {
 import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
 import { searchResourceLibrary } from "../../domains/media/src/shared/resourceLibrary.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { buildRolePrompt } from "../../domains/media/src/video-code/orchestration/executors/apiAdapter.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
+import { buildRolePrompt } from "../../domains/media/src/workers/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 import { CreativeProposalBundleSchema } from "../../platform/contracts/proposals.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());

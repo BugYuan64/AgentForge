@@ -1,0 +1,1001 @@
+import fs from "node:fs";
+import path from "node:path";
+import { readDiffusionDefaults } from "../../../../../platform/config/diffusionDefaultsStore.js";
+import { DiffusionReusableParamsPatchSchema } from "../../../../../platform/contracts/diffusionDefaults.js";
+import { defaultToolDriverRegistry } from "../../../../../platform/plugins/toolDriver.js";
+import {
+  analyzeAudioTrack,
+  importLyricCaptionsAsset,
+  planAutoSfxCues,
+  syncAudioTimeline,
+} from "../../shared/audio.js";
+import {
+  computeShotTimeline,
+  ShotSchema,
+  StoryboardSchema,
+  totalStoryboardFrames,
+} from "../../shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../shared/directorAdvisories.js";
+import {
+  colorMatchAsset,
+  cropImageAsset,
+  extractAudioFromVideoAsset,
+  extractParallaxLayersAsset,
+  extractVideoFrameAsset,
+  sliceAudioAsset,
+  speedRampVideoAsset,
+  transcribeAudioAssetAsr,
+  trimVideoAsset,
+  upscaleImageAsset,
+} from "../../shared/mediaEdit.js";
+import { probeMedia } from "../../shared/mediaProbe.js";
+import { getAllowedCustomShotImports } from "../../shared/pluginRegistry.js";
+import { applyShotPreset } from "../../shared/productionPresets.js";
+import { importLibraryAsset } from "../../shared/resourceLibrary.js";
+import { defaultTtsProviderRegistry } from "../../shared/ttsRegistry.js";
+import {
+  writeCustomShot,
+  writeCustomShotsBatch,
+  writeSharedShotModule,
+} from "../../video-code/customShotSandbox.js";
+import {
+  mergeDiffusionConfigPatch,
+  resolvePreferredProviderId,
+  validateDiffusionParamsForProvider,
+} from "../../video-diffusion/diffusionDefaults.js";
+import {
+  compactProjectEnvelope,
+  loadJsonArg,
+  type MediaHandlerContext,
+  type MediaToolOutcome,
+} from "./context.js";
+
+export function createTimelineHandlers(
+  ctx: MediaHandlerContext,
+): Record<string, (args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
+  const { repoRoot, dataRoot, workspace, readLegacyConfig } = ctx;
+  return {
+    storyboard_manage: async (args) => {
+      const action = String(args.action ?? "get");
+      const projectId = String(args.projectId ?? "");
+      if (action === "get") {
+        const sb = workspace.loadProject(projectId).storyboard;
+        if (args.compact === true && args.includeEnvelope !== true && sb.audioEnergyEnvelope) {
+          const { audioEnergyEnvelope: _omitted, ...rest } = sb;
+          return {
+            data: {
+              ...rest,
+              audioEnergyEnvelopeFrames: sb.audioEnergyEnvelope.rms.length,
+            },
+          };
+        }
+        return { data: sb };
+      }
+      if (action === "replace") {
+        let storyboard = StoryboardSchema.parse(
+          loadJsonArg(args.storyboard, args.storyboardFilePath, "storyboard"),
+        );
+        let compensatedOverlapFrames = 0;
+        if (args.compensateTransitionOverlaps === true && storyboard.shots.length > 1) {
+          const timeline = computeShotTimeline(storyboard);
+          const adjustedShots = storyboard.shots.map((shot) => ({ ...shot }));
+          for (let i = 1; i < timeline.length; i++) {
+            const overlap = timeline[i]!.overlapWithPrev;
+            if (overlap > 0) {
+              adjustedShots[i - 1]!.durationInFrames += overlap;
+              compensatedOverlapFrames += overlap;
+            }
+          }
+          if (compensatedOverlapFrames > 0) {
+            storyboard = StoryboardSchema.parse({ ...storyboard, shots: adjustedShots });
+          }
+        }
+        const updated = compactProjectEnvelope(
+          workspace.updateStoryboard(projectId, storyboard),
+          args.includeEnvelope === true,
+        );
+        const { projectDir } = workspace.getProjectPaths(projectId);
+        const shotsDir = path.join(projectDir, "shots");
+        const orphanShotFiles: string[] = [];
+        const prunedOrphanShotFiles: string[] = [];
+        if (fs.statSync(shotsDir, { throwIfNoEntry: false })?.isDirectory()) {
+          const referenced = new Set(
+            storyboard.shots
+              .filter(
+                (shot): shot is Extract<typeof shot, { kind: "custom" }> => shot.kind === "custom",
+              )
+              .map((shot) => shot.customFile.replaceAll("\\", "/").toLowerCase()),
+          );
+          for (const entry of fs.readdirSync(shotsDir, { withFileTypes: true })) {
+            if (!entry.isFile() || !entry.name.endsWith(".tsx")) continue;
+            const rel = `shots/${entry.name}`;
+            if (!referenced.has(rel.toLowerCase())) {
+              orphanShotFiles.push(rel);
+              if (args.pruneOrphanShots === true) {
+                fs.unlinkSync(path.join(shotsDir, entry.name));
+                prunedOrphanShotFiles.push(rel);
+              }
+            }
+          }
+          orphanShotFiles.sort();
+          prunedOrphanShotFiles.sort();
+        }
+        return {
+          data:
+            orphanShotFiles.length > 0 || compensatedOverlapFrames > 0
+              ? {
+                  ...updated,
+                  ...(compensatedOverlapFrames > 0 ? { compensatedOverlapFrames } : {}),
+                  ...(orphanShotFiles.length > 0
+                    ? {
+                        orphanShotFiles,
+                        orphanWarning:
+                          prunedOrphanShotFiles.length > 0
+                            ? `Pruned ${prunedOrphanShotFiles.length} unreferenced shot file(s).`
+                            : `Detected ${orphanShotFiles.length} unreferenced shot file(s) under shots/. Pass pruneOrphanShots=true or cleanup(orphanCustomShots=true) to remove.`,
+                        ...(prunedOrphanShotFiles.length > 0 ? { prunedOrphanShotFiles } : {}),
+                      }
+                    : {}),
+                }
+              : updated,
+        };
+      }
+      if (action === "upsert_shot") {
+        const shot = ShotSchema.parse(loadJsonArg(args.shot, args.shotFilePath, "shot"));
+        return {
+          data: compactProjectEnvelope(
+            workspace.upsertShot(
+              projectId,
+              shot,
+              typeof args.insertIndex === "number" ? { index: args.insertIndex } : undefined,
+            ),
+            args.includeEnvelope === true,
+          ),
+        };
+      }
+      if (action === "delete_shot") {
+        return {
+          data: compactProjectEnvelope(
+            workspace.deleteShot(projectId, String(args.shotId ?? "")),
+            args.includeEnvelope === true,
+          ),
+        };
+      }
+      if (action === "set_props") {
+        const project = workspace.loadProject(projectId);
+        const shotId = String(args.shotId ?? "");
+        const shot = project.storyboard.shots.find((s) => s.id === shotId);
+        if (!shot) throw new Error(`Unknown shot '${shotId}'`);
+        const updated = ShotSchema.parse({
+          ...shot,
+          props: { ...shot.props, ...(args.props as Record<string, unknown>) },
+        });
+        const saved = workspace.upsertShot(projectId, updated);
+        if (args.compact === true) {
+          return {
+            data: {
+              ok: true,
+              projectId: saved.id,
+              shotId,
+              revision: saved.revision,
+              contentHash: saved.contentHash,
+            },
+          };
+        }
+        return { data: compactProjectEnvelope(saved, args.includeEnvelope === true) };
+      }
+      if (action === "set_diffusion_params") {
+        const project = workspace.loadProject(projectId);
+        const patchRaw = loadJsonArg<Record<string, unknown>>(
+          args.diffusionParams,
+          undefined,
+          "diffusionParams",
+        );
+        const patch = DiffusionReusableParamsPatchSchema.parse(patchRaw);
+        const shotId =
+          typeof args.shotId === "string" && args.shotId.trim() ? args.shotId.trim() : undefined;
+        const videoProviders = readLegacyConfig().videoProviders;
+        const defaultsData = readDiffusionDefaults(dataRoot);
+        const validateMerged = (
+          merged: ReturnType<typeof mergeDiffusionConfigPatch>,
+          fallbackProviderId?: string,
+        ) => {
+          const pref = resolvePreferredProviderId({
+            providers: videoProviders,
+            defaults: defaultsData,
+            explicitProviderId: merged.providerId,
+            storyboardProviderId: fallbackProviderId,
+          });
+          const provider = pref.providerId
+            ? videoProviders.find((entry) => entry.id === pref.providerId)
+            : undefined;
+          if (!provider) return [] as string[];
+          const check = validateDiffusionParamsForProvider(provider, merged);
+          if (!check.ok) {
+            throw new Error(`Invalid diffusionParams: ${check.errors.join("; ")}`);
+          }
+          return check.warnings;
+        };
+
+        if (shotId) {
+          const shot = project.storyboard.shots.find((s) => s.id === shotId);
+          if (!shot) throw new Error(`Unknown shot '${shotId}'`);
+          const merged = mergeDiffusionConfigPatch(shot.diffusionParams, patch);
+          const warnings = validateMerged(merged, project.storyboard.diffusionDefaults?.providerId);
+          const updated = ShotSchema.parse({
+            ...shot,
+            diffusionParams: Object.keys(merged).length > 0 ? merged : undefined,
+          });
+          const saved = workspace.upsertShot(projectId, updated);
+          return {
+            data: {
+              ok: true,
+              scope: "shot",
+              shotId,
+              diffusionParams: merged,
+              defaultsWrittenBack: false,
+              ...(warnings.length > 0 ? { warnings } : {}),
+              project: compactProjectEnvelope(saved, args.includeEnvelope === true),
+            },
+          };
+        }
+
+        const merged = mergeDiffusionConfigPatch(project.storyboard.diffusionDefaults, patch);
+        const warnings = validateMerged(merged);
+        const saved = workspace.updateStoryboard(projectId, {
+          ...project.storyboard,
+          diffusionDefaults: Object.keys(merged).length > 0 ? merged : undefined,
+        });
+        return {
+          data: {
+            ok: true,
+            scope: "storyboard",
+            diffusionDefaults: merged,
+            defaultsWrittenBack: false,
+            ...(warnings.length > 0 ? { warnings } : {}),
+            project: compactProjectEnvelope(saved, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "validate") {
+        const project = projectId ? workspace.loadProject(projectId) : undefined;
+        const candidate =
+          args.storyboard !== undefined || typeof args.storyboardFilePath === "string"
+            ? loadJsonArg(args.storyboard, args.storyboardFilePath, "storyboard")
+            : project?.storyboard;
+        const parsed = StoryboardSchema.safeParse(candidate);
+        return {
+          data: parsed.success
+            ? {
+                ok: true,
+                shotCount: parsed.data.shots.length,
+                storyboard: parsed.data,
+                directorAdvisories: project
+                  ? analyzeStoryboardDirection(parsed.data, {
+                      projectReferences: project.references,
+                      videoProviders: readLegacyConfig().videoProviders,
+                    })
+                  : analyzeStoryboardDirection(parsed.data, {
+                      videoProviders: readLegacyConfig().videoProviders,
+                    }),
+              }
+            : { ok: false, issues: parsed.error.issues },
+        };
+      }
+      throw new Error(`Unknown storyboard_manage action '${action}'`);
+    },
+
+    shot_code: async (args) => {
+      const action = String(args.action ?? "write_shot");
+      const projectId = String(args.projectId ?? "");
+      const resolveInlineOrFileCode = (src: Record<string, unknown>): string => {
+        if (typeof src.codeFilePath === "string" && src.codeFilePath.trim()) {
+          return fs.readFileSync(path.resolve(src.codeFilePath), "utf8");
+        }
+        if (typeof src.code === "string") return src.code;
+        if (typeof src.tsxCode === "string") return src.tsxCode;
+        return "";
+      };
+      if (action === "write_shot") {
+        const code = resolveInlineOrFileCode(args);
+        const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
+        return {
+          data: await writeCustomShot(workspace, projectId, String(args.shotId ?? ""), code, {
+            repoRoot,
+            allowedImports,
+          }),
+        };
+      }
+      if (action === "write_shared") {
+        const code = resolveInlineOrFileCode(args);
+        const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
+        return {
+          data: await writeSharedShotModule(
+            workspace,
+            projectId,
+            String(args.moduleName ?? ""),
+            code,
+            {
+              repoRoot,
+              allowedImports,
+            },
+          ),
+        };
+      }
+      if (action === "write_batch") {
+        const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
+        const normalizedEntries = Array.isArray(args.shots)
+          ? (args.shots as Array<Record<string, unknown>>).map((entry) => ({
+              ...entry,
+              shotId: String(entry.shotId ?? ""),
+              tsxCode: resolveInlineOrFileCode(entry),
+            }))
+          : [];
+        const batchOut = await writeCustomShotsBatch(
+          workspace,
+          projectId,
+          normalizedEntries as any[],
+          {
+            repoRoot,
+            allowedImports,
+          },
+        );
+        return {
+          data: batchOut.project
+            ? {
+                ...batchOut,
+                project: compactProjectEnvelope(batchOut.project, args.includeEnvelope === true),
+              }
+            : batchOut,
+        };
+      }
+      if (action === "apply_preset") {
+        const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
+        const presetOut = applyShotPreset(workspace, repoRoot, projectId, {
+          presetId: String(args.presetId ?? ""),
+          shotId: String(args.shotId ?? ""),
+          title: typeof args.title === "string" ? args.title : undefined,
+          durationInFrames:
+            typeof args.durationInFrames === "number" ? args.durationInFrames : undefined,
+          props:
+            args.props && typeof args.props === "object" && !Array.isArray(args.props)
+              ? (args.props as Record<string, unknown>)
+              : undefined,
+          allowedImports,
+        });
+        return {
+          data:
+            presetOut &&
+            typeof presetOut === "object" &&
+            "project" in presetOut &&
+            presetOut.project
+              ? {
+                  ...presetOut,
+                  project: compactProjectEnvelope(
+                    presetOut.project as any,
+                    args.includeEnvelope === true,
+                  ),
+                }
+              : presetOut,
+        };
+      }
+      throw new Error(`Unknown shot_code action '${action}'`);
+    },
+
+    asset_manage: async (args) => {
+      const action = String(args.action ?? "import");
+      const projectId = String(args.projectId ?? "");
+      if (action === "import") {
+        const resolvedSource = path.resolve(String(args.sourcePath ?? ""));
+        const kind = (args.kind as any) ?? "image";
+        let width: number | undefined;
+        let height: number | undefined;
+        let durationSec: number | undefined;
+        if (kind === "image" || kind === "video" || kind === "audio") {
+          try {
+            const p = probeMedia(resolvedSource);
+            if (p.width > 0) width = p.width;
+            if (p.height > 0) height = p.height;
+            if (p.durationSec > 0) durationSec = p.durationSec;
+          } catch {
+            // Optional ffprobe metadata enrichment on import.
+          }
+        }
+        const imported = workspace.registerAssetFromFile(projectId, resolvedSource, {
+          kind,
+          id: typeof args.assetId === "string" ? args.assetId : undefined,
+          filename: typeof args.filename === "string" ? args.filename : undefined,
+          ...(width !== undefined ? { width } : {}),
+          ...(height !== undefined ? { height } : {}),
+          ...(durationSec !== undefined ? { durationSec } : {}),
+        });
+        return {
+          data: {
+            ...imported,
+            project: compactProjectEnvelope(imported.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "import_library") {
+        const libImported = importLibraryAsset(workspace, repoRoot, projectId, {
+          source: String(args.source ?? "vectors") as any,
+          itemId: String(args.itemId ?? args.id ?? ""),
+          assetId: typeof args.assetId === "string" ? args.assetId : undefined,
+        } as any);
+        return {
+          data: {
+            ...libImported,
+            project: compactProjectEnvelope(libImported.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "delete") {
+        const deleted = workspace.deleteAsset(projectId, String(args.assetId ?? ""));
+        return {
+          data: {
+            ...deleted,
+            project: compactProjectEnvelope(deleted.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "prune") {
+        const pruned = workspace.pruneUnusedAssets(projectId);
+        return {
+          data: {
+            ...pruned,
+            project: compactProjectEnvelope(pruned.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "trim_video") {
+        const result = await trimVideoAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          startSec: typeof args.startSec === "number" ? args.startSec : undefined,
+          endSec: typeof args.endSec === "number" ? args.endSec : undefined,
+          durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
+          cropRect: args.cropRect as any,
+          focalPoint: args.focalPoint as any,
+          width: typeof args.width === "number" ? args.width : undefined,
+          height: typeof args.height === "number" ? args.height : undefined,
+          fps: typeof args.fps === "number" ? args.fps : undefined,
+          mute: args.mute === true,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "crop_image") {
+        const result = await cropImageAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          cropRect: args.cropRect as any,
+          focalPoint: args.focalPoint as any,
+          width: typeof args.width === "number" ? args.width : undefined,
+          height: typeof args.height === "number" ? args.height : undefined,
+          format:
+            args.format === "png" || args.format === "jpg" || args.format === "webp"
+              ? args.format
+              : undefined,
+          engine:
+            args.engine === "auto" || args.engine === "ffmpeg" || args.engine === "imagemagick"
+              ? args.engine
+              : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        const cropMime = /\.png$/i.test(result.absolutePath)
+          ? "image/png"
+          : /\.webp$/i.test(result.absolutePath)
+            ? "image/webp"
+            : /\.jpe?g$/i.test(result.absolutePath)
+              ? "image/jpeg"
+              : undefined;
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+          inlineImages:
+            args.returnImage !== false && cropMime
+              ? [{ path: result.absolutePath, mimeType: cropMime }]
+              : undefined,
+        };
+      }
+      if (action === "slice_audio") {
+        const result = await sliceAudioAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          startSec: typeof args.startSec === "number" ? args.startSec : undefined,
+          endSec: typeof args.endSec === "number" ? args.endSec : undefined,
+          durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
+          fadeInSec: typeof args.fadeInSec === "number" ? args.fadeInSec : undefined,
+          fadeOutSec: typeof args.fadeOutSec === "number" ? args.fadeOutSec : undefined,
+          gainDb: typeof args.gainDb === "number" ? args.gainDb : undefined,
+          normalize: args.normalize === true,
+          format: args.format === "wav" || args.format === "mp3" ? args.format : undefined,
+          engine:
+            args.engine === "auto" || args.engine === "ffmpeg" || args.engine === "sox"
+              ? args.engine
+              : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "extract_audio") {
+        const result = await extractAudioFromVideoAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          format: args.format === "mp3" ? "mp3" : "wav",
+          sampleRate: typeof args.sampleRate === "number" ? args.sampleRate : undefined,
+          channels: args.channels === 2 ? 2 : args.channels === 1 ? 1 : undefined,
+          startSec: typeof args.startSec === "number" ? args.startSec : undefined,
+          endSec: typeof args.endSec === "number" ? args.endSec : undefined,
+          durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "extract_frame") {
+        const result = await extractVideoFrameAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          timestampSec: typeof args.timestampSec === "number" ? args.timestampSec : undefined,
+          fromEndSec: typeof args.fromEndSec === "number" ? args.fromEndSec : undefined,
+          frame: typeof args.frame === "number" ? args.frame : undefined,
+          fps: typeof args.fps === "number" ? args.fps : undefined,
+          cropRect: args.cropRect as any,
+          focalPoint: args.focalPoint as any,
+          width: typeof args.width === "number" ? args.width : undefined,
+          height: typeof args.height === "number" ? args.height : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+          inlineImages:
+            args.returnImage !== false
+              ? [{ path: result.absolutePath, mimeType: "image/png" }]
+              : undefined,
+        };
+      }
+      if (action === "speed_ramp_video") {
+        const result = await speedRampVideoAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          preset:
+            args.speedPreset === "drop_slam" ||
+            args.speedPreset === "beat_whip_out" ||
+            args.speedPreset === "pulse_ramp" ||
+            args.speedPreset === "custom"
+              ? args.speedPreset
+              : undefined,
+          segments: Array.isArray(args.speedSegments) ? (args.speedSegments as any[]) : undefined,
+          fps: typeof args.fps === "number" ? args.fps : undefined,
+          smoothOpticalFlow: args.smoothOpticalFlow === true,
+          mute: typeof args.mute === "boolean" ? args.mute : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "color_match") {
+        const result = await colorMatchAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          referenceAssetId:
+            typeof args.referenceAssetId === "string" ? args.referenceAssetId : undefined,
+          paletteHex: Array.isArray(args.paletteHex)
+            ? args.paletteHex.filter((v): v is string => typeof v === "string")
+            : undefined,
+          strength: typeof args.strength === "number" ? args.strength : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        const imgMime = /\.png$/i.test(result.absolutePath) ? "image/png" : undefined;
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+          inlineImages:
+            args.returnImage !== false && imgMime
+              ? [{ path: result.absolutePath, mimeType: imgMime }]
+              : undefined,
+        };
+      }
+      if (action === "upscale_image") {
+        const result = await upscaleImageAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          repoRoot,
+          width: typeof args.width === "number" ? args.width : undefined,
+          height: typeof args.height === "number" ? args.height : undefined,
+          sharpen: typeof args.sharpen === "boolean" ? args.sharpen : undefined,
+          format:
+            args.format === "png" || args.format === "jpg" || args.format === "webp"
+              ? args.format
+              : undefined,
+          engine:
+            args.engine === "auto" || args.engine === "ffmpeg" || args.engine === "imagemagick"
+              ? args.engine
+              : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        const imgMime = /\.png$/i.test(result.absolutePath)
+          ? "image/png"
+          : /\.webp$/i.test(result.absolutePath)
+            ? "image/webp"
+            : /\.jpe?g$/i.test(result.absolutePath)
+              ? "image/jpeg"
+              : undefined;
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+          inlineImages:
+            args.returnImage !== false && imgMime
+              ? [{ path: result.absolutePath, mimeType: imgMime }]
+              : undefined,
+        };
+      }
+      if (action === "extract_parallax_layers") {
+        const result = await extractParallaxLayersAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          repoRoot,
+          featherPx: typeof args.featherPx === "number" ? args.featherPx : undefined,
+          outputPrefix: typeof args.outputPrefix === "string" ? args.outputPrefix : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+          inlineImages:
+            args.returnImage !== false
+              ? [{ path: result.layers.fg.absolutePath, mimeType: "image/png" }]
+              : undefined,
+        };
+      }
+      throw new Error(`Unknown asset_manage action '${action}'`);
+    },
+
+    audio_manage: async (args) => {
+      const action = String(args.action ?? "analyze");
+      const projectId = String(args.projectId ?? "");
+      if (action === "analyze") {
+        const analysis = analyzeAudioTrack(workspace, projectId, String(args.assetId ?? ""), {
+          fps: typeof args.fps === "number" ? args.fps : undefined,
+          sensitivity: typeof args.sensitivity === "number" ? args.sensitivity : undefined,
+          includeEnvelope: args.includeEnvelope !== false,
+        });
+        if (args.applyBeatGridToStoryboard === true) {
+          const project = workspace.loadProject(projectId);
+          const sb = project.storyboard;
+          const isMusicDriven = sb.category === "music_video" || sb.timingMode === "music_beats";
+          const saved = workspace.updateStoryboard(projectId, {
+            ...sb,
+            ...(analysis.estimatedBpm > 0 ? { beatBpm: analysis.estimatedBpm } : {}),
+            ...(analysis.beatPhaseSec !== undefined ? { beatPhaseSec: analysis.beatPhaseSec } : {}),
+            beatFrames: analysis.beatGridFrames?.length
+              ? analysis.beatGridFrames
+              : analysis.beatFrames,
+            ...(analysis.sections?.length ? { musicSections: analysis.sections } : {}),
+            ...(analysis.frameEnergyEnvelope
+              ? { audioEnergyEnvelope: analysis.frameEnergyEnvelope }
+              : {}),
+            ...(!sb.audioMasteringMode && isMusicDriven && analysis.audioMasteringRecommendation
+              ? { audioMasteringMode: analysis.audioMasteringRecommendation }
+              : {}),
+          });
+          return {
+            data: { ...analysis, appliedToStoryboard: true, revision: saved.revision },
+          };
+        }
+        return { data: analysis };
+      }
+      if (action === "sync_timeline") {
+        const reg = readLegacyConfig();
+        const voice = typeof args.voice === "string" ? args.voice : undefined;
+        const rate = typeof args.rate === "string" ? args.rate : undefined;
+        const pitch = typeof args.pitch === "string" ? args.pitch : undefined;
+        const speed = typeof args.speed === "number" ? args.speed : undefined;
+        const instructions = typeof args.instructions === "string" ? args.instructions : undefined;
+        const responseFormat =
+          args.responseFormat === "wav" ||
+          args.responseFormat === "mp3" ||
+          args.responseFormat === "opus" ||
+          args.responseFormat === "flac"
+            ? args.responseFormat
+            : undefined;
+        const ttsToolId =
+          typeof args.ttsToolId === "string"
+            ? args.ttsToolId
+            : typeof args.ttsProvider === "string"
+              ? args.ttsProvider
+              : undefined;
+        const buildProvider = (toolId: string) =>
+          defaultTtsProviderRegistry.resolveProvider(reg, toolId, {
+            voice,
+            rate,
+            pitch,
+            speed,
+            instructions,
+            responseFormat,
+            repoRoot,
+          });
+        let ttsProvider = ttsToolId ? buildProvider(ttsToolId) : undefined;
+        if (!ttsProvider && args.generateMissingForNarration === true) {
+          const preferredIds = ["kokoro-local", "edge-tts", "openai-tts"];
+          const enabledReal = preferredIds.find((candidateId) => {
+            const slot = reg.audioTools.find((t) => t.id === candidateId && t.enabled);
+            if (!slot) return false;
+            try {
+              const driver = defaultToolDriverRegistry.get(candidateId);
+              if (!driver) return false;
+              const probe = driver.probe(
+                {
+                  id: slot.id,
+                  enabled: slot.enabled,
+                  command: slot.command,
+                  args: slot.args,
+                  probeArgs: slot.probeArgs,
+                  env: slot.env,
+                },
+                { repoRoot },
+              );
+              return !(probe instanceof Promise) && probe.available;
+            } catch {
+              return false;
+            }
+          });
+          if (enabledReal) {
+            try {
+              ttsProvider = buildProvider(enabledReal);
+            } catch {
+              // Fall back cleanly if provider construction fails in offline environments.
+            }
+          }
+        }
+        let resolvedBeatFrames = Array.isArray(args.beatFrames)
+          ? (args.beatFrames as number[])
+          : undefined;
+        if (!resolvedBeatFrames?.length && typeof args.audioAnalysisAssetId === "string") {
+          const analysis = analyzeAudioTrack(workspace, projectId, args.audioAnalysisAssetId);
+          resolvedBeatFrames = analysis.beatFrames;
+        }
+        const out = await syncAudioTimeline(workspace, projectId, {
+          paddingSec: typeof args.paddingSec === "number" ? args.paddingSec : undefined,
+          generateMissingForNarration:
+            typeof args.generateMissingForNarration === "boolean"
+              ? args.generateMissingForNarration
+              : undefined,
+          generateCaptions:
+            typeof args.generateCaptions === "boolean" ? args.generateCaptions : undefined,
+          generateSubtitleCues:
+            typeof args.generateSubtitleCues === "boolean" ? args.generateSubtitleCues : undefined,
+          maxCueChars: typeof args.maxCueChars === "number" ? args.maxCueChars : undefined,
+          overwriteSubtitleCues:
+            typeof args.overwriteSubtitleCues === "boolean"
+              ? args.overwriteSubtitleCues
+              : undefined,
+          ttsProvider,
+          resolveTtsProvider: buildProvider,
+          voice,
+          rate,
+          pitch,
+          speed,
+          instructions,
+          snapToBeats: typeof args.snapToBeats === "boolean" ? args.snapToBeats : undefined,
+          beatFrames: resolvedBeatFrames,
+        });
+        const compact = args.compact === true;
+        return {
+          data: compact
+            ? {
+                ok: true,
+                projectId,
+                syncedShots: out.syncedShots,
+                revision: out.project.revision,
+                contentHash: out.project.contentHash,
+                totalFrames: totalStoryboardFrames(out.project.storyboard),
+              }
+            : {
+                ...out,
+                project: compactProjectEnvelope(out.project, args.includeEnvelope === true),
+              },
+        };
+      }
+      if (action === "transcribe_asr") {
+        const result = await transcribeAudioAssetAsr(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          repoRoot,
+          model: typeof args.model === "string" ? args.model : undefined,
+          language: typeof args.language === "string" ? args.language : undefined,
+          device: typeof args.device === "string" ? args.device : undefined,
+          computeType: typeof args.computeType === "string" ? args.computeType : undefined,
+          separateVocals: args.separateVocals === true,
+          musicMode: args.musicMode === true,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "import_lyrics") {
+        const sourcePath = path.resolve(String(args.sourcePath ?? ""));
+        const fmt =
+          args.format === "lrc" ||
+          args.format === "srt" ||
+          args.format === "vtt" ||
+          args.format === "auto"
+            ? args.format
+            : "auto";
+        let resolvedBeatFrames = Array.isArray(args.beatFrames)
+          ? (args.beatFrames as number[])
+          : undefined;
+        if (
+          args.snapToBeats === true &&
+          !resolvedBeatFrames?.length &&
+          typeof args.audioAnalysisAssetId === "string"
+        ) {
+          const analysis = analyzeAudioTrack(workspace, projectId, args.audioAnalysisAssetId, {
+            includeEnvelope: false,
+          });
+          resolvedBeatFrames = analysis.beatGridFrames?.length
+            ? analysis.beatGridFrames
+            : analysis.beatFrames;
+        }
+        const result = importLyricCaptionsAsset(workspace, projectId, sourcePath, {
+          format: fmt,
+          assetId:
+            typeof args.outputAssetId === "string"
+              ? args.outputAssetId
+              : typeof args.assetId === "string"
+                ? args.assetId
+                : undefined,
+          applyToStoryboard: args.applyToStoryboard === true,
+          snapToBeats: args.snapToBeats === true,
+          beatFrames: resolvedBeatFrames,
+          leadFrames: typeof args.leadFrames === "number" ? args.leadFrames : undefined,
+        });
+        let boundProject = result.project;
+        if (args.bindToStoryboard !== false) {
+          const lyricStylePreset =
+            args.lyricStylePreset === "paper_ticket" ||
+            args.lyricStylePreset === "karaoke_poster" ||
+            args.lyricStylePreset === "verse_clean"
+              ? args.lyricStylePreset
+              : boundProject.storyboard.lyricStylePreset;
+          boundProject = workspace.updateStoryboard(projectId, {
+            ...boundProject.storyboard,
+            lyricsAssetId: result.asset.id,
+            ...(lyricStylePreset ? { lyricStylePreset } : {}),
+          });
+        }
+        return {
+          data: {
+            ...result,
+            lyricsAssetId: result.asset.id,
+            project: compactProjectEnvelope(boundProject, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "apply_lyrics") {
+        const currentProj = workspace.loadProject(projectId);
+        const lyricsAssetId =
+          typeof args.assetId === "string" && args.assetId.trim()
+            ? args.assetId.trim()
+            : currentProj.storyboard.lyricsAssetId;
+        if (!lyricsAssetId) {
+          throw new Error(
+            "audio_manage(apply_lyrics) requires 'assetId' or an existing storyboard.lyricsAssetId.",
+          );
+        }
+        const lyricsPath = workspace.resolveAssetAbsolutePath(projectId, lyricsAssetId);
+        const rawLyrics = JSON.parse(fs.readFileSync(lyricsPath, "utf8")) as {
+          captions?: Array<{ text: string; startMs: number; endMs: number }>;
+        };
+        const captions = Array.isArray(rawLyrics.captions) ? rawLyrics.captions : [];
+        const sb = currentProj.storyboard;
+        const fps = sb.fps;
+        const beatFrames = Array.isArray(args.beatFrames)
+          ? (args.beatFrames as number[])
+          : (sb.beatFrames ?? []);
+        const snapToBeats = args.snapToBeats !== false && beatFrames.length > 0;
+        const leadFrames = typeof args.leadFrames === "number" ? args.leadFrames : 0;
+        const timeline = computeShotTimeline(sb);
+        const snapFrame = (frame: number): { frame: number; snapped: boolean } => {
+          if (!snapToBeats) return { frame, snapped: false };
+          let best = frame;
+          let bestDiff = Infinity;
+          for (const bf of beatFrames) {
+            const diff = Math.abs(bf - frame);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              best = bf;
+            }
+          }
+          const maxSnapFrames = Math.max(1, Math.round(fps * 0.08));
+          return bestDiff <= maxSnapFrames
+            ? { frame: best, snapped: true }
+            : { frame, snapped: false };
+        };
+        let cuesApplied = 0;
+        let snappedCues = 0;
+        const nextShots = timeline.map(({ shot, startFrame }) => {
+          const shotEnd = startFrame + shot.durationInFrames;
+          const cues = [];
+          for (const cap of captions) {
+            const rawStart = Math.max(0, Math.round((cap.startMs / 1000) * fps) + leadFrames);
+            const rawEnd = Math.max(
+              rawStart + 1,
+              Math.round((cap.endMs / 1000) * fps) + leadFrames,
+            );
+            if (rawEnd <= startFrame || rawStart >= shotEnd) continue;
+            const snappedStart = snapFrame(rawStart);
+            if (snappedStart.snapped) snappedCues++;
+            const localStart = Math.max(0, snappedStart.frame - startFrame);
+            const localEnd = Math.min(
+              shot.durationInFrames,
+              Math.max(localStart + 1, rawEnd - startFrame),
+            );
+            cues.push({ startFrame: localStart, endFrame: localEnd, text: cap.text });
+            cuesApplied++;
+          }
+          return cues.length > 0 ? { ...shot, subtitleCues: cues } : shot;
+        });
+        const lyricStylePreset =
+          args.lyricStylePreset === "paper_ticket" ||
+          args.lyricStylePreset === "karaoke_poster" ||
+          args.lyricStylePreset === "verse_clean"
+            ? args.lyricStylePreset
+            : sb.lyricStylePreset;
+        const updated = workspace.updateStoryboard(projectId, {
+          ...sb,
+          lyricsAssetId,
+          ...(lyricStylePreset ? { lyricStylePreset } : {}),
+          shots: nextShots,
+        });
+        return {
+          data: {
+            ok: true,
+            projectId,
+            lyricsAssetId,
+            captionCount: captions.length,
+            cuesApplied,
+            snappedCues,
+            project: compactProjectEnvelope(updated, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "auto_sfx_plan") {
+        return {
+          data: planAutoSfxCues(workspace, projectId, {
+            repoRoot,
+            replaceExisting: args.replaceExisting === true,
+            volumeScale: typeof args.volumeScale === "number" ? args.volumeScale : undefined,
+            includeTransitions: args.includeTransitions !== false,
+            includeDrops: args.includeDrops !== false,
+            applyToStoryboard: args.applyToStoryboard === true,
+          }),
+        };
+      }
+      throw new Error(`Unknown audio_manage action '${action}'`);
+    },
+  };
+}

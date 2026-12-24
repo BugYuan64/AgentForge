@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ResourceDisabledError } from "../../../../../platform/config/runtimeContext.js";
+import { ResourceDisabledError } from "../../../../platform/config/runtimeContext.js";
 import {
   type WorkerAllocationSlot,
   WorkerAllocationSlotSchema,
-} from "../../../../../platform/contracts/expertSlots.js";
+} from "../../../../platform/contracts/expertSlots.js";
 import {
   type CircuitCheckResult,
   defaultExpertSlotLock,
@@ -15,8 +15,8 @@ import {
   type WorkerCircuitBreaker,
   type WorkerJobRecord,
   type WorkerJobStatus,
-} from "../../../../../platform/workers/index.js";
-import { syncAudioTimeline } from "../../shared/audio.js";
+} from "../../../../platform/workers/index.js";
+import { syncAudioTimeline } from "../shared/audio.js";
 import {
   type AgentsConfig,
   type CreativeProposalBundle,
@@ -48,17 +48,17 @@ import {
   type WorkerAttemptRecord,
   type WorkerRole,
   WorkerRoleSchema,
-} from "../../shared/contracts/index.js";
-import { shortId } from "../../shared/hash.js";
-import type { IVideoWorkspace } from "../../shared/interfaces.js";
-import { resolveContainedPath } from "../../shared/paths.js";
-import { getAllowedCustomShotImports } from "../../shared/pluginRegistry.js";
-import { validateCustomShotSource, writeCustomShot } from "../customShotSandbox.js";
-import type { PreviewStripReport } from "../previewInspect.js";
-import type { QcVerifier } from "../qc.js";
-import type { VideoRenderer } from "../renderer.js";
-import type { ReportBuilder } from "../report.js";
-import { resolveExecutorRuntime } from "../workerRuntime.js";
+} from "../shared/contracts/index.js";
+import { shortId } from "../shared/hash.js";
+import type { IVideoWorkspace } from "../shared/interfaces.js";
+import { resolveContainedPath } from "../shared/paths.js";
+import { getAllowedCustomShotImports } from "../shared/pluginRegistry.js";
+import { validateCustomShotSource, writeCustomShot } from "../video-code/customShotSandbox.js";
+import type { PreviewStripReport } from "../video-code/previewInspect.js";
+import type { QcVerifier } from "../video-code/qc.js";
+import type { VideoRenderer } from "../video-code/renderer.js";
+import type { ReportBuilder } from "../video-code/report.js";
+import { resolveExecutorRuntime } from "../video-code/workerRuntime.js";
 import { validateAgentsConfig } from "./discovery.js";
 import { qcBlockingIssues } from "./executors/apiAdapter.js";
 import { CliAdapter } from "./executors/cliAdapters.js";

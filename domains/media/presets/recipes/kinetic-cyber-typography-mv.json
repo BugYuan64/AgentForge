@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "kinetic-cyber-typography-mv",
+  "name": "Kinetic Cyber Typography MV · 纯代码高燃排版卡点 MV",
+  "category": "music_video",
+  "timingMode": "music_beats",
+  "audioMasteringMode": "music_preserve",
+  "recommendedFps": 30,
+  "lutId": "midnight-violet",
+  "lookPreset": "neon_cyber",
+  "lookIntensity": 0.6,
+  "shaders": ["chromatic-hit", "radial-zoom-blur", "light-leak-warm"],
+  "sfxProfile": {
+    "autoPlan": true,
+    "preDropRiser": "riser-tension",
+    "dropImpact": "bass-drop",
+    "transitionWhoosh": "glitch-short"
+  },
+  "openingPlanTemplate": {
+    "focalSubject": "Full-bleed high-contrast hero wordmark punching straight onto the beat grid",
+    "firstReadableFrame": 0,
+    "openingBeatHitFrame": 12,
+    "titlePolicy": "clean"
+  },
+  "cadenceBeatsPerCut": {
+    "cold_open": [1, 2],
+    "verse": [2, 4],
+    "pre_drop": [1, 2],
+    "drop": [0.5, 1.5],
+    "chorus": [1, 2],
+    "outro": [2, 4]
+  },
+  "redlines": [
+    "Commit fully to bold geometric typography and audio-reactive shaders—never mix crude stick figures",
+    "Maintain >= 4.5:1 text luminance contrast on every beat hit frame"
+  ],
+  "primitives": ["KineticLyricStage", "BeatImpactStack", "WebGLShaderLayer", "UnifiedLookLayer"]
+}

@@ -7,8 +7,8 @@ import {
   buildDefaultPluginRegistry,
   probePluginRegistry,
 } from "../../domains/media/src/shared/pluginRegistry.js";
-import { ExecutorFactory } from "../../domains/media/src/video-code/orchestration/executors/factory.js";
-import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
+import { ExecutorFactory } from "../../domains/media/src/workers/executors/factory.js";
+import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
 import { dispatchBlenderSceneWorker } from "../../domains/modeling/src/blenderWorker.js";
 import { createModelingHandlers } from "../../domains/modeling/src/mcp/server.js";
 import {

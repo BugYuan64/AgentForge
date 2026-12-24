@@ -277,6 +277,9 @@ export const ShotHandoffSchema = z.object({
       "whip_pan",
       "flash_cut",
       "wipe_ink",
+      "curtain",
+      "iris",
+      "steam_cloud",
       "match_cut",
       "j_cut",
       "l_cut",
@@ -289,6 +292,11 @@ export const ShotHandoffSchema = z.object({
       crossfade: "fade",
       cross_dissolve: "fade",
       wipe: "wipe_ink",
+      curtain_wipe: "curtain",
+      circle_iris: "iris",
+      iris_wipe: "iris",
+      steam: "steam_cloud",
+      cloud_wipe: "steam_cloud",
     },
   ).optional(),
   exitStateNote: z.string().max(240).optional(),
@@ -431,13 +439,64 @@ export const PromptGateVerdictSchema = z.object({
 });
 export type PromptGateVerdict = z.infer<typeof PromptGateVerdictSchema>;
 
+export const OpeningPlanSchema = z.object({
+  focalSubject: z.string().min(1).max(240),
+  firstReadableFrame: z.number().int().min(0).max(120).default(0),
+  openingBeatHitFrame: z.number().int().min(0).max(180).optional(),
+  titlePolicy: z.enum(["clean", "none", "diegetic"]).default("clean"),
+  notes: z.string().max(400).optional(),
+});
+export type OpeningPlan = z.infer<typeof OpeningPlanSchema>;
+
+export const MusicSectionRoleSchema = z.enum([
+  "cold_open",
+  "intro",
+  "verse",
+  "pre_drop",
+  "drop",
+  "chorus",
+  "bridge",
+  "outro",
+]);
+export type MusicSectionRole = z.infer<typeof MusicSectionRoleSchema>;
+
+export const MusicSectionSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    role: MusicSectionRoleSchema,
+    startFrame: z.number().int().nonnegative(),
+    endFrame: z.number().int().positive(),
+    targetEnergy: z.number().int().min(1).max(5).default(3),
+    recommendedBeatsPerCut: z.tuple([z.number().positive(), z.number().positive()]).optional(),
+    meanRmsDb: z.number().optional(),
+    lowBandMean: z.number().nonnegative().optional(),
+  })
+  .refine((section) => section.endFrame > section.startFrame, {
+    message: "MusicSection endFrame must be greater than startFrame",
+    path: ["endFrame"],
+  });
+export type MusicSection = z.infer<typeof MusicSectionSchema>;
+
+export const BeatSyncEventSchema = z.object({
+  frame: z.number().int().nonnegative(),
+  kind: z.enum(["cut", "in_shot_hit", "drop_accent"]),
+  anchorId: z.string().min(1).max(64).optional(),
+  offsetFrames: z.number().int().min(-12).max(12).optional(),
+});
+export type BeatSyncEvent = z.infer<typeof BeatSyncEventSchema>;
+
 export const ShotPromptSpecSchema = z.object({
   id: z.string().min(1).max(64),
   title: z.string().max(120).optional(),
   sceneGroup: z.string().max(64).optional(),
   metaPrompt: z.string().max(2000).optional(),
+  startFrame: z.number().int().nonnegative().optional(),
+  durationInFrames: z.number().int().positive().max(10800).optional(),
   startSec: z.number().nonnegative().optional(),
   durationSec: z.number().positive().max(180).optional(),
+  sectionId: z.string().min(1).max(64).optional(),
+  sectionRole: MusicSectionRoleSchema.optional(),
+  beatEvents: z.array(BeatSyncEventSchema).max(64).optional(),
   shotScale: PromptShotScaleSchema.optional(),
   cameraAngle: z
     .enum(["eye_level", "low_angle", "high_angle", "dutch", "over_shoulder", "birds_eye"])
@@ -473,11 +532,18 @@ export type ShotPromptSpec = z.infer<typeof ShotPromptSpecSchema>;
 
 export const VideoPromptSpecSchema = z.object({
   domain: z.literal("video"),
+  category: z.string().min(1).max(64).optional(),
   title: z.string().max(120).optional(),
   totalDurationSec: z.number().positive().max(600).optional(),
   aspectRatio: z.string().max(24).optional(),
   fps: z.number().int().min(15).max(60).optional(),
   sceneLock: z.string().max(800).optional(),
+  singleViewStyle: z.boolean().optional(),
+  openingPlan: OpeningPlanSchema.optional(),
+  beatBpm: z.number().positive().max(400).optional(),
+  beatPhaseSec: z.number().min(0).max(60).optional(),
+  beatGridFrames: z.array(z.number().int().nonnegative()).max(4000).optional(),
+  musicSections: z.array(MusicSectionSchema).max(32).optional(),
   genreGrammar: z.array(GenreGrammarSchema).max(6).optional(),
   shots: z.array(ShotPromptSpecSchema).min(1).max(120),
   references: z.array(PromptRefInputSchema).max(12).default([]),

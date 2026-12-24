@@ -155,7 +155,12 @@ export const DiffusionProviderPluginSchema = z.object({
 });
 export type DiffusionProviderPlugin = z.infer<typeof DiffusionProviderPluginSchema>;
 
-export const VideoProviderKindSchema = z.enum(["mcp_tool", "cli_agent", "external_brain_agent"]);
+export const VideoProviderKindSchema = z.enum([
+  "mcp_tool",
+  "cli_agent",
+  "http_api",
+  "external_brain_agent",
+]);
 export type VideoProviderKind = z.infer<typeof VideoProviderKindSchema>;
 
 export const VideoProviderModeSchema = z.enum(["t2v", "i2v", "first_last", "full_ref"]);
@@ -178,6 +183,12 @@ export const VideoProviderPluginSchema = z.object({
   defaultFinalResolution: VideoResolutionSchema.optional(),
   supportsNativeAudio: z.boolean().default(false),
   durationRangeSec: z.tuple([z.number().positive(), z.number().positive()]).optional(),
+  minDurationSec: z.number().positive().optional(),
+  supportedDurations: z.array(z.number().positive()).min(1).optional(),
+  supportsSeed: z.boolean().optional(),
+  supportsFirstFrameDataUrl: z.boolean().optional(),
+  supportsLastFrameDataUrl: z.boolean().optional(),
+  accountProbeHint: z.string().max(240).optional(),
   promptCharLimit: z.number().int().positive().max(64000).default(8000),
   negativeCharLimit: z.number().int().nonnegative().max(16000).default(2500),
   baseUrlEnv: z.string().optional(),
@@ -186,6 +197,9 @@ export const VideoProviderPluginSchema = z.object({
   defaultModel: z.string().max(120).optional(),
   endpointPath: z.string().max(200).optional(),
   statusPathTemplate: z.string().max(200).optional(),
+  contentPathTemplate: z.string().max(200).optional(),
+  cancelPathTemplate: z.string().max(200).optional(),
+  authHeaderName: z.string().min(1).max(80).optional(),
   transport: z.enum(["stdio", "http"]).optional(),
   command: z.string().optional(),
   args: z.array(z.string()).default([]),

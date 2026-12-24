@@ -1,5 +1,19 @@
 import { z } from "zod";
 import {
+  type EffectiveValueSource,
+  EffectiveValueSourceSchema,
+  type ExecutorDefinition,
+  ExecutorDefinitionSchema,
+  type ExecutorEffort,
+  ExecutorEffortSchema,
+  type ExecutorTier,
+  ExecutorTierSchema,
+  type ModelRoutingAdvisory,
+  ModelRoutingAdvisorySchema,
+  type ResolvedWorkerRuntime,
+  ResolvedWorkerRuntimeSchema,
+} from "../../../../../platform/contracts/executorRuntime.js";
+import {
   type PlatformExpertSlotCandidate,
   PlatformExpertSlotCandidateSchema,
 } from "../../../../../platform/contracts/expertSlots.js";
@@ -31,7 +45,6 @@ import {
   type PlanDraftTask,
   PlanDraftTaskSchema,
 } from "../../../../../platform/contracts/proposals.js";
-
 import { WorkerAuditSummarySchema } from "../../../../../platform/workers/schema.js";
 
 export {
@@ -96,72 +109,20 @@ export const DetectedAgentSchema = z.object({
 });
 export type DetectedAgent = z.infer<typeof DetectedAgentSchema>;
 
-export const EffectiveValueSourceSchema = z.enum([
-  "call_override",
-  "plugin_config",
-  "env",
-  "cli_config",
-  "cli_default",
-  "builtin",
-]);
-export type EffectiveValueSource = z.infer<typeof EffectiveValueSourceSchema>;
-
-export const ResolvedWorkerRuntimeSchema = z.object({
-  executorId: z.string().min(1),
-  kind: ExecutorKindSchema,
-  enabled: z.boolean().default(true),
-  binary: z.string().optional(),
-  tier: z.enum(["fast", "balanced", "high"]),
-  available: z.boolean(),
-  configuredModel: z.string().optional(),
-  effectiveModel: z.string().min(1),
-  effectiveModelSource: EffectiveValueSourceSchema,
-  configuredEffort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional(),
-  effectiveEffort: z.string().min(1),
-  effectiveEffortSource: EffectiveValueSourceSchema,
-  availableModels: z.array(z.string().min(1)).default([]),
-  maxConcurrency: z.number().int().min(1).max(16),
-  capabilities: z.array(z.string().min(1)).default([]),
-  recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
-  notes: z.string().default(""),
-});
-export type ResolvedWorkerRuntime = z.infer<typeof ResolvedWorkerRuntimeSchema>;
-
-export const ModelRoutingAdvisorySchema = z.object({
-  status: z.enum([
-    "differentiated",
-    "shared_model_across_tiers",
-    "single_tier",
-    "workers_disabled",
-  ]),
-  warnings: z.array(z.string()).default([]),
-  summary: z.string(),
-});
-export type ModelRoutingAdvisory = z.infer<typeof ModelRoutingAdvisorySchema>;
-
-export const ExecutorEffortSchema = z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]);
-export type ExecutorEffort = z.infer<typeof ExecutorEffortSchema>;
-
-export const ExecutorTierSchema = z.enum(["fast", "balanced", "high"]);
-export type ExecutorTier = z.infer<typeof ExecutorTierSchema>;
-
-export const ExecutorDefinitionSchema = z.object({
-  kind: ExecutorKindSchema,
-  enabled: z.boolean().default(true),
-  binary: z.string().optional(),
-  model: z.string().optional(),
-  apiBaseUrl: z.string().optional(),
-  apiKeyEnv: z.string().optional(),
-  passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
-  extraArgs: z.array(z.string()).default([]),
-  effort: ExecutorEffortSchema.optional(),
-  tier: ExecutorTierSchema.default("balanced"),
-  maxConcurrency: z.number().int().min(1).max(16).default(2),
-  capabilities: z.array(z.string().min(1)).default([]),
-  recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
-  notes: z.string().max(240).default(""),
-});
-export type ExecutorDefinition = z.infer<typeof ExecutorDefinitionSchema>;
+export {
+  type EffectiveValueSource,
+  EffectiveValueSourceSchema,
+  type ExecutorDefinition,
+  ExecutorDefinitionSchema,
+  type ExecutorEffort,
+  ExecutorEffortSchema,
+  type ExecutorTier,
+  ExecutorTierSchema,
+  type ModelRoutingAdvisory,
+  ModelRoutingAdvisorySchema,
+  type ResolvedWorkerRuntime,
+  ResolvedWorkerRuntimeSchema,
+};
 
 export const SlotCandidateEntrySchema = PlatformExpertSlotCandidateSchema;
 export type SlotCandidateEntry = PlatformExpertSlotCandidate;
@@ -236,6 +197,16 @@ export const VisualReviewIssueSchema = z.object({
 });
 export type VisualReviewIssue = z.infer<typeof VisualReviewIssueSchema>;
 
+export const AestheticScorecardSchema = z.object({
+  openingHook: z.number().min(0).max(10),
+  compositionDepth: z.number().min(0).max(10),
+  identityCohesion: z.number().min(0).max(10),
+  motionBeatEnergy: z.number().min(0).max(10),
+  typographyIntegration: z.number().min(0).max(10),
+  lightingFinish: z.number().min(0).max(10),
+});
+export type AestheticScorecard = z.infer<typeof AestheticScorecardSchema>;
+
 export const VisualReviewReportSchema = z.object({
   reviewId: z.string().min(1),
   projectId: z.string().min(1),
@@ -245,6 +216,7 @@ export const VisualReviewReportSchema = z.object({
   verdict: z.enum(["approve", "revise", "needs_brain_visual_review"]),
   multimodalVerified: z.boolean().optional(),
   evidencePaths: z.array(z.string().min(1)).optional(),
+  aestheticScorecard: AestheticScorecardSchema.optional(),
   summary: z.string().min(1).max(600),
   issues: z.array(VisualReviewIssueSchema),
   affectedShotIds: z.array(z.string()),

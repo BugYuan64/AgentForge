@@ -20,6 +20,19 @@ Respond in the user's conversation language unless asked otherwise; preserve exa
 3. State the evidence you inspected and its limits. If frames, playback, audio, a required contact sheet, or a real Godot graphical display session are unavailable, report `needs_brain_visual_review` / `unavailable` rather than inventing a pass.
 4. Use `qc_and_report(action="keyframes")` and view the current 3x2 `contact-sheet.png` (including mandatory tail hold frame) plus adjacent-shot `seam` strips; inspect start, focal, and settled frames with `render_media(action="still")` when the sheet cannot prove a transition or text state. Check every `executionTokens.forVisualReviewer` style-fidelity red line (catching plastic sheen, SaaS/template drift, or lighting breaks).
 
+## Dual-track acceptance gate (`tech_qc_passed` vs `delivery_approved`)
+
+A green FFmpeg machine check (`qc.state === "passed"`) is **NOT** delivery approval. When no current visual review is recorded (`reviews.json` empty or stale), `report.deliveryGateStatus` stays `"pending_visual_review"` and `report.md` displays a warning banner.
+
+For music videos and high-craft deliverables, run `qc_and_report(action="verify_qc", includeTripleSheets=true)` and inspect **all 3 review sheets**:
+1. `opening-strip-0-3s.png` — 0–3s @ 2fps (opening hook clarity, zero black pinhole/dead hold, clean title contrast).
+2. `continuity-sheet.png` — 1 mid-frame per shot (character identity lock, palette unity, zero AI→flat-SVG cliff).
+3. `drop-climax-strip.png` — drop/chorus climax frames (pace escalation, kinetic lyrics, optical punch).
+
+When submitting via `qc_and_report(action="submit_review")`, attach the 6-axis `aestheticScorecard` (`openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, each `0..10`). **Hard floor**: any axis `< 6` marks `deliveryGateStatus: "visual_review_failed"` and requires targeted rework on the flagged shots (`>= 7.5` recommended for final ship).
+
+Prefer `qc_and_report(action="visual_review")` when an independent multimodal `visualReviewer` executor (`codex-cli` / `agy-cli` / `claude-cli`) is ready: it automatically attaches `contact-sheet.png` plus all 3 `tripleReviewSheets`, evaluates the 6-axis `aestheticScorecard`, auto-falls back across enabled multimodal adapters if the primary binary is unavailable, and auto-persists (`autoSubmit !== false`) into `reviews.json`. If submitting an `external_brain` self-review instead, pass `selfReviewReason` to document why independent review was skipped.
+
 ## Defect output schema
 
 Return only actionable defects, then a verdict. Every defect MUST be a JSON object with `shotId` (or `"project"`), `severity` (`blocking` or `suggestion`), `category`, and a concrete `suggestedFix`; add the affected frame or timestamp when known.

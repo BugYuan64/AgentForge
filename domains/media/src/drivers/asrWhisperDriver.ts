@@ -160,6 +160,12 @@ export const asrWhisperToolDriver: ToolDriverPlugin<AsrWhisperCompatProfile> = {
     if (typeof req.args?.computeType === "string" && req.args.computeType.trim()) {
       cliArgs.push("--compute-type", req.args.computeType.trim());
     }
+    if (req.args?.separateVocals === true) {
+      cliArgs.push("--separate-vocals");
+    }
+    if (req.args?.musicMode === true) {
+      cliArgs.push("--music-mode");
+    }
     const inv = buildSafeSpawnInvocation(pythonPath, cliArgs);
     const res = await execFileAsync(inv.command, inv.args, {
       cwd: req.cwd ?? req.repoRoot,

@@ -17,10 +17,10 @@ import {
 } from "../../shared/contracts/index.js";
 import { shortId } from "../../shared/hash.js";
 import { VideoWorkspace } from "../../shared/workspace.js";
+import { validateAgentsConfig } from "../../workers/discovery.js";
+import { DeterministicLocalExecutor } from "../../workers/executors/apiAdapter.js";
+import { PipelineOrchestrator } from "../../workers/orchestrator.js";
 import { type BatchItemResult, runBatchRender } from "../batch.js";
-import { validateAgentsConfig } from "../orchestration/discovery.js";
-import { DeterministicLocalExecutor } from "../orchestration/executors/apiAdapter.js";
-import { PipelineOrchestrator } from "../orchestration/orchestrator.js";
 import { QcVerifier } from "../qc.js";
 import { VideoRenderer } from "../renderer.js";
 import { ReportBuilder } from "../report.js";

@@ -7,7 +7,6 @@ import { compileStaticVisualBlueprint } from "../../domains/media/src/image/stat
 import { PluginRegistryConfigSchema } from "../../domains/media/src/shared/contracts/index.js";
 import { sha256String } from "../../domains/media/src/shared/hash.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
 import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { VideoDomainAdapter } from "../../domains/media/src/video-code/videoAdapter.js";
@@ -17,6 +16,7 @@ import {
   buildKlingCliArgs,
   createDefaultVideoGenProviderRegistry,
 } from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 import { type AdapterTaskContext, PlanTaskRecordSchema } from "../../platform/contracts/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

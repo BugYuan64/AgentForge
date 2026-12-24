@@ -1,8 +1,18 @@
 /** Frame-driven motion shared by template shots and custom shot modules. */
-import { type CSSProperties, type ReactNode, useId, useMemo } from "react";
+import {
+  type CSSProperties,
+  createContext,
+  type ReactNode,
+  useContext,
+  useId,
+  useMemo,
+} from "react";
 import { AbsoluteFill, Easing, Img, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import {
+  type AudioFrameEnergyEnvelope,
   type CustomShot,
+  type MusicSection,
+  type MusicSectionRole,
   stripOpaqueLightSvgBackgrounds,
 } from "../../../shared/contracts/index.js";
 import type { ThemeTokens } from "../themes.js";
@@ -35,9 +45,26 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
   {
     name: "useBeatPulse",
     kind: "hook",
-    summary: "Pulse from zero to intensity with the first beat on frame zero.",
+    summary:
+      "Pulse from zero to intensity synced to explicit BPM or Storyboard BeatGridContext (beatBpm/beatPhaseSec/beatFrames).",
     propsHint: "bpm?: number, intensity?: number",
-    example: "const scale = 1 + useBeatPulse(120, 0.04);",
+    example: "const scale = 1 + useBeatPulse(undefined, 0.04);",
+  },
+  {
+    name: "useBeatGrid",
+    kind: "hook",
+    summary:
+      "Read analyzed track BPM, phase offset, global beatFrames, music sections, energy envelope, and shotOffsetFrame.",
+    propsHint: "() => BeatGridValue",
+    example: "const { bpm, phaseSec, beatFrames, sections } = useBeatGrid();",
+  },
+  {
+    name: "useAudioEnergy",
+    kind: "hook",
+    summary:
+      "Read per-frame multi-band audio energy (kick, vocal, hihat, rms), beatPulse, active music sectionRole, targetEnergy, and isDropWindow.",
+    propsHint: "() => AudioEnergySample",
+    example: "const { kick, vocal, isDropWindow } = useAudioEnergy();",
   },
   {
     name: "KineticText",
@@ -194,6 +221,50 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
       "style?: 'mosaic_gold' | 'manuscript' | 'cinema_letterbox' | 'editorial_rule', accentColor?, secondaryColor?, borderPx?, opacity?",
     example: '<ProceduralBorderFrame style="manuscript" accentColor="#e9ba68" />',
   },
+  {
+    name: "BeatImpactStack",
+    kind: "component",
+    summary:
+      "Beat-reactive zoom punch, additive bloom flash, RGB chromatic split, and micro-shake synced to BeatGridContext or beatFrames.",
+    propsHint:
+      "enabled?, beatFrames?, zoomPunch?, flashOpacity?, rgbSplitPx?, shakePx?, useAudioEnergy?, accentColor?, children",
+    example: "<BeatImpactStack zoomPunch={0.07} rgbSplitPx={8}><VideoClip /></BeatImpactStack>",
+  },
+  {
+    name: "LayeredParallaxScene",
+    kind: "component",
+    summary:
+      "2.5D three-plane depth scene with parallax multipliers, dynamic rack-focus blur, and screen-blended rim glow.",
+    propsHint:
+      "background?, midground?, foreground?, panX?, panY?, zoom?, focusDepth?, maxBlurPx?, rimGlowColor?, rimGlowOpacity?",
+    example:
+      "<LayeredParallaxScene background={bg} midground={mg} foreground={fg} focusDepth={[0, 1]} />",
+  },
+  {
+    name: "WebGLShaderLayer",
+    kind: "component",
+    summary:
+      "Live beat-reactive WebGL fragment shader overlay (light-leak-warm, chromatic-hit, film-halation, bokeh-drift, radial-zoom-blur) with CSS fallback.",
+    propsHint: "preset?, fragmentSource?, opacity?, blendMode?, beatReactive?, speed?",
+    example: '<WebGLShaderLayer preset="light-leak-warm" opacity={0.48} />',
+  },
+  {
+    name: "KineticLyricStage",
+    kind: "component",
+    summary:
+      "Section-adaptive lyric choreography switching between clean verse scrim, pre-drop strike-through correction, and drop poster-scale karaoke bounce.",
+    propsHint:
+      "text, kicker?, startFrame?, endFrame?, fontFamily?, accentColor?, baseColor?, editCorrection?, forceMode?",
+    example: '<KineticLyricStage text="闪亮的星星" accentColor="#ffd875" />',
+  },
+  {
+    name: "UnifiedLookLayer",
+    kind: "component",
+    summary:
+      "Cohesive cross-shot finishing layer blending animated grain, vignette, halation, and tint (film_warm, cinema_noir, dreamy_halation, neon_cyber, papercraft_grain).",
+    propsHint: "preset?, intensity?",
+    example: '<UnifiedLookLayer preset="film_warm" intensity={0.65} />',
+  },
 ];
 
 function clamp01(value: number): number {
@@ -232,12 +303,108 @@ export function useSpringMotion({
   );
 }
 
-export function useBeatPulse(bpm = 120, intensity = 1): number {
+export interface BeatGridValue {
+  bpm?: number;
+  phaseSec?: number;
+  beatFrames?: number[];
+  shotOffsetFrame?: number;
+  sections?: MusicSection[];
+  energyEnvelope?: AudioFrameEnergyEnvelope;
+}
+
+export interface AudioEnergySample {
+  kick: number;
+  vocal: number;
+  hihat: number;
+  rms: number;
+  beatPulse: number;
+  sectionRole?: MusicSectionRole;
+  targetEnergy: number;
+  isDropWindow: boolean;
+}
+
+export const BeatGridContext = createContext<BeatGridValue>({});
+
+export function BeatGridProvider({
+  value,
+  children,
+}: {
+  value: BeatGridValue;
+  children: ReactNode;
+}) {
+  return <BeatGridContext.Provider value={value}>{children}</BeatGridContext.Provider>;
+}
+
+export function useBeatGrid(): BeatGridValue {
+  return useContext(BeatGridContext);
+}
+
+export function useAudioEnergy(): AudioEnergySample {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  if (bpm <= 0 || intensity <= 0) return 0;
-  // Derive phase from elapsed frames so fractional beat lengths never accumulate drift.
-  const beats = (frame * bpm) / (fps * 60);
+  const grid = useBeatGrid();
+  const pulse = useBeatPulse(undefined, 1);
+  const globalFrame = Math.max(0, frame + (grid.shotOffsetFrame ?? 0));
+  const env = grid.energyEnvelope;
+  let kick = pulse;
+  let vocal = 0;
+  let hihat = 0;
+  let rms = pulse * 0.7;
+  if (env && env.rms.length > 0) {
+    const rawIdx = env.fps === fps ? globalFrame : Math.round((globalFrame / fps) * env.fps);
+    const idx = Math.max(0, Math.min(env.rms.length - 1, rawIdx));
+    kick = env.kick[idx] ?? pulse;
+    vocal = env.vocal[idx] ?? 0;
+    hihat = env.hihat[idx] ?? 0;
+    rms = env.rms[idx] ?? 0;
+  }
+  const activeSection = grid.sections?.find(
+    (section) => globalFrame >= section.startFrame && globalFrame < section.endFrame,
+  );
+  return {
+    kick,
+    vocal,
+    hihat,
+    rms,
+    beatPulse: pulse,
+    ...(activeSection ? { sectionRole: activeSection.role } : {}),
+    targetEnergy: activeSection?.targetEnergy ?? 3,
+    isDropWindow: activeSection?.role === "drop" || activeSection?.role === "chorus",
+  };
+}
+
+export function useBeatPulse(bpm?: number, intensity = 1): number {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const grid = useBeatGrid();
+  if (intensity <= 0) return 0;
+  if (bpm !== undefined) {
+    if (bpm <= 0) return 0;
+    const beats = (frame * bpm) / (fps * 60);
+    const phase = beats - Math.floor(beats);
+    return intensity * (1 - phase) ** 3;
+  }
+  const globalFrame = frame + (grid.shotOffsetFrame ?? 0);
+  if (grid.beatFrames?.length) {
+    let prevBeat: number | undefined;
+    for (let i = 0; i < grid.beatFrames.length; i++) {
+      const bf = grid.beatFrames[i]!;
+      if (bf <= globalFrame) prevBeat = bf;
+      else break;
+    }
+    if (prevBeat !== undefined) {
+      const decayFrames =
+        grid.bpm && grid.bpm > 0 ? Math.max(4, Math.min(24, (fps * 60) / grid.bpm)) : 12;
+      const dist = globalFrame - prevBeat;
+      if (dist <= decayFrames) {
+        return intensity * (1 - dist / decayFrames) ** 3;
+      }
+      return 0;
+    }
+  }
+  const resolvedBpm = grid.bpm && grid.bpm > 0 ? grid.bpm : 120;
+  const elapsedSec = globalFrame / fps - (grid.phaseSec ?? 0);
+  const beats = (elapsedSec * resolvedBpm) / 60;
   const phase = beats - Math.floor(beats);
   return intensity * (1 - phase) ** 3;
 }
@@ -1647,3 +1814,18 @@ export function ProceduralBorderFrame({
     />
   );
 }
+
+export {
+  BeatImpactStack,
+  type BeatImpactStackProps,
+  KineticLyricStage,
+  type KineticLyricStageProps,
+  LayeredParallaxScene,
+  type LayeredParallaxSceneProps,
+  MV_BUILTIN_SHADERS,
+  type MvBuiltinShaderId,
+  UnifiedLookLayer,
+  type UnifiedLookLayerProps,
+  WebGLShaderLayer,
+  type WebGLShaderLayerProps,
+} from "./mvPrimitives.js";

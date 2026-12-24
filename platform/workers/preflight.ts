@@ -7,44 +7,40 @@ import {
   findGodotTemplateVersions,
   normalizeGodotVersion,
   resolveCommandOnPath,
-} from "../../../../../platform/config/envCheck.js";
+} from "../config/envCheck.js";
+import { disabledParentToolDetail, loadRootPluginRegistry } from "../config/registryKernel.js";
 import {
-  classifyUpstreamWorkerFailure,
-  defaultWorkerCircuitBreaker,
-} from "../../../../../platform/workers/circuitBreaker.js";
-import {
-  defaultRoleExecutorRegistry,
-  type RoleExecutorRegistry,
-} from "../../../../../platform/workers/index.js";
+  allDomainTools,
+  allImageProviders,
+  collectMcpCapableResources,
+  type DiffusionProviderPlugin,
+  type ExternalMcpPlugin,
+  isUnadaptedL0ToolId,
+  type PluginRegistryConfig,
+  type ToolchainPlugin,
+  type VideoProviderPlugin,
+} from "../contracts/pluginRegistry.js";
+import { classifyUpstreamWorkerFailure, defaultWorkerCircuitBreaker } from "./circuitBreaker.js";
+import type { RoleExecutorRegistry } from "./executorPlugin.js";
+import { defaultRoleExecutorRegistry } from "./executors/index.js";
 import {
   buildAgyIsolationSettings,
   buildClaudeIsolationBundle,
   DEFAULT_CODEX_WORKER_PROFILE_BASE,
   readCodexUserConfigMeta,
   syncCodexWorkerProfile,
-} from "../../../../../platform/workers/isolation.js";
+} from "./isolation.js";
 import {
+  buildSafeSpawnInvocation,
   killProcessSignal,
+  resolveWorkerCommand,
+  sanitizeWorkerEnv,
   terminateProcessTree,
-} from "../../../../../platform/workers/processUtils.js";
-import { listAvailableTtsVoices } from "../../shared/audio.js";
-import {
-  allDomainTools,
-  allImageProviders,
-  collectMcpCapableResources,
-  type DiffusionProviderPlugin,
-  type ExecutorDefinition,
-  type ExternalMcpPlugin,
-  isUnadaptedL0ToolId,
-  type ToolchainPlugin,
-  type VideoProviderPlugin,
-} from "../../shared/contracts/index.js";
-import {
-  disabledParentToolDetail,
-  loadOrCreatePluginRegistry,
-} from "../../shared/pluginRegistry.js";
-import { agyModelEffort, resolveExecutorRuntime } from "../workerRuntime.js";
-import { resolveWorkerCommand, workerCommand, workerProcessEnv } from "./discovery.js";
+} from "./processUtils.js";
+import { agyModelEffort, type ExecutorDefinition, resolveExecutorRuntime } from "./runtime.js";
+
+const workerCommand = buildSafeSpawnInvocation;
+const workerProcessEnv = sanitizeWorkerEnv;
 
 export type PreflightTargetStatus = "ready" | "degraded" | "blocked" | "disabled";
 
@@ -64,13 +60,13 @@ export interface PreflightTargetResult {
   latencyMs: number;
 }
 
-export interface PreflightCheckReport {
+export interface PreflightCheckReport<TTtsVoices = unknown> {
   ok: boolean;
   checkedAt: string;
   totalLatencyMs: number;
   probeMode: "fast" | "live";
   results: PreflightTargetResult[];
-  ttsVoices?: ReturnType<typeof listAvailableTtsVoices>;
+  ttsVoices?: TTtsVoices;
 }
 
 const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
@@ -989,6 +985,32 @@ async function probeVideoDiffusionTarget(
       latencyMs: Math.round(performance.now() - started),
     };
   }
+  if (provider.kind === "http_api") {
+    const baseUrlEnv = provider.baseUrlEnv?.trim();
+    const apiKeyEnv = provider.apiKeyEnv?.trim();
+    const modelEnv = provider.modelEnv?.trim();
+    const baseUrl = baseUrlEnv ? process.env[baseUrlEnv]?.trim() : undefined;
+    const apiKey = apiKeyEnv ? process.env[apiKeyEnv]?.trim() : undefined;
+    const model = (modelEnv ? process.env[modelEnv]?.trim() : undefined) || provider.defaultModel;
+    const missing: string[] = [];
+    if (!baseUrl) missing.push(baseUrlEnv ?? "baseUrlEnv");
+    if (!apiKey) missing.push(apiKeyEnv ?? "apiKeyEnv");
+    if (!model) missing.push(modelEnv ?? "defaultModel");
+    const validScheme = /^https?:\/\//i.test(baseUrl ?? "");
+    const ready = missing.length === 0 && validScheme;
+    return {
+      target: provider.id,
+      kind: "video_diffusion",
+      status: ready ? "ready" : "blocked",
+      detail: ready
+        ? `HTTP video API provider '${provider.id}' configured (${baseUrlEnv ?? "env"}, endpoint=${provider.endpointPath ?? "/videos"}, model=${model}).`
+        : `HTTP video API provider '${provider.id}' missing/invalid env: ${missing.join(", ") || "invalid baseUrl scheme"}.`,
+      fallbackHint: ready
+        ? undefined
+        : "Set the configured env vars in gitignored .env (never commit API keys).",
+      latencyMs: Math.round(performance.now() - started),
+    };
+  }
   const binary = provider.command?.trim() || "";
   let resolvedPath = binary ? resolveToolCommand(repoRoot, binary) : undefined;
   if (!resolvedPath && binary === "kling-plugin") {
@@ -1047,7 +1069,7 @@ function disabledTarget(
   };
 }
 
-export async function runPreflightCheck(options: {
+export async function runPreflightCheck<TTtsVoices = unknown>(options: {
   repoRoot: string;
   pluginsConfigPath?: string;
   targets?: string[];
@@ -1055,15 +1077,16 @@ export async function runPreflightCheck(options: {
   probeMode?: "fast" | "live";
   liveProbeTimeoutMs?: number;
   executorRegistry?: RoleExecutorRegistry;
-}): Promise<PreflightCheckReport> {
+  loadConfig?: (repoRoot: string, configPath?: string) => PluginRegistryConfig;
+  getTtsVoices?: (config: PluginRegistryConfig) => TTtsVoices;
+}): Promise<PreflightCheckReport<TTtsVoices>> {
   const started = performance.now();
   const { probeMode = "fast", liveProbeTimeoutMs = 20_000 } = options;
   const executorRegistry = options.executorRegistry ?? defaultRoleExecutorRegistry;
   const codexHome = options.codexHome ? path.resolve(options.codexHome) : undefined;
-  const snapshot = loadOrCreatePluginRegistry(options.repoRoot, options.pluginsConfigPath, {
-    skipProbes: true,
-  });
-  const { config } = snapshot;
+  const config = options.loadConfig
+    ? options.loadConfig(options.repoRoot, options.pluginsConfigPath)
+    : loadRootPluginRegistry(options.repoRoot, { configPath: options.pluginsConfigPath }).config;
   const tools = allDomainTools(config);
   const providers = allImageProviders(config);
   const videoProviders = config.videoProviders;
@@ -1182,6 +1205,8 @@ export async function runPreflightCheck(options: {
     probeMode,
     totalLatencyMs: Math.round(performance.now() - started),
     results,
-    ...(includeTtsVoices ? { ttsVoices: listAvailableTtsVoices(config) } : {}),
+    ...(includeTtsVoices && options.getTtsVoices
+      ? { ttsVoices: options.getTtsVoices(config) }
+      : {}),
   };
 }

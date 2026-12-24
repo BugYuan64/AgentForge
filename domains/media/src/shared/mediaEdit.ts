@@ -5,7 +5,7 @@ import {
   isToolDisabled,
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
-import { runFfmpeg } from "../../../../platform/drivers/ffmpegDriver.js";
+import { runFfmpeg, runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import "../drivers/index.js";
 import {
@@ -26,7 +26,7 @@ export interface DerivedAssetOutcome {
   asset: AssetRecord;
   absolutePath: string;
   derivedFromAssetId: string;
-  engineUsed: "ffmpeg" | "imagemagick" | "sox" | "asr-whisper";
+  engineUsed: "ffmpeg" | "imagemagick" | "sox" | "asr-whisper" | "matte-cutout";
 }
 
 function makeTempEditDir(workspace: IVideoWorkspace, projectId: string, prefix: string): string {
@@ -248,6 +248,349 @@ export async function trimVideoAsset(
       absolutePath: workspace.resolveAssetAbsolutePath(projectId, result.asset.id),
       derivedFromAssetId: sourceAsset.id,
       engineUsed: "ffmpeg",
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export type SpeedRampPreset = "drop_slam" | "beat_whip_out" | "pulse_ramp" | "custom";
+
+export interface SpeedRampSegment {
+  startSec: number;
+  endSec: number;
+  rate: number;
+}
+
+function resolveSpeedRampSegments(
+  preset: SpeedRampPreset,
+  durationSec: number,
+  customSegments?: SpeedRampSegment[],
+): SpeedRampSegment[] {
+  if (preset === "custom") {
+    if (!customSegments?.length) {
+      throw new Error("speed_ramp_video custom preset requires at least one segment.");
+    }
+    return customSegments.map(({ startSec, endSec, rate }, index) => {
+      const clampedEndSec = Math.min(endSec, durationSec);
+      if (
+        !Number.isFinite(startSec) ||
+        !Number.isFinite(endSec) ||
+        startSec < 0 ||
+        startSec >= clampedEndSec ||
+        endSec > durationSec + 0.05 ||
+        !Number.isFinite(rate) ||
+        rate < 0.25 ||
+        rate > 8
+      ) {
+        throw new Error(
+          `Invalid speed_ramp_video segment ${index + 1}. Use a positive interval within the source duration and a rate between 0.25 and 8.`,
+        );
+      }
+      return { startSec, endSec: clampedEndSec, rate };
+    });
+  }
+
+  const presets = {
+    drop_slam: { boundaries: [0, 0.25, 1], rates: [3, 0.5] },
+    beat_whip_out: { boundaries: [0, 0.72, 1], rates: [1, 3.5] },
+    pulse_ramp: { boundaries: [0, 0.25, 0.5, 0.75, 1], rates: [1.8, 0.65, 1.8, 0.65] },
+  };
+  const { boundaries, rates } = presets[preset];
+  return rates.map((rate, index) => ({
+    startSec: durationSec * boundaries[index]!,
+    endSec: durationSec * boundaries[index + 1]!,
+    rate,
+  }));
+}
+
+function atempoFilters(rate: number): string[] {
+  const filters: string[] = [];
+  while (rate < 0.5) {
+    filters.push("atempo=0.5");
+    rate *= 2;
+  }
+  while (rate > 2) {
+    filters.push("atempo=2");
+    rate /= 2;
+  }
+  filters.push(`atempo=${rate}`);
+  return filters;
+}
+
+/** Creates a retimed MP4 from source segments in playback order. */
+export async function speedRampVideoAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  options: {
+    sourceAssetId: string;
+    preset?: SpeedRampPreset;
+    segments?: SpeedRampSegment[];
+    fps?: number;
+    smoothOpticalFlow?: boolean;
+    mute?: boolean;
+    assetId?: string;
+  },
+): Promise<DerivedAssetOutcome & { preset: SpeedRampPreset; segments: SpeedRampSegment[] }> {
+  const { asset: sourceAsset, sourcePath } = resolveSourceAsset(
+    workspace,
+    projectId,
+    options.sourceAssetId,
+    ["video"],
+  );
+  const srcProbe = probeMedia(sourcePath);
+  if (srcProbe.durationSec <= 0) {
+    throw new Error("speed_ramp_video requires a source video with positive duration.");
+  }
+  const preset = options.preset ?? "drop_slam";
+  const segments = resolveSpeedRampSegments(preset, srcProbe.durationSec, options.segments);
+  const fps = options.fps ?? (srcProbe.fps > 0 ? srcProbe.fps : 30);
+  if (!Number.isFinite(fps) || fps <= 0) {
+    throw new Error("speed_ramp_video requires a positive, finite fps.");
+  }
+  const smoothOpticalFlow = options.smoothOpticalFlow === true;
+  const mute = options.mute !== false || !srcProbe.hasAudio;
+  const filters = segments.map(({ startSec, endSec, rate }, index) => {
+    const interval = `start=${startSec.toFixed(6)}:end=${endSec.toFixed(6)}`;
+    const interpolate =
+      smoothOpticalFlow && rate < 0.8 ? `,minterpolate=fps=${fps}:mi_mode=blend` : "";
+    return `[0:v:0]trim=${interval},settb=AVTB,setpts=(PTS-STARTPTS)/${rate}${interpolate}[v${index}]`;
+  });
+  const videoInputs = segments.map((_, index) => `[v${index}]`).join("");
+  const evenPad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+  filters.push(
+    `${videoInputs}concat=n=${segments.length}:v=1:a=0,fps=${fps},${evenPad},setsar=1,format=yuv420p[vout]`,
+  );
+  if (!mute) {
+    for (const [index, { startSec, endSec, rate }] of segments.entries()) {
+      const interval = `start=${startSec.toFixed(6)}:end=${endSec.toFixed(6)}`;
+      filters.push(
+        `[0:a:0]atrim=${interval},asetpts=PTS-STARTPTS,${atempoFilters(rate).join(",")}[a${index}]`,
+      );
+    }
+    const audioInputs = segments.map((_, index) => `[a${index}]`).join("");
+    filters.push(`${audioInputs}concat=n=${segments.length}:v=0:a=1[aout]`);
+  }
+
+  const editParams = { preset, segments, fps, smoothOpticalFlow, mute };
+  const filename = deterministicDerivedFilename("speedramp", ".mp4", {
+    sourceSha: sourceAsset.sha256,
+    editParams,
+  });
+  const tmpDir = makeTempEditDir(workspace, projectId, "edit-speedramp-");
+  try {
+    const tmpOut = path.join(tmpDir, "speedramp.mp4");
+    await runFfmpeg(
+      [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-i",
+        sourcePath,
+        "-filter_complex",
+        filters.join(";"),
+        "-map",
+        "[vout]",
+        ...(mute ? ["-an"] : ["-map", "[aout]", "-c:a", "aac"]),
+        "-c:v",
+        "libx264",
+        "-crf",
+        "18",
+        "-preset",
+        "veryfast",
+        "-movflags",
+        "+faststart",
+        tmpOut,
+      ],
+      { cwd: tmpDir },
+    );
+    const { durationSec, width, height } = probeMedia(tmpOut);
+    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+      id: options.assetId,
+      kind: "video",
+      filename,
+      durationSec,
+      width,
+      height,
+      derivedFromAssetId: sourceAsset.id,
+      editOperation: "speed_ramp_video",
+      editParams,
+    });
+    return {
+      ...result,
+      absolutePath: workspace.resolveAssetAbsolutePath(projectId, result.asset.id),
+      derivedFromAssetId: sourceAsset.id,
+      engineUsed: "ffmpeg",
+      preset,
+      segments,
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+type Rgb = [number, number, number];
+
+function sampleMeanRgb(sourcePath: string): Rgb {
+  const result = runFfmpegSync([
+    "-hide_banner",
+    "-nostdin",
+    "-v",
+    "error",
+    "-i",
+    sourcePath,
+    "-map",
+    "0:v:0",
+    "-frames:v",
+    "1",
+    "-vf",
+    "scale=32:32:flags=area",
+    "-f",
+    "rawvideo",
+    "-pix_fmt",
+    "rgb24",
+    "pipe:1",
+  ]);
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`FFmpeg RGB sampling failed: ${result.stderr.toString().trim()}`);
+  }
+  const rgb = result.stdout;
+  const pixels = 32 * 32;
+  if (!Buffer.isBuffer(rgb) || rgb.length !== pixels * 3) {
+    throw new Error(`Expected one complete 32x32 RGB frame from ${sourcePath}.`);
+  }
+  let red = 0;
+  let green = 0;
+  let blue = 0;
+  for (let i = 0; i < rgb.length; i += 3) {
+    red += rgb[i]!;
+    green += rgb[i + 1]!;
+    blue += rgb[i + 2]!;
+  }
+  return [red / pixels, green / pixels, blue / pixels];
+}
+
+function meanPaletteRgb(palette: string[]): Rgb {
+  let red = 0;
+  let green = 0;
+  let blue = 0;
+  for (const color of palette) {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) {
+      throw new Error(`Invalid paletteHex color '${color}'. Expected #RRGGBB.`);
+    }
+    red += parseInt(color.slice(1, 3), 16);
+    green += parseInt(color.slice(3, 5), 16);
+    blue += parseInt(color.slice(5, 7), 16);
+  }
+  return [red / palette.length, green / palette.length, blue / palette.length];
+}
+
+/** Creates a color-balanced PNG or MP4 using the mean color of a reference or palette. */
+export async function colorMatchAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  options: {
+    sourceAssetId: string;
+    referenceAssetId?: string;
+    paletteHex?: string[];
+    strength?: number;
+    assetId?: string;
+  },
+): Promise<DerivedAssetOutcome & { targetRgb: Rgb; sourceRgb: Rgb; strength: number }> {
+  const { asset: sourceAsset, sourcePath } = resolveSourceAsset(
+    workspace,
+    projectId,
+    options.sourceAssetId,
+    ["image", "video"],
+  );
+  const strength = options.strength ?? 0.45;
+  if (!Number.isFinite(strength) || strength < 0 || strength > 1) {
+    throw new Error("colorMatchAsset strength must be between 0 and 1.");
+  }
+  let targetRgb: Rgb;
+  if (options.referenceAssetId) {
+    const reference = resolveSourceAsset(workspace, projectId, options.referenceAssetId, [
+      "image",
+      "video",
+    ]);
+    targetRgb = sampleMeanRgb(reference.sourcePath);
+  } else if (options.paletteHex?.length) {
+    targetRgb = meanPaletteRgb(options.paletteHex);
+  } else {
+    throw new Error("colorMatchAsset requires referenceAssetId or paletteHex");
+  }
+
+  const sourceRgb = sampleMeanRgb(sourcePath);
+  const shift = (source: number, target: number) =>
+    Math.max(-0.35, Math.min(0.35, ((target - source) / 255) * strength * 1.4));
+  const dr = shift(sourceRgb[0], targetRgb[0]);
+  const dg = shift(sourceRgb[1], targetRgb[1]);
+  const db = shift(sourceRgb[2], targetRgb[2]);
+  const balance =
+    `colorbalance=rm=${dr}:gm=${dg}:bm=${db}` +
+    `:rs=${dr * 0.6}:gs=${dg * 0.6}:bs=${db * 0.6}` +
+    `:rh=${dr * 0.5}:gh=${dg * 0.5}:bh=${db * 0.5}`;
+  const isVideo = sourceAsset.kind === "video";
+  const ext = isVideo ? ".mp4" : ".png";
+  const editParams = {
+    sourceRgb,
+    targetRgb,
+    strength,
+    ...(options.referenceAssetId
+      ? { referenceAssetId: options.referenceAssetId }
+      : { paletteHex: options.paletteHex }),
+  };
+  const filename = deterministicDerivedFilename("colormatch", ext, {
+    sourceSha: sourceAsset.sha256,
+    editParams,
+  });
+  const tmpDir = makeTempEditDir(workspace, projectId, "edit-colormatch-");
+  try {
+    const tmpOut = path.join(tmpDir, `colormatch${ext}`);
+    const vf = isVideo ? `${balance},pad=ceil(iw/2)*2:ceil(ih/2)*2` : balance;
+    const args = ["-hide_banner", "-nostdin", "-y", "-i", sourcePath, "-map", "0:v:0", "-vf", vf];
+    if (isVideo) {
+      args.push(
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "18",
+        "-preset",
+        "veryfast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+      );
+    } else {
+      args.push("-frames:v", "1");
+    }
+    await runFfmpeg([...args, tmpOut], { cwd: tmpDir });
+    const { durationSec, width, height } = probeMedia(tmpOut);
+    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+      id: options.assetId,
+      kind: isVideo ? "video" : "image",
+      filename,
+      ...(isVideo ? { durationSec } : {}),
+      width,
+      height,
+      derivedFromAssetId: sourceAsset.id,
+      editOperation: "color_match",
+      editParams,
+    });
+    return {
+      ...result,
+      absolutePath: workspace.resolveAssetAbsolutePath(projectId, result.asset.id),
+      derivedFromAssetId: sourceAsset.id,
+      engineUsed: "ffmpeg",
+      targetRgb,
+      sourceRgb,
+      strength,
     };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
@@ -771,9 +1114,11 @@ export async function transcribeAudioAssetAsr(
     language?: string;
     device?: string;
     computeType?: string;
+    separateVocals?: boolean;
+    musicMode?: boolean;
     assetId?: string;
   },
-): Promise<DerivedAssetOutcome & { captionCount?: number }> {
+): Promise<DerivedAssetOutcome & { captionCount?: number; warnings?: string[] }> {
   if (isToolDisabled("asr-whisper")) {
     throw new ResourceDisabledError("audioTools", "asr-whisper");
   }
@@ -804,6 +1149,8 @@ export async function transcribeAudioAssetAsr(
           ...(options.language ? { language: options.language } : {}),
           ...(options.device ? { device: options.device } : {}),
           ...(options.computeType ? { computeType: options.computeType } : {}),
+          ...(options.separateVocals ? { separateVocals: true } : {}),
+          ...(options.musicMode ? { musicMode: true } : {}),
         },
       },
     );
@@ -813,6 +1160,8 @@ export async function transcribeAudioAssetAsr(
     const editParams: Record<string, unknown> = {
       model: options.model ?? "base",
       ...(options.language ? { language: options.language } : {}),
+      ...(options.separateVocals ? { separateVocals: true } : {}),
+      ...(options.musicMode ? { musicMode: true } : {}),
     };
     const filename = deterministicDerivedFilename("asr", ".json", {
       sourceSha: sourceAsset.sha256,
@@ -828,12 +1177,278 @@ export async function transcribeAudioAssetAsr(
     });
     const captionCount =
       typeof invoked.data?.captionCount === "number" ? invoked.data.captionCount : undefined;
+    const warnings = Array.isArray(invoked.data?.warnings)
+      ? invoked.data.warnings.filter((w): w is string => typeof w === "string")
+      : undefined;
     return {
       ...result,
       absolutePath: workspace.resolveAssetAbsolutePath(projectId, result.asset.id),
       derivedFromAssetId: sourceAsset.id,
       engineUsed: "asr-whisper",
       ...(captionCount !== undefined ? { captionCount } : {}),
+      ...(warnings?.length ? { warnings } : {}),
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export interface UpscaleImageOptions {
+  sourceAssetId: string;
+  repoRoot?: string;
+  width?: number;
+  height?: number;
+  sharpen?: boolean;
+  format?: "png" | "jpg" | "webp";
+  engine?: "auto" | "imagemagick" | "ffmpeg";
+  assetId?: string;
+}
+
+/**
+ * Non-destructively upscales a raster image asset to target production resolution (default 1920x1080)
+ * using Lanczos resampling + crisp micro-sharpening via ImageMagick (when enabled/ready) or FFmpeg.
+ */
+export async function upscaleImageAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  options: UpscaleImageOptions,
+): Promise<DerivedAssetOutcome & { sourceWidth: number; sourceHeight: number }> {
+  const { asset: sourceAsset, sourcePath } = resolveSourceAsset(
+    workspace,
+    projectId,
+    options.sourceAssetId,
+    ["image"],
+  );
+  const srcProbe = probeMedia(sourcePath);
+  const sourceWidth = srcProbe.width || sourceAsset.width || 1024;
+  const sourceHeight = srcProbe.height || sourceAsset.height || 576;
+  const width = Math.max(64, Math.min(7680, Math.round(options.width ?? 1920)));
+  const height = Math.max(64, Math.min(4320, Math.round(options.height ?? 1080)));
+  const sharpen = options.sharpen !== false;
+  const format = options.format ?? "png";
+  const ext = format === "jpg" ? ".jpg" : format === "webp" ? ".webp" : ".png";
+  const requestedEngine = options.engine ?? "auto";
+
+  const tmpDir = makeTempEditDir(workspace, projectId, "edit-upscale-");
+  try {
+    const tmpOut = path.join(tmpDir, `upscaled${ext}`);
+    let engineUsed: "imagemagick" | "ffmpeg" = "ffmpeg";
+    const tryImageMagick = requestedEngine === "imagemagick" || requestedEngine === "auto";
+    if (requestedEngine === "imagemagick" && isToolDisabled("imagemagick")) {
+      throw new ResourceDisabledError("mediaTools", "imagemagick");
+    }
+    if (tryImageMagick && !isToolDisabled("imagemagick")) {
+      const slot = getActiveToolConfig("imagemagick");
+      const probe = await defaultToolDriverRegistry.probe(
+        "imagemagick",
+        slot ? { id: "imagemagick", enabled: true, command: slot.command } : undefined,
+        { repoRoot: options.repoRoot ?? process.cwd() },
+      );
+      if (probe.available) {
+        const cliArgs = [
+          sourcePath,
+          "-filter",
+          "Lanczos",
+          "-resize",
+          `${width}x${height}!`,
+          ...(sharpen ? ["-unsharp", "0x0.75+0.75+0.008"] : []),
+          ...(format === "jpg" ? ["-quality", "95"] : []),
+          tmpOut,
+        ];
+        const invoked = await defaultToolDriverRegistry.invoke(
+          "imagemagick",
+          slot ? { id: "imagemagick", enabled: true, command: slot.command } : undefined,
+          { action: "cli", cwd: tmpDir, args: { cliArgs } },
+        );
+        if (invoked.ok && fs.statSync(tmpOut, { throwIfNoEntry: false })?.isFile()) {
+          engineUsed = "imagemagick";
+        } else if (requestedEngine === "imagemagick") {
+          throw new Error(invoked.error || "ImageMagick upscale failed to write output.");
+        }
+      } else if (requestedEngine === "imagemagick") {
+        throw new Error(probe.detail || "ImageMagick binary not available.");
+      }
+    }
+    if (engineUsed !== "imagemagick") {
+      const filters = [`scale=${width}:${height}:flags=lanczos+accurate_rnd+full_chroma_int`];
+      if (sharpen) {
+        filters.push("unsharp=5:5:0.65:3:3:0.0");
+      }
+      const args = [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-i",
+        sourcePath,
+        "-vf",
+        filters.join(","),
+        "-frames:v",
+        "1",
+        tmpOut,
+      ];
+      await runFfmpeg(args, { cwd: tmpDir });
+      engineUsed = "ffmpeg";
+    }
+    const outProbe = probeMedia(tmpOut);
+    const editParams: Record<string, unknown> = {
+      width,
+      height,
+      sharpen,
+      format,
+      engineUsed,
+    };
+    const filename = deterministicDerivedFilename("upscale", ext, {
+      sourceSha: sourceAsset.sha256,
+      editParams,
+    });
+    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+      id: options.assetId,
+      kind: "image",
+      filename,
+      width: outProbe.width || width,
+      height: outProbe.height || height,
+      derivedFromAssetId: sourceAsset.id,
+      editOperation: "upscale_image",
+      editParams,
+    });
+    return {
+      ...result,
+      absolutePath: workspace.resolveAssetAbsolutePath(projectId, result.asset.id),
+      derivedFromAssetId: sourceAsset.id,
+      engineUsed,
+      sourceWidth,
+      sourceHeight,
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export interface ExtractParallaxLayersOptions {
+  sourceAssetId: string;
+  repoRoot?: string;
+  featherPx?: number;
+  outputPrefix?: string;
+}
+
+export interface ExtractParallaxLayersOutcome {
+  project: ProjectState;
+  sourceAssetId: string;
+  backend: string;
+  width: number;
+  height: number;
+  engineUsed: "matte-cutout";
+  layers: {
+    fg: { asset: AssetRecord; absolutePath: string };
+    mg: { asset: AssetRecord; absolutePath: string };
+    bg: { asset: AssetRecord; absolutePath: string };
+  };
+}
+
+/**
+ * Extracts same-resolution RGBA foreground/midground/background parallax layers via the
+ * Option-B governed `matte-cutout` ToolDriverPlugin into `assets/derived/`.
+ */
+export async function extractParallaxLayersAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  options: ExtractParallaxLayersOptions,
+): Promise<ExtractParallaxLayersOutcome> {
+  if (isToolDisabled("matte-cutout")) {
+    throw new ResourceDisabledError("mediaTools", "matte-cutout");
+  }
+  const { asset: sourceAsset, sourcePath } = resolveSourceAsset(
+    workspace,
+    projectId,
+    options.sourceAssetId,
+    ["image"],
+  );
+  const featherPx =
+    typeof options.featherPx === "number" && Number.isFinite(options.featherPx)
+      ? Math.max(0, Math.min(40, options.featherPx))
+      : 6;
+  const prefix = (options.outputPrefix?.trim() || `${sourceAsset.id}_layer`).replace(
+    /[^a-zA-Z0-9_-]/g,
+    "_",
+  );
+  const tmpDir = makeTempEditDir(workspace, projectId, "matte-");
+  try {
+    const slot = getActiveToolConfig("matte-cutout");
+    const invoked = await defaultToolDriverRegistry.invoke(
+      "matte-cutout",
+      slot ? { id: "matte-cutout", enabled: true, command: slot.command } : undefined,
+      {
+        action: "extract_layers",
+        repoRoot: options.repoRoot,
+        cwd: tmpDir,
+        args: {
+          inputPath: sourcePath,
+          outputDir: tmpDir,
+          featherPx,
+        },
+      },
+    );
+    const fgTmp =
+      typeof invoked.data?.fgPath === "string" ? invoked.data.fgPath : path.join(tmpDir, "fg.png");
+    const mgTmp =
+      typeof invoked.data?.mgPath === "string" ? invoked.data.mgPath : path.join(tmpDir, "mg.png");
+    const bgTmp =
+      typeof invoked.data?.bgPath === "string" ? invoked.data.bgPath : path.join(tmpDir, "bg.png");
+    if (
+      !invoked.ok ||
+      !fs.statSync(fgTmp, { throwIfNoEntry: false })?.isFile() ||
+      !fs.statSync(mgTmp, { throwIfNoEntry: false })?.isFile() ||
+      !fs.statSync(bgTmp, { throwIfNoEntry: false })?.isFile()
+    ) {
+      throw new Error(invoked.error || "matte-cutout did not produce fg/mg/bg PNG layers.");
+    }
+    const backend =
+      typeof invoked.data?.backend === "string" ? invoked.data.backend : "scipy-saliency";
+    const width =
+      typeof invoked.data?.width === "number" ? invoked.data.width : probeMedia(fgTmp).width || 0;
+    const height =
+      typeof invoked.data?.height === "number"
+        ? invoked.data.height
+        : probeMedia(fgTmp).height || 0;
+
+    const registerLayer = (layer: "fg" | "mg" | "bg", filePath: string) => {
+      const editParams = { layer, featherPx, backend };
+      const filename = deterministicDerivedFilename(`parallax-${layer}`, ".png", {
+        sourceSha: sourceAsset.sha256,
+        editParams,
+      });
+      const registered = workspace.registerAssetFromFile(projectId, filePath, {
+        id: `${prefix}_${layer}`,
+        kind: "image",
+        filename,
+        width: width || undefined,
+        height: height || undefined,
+        derivedFromAssetId: sourceAsset.id,
+        editOperation: "extract_parallax_layers",
+        editParams,
+      });
+      return {
+        project: registered.project,
+        asset: registered.asset,
+        absolutePath: workspace.resolveAssetAbsolutePath(projectId, registered.asset.id),
+      };
+    };
+
+    const fgReg = registerLayer("fg", fgTmp);
+    const mgReg = registerLayer("mg", mgTmp);
+    const bgReg = registerLayer("bg", bgTmp);
+    return {
+      project: bgReg.project,
+      sourceAssetId: sourceAsset.id,
+      backend,
+      width,
+      height,
+      engineUsed: "matte-cutout",
+      layers: {
+        fg: { asset: fgReg.asset, absolutePath: fgReg.absolutePath },
+        mg: { asset: mgReg.asset, absolutePath: mgReg.absolutePath },
+        bg: { asset: bgReg.asset, absolutePath: bgReg.absolutePath },
+      },
     };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });

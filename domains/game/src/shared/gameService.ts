@@ -515,7 +515,8 @@ function snapshotFilesForRollback(
   const snap = new Map<string, Buffer | undefined>();
   for (const rel of paths) {
     try {
-      const abs = resolveGamePath(root, rel);
+      const normalized = rel.replace(/^res:\/\//i, "");
+      const abs = resolveGamePath(root, normalized);
       snap.set(abs, isFile(abs) ? fs.readFileSync(abs) : undefined);
     } catch {
       // Invalid paths are rejected before write anyway.

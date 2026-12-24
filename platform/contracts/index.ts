@@ -1,5 +1,6 @@
 export * from "./artifact.js";
 export * from "./creation.js";
+export * from "./diffusionDefaults.js";
 export * from "./execution.js";
 export * from "./expertSlots.js";
 export * from "./handoff.js";

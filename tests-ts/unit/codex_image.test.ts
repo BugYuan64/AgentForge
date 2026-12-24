@@ -76,7 +76,9 @@ describe("Codex CLI image provider", () => {
     expect(args.join(" ")).toContain("--ephemeral");
     expect(args.join(" ")).toContain("--enable image_generation");
     expect(args.join(" ")).toContain("approval_policy");
-    expect(args.join(" ")).toContain("--sandbox read-only");
+    const sandboxFlags = args.filter((arg: string) => arg === "-s" || arg === "--sandbox");
+    expect(sandboxFlags).toHaveLength(1);
+    expect(args[args.indexOf(sandboxFlags[0]) + 1]).toBe("read-only");
     expect(args.join(" ")).toContain("--json");
     expect(args.join(" ")).toContain("--model test-model");
     expect(args.join(" ")).toContain(" -C ");

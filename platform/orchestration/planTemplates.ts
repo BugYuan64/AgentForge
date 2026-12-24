@@ -398,7 +398,6 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           resolution: "480p",
         },
         dependsOn: ["stage3-scene-reference-sheet", "stage4-select-video-provider"],
-        inputArtifacts: [{ artifactId: "stage3-scene-reference-sheet", alias: "reference_sheet" }],
         outputSpec: { kind: "video_clip", description: "480p diffusion draft clip." },
         executorPolicy: { mode: "adapter", skills: ["diffusion-video-pipeline"] },
       },
@@ -925,7 +924,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         id: "stage2-release-export",
         title: "Run Version-Matched Release Export",
         objective:
-          "Validate export_presets.cfg and exact Godot export templates match, execute --export-release, and verify package signature.",
+          'Validate export_presets.cfg and exact Godot export templates match, execute --export-release, and verify package signature. Callers must override preset and filename in parameters, for example { preset: "Windows Desktop", filename: "build/game.exe" }.',
         workspaceKind: "game",
         capability: "game.godot.export",
         nodeTypeId: "node.game.export",
@@ -1338,7 +1337,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           "For segments routed to Video-Diffusion, trim pacing_video clips non-destructively, bind isolated single-frame anchors, run 480p draft -> verify_clip -> approve_draft -> 1080p final (requires enabled videoProviders).",
         workspaceKind: "video",
         capability: "video.generate_diffusion",
-        nodeTypeId: "node.video.select_video_provider",
+        nodeTypeId: "node.video.generate_diffusion",
         dependsOn: ["stage2-review-replication-blueprint"],
         outputSpec: { kind: "video_clip", description: "Verified diffusion segment clip(s)." },
         executorPolicy: {

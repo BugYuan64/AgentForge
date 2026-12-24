@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe("Pure skill-based styles, proposal theme inheritance, dual-track compile & Manim timeout", () => {
-  it("#1 discovers all 22 built-in + style skills, tags styles, keeps promptPacks retired, and keeps godot-export-templates disabled", () => {
+  it("#1 discovers all 24 built-in + style skills, tags styles, keeps promptPacks retired, and keeps godot-export-templates disabled", () => {
     const baseCfg = path.join(makeTempDir("vc-reg-"), "agentforge.plugins.json");
     fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), baseCfg);
     const raw = JSON.parse(fs.readFileSync(baseCfg, "utf8")) as Record<string, unknown>;
@@ -44,7 +44,7 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
 
     const { config } = loadOrCreatePluginRegistry(repoRoot, baseCfg, { skipProbes: true });
     expect("promptPacks" in config).toBe(false);
-    expect(config.skills).toHaveLength(23);
+    expect(config.skills).toHaveLength(24);
 
     const styleSkills = config.skills.filter((skill) =>
       skill.path.startsWith("domains/media/skills/styles/"),
@@ -61,7 +61,7 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
     const mediaBuiltin = config.skills.filter((skill) =>
       skill.path.startsWith("domains/media/skills/builtin/"),
     );
-    expect(mediaBuiltin).toHaveLength(14);
+    expect(mediaBuiltin).toHaveLength(15);
 
     const godotTemplates = config.gameTools.find((tool) => tool.id === "godot-export-templates");
     expect(godotTemplates?.enabled).toBe(false);

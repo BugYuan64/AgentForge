@@ -1,0 +1,223 @@
+import path from "node:path";
+import { z } from "zod";
+import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
+import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
+import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
+import { runPreflightCheck } from "../../workers/preflight.js";
+import type { MediaHandlerContext, MediaToolOutcome } from "./context.js";
+
+export function createWorkerAndHandoffHandlers(
+  ctx: MediaHandlerContext,
+): Record<string, (args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
+  const {
+    options,
+    repoRoot,
+    dataRoot,
+    workspace,
+    jobManager,
+    getCachedOrchestrator,
+    requireOrchestrator,
+    evaluateProjectPromptGate,
+  } = ctx;
+  return {
+    worker_and_handoff: async (args) => {
+      const action = String(args.action ?? "worker_probe");
+      if (action === "worker_probe") {
+        return {
+          data: await runPreflightCheck({
+            repoRoot,
+            pluginsConfigPath: options.legacyPluginsConfigPath,
+            targets: Array.isArray(args.targets) ? (args.targets as string[]) : undefined,
+            probeMode:
+              args.probeMode === "live" || args.probeMode === "fast" ? args.probeMode : undefined,
+          }),
+        };
+      }
+      if (action === "worker_start") {
+        const projectId = String(args.projectId ?? "");
+        const promptGate =
+          projectId && (args.promptGateMode === "strict" || args.promptGateMode === "advisory")
+            ? evaluateProjectPromptGate(
+                projectId,
+                args.promptGateMode,
+                args.allowGateOverride === true,
+              )
+            : undefined;
+        const orch = requireOrchestrator();
+        const dispatchOpts = {
+          projectId,
+          triggeredBy: "external_brain" as const,
+          role: String(args.role ?? "shot_coder") as any,
+          brief: String(args.taskBrief ?? args.brief ?? ""),
+          shotId: typeof args.shotId === "string" ? args.shotId : undefined,
+          directorMode:
+            typeof args.directorMode === "string" ? (args.directorMode as any) : undefined,
+          executorId:
+            typeof args.executorId === "string"
+              ? args.executorId
+              : typeof args.executor === "string"
+                ? args.executor
+                : undefined,
+          fallbackExecutorId:
+            args.fallbackExecutorId === null || typeof args.fallbackExecutorId === "string"
+              ? (args.fallbackExecutorId as string | null)
+              : undefined,
+          model: typeof args.model === "string" ? args.model : undefined,
+          effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+          skills: Array.isArray(args.skills) ? (args.skills as string[]) : undefined,
+          mcps: Array.isArray(args.mcps) ? (args.mcps as string[]) : undefined,
+          attachments: Array.isArray(args.attachments) ? (args.attachments as string[]) : undefined,
+          includeVideoCreatorMcp:
+            typeof args.includeVideoCreatorMcp === "boolean"
+              ? args.includeVideoCreatorMcp
+              : undefined,
+          autoApply: typeof args.autoApply === "boolean" ? args.autoApply : undefined,
+          smokePreview: typeof args.smokePreview === "boolean" ? args.smokePreview : undefined,
+          maxSelfRepairs: typeof args.maxSelfRepairs === "number" ? args.maxSelfRepairs : undefined,
+          timeoutSec: typeof args.timeoutSec === "number" ? args.timeoutSec : undefined,
+          idleTimeoutSec: typeof args.idleTimeoutSec === "number" ? args.idleTimeoutSec : undefined,
+          dryRun: args.dryRun === true,
+        };
+        if (args.async === false || args.dryRun === true) {
+          const result = await orch.dispatchWorker(dispatchOpts);
+          return { data: promptGate ? { ...result, promptGate } : result };
+        }
+        return {
+          data: {
+            async: true,
+            job: orch.startWorkerJob(dispatchOpts),
+            ...(promptGate ? { promptGate } : {}),
+          },
+        };
+      }
+      if (action === "worker_batch") {
+        const projectId = String(args.projectId ?? "");
+        const promptGate =
+          projectId && (args.promptGateMode === "strict" || args.promptGateMode === "advisory")
+            ? evaluateProjectPromptGate(
+                projectId,
+                args.promptGateMode,
+                args.allowGateOverride === true,
+              )
+            : undefined;
+        const orch = requireOrchestrator();
+        const tasks = Array.isArray(args.tasks) ? (args.tasks as any[]) : [];
+        const allocationSet = Array.isArray(args.allocationSet)
+          ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+          : undefined;
+        const batchOpts = {
+          projectId,
+          triggeredBy: "external_brain" as const,
+          tasks,
+          allocationSet,
+          maxConcurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+          dryRun: args.dryRun === true,
+        };
+        if (args.async === false || args.dryRun === true) {
+          const result = await orch.dispatchWorkers(batchOpts);
+          return { data: promptGate ? { ...result, promptGate } : result };
+        }
+        return {
+          data: {
+            async: true,
+            ...orch.startWorkerBatch(batchOpts),
+            ...(promptGate ? { promptGate } : {}),
+          },
+        };
+      }
+      if (action === "worker_wait") {
+        const ids = Array.isArray(args.jobIds)
+          ? (args.jobIds as string[])
+          : typeof args.jobId === "string"
+            ? [args.jobId]
+            : typeof args.batchId === "string"
+              ? jobManager.listJobs({ batchId: args.batchId }).map((j) => j.jobId)
+              : [];
+        return {
+          data: await jobManager.waitForJobs(
+            ids,
+            typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000,
+          ),
+        };
+      }
+      if (action === "worker_status") {
+        const jobId = typeof args.jobId === "string" ? args.jobId : "";
+        if (jobId) {
+          const job = getCachedOrchestrator()?.getWorkerJob(jobId) ?? jobManager.getJob(jobId);
+          if (!job) throw new Error(`Unknown worker job '${jobId}'`);
+          return { data: { job } };
+        }
+        return {
+          data: {
+            jobs: jobManager.listJobs({
+              projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+              batchId: typeof args.batchId === "string" ? args.batchId : undefined,
+              status:
+                typeof args.statusFilter === "string" ? (args.statusFilter as any) : undefined,
+              limit: typeof args.limit === "number" ? args.limit : undefined,
+            }),
+          },
+        };
+      }
+      if (action === "worker_cancel") {
+        const jobId = String(args.jobId ?? "");
+        const orch = getCachedOrchestrator();
+        return {
+          data: orch ? orch.cancelWorkerJob(jobId) : jobManager.cancelJob(jobId),
+        };
+      }
+      if (action === "export_handoff") {
+        const sourcePath = path.resolve(String(args.sourcePath ?? ""));
+        const handoffProjectId =
+          typeof args.projectId === "string" && args.projectId.trim() ? args.projectId.trim() : "";
+        const outDir = resolveDomainOutputRoot({
+          dataRoot,
+          repoRoot,
+          toolName: "worker_and_handoff(export_handoff)",
+          projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+          outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+          registeredProjectDir:
+            handoffProjectId && workspace.projectExists(handoffProjectId)
+              ? workspace.getProjectPaths(handoffProjectId).projectDir
+              : undefined,
+          subDir: "handoffs",
+        }).rootDir;
+        return {
+          data: exportHandoffBundle({
+            outputDir: outDir,
+            bundleId: typeof args.bundleId === "string" ? args.bundleId : undefined,
+            title: typeof args.title === "string" ? args.title : "Media Asset Handoff",
+            producer: {
+              domain: "media",
+              projectId: handoffProjectId || "media-default",
+            },
+            assets: [{ sourcePath, kind: (args.kind as any) ?? "video" }],
+          }),
+        };
+      }
+      if (action === "import_handoff") {
+        const imported = importHandoffBundle(String(args.bundlePath ?? ""), {
+          requirePassedChecks: args.requirePassedChecks !== false,
+        });
+        if (typeof args.projectId === "string" && args.projectId.trim()) {
+          const registered = imported.assets.map(({ entry, absolutePath }) =>
+            workspace.registerAssetFromFile(args.projectId as string, absolutePath, {
+              kind:
+                entry.kind === "model_3d"
+                  ? "model_3d"
+                  : entry.kind === "audio"
+                    ? "audio"
+                    : entry.kind === "video"
+                      ? "video"
+                      : "image",
+              filename: entry.filename,
+            }),
+          );
+          return { data: { manifest: imported.manifest, registeredAssets: registered } };
+        }
+        return { data: imported };
+      }
+      throw new Error(`Unknown worker_and_handoff action '${action}'`);
+    },
+  };
+}

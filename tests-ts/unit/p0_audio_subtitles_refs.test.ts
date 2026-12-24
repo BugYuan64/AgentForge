@@ -31,12 +31,12 @@ import {
 } from "../../domains/media/src/shared/reference.js";
 import { compareShotWithReference } from "../../domains/media/src/shared/visualCompare.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
 import {
   buildMuxAudioArgs,
   collectAudioClips,
   planRenderSegments,
 } from "../../domains/media/src/video-code/renderer.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());

@@ -354,6 +354,9 @@ export async function recordWebScene(
   frameMode: "realtime" | "renderAt";
   library?: { id: string; creator: string; license: string; commercialSafe: boolean };
 }> {
+  if (isToolDisabled("chromium")) {
+    throw new ResourceDisabledError("browserCapture", "chromium");
+  }
   const { url, htmlContent, libraryItemId, repoRoot = process.cwd() } = options;
   if (
     [url, htmlContent, options.localDir, libraryItemId].filter((value) => value !== undefined)

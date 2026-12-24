@@ -110,6 +110,18 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       },
     },
     {
+      id: "node.video.generate_diffusion",
+      name: "Generate diffusion video clip",
+      description:
+        "Run an enabled videoProviders backend to synthesize a draft or final diffusion video clip from compiled prompts and isolated single-frame/video references.",
+      domain: "video",
+      stage: "authoring",
+      kind: "task",
+      capability: "video.generate_diffusion",
+      requiredPools: ["videoProviders"],
+      defaultSkills: ["diffusion-video-pipeline"],
+    },
+    {
       id: "node.video.scene_reference_sheet",
       name: "Review scene reference sheet",
       domain: "video",

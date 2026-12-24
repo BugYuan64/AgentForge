@@ -281,7 +281,7 @@ describe("P3 video-diffusion end-to-end coverage (kling lookup, cache hit, compi
       fs.writeFileSync(cachedClip, Buffer.alloc(512, 7));
       const cacheKey = computeDiffusionCacheKey({
         providerId: "kling-cli",
-        model: undefined,
+        model: "kling-v4-5",
         mode: "i2v",
         stage: "draft",
         resolution: "480p",

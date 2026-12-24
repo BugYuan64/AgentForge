@@ -33,6 +33,7 @@ export const ClipAnchorAlignmentSchema = z.object({
   lumaCorrelation: z.number().min(-1).max(1),
   histogramSimilarity: z.number().min(0).max(1),
   meanRgbDiff: z.number().nonnegative(),
+  fidelityScore: z.number().min(0).max(1).optional(),
   aligned: z.boolean(),
   warning: z.string().optional(),
 });
@@ -58,6 +59,7 @@ export const ClipVerifyReportSchema = z.object({
   probe: ClipProbeSummarySchema,
   temporal: ClipTemporalMetricsSchema,
   anchorAlignment: z.array(ClipAnchorAlignmentSchema),
+  firstFrameFidelityScore: z.number().min(0).max(1).optional(),
   stripPath: z.string().optional(),
   stripReport: z.record(z.string(), z.unknown()).optional(),
   checkedAt: z.string(),
@@ -449,23 +451,40 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
   let stripPath: string | undefined;
   let stripReport: PreviewStripReport | undefined;
 
+  const computeFidelityScore = (m: {
+    histogramSimilarity: number;
+    lumaCorrelation: number;
+    meanRgbDiff: number;
+  }): number => {
+    const corrPart = Math.max(0, Math.min(1, (m.lumaCorrelation + 1) / 2));
+    const rgbPart = Math.max(0, Math.min(1, 1 - m.meanRgbDiff / 128));
+    return Number((0.55 * m.histogramSimilarity + 0.3 * corrPart + 0.15 * rgbPart).toFixed(4));
+  };
+
+  let firstFrameFidelityScore: number | undefined;
   try {
     if (input.firstFrameRefPath) {
       const refPath = path.resolve(input.firstFrameRefPath);
       const firstPng = path.join(tmpDir, "first.png");
       await extractFramePng(clipPath, firstPng, { timeSec: 0 });
       const metrics = compareImages(refPath, firstPng);
+      const fidelityScore = computeFidelityScore(metrics);
+      firstFrameFidelityScore = fidelityScore;
       const aligned =
         metrics.histogramSimilarity >= minAnchor && metrics.meanRgbDiff <= maxAnchorRgbDiff;
       const warning = aligned
-        ? undefined
-        : `First frame drifted from anchor (histogramSimilarity=${metrics.histogramSimilarity}, meanRgbDiff=${metrics.meanRgbDiff}).`;
-      if (warning) blockingIssues.push(warning);
+        ? fidelityScore < 0.65
+          ? `First frame fidelity below ideal threshold (firstFrameFidelityScore=${fidelityScore} < 0.65).`
+          : undefined
+        : `First frame drifted from anchor (histogramSimilarity=${metrics.histogramSimilarity}, meanRgbDiff=${metrics.meanRgbDiff}, fidelityScore=${fidelityScore}).`;
+      if (!aligned && warning) blockingIssues.push(warning);
+      else if (warning) warnings.push(warning);
       anchorAlignment.push({
         role: "first_frame",
         refPath,
         frameIndex: 0,
         ...metrics,
+        fidelityScore,
         aligned,
         warning,
       });
@@ -475,17 +494,19 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
       const lastPng = path.join(tmpDir, "last.png");
       await extractFramePng(clipPath, lastPng, { fromEndSec: 0.15 });
       const metrics = compareImages(refPath, lastPng);
+      const fidelityScore = computeFidelityScore(metrics);
       const aligned =
         metrics.histogramSimilarity >= minAnchor && metrics.meanRgbDiff <= maxAnchorRgbDiff;
       const warning = aligned
         ? undefined
-        : `Last frame drifted from anchor (histogramSimilarity=${metrics.histogramSimilarity}, meanRgbDiff=${metrics.meanRgbDiff}).`;
+        : `Last frame drifted from anchor (histogramSimilarity=${metrics.histogramSimilarity}, meanRgbDiff=${metrics.meanRgbDiff}, fidelityScore=${fidelityScore}).`;
       if (warning) blockingIssues.push(warning);
       anchorAlignment.push({
         role: "last_frame",
         refPath,
         frameIndex: Math.max(0, probe.nbFrames - 1),
         ...metrics,
+        fidelityScore,
         aligned,
         warning,
       });
@@ -532,6 +553,7 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
     probe,
     temporal,
     anchorAlignment,
+    ...(firstFrameFidelityScore !== undefined ? { firstFrameFidelityScore } : {}),
     ...(stripPath ? { stripPath } : {}),
     ...(stripReport ? { stripReport: stripReport as unknown as Record<string, unknown> } : {}),
     checkedAt: new Date().toISOString(),

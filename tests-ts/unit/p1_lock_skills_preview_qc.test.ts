@@ -9,8 +9,6 @@ import {
   StoryboardSchema,
 } from "../../domains/media/src/shared/contracts/index.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { buildDefaultAgentsConfig } from "../../domains/media/src/video-code/orchestration/discovery.js";
-import { PipelineOrchestrator } from "../../domains/media/src/video-code/orchestration/orchestrator.js";
 import {
   analyzeFrameImageMetrics,
   composePreviewStrip,
@@ -22,6 +20,8 @@ import {
   VideoRenderer,
 } from "../../domains/media/src/video-code/renderer.js";
 import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+import { buildDefaultAgentsConfig } from "../../domains/media/src/workers/discovery.js";
+import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
 import {
   CreationProjectSchema,
   PlanSchema,

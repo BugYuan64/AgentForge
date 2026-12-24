@@ -1,18 +1,16 @@
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { resolveCommandOnPath } from "../../../../../platform/config/envCheck.js";
 import {
   buildSafeSpawnInvocation,
+  resolveWorkerCommand,
   sanitizeWorkerEnv,
-} from "../../../../../platform/workers/processUtils.js";
+} from "../../../../platform/workers/processUtils.js";
 import {
   type AgentsConfig,
   AgentsConfigSchema,
   type DetectedAgent,
   WorkerRoleSchema,
-} from "../../shared/contracts/index.js";
-import { inspectLocalCliDefaults } from "../workerRuntime.js";
+} from "../shared/contracts/index.js";
+import { inspectLocalCliDefaults } from "../video-code/workerRuntime.js";
 
 const localId = "deterministic-local";
 const apiId = "builtin-api";
@@ -29,48 +27,13 @@ export class AgentsConfigError extends Error {
   }
 }
 
-const windowsApps = /(?:^|[\\/])WindowsApps(?:[\\/]|$)/i;
+export { resolveWorkerCommand };
 
 export function workerProcessEnv(
   extraEnv?: Record<string, string>,
   options?: { passEnv?: readonly string[]; stripSecrets?: boolean },
 ): NodeJS.ProcessEnv {
   return sanitizeWorkerEnv(extraEnv, options);
-}
-
-export function resolveWorkerCommand(binary: string): string | undefined {
-  if (process.platform !== "win32") {
-    return path.isAbsolute(binary)
-      ? fs.existsSync(binary)
-        ? binary
-        : undefined
-      : resolveCommandOnPath(binary);
-  }
-  const launchable = (filename: string) =>
-    !windowsApps.test(filename) && /\.(exe|com|cmd|bat)$/i.test(filename);
-  const resolved = path.isAbsolute(binary) ? binary : resolveCommandOnPath(binary);
-  if (
-    resolved &&
-    launchable(resolved) &&
-    fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()
-  )
-    return resolved;
-  const directories = path.isAbsolute(binary)
-    ? [path.dirname(binary)]
-    : (Object.entries(workerProcessEnv()).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "")
-        .split(path.delimiter)
-        .filter(Boolean);
-  for (const directory of directories) {
-    for (const extension of ["", ".exe", ".com", ".cmd", ".bat"]) {
-      const candidate = path.resolve(
-        directory.replaceAll('"', ""),
-        path.basename(binary) + extension,
-      );
-      if (launchable(candidate) && fs.statSync(candidate, { throwIfNoEntry: false })?.isFile())
-        return candidate;
-    }
-  }
-  return undefined;
 }
 
 export function workerCommand(binary: string, args: string[]) {

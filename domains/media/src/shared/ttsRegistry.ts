@@ -1,6 +1,7 @@
 import {
   isToolDisabled,
   ResourceDisabledError,
+  ResourceFallbackExhaustedError,
 } from "../../../../platform/config/runtimeContext.js";
 import type { ResourceProvider, ResourceSet } from "../../../../platform/contracts/index.js";
 import {
@@ -138,16 +139,32 @@ export class TtsProviderRegistry {
     );
   }
 
+  listDisabledSlots(config: PluginRegistryConfig): ToolchainPlugin[] {
+    return config.audioTools.filter(
+      (slot) => slot.category === "tts" && (!slot.enabled || isToolDisabled(slot.id)),
+    );
+  }
+
   resolveProvider(
     config: PluginRegistryConfig,
     requestedToolId?: string,
     options?: TtsProviderBuildOptions,
   ): TtsProvider {
     if (requestedToolId === "deterministic") return new DeterministicTtsProvider();
+    const disabledCandidates = this.listDisabledSlots(config).map((slot) => ({
+      category: "audioTools",
+      id: slot.id,
+      reason: "Disabled in plugin registry (enabled=false).",
+    }));
     if (requestedToolId !== undefined) {
       const slot = findDomainTool(config, requestedToolId)?.tool;
       if ((slot && !slot.enabled) || isToolDisabled(requestedToolId)) {
-        throw new ResourceDisabledError("audioTools", requestedToolId);
+        throw new ResourceDisabledError(
+          "audioTools",
+          requestedToolId,
+          undefined,
+          disabledCandidates.filter((c) => c.id !== requestedToolId),
+        );
       }
       const module =
         this.get(requestedToolId) ?? (slot && this.list().find((m) => m.matchesSlot?.(slot)));
@@ -165,7 +182,7 @@ export class TtsProviderRegistry {
     }
     const cliSlot = slots.find((slot) => slot.command?.trim());
     if (cliSlot) return createCliProvider(cliSlot, options);
-    throw new Error("No enabled TTS provider found in audioTools.");
+    throw new ResourceFallbackExhaustedError("audioTools", [], disabledCandidates);
   }
 
   toResourceSet(config?: PluginRegistryConfig): ResourceSet {

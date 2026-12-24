@@ -121,6 +121,9 @@ it("keeps legacy monolith MCP directories permanently removed", () => {
   expect(fs.existsSync(path.join(repoRoot, "domains", "media", "src", "video-code", "mcp"))).toBe(
     false,
   );
+  expect(
+    fs.existsSync(path.join(repoRoot, "domains", "media", "src", "video-code", "orchestration")),
+  ).toBe(false);
   // Built-in host skills remain intact.
   expect(
     fs.existsSync(path.join(repoRoot, "host", "skills", "videocreator-platform", "SKILL.md")),
@@ -136,11 +139,11 @@ it("keeps magpie sync files permanently removed", () => {
   expect(pkg.scripts?.["sync:magpie"]).toBeUndefined();
 });
 
-it("keeps adapters decoupled from media pluginRegistry and contracts/plugins", () => {
+it("keeps adapters decoupled from media pluginRegistry, contracts/plugins, preflight, and workerRuntime", () => {
   const adapterFiles = sourceFiles(path.join(repoRoot, "adapters"));
   expect(adapterFiles.length).toBeGreaterThan(0);
   const forbidden =
-    /domains\/media\/src\/shared\/(?:pluginRegistry|contracts\/plugins)(?:\.[jt]s)?$/;
+    /domains\/media\/src\/(?:shared\/(?:pluginRegistry|contracts\/plugins)|workers\/preflight|video-code\/workerRuntime)(?:\.[jt]s)?$/;
   for (const filename of adapterFiles) {
     const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
     const violations = importedFiles.filter(({ fileName }) => {

@@ -6,19 +6,19 @@ import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import {
-  validateAgentsConfig,
-  workerProcessEnv,
-} from "../../domains/media/src/video-code/orchestration/discovery.js";
-import type {
-  IRoleExecutor,
-  RoleExecutionResult,
-} from "../../domains/media/src/video-code/orchestration/executors/types.js";
-import { PipelineOrchestrator } from "../../domains/media/src/video-code/orchestration/orchestrator.js";
-import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
 import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+import {
+  validateAgentsConfig,
+  workerProcessEnv,
+} from "../../domains/media/src/workers/discovery.js";
+import type {
+  IRoleExecutor,
+  RoleExecutionResult,
+} from "../../domains/media/src/workers/executors/types.js";
+import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
+import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
 import { PlanTaskRecordSchema, TaskAttemptSchema } from "../../platform/contracts/index.js";
 import type { PlatformStore } from "../../platform/core/store.js";
 import { createCliWorkerExecutor } from "../../platform/orchestration/cliWorkerExecutor.js";

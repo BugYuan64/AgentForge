@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { ProjectState } from "../shared/contracts/index.js";
+import { sha256File } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
 import {
   normalizeSafeRelativePath,
@@ -25,6 +26,8 @@ export const CleanupProjectBuildOptionsSchema = z.object({
   supersededFinalRenders: z.boolean().default(true),
   comparisons: z.boolean().default(false),
   rejectedDraftClips: z.boolean().default(false),
+  deduplicatedDiffusionClips: z.boolean().default(true),
+  orphanCustomShots: z.boolean().default(false),
   diffusionVerifyStrips: z.boolean().default(false),
   failedDiffusionClips: z.boolean().default(false),
   orphanDiffusionClips: z.boolean().default(false),
@@ -53,6 +56,7 @@ export interface CleanupReport {
   skipped: CleanupSkippedItem[];
   clearedMemoryBundleEntries: number;
   removedAssetIds?: string[];
+  orphanCustomShots?: string[];
   stateUpdated?: boolean;
 }
 
@@ -453,6 +457,7 @@ export function cleanupProjectBuild(
   }
   if (
     options.rejectedDraftClips ||
+    options.deduplicatedDiffusionClips ||
     options.diffusionVerifyStrips ||
     options.failedDiffusionClips ||
     options.orphanDiffusionClips
@@ -469,19 +474,33 @@ export function cleanupProjectBuild(
       | undefined;
     const rejectedFiles = new Set<string>();
     const failedFiles = new Set<string>();
+    const activeJobBasenames = new Set<string>();
     const knownJobBasenames = new Set<string>();
     const protectedBasenames = new Set<string>(
       assetPaths.map(({ relativePath }) => path.posix.basename(relativePath).toLowerCase()),
     );
+    const assetStatsBySha = new Map<string, fs.Stats[]>();
+    if (options.deduplicatedDiffusionClips) {
+      for (const asset of project.assets) {
+        if (asset.kind !== "video") continue;
+        const abs = resolveContainedPath(projectDir, normalizeSafeRelativePath(asset.relativePath));
+        const st = fs.statSync(abs, { throwIfNoEntry: false });
+        if (!st?.isFile()) continue;
+        const list = assetStatsBySha.get(asset.sha256) ?? [];
+        list.push(st);
+        assetStatsBySha.set(asset.sha256, list);
+      }
+    }
     for (const job of ledgerRaw?.jobs ?? []) {
       if (!job.outputPath) continue;
       const base = path.basename(job.outputPath).toLowerCase();
       knownJobBasenames.add(base);
-      if (
+      if (job.status === "queued" || job.status === "running") {
+        activeJobBasenames.add(base);
+        protectedBasenames.add(base);
+      } else if (
         (job.stage === "final" && job.status === "completed") ||
-        job.draftVerdict === "approved" ||
-        job.status === "queued" ||
-        job.status === "running"
+        job.draftVerdict === "approved"
       ) {
         protectedBasenames.add(base);
       } else if (job.stage === "draft" && job.draftVerdict === "rejected") {
@@ -492,6 +511,7 @@ export function cleanupProjectBuild(
     }
     const shouldInspectDiffusion =
       options.diffusionVerifyStrips ||
+      (options.deduplicatedDiffusionClips && assetStatsBySha.size > 0) ||
       (options.rejectedDraftClips && rejectedFiles.size > 0) ||
       (options.failedDiffusionClips && failedFiles.size > 0) ||
       options.orphanDiffusionClips;
@@ -511,7 +531,24 @@ export function cleanupProjectBuild(
           }
           if (stat.isDirectory()) return "skip";
           const name = path.posix.basename(key);
-          if (name === "jobs.json" || name === ".jobs.lock" || protectedBasenames.has(name)) {
+          if (name === "jobs.json" || name === ".jobs.lock" || activeJobBasenames.has(name)) {
+            return "skip";
+          }
+          if (
+            options.deduplicatedDiffusionClips &&
+            path.posix.dirname(key) === "diffusion" &&
+            name.endsWith(".mp4") &&
+            assetStatsBySha.size > 0
+          ) {
+            const absDiff = resolveContainedPath(projectDir, relativePath);
+            const diffSha = sha256File(absDiff).sha256;
+            const matchingAssets = assetStatsBySha.get(diffSha);
+            const hasSeparateCopy = matchingAssets?.some(
+              (aStat) => stat.ino === 0 || aStat.dev !== stat.dev || aStat.ino !== stat.ino,
+            );
+            if (hasSeparateCopy) return "remove";
+          }
+          if (protectedBasenames.has(name)) {
             return "skip";
           }
           if (options.rejectedDraftClips && rejectedFiles.has(name)) return "remove";
@@ -528,6 +565,31 @@ export function cleanupProjectBuild(
         },
         buildProtectedPaths,
       );
+    }
+  }
+  const shotsDir = path.join(projectDir, "shots");
+  if (fs.statSync(shotsDir, { throwIfNoEntry: false })?.isDirectory()) {
+    const referencedCustom = new Set(
+      project.storyboard.shots
+        .filter((shot): shot is Extract<typeof shot, { kind: "custom" }> => shot.kind === "custom")
+        .map((shot) => pathKey(normalizeSafeRelativePath(shot.customFile))),
+    );
+    const orphans = fs
+      .readdirSync(shotsDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".tsx"))
+      .map((entry) => `shots/${entry.name}`)
+      .filter((rel) => !referencedCustom.has(pathKey(rel)))
+      .sort();
+    if (orphans.length > 0) {
+      report.orphanCustomShots = orphans;
+      if (options.orphanCustomShots) {
+        const orphanKeys = new Set(orphans.map(pathKey));
+        for (const rel of orphans) {
+          if (orphanKeys.has(pathKey(rel))) {
+            cleanEntry(projectDir, rel, report, removeTree, emptyPaths);
+          }
+        }
+      }
     }
   }
 

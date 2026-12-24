@@ -99,6 +99,7 @@
         "product-promo",
         "tech-explainer",
         "narrative-storytelling",
+        "music-beat-mv",
         "cinematic-action-prompt"
       ],
       "mcps": []
@@ -766,6 +767,27 @@
         "tech_explainer"
       ],
       "notes": ""
+    },
+    {
+      "id": "muse-image",
+      "name": "Muse Image HTTP API (OpenAI-compatible)",
+      "kind": "openai_compatible_image",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.reference.v1",
+      "baseUrlEnv": "MUSE_BASE_URL",
+      "apiKeyEnv": "MUSE_API_KEY",
+      "modelEnv": "MUSE_IMAGE_MODEL",
+      "defaultModel": "muse-image",
+      "timeoutSec": 120,
+      "purpose": "Generate images via OpenAI-compatible POST /v1/images/generations using MUSE_BASE_URL and MUSE_API_KEY.",
+      "recommendedFor": [
+        "product_promo",
+        "motion_poster",
+        "tech_explainer"
+      ],
+      "notes": "Disabled by default. Set MUSE_BASE_URL, MUSE_API_KEY, and optional MUSE_IMAGE_MODEL in gitignored .env, then request user approval to enable."
     }
   ],
   "videoProviders": [
@@ -855,12 +877,56 @@
         "workflow_id": "{{workflowId}}",
         "first_frame_path": "{{firstFramePath}}",
         "last_frame_path": "{{lastFramePath}}",
+        "reference_video_path": "{{referenceVideoPath}}",
+        "audio_ref_path": "{{audioRefPath}}",
         "wait": true,
         "timeout_seconds": 300
       },
       "timeoutSec": 600,
       "purpose": "Run local or remote ComfyUI diffusion video workflows (Wan 2.2, LTX 2.x, MiniMax H3) via MCP run_workflow.",
       "notes": "Disabled by default and independent from imageProviders.comfyui-mcp. Requires explicit user approval to enable."
+    },
+    {
+      "id": "muse-video2",
+      "name": "Muse Video HTTP API (muse-video2)",
+      "kind": "http_api",
+      "enabled": false,
+      "isDefault": false,
+      "optional": true,
+      "protocolVersion": "videocreator.video.v1",
+      "modes": [
+        "t2v",
+        "i2v",
+        "first_last"
+      ],
+      "supportedResolutions": [
+        "480p",
+        "720p",
+        "1080p"
+      ],
+      "defaultDraftResolution": "480p",
+      "defaultFinalResolution": "1080p",
+      "supportsNativeAudio": true,
+      "durationRangeSec": [
+        4,
+        16
+      ],
+      "minDurationSec": 4,
+      "supportsDraftToFinal": false,
+      "supportsSeed": false,
+      "supportsFirstFrameDataUrl": true,
+      "promptCharLimit": 8000,
+      "negativeCharLimit": 2000,
+      "baseUrlEnv": "MUSE_BASE_URL",
+      "apiKeyEnv": "MUSE_API_KEY",
+      "modelEnv": "MUSE_VIDEO_MODEL",
+      "defaultModel": "muse-video2",
+      "endpointPath": "/videos",
+      "statusPathTemplate": "/videos/{jobId}",
+      "contentPathTemplate": "/videos/{jobId}/content",
+      "timeoutSec": 600,
+      "purpose": "Direct HTTP API video generation via OpenAI/Sora-compatible POST /v1/videos and GET /v1/videos/{jobId} polling.",
+      "notes": "Disabled by default. Min duration 4s (server clamps <4s to 4s); no draft_to_final_video or seed lock (re-generates on upscale); i2v accepts first_frame base64 data URL. Set MUSE_BASE_URL/MUSE_API_KEY in .env, then request user approval to enable."
     }
   ],
   "modelingTools": [
@@ -1069,6 +1135,19 @@
         "-version"
       ],
       "notes": "Optional adapted Layer-2A driver for ImageMagick crop/resize/format transforms. Disabled by default; enable via Option B approval."
+    },
+    {
+      "id": "matte-cutout",
+      "name": "2.5D Matte Cutout & Parallax Layer Extractor",
+      "category": "media_processor",
+      "enabled": false,
+      "required": false,
+      "command": "python",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Optional adapted Layer-2A driver extracting foreground/midground/background transparent parallax layers (rembg when installed, or PIL/NumPy/SciPy saliency soft matte). Disabled by default; enable via Option B approval."
     }
   ],
   "gameTools": [
@@ -1354,6 +1433,19 @@
         "storytelling"
       ],
       "description": "Plan 60–180s fast-cut micro-narratives, myths, historical shorts and documentaries with a cold open, recurring props, multicolor captions and a silence-before-drop climax."
+    },
+    {
+      "id": "music-beat-mv",
+      "name": "music-beat-mv",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/builtin/music-beat-mv/SKILL.md",
+      "tags": [
+        "music",
+        "mv",
+        "beat-sync"
+      ],
+      "description": "Direct audio-first music videos with beat-synced cuts, a 0–3s opening hook, and visual continuity across code or anchored diffusion shots."
     },
     {
       "id": "product-promo",
@@ -1737,6 +1829,7 @@
           "product-promo",
           "tech-explainer",
           "narrative-storytelling",
+          "music-beat-mv",
           "cinematic-action-prompt"
         ],
         "mcps": []

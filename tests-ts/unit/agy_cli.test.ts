@@ -13,11 +13,11 @@ import {
 import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
 import { executeReferenceGenerationNode } from "../../domains/media/src/shared/reference.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { buildDefaultAgentsConfig } from "../../domains/media/src/video-code/orchestration/discovery.js";
-import { buildAgyCliArgs } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
-import { ExecutorFactory } from "../../domains/media/src/video-code/orchestration/executors/factory.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
 import { resolveExecutorRuntime } from "../../domains/media/src/video-code/workerRuntime.js";
+import { buildDefaultAgentsConfig } from "../../domains/media/src/workers/discovery.js";
+import { buildAgyCliArgs } from "../../domains/media/src/workers/executors/cliAdapters.js";
+import { ExecutorFactory } from "../../domains/media/src/workers/executors/factory.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 
 const modelProbe = vi.hoisted(() => vi.fn());
 const imageCommand = vi.hoisted(() => vi.fn());

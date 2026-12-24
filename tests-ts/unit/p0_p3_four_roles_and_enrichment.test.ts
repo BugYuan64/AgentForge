@@ -15,9 +15,9 @@ import {
 } from "../../domains/media/src/shared/pluginRegistry.js";
 import { styleBibleToProjectBible } from "../../domains/media/src/shared/promptBridge.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { DeterministicLocalExecutor } from "../../domains/media/src/video-code/orchestration/executors/apiAdapter.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
 import { buildModelRoutingAdvisory } from "../../domains/media/src/video-code/workerRuntime.js";
+import { DeterministicLocalExecutor } from "../../domains/media/src/workers/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {

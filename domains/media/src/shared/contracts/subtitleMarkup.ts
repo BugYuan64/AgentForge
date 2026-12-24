@@ -5,6 +5,7 @@ export interface ParsedSubtitleSpan {
   gradient?: [string, string];
   scale?: number;
   bold?: boolean;
+  strike?: boolean;
 }
 
 export const DEFAULT_EMPHASIS_PALETTE: Record<string, string> = {

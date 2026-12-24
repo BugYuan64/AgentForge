@@ -527,6 +527,13 @@ export async function analyzeReferenceVideo(
         audioSummary = {
           extractedAudioAssetId: extracted.asset.id,
           estimatedBpm: analysis.estimatedBpm,
+          ...(analysis.bpmConfidence !== undefined
+            ? { bpmConfidence: analysis.bpmConfidence }
+            : {}),
+          ...(analysis.bpmCandidates?.length ? { bpmCandidates: analysis.bpmCandidates } : {}),
+          ...(analysis.beatPhaseSec !== undefined ? { beatPhaseSec: analysis.beatPhaseSec } : {}),
+          ...(analysis.beatGridFrames?.length ? { beatGridFrames: analysis.beatGridFrames } : {}),
+          ...(analysis.analysisMethod ? { analysisMethod: analysis.analysisMethod } : {}),
           beatFrames: analysis.beatFrames,
           dropFrames: analysis.dropFrames,
           silenceRanges: analysis.silenceRanges,

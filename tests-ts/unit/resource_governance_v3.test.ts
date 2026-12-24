@@ -23,13 +23,13 @@ import {
 } from "../../domains/media/src/shared/pluginRegistry.js";
 import { resolveActiveDiffusionProvider } from "../../domains/media/src/shared/reference.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { resolveSkillSourceFile } from "../../domains/media/src/video-code/orchestration/injector.js";
-import { PipelineOrchestrator } from "../../domains/media/src/video-code/orchestration/orchestrator.js";
-import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
 import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
 import { resolveAllWorkerRuntimes } from "../../domains/media/src/video-code/workerRuntime.js";
+import { resolveSkillSourceFile } from "../../domains/media/src/workers/injector.js";
+import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
+import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
 import {
   PlatformConfigContext,
   ResourceDisabledError,
@@ -217,6 +217,7 @@ describe("Domain-first v3 plugin registry governance", () => {
       "agy-image",
       "codex-image",
       "comfyui-mcp",
+      "muse-image",
     ]);
     expect(snapshot.config.modelingTools.map((t) => t.id).sort()).toEqual([
       "blender-3d",

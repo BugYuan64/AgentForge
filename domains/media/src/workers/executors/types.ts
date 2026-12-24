@@ -1,4 +1,4 @@
-﻿import type { WorkerAuditSummary } from "../../../../../../platform/workers/index.js";
+﻿import type { WorkerAuditSummary } from "../../../../../platform/workers/index.js";
 import type {
   CreativeProposalBundle,
   DirectorMode,
@@ -11,7 +11,7 @@ import type {
   VisualReviewIssue,
   VisualReviewReport,
   WorkerRole,
-} from "../../../shared/contracts/index.js";
+} from "../../shared/contracts/index.js";
 import type { IsolatedWorkerBundle } from "../injector.js";
 
 export interface RoleExecutionRequest {

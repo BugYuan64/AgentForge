@@ -4,11 +4,12 @@ import {
   Freeze,
   Loop,
   OffthreadVideo,
+  Sequence,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
 import type { VideoClipProps } from "../../../shared/contracts/index.js";
-import { KineticText, MotionStage, useSpringMotion } from "../primitives/index.js";
+import { BeatImpactStack, KineticText, MotionStage, useSpringMotion } from "../primitives/index.js";
 import type { ThemeTokens } from "../themes.js";
 
 function buildColorGradeFilter(grade: VideoClipProps["colorGrade"]): string | undefined {
@@ -86,7 +87,7 @@ const VideoOverlay: FC<{ props: VideoClipProps; theme: ThemeTokens }> = ({ props
               display: "flex",
               flexWrap: "wrap",
               alignItems: "center",
-              justifyContent: centered ? "center" : "flex-start",
+              justifyContent: centered ? "center" : "left",
               gap: "0.7em",
               color: accent,
               fontFamily: theme.fontMono,
@@ -130,12 +131,67 @@ const VideoOverlay: FC<{ props: VideoClipProps; theme: ThemeTokens }> = ({ props
   );
 };
 
+interface ResolvedSubclipRange {
+  start: number;
+  end: number;
+  duration: number;
+  trimStartSec: number;
+  trimEndSec?: number;
+  cropRect?: VideoClipProps["cropRect"];
+  focalPoint?: VideoClipProps["focalPoint"];
+  playbackRate: number;
+  zoomPunch?: number;
+  flashOnCut?: boolean;
+}
+
+function resolveActiveSubclip(
+  props: VideoClipProps,
+  frame: number,
+  shotDuration: number,
+): { active: ResolvedSubclipRange; index: number; localFrame: number } | undefined {
+  const list = props.subclips;
+  if (!list || list.length === 0) return undefined;
+  const ranges: ResolvedSubclipRange[] = [];
+  let cursor = 0;
+  for (let i = 0; i < list.length; i++) {
+    const item = list[i]!;
+    const isLast = i === list.length - 1;
+    const duration =
+      isLast && props.endBehavior !== "loop"
+        ? Math.max(item.durationInFrames, shotDuration - cursor)
+        : item.durationInFrames;
+    ranges.push({
+      start: cursor,
+      end: cursor + duration,
+      duration,
+      trimStartSec: item.trimStartSec,
+      trimEndSec: item.trimEndSec,
+      cropRect: item.cropRect ?? props.cropRect,
+      focalPoint: item.focalPoint ?? props.focalPoint,
+      playbackRate: item.playbackRate ?? props.playbackRate,
+      zoomPunch: item.zoomPunch,
+      flashOnCut: item.flashOnCut,
+    });
+    cursor += duration;
+  }
+  const effectiveFrame =
+    props.endBehavior === "loop" && cursor > 0
+      ? ((frame % cursor) + cursor) % cursor
+      : Math.max(0, Math.min(cursor - 1, frame));
+  const index = Math.max(
+    0,
+    ranges.findIndex((r) => effectiveFrame >= r.start && effectiveFrame < r.end),
+  );
+  const active = ranges[index] ?? ranges[ranges.length - 1]!;
+  return { active, index, localFrame: Math.max(0, effectiveFrame - active.start) };
+}
+
 export const VideoClipShot: FC<{
   props: VideoClipProps;
   theme: ThemeTokens;
   resolvedVideoSrc?: string;
 }> = ({ props, theme, resolvedVideoSrc }) => {
-  const { width, height, fps } = useVideoConfig();
+  const { width, height, fps, durationInFrames } = useVideoConfig();
   const frame = useCurrentFrame();
   const scale = Math.min(width, height) / 1080;
   const src = resolvedVideoSrc ?? props.videoSrc;
@@ -144,6 +200,150 @@ export const VideoClipShot: FC<{
   const device = props.frameStyle === "device";
   const framed = cinema || device;
   const filter = buildColorGradeFilter(props.colorGrade);
+
+  const renderVideoLayer = () => {
+    if (!src) {
+      return (
+        <AbsoluteFill
+          style={{
+            alignItems: "center",
+            justifyContent: "center",
+            background: `radial-gradient(ellipse at center, ${accent}24, transparent 70%)`,
+            color: theme.text,
+            fontFamily: theme.fontMono,
+            fontSize: "3cqmin",
+          }}
+        >
+          No video source
+        </AbsoluteFill>
+      );
+    }
+
+    const sub = resolveActiveSubclip(props, frame, durationInFrames);
+    const crop = sub ? sub.active.cropRect : props.cropRect;
+    const focal = sub ? sub.active.focalPoint : props.focalPoint;
+    const trimStartSec = sub ? sub.active.trimStartSec : props.trimStartSec;
+    const trimEndSec = sub ? sub.active.trimEndSec : props.trimEndSec;
+    const playbackRate = sub ? sub.active.playbackRate : props.playbackRate;
+
+    const objectPosition = focal
+      ? `${Math.round(focal.x * 1000) / 10}% ${Math.round(focal.y * 1000) / 10}%`
+      : "50% 50%";
+    const startFrom = Math.round(trimStartSec * fps);
+    const effectiveEndSec =
+      trimEndSec !== undefined && trimEndSec > trimStartSec
+        ? trimEndSec
+        : props.sourceDurationSec !== undefined && props.sourceDurationSec > trimStartSec
+          ? props.sourceDurationSec
+          : undefined;
+    const endAt =
+      trimEndSec !== undefined && trimEndSec > trimStartSec
+        ? Math.round(trimEndSec * fps)
+        : undefined;
+    const segmentFrames =
+      effectiveEndSec !== undefined
+        ? Math.max(1, Math.round(((effectiveEndSec - trimStartSec) / playbackRate) * fps))
+        : undefined;
+    const entranceScale =
+      sub?.active.zoomPunch && sub.active.zoomPunch > 0
+        ? 1 + sub.active.zoomPunch * Math.exp(-sub.localFrame * 0.4)
+        : 1;
+
+    const baseTransforms: string[] = [];
+    if (crop) baseTransforms.push(`translate(${-crop.x * 100}%, ${-crop.y * 100}%)`);
+    if (entranceScale > 1.0005) baseTransforms.push(`scale(${entranceScale.toFixed(4)})`);
+
+    // Apply colorGrade strictly on the video element so overlay typography remains ungraded.
+    const videoStyle: CSSProperties = crop
+      ? {
+          width: `${100 / crop.width}%`,
+          height: `${100 / crop.height}%`,
+          transform: baseTransforms.join(" "),
+          transformOrigin: "top left",
+          objectFit: "fill",
+          ...(filter ? { filter } : {}),
+        }
+      : {
+          width: "100%",
+          height: "100%",
+          objectFit: props.fit,
+          objectPosition,
+          ...(entranceScale > 1.0005
+            ? { transform: `scale(${entranceScale.toFixed(4)})`, transformOrigin: "center" }
+            : {}),
+          ...(filter ? { filter } : {}),
+        };
+
+    const rawVideo = (
+      <OffthreadVideo
+        src={src}
+        startFrom={startFrom}
+        endAt={endAt}
+        playbackRate={playbackRate}
+        muted={props.muted}
+        volume={props.volume}
+        style={videoStyle}
+      />
+    );
+
+    let videoContent: React.ReactNode = rawVideo;
+    if (sub) {
+      videoContent = (
+        <Sequence
+          key={`sub-${sub.index}-${sub.active.start}`}
+          from={sub.active.start}
+          durationInFrames={sub.active.duration}
+          layout="none"
+        >
+          {rawVideo}
+        </Sequence>
+      );
+    } else if (props.endBehavior === "loop" && segmentFrames) {
+      videoContent = <Loop durationInFrames={segmentFrames}>{rawVideo}</Loop>;
+    } else if (props.endBehavior === "freeze_last" && segmentFrames) {
+      videoContent = (
+        <Freeze frame={segmentFrames - 1} active={frame >= segmentFrames}>
+          {rawVideo}
+        </Freeze>
+      );
+    }
+
+    const cutFlashOpacity =
+      sub && sub.active.flashOnCut === true && sub.localFrame < 4
+        ? 0.55 * (1 - sub.localFrame / 4)
+        : 0;
+
+    const wrapped = (
+      <AbsoluteFill style={{ overflow: "hidden" }}>
+        {videoContent}
+        {cutFlashOpacity > 0.01 && (
+          <AbsoluteFill
+            aria-hidden
+            style={{
+              background: "#ffffff",
+              opacity: cutFlashOpacity,
+              pointerEvents: "none",
+            }}
+          />
+        )}
+      </AbsoluteFill>
+    );
+
+    return props.beatImpact?.enabled === true ? (
+      <BeatImpactStack
+        enabled
+        zoomPunch={props.beatImpact.zoomPunch}
+        flashOpacity={props.beatImpact.flashOpacity}
+        rgbSplitPx={props.beatImpact.rgbSplitPx}
+        shakePx={props.beatImpact.shakePx}
+        useAudioEnergy={props.beatImpact.useAudioEnergy}
+      >
+        {wrapped}
+      </BeatImpactStack>
+    ) : (
+      wrapped
+    );
+  };
 
   return (
     <MotionStage theme={theme} padding={0}>
@@ -216,89 +416,7 @@ export const VideoClipShot: FC<{
                 overflow: "hidden",
               }}
             >
-              {src ? (
-                (() => {
-                  const crop = props.cropRect;
-                  const focal = props.focalPoint;
-                  const objectPosition = focal
-                    ? `${Math.round(focal.x * 1000) / 10}% ${Math.round(focal.y * 1000) / 10}%`
-                    : "50% 50%";
-                  const startFrom = Math.round(props.trimStartSec * fps);
-                  const effectiveEndSec =
-                    props.trimEndSec !== undefined && props.trimEndSec > props.trimStartSec
-                      ? props.trimEndSec
-                      : props.sourceDurationSec !== undefined &&
-                          props.sourceDurationSec > props.trimStartSec
-                        ? props.sourceDurationSec
-                        : undefined;
-                  const endAt =
-                    props.trimEndSec !== undefined && props.trimEndSec > props.trimStartSec
-                      ? Math.round(props.trimEndSec * fps)
-                      : undefined;
-                  const segmentFrames =
-                    effectiveEndSec !== undefined
-                      ? Math.max(
-                          1,
-                          Math.round(
-                            ((effectiveEndSec - props.trimStartSec) / props.playbackRate) * fps,
-                          ),
-                        )
-                      : undefined;
-                  // Apply colorGrade strictly on the video element so overlay typography remains ungraded.
-                  const videoStyle: CSSProperties = crop
-                    ? {
-                        width: `${100 / crop.width}%`,
-                        height: `${100 / crop.height}%`,
-                        transform: `translate(${-crop.x * 100}%, ${-crop.y * 100}%)`,
-                        transformOrigin: "top left",
-                        // Avoid double-zooming or letterboxing inside the expanded crop viewport.
-                        objectFit: "fill",
-                        ...(filter ? { filter } : {}),
-                      }
-                    : {
-                        width: "100%",
-                        height: "100%",
-                        objectFit: props.fit,
-                        objectPosition,
-                        ...(filter ? { filter } : {}),
-                      };
-                  const videoNode = (
-                    <OffthreadVideo
-                      src={src}
-                      startFrom={startFrom}
-                      endAt={endAt}
-                      playbackRate={props.playbackRate}
-                      muted={props.muted}
-                      volume={props.volume}
-                      style={videoStyle}
-                    />
-                  );
-                  if (props.endBehavior === "loop" && segmentFrames) {
-                    return <Loop durationInFrames={segmentFrames}>{videoNode}</Loop>;
-                  }
-                  if (props.endBehavior === "freeze_last" && segmentFrames) {
-                    return (
-                      <Freeze frame={segmentFrames - 1} active={frame >= segmentFrames}>
-                        {videoNode}
-                      </Freeze>
-                    );
-                  }
-                  return videoNode;
-                })()
-              ) : (
-                <AbsoluteFill
-                  style={{
-                    alignItems: "center",
-                    justifyContent: "center",
-                    background: `radial-gradient(ellipse at center, ${accent}24, transparent 70%)`,
-                    color: theme.text,
-                    fontFamily: theme.fontMono,
-                    fontSize: "3cqmin",
-                  }}
-                >
-                  No video source
-                </AbsoluteFill>
-              )}
+              {renderVideoLayer()}
               {src && <VideoOverlay props={props} theme={theme} />}
             </div>
           </div>

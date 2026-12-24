@@ -20,8 +20,8 @@ import { analyzeStoryboardDirection } from "../../domains/media/src/shared/direc
 import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
 import { storyboardToVideoPromptSpec } from "../../domains/media/src/shared/promptBridge.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { buildRolePrompt } from "../../domains/media/src/video-code/orchestration/executors/apiAdapter.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
+import { buildRolePrompt } from "../../domains/media/src/workers/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 import {
   defaultPlatformConfigContext,
   ResourceDisabledError,

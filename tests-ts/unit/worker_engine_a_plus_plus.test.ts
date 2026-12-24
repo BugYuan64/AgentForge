@@ -17,11 +17,6 @@ import {
 } from "../../domains/media/src/shared/contracts/index.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import { writeSharedShotModule } from "../../domains/media/src/video-code/customShotSandbox.js";
-import { buildDefaultAgentsConfig } from "../../domains/media/src/video-code/orchestration/discovery.js";
-import { CodexCliAdapter } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
-import { PipelineOrchestrator } from "../../domains/media/src/video-code/orchestration/orchestrator.js";
-import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
 import {
   computePerShotSampleTimestamps,
   QcVerifier,
@@ -30,6 +25,11 @@ import { normalizeCaptionsForPaging } from "../../domains/media/src/video-code/r
 import { planRenderSegments, VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
 import { resolveExecutorRuntime } from "../../domains/media/src/video-code/workerRuntime.js";
+import { buildDefaultAgentsConfig } from "../../domains/media/src/workers/discovery.js";
+import { CodexCliAdapter } from "../../domains/media/src/workers/executors/cliAdapters.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
+import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
 import { buildTaskAttemptBundle } from "../../platform/orchestration/bundleBuilder.js";
 import {

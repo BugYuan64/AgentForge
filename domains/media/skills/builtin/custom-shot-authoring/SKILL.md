@@ -15,6 +15,15 @@ Start with the concept, storyboard `styleBible` (the `StyleBible`), `themeOverri
 - `"code_only"`: pure programmatic graphics for UI demos, charts, math/code explainers, or typographic cards where no pictorial scene reference is needed.
 Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
 
+## Visual Craft Redline & Dual-Recipe Code-MV Guidance
+
+Never hand-draw complex narrative characters, scenes, or smoke by stacking crude, flat SVG `<rect>` and `<circle>` primitives. Choose one Code-MV route.
+
+- **2.5D layered plates or cutouts.** Load foreground, midground, and background plates through `assetDataUris` and animate their depth, lighting, and camera motion with `LayeredParallaxScene`, `UnifiedLookLayer`, and `WebGLShaderLayer`.
+- **Pure-code kinetic typography, geometric motion graphics, and shaders.** Build an intentional abstract composition for lyrics and rhythmic motion with `KineticLyricStage`, `BeatImpactStack`, and `WebGLShaderLayer` (`light-leak-warm`, `chromatic-hit`, `film-halation`, `bokeh-drift`, `radial-zoom-blur`).
+
+For audio-driven MVs, use `useAudioEnergy()` to time visual accents to the analyzed track and read the `music-beat-mv` skill for cut cadence, `subclips`, `speed_ramp_video`, `auto_sfx_plan`, and acceptance.
+
 ## Sandbox contract
 
 - Import `type { CustomShotProps }` from `"videocreator/primitives"` and provide `export const CustomShot: React.FC<CustomShotProps>`.

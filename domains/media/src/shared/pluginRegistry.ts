@@ -504,6 +504,18 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         notes:
           "Optional adapted Layer-2A driver for ImageMagick crop/resize/format transforms. Disabled by default; enable via Option B approval.",
       },
+      {
+        id: "matte-cutout",
+        name: "2.5D Matte Cutout & Parallax Layer Extractor",
+        category: "media_processor",
+        enabled: false,
+        required: false,
+        command: "python",
+        args: [],
+        probeArgs: ["--version"],
+        notes:
+          "Optional adapted Layer-2A driver extracting foreground/midground/background transparent parallax layers (rembg when installed, or PIL/NumPy/SciPy saliency soft matte). Disabled by default; enable via Option B approval.",
+      },
     ],
     gameTools: [
       {
@@ -774,6 +786,7 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
             "product-promo",
             "tech-explainer",
             "narrative-storytelling",
+            "music-beat-mv",
             "cinematic-action-prompt",
           ],
         },
@@ -1330,6 +1343,28 @@ export function probePluginRegistry(
           detail,
         });
       }
+    } else if (provider.kind === "http_api") {
+      const baseUrlEnv = provider.baseUrlEnv?.trim();
+      const apiKeyEnv = provider.apiKeyEnv?.trim();
+      const modelEnv = provider.modelEnv?.trim();
+      const baseUrl = baseUrlEnv ? process.env[baseUrlEnv]?.trim() : undefined;
+      const apiKey = apiKeyEnv ? process.env[apiKeyEnv]?.trim() : undefined;
+      const model = (modelEnv ? process.env[modelEnv]?.trim() : undefined) || provider.defaultModel;
+      const missing: string[] = [];
+      if (!baseUrl) missing.push(baseUrlEnv ?? "baseUrlEnv");
+      if (!apiKey) missing.push(apiKeyEnv ?? "apiKeyEnv");
+      if (!model) missing.push(modelEnv ?? "defaultModel");
+      const ok = missing.length === 0 && /^https?:\/\//i.test(baseUrl ?? "");
+      probes.push({
+        category: "videoProviders",
+        id: provider.id,
+        enabled: true,
+        available: ok,
+        status: ok ? "ready" : "optional_unconfigured",
+        detail: ok
+          ? `HTTP video API configured (${baseUrlEnv ?? "env"}, endpoint=${provider.endpointPath ?? "/videos"})`
+          : `Missing/invalid env for HTTP video provider: ${missing.join(", ") || "invalid baseUrl scheme"}`,
+      });
     } else {
       const cmd = provider.command?.trim();
       const home = process.env.USERPROFILE ?? process.env.HOME;

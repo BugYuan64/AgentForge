@@ -97,9 +97,8 @@ describe("S0 + Kling v1.3.19 Adapter Upgrade & Paid-Safety Closure", () => {
   it("prevents dag-diffusion-video-pipeline from passing reference_sheet as first_frame", () => {
     const tpl = BUILT_IN_PLAN_TEMPLATES.find((t) => t.id === "dag-diffusion-video-pipeline");
     const stage5a = tpl?.tasks.find((t) => t.id === "stage5a-generate-draft");
-    expect(stage5a?.inputArtifacts).toEqual([
-      { artifactId: "stage3-scene-reference-sheet", alias: "reference_sheet", required: true },
-    ]);
+    expect(stage5a?.dependsOn).toContain("stage3-scene-reference-sheet");
+    expect(stage5a?.inputArtifacts ?? []).toEqual([]);
     expect(isReferenceSheetRole("reference_sheet")).toBe(true);
     expect(isReferenceSheetRole("first_frame")).toBe(false);
   });

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "diegetic-hero-plate-explainer",
+  "name": "Diegetic Hero-Plate Explainer · 物理质感硬核科普",
+  "category": "tech_explainer",
+  "timingMode": "narration",
+  "audioMasteringMode": "broadcast_lufs14",
+  "recommendedFps": 30,
+  "lutId": "teal-orange",
+  "lookPreset": "cinema_noir",
+  "lookIntensity": 0.5,
+  "shaders": ["film-halo", "bokeh-drift"],
+  "sfxProfile": {
+    "autoPlan": true,
+    "preDropRiser": "riser-tension",
+    "dropImpact": "cinematic-boom",
+    "transitionWhoosh": "whoosh-deep"
+  },
+  "openingPlanTemplate": {
+    "focalSubject": "Macro physical metaphor object lit with crisp rim light on frame zero",
+    "firstReadableFrame": 0,
+    "openingBeatHitFrame": 30,
+    "titlePolicy": "diegetic"
+  },
+  "redlines": [
+    "Avoid flat SaaS dashboard boxes and Keynote slide chrome",
+    "Prefer borderless DiegeticLabel callouts anchored directly onto physical hero plates"
+  ],
+  "primitives": ["LayeredParallaxScene", "DiegeticLabel", "UnifiedLookLayer", "VolumetricLightBloom"]
+}

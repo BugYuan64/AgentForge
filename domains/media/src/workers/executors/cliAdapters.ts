@@ -14,19 +14,19 @@ import {
   syncCodexWorkerProfile,
   type WorkerAuditSummary,
   type WorkerMcpSpec,
-} from "../../../../../../platform/workers/index.js";
+} from "../../../../../platform/workers/index.js";
 import {
   killProcessSignal,
   terminateProcessTree,
-} from "../../../../../../platform/workers/processUtils.js";
-import type { ExecutorDefinition } from "../../../shared/contracts/index.js";
-import { resolveContainedPath } from "../../../shared/paths.js";
+} from "../../../../../platform/workers/processUtils.js";
+import type { ExecutorDefinition } from "../../shared/contracts/index.js";
+import { resolveContainedPath } from "../../shared/paths.js";
 import {
   agyModelEffort,
   inspectLocalCliDefaults,
   parseAgyResult,
   resolveExecutorRuntime,
-} from "../../workerRuntime.js";
+} from "../../video-code/workerRuntime.js";
 import { resolveWorkerCommand, workerCommand, workerProcessEnv } from "../discovery.js";
 import type { IsolatedWorkerBundle } from "../injector.js";
 import { buildRolePrompt, executionFailure, parseRoleOutput } from "./apiAdapter.js";

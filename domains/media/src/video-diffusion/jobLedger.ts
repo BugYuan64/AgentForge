@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
+  DiffusionDefaultsWritebackResultSchema,
+  DiffusionWritebackContextSchema,
   VideoProviderModeSchema,
   VideoResolutionSchema,
 } from "../../../../platform/contracts/index.js";
@@ -84,10 +86,14 @@ export const DiffusionJobRecordSchema = z.object({
   needsReconcile: z.boolean().optional(),
   taskTraceId: z.string().optional(),
   outputPath: z.string().optional(),
+  targetOutputPath: z.string().optional(),
   outputSha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  submittedAtMs: z.number().int().nonnegative().optional(),
+  writebackContext: DiffusionWritebackContextSchema.optional(),
+  defaultsWriteback: DiffusionDefaultsWritebackResultSchema.optional(),
   sourceDraftJobId: z.string().optional(),
   status: DiffusionJobStatusSchema,
   draftVerdict: DiffusionDraftVerdictSchema.optional(),
@@ -494,6 +500,7 @@ export class DiffusionJobLedger {
     jobId: string,
     patch: {
       status: DiffusionJobStatus;
+      model?: string;
       workRef?: string;
       canUpscaleFinal?: boolean;
       creditsConsumed?: number;
@@ -503,7 +510,9 @@ export class DiffusionJobLedger {
       needsReconcile?: boolean;
       sampleInfo?: Record<string, unknown>;
       outputPath?: string;
+      outputSha256?: string;
       error?: string;
+      clearError?: boolean;
     },
   ): { job: DiffusionJobRecord; skippedBecauseCancelled: boolean } {
     return this.withLock(() => {
@@ -514,9 +523,10 @@ export class DiffusionJobLedger {
       if (current.status === "cancelled") {
         return { job: current, skippedBecauseCancelled: true };
       }
-      const updated = sanitizeRecord({
+      const next: DiffusionJobRecord = {
         ...current,
         status: patch.status,
+        ...(patch.model ? { model: patch.model } : {}),
         ...(patch.workRef ? { workRef: patch.workRef } : {}),
         ...(patch.canUpscaleFinal !== undefined ? { canUpscaleFinal: patch.canUpscaleFinal } : {}),
         ...(patch.creditsConsumed !== undefined ? { creditsConsumed: patch.creditsConsumed } : {}),
@@ -526,9 +536,14 @@ export class DiffusionJobLedger {
         ...(patch.needsReconcile !== undefined ? { needsReconcile: patch.needsReconcile } : {}),
         ...(patch.sampleInfo ? { sampleInfo: patch.sampleInfo } : {}),
         ...(patch.outputPath ? { outputPath: patch.outputPath } : {}),
+        ...(patch.outputSha256 ? { outputSha256: patch.outputSha256 } : {}),
         ...(patch.error ? { error: patch.error } : {}),
         updatedAt: new Date().toISOString(),
-      });
+      };
+      if ((patch.clearError || patch.status === "completed") && !patch.error) {
+        delete next.error;
+      }
+      const updated = sanitizeRecord(next);
       ledger.jobs[idx] = updated;
       this.writeUnlocked(ledger, { expectedRevision: ledger.revision });
       return { job: updated, skippedBecauseCancelled: false };
@@ -540,6 +555,7 @@ export class DiffusionJobLedger {
     patch: {
       providerId?: string;
       providerJobId?: string;
+      model?: string;
       workRef?: string;
       seed?: number;
       creditsConsumed?: number;
@@ -554,6 +570,7 @@ export class DiffusionJobLedger {
       outputSha256: string;
       draftVerdict?: DiffusionDraftVerdict;
       consistencySummary?: z.infer<typeof DiffusionConsistencySummarySchema>;
+      defaultsWriteback?: z.infer<typeof DiffusionDefaultsWritebackResultSchema>;
     },
   ): { job: DiffusionJobRecord; skippedBecauseCancelled: boolean } {
     return this.withLock(() => {
@@ -564,10 +581,11 @@ export class DiffusionJobLedger {
       if (current.status === "cancelled") {
         return { job: current, skippedBecauseCancelled: true };
       }
-      const updated = sanitizeRecord({
+      const next: DiffusionJobRecord = {
         ...current,
         ...(patch.providerId ? { providerId: patch.providerId } : {}),
         ...(patch.providerJobId ? { providerJobId: patch.providerJobId } : {}),
+        ...(patch.model ? { model: patch.model } : {}),
         ...(patch.workRef ? { workRef: patch.workRef } : {}),
         ...(patch.seed !== undefined ? { seed: patch.seed } : {}),
         ...(patch.creditsConsumed !== undefined ? { creditsConsumed: patch.creditsConsumed } : {}),
@@ -583,12 +601,26 @@ export class DiffusionJobLedger {
         status: "completed",
         ...(patch.draftVerdict !== undefined ? { draftVerdict: patch.draftVerdict } : {}),
         ...(patch.consistencySummary ? { consistencySummary: patch.consistencySummary } : {}),
+        ...(patch.defaultsWriteback ? { defaultsWriteback: patch.defaultsWriteback } : {}),
         updatedAt: new Date().toISOString(),
-      });
+      };
+      delete next.error;
+      const updated = sanitizeRecord(next);
       ledger.jobs[idx] = updated;
       this.writeUnlocked(ledger, { expectedRevision: ledger.revision });
       return { job: updated, skippedBecauseCancelled: false };
     });
+  }
+
+  attachDefaultsWriteback(
+    jobId: string,
+    result: z.infer<typeof DiffusionDefaultsWritebackResultSchema>,
+  ): DiffusionJobRecord {
+    return this.mutate(jobId, (current, now) => ({
+      ...current,
+      defaultsWriteback: DiffusionDefaultsWritebackResultSchema.parse(result),
+      updatedAt: now,
+    }));
   }
 
   reconcileStaleRunningJobs(options?: {

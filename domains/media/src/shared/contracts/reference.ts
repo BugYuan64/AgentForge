@@ -106,6 +106,7 @@ export const ReferenceDelegationSchema = z.object({
   status: z.literal("delegate_to_brain"),
   path: z.literal("brain_builtin_agent"),
   providerId: z.string().min(1),
+  fallbackProviders: z.array(z.string().min(1)).optional(),
   scope: ReferenceScopeSchema.default("shot"),
   shotId: ShotIdSchema.optional(),
   instruction: z.string().min(1),

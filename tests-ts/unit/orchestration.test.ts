@@ -7,27 +7,6 @@ import {
   PluginRegistryConfigSchema,
 } from "../../domains/media/src/shared/contracts/index.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import {
-  AgentsConfigError,
-  buildDefaultAgentsConfig,
-  detectLocalAgents,
-  validateAgentsConfig,
-} from "../../domains/media/src/video-code/orchestration/discovery.js";
-import { DeterministicLocalExecutor } from "../../domains/media/src/video-code/orchestration/executors/apiAdapter.js";
-import {
-  buildClaudeCliArgs,
-  buildCodexExecArgs,
-} from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
-import type {
-  IRoleExecutor,
-  RoleExecutionRequest,
-} from "../../domains/media/src/video-code/orchestration/executors/types.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
-import {
-  PipelineOrchestrator,
-  ShotLockError,
-  ShotLockManager,
-} from "../../domains/media/src/video-code/orchestration/orchestrator.js";
 import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
@@ -37,6 +16,27 @@ import {
   resolveAllWorkerRuntimes,
   resolveExecutorRuntime,
 } from "../../domains/media/src/video-code/workerRuntime.js";
+import {
+  AgentsConfigError,
+  buildDefaultAgentsConfig,
+  detectLocalAgents,
+  validateAgentsConfig,
+} from "../../domains/media/src/workers/discovery.js";
+import { DeterministicLocalExecutor } from "../../domains/media/src/workers/executors/apiAdapter.js";
+import {
+  buildClaudeCliArgs,
+  buildCodexExecArgs,
+} from "../../domains/media/src/workers/executors/cliAdapters.js";
+import type {
+  IRoleExecutor,
+  RoleExecutionRequest,
+} from "../../domains/media/src/workers/executors/types.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+import {
+  PipelineOrchestrator,
+  ShotLockError,
+  ShotLockManager,
+} from "../../domains/media/src/workers/orchestrator.js";
 
 const tempDirs: string[] = [];
 

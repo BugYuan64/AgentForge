@@ -76,6 +76,7 @@ import {
   inheritProposalIntoGameSpec,
   listGameJobs,
   persistGameManifestFiles,
+  probeGodotGraphicsAsync,
   readGameDesignManifest,
   recordGameVisualReview,
   runGameBatchCheck,
@@ -216,6 +217,9 @@ export function createGameHandlers(options: GameServerOptions) {
       if (action === "registry") return { data: loadGameRegistry() };
       if (action === "probe_godot") {
         return { data: probeGodotEnvironment(effectiveProbeOptions()) };
+      }
+      if (action === "probe_graphics_session") {
+        return { data: await probeGodotGraphicsAsync(effectiveProbeOptions()) };
       }
       if (action === "list_models") {
         return {
@@ -1131,7 +1135,15 @@ export function createGameMcpServer(options: GameServerOptions) {
     "Inspect/probe Godot, list/switch role models, or configure game plugin slice (Option B lock).",
     z.object({
       action: z
-        .enum(["info", "registry", "probe_godot", "configure", "list_models", "switch_model"])
+        .enum([
+          "info",
+          "registry",
+          "probe_godot",
+          "probe_graphics_session",
+          "configure",
+          "list_models",
+          "switch_model",
+        ])
         .default("info"),
       config: z.record(z.string(), z.unknown()).optional(),
       target: z.enum(["auto", "local", "base"]).optional(),

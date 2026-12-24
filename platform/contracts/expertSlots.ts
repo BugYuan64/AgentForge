@@ -332,14 +332,26 @@ export const PlatformVisualReviewIssueSchema = z.object({
 });
 export type PlatformVisualReviewIssue = z.infer<typeof PlatformVisualReviewIssueSchema>;
 
+export const PlatformAestheticScorecardSchema = z.object({
+  openingHook: z.number().min(0).max(10),
+  compositionDepth: z.number().min(0).max(10),
+  identityCohesion: z.number().min(0).max(10),
+  motionBeatEnergy: z.number().min(0).max(10),
+  typographyIntegration: z.number().min(0).max(10),
+  lightingFinish: z.number().min(0).max(10),
+});
+export type PlatformAestheticScorecard = z.infer<typeof PlatformAestheticScorecardSchema>;
+
 export const PlatformVisualReviewReportSchema = z.object({
   reviewId: z.string().min(1),
   domain: PlatformExpertDomainSchema,
   projectId: EntityIdSchema,
   round: z.number().int().min(1),
   reviewerExecutor: z.string().min(1),
+  fallbackFrom: z.string().min(1).optional(),
   multimodalVerified: z.boolean(),
   verdict: PlatformVisualReviewVerdictSchema,
+  aestheticScorecard: PlatformAestheticScorecardSchema.optional(),
   summary: z.string().min(1).max(800),
   styleFidelityFindings: z.array(z.string().min(1).max(280)).max(16).default([]),
   issues: z.array(PlatformVisualReviewIssueSchema).default([]),

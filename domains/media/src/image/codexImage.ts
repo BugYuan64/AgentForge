@@ -7,7 +7,11 @@ import {
   DEFAULT_CODEX_WORKER_PROFILE_BASE,
   syncCodexWorkerProfile,
 } from "../../../../platform/workers/isolation.js";
-import { sanitizeWorkerEnv } from "../../../../platform/workers/processUtils.js";
+import {
+  buildSafeSpawnInvocation,
+  resolveWorkerCommand,
+  sanitizeWorkerEnv,
+} from "../../../../platform/workers/processUtils.js";
 import {
   type DiffusionProviderPlugin,
   type ReferenceProtocolRequest,
@@ -19,7 +23,6 @@ import {
   type DroppedReference,
   DroppedReferenceSchema,
 } from "../shared/contracts/promptBlueprint.js";
-import { resolveWorkerCommand, workerCommand } from "../video-code/orchestration/discovery.js";
 
 function codexHome(): string {
   return process.env.CODEX_HOME?.trim()
@@ -38,14 +41,78 @@ function localImagePath(filename: string | undefined): string | undefined {
   return stat?.isFile() && isImageFile(resolved) ? resolved : undefined;
 }
 
+export type CodexImageErrorCode =
+  | "rate_limited"
+  | "timeout"
+  | "network"
+  | "auth"
+  | "artifact_missing"
+  | "provider_error";
+
+export class CodexImageError extends Error {
+  readonly code: CodexImageErrorCode;
+  readonly retryable: boolean;
+
+  constructor(message: string, code: CodexImageErrorCode, retryable: boolean) {
+    super(message);
+    this.name = "CodexImageError";
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+export function classifyCodexImageFailure(
+  detail: string,
+  timedOut = false,
+): {
+  code: CodexImageErrorCode;
+  retryable: boolean;
+} {
+  if (timedOut || /\btimeout\b|timed out/i.test(detail)) {
+    return { code: "timeout", retryable: true };
+  }
+  if (/\b429\b|rate[_\s-]?limit|resource[_\s-]?exhausted|too many requests|quota/i.test(detail)) {
+    return { code: "rate_limited", retryable: true };
+  }
+  if (
+    /econnreset|etimedout|enotfound|fetch failed|network|socket hang up|\b50[234]\b/i.test(detail)
+  ) {
+    return { code: "network", retryable: true };
+  }
+  if (/\b401\b|\b403\b|unauthorized|forbidden|permission_error|auth/i.test(detail)) {
+    return { code: "auth", retryable: false };
+  }
+  return { code: "provider_error", retryable: false };
+}
+
+function listExistingImageFiles(directory: string, olderThanMs?: number): Set<string> {
+  const existing = new Set<string>();
+  if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return existing;
+  for (const entry of fs.readdirSync(directory, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !isImageFile(entry.name)) continue;
+    const filename = path.resolve(path.join(entry.parentPath, entry.name));
+    if (olderThanMs !== undefined) {
+      const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
+      if (!stat || stat.mtimeMs > olderThanMs) continue;
+    }
+    existing.add(filename);
+  }
+  return existing;
+}
+
 // Codex writes built-in image_gen artifacts under $CODEX_HOME/generated_images/<id>/<name>.png.
-// Only a single new, regular, non-empty image from this invocation is accepted.
-export function codexArtifact(directory: string, started: number): string | undefined {
+// When scanning a shared root across concurrent workers, exclude pre-existing files from before this run.
+export function codexArtifact(
+  directory: string,
+  started: number,
+  preExisting?: ReadonlySet<string>,
+): string | undefined {
   if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return undefined;
   const candidates: Array<{ filename: string; mtimeMs: number }> = [];
   for (const entry of fs.readdirSync(directory, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !isImageFile(entry.name)) continue;
-    const filename = path.join(entry.parentPath, entry.name);
+    const filename = path.resolve(path.join(entry.parentPath, entry.name));
+    if (preExisting?.has(filename)) continue;
     const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
     if (!stat?.isFile() || stat.size <= 0 || stat.mtimeMs < started - 1000) continue;
     candidates.push({ filename, mtimeMs: stat.mtimeMs });
@@ -70,7 +137,7 @@ function parseThreadId(stdout: string): string | undefined {
 
 function terminalError(stdout: string, stderr = ""): string | undefined {
   const failure =
-    /image generation failed|image[_-]generation.*(?:failed|error)|permission_error|forbidden|unauthorized|\b403\b/i;
+    /image generation failed|image[_-]generation.*(?:failed|error)|permission_error|forbidden|unauthorized|\b403\b|\b429\b|rate[_\s-]?limit|resource[_\s-]?exhausted/i;
   for (const line of `${stdout}\n${stderr}`.split(/\r?\n/)) {
     const raw = line.trim();
     if (!raw) continue;
@@ -107,6 +174,8 @@ export async function generateCodexImage(
     throw new Error("Codex image generation requires an image request");
   const directory = path.dirname(request.outputPath);
   const started = Date.now();
+  const generatedRoot = path.join(codexHome(), "generated_images");
+  const preExistingArtifacts = listExistingImageFiles(generatedRoot, started - 250);
   const requestedReferences = request.referenceImages ?? [];
   const appliedCandidates: Array<{
     entry: (typeof requestedReferences)[number];
@@ -174,8 +243,6 @@ export async function generateCodexImage(
       extraArgs: [
         "-c",
         'approval_policy="never"',
-        "--sandbox",
-        "read-only",
         "--enable",
         "image_generation",
         ...(provider.args ?? []),
@@ -184,7 +251,7 @@ export async function generateCodexImage(
     stdout = await new Promise<string>((resolve, reject) => {
       const configured = provider.command?.trim() || "codex";
       const resolved = resolveWorkerCommand(configured) ?? configured;
-      const invocation = workerCommand(resolved, args);
+      const invocation = buildSafeSpawnInvocation(resolved, args);
       const child = execFile(
         invocation.command,
         invocation.args,
@@ -204,16 +271,24 @@ export async function generateCodexImage(
               .split(/\r?\n/)
               .slice(-5)
               .join(" | ");
+            const classified = classifyCodexImageFailure(detail, Boolean(error.killed));
             reject(
-              new Error(
+              new CodexImageError(
                 `Codex image generation failed (${error.killed ? "timeout" : (error.code ?? "exit")}): ${detail.slice(0, 700)}`,
+                classified.code,
+                classified.retryable,
               ),
             );
           } else {
             const terminal = terminalError(String(output ?? ""), String(stderr ?? ""));
             if (terminal) {
+              const classified = classifyCodexImageFailure(terminal, false);
               reject(
-                new Error(`Codex image generation reported failure: ${terminal.slice(0, 600)}`),
+                new CodexImageError(
+                  `Codex image generation reported failure: ${terminal.slice(0, 600)}`,
+                  classified.code,
+                  classified.retryable,
+                ),
               );
               return;
             }
@@ -228,16 +303,19 @@ export async function generateCodexImage(
     profile.cleanup();
   }
   const threadId = parseThreadId(stdout);
-  const root = path.join(codexHome(), "generated_images");
   const scopedDirectory =
-    threadId && /^[A-Za-z0-9_-]{8,90}$/.test(threadId) ? path.join(root, threadId) : undefined;
+    threadId && /^[A-Za-z0-9_-]{8,90}$/.test(threadId)
+      ? path.join(generatedRoot, threadId)
+      : undefined;
   const source =
     scopedDirectory && fs.existsSync(scopedDirectory)
       ? codexArtifact(scopedDirectory, started)
-      : codexArtifact(root, started);
+      : codexArtifact(generatedRoot, started, preExistingArtifacts);
   if (!source)
-    throw new Error(
+    throw new CodexImageError(
       `Codex completed without a single new image artifact${threadId ? ` for thread ${threadId}` : ""}`,
+      "artifact_missing",
+      true,
     );
   fs.copyFileSync(source, request.outputPath, fs.constants.COPYFILE_EXCL);
   const appliedReferences: AppliedReference[] = [

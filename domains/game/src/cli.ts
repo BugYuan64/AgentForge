@@ -48,19 +48,24 @@ async function main() {
     const jsonInline = parseFlag(argv, "--json");
     const jsonFile = parseFlag(argv, "--file");
     const args: Record<string, unknown> = jsonFile
-      ? JSON.parse(fs.readFileSync(path.resolve(jsonFile), "utf8"))
+      ? JSON.parse(fs.readFileSync(path.resolve(jsonFile), "utf8").replace(/^\uFEFF/, ""))
       : jsonInline
-        ? JSON.parse(jsonInline)
+        ? JSON.parse(jsonInline.replace(/^\uFEFF/, ""))
         : {};
     const projectDirFlag = parseFlag(argv, "--project-dir");
     if (projectDirFlag && (args.projectDir === undefined || args.projectDir === "")) {
       args.projectDir = projectDirFlag;
     }
     const outcome = await handler(args);
+    const dataObj =
+      outcome.data && typeof outcome.data === "object" && !Array.isArray(outcome.data)
+        ? (outcome.data as Record<string, unknown>)
+        : undefined;
+    const semanticOk = dataObj?.ok !== false;
     process.stdout.write(
       `${JSON.stringify(
         {
-          ok: true,
+          ok: semanticOk,
           domain: "game",
           tool: command,
           data: outcome.data,
@@ -72,6 +77,9 @@ async function main() {
         2,
       )}\n`,
     );
+    if (!semanticOk) {
+      process.exitCode = 1;
+    }
   } finally {
     ctx.close();
   }

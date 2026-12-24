@@ -30,6 +30,28 @@ export interface RuntimeAssetPackRef {
   notes: string;
 }
 
+export interface ApprovalCandidate {
+  category: string;
+  id: string;
+  reason?: string;
+}
+
+export interface AttemptedEnabledResource {
+  id: string;
+  error: string;
+}
+
+export function buildApprovalRequiredHint(
+  category: string,
+  approvalCandidates: readonly ApprovalCandidate[] = [],
+): string {
+  if (approvalCandidates.length === 0) {
+    return `No enabled '${category}' resource is available and no disabled candidate was found. Do not invoke disabled resources automatically; ask the user how to proceed or configure an enabled resource.`;
+  }
+  const ids = approvalCandidates.map((item) => `${item.category}.${item.id}`).join(", ");
+  return `Never use disabled resources automatically. Ask the user for explicit permission to enable one of [${ids}] before retrying with configure(userApprovedEnableToggle=true, approvalNote=...).`;
+}
+
 export class ResourceDisabledError extends Error {
   readonly code = "RESOURCE_DISABLED" as const;
 
@@ -37,12 +59,34 @@ export class ResourceDisabledError extends Error {
     readonly category: string,
     readonly resourceId: string,
     detail?: string,
+    readonly approvalCandidates?: ApprovalCandidate[],
   ) {
     super(
       detail ??
         `Resource '${category}.${resourceId}' is disabled (enabled=false) by user configuration. Ask the user for explicit approval before enabling it.`,
     );
     this.name = "ResourceDisabledError";
+  }
+}
+
+export class ResourceFallbackExhaustedError extends Error {
+  readonly code = "ENABLED_RESOURCE_EXHAUSTED" as const;
+
+  constructor(
+    readonly category: string,
+    readonly attemptedEnabled: AttemptedEnabledResource[],
+    readonly approvalCandidates: ApprovalCandidate[] = [],
+    detail?: string,
+  ) {
+    const attemptedSummary = attemptedEnabled.length
+      ? attemptedEnabled.map((a) => `${a.id}: ${a.error}`).join("; ")
+      : "none enabled";
+    const candidateHint = buildApprovalRequiredHint(category, approvalCandidates);
+    super(
+      detail ??
+        `All enabled '${category}' resources failed or were unavailable (${attemptedSummary}). ${candidateHint}`,
+    );
+    this.name = "ResourceFallbackExhaustedError";
   }
 }
 

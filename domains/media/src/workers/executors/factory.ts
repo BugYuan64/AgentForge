@@ -2,13 +2,13 @@
   defaultRoleExecutorRegistry,
   type RoleExecutorRegistry,
   runRoleExecutor,
-} from "../../../../../../platform/workers/index.js";
+} from "../../../../../platform/workers/index.js";
 import type {
   AgentsConfig,
   ExecutorDefinition,
   RoleBinding,
   WorkerRole,
-} from "../../../shared/contracts/index.js";
+} from "../../shared/contracts/index.js";
 import { AgentsConfigError, validateAgentsConfig } from "../discovery.js";
 import {
   BuiltinApiExecutor,

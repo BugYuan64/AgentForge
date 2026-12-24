@@ -28,6 +28,7 @@ import {
 } from "../../../../platform/drivers/ffmpegDriver.js";
 import { withRenderLock } from "../../../../platform/workers/renderLock.js";
 import {
+  type AudioMasteringMode,
   computeShotTimeline,
   type ProjectState,
   type RenderArtifactRecord,
@@ -200,6 +201,8 @@ export function computeSegmentCachePayload(
     fontAssetId,
     sansFontAssetId,
     monoFontAssetId,
+    lyricsAssetId,
+    lyricStylePreset,
     subtitleStyle,
   } = storyboard;
   return {
@@ -215,6 +218,8 @@ export function computeSegmentCachePayload(
     fontAssetId,
     sansFontAssetId,
     monoFontAssetId,
+    ...(lyricsAssetId ? { lyricsAssetId } : {}),
+    ...(lyricStylePreset ? { lyricStylePreset } : {}),
     subtitleStyle,
     shots: entries.map(({ shot }) => shot),
     ...dependencies,
@@ -830,6 +835,8 @@ export function buildMuxAudioArgs(params: {
   sourceDuckCuesSec?: Array<{ startSec: number; endSec: number; gainDb: number }>;
   codec?: keyof typeof MUX_AUDIO_CODECS;
   normalizeLoudness?: boolean;
+  audioMasteringMode?: AudioMasteringMode;
+  isMusicDriven?: boolean;
   lutPath?: string;
   filterScriptPath?: string;
   filterScriptFlag?: "-/filter_complex" | "-filter_complex_script";
@@ -1002,10 +1009,15 @@ export function buildMuxAudioArgs(params: {
       loudness += `:measured_I=${pass.inputI}:measured_TP=${pass.inputTp}:measured_LRA=${pass.inputLra}:measured_thresh=${pass.threshold}:offset=${pass.offset}:linear=true`;
     }
     // The limiter's automatic makeup gain would raise a normalized mix above its target.
+    const useMusicPreserve = params.audioMasteringMode === "music_preserve";
     const masterFilters = [
       `apad=whole_dur=${fmtNum(durationSec)}`,
       `atrim=duration=${fmtNum(durationSec)}`,
-      normalizeLoudness ? `${loudness}[audio]` : "alimiter=limit=0.95[audio]",
+      useMusicPreserve
+        ? "alimiter=limit=0.89:attack=2:release=40[audio]"
+        : normalizeLoudness
+          ? `${loudness}[audio]`
+          : "alimiter=limit=0.95[audio]",
     ].join(",");
     if (mixLabels.length === 1) {
       filters.push(`${mixLabels[0]}${masterFilters}`);
@@ -1068,7 +1080,12 @@ async function finishVideo(
   const filterCommandLength = filterPrefixes + filterGraph.length + filterSuffixes;
   const useScript = mixAudio && (params.clips.length > 16 || filterCommandLength > 24_000);
   try {
-    if (params.normalizeLoudness && (params.clips.length || params.includeSourceAudio)) {
+    const effectiveMode: AudioMasteringMode = params.audioMasteringMode ?? "auto";
+    let effectiveParams = params;
+    const hasNarration = params.clips.some((clip) => clip.kind === "narration");
+    if (effectiveMode === "music_preserve") {
+      effectiveParams = { ...params, normalizeLoudness: false, loudnessPass: undefined };
+    } else if (params.normalizeLoudness && (params.clips.length || params.includeSourceAudio)) {
       // Measure the mixed timeline, including narration ducking, before encoding the delivery file.
       let stderr = "";
       if (useScript) {
@@ -1097,23 +1114,39 @@ async function finishVideo(
         threshold: Number(measured.input_thresh),
         offset: Number(measured.target_offset),
       };
-      // Silence and clips shorter than an EBU gating interval may return -inf.
-      if (Object.values(values).every(Number.isFinite)) params.loudnessPass = values;
+      // Preserve punchy mastered pop/MV tracks in auto mode instead of crushing to -14 LUFS.
+      if (
+        effectiveMode === "auto" &&
+        params.isMusicDriven === true &&
+        !hasNarration &&
+        Number.isFinite(values.inputI) &&
+        values.inputI >= -12.5 &&
+        values.inputI <= -6.0
+      ) {
+        effectiveParams = {
+          ...params,
+          audioMasteringMode: "music_preserve",
+          normalizeLoudness: false,
+          loudnessPass: undefined,
+        };
+      } else if (Object.values(values).every(Number.isFinite)) {
+        effectiveParams = { ...params, loudnessPass: values };
+      }
     }
     const runOptions = {
       windowsHide: true,
-      cwd: params.lutPath ? path.dirname(params.lutPath) : undefined,
+      cwd: effectiveParams.lutPath ? path.dirname(effectiveParams.lutPath) : undefined,
       signal,
     };
     if (mixAudio) {
       if (useScript) {
         await runWithFilterScript(
-          (filterScriptPath) => buildMuxAudioArgs({ ...params, filterScriptPath }),
+          (filterScriptPath) => buildMuxAudioArgs({ ...effectiveParams, filterScriptPath }),
           randomBytes(6).toString("hex"),
           runOptions,
         );
       } else {
-        await runFile(ffmpeg, buildMuxAudioArgs(params), runOptions);
+        await runFile(ffmpeg, buildMuxAudioArgs(effectiveParams), runOptions);
       }
     } else {
       await runFile(
@@ -1162,6 +1195,7 @@ function collectScopedAssetIds(
   if (storyboard.fontAssetId) ids.add(storyboard.fontAssetId);
   if (storyboard.sansFontAssetId) ids.add(storyboard.sansFontAssetId);
   if (storyboard.monoFontAssetId) ids.add(storyboard.monoFontAssetId);
+  if (storyboard.lyricsAssetId) ids.add(storyboard.lyricsAssetId);
   if (shot.captionAssetId) ids.add(shot.captionAssetId);
   for (const key of TEMPLATE_ASSET_PROP_KEYS) {
     const val = shot.props[key];
@@ -2616,7 +2650,8 @@ export class VideoRenderer {
       }
     }
     const totalFrames = shot ? shot.durationInFrames : totalStoryboardFrames(storyboard);
-    const { codec, transparent, normalizeLoudness, lutId } = renderFormat(options);
+    const { codec, transparent, normalizeLoudness, lutId: optionLutId } = renderFormat(options);
+    const lutId = optionLutId ?? (codec === "h264" ? storyboard.lutId : undefined);
     const repoRoot = this.resolveRepoRoot(options);
     const lutPath = lutId
       ? resolvePresetFile(repoRoot, "luts", findPreset(repoRoot, "luts", lutId))
@@ -2797,6 +2832,9 @@ export class VideoRenderer {
               sourceDuckCuesSec: sourceDuck.cuesSec,
               codec,
               normalizeLoudness,
+              audioMasteringMode: storyboard.audioMasteringMode,
+              isMusicDriven:
+                storyboard.category === "music_video" || storyboard.timingMode === "music_beats",
               lutPath,
             },
             needsAudioTrack || (includeSourceAudio && (normalizeLoudness || hasSourceDuck)),

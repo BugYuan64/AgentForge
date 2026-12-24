@@ -18,7 +18,7 @@ import {
   containsJsxSyntax,
   writeSharedShotModule,
 } from "../../domains/media/src/video-code/customShotSandbox.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
 import { formatMcpErrorEnvelope } from "../../platform/mcp/errorEnvelope.js";
 import { evaluateMetaPromptEnrichment, evaluatePromptGate } from "../../platform/prompt/index.js";
 

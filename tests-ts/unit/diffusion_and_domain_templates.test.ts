@@ -56,9 +56,6 @@ describe("built-in plan templates", () => {
           id: "stage5a-generate-draft",
           capability: "video.generate_diffusion",
           dependsOn: ["stage3-scene-reference-sheet", "stage4-select-video-provider"],
-          inputArtifacts: [
-            { artifactId: "stage3-scene-reference-sheet", alias: "reference_sheet" },
-          ],
           parameters: {
             prompt: "Compiled per-scene enriched prompt (replace per shot)",
             mode: "i2v",

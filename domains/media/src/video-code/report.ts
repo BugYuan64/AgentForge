@@ -8,6 +8,7 @@ import {
   type ReportArtifactRef,
   type ReviewReportPackage,
   ReviewReportPackageSchema,
+  type TripleReviewSheets,
   totalStoryboardFrames,
 } from "../shared/contracts/index.js";
 import { sha256File, sha256String, shortId } from "../shared/hash.js";
@@ -16,6 +17,15 @@ import { resolveContainedPath } from "../shared/paths.js";
 import { QcVerifier } from "./qc.js";
 
 const maxEvidenceBytes = 16 * 1024 * 1024;
+const reviewSheetSpecs = [
+  {
+    key: "openingStripRelativePath",
+    name: "opening-strip-0-3s.png",
+    label: "Opening strip (0–3s)",
+  },
+  { key: "continuitySheetRelativePath", name: "continuity-sheet.png", label: "Continuity sheet" },
+  { key: "dropClimaxStripRelativePath", name: "drop-climax-strip.png", label: "Drop climax strip" },
+] as const satisfies ReadonlyArray<{ key: keyof TripleReviewSheets; name: string; label: string }>;
 
 function hashArtifact(filename: string): { sha256: string; bytes: number } {
   if (fs.statSync(filename).size <= maxEvidenceBytes) return sha256File(filename);
@@ -107,8 +117,15 @@ function renderMarkdown(
     `- Generated ${report.createdAt}`,
     `- Recorded state **${report.recordedState}**`,
     `- Content SHA256 \`${report.contentHash}\``,
+    `- Delivery gate: **${report.deliveryGateStatus ?? "pending_visual_review"}**`,
     ...(report.staleOrTamperReason ? [`- ${markdownText(report.staleOrTamperReason)}`] : []),
     "",
+    ...(report.deliveryGateStatus === "pending_visual_review"
+      ? [
+          "> [!WARNING] **PENDING VISUAL REVIEW** — Machine QC passing alone does not constitute final delivery approval. Inspect review sheets and submit a visual review bound to this contentHash.",
+          "",
+        ]
+      : []),
     "## Storyboard",
     "",
     `${markdownText(sb.title)} · ${markdownText(sb.category)} · ${markdownText(sb.theme)}`,
@@ -120,8 +137,21 @@ function renderMarkdown(
   ];
   for (const { shot, startFrame } of computeShotTimeline(project.storyboard)) {
     const component = shot.kind === "template" ? shot.componentId : shot.customFile;
+    const shotEndFrame = startFrame + shot.durationInFrames;
+    const audioLabels: string[] = [];
+    if (shot.audioAssetId) audioLabels.push(shot.audioAssetId);
+    if (project.storyboard.backgroundAudioAssetId) {
+      audioLabels.push(`bgm:${project.storyboard.backgroundAudioAssetId}`);
+    }
+    for (const track of project.storyboard.musicTracks ?? []) {
+      const trackEnd = track.endFrame ?? Number.POSITIVE_INFINITY;
+      if (track.startFrame < shotEndFrame && trackEnd > startFrame) {
+        audioLabels.push(`music:${track.assetId}`);
+      }
+    }
+    const audioDisplay = audioLabels.length > 0 ? audioLabels.join(", ") : "—";
     lines.push(
-      `| ${markdownText(shot.id)} | ${markdownText(shot.title)} | ${markdownText(component)} | ${(startFrame / sb.fps).toFixed(2)} | ${(shot.durationInFrames / sb.fps).toFixed(2)} | ${markdownText(shot.transition)} | ${markdownText(shot.audioAssetId ?? "—")} |`,
+      `| ${markdownText(shot.id)} | ${markdownText(shot.title)} | ${markdownText(component)} | ${(startFrame / sb.fps).toFixed(2)} | ${(shot.durationInFrames / sb.fps).toFixed(2)} | ${markdownText(shot.transition)} | ${markdownText(audioDisplay)} |`,
     );
   }
   if (project.storyboard.backgroundAudioAssetId) {
@@ -129,6 +159,30 @@ function renderMarkdown(
       "",
       `Background audio asset ${markdownText(project.storyboard.backgroundAudioAssetId)}`,
     );
+  }
+  const shotsDir = path.join(projectDir, "shots");
+  if (fs.statSync(shotsDir, { throwIfNoEntry: false })?.isDirectory()) {
+    const referencedCustom = new Set(
+      project.storyboard.shots
+        .filter((shot): shot is Extract<typeof shot, { kind: "custom" }> => shot.kind === "custom")
+        .map((shot) => shot.customFile.replaceAll("\\", "/").toLowerCase()),
+    );
+    const orphanShots = fs
+      .readdirSync(shotsDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".tsx"))
+      .map((entry) => `shots/${entry.name}`)
+      .filter((rel) => !referencedCustom.has(rel.toLowerCase()))
+      .sort();
+    if (orphanShots.length > 0) {
+      lines.push(
+        "",
+        "## Orphan shot files",
+        "",
+        "Unreferenced `.tsx` files found under `shots/` (kept on disk; pass `orphanCustomShots=true` in cleanup or `pruneOrphanShots=true` in `storyboard_manage(replace)` to remove):",
+        "",
+        ...orphanShots.map((rel) => `- \`${markdownText(rel)}\``),
+      );
+    }
   }
   lines.push("", "## Machine QC", "");
   if (qc) {
@@ -146,10 +200,25 @@ function renderMarkdown(
     const sheet = report.qcSummary?.contactSheetRelativePath;
     if (sheet)
       lines.push("", `![Keyframe contact sheet](${markdownLink(reportDir, projectDir, sheet)})`);
+    for (const { key, label } of reviewSheetSpecs) {
+      const relativePath = report.reviewSheets?.[key];
+      if (relativePath) {
+        lines.push("", `![${label}](${markdownLink(reportDir, projectDir, relativePath)})`);
+      }
+    }
   } else {
     lines.push("QC evidence is unavailable.");
   }
   lines.push("", "## Visual reviews", "");
+  const scores = report.aestheticScorecard;
+  if (scores) {
+    lines.push(
+      "| Opening hook | Composition depth | Identity cohesion | Motion beat energy | Typography integration | Lighting finish | Minimum | Mean | Passed floor (≥6) |",
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+      `| ${scores.openingHook}/10 | ${scores.compositionDepth}/10 | ${scores.identityCohesion}/10 | ${scores.motionBeatEnergy}/10 | ${scores.typographyIntegration}/10 | ${scores.lightingFinish}/10 | ${scores.minAxisScore}/10 | ${scores.meanScore.toFixed(2)}/10 | ${scores.passedFloor ? "Yes" : "No"} |`,
+      "",
+    );
+  }
   if (report.visualReviews.length === 0) lines.push("No visual reviews have been recorded.");
   for (const review of report.visualReviews) {
     lines.push(
@@ -272,6 +341,31 @@ export class ReportBuilder {
     }
 
     const reviews = this.workspace.listVisualReviews(projectId);
+    const currentReviews = reviews
+      .filter((review) => review.contentHash === contentHash)
+      .sort(
+        (a, b) =>
+          b.round - a.round ||
+          b.createdAt.localeCompare(a.createdAt) ||
+          a.reviewId.localeCompare(b.reviewId),
+      );
+    const latestReview = currentReviews[0];
+    const scores = latestReview?.aestheticScorecard;
+    let aestheticScorecard: ReviewReportPackage["aestheticScorecard"];
+    if (scores) {
+      const axes = [
+        scores.openingHook,
+        scores.compositionDepth,
+        scores.identityCohesion,
+        scores.motionBeatEnergy,
+        scores.typographyIntegration,
+        scores.lightingFinish,
+      ];
+      const minAxisScore = Math.min(...axes);
+      const meanScore =
+        Math.round((axes.reduce((sum, score) => sum + score, 0) / axes.length) * 100) / 100;
+      aestheticScorecard = { ...scores, minAxisScore, meanScore, passedFloor: minAxisScore >= 6 };
+    }
     writeSnapshot("reviews.json", reviews);
     const visualReviews = reviews.map((review) => ({
       reviewId: review.reviewId,
@@ -283,7 +377,7 @@ export class ReportBuilder {
       createdAt: review.createdAt,
     }));
     if (reviews.length === 0) unverifiedItems.add("No visual review is recorded");
-    else if (!reviews.some((review) => review.contentHash === contentHash)) {
+    else if (!latestReview) {
       unverifiedItems.add("Recorded visual reviews apply to earlier project content");
     }
 
@@ -323,6 +417,7 @@ export class ReportBuilder {
 
     let qc: QcReport | undefined;
     let qcSummary: ReviewReportPackage["qcSummary"];
+    let reviewSheets: TripleReviewSheets | undefined;
     let recordedState: ReviewReportPackage["recordedState"] = "unverified";
     let staleOrTamperReason: string | undefined;
     const qcLatest = resolveContainedPath(projectDir, "qc/latest.json");
@@ -348,6 +443,19 @@ export class ReportBuilder {
         unverifiedItems.add(`Contact sheet could not be collected (${errorMessage(error)})`);
       }
       for (const item of qc.unverifiedItems) unverifiedItems.add(item);
+      if (qc.tripleReviewSheets) {
+        reviewSheets = {};
+        for (const { key, name } of reviewSheetSpecs) {
+          const source = qc.tripleReviewSheets[key];
+          if (!source) continue;
+          try {
+            const artifact = collectEvidence(name, resolveContainedPath(projectDir, source));
+            if (artifact) reviewSheets[key] = artifact.relativePath;
+          } catch (error) {
+            unverifiedItems.add(`${name} could not be collected (${errorMessage(error)})`);
+          }
+        }
+      }
       qcSummary = {
         qcId: qc.qcId,
         state: qc.state,
@@ -362,14 +470,34 @@ export class ReportBuilder {
       unverifiedItems.add("Machine QC evidence is unavailable");
     }
 
+    let deliveryGateStatus: NonNullable<ReviewReportPackage["deliveryGateStatus"]>;
+    if (recordedState === "stale" || staleOrTamperReason) {
+      deliveryGateStatus = "stale";
+    } else if (recordedState !== "passed") {
+      deliveryGateStatus = "tech_qc_failed";
+    } else if (!latestReview || latestReview.verdict === "needs_brain_visual_review") {
+      deliveryGateStatus = "pending_visual_review";
+    } else if (
+      latestReview.verdict === "revise" ||
+      latestReview.issues.some((issue) => issue.severity === "blocking") ||
+      (aestheticScorecard && !aestheticScorecard.passedFloor)
+    ) {
+      deliveryGateStatus = "visual_review_failed";
+    } else {
+      deliveryGateStatus = "delivery_approved";
+    }
+
     const report: ReviewReportPackage = {
       ...metadata,
       recordedState,
       effectiveState: recordedState,
+      deliveryGateStatus,
       validForCurrentProject: recordedState !== "stale" && !staleOrTamperReason,
       staleOrTamperReason,
       changes,
       qcSummary,
+      ...(reviewSheets ? { reviewSheets } : {}),
+      ...(aestheticScorecard ? { aestheticScorecard } : {}),
       visualReviews,
       ...(diffusionSummary ? { diffusionSummary } : {}),
       artifacts,
@@ -451,6 +579,7 @@ export class ReportBuilder {
           ...report,
           validForCurrentProject: false,
           effectiveState: "stale",
+          ...(report.deliveryGateStatus ? { deliveryGateStatus: "stale" as const } : {}),
           staleOrTamperReason: "Project content changed since the report was generated",
         };
       }
@@ -468,6 +597,7 @@ export class ReportBuilder {
         }),
         validForCurrentProject: false,
         effectiveState: "unverified",
+        ...(report?.deliveryGateStatus ? { deliveryGateStatus: "stale" as const } : {}),
         staleOrTamperReason,
       };
     }

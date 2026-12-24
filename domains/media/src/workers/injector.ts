@@ -4,7 +4,7 @@ import {
   formatSkillDesignationSection,
   resolveSafeSkillSource,
   stageDesignatedSkills,
-} from "../../../../../platform/skills/staging.js";
+} from "../../../../platform/skills/staging.js";
 import {
   type DirectorMode,
   type ExternalMcpPlugin,
@@ -12,9 +12,9 @@ import {
   type SkillPlugin,
   type WorkerRole,
   WorkerRoleSchema,
-} from "../../shared/contracts/index.js";
-import { shortId } from "../../shared/hash.js";
-import { PathSecurityError, resolveContainedPath } from "../../shared/paths.js";
+} from "../shared/contracts/index.js";
+import { shortId } from "../shared/hash.js";
+import { PathSecurityError, resolveContainedPath } from "../shared/paths.js";
 
 export interface IsolatedWorkerBundle {
   workerId: string;
@@ -325,6 +325,23 @@ export function prepareIsolatedWorkerBundle(options: {
                 backgroundAudioVolume: project.storyboard.backgroundAudioVolume,
                 backgroundAudioDuckingDb: project.storyboard.backgroundAudioDuckingDb,
               }
+            : {}),
+          ...(project.storyboard.lyricsAssetId !== undefined
+            ? {
+                lyricsAssetId: project.storyboard.lyricsAssetId,
+                lyricStylePreset: project.storyboard.lyricStylePreset,
+              }
+            : {}),
+          ...(project.storyboard.beatBpm !== undefined
+            ? {
+                beatBpm: project.storyboard.beatBpm,
+                beatPhaseSec: project.storyboard.beatPhaseSec,
+                beatFrames: project.storyboard.beatFrames,
+                musicSections: project.storyboard.musicSections,
+              }
+            : {}),
+          ...(project.visualBibleLock !== undefined
+            ? { visualBibleLock: project.visualBibleLock }
             : {}),
           ...(project.storyboard.musicTracks?.length
             ? { musicTracks: project.storyboard.musicTracks }

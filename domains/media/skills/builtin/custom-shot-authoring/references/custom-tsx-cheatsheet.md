@@ -85,9 +85,44 @@ Check translated and zoomed bounds at motion extremes. Let backgrounds bleed ful
 4. Describe `layerPlan.foreground`, `.midground` and `.background`, plus shot `lightingMood` and `visualMetaphor`. Separate planes in Remotion, pin contact points, and place light and particle drift according to the setting.
 5. Configure gradient serif subtitles at the storyboard level (`subtitleStyle.mode: "cinema_clean"`, `fontFamily: "serif"`, `emphasisGradients`). Check CJK glyphs and contrast over both moving extremes.
 
+## Video playback (`<OffthreadVideo>`) and beat-synced motion in custom shots
+
+For custom shots (`kind: "custom"`), the loopback asset server exposes the **full** project asset map via `assetDataUris` (images, videos, audio, 3D models, HDRIs, and captions — not only template prop keys). Resolve video assets by ID and render with `<OffthreadVideo>`:
+
+```tsx
+import React from "react";
+import { AbsoluteFill, OffthreadVideo, useVideoConfig } from "remotion";
+import { type CustomShotProps, useBeatPulse } from "videocreator/primitives";
+
+export const CustomShot: React.FC<CustomShotProps> = ({ shot, theme, assetDataUris }) => {
+  const { fps } = useVideoConfig();
+  const videoId = shot.props.videoAssetId;
+  const videoSrc = typeof videoId === "string" ? assetDataUris?.[videoId] : undefined;
+  // Calling useBeatPulse() without explicit BPM locks onto storyboard.beatBpm / beatPhaseSec / beatFrames automatically.
+  const pulse = useBeatPulse(undefined, 0.04);
+  return (
+    <AbsoluteFill style={{ background: theme.bg, transform: `scale(${1 + pulse})` }}>
+      {videoSrc && (
+        <OffthreadVideo
+          src={videoSrc}
+          startFrom={Math.round(Number(shot.props.trimStartSec ?? 0) * fps)}
+          endAt={shot.props.trimEndSec ? Math.round(Number(shot.props.trimEndSec) * fps) : undefined}
+          muted
+          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+        />
+      )}
+    </AbsoluteFill>
+  );
+};
+```
+
+> Tip: keep `videoAssetId` (or any `*AssetId` prop) in `shot.props` so `listReferencedAssetIds` preserves it during `pruneUnusedAssets` / `cleanup`.
+
 ## Write and inspect
 
-- Save reusable logic first with `write_shared_module({ projectId, moduleName, tsxCode })`, then import it via `./_shared/<name>`.
-- Submit 1–40 distinct registered custom shots with `write_custom_shots_batch({ projectId, shots: [{ shotId, tsxCode }], expectedRevision })`. The call checks one shared TypeScript program and rolls back the batch on failure. Inspect `results` and `diagnostics`.
+- Save reusable logic first with `shot_code(action="write_shared", moduleName=..., tsxCode=...)` (or `code` / `codeFilePath`), then import it via `./_shared/<name>`.
+- Submit 1–40 distinct registered custom shots with `shot_code(action="write_batch", shots=[{ shotId, tsxCode|code|codeFilePath }], expectedRevision)`. Empty source is rejected before sandbox write; the call checks one shared TypeScript program and rolls back the batch on failure.
+- For crisp 1080p plates and true 2.5D depth separation, use `asset_manage(action="upscale_image", sourceAssetId=..., width=1920, height=1080)` and (when `matte-cutout` is enabled) `asset_manage(action="extract_parallax_layers", sourceAssetId=...)` to derive `*_fg`, `*_mg`, `*_bg` RGBA assets for `<ParallaxStage>`.
+- For global kinetic lyrics synced to the storyboard timeline, call `audio_manage(action="import_lyrics")` (auto-binds `storyboard.lyricsAssetId`) and `audio_manage(action="apply_lyrics")` after any storyboard replacement.
 - A scoped worker stages `output/shot.tsx` and typechecks with `npx tsc --noEmit -p tsconfig.worker.json`. The Brain owns batch integration.
-- View opening, focal and settled frames from `render_shot_still`. Play a preview when contact, timing or a seam requires motion evidence.
+- View opening, focal and settled frames from `render_media(action="still")`. Play a preview when contact, timing or a seam requires motion evidence.

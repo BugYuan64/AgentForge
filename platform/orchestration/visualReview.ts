@@ -78,6 +78,7 @@ export interface DispatchPlatformVisualReviewResult {
   projectId: string;
   selectedCandidateId?: string;
   selectedExecutorId: string;
+  fallbackFrom?: string;
   executorKind: PlatformExecutorKind;
   effectiveModel?: string;
   effectiveEffort?: string;
@@ -289,9 +290,12 @@ export async function dispatchPlatformVisualReview(
       ...(evidence.machineChecksSummary
         ? [`## Machine Checks Summary\n${evidence.machineChecksSummary}`]
         : []),
+      "## Visual Evidence",
+      "- Inspect all attached evidence images and review sheets, including opening-strip-0-3s.png, continuity-sheet.png, drop-climax-strip.png, and contact-sheet.png when present.",
       "## Output Contract",
       "- Write a PlatformVisualReviewReport JSON object to `output/review.json`.",
-      '- NEVER return `verdict: "approve"` if `qcPassed === false` or any `blocking` issue exists.',
+      "- Include an `aestheticScorecard` object with a numeric score from 0 to 10 for each axis. Score `openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, and `lightingFinish`.",
+      '- NEVER return `verdict: "approve"` if `qcPassed === false`, any `blocking` issue exists, or any aesthetic score is below 6/10.',
       formatSkillDesignationSection(stagedSkills),
     ]
       .filter(Boolean)
@@ -433,6 +437,7 @@ export async function dispatchPlatformVisualReview(
     const effectiveModel = options.model ?? slot.effectiveModel;
     const effectiveEffort = options.effort ?? slot.effectiveEffort;
     let execResult: PlatformVisualReviewerExecResult;
+    let fallbackFrom: string | undefined;
     if (options.executorOverride) {
       execResult = await options.executorOverride.execute({
         workerDir,
@@ -482,6 +487,7 @@ export async function dispatchPlatformVisualReview(
           });
         }
       }
+      const primaryExecutorId = attemptTargets[0]?.executorId;
       execResult = { ok: false, error: `No multimodal visual reviewer executor available.` };
       const attemptErrors: string[] = [];
       for (const target of attemptTargets) {
@@ -531,7 +537,10 @@ export async function dispatchPlatformVisualReview(
           model: attemptModel,
           effort: attemptEffort,
         });
-        if (execResult.ok) break;
+        if (execResult.ok) {
+          fallbackFrom = selectedExecutorId !== primaryExecutorId ? primaryExecutorId : undefined;
+          break;
+        }
         attemptErrors.push(
           `${target.candidateId ?? target.executorId}: ${execResult.error ?? "failed"}`,
         );
@@ -571,8 +580,12 @@ export async function dispatchPlatformVisualReview(
       projectId: evidence.projectId,
       round: evidence.round,
       reviewerExecutor: selectedExecutorId,
+      ...(fallbackFrom ? { fallbackFrom } : {}),
       multimodalVerified: true,
       verdict: body.verdict,
+      ...(body.aestheticScorecard !== undefined
+        ? { aestheticScorecard: body.aestheticScorecard }
+        : {}),
       summary: body.summary,
       styleFidelityFindings: Array.isArray(body.styleFidelityFindings)
         ? body.styleFidelityFindings
@@ -587,6 +600,22 @@ export async function dispatchPlatformVisualReview(
     if (report.verdict === "approve" && (evidence.qcPassed === false || hasBlocking)) {
       throw new Error("Visual approval conflicts with failed machine QC or blocking review issues");
     }
+    if (report.verdict === "approve" && report.aestheticScorecard) {
+      const failingAxes = Object.entries(report.aestheticScorecard).filter(
+        ([, score]) => score < 6,
+      );
+      if (failingAxes.length > 0) {
+        const scores = failingAxes.map(([axis, score]) => `${axis} (${score})`).join(", ");
+        report.verdict = "revise";
+        report.issues.push({
+          targetId: evidence.projectId,
+          severity: "blocking",
+          category: "style_fidelity",
+          message: `Aesthetic scores below 6/10 include ${scores}.`,
+          suggestedFix: "Revise the visuals on each listed axis and submit updated review sheets.",
+        });
+      }
+    }
 
     return {
       mode: "executed",
@@ -595,6 +624,7 @@ export async function dispatchPlatformVisualReview(
       projectId: evidence.projectId,
       ...(selectedCandidateId ? { selectedCandidateId } : {}),
       selectedExecutorId,
+      ...(fallbackFrom ? { fallbackFrom } : {}),
       executorKind,
       ...(resolvedEffectiveModel ? { effectiveModel: resolvedEffectiveModel } : {}),
       ...(resolvedEffectiveEffort ? { effectiveEffort: resolvedEffectiveEffort } : {}),

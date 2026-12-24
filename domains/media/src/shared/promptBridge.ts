@@ -39,6 +39,7 @@ const genreByCategory: Record<VideoCategory, GenreGrammar[]> = {
   narrative_story: ["narrative_drama"],
   cultural_explainer: ["documentary", "explainer"],
   cinematic_short: ["narrative_drama"],
+  music_video: [],
 };
 
 const cameraMoves: Record<ShotImpactCameraPreset, VideoCameraMove> = {
@@ -201,6 +202,9 @@ export function storyboardToVideoPromptSpec(
     genreGrammar: options.genreGrammar,
   });
   const references = options.references ?? [];
+  const musicSync =
+    storyboard.category === "music_video" || storyboard.timingMode === "music_beats";
+  const musicTempo = storyboard.beatBpm === undefined ? "" : ` @ ${storyboard.beatBpm} BPM`;
   const seconds = (frames: number) => Math.round((frames * 100) / storyboard.fps) / 100;
   const shots = computeShotTimeline(storyboard).map(({ shot, startFrame }): ShotPromptSpec => {
     const preset = shot.impactProfile?.cameraPreset;
@@ -234,8 +238,13 @@ export function storyboardToVideoPromptSpec(
       title: shot.title,
       sceneGroup: shot.sceneGroup,
       ...(shot.metaPrompt ? { metaPrompt: shot.metaPrompt } : {}),
+      startFrame,
+      durationInFrames: shot.durationInFrames,
       startSec: seconds(startFrame),
       durationSec: seconds(shot.durationInFrames),
+      sectionId: shot.sectionId,
+      sectionRole: shot.sectionRole,
+      beatEvents: shot.beatEvents,
       shotScale: shot.cameraDirection?.shotScale ?? shot.shotScale,
       ...((shot.cameraDirection?.cameraAngle ?? shot.cameraAngle)
         ? { cameraAngle: shot.cameraDirection?.cameraAngle ?? shot.cameraAngle }
@@ -261,7 +270,9 @@ export function storyboardToVideoPromptSpec(
         ? "silent visual breathing beat (no voiceover; BGM/SFX only)"
         : narration
           ? "voiceover narration"
-          : undefined,
+          : musicSync
+            ? `music_beats sync (${shot.sectionRole ?? shot.beatIntent ?? "beat"}${musicTempo})`
+            : undefined,
       visualDriver: shot.visualDriver ?? options.defaultVisualDriver ?? "auto",
       handoff: {
         outgoingTransition: shot.transition,
@@ -272,10 +283,17 @@ export function storyboardToVideoPromptSpec(
   });
   const spec = VideoPromptSpecSchema.parse({
     domain: "video",
+    category: storyboard.category,
     title: storyboard.title,
     totalDurationSec: seconds(totalStoryboardFrames(storyboard)),
     aspectRatio: aspectRatio(storyboard),
     fps: storyboard.fps,
+    openingPlan: storyboard.openingPlan,
+    singleViewStyle: storyboard.singleViewStyle,
+    beatBpm: storyboard.beatBpm,
+    beatPhaseSec: storyboard.beatPhaseSec,
+    beatGridFrames: storyboard.beatFrames,
+    musicSections: storyboard.musicSections,
     sceneLock: options.sceneLock,
     genreGrammar: bible.genreGrammar,
     shots,
@@ -309,7 +327,7 @@ export function compileStoryboardShotPrompts(
         ...spec,
         title: shot.title,
         totalDurationSec: shot.durationSec,
-        shots: [{ ...shot, startSec: 0 }],
+        shots: [{ ...shot, startFrame: 0, startSec: 0 }],
       },
       compileOptions,
     ),

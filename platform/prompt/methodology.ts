@@ -423,12 +423,52 @@ function evaluateVideoDimensions(
       );
     }
   }
-  if (total >= 3 && !shots.slice(0, 2).some((shot) => shot.beatIntent === "hook")) {
+  const openingPlan = spec.openingPlan;
+  if (spec.category === "music_video" || openingPlan !== undefined) {
+    let nextStartSec = 0;
+    const hasOpeningHook = shots.some((shot) => {
+      const startSec = shot.startSec ?? nextStartSec;
+      nextStartSec = startSec + (shot.durationSec ?? 0);
+      return startSec < 3 && shot.beatIntent === "hook";
+    });
+    if (!hasOpeningHook) {
+      arrangementScore -= 20;
+      arrangementFindings.push("No shot starting before 3.0s declares a 'hook' beatIntent.");
+      arrangementSuggestions.push("Tag a shot starting before 3.0s with beatIntent='hook'.");
+    }
+  } else if (total >= 3 && !shots.slice(0, 2).some((shot) => shot.beatIntent === "hook")) {
     arrangementScore -= 15;
     arrangementFindings.push("Opening shots do not declare a 'hook' beatIntent.");
     arrangementSuggestions.push(
       "Tag an opening visual hook in the first 1-2 shots to capture viewer attention.",
     );
+  }
+  if (openingPlan) {
+    const fps = spec.fps ?? 24;
+    const readableDeadline = Math.round(fps * 0.5);
+    const beatDeadline = Math.round(fps * 1.5);
+    const { firstReadableFrame, openingBeatHitFrame } = openingPlan;
+    if (
+      firstReadableFrame > readableDeadline ||
+      (openingBeatHitFrame !== undefined && openingBeatHitFrame > beatDeadline)
+    ) {
+      arrangementScore -= 20;
+      arrangementFindings.push("The opening focal subject or beat hit misses its frame deadline.");
+      arrangementSuggestions.push(
+        `Set firstReadableFrame to ${readableDeadline} or earlier and, if provided, openingBeatHitFrame to ${beatDeadline} or earlier.`,
+      );
+    }
+  }
+  const engineeringTitle = /\b\d{2,3}\s*bpm\b|扩散版|代码版|diffusion\s*v\d|render\s*test/i;
+  if (
+    openingPlan?.titlePolicy !== "none" &&
+    [spec.title, shots[0]?.title, shots[0]?.subtitleText].some((value) =>
+      engineeringTitle.test(value ?? ""),
+    )
+  ) {
+    arrangementScore -= 15;
+    arrangementFindings.push("A title or opening subtitle contains engineering metadata.");
+    arrangementSuggestions.push("Remove tempo, version, and render labels from opening copy.");
   }
   const transitionRun = maxConsecutiveRun(shots.map((shot) => shot.handoff?.outgoingTransition));
   if (transitionRun.value && transitionRun.value !== "cut" && transitionRun.length >= 3) {
@@ -485,7 +525,8 @@ function evaluateVideoDimensions(
   const durations = shots
     .map((shot) => shot.durationSec)
     .filter((d): d is number => d !== undefined);
-  if (total >= 5 && durations.length === total && new Set(durations).size === 1) {
+  const distinctDurations = new Set(durations).size;
+  if (total >= 5 && durations.length === total && distinctDurations === 1) {
     pacingScore -= 30;
     pacingFindings.push(`All ${total} shots share the identical duration (${durations[0]}s).`);
     pacingSuggestions.push(
@@ -495,6 +536,15 @@ function evaluateVideoDimensions(
     pacingScore -= 20;
     pacingFindings.push("Shots do not specify durations.");
     pacingSuggestions.push("Set durationSec on every shot to establish a deliberate edit cadence.");
+  } else if (total >= 5 && durations.length === total && distinctDurations > 1) {
+    const mean = durations.reduce((sum, duration) => sum + duration, 0) / total;
+    const variance = durations.reduce((sum, duration) => sum + (duration - mean) ** 2, 0) / total;
+    const cv = Math.sqrt(variance) / mean;
+    if (mean > 0 && cv < 0.08 && !shots.some((shot) => (shot.beatEvents?.length ?? 0) > 0)) {
+      pacingScore -= 20;
+      pacingFindings.push(`Shot durations are near-uniform (CV ${(cv * 100).toFixed(1)}%).`);
+      pacingSuggestions.push("Vary shot durations or specify beatEvents for deliberate beat sync.");
+    }
   }
   const energies = shots.map((shot) => shot.energy);
   if (total >= 4 && new Set(energies).size === 1) {
@@ -564,8 +614,8 @@ function evaluateVideoDimensions(
         "Change perspective between consecutive cuts to sustain spatial immersion.",
       );
     }
-    if (total >= 3 && new Set(specifiedAngles).size < 2) {
-      angleScore -= 20;
+    if (total >= 3 && new Set(specifiedAngles).size < 2 && !spec.singleViewStyle) {
+      angleScore -= 30;
       angleFindings.push("Sequence uses fewer than two distinct camera angles.");
       angleSuggestions.push("Add contrasting camera heights or perspectives across key scenes.");
     }
