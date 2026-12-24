@@ -221,11 +221,6 @@ export function buildRolePrompt(
                 "Read context/references.manifest.json for project and shot references, roles, and visual tokens.",
               ]
             : []),
-          ...(req.bundle.stylePackPath
-            ? [
-                "Read context/style-pack.json and honor its material, camera, pacing, transition, and banned-pattern rules.",
-              ]
-            : []),
           ...(req.bundle.sharedModulePaths?.length
             ? [
                 `Read staged shared helpers: ${req.bundle.sharedModulePaths.map((p) => path.relative(req.bundle.workerDir, p).replaceAll("\\", "/")).join(", ")}.`,

@@ -21,10 +21,12 @@ import { resolveContainedPlatformPath } from "../core/paths.js";
 import { formatSkillDesignationSection, stageDesignatedSkills } from "../skills/staging.js";
 import {
   assertExpertSlotEnabled,
+  buildRoleExecutionRoster,
   defaultExpertSlotLock,
   defaultRoleExecutorRegistry,
   extractJsonObject,
   loadPlatformExpertSlotConfig,
+  type RoleExecutionRoster,
   type RoleExecutorRegistry,
   runRoleExecutor,
   type SingleInstanceSlotLock,
@@ -77,13 +79,13 @@ export interface DispatchPlatformDirectorOptions {
   brief: string;
   entryMode?: PromptEntryMode;
   userStyleNotes?: string;
-  stylePack?: unknown;
   contextFiles?: Record<string, string>;
   capabilitiesSnapshot?: unknown;
   skills?: string[];
   skillSearchRoots?: string[];
   attachments?: string[];
   configPath?: string;
+  candidateId?: string;
   executorId?: string;
   fallbackExecutorId?: string | null;
   model?: string;
@@ -101,8 +103,12 @@ export interface DispatchPlatformDirectorResult {
   directorMode: DirectorMode;
   domain: PlatformExpertDomain;
   projectId: string;
+  selectedCandidateId?: string;
   selectedExecutorId: string;
   executorKind: PlatformExecutorKind;
+  effectiveModel?: string;
+  effectiveEffort?: string;
+  modelFamily?: string;
   slotEnabled: boolean;
   availableExecutorIds: string[];
   maxConcurrency: 1;
@@ -114,10 +120,34 @@ export interface DispatchPlatformDirectorResult {
   outputFilePath?: string;
   audit?: WorkerAuditSummary;
   summary?: string;
+  roleExecutionRoster?: RoleExecutionRoster;
   proposals?: CreativeProposalBundle;
   refinedSpec?: RefinedSpecOutput;
   planDraft?: PlanDraft;
   storyboardPayload?: Record<string, unknown>;
+}
+
+export type DomainIdeationRulesBuilder = (options: {
+  domain: PlatformExpertDomain;
+  mode: DirectorMode;
+  entryMode?: PromptEntryMode;
+}) => string;
+
+const domainIdeationRulesBuilders = new Map<string, DomainIdeationRulesBuilder>();
+
+/**
+ * Allows domains to inject Phase-1 ideation discipline rules into Director briefs
+ * without hardcoding domain-specific prompts inside `platform/`.
+ */
+export function registerDomainIdeationRules(
+  domain: PlatformExpertDomain,
+  builder: DomainIdeationRulesBuilder,
+): void {
+  domainIdeationRulesBuilders.set(domain, builder);
+}
+
+export function resetDomainIdeationRules(): void {
+  domainIdeationRulesBuilders.clear();
 }
 
 const FALLBACK_DIRECTOR_CHARTER = [
@@ -221,6 +251,7 @@ export async function dispatchPlatformDirector(
       repoRoot: options.repoRoot,
       role: "director",
       configPath: options.configPath,
+      candidateIdOverride: options.candidateId,
       executorOverride: options.executorId,
       fallbackOverride: options.fallbackExecutorId,
       skillsOverride: options.skills,
@@ -231,8 +262,12 @@ export async function dispatchPlatformDirector(
       assertExpertSlotEnabled(slot, options.executorId);
     }
 
+    let selectedCandidateId = options.candidateId ?? slot.primaryCandidateId;
     let selectedExecutorId = options.executorOverride?.id ?? slot.primary;
     let executorKind: PlatformExecutorKind = options.executorOverride?.kind ?? slot.primaryKind;
+    let resolvedEffectiveModel = options.model ?? slot.effectiveModel;
+    let resolvedEffectiveEffort = options.effort ?? slot.effectiveEffort;
+    let resolvedModelFamily = slot.modelFamily;
     const runId = platformShortId("director");
     const workerDir = resolveContainedPlatformPath(
       options.dataRoot,
@@ -287,11 +322,6 @@ export async function dispatchPlatformDirector(
       "- `context/entry-context.json` (domain, mode, entryMode, userStyleNotes)",
     );
 
-    if (options.stylePack !== undefined) {
-      const stylePackFile = resolveContainedPlatformPath(contextDir, "style-pack.json");
-      fs.writeFileSync(stylePackFile, `${JSON.stringify(options.stylePack, null, 2)}\n`, "utf8");
-      stagedContextNotes.push("- `context/style-pack.json` (active user-supplied StylePack)");
-    }
     if (options.capabilitiesSnapshot !== undefined) {
       const capsFile = resolveContainedPlatformPath(contextDir, "capabilities.snapshot.json");
       fs.writeFileSync(
@@ -328,11 +358,47 @@ export async function dispatchPlatformDirector(
       }
     }
 
+    let roleExecutionRoster: RoleExecutionRoster | undefined;
+    if (mode === "ideation") {
+      try {
+        roleExecutionRoster = buildRoleExecutionRoster({
+          repoRoot: options.repoRoot,
+          configPath: options.configPath,
+          registry,
+        });
+        const rosterFile = resolveContainedPlatformPath(contextDir, "role-roster.json");
+        fs.writeFileSync(rosterFile, `${JSON.stringify(roleExecutionRoster, null, 2)}\n`, "utf8");
+        stagedContextNotes.push(
+          "- `context/role-roster.json` (enabled built-in role adapters and last-used defaults; do NOT invent priority weights)",
+        );
+      } catch {
+        // Optional roster context if config path is custom or absent.
+      }
+    }
     const targetFileName = outputFileNameForMode(mode);
     const outputTargetPath = resolveContainedPlatformPath(outputDir, targetFileName);
+    const customDomainRules =
+      mode === "ideation"
+        ? (domainIdeationRulesBuilders.get(domain)?.({
+            domain,
+            mode,
+            entryMode: options.entryMode,
+          }) ?? "")
+        : "";
+    const mediaIdeationRules =
+      customDomainRules ||
+      (mode === "ideation" && domain === "media"
+        ? [
+            "## Media Phase-1 Proposal Discipline (3–4 Focused Options, Zero Truncation)",
+            "- Produce **3 to 4** distinct options (`CreativeProposalBundleSchema`, max 4 for video and image).",
+            "- Populate top-level `userIntentAnchor` capturing EVERY concrete user constraint/copy/style cue verbatim; each option MUST list `preservedUserConstraints` (never drop or override locked user ideas!) and `creativeExpansions`.",
+            "- Every option MUST enrich: `visualWorld`, `lookAndCraft` (microSurface, lightingArchitecture, colorArc, antiDriftNegatives), `cinematography` (shotScaleMix, cameraLanguage, opticalLook, pacingAndMotion), `audioDirection` (for video), and `roleModelPlan` (reflecting the actual enabled adapters and last-used selections from `context/role-roster.json` without inventing priority weights).",
+          ].join("\n")
+        : "");
     const taskBrief = [
       `# Platform Director Task (${domain} · mode=${mode})`,
       options.brief.trim(),
+      mediaIdeationRules,
       "## Staged Context (Read-Only)",
       ...stagedContextNotes,
       "## Output Contract",
@@ -355,8 +421,12 @@ export async function dispatchPlatformDirector(
         directorMode: mode,
         domain,
         projectId: options.projectId,
+        ...(selectedCandidateId ? { selectedCandidateId } : {}),
         selectedExecutorId,
         executorKind,
+        ...(resolvedEffectiveModel ? { effectiveModel: resolvedEffectiveModel } : {}),
+        ...(resolvedEffectiveEffort ? { effectiveEffort: resolvedEffectiveEffort } : {}),
+        ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
         slotEnabled: slot.enabled,
         availableExecutorIds: slot.availableExecutorIds,
         maxConcurrency: 1,
@@ -365,6 +435,7 @@ export async function dispatchPlatformDirector(
         stagedSkillPaths,
         mcpConfigPath,
         outputTargetPath,
+        ...(roleExecutionRoster ? { roleExecutionRoster } : {}),
       };
     }
 
@@ -384,41 +455,80 @@ export async function dispatchPlatformDirector(
         attachments: stagedAttachments,
       });
     } else {
-      const candidateOrder = options.executorId
-        ? [selectedExecutorId]
-        : [
-            selectedExecutorId,
-            ...[slot.fallback, ...slot.availableExecutorIds].filter((id): id is string =>
-              Boolean(id && id !== selectedExecutorId && id !== "deterministic-local"),
-            ),
-          ];
-      const uniqueOrder = [...new Set(candidateOrder)];
-      if (uniqueOrder.length === 1 && executorKind === "deterministic_local") {
+      type AttemptTarget = { candidateId?: string; executorId: string; isPrimary: boolean };
+      const attemptTargets: AttemptTarget[] = [];
+      const seenAttempt = new Set<string>();
+      const pushAttempt = (t: AttemptTarget) => {
+        const key = `${t.candidateId ?? ""}|${t.executorId}`;
+        if (seenAttempt.has(key)) return;
+        seenAttempt.add(key);
+        attemptTargets.push(t);
+      };
+      if (options.candidateId || options.executorId) {
+        pushAttempt({
+          candidateId: selectedCandidateId,
+          executorId: selectedExecutorId,
+          isPrimary: true,
+        });
+      } else {
+        pushAttempt({
+          candidateId: slot.primaryCandidateId,
+          executorId: slot.primary,
+          isPrimary: true,
+        });
+        if (slot.fallback && slot.fallback !== "deterministic-local") {
+          pushAttempt({
+            candidateId: slot.fallbackCandidateId,
+            executorId: slot.fallback,
+            isPrimary: false,
+          });
+        }
+        for (const cand of slot.candidates) {
+          if (!cand.effectiveEnabled || cand.executorId === "deterministic-local") continue;
+          pushAttempt({
+            candidateId: cand.candidateId,
+            executorId: cand.executorId,
+            isPrimary: false,
+          });
+        }
+      }
+      if (attemptTargets.length === 1 && executorKind === "deterministic_local") {
         throw new Error(
-          `Director mode '${mode}' requires a configured LLM executor (codex-cli, claude-cli, gemini-cli, agy-cli, builtin-api, or a registered plugin); 'deterministic-local' cannot author creative plans.`,
+          `Director mode '${mode}' requires a configured LLM executor (codex-cli, claude-cli, agy-cli, builtin-api, or a registered plugin); 'deterministic-local' cannot author creative plans.`,
         );
       }
       execResult = { ok: false, error: `No runnable director executor available.` };
       const attemptErrors: string[] = [];
-      for (const candidateId of uniqueOrder) {
-        const candidateSlot =
-          candidateId === slot.primary
-            ? slot
-            : loadPlatformExpertSlotConfig({
-                repoRoot: options.repoRoot,
-                role: "director",
-                configPath: options.configPath,
-                executorOverride: candidateId,
-                registry,
-              });
+      for (const target of attemptTargets) {
+        const candidateSlot = target.isPrimary
+          ? slot
+          : loadPlatformExpertSlotConfig({
+              repoRoot: options.repoRoot,
+              role: "director",
+              configPath: options.configPath,
+              candidateIdOverride: target.candidateId,
+              executorOverride: target.executorId,
+              registry,
+            });
         if (!candidateSlot.primaryEnabled || candidateSlot.primaryKind === "deterministic_local") {
           continue;
         }
-        selectedExecutorId = candidateId;
+        selectedCandidateId = candidateSlot.primaryCandidateId ?? target.candidateId;
+        selectedExecutorId = target.executorId;
         executorKind = candidateSlot.primaryKind;
+        // Prevent primary caller model override from leaking to an incompatible fallback executor
+        const attemptModel = target.isPrimary
+          ? (options.model ?? candidateSlot.effectiveModel)
+          : candidateSlot.effectiveModel;
+        const attemptEffort = target.isPrimary
+          ? (options.effort ?? candidateSlot.effectiveEffort)
+          : candidateSlot.effectiveEffort;
+        resolvedEffectiveModel = attemptModel;
+        resolvedEffectiveEffort = attemptEffort;
+        resolvedModelFamily = candidateSlot.modelFamily;
         execResult = await runViaUnifiedExecutor({
           registry,
-          executorId: candidateId,
+          executorId: target.executorId,
           kind: candidateSlot.primaryKind,
           binary: candidateSlot.primaryBinary,
           extraArgs: candidateSlot.primaryExtraArgs,
@@ -428,12 +538,14 @@ export async function dispatchPlatformDirector(
           workerDir,
           prompt: taskBrief,
           timeoutSec: slot.timeoutSec,
-          model: options.model ?? candidateSlot.effectiveModel,
-          effort: options.effort ?? candidateSlot.effectiveEffort,
+          model: attemptModel,
+          effort: attemptEffort,
           attachments: stagedAttachments,
         });
         if (execResult.ok) break;
-        attemptErrors.push(`${candidateId}: ${execResult.error ?? "failed"}`);
+        attemptErrors.push(
+          `${target.candidateId ?? target.executorId}: ${execResult.error ?? "failed"}`,
+        );
       }
       if (!execResult.ok && attemptErrors.length > 0) {
         execResult = {
@@ -466,6 +578,13 @@ export async function dispatchPlatformDirector(
         ? obj.summary.trim()
         : `Director completed (${domain}/${mode})`;
 
+    const modelMeta = {
+      ...(selectedCandidateId ? { selectedCandidateId } : {}),
+      ...(resolvedEffectiveModel ? { effectiveModel: resolvedEffectiveModel } : {}),
+      ...(resolvedEffectiveEffort ? { effectiveEffort: resolvedEffectiveEffort } : {}),
+      ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
+    };
+
     if (mode === "ideation") {
       const proposals = CreativeProposalBundleSchema.parse(
         Array.isArray(obj.proposals) ? obj : (obj.proposals ?? obj),
@@ -478,6 +597,7 @@ export async function dispatchPlatformDirector(
         projectId: options.projectId,
         selectedExecutorId,
         executorKind,
+        ...modelMeta,
         slotEnabled: slot.enabled,
         availableExecutorIds: slot.availableExecutorIds,
         maxConcurrency: 1,
@@ -489,6 +609,7 @@ export async function dispatchPlatformDirector(
         outputFilePath,
         audit: execResult.audit,
         summary,
+        ...(roleExecutionRoster ? { roleExecutionRoster } : {}),
         proposals,
       };
     }
@@ -503,6 +624,7 @@ export async function dispatchPlatformDirector(
         projectId: options.projectId,
         selectedExecutorId,
         executorKind,
+        ...modelMeta,
         slotEnabled: slot.enabled,
         availableExecutorIds: slot.availableExecutorIds,
         maxConcurrency: 1,
@@ -528,6 +650,7 @@ export async function dispatchPlatformDirector(
         projectId: options.projectId,
         selectedExecutorId,
         executorKind,
+        ...modelMeta,
         slotEnabled: slot.enabled,
         availableExecutorIds: slot.availableExecutorIds,
         maxConcurrency: 1,
@@ -552,6 +675,7 @@ export async function dispatchPlatformDirector(
       projectId: options.projectId,
       selectedExecutorId,
       executorKind,
+      ...modelMeta,
       slotEnabled: slot.enabled,
       availableExecutorIds: slot.availableExecutorIds,
       maxConcurrency: 1,

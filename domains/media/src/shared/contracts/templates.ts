@@ -215,6 +215,15 @@ export const NormalizedFocalPointSchema = z.object({
 });
 export type NormalizedFocalPoint = z.infer<typeof NormalizedFocalPointSchema>;
 
+export const VideoColorGradeSchema = z.object({
+  brightness: z.number().min(0).max(3).optional(),
+  contrast: z.number().min(0).max(3).optional(),
+  saturate: z.number().min(0).max(3).optional(),
+  sepia: z.number().min(0).max(1).optional(),
+  hueRotateDeg: z.number().min(-180).max(180).optional(),
+});
+export type VideoColorGrade = z.infer<typeof VideoColorGradeSchema>;
+
 export const VideoClipPropsSchema = z.object({
   kicker: z.string().max(60).optional(),
   title: z.string().max(100).optional(),
@@ -224,6 +233,9 @@ export const VideoClipPropsSchema = z.object({
   videoSrc: z.string().min(1).optional(),
   trimStartSec: z.number().min(0).max(3600).default(0),
   trimEndSec: z.number().positive().max(3600).optional(),
+  sourceDurationSec: z.number().positive().max(3600).optional(),
+  endBehavior: z.enum(["trim", "freeze_last", "loop"]).default("trim"),
+  colorGrade: VideoColorGradeSchema.optional(),
   cropRect: NormalizedCropRectSchema.optional(),
   focalPoint: NormalizedFocalPointSchema.optional(),
   playbackRate: z.number().min(0.25).max(4).default(1),

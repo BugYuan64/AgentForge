@@ -17,12 +17,7 @@ import {
   executionFailure,
   parseRoleOutput,
 } from "./apiAdapter.js";
-import {
-  AgyCliAdapter,
-  ClaudeCodeCliAdapter,
-  CodexCliAdapter,
-  GeminiCliAdapter,
-} from "./cliAdapters.js";
+import { AgyCliAdapter, ClaudeCodeCliAdapter, CodexCliAdapter } from "./cliAdapters.js";
 import type { IRoleExecutor, RoleExecutionRequest, RoleExecutionResult } from "./types.js";
 
 class PluginBackedRoleExecutor implements IRoleExecutor {
@@ -59,8 +54,12 @@ class PluginBackedRoleExecutor implements IRoleExecutor {
           id: this.id,
           kind: this.definition.kind,
           binary: this.definition.binary,
-          model: this.definition.model,
-          effort: this.definition.effort,
+          model:
+            (this.definition as { currentModel?: string | null }).currentModel ??
+            this.definition.model,
+          effort:
+            (this.definition as { currentEffort?: string | null }).currentEffort ??
+            this.definition.effort,
           extraArgs: this.definition.extraArgs,
           passEnv: this.definition.passEnv,
           apiBaseUrl: this.definition.apiBaseUrl,
@@ -69,8 +68,14 @@ class PluginBackedRoleExecutor implements IRoleExecutor {
         workDir: req.bundle.workerDir,
         prompt,
         sandbox: "workspace-write",
-        model: req.modelOverride ?? this.definition.model,
-        effort: req.effortOverride ?? this.definition.effort,
+        model:
+          req.modelOverride ??
+          (this.definition as { currentModel?: string | null }).currentModel ??
+          this.definition.model,
+        effort:
+          req.effortOverride ??
+          (this.definition as { currentEffort?: string | null }).currentEffort ??
+          this.definition.effort,
         attachments: [
           ...(req.bundle.stagedAttachmentPaths ?? []),
           ...(req.contactSheetPath ? [req.contactSheetPath] : []),
@@ -116,13 +121,15 @@ function createExecutor(
   definition: ExecutorDefinition,
   executorRegistry: RoleExecutorRegistry = defaultRoleExecutorRegistry,
 ): IRoleExecutor {
+  // Honor explicit custom plugin overrides injected into a non-default RoleExecutorRegistry
+  if (executorRegistry !== defaultRoleExecutorRegistry && executorRegistry.has(definition.kind)) {
+    return new PluginBackedRoleExecutor(id, definition, executorRegistry);
+  }
   switch (definition.kind) {
     case "codex_cli":
       return new CodexCliAdapter(id, definition);
     case "claude_cli":
       return new ClaudeCodeCliAdapter(id, definition);
-    case "gemini_cli":
-      return new GeminiCliAdapter(id, definition);
     case "agy_cli":
       return new AgyCliAdapter(id, definition);
     case "builtin_api":

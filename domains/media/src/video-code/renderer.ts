@@ -76,6 +76,12 @@ export interface RenderOptions {
   normalizeLoudness?: boolean;
   lutId?: string;
   transparent?: boolean;
+  /** When true on final renders, requires a matching preview_sheet receipt for the current contentHash. */
+  requireVerifiedPreview?: boolean;
+  /** Optional minimum/exact sampleMode required on the verified preview receipt. */
+  requiredSampleMode?: "mid" | "tri" | "seam";
+  /** Optional expected storyboard/contentHash key for the current project state on final renders. */
+  expectedPreviewHash?: string;
   onProgress?: (update: RenderProgressUpdate) => void;
   cancelSignal?: CancelSignal;
 }
@@ -220,6 +226,7 @@ export interface PreviewSheetOptions {
   scale?: number;
   columns?: number;
   maxShots?: number;
+  lutId?: string;
   force?: boolean;
   browserExecutablePath?: string;
   repoRoot?: string;
@@ -345,6 +352,82 @@ interface ActiveRenderJobEntry {
 interface LoopbackAssetServer {
   assetUrls: Record<string, string>;
   close: () => Promise<void>;
+}
+
+const VERIFIED_PREVIEW_RECEIPT_REL = "renders/stills/latest-verified-preview.json";
+
+export interface VerifiedPreviewReceipt {
+  previewContentKey: string;
+  sheetRelativePath: string;
+  sheetSha256?: string;
+  sampleMode: "mid" | "tri" | "seam";
+  scale: number;
+  verifiedAt: string;
+}
+
+export function writeVerifiedPreviewReceipt(
+  projectDir: string,
+  receipt: VerifiedPreviewReceipt,
+): string {
+  const target = resolveContainedPath(projectDir, VERIFIED_PREVIEW_RECEIPT_REL);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tempPath = `${target}.${shortId("tmp")}`;
+  try {
+    fs.writeFileSync(tempPath, `${JSON.stringify(receipt, null, 2)}\n`, "utf8");
+    fs.renameSync(tempPath, target);
+  } finally {
+    fs.rmSync(tempPath, { force: true });
+  }
+  return target;
+}
+
+export function assertVerifiedPreviewReceipt(
+  projectDir: string,
+  expectedPreviewKey: string,
+  options?: { requiredSampleMode?: "mid" | "tri" | "seam" },
+): VerifiedPreviewReceipt {
+  const target = resolveContainedPath(projectDir, VERIFIED_PREVIEW_RECEIPT_REL);
+  if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(
+      `Final render blocked: no verified preview receipt found at ${VERIFIED_PREVIEW_RECEIPT_REL}. Run render_media(action="preview_sheet", sampleMode="seam") first or pass requireVerifiedPreview=false.`,
+    );
+  }
+  const receipt = JSON.parse(fs.readFileSync(target, "utf8")) as VerifiedPreviewReceipt;
+  if (receipt.previewContentKey !== expectedPreviewKey) {
+    throw new Error(
+      `Final render blocked: verified preview receipt (${receipt.previewContentKey.slice(0, 12)}) does not match current project state (${expectedPreviewKey.slice(0, 12)}). Re-run render_media(action="preview_sheet", sampleMode="seam") after edits.`,
+    );
+  }
+  if (options?.requiredSampleMode && receipt.sampleMode !== options.requiredSampleMode) {
+    throw new Error(
+      `Final render blocked: verified preview receipt has sampleMode '${receipt.sampleMode}', expected '${options.requiredSampleMode}'. Re-run render_media(action="preview_sheet", sampleMode="${options.requiredSampleMode}").`,
+    );
+  }
+  if (typeof receipt.sheetRelativePath !== "string") {
+    throw new Error(
+      "Final render blocked: verified preview receipt has no valid sheetRelativePath.",
+    );
+  }
+  let sheetAbs: string;
+  try {
+    sheetAbs = resolveContainedPath(projectDir, receipt.sheetRelativePath);
+  } catch (error) {
+    throw new Error(
+      `Final render blocked: invalid verified preview sheet path: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  if (!fs.lstatSync(sheetAbs, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(
+      `Final render blocked: verified preview sheet is missing or is not a regular file at '${receipt.sheetRelativePath}'.`,
+    );
+  }
+  if (receipt.sheetSha256 !== undefined && sha256File(sheetAbs).sha256 !== receipt.sheetSha256) {
+    throw new Error(
+      `Final render blocked: verified preview sheet SHA-256 mismatch at '${receipt.sheetRelativePath}'.`,
+    );
+  }
+  return receipt;
 }
 
 const runFile = promisify(execFile);
@@ -573,6 +656,7 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
 
   const timeline = computeShotTimeline(storyboard);
   const totalFrames = totalStoryboardFrames(storyboard);
+  const videoClipAudioWindows: Array<{ startSec: number; endSec: number }> = [];
   for (const { shot: item, startFrame } of timeline) {
     if (item.audioAssetId && item.subtitlePolicy !== "hidden") {
       const assetMeta = project.assets.find((entry) => entry.id === item.audioAssetId);
@@ -590,7 +674,19 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
         volume: 1,
       });
     }
+    if (
+      item.kind === "template" &&
+      item.componentId === "video_clip" &&
+      item.props.muted === false &&
+      Number(item.props.volume ?? 1) > 0.01
+    ) {
+      videoClipAudioWindows.push({
+        startSec: startFrame / fps,
+        endSec: (startFrame + item.durationInFrames) / fps,
+      });
+    }
   }
+  const bgmDuckWindows = [...narrationWindows, ...videoClipAudioWindows];
 
   const globalDuckCuesSec = (storyboard.audioDuckingCues ?? []).map((cue) => ({
     startSec: cue.startFrame / fps,
@@ -608,7 +704,7 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
       durationInFrames: totalFrames,
       volume: storyboard.backgroundAudioVolume ?? 0.22,
       loop: storyboard.backgroundAudioLoop ?? true,
-      duckUnderWindowsSec: narrationWindows,
+      duckUnderWindowsSec: bgmDuckWindows,
       duckFactor,
       duckCuesSec: globalDuckCuesSec,
     });
@@ -641,7 +737,7 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
             : undefined,
       sourceTrimStartSec: track.sourceTrimStartSec,
       sourceTrimEndSec: track.sourceTrimEndSec,
-      duckUnderWindowsSec: narrationWindows,
+      duckUnderWindowsSec: bgmDuckWindows,
       duckFactor,
       duckCuesSec: globalDuckCuesSec,
     });
@@ -681,6 +777,46 @@ function videoEncoding(lutPath?: string) {
 
 // FFmpeg 8.x `-/filter_complex` compatibility shim lives in `platform/drivers/ffmpegDriver.ts`.
 
+export function buildCompositionAudioDucking(
+  project: ProjectState,
+  shot?: Shot,
+): {
+  windowsSec: Array<{ startSec: number; endSec: number }>;
+  duckFactor: number;
+  cuesSec: Array<{ startSec: number; endSec: number; gainDb: number }>;
+} {
+  const { storyboard } = project;
+  const { fps } = storyboard;
+  const duckDb = storyboard.backgroundAudioDuckingDb ?? -10;
+  const duckFactor = duckDb < 0 ? 10 ** (duckDb / 20) : 1;
+  if (shot) {
+    const windowsSec =
+      shot.audioAssetId && shot.subtitlePolicy !== "hidden"
+        ? [{ startSec: 0, endSec: shot.durationInFrames / fps }]
+        : [];
+    return { windowsSec, duckFactor, cuesSec: [] };
+  }
+  const windowsSec: Array<{ startSec: number; endSec: number }> = [];
+  for (const { shot: item, startFrame } of computeShotTimeline(storyboard)) {
+    if (!item.audioAssetId || item.subtitlePolicy === "hidden") continue;
+    const assetMeta = project.assets.find((entry) => entry.id === item.audioAssetId);
+    const startSec = startFrame / fps;
+    const maxEndSec = (startFrame + item.durationInFrames) / fps;
+    windowsSec.push({
+      startSec,
+      endSec: assetMeta?.durationSec
+        ? Math.min(maxEndSec, startSec + assetMeta.durationSec)
+        : maxEndSec,
+    });
+  }
+  const cuesSec = (storyboard.audioDuckingCues ?? []).map((cue) => ({
+    startSec: cue.startFrame / fps,
+    endSec: cue.endFrame / fps,
+    gainDb: cue.gainDb,
+  }));
+  return { windowsSec, duckFactor, cuesSec };
+}
+
 export function buildMuxAudioArgs(params: {
   source: string;
   destination: string;
@@ -689,6 +825,9 @@ export function buildMuxAudioArgs(params: {
   fps: number;
   durationInFrames: number;
   includeSourceAudio?: boolean;
+  sourceDuckUnderWindowsSec?: Array<{ startSec: number; endSec: number }>;
+  sourceDuckFactor?: number;
+  sourceDuckCuesSec?: Array<{ startSec: number; endSec: number; gainDb: number }>;
   codec?: keyof typeof MUX_AUDIO_CODECS;
   normalizeLoudness?: boolean;
   lutPath?: string;
@@ -728,9 +867,17 @@ export function buildMuxAudioArgs(params: {
     const mixLabels: string[] = [];
 
     if (includeSourceAudio) {
+      const sourceDuckWindows = params.sourceDuckUnderWindowsSec ?? [];
+      const sourceDuckCues = params.sourceDuckCuesSec ?? [];
+      const hasSourceDuck =
+        (sourceDuckWindows.length > 0 && (params.sourceDuckFactor ?? 1) < 0.999) ||
+        sourceDuckCues.some((cue) => cue.gainDb < 0 && cue.endSec > cue.startSec);
+      const sourceDuckFilter = hasSourceDuck
+        ? `,${buildDuckedVolumeFilter(1, params.sourceDuckFactor ?? 1, sourceDuckWindows, sourceDuckCues)}`
+        : "";
       filters.push(
         `[0:a:0]aformat=sample_rates=${sampleRate}:channel_layouts=stereo,` +
-          `asetpts=PTS-STARTPTS,atrim=duration=${fmtNum(durationSec)}[acomp]`,
+          `asetpts=PTS-STARTPTS,atrim=duration=${fmtNum(durationSec)}${sourceDuckFilter}[acomp]`,
       );
       mixLabels.push("[acomp]");
     }
@@ -883,7 +1030,8 @@ export function buildMuxAudioArgs(params: {
 
   args.push(...videoEncoding(params.lutPath), "-c:a", MUX_AUDIO_CODECS[codec]);
   if (normalizeLoudness) args.push("-ar", String(sampleRate));
-  args.push("-t", fmtNum(durationSec), "-shortest");
+  // Audio graph pads via apad=whole_dur and trims to exact durationSec; avoid -shortest dropping the tail video frame.
+  args.push("-frames:v", String(params.durationInFrames), "-t", fmtNum(durationSec));
   if (codec !== "vp9") args.push("-movflags", "+faststart");
   args.push(destination);
   return args;
@@ -892,13 +1040,14 @@ export function buildMuxAudioArgs(params: {
 async function finishVideo(
   params: Parameters<typeof buildMuxAudioArgs>[0],
   mixAudio: boolean,
+  signal?: AbortSignal,
 ): Promise<void> {
   const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
   const cleanupPaths: string[] = [];
   const runWithFilterScript = async (
     buildArgs: (filterScriptPath: string) => string[],
     hash: string,
-    runOptions: { windowsHide: boolean; cwd?: string },
+    runOptions: { windowsHide: boolean; cwd?: string; signal?: AbortSignal },
   ): Promise<{ stdout: string; stderr: string }> => {
     const filterScriptPath = path.join(
       path.dirname(params.destination),
@@ -927,14 +1076,14 @@ async function finishVideo(
           (filterScriptPath) =>
             buildMuxAudioArgs({ ...params, loudnessPass: "measure", filterScriptPath }),
           `measure-${randomBytes(6).toString("hex")}`,
-          { windowsHide: true },
+          { windowsHide: true, signal },
         );
         stderr = result.stderr;
       } else {
         const result = await runFile(
           ffmpeg,
           buildMuxAudioArgs({ ...params, loudnessPass: "measure" }),
-          { windowsHide: true },
+          { windowsHide: true, signal },
         );
         stderr = result.stderr;
       }
@@ -954,6 +1103,7 @@ async function finishVideo(
     const runOptions = {
       windowsHide: true,
       cwd: params.lutPath ? path.dirname(params.lutPath) : undefined,
+      signal,
     };
     if (mixAudio) {
       if (useScript) {
@@ -1226,6 +1376,23 @@ function readJson(filename: string): unknown {
   }
 }
 
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    switch ((error as NodeJS.ErrnoException).code) {
+      case "EPERM":
+        return true;
+      case "ESRCH":
+        return false;
+      default:
+        throw error;
+    }
+  }
+}
+
 interface SegmentProgress {
   segmented: true;
   cachedSegments: number;
@@ -1291,6 +1458,38 @@ async function concatSegments(
   }
 }
 
+export function pruneBundleCache(bundlesDir: string, keepName: string, maxKeep = 12): number {
+  let removed = 0;
+  if (maxKeep < 1 || !fs.statSync(bundlesDir, { throwIfNoEntry: false })?.isDirectory()) {
+    return 0;
+  }
+  const entries = fs
+    .readdirSync(bundlesDir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        entry.name !== keepName &&
+        !entry.name.startsWith("build-") &&
+        !entry.name.startsWith("."),
+    )
+    .map((entry) => {
+      const fullPath = path.join(bundlesDir, entry.name);
+      const stat = fs.statSync(fullPath, { throwIfNoEntry: false });
+      return { name: entry.name, fullPath, mtimeMs: stat?.mtimeMs ?? 0 };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const surplus = entries.slice(Math.max(0, maxKeep - 1));
+  for (const item of surplus) {
+    try {
+      fs.rmSync(item.fullPath, { recursive: true, force: true });
+      removed += 1;
+    } catch {
+      // Ignore busy/locked bundles on Windows.
+    }
+  }
+  return removed;
+}
+
 export class VideoRenderer {
   private readonly bundles = new Map<string, Promise<string>>();
   private readonly jobs = new Map<string, ActiveRenderJobEntry>();
@@ -1328,7 +1527,10 @@ export class VideoRenderer {
     const parsed = RenderJobSchema.safeParse(readJson(filename));
     if (!parsed.success || parsed.data.jobId !== jobId) return undefined;
     const job = parsed.data;
-    if (job.status === "queued" || job.status === "running") {
+    if (
+      (job.status === "queued" || job.status === "running") &&
+      (!job.pid || job.pid === process.pid || !isProcessAlive(job.pid))
+    ) {
       const now = new Date().toISOString();
       job.status = "failed";
       job.phase = "failed";
@@ -1384,8 +1586,14 @@ export class VideoRenderer {
     const entry = this.jobs.get(jobId);
     if (!entry) {
       const job = this.readPersistedJob(jobId);
-      if (job) return job;
-      throw new Error(`Unknown render job '${jobId}'`);
+      if (!job) throw new Error(`Unknown render job '${jobId}'`);
+      // Only jobs owned by another live process remain active after reading the job file.
+      if (job.status === "queued" || job.status === "running") {
+        throw new Error(
+          `Active render job '${jobId}' is owned by another live process (pid=${job.pid}) and cannot be signalled from this instance.`,
+        );
+      }
+      return job;
     }
     if (entry.job.status === "queued" || entry.job.status === "running") {
       entry.cancelled = true;
@@ -1422,12 +1630,19 @@ export class VideoRenderer {
 
     const totalFrames = shot ? shot.durationInFrames : totalStoryboardFrames(project.storyboard);
     const segmented = shouldSegment(project.storyboard, totalFrames, options, shot);
-    // Deduplicate concurrent active renders for the same target and output format.
+    // Deduplicate concurrent active renders with the same render and preview requirements.
     const formatKey = sha256Json({
       ...renderFormat(options),
       segmented,
       scale: options?.scale ?? 1,
       ensureAudioTrack: !!options?.ensureAudioTrack,
+      ...(!shot && {
+        requireVerifiedPreview: options?.requireVerifiedPreview === true,
+        requiredSampleMode: options?.requireVerifiedPreview
+          ? options.requiredSampleMode
+          : undefined,
+        expectedPreviewHash: options?.expectedPreviewHash?.trim() || undefined,
+      }),
     });
     for (const existing of this.jobs.values()) {
       if (
@@ -1759,6 +1974,9 @@ export class VideoRenderer {
     const { projectDir } = this.workspace.getProjectPaths(projectId);
     const browserExecutablePath = this.resolveBrowserExecutable(options);
     const contentHash = this.workspace.computeLiveContentHash(projectId);
+    const lutPath = options?.lutId
+      ? resolvePresetFile(repoRoot, "luts", findPreset(repoRoot, "luts", options.lutId))
+      : undefined;
     const inputHash = sha256Json({
       version: 1,
       storyboard,
@@ -1770,6 +1988,7 @@ export class VideoRenderer {
       tiles,
       scale,
       columns,
+      lut: lutPath ? sha256File(lutPath).sha256 : undefined,
       browserExecutablePath,
       remotion: computeDirectoryHash(
         path.join(repoRoot, "domains", "media", "src", "video-code", "remotion"),
@@ -1791,7 +2010,21 @@ export class VideoRenderer {
       durationMs: Date.now() - started,
       cacheHit,
     });
+    const previewContentKey = sha256Json({ storyboard, contentHash });
+    const recordReceipt = () => {
+      writeVerifiedPreviewReceipt(projectDir, {
+        previewContentKey,
+        sheetRelativePath: relativePath,
+        sheetSha256: fs.lstatSync(absolutePath, { throwIfNoEntry: false })?.isFile()
+          ? sha256File(absolutePath).sha256
+          : undefined,
+        sampleMode: options?.sampleMode ?? "mid",
+        scale,
+        verifiedAt: new Date().toISOString(),
+      });
+    };
     if (!options?.force && fs.statSync(absolutePath, { throwIfNoEntry: false })?.isFile()) {
+      recordReceipt();
       return result(true);
     }
 
@@ -1831,6 +2064,12 @@ export class VideoRenderer {
         });
       }
       const staged = path.join(tempDir, "sheet.png");
+      let previewLutFilter = "";
+      if (lutPath) {
+        const stagedLut = path.join(tempDir, "preview.cube");
+        fs.copyFileSync(lutPath, stagedLut);
+        previewLutFilter = ",lut3d=file=preview.cube:interp=tetrahedral";
+      }
       await runFile(
         resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
         [
@@ -1843,7 +2082,7 @@ export class VideoRenderer {
           "-i",
           "frame-%d.png",
           "-filter_complex",
-          `scale=${tileWidth}:${tileHeight},format=rgb24,tile=${columns}x${rows}:padding=${padding}:margin=${margin}:color=0x111318`,
+          `scale=${tileWidth}:${tileHeight},format=rgb24${previewLutFilter},tile=${columns}x${rows}:padding=${padding}:margin=${margin}:color=0x111318`,
           "-frames:v",
           "1",
           "-update",
@@ -1856,6 +2095,7 @@ export class VideoRenderer {
         throw new Error(`Project ${projectId} changed during rendering`);
       }
       fs.renameSync(staged, absolutePath);
+      recordReceipt();
       return result(false);
     } finally {
       try {
@@ -2190,6 +2430,7 @@ export class VideoRenderer {
         } catch (error) {
           if (!complete()) throw error;
         }
+        pruneBundleCache(bundlesDir, hash, 12);
         return outDir;
       } finally {
         fs.rmSync(stagingDir, { recursive: true, force: true });
@@ -2360,6 +2601,20 @@ export class VideoRenderer {
     const sharedModulesHash = computeSharedModulesHash(projectDir);
     const clips = collectAudioClips(project, shot);
     const contentHash = this.workspace.computeLiveContentHash(project.id);
+    if (!shot) {
+      const livePreviewKey = sha256Json({ storyboard, contentHash });
+      const expectedPreviewHash = options?.expectedPreviewHash?.trim();
+      if (expectedPreviewHash && expectedPreviewHash !== livePreviewKey) {
+        throw new Error(
+          `Final render blocked: caller expectedPreviewHash (${expectedPreviewHash}) does not match live project state (${livePreviewKey}).`,
+        );
+      }
+      if (options?.requireVerifiedPreview === true) {
+        assertVerifiedPreviewReceipt(projectDir, livePreviewKey, {
+          requiredSampleMode: options.requiredSampleMode,
+        });
+      }
+    }
     const totalFrames = shot ? shot.durationInFrames : totalStoryboardFrames(storyboard);
     const { codec, transparent, normalizeLoudness, lutId } = renderFormat(options);
     const repoRoot = this.resolveRepoRoot(options);
@@ -2416,10 +2671,16 @@ export class VideoRenderer {
     });
 
     const enableCompositionAudio = codec !== "gif" && storyboard.enableCompositionAudio === true;
+    const sourceDuck = enableCompositionAudio
+      ? buildCompositionAudioDucking(project, shot)
+      : { windowsSec: [], duckFactor: 1, cuesSec: [] };
+    const hasSourceDuck = sourceDuck.windowsSec.length > 0 || sourceDuck.cuesSec.length > 0;
     const needsAudioTrack = clips.length > 0 || options?.ensureAudioTrack === true;
     const needsMux =
       codec !== "gif" &&
-      (!!lutPath || needsAudioTrack || (normalizeLoudness && enableCompositionAudio));
+      (!!lutPath ||
+        needsAudioTrack ||
+        (enableCompositionAudio && (normalizeLoudness || hasSourceDuck)));
     const renderId = shortId("render");
     const extension = VIDEO_EXTENSIONS[codec];
     const relativePath = shot
@@ -2531,11 +2792,15 @@ export class VideoRenderer {
               fps,
               durationInFrames: totalFrames,
               includeSourceAudio,
+              sourceDuckUnderWindowsSec: sourceDuck.windowsSec,
+              sourceDuckFactor: sourceDuck.duckFactor,
+              sourceDuckCuesSec: sourceDuck.cuesSec,
               codec,
               normalizeLoudness,
               lutPath,
             },
-            needsAudioTrack || (includeSourceAudio && normalizeLoudness),
+            needsAudioTrack || (includeSourceAudio && (normalizeLoudness || hasSourceDuck)),
+            controller.signal,
           );
         } else {
           fs.renameSync(tempPath, absolutePath);

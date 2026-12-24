@@ -1,14 +1,47 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { resolveCommandOnPath } from "../../config/envCheck.js";
+import {
+  inferModelFamily,
+  type PlatformExecutorModelCatalog,
+} from "../../contracts/expertSlots.js";
 import { classifyUpstreamWorkerFailure } from "../circuitBreaker.js";
 import {
+  type ExecutorPluginProbeContext,
   extractJsonObject,
   normalizeExecutorEffort,
   normalizeExecutorModel,
   type RoleExecutorPlugin,
+  type RoleExecutorRuntimeDef,
 } from "../executorPlugin.js";
 import { buildClaudeIsolationBundle } from "../isolation.js";
+import { buildSafeSpawnInvocation, sanitizeWorkerEnv } from "../processUtils.js";
+
+const KIND = "claude_cli";
+const MODEL_ENV_KEYS = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+] as const;
+
+const CLAUDE_SUPPORTED_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+function readClaudeSettings(configDir: string) {
+  try {
+    const content = fs.readFileSync(path.join(configDir, "settings.json"), "utf8");
+    return JSON.parse(content.replace(/^\uFEFF/, "")) as {
+      model?: unknown;
+      effortLevel?: unknown;
+      env?: Partial<Record<(typeof MODEL_ENV_KEYS)[number], unknown>>;
+    } | null;
+  } catch {
+    return undefined;
+  }
+}
 
 function resolveBinaryPath(binary?: string): string | undefined {
   const configured = binary?.trim() || "claude";
@@ -18,8 +51,73 @@ function resolveBinaryPath(binary?: string): string | undefined {
   return resolveCommandOnPath(configured);
 }
 
+function inspectClaudeModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginProbeContext) {
+  const env = ctx?.env ?? process.env;
+  const configDir = path.resolve(
+    env.CLAUDE_CONFIG_DIR?.trim() || path.join(ctx?.homeDir ?? os.homedir(), ".claude"),
+  );
+  const settings = readClaudeSettings(configDir);
+  const alias = (key: (typeof MODEL_ENV_KEYS)[number]) => {
+    const value = settings?.env?.[key];
+    return typeof value === "string" ? normalizeExecutorModel(value) : undefined;
+  };
+  const configModel =
+    (typeof settings?.model === "string" ? normalizeExecutorModel(settings.model) : undefined) ??
+    alias("ANTHROPIC_MODEL") ??
+    alias("ANTHROPIC_DEFAULT_SONNET_MODEL");
+  const envModel =
+    normalizeExecutorModel(env.ANTHROPIC_MODEL) ?? normalizeExecutorModel(env.CLAUDE_MODEL);
+  const defaultModel = envModel ?? configModel;
+  const defaultEffort =
+    typeof settings?.effortLevel === "string"
+      ? settings.effortLevel.trim() || undefined
+      : undefined;
+  // Settings may contain credentials in env. Only inspect the listed model keys.
+  const ids = new Set([defaultModel, ...MODEL_ENV_KEYS.map(alias)]);
+  ids.delete(undefined);
+  const resolvedPath = resolveBinaryPath(def.binary);
+  let unavailableReason: string | undefined;
+  if (resolvedPath) {
+    const invocation = buildSafeSpawnInvocation(resolvedPath, ["--version"]);
+    const result = spawnSync(invocation.command, invocation.args, {
+      encoding: "utf8",
+      timeout: ctx?.timeoutMs ?? 4_000,
+      windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+      stdio: "ignore",
+      env: sanitizeWorkerEnv({ CLAUDE_CONFIG_DIR: configDir }, { passEnv: def.passEnv }),
+    });
+    if (result.error || result.status !== 0) unavailableReason = "claude --version failed.";
+  } else {
+    unavailableReason = `Binary '${def.binary?.trim() || "claude"}' not found on PATH.`;
+  }
+  const catalog: PlatformExecutorModelCatalog = {
+    executorId: def.id,
+    kind: KIND,
+    available: !unavailableReason,
+    defaultModel,
+    defaultModelSource: envModel ? "env" : configModel ? "cli_config" : undefined,
+    defaultEffort,
+    defaultEffortSource: defaultEffort ? "cli_config" : undefined,
+    models: Array.from(ids).flatMap((id) =>
+      id
+        ? [
+            {
+              id,
+              modelFamily: inferModelFamily(id, KIND),
+              supportsMultimodal: true,
+              supportedEfforts: [...CLAUDE_SUPPORTED_EFFORTS],
+            },
+          ]
+        : [],
+    ),
+    unavailableReason,
+  };
+  return { catalog, resolvedPath };
+}
+
 export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
-  kind: "claude_cli",
+  kind: KIND,
   defaultBinary: "claude",
   supportsMultimodal: true,
   supportsZeroMcp: true,
@@ -42,8 +140,8 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
     const hasAttachments = validAttachments.length > 0;
     const bundle = buildClaudeIsolationBundle(
       {
-        model: normalizeExecutorModel(req.model ?? req.def.model),
-        effort: normalizeExecutorEffort(req.effort ?? req.def.effort),
+        model: normalizeExecutorModel(req.model ?? req.def.currentModel ?? req.def.model),
+        effort: normalizeExecutorEffort(req.effort ?? req.def.currentEffort ?? req.def.effort),
         extraArgs: req.def.extraArgs,
         allowedMcps: req.allowedMcps ?? [],
       },
@@ -109,32 +207,60 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
     return classified.shouldTripCircuit ? classified : null;
   },
 
-  async probe(def) {
-    const binary = resolveBinaryPath(def.binary);
-    const effectiveModel = normalizeExecutorModel(def.model) ?? "claude-default";
-    const effectiveEffort = normalizeExecutorEffort(def.effort) ?? "default";
-    if (!binary) {
+  listModels(def, ctx) {
+    return inspectClaudeModels(def, ctx).catalog;
+  },
+
+  validateModel(def, modelId, ctx) {
+    const { catalog } = inspectClaudeModels(def, ctx);
+    const availableModels = catalog.models.map((model) => model.id);
+    const requested = normalizeExecutorModel(modelId);
+    if (!catalog.available || !requested) {
       return {
-        available: false,
-        status: "blocked",
-        detail: `Binary '${def.binary?.trim() || "claude"}' not found on PATH.`,
-        effectiveModel,
-        effectiveModelSource: normalizeExecutorModel(def.model) ? "plugin_config" : "cli_default",
-        effectiveEffort,
-        effectiveEffortSource: normalizeExecutorEffort(def.effort)
-          ? "plugin_config"
-          : "cli_default",
+        ok: false,
+        supportsMultimodal: false,
+        detail:
+          catalog.unavailableReason ??
+          "Target model ID must be non-empty and different from 'inherit'.",
+        availableModels,
       };
     }
     return {
-      available: true,
-      status: "ready",
-      resolvedPath: binary,
+      ok: true,
+      normalizedModel: requested,
+      normalizedEffort:
+        normalizeExecutorEffort(def.currentEffort ?? def.effort) ??
+        normalizeExecutorEffort(catalog.defaultEffort) ??
+        "max",
+      supportedEfforts: [...CLAUDE_SUPPORTED_EFFORTS],
+      modelFamily: inferModelFamily(requested, KIND),
+      supportsMultimodal: true,
+      detail: `Model '${requested}' accepted by the configured Claude CLI executor.`,
+      availableModels,
+    };
+  },
+
+  async probe(def, ctx) {
+    const { catalog, resolvedPath } = inspectClaudeModels(def, ctx);
+    const configuredModel = normalizeExecutorModel(def.currentModel ?? def.model);
+    const configuredEffort = normalizeExecutorEffort(def.currentEffort ?? def.effort);
+    const effectiveModel = configuredModel ?? catalog.defaultModel ?? "claude-default";
+    const effectiveEffort = configuredEffort ?? catalog.defaultEffort ?? "default";
+    return {
+      available: catalog.available,
+      status: catalog.available ? "ready" : "blocked",
+      detail:
+        catalog.unavailableReason ?? `claude ready (${effectiveModel}, effort=${effectiveEffort}).`,
+      resolvedPath,
       effectiveModel,
-      effectiveModelSource: normalizeExecutorModel(def.model) ? "plugin_config" : "cli_default",
+      effectiveModelSource: configuredModel
+        ? "plugin_config"
+        : (catalog.defaultModelSource ?? "cli_default"),
       effectiveEffort,
-      effectiveEffortSource: normalizeExecutorEffort(def.effort) ? "plugin_config" : "cli_default",
-      detail: `claude ready (${effectiveModel}, effort=${effectiveEffort}).`,
+      effectiveEffortSource: configuredEffort
+        ? "plugin_config"
+        : (catalog.defaultEffortSource ?? "cli_default"),
+      availableModels: catalog.models.map((model) => model.id),
     };
   },
 };

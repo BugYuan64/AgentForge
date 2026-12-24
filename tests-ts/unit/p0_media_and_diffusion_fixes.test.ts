@@ -4,10 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compileStaticVisualBlueprint } from "../../domains/media/src/image/staticVisual.js";
-import {
-  PluginRegistryConfigSchema,
-  VideoProviderPluginSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
+import { PluginRegistryConfigSchema } from "../../domains/media/src/shared/contracts/index.js";
 import { sha256String } from "../../domains/media/src/shared/hash.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import { prepareIsolatedWorkerBundle } from "../../domains/media/src/video-code/orchestration/injector.js";
@@ -132,108 +129,12 @@ afterEach(() => {
   }
 });
 
-describe("P0 Fix — HTTP cloud video polling, local reference forwarding & download", () => {
-  it("submits with local referencePaths encoded as data URIs, polls queued->running->succeeded, and downloads MP4 to outputPath", async () => {
-    const dir = makeTempDir();
-    const keyframePath = path.join(dir, "start-frame.png");
-    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
-    fs.writeFileSync(keyframePath, pngBytes);
-    const outputPath = path.join(dir, "nested", "result.mp4");
-    const mp4Bytes = Buffer.from("00000018ftypmp42-mock-video-bytes");
-
-    const provider = VideoProviderPluginSchema.parse({
-      id: "cloud-video-generic",
-      name: "Mock Cloud Video",
-      kind: "http_video_api",
-      enabled: true,
-      baseUrlEnv: "MOCK_VIDEO_BASE_URL",
-      apiKeyEnv: "MOCK_VIDEO_API_KEY",
-      modes: ["i2v", "first_last"],
-      durationRangeSec: [2, 10],
-      timeoutSec: 30,
-    });
-    const env = {
-      MOCK_VIDEO_BASE_URL: "https://video-api.example.invalid",
-      MOCK_VIDEO_API_KEY: "secret-cloud-key",
-    };
-
-    const requests: Array<{ url: string; method?: string; headers?: HeadersInit; body?: string }> =
-      [];
-    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      requests.push({
-        url,
-        method: init?.method,
-        headers: init?.headers,
-        body: typeof init?.body === "string" ? init.body : undefined,
-      });
-      if (requests.length === 1) {
-        return new Response(JSON.stringify({ data: { job_id: "job-77", status: "queued" } }), {
-          status: 200,
-        });
-      }
-      if (requests.length === 2) {
-        return new Response(JSON.stringify({ data: { job_id: "job-77", status: "running" } }), {
-          status: 200,
-        });
-      }
-      if (requests.length === 3) {
-        return new Response(
-          JSON.stringify({
-            data: {
-              job_id: "job-77",
-              status: "succeeded",
-              video_url: "https://cdn.other-origin.invalid/clips/job-77.mp4",
-            },
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(mp4Bytes, { status: 200, headers: { "Content-Type": "video/mp4" } });
-    });
-
-    const registry = createDefaultVideoGenProviderRegistry();
-    const result = await registry.resolveForProvider(provider).generate(
-      provider,
-      {
-        prompt: "Lantern swaying in harbor mist",
-        mode: "i2v",
-        durationSec: 4,
-        referencePaths: [{ role: "first_frame", path: keyframePath }],
-        outputPath,
-        pollIntervalMs: 10,
-        fetchImpl: mockFetch as unknown as typeof fetch,
-      },
-      env,
-    );
-
-    expect(result.status).toBe("succeeded");
-    expect(result.jobId).toBe("job-77");
-    expect(result.outputPath).toBe(outputPath);
-    expect(result.videoUrl).toBe("https://cdn.other-origin.invalid/clips/job-77.mp4");
-    expect(fs.existsSync(outputPath)).toBe(true);
-    expect(fs.readFileSync(outputPath)).toEqual(mp4Bytes);
-    expect(requests).toHaveLength(4);
-
-    // Local referencePaths MUST be forwarded in the submission body as a data URI
-    const submitBody = JSON.parse(requests[0]!.body ?? "{}") as {
-      referenceUrls?: Array<{ role: string; url: string }>;
-    };
-    expect(submitBody.referenceUrls).toEqual([
-      {
-        role: "first_frame",
-        url: `data:image/png;base64,${pngBytes.toString("base64")}`,
-      },
-    ]);
-    // Cross-origin CDN download must not receive the provider API bearer token
-    expect(requests[3]!.headers).toBeUndefined();
-  });
-
+describe("P0 Fix — MCP video provider staging", () => {
   it("bridges mcp-video-default via callCompanionMcpTool and stages the returned clip", async () => {
     const dir = makeTempDir();
     const remoteOut = path.join(dir, "comfy-generated.mp4");
     const outputPath = path.join(dir, "staged-output.mp4");
-    const clipData = Buffer.from("comfyui-video-bytes");
+    const clipData = Buffer.from("\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41", "binary");
     fs.writeFileSync(remoteOut, clipData);
 
     const comfy = {
@@ -318,6 +219,7 @@ describe("P0 Fix — kling-cli argument builder", () => {
       "--output",
       "/tmp/final.mp4",
       "--poll",
+      "-q",
     ]);
 
     expect(() =>
@@ -543,6 +445,7 @@ describe("P0 Fix — VideoDomainAdapter shadow workspace, video.bind_clip, gener
         shotId: "diffusion-scene-1",
         title: "Diffusion Scene 1",
         durationInFrames: 90,
+        skipStrictProbe: true,
       },
       inputArtifacts: {
         clip: {

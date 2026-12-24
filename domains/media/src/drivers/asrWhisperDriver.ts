@@ -188,6 +188,58 @@ export const asrWhisperToolDriver: ToolDriverPlugin<AsrWhisperCompatProfile> = {
         typeof req.args?.outputPath === "string" ? [path.resolve(req.args.outputPath)] : undefined,
     };
   },
+
+  verifyArtifact(input) {
+    const targetPath = input.filePath ?? input.artifactPaths?.[0];
+    if (!targetPath) {
+      return {
+        ok: false,
+        verifierEngine: "asr-whisper",
+        blockingIssues: ["Missing transcript filePath for asr-whisper verification."],
+        warnings: [],
+      };
+    }
+    const stat = fs.statSync(targetPath, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size <= 0) {
+      return {
+        ok: false,
+        verifierEngine: "asr-whisper",
+        blockingIssues: [`ASR transcript artifact missing or empty at '${targetPath}'.`],
+        warnings: [],
+      };
+    }
+    const ext = path.extname(targetPath).toLowerCase();
+    const warnings: string[] = [];
+    let segmentCount: number | undefined;
+    if (ext === ".json") {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(targetPath, "utf8")) as {
+          segments?: unknown[];
+          text?: string;
+        };
+        if (Array.isArray(parsed.segments)) {
+          segmentCount = parsed.segments.length;
+          if (segmentCount === 0) warnings.push("ASR transcript JSON contains 0 segments.");
+        }
+      } catch (error) {
+        return {
+          ok: false,
+          verifierEngine: "asr-whisper",
+          blockingIssues: [
+            `Invalid ASR JSON '${targetPath}': ${error instanceof Error ? error.message : String(error)}`,
+          ],
+          warnings,
+        };
+      }
+    }
+    return {
+      ok: true,
+      verifierEngine: "asr-whisper",
+      blockingIssues: [],
+      warnings,
+      metrics: { sizeBytes: stat.size, ...(segmentCount !== undefined ? { segmentCount } : {}) },
+    };
+  },
 };
 
 if (!defaultToolDriverRegistry.has(asrWhisperToolDriver.id)) {

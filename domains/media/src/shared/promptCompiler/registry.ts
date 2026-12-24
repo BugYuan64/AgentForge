@@ -7,7 +7,31 @@ import {
   PromptBlueprintInputSchema,
 } from "../contracts/promptBlueprint.js";
 import { runSharedPromptLint } from "./linter.js";
-import type { PromptCompilerContext } from "./types.js";
+import type {
+  CinematicMotionCompilerFn,
+  PromptCompilerContext,
+  StaticVisualCompilerFn,
+} from "./types.js";
+
+let registeredStaticCompiler: StaticVisualCompilerFn = compileStaticVisualBlueprint;
+let registeredCinematicCompiler: CinematicMotionCompilerFn = compileCinematicMotionBlueprint;
+
+/**
+ * Allows domain entrypoints or tests to inject custom Track A / Track B sub-compilers
+ * without coupling callers to concrete `image/` or `video-diffusion/` modules.
+ */
+export function registerPromptSubCompilers(compilers: {
+  staticVisual?: StaticVisualCompilerFn;
+  cinematicMotion?: CinematicMotionCompilerFn;
+}): void {
+  if (compilers.staticVisual) registeredStaticCompiler = compilers.staticVisual;
+  if (compilers.cinematicMotion) registeredCinematicCompiler = compilers.cinematicMotion;
+}
+
+export function resetPromptSubCompilers(): void {
+  registeredStaticCompiler = compileStaticVisualBlueprint;
+  registeredCinematicCompiler = compileCinematicMotionBlueprint;
+}
 
 function dedupeIssues(issues: CompiledPromptResult["lintIssues"]) {
   const seen = new Set<string>();
@@ -28,8 +52,8 @@ export function compilePromptBlueprint(
   const parsed = PromptBlueprintInputSchema.parse(input);
   const compiled =
     parsed.track === "static_visual"
-      ? compileStaticVisualBlueprint(parsed, ctx)
-      : compileCinematicMotionBlueprint(parsed, ctx);
+      ? registeredStaticCompiler(parsed, ctx)
+      : registeredCinematicCompiler(parsed, ctx);
   const sharedIssues = runSharedPromptLint(parsed, {
     prompt: compiled.prompt,
     negativePrompt: compiled.negativePrompt,

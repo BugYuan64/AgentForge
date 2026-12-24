@@ -1,0 +1,388 @@
+import fs from "node:fs";
+import path from "node:path";
+import { getActiveToolConfig } from "../../../../platform/config/runtimeContext.js";
+import { PlatformVisualEvidenceBundleSchema } from "../../../../platform/contracts/index.js";
+import { dispatchPlatformVisualReview } from "../../../../platform/orchestration/visualReview.js";
+import {
+  defaultToolDriverRegistry,
+  type ToolDriverSlotConfig,
+} from "../../../../platform/plugins/toolDriver.js";
+import { verifyBlenderScript } from "../blenderVerify.js";
+import { blenderToolDriver } from "../drivers/blenderDriver.js";
+import { scultaToolDriver } from "../drivers/scultaDriver.js";
+import { resolveActiveBlenderRigsDir } from "../modelingPresets.js";
+import type { ScultaMcpAction } from "../scultaClient.js";
+import { inspectGlbFile } from "./glbInspect.js";
+import { ModelingJobLedger } from "./jobLedger.js";
+import { writeDerivedModelingAsset } from "./meshEdit.js";
+import { ensureModelingIdeationRulesRegistered } from "./modelingAdvisories.js";
+import { extractVisualReviewerChecks, loadCompiledModelingSpec } from "./promptBridge.js";
+
+function slotConfigFor(toolId: string): ToolDriverSlotConfig {
+  const cfg = getActiveToolConfig(toolId);
+  return {
+    id: toolId,
+    enabled: cfg?.enabled,
+    command: cfg?.command,
+    args: cfg?.args,
+  };
+}
+
+/** Ensures modeling driver registration and Phase-1 Director ideation rules are active. */
+export function bootstrapModelingDomain(): void {
+  ensureModelingIdeationRulesRegistered();
+  if (!defaultToolDriverRegistry.has(blenderToolDriver.id)) {
+    defaultToolDriverRegistry.register(blenderToolDriver);
+  }
+  if (!defaultToolDriverRegistry.has(scultaToolDriver.id)) {
+    defaultToolDriverRegistry.register(scultaToolDriver);
+  }
+}
+
+export async function invokeScultaViaDriver(options: {
+  repoRoot: string;
+  configPath?: string;
+  action: "list_tools" | ScultaMcpAction;
+  arguments?: Record<string, unknown>;
+  signal?: AbortSignal;
+}) {
+  bootstrapModelingDomain();
+  const driver = defaultToolDriverRegistry.get("sculta-mcp") ?? scultaToolDriver;
+  return driver.invoke!(slotConfigFor("sculta-mcp"), {
+    action: options.action,
+    repoRoot: options.repoRoot,
+    signal: options.signal,
+    args: {
+      configPath: options.configPath,
+      arguments: options.arguments ?? {},
+    },
+  });
+}
+
+export function verifyBlenderScriptViaDriver(options: {
+  repoRoot?: string;
+  scriptPath?: string;
+  scriptCode?: string;
+  framePaths?: string[];
+  renderLogs?: string;
+  forceTsFallback?: boolean;
+}): ReturnType<typeof verifyBlenderScript> {
+  bootstrapModelingDomain();
+  const driver = defaultToolDriverRegistry.get("blender-3d") ?? blenderToolDriver;
+  const result = driver.verifyArtifact?.({
+    repoRoot: options.repoRoot,
+    filePath: options.scriptPath,
+    sourceCode: options.scriptCode,
+    artifactPaths: options.framePaths,
+    logs: options.renderLogs,
+    options: options.forceTsFallback ? { forceTsFallback: true } : undefined,
+  });
+  if (result && "raw" in result && result.raw) {
+    return result.raw as ReturnType<typeof verifyBlenderScript>;
+  }
+  return verifyBlenderScript({
+    repoRoot: options.repoRoot,
+    scriptPath: options.scriptPath,
+    scriptCode: options.scriptCode,
+    framePaths: options.framePaths,
+    renderLogs: options.renderLogs,
+    forceTsFallback: options.forceTsFallback,
+  });
+}
+
+export async function inspectBlenderModelInfoViaDriver(options: {
+  repoRoot: string;
+  inputPath: string;
+  signal?: AbortSignal;
+}) {
+  bootstrapModelingDomain();
+  const driver = defaultToolDriverRegistry.get("blender-3d") ?? blenderToolDriver;
+  return driver.invoke!(slotConfigFor("blender-3d"), {
+    action: "info",
+    repoRoot: options.repoRoot,
+    signal: options.signal,
+    args: { inputPath: path.resolve(options.inputPath) },
+  });
+}
+
+export async function convertModelViaDriver(options: {
+  repoRoot: string;
+  inputPath: string;
+  outputPath: string;
+  projectDir?: string;
+  center?: boolean;
+  draco?: boolean;
+  signal?: AbortSignal;
+}) {
+  bootstrapModelingDomain();
+  const driver = defaultToolDriverRegistry.get("blender-3d") ?? blenderToolDriver;
+  const res = await driver.invoke!(slotConfigFor("blender-3d"), {
+    action: "convert",
+    repoRoot: options.repoRoot,
+    signal: options.signal,
+    args: {
+      inputPath: path.resolve(options.inputPath),
+      outputPath: path.resolve(options.outputPath),
+      center: options.center,
+      draco: options.draco,
+    },
+  });
+  const outPath = path.resolve(options.outputPath);
+  if (!fs.statSync(outPath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Blender convert did not produce output GLB at '${outPath}'.`);
+  }
+  const inspection = inspectGlbFile(outPath);
+  if (!inspection.valid) {
+    throw new Error(
+      `Blender convert produced an invalid GLB at '${outPath}': ${inspection.errors.join("; ")}`,
+    );
+  }
+  let lineage: ReturnType<typeof writeDerivedModelingAsset> | undefined;
+  if (options.projectDir) {
+    lineage = writeDerivedModelingAsset({
+      projectDir: options.projectDir,
+      filename: path.basename(outPath),
+      bytes: fs.readFileSync(outPath),
+      operation: options.draco ? "draco" : options.center ? "center" : "convert",
+      params: { center: options.center === true, draco: options.draco === true },
+      sourcePath: options.inputPath,
+    });
+  }
+  return { ...res, outputPath: lineage?.outputPath ?? outPath, inspection, lineage };
+}
+
+export async function renderTurntableViaDriver(options: {
+  repoRoot: string;
+  inputPath: string;
+  outDir: string;
+  frames?: number;
+  width?: number;
+  height?: number;
+  samples?: number;
+  engine?: "EEVEE" | "CYCLES";
+  device?: "auto" | "gpu" | "cpu";
+  hdriPath?: string;
+  elevation?: number;
+  transparent?: boolean;
+  bloom?: boolean;
+  signal?: AbortSignal;
+}) {
+  bootstrapModelingDomain();
+  const driver = defaultToolDriverRegistry.get("blender-3d") ?? blenderToolDriver;
+  const resolvedOutDir = path.resolve(options.outDir);
+  fs.mkdirSync(resolvedOutDir, { recursive: true });
+  const beforeMtimes = new Map<string, number>();
+  for (const entry of fs.readdirSync(resolvedOutDir)) {
+    if (!/^frame-\d+\.png$/i.test(entry)) continue;
+    const st = fs.statSync(path.join(resolvedOutDir, entry), { throwIfNoEntry: false });
+    if (st?.isFile()) beforeMtimes.set(entry, st.mtimeMs);
+  }
+  const res = await driver.invoke!(slotConfigFor("blender-3d"), {
+    action: "turntable",
+    repoRoot: options.repoRoot,
+    signal: options.signal,
+    args: {
+      inputPath: path.resolve(options.inputPath),
+      outDir: resolvedOutDir,
+      frames: options.frames ?? 12,
+      width: options.width ?? 1280,
+      height: options.height ?? 720,
+      samples: options.samples ?? 16,
+      engine: options.engine ?? "EEVEE",
+      device: options.device ?? "auto",
+      hdriPath: options.hdriPath,
+      elevation: options.elevation ?? 20,
+      transparent: options.transparent,
+      bloom: options.bloom,
+    },
+  });
+  const dataFrames = Array.isArray(res.data?.renderedFiles)
+    ? (res.data!.renderedFiles as string[]).filter((p) => {
+        const st = fs.statSync(p, { throwIfNoEntry: false });
+        return Boolean(st?.isFile() && st.size > 0);
+      })
+    : [];
+  const renderedFrames =
+    dataFrames.length > 0
+      ? dataFrames
+      : fs
+          .readdirSync(resolvedOutDir)
+          .filter((f) => {
+            if (!/^frame-\d+\.png$/i.test(f)) return false;
+            const st = fs.statSync(path.join(resolvedOutDir, f), { throwIfNoEntry: false });
+            if (!st?.isFile() || st.size <= 0) return false;
+            const prev = beforeMtimes.get(f);
+            return prev === undefined || st.mtimeMs > prev;
+          })
+          .sort()
+          .map((f) => path.join(resolvedOutDir, f));
+  return { ...res, renderedFrames };
+}
+
+export async function renderSceneViaDriver(options: {
+  repoRoot: string;
+  scriptPath: string;
+  outDir: string;
+  frames?: number[];
+  width?: number;
+  height?: number;
+  samples?: number;
+  engine?: "EEVEE" | "CYCLES";
+  device?: "auto" | "gpu" | "cpu";
+  hdriPath?: string;
+  transparent?: boolean;
+  bloom?: boolean;
+  signal?: AbortSignal;
+}) {
+  bootstrapModelingDomain();
+  const scriptPath = path.resolve(options.scriptPath);
+  const preCheck = verifyBlenderScript({ scriptPath, repoRoot: options.repoRoot });
+  if (!preCheck.ok) {
+    throw new Error(
+      `Blender scene script failed pre-render verification: ${preCheck.blockingIssues.join("; ")}`,
+    );
+  }
+  const driver = defaultToolDriverRegistry.get("blender-3d") ?? blenderToolDriver;
+  const rigsDir = resolveActiveBlenderRigsDir(options.repoRoot);
+  fs.mkdirSync(options.outDir, { recursive: true });
+  const res = await driver.invoke!(slotConfigFor("blender-3d"), {
+    action: "render_scene",
+    repoRoot: options.repoRoot,
+    signal: options.signal,
+    args: {
+      scriptPath,
+      outDir: path.resolve(options.outDir),
+      frames: options.frames,
+      width: options.width,
+      height: options.height,
+      samples: options.samples,
+      engine: options.engine,
+      device: options.device ?? "auto",
+      hdriPath: options.hdriPath,
+      transparent: options.transparent,
+      bloom: options.bloom,
+      rigsDir,
+    },
+  });
+  const dataFrames = Array.isArray(res.data?.renderedFiles)
+    ? (res.data!.renderedFiles as string[])
+    : [];
+  const renderedFrames =
+    dataFrames.length > 0
+      ? dataFrames
+      : fs
+          .readdirSync(options.outDir)
+          .filter((f) => /^frame-\d+\.png$/i.test(f))
+          .sort()
+          .map((f) => path.join(path.resolve(options.outDir), f));
+  return { ...res, renderedFrames, verify: preCheck };
+}
+
+export async function dispatchModelingVisualReview(options: {
+  repoRoot: string;
+  dataRoot: string;
+  projectId: string;
+  projectDir?: string;
+  compiledSpecPath?: string;
+  framePaths: string[];
+  renderLogs?: string;
+  qcPassed?: boolean;
+  requireQcPass?: boolean;
+  brief?: string;
+  styleFidelityChecks?: string[];
+  evidenceOverrides?: Record<string, unknown>;
+  executorId?: string;
+  model?: string;
+  effort?: string;
+  dryRun?: boolean;
+}) {
+  bootstrapModelingDomain();
+  let effectiveQcPassed = options.qcPassed;
+  if (options.projectDir) {
+    const qcPath = path.join(path.resolve(options.projectDir), "qc", "latest.json");
+    if (fs.statSync(qcPath, { throwIfNoEntry: false })?.isFile()) {
+      let persistedState: string | undefined;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(qcPath, "utf8")) as { state?: string };
+        persistedState = parsed.state;
+      } catch {
+        persistedState = undefined;
+      }
+      if (persistedState !== undefined) {
+        if (options.qcPassed === true && persistedState !== "passed") {
+          throw new Error(
+            `Cannot override persisted modeling QC state '${persistedState}' with caller qcPassed=true.`,
+          );
+        }
+        if (effectiveQcPassed === undefined) {
+          effectiveQcPassed = persistedState === "passed";
+        }
+      }
+    }
+  }
+  const compiled = loadCompiledModelingSpec(options.compiledSpecPath ?? options.projectDir);
+  const styleFidelityChecks = extractVisualReviewerChecks(compiled, options.styleFidelityChecks);
+  const evidence = PlatformVisualEvidenceBundleSchema.parse({
+    domain: "modeling",
+    projectId: options.projectId,
+    evidenceImages: options.framePaths.map((p) => ({ path: p, kind: "turnaround" as const })),
+    machineChecksSummary: options.renderLogs,
+    qcPassed: effectiveQcPassed,
+    styleFidelityChecks,
+    ...(options.evidenceOverrides ?? {}),
+  });
+  return dispatchPlatformVisualReview({
+    repoRoot: options.repoRoot,
+    dataRoot: options.dataRoot,
+    evidence,
+    brief: options.brief,
+    skills: ["visual-qc-review", "3d-blender-modeling"],
+    skillSearchRoots: ["host/skills", "domains/modeling/skills"],
+    executorId: options.executorId,
+    model: options.model,
+    effort: options.effort,
+    dryRun: options.dryRun,
+    requireQcPass: options.requireQcPass ?? true,
+  });
+}
+
+export function initModelingProject(projectDir: string, projectId: string) {
+  const root = path.resolve(projectDir);
+  for (const sub of [
+    "modeling",
+    "outputs",
+    "renders",
+    "renders/stills",
+    "prompts",
+    "qc",
+    "reports",
+    "handoffs",
+    "assets/derived",
+  ]) {
+    fs.mkdirSync(path.join(root, sub), { recursive: true });
+  }
+  const ledger = new ModelingJobLedger(root);
+  const statePath = path.join(root, "modeling", "state.json");
+  if (!fs.existsSync(statePath)) {
+    fs.writeFileSync(
+      statePath,
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          projectId,
+          createdAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+  }
+  return {
+    projectDir: root,
+    projectId,
+    statePath,
+    jobsPath: ledger.ledgerPath,
+    jobs: ledger.listJobs(),
+  };
+}

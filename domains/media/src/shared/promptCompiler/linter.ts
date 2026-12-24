@@ -1,9 +1,16 @@
+import {
+  findBareIndexReferences,
+  hasAntiLeakageClause,
+  hasNoTextExclusion,
+} from "../../../../../platform/prompt/linter.js";
 import type {
   PromptBlueprintInput,
   PromptLintIssue,
   ReferenceImageInput,
   ReferenceImageRole,
 } from "../contracts/promptBlueprint.js";
+
+export { findBareIndexReferences, hasAntiLeakageClause, hasNoTextExclusion };
 
 const REFERENCE_IDENTITY_FIELDS = [
   "sourcePath",
@@ -20,12 +27,6 @@ function referenceKey(entry: ReferenceImageInput): string | undefined {
   return undefined;
 }
 
-export function hasAntiLeakageClause(prompt: string): boolean {
-  return /(?:do\s+not|don't|never|avoid|without)\s+(?:copy|replicate|reuse|reproduce|sample|trace)|anti[- ]?leakage|no\s+(?:copying|replication|sampling|tracing)|(?:不要|不得|禁止|避免)(?:照搬|复制|抄|复用|描摹)|防(?:泄漏|泄露|照搬)/i.test(
-    prompt,
-  );
-}
-
 function hasGridCoordinateMention(prompt: string): boolean {
   return /(?:\brow\s*[1-9]\s*[,/_-]?\s*col(?:umn)?\s*[1-9]\b|\b(?:row|col(?:umn)?)[1-9]\b|\bgrid\s*(?:cell\s*)?[a-z]?[1-9]\b|\b[a-i][1-9]\b|(?:第?\s*[1-9]\s*行\s*[、,，/ -]?\s*第?\s*[1-9]\s*列)|(?:格(?:子)?\s*[1-9]\s*[,，/ -]?\s*[1-9]))/i.test(
     prompt,
@@ -33,17 +34,11 @@ function hasGridCoordinateMention(prompt: string): boolean {
 }
 
 function hasBareIndexReference(prompt: string): boolean {
-  // A coordinate-like "图3" / "图三" / "image 2" / "ref 3" alone is unsafe when no reference image
-  // can ground it. Exclude compound Chinese nouns (构图2/地图3/插图1/截图2/草图1/版图1/视图2/试图1/意图2)
-  // and descriptive uses such as "图3中的红色建筑".
-  return /(?:(?<![中有为是将把与和及同的构地插截草版视试意])图\s*(?:[1-9]\d*|[一二三四五六七八九十]+)(?!\s*(?:像|中|里|内|所示|展示|呈现|的|描|显示|可见|位于|为|是|上|下)))|(?:场地图\s*(?:[1-9]\d*|[一二三四五六七八九十]+))|(?:\b(?:image|ref)\s*#?\s*[1-9]\d*\b)/i.test(
-    prompt,
-  );
-}
-
-function hasNoTextExclusion(negativePrompt: string): boolean {
-  return /(?:\b(?:text|letters?|lettering|typography|watermark|logo|inscription|caption)\b|文字|字母|水印|标志|题字|字样|字体)/i.test(
-    negativePrompt,
+  return (
+    findBareIndexReferences(prompt, {
+      skipConcreteDescriptions: true,
+      includeReferenceTokens: true,
+    }).length > 0
   );
 }
 

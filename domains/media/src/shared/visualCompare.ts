@@ -175,6 +175,13 @@ function alignment(
   };
 }
 
+export {
+  alignment as computePairAlignmentMetrics,
+  correlation as computeLumaCorrelation,
+  histogram as computeRgbHistogram,
+  lowFrequency as computeLowFrequencyLuma,
+};
+
 function sideBySide(
   referencePath: string,
   renderPath: string,

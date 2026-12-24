@@ -5,10 +5,13 @@ import { resolveContainedPlatformPath } from "../core/paths.js";
 import type { TaskAttemptBundle } from "../orchestration/bundleBuilder.js";
 import type { ScheduledWorkUnit } from "../orchestration/scheduler.js";
 import { auditWorkerRun, type WorkerAuditSummary } from "./audit.js";
-
-function normalizeBaseUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, "");
-}
+import { normalizeExecutorModel } from "./executorPlugin.js";
+import {
+  postWorkerApiCompletion,
+  readWorkerApiCompletion,
+  resolveWorkerApiCredentials,
+  resolveWorkerApiDefaultModel,
+} from "./executors/builtinApi.js";
 
 function writeStagedFiles(
   stagingDir: string,
@@ -33,46 +36,6 @@ function writeSubmissionFile(workDir: string, submission: WorkerSubmission): voi
   fs.writeFileSync(target, `${JSON.stringify(submission, null, 2)}\n`, "utf8");
 }
 
-function resolveApiKey(): { envName: string; key: string } | undefined {
-  for (const envName of [
-    "AGENTFORGE_API_KEY",
-    "VIDEOCREATOR_API_KEY",
-    "OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-  ]) {
-    const key = process.env[envName]?.trim();
-    if (key) return { envName, key };
-  }
-  return undefined;
-}
-
-function extractUsageTokens(usage: unknown): {
-  inputTokens: number;
-  cachedInputTokens: number;
-  outputTokens: number;
-  reasoningTokens: number;
-} {
-  const obj =
-    usage && typeof usage === "object" && !Array.isArray(usage)
-      ? (usage as Record<string, unknown>)
-      : undefined;
-  const num = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : 0);
-  const promptDetails =
-    obj?.prompt_tokens_details && typeof obj.prompt_tokens_details === "object"
-      ? (obj.prompt_tokens_details as Record<string, unknown>)
-      : undefined;
-  const completionDetails =
-    obj?.completion_tokens_details && typeof obj.completion_tokens_details === "object"
-      ? (obj.completion_tokens_details as Record<string, unknown>)
-      : undefined;
-  return {
-    inputTokens: num(obj?.prompt_tokens ?? obj?.input_tokens),
-    cachedInputTokens: num(promptDetails?.cached_tokens ?? obj?.cache_read_input_tokens),
-    outputTokens: num(obj?.completion_tokens ?? obj?.output_tokens),
-    reasoningTokens: num(completionDetails?.reasoning_tokens ?? obj?.reasoning_tokens),
-  };
-}
-
 export async function executePlatformApiWorker(input: {
   unit: ScheduledWorkUnit;
   bundle: TaskAttemptBundle;
@@ -82,27 +45,15 @@ export async function executePlatformApiWorker(input: {
   const { unit, bundle, signal } = input;
   signal.throwIfAborted();
 
-  const resolved = resolveApiKey();
-  if (!resolved) {
+  const creds = resolveWorkerApiCredentials({});
+  if (!creds.key) {
     throw new Error(
       "Platform builtin-api worker requires AGENTFORGE_API_KEY, VIDEOCREATOR_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY.",
     );
   }
-
-  const anthropic = resolved.envName === "ANTHROPIC_API_KEY";
-  const baseUrl = normalizeBaseUrl(
-    process.env.AGENTFORGE_API_BASE_URL ??
-      process.env.VIDEOCREATOR_API_BASE_URL ??
-      (anthropic
-        ? "https://api.anthropic.com/v1"
-        : (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1")),
-  );
-  const requestedModel = unit.task.executorPolicy.model?.trim();
   const model =
-    (requestedModel && requestedModel.toLowerCase() !== "inherit" ? requestedModel : undefined) ??
-    process.env.AGENTFORGE_API_MODEL ??
-    process.env.VIDEOCREATOR_API_MODEL ??
-    (anthropic ? "claude-sonnet-4-6" : "gpt-4o-mini");
+    normalizeExecutorModel(unit.task.executorPolicy.model) ??
+    resolveWorkerApiDefaultModel(creds.anthropic).model;
 
   const contract = fs.readFileSync(bundle.contractPath, "utf8");
   const prompt = [
@@ -114,28 +65,21 @@ export async function executePlatformApiWorker(input: {
     contract,
   ].join("\n");
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${resolved.key}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      response_format: { type: "json_object" },
-      messages: [{ role: "user", content: prompt }],
-    }),
+  const response = await postWorkerApiCompletion({
+    ...creds,
+    key: creds.key,
+    model,
+    prompt,
     signal,
   });
   if (!response.ok) {
     throw new Error(`Platform builtin-api completion failed (HTTP ${response.status})`);
   }
 
-  const body = (await response.json()) as {
-    choices?: Array<{ message?: { content?: unknown } }>;
-    usage?: unknown;
-  };
-  const rawContent = body.choices?.[0]?.message?.content;
+  const { content: rawContent, tokenUsage } = await readWorkerApiCompletion(
+    response,
+    creds.anthropic,
+  );
   const parsedRaw: unknown =
     typeof rawContent === "string"
       ? JSON.parse(rawContent.trim().replace(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i, "$1"))
@@ -174,7 +118,7 @@ export async function executePlatformApiWorker(input: {
       changedFiles,
       allowedWritePrefixes: ["staging", "submission.json"],
     }),
-    ...extractUsageTokens(body.usage),
+    ...tokenUsage,
   };
   const logs = `[builtin-api]\nmodel=${model}\n[audit]\n${JSON.stringify(audit)}\n`;
   return { submission, logs, audit };

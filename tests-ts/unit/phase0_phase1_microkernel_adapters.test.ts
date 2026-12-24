@@ -7,7 +7,6 @@ import {
   buildDefaultPluginRegistry,
   probePluginRegistry,
 } from "../../domains/media/src/shared/pluginRegistry.js";
-import { buildGeminiCliArgs } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
 import { ExecutorFactory } from "../../domains/media/src/video-code/orchestration/executors/factory.js";
 import { runPreflightCheck } from "../../domains/media/src/video-code/orchestration/preflight.js";
 import { dispatchBlenderSceneWorker } from "../../domains/modeling/src/blenderWorker.js";
@@ -682,45 +681,7 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
     ).rejects.toThrow(/disabled/i);
   });
 
-  it("enforces Gemini Zero-MCP empty allowlist, Codex image profile isolation, and single-instance slot locking", () => {
-    // Gemini CLI Zero-MCP must always emit --allowed-mcp-server-names ""
-    const geminiArgs = buildGeminiCliArgs(
-      {
-        role: "shot_coder",
-        projectId: "p1",
-        brief: "test",
-        project: {} as never,
-        bundle: {
-          workerId: "w1",
-          role: "shot_coder",
-          workerDir: os.tmpdir(),
-          agentsMdPath: "",
-          mcpConfigPath: "",
-          mcpArgs: [],
-          includeVideoCreatorMcp: false,
-          companionMcpIds: [],
-          companionMcps: [],
-          skillPaths: [],
-          stagedAttachmentPaths: [],
-        },
-        timeoutSec: 60,
-        round: 1,
-      },
-      {
-        kind: "gemini_cli",
-        enabled: true,
-        extraArgs: [],
-        tier: "balanced",
-        maxConcurrency: 2,
-        capabilities: [],
-        recommendedRoles: [],
-        notes: "",
-      },
-    );
-    const flagIdx = geminiArgs.indexOf("--allowed-mcp-server-names");
-    expect(flagIdx).toBeGreaterThanOrEqual(0);
-    expect(geminiArgs[flagIdx + 1]).toBe("");
-
+  it("enforces Codex image profile isolation and single-instance slot locking", () => {
     // codexImage.ts must isolate Codex profile & sanitize worker env.
     const codexImageSource = fs.readFileSync(
       path.join(REPO_ROOT, "domains", "media", "src", "image", "codexImage.ts"),

@@ -18,7 +18,7 @@ function lineCount(relativePath: string): number {
 }
 
 describe("Standalone domain, gateway, control, and worker MCP architecture", () => {
-  it("registers exact unique tool counts across control (8), worker (4), gateway (4), media (15), modeling (10), and game (9)", async () => {
+  it("registers exact unique tool counts across control (8), worker (4), gateway (4), media (15), modeling (10), and game (10)", async () => {
     const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "videocreator-mcp-arch-"));
     const repoRoot = process.cwd();
     const cases: Array<{
@@ -66,12 +66,12 @@ describe("Standalone domain, gateway, control, and worker MCP architecture", () 
       },
       {
         name: "modeling",
-        expectedCount: 10,
+        expectedCount: 11,
         create: () => createModelingMcpServer({ dataRoot, repoRoot }),
       },
       {
         name: "game",
-        expectedCount: 9,
+        expectedCount: 10,
         create: () => createGameMcpServer({ dataRoot, repoRoot }),
       },
     ];

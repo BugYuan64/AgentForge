@@ -1,6 +1,678 @@
 {
   "schemaVersion": 3,
   "mode": "headless_pluggable",
+  "roles": {
+    "brain": {
+      "enabled": true,
+      "entries": [
+        {
+          "id": "external-mcp-brain",
+          "name": "External MCP Brain (Antigravity / Claude Code / Codex / Cursor)",
+          "protocol": "mcp",
+          "enabled": true,
+          "preferred": true,
+          "hostHint": "antigravity / claude-code / codex / cursor",
+          "notes": "Primary control entry via stdio MCP (`npm run mcp:gateway`). VideoCreator has no built-in brain."
+        }
+      ]
+    },
+    "director": {
+      "enabled": true,
+      "primary": "codex-cli",
+      "primaryCandidateId": "codex-cli",
+      "fallback": "agy-cli",
+      "fallbackCandidateId": "agy-cli",
+      "adapters": [
+        {
+          "candidateId": "codex-cli",
+          "executorId": "codex-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Codex CLI structured planning and spec refinement director",
+          "effort": "max"
+        },
+        {
+          "candidateId": "agy-cli",
+          "executorId": "agy-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "xhigh",
+          "priority": 100,
+          "notes": "Antigravity CLI multimodal creative director",
+          "effort": "xhigh"
+        },
+        {
+          "candidateId": "claude-cli",
+          "executorId": "claude-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Claude Code CLI creative director",
+          "effort": "max"
+        }
+      ],
+      "candidates": [
+        {
+          "candidateId": "codex-cli",
+          "executorId": "codex-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Codex CLI structured planning and spec refinement director",
+          "effort": "max"
+        },
+        {
+          "candidateId": "agy-cli",
+          "executorId": "agy-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "xhigh",
+          "priority": 100,
+          "notes": "Antigravity CLI multimodal creative director",
+          "effort": "xhigh"
+        },
+        {
+          "candidateId": "claude-cli",
+          "executorId": "claude-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Claude Code CLI creative director",
+          "effort": "max"
+        }
+      ],
+      "lastUsed": {
+        "adapterId": "codex-cli",
+        "candidateId": "codex-cli",
+        "model": null,
+        "effort": "max"
+      },
+      "maxConcurrency": 1,
+      "timeoutSec": 180,
+      "maxRetries": 1,
+      "skills": [
+        "product-promo",
+        "tech-explainer",
+        "narrative-storytelling",
+        "cinematic-action-prompt"
+      ],
+      "mcps": []
+    },
+    "visualReviewer": {
+      "enabled": true,
+      "primary": "agy-cli",
+      "primaryCandidateId": "agy-cli",
+      "fallback": "codex-cli",
+      "fallbackCandidateId": "codex-cli",
+      "adapters": [
+        {
+          "candidateId": "codex-cli",
+          "executorId": "codex-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Codex CLI multimodal visual reviewer with image attachments",
+          "effort": "max"
+        },
+        {
+          "candidateId": "agy-cli",
+          "executorId": "agy-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "xhigh",
+          "priority": 100,
+          "notes": "Antigravity CLI multimodal visual reviewer",
+          "effort": "xhigh"
+        },
+        {
+          "candidateId": "claude-cli",
+          "executorId": "claude-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Claude Code CLI multimodal visual reviewer",
+          "effort": "max"
+        }
+      ],
+      "candidates": [
+        {
+          "candidateId": "codex-cli",
+          "executorId": "codex-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Codex CLI multimodal visual reviewer with image attachments",
+          "effort": "max"
+        },
+        {
+          "candidateId": "agy-cli",
+          "executorId": "agy-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "xhigh",
+          "priority": 100,
+          "notes": "Antigravity CLI multimodal visual reviewer",
+          "effort": "xhigh"
+        },
+        {
+          "candidateId": "claude-cli",
+          "executorId": "claude-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Claude Code CLI multimodal visual reviewer",
+          "effort": "max"
+        }
+      ],
+      "lastUsed": {
+        "adapterId": "agy-cli",
+        "candidateId": "agy-cli",
+        "model": null,
+        "effort": "xhigh"
+      },
+      "maxConcurrency": 1,
+      "requiresMultimodal": true,
+      "heterogeneousPolicy": "warn_same_family",
+      "timeoutSec": 180,
+      "maxRetries": 1,
+      "skills": [
+        "visual-qc-review"
+      ],
+      "mcps": []
+    },
+    "workers": {
+      "enabled": false,
+      "notes": "Optional pluggable worker orchestration. Keep disabled when external MCP brains author shots directly.",
+      "adapters": [
+        {
+          "candidateId": "codex-cli",
+          "executorId": "codex-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Codex CLI parallel coding worker adapter",
+          "effort": "max"
+        },
+        {
+          "candidateId": "agy-cli",
+          "executorId": "agy-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "xhigh",
+          "priority": 100,
+          "notes": "Antigravity CLI coding worker adapter",
+          "effort": "xhigh"
+        },
+        {
+          "candidateId": "claude-cli",
+          "executorId": "claude-cli",
+          "enabled": true,
+          "currentModel": null,
+          "currentEffort": "max",
+          "priority": 100,
+          "notes": "Claude Code CLI coding worker adapter",
+          "effort": "max"
+        }
+      ],
+      "lastUsed": {
+        "concurrency": 4,
+        "allocationSet": [
+          {
+            "slotIndex": 0,
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          {
+            "slotIndex": 1,
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          {
+            "slotIndex": 2,
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          {
+            "slotIndex": 3,
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          }
+        ]
+      },
+      "slots": {
+        "template_filler": {
+          "enabled": true,
+          "primary": "codex-cli",
+          "primaryCandidateId": "codex-cli",
+          "adapters": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI template props filler",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI template props filler",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI template props filler",
+              "effort": "max"
+            }
+          ],
+          "candidates": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI template props filler",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI template props filler",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI template props filler",
+              "effort": "max"
+            }
+          ],
+          "lastUsed": {
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          "maxConcurrency": 4,
+          "timeoutSec": 180,
+          "maxRetries": 1,
+          "skills": [
+            "marketing-batch",
+            "motion-poster"
+          ],
+          "mcps": []
+        },
+        "shot_coder": {
+          "enabled": true,
+          "primary": "codex-cli",
+          "primaryCandidateId": "codex-cli",
+          "adapters": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel Remotion TSX shot coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI shot coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI shot coder",
+              "effort": "max"
+            }
+          ],
+          "candidates": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel Remotion TSX shot coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI shot coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI shot coder",
+              "effort": "max"
+            }
+          ],
+          "lastUsed": {
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          "maxConcurrency": 4,
+          "timeoutSec": 180,
+          "maxRetries": 1,
+          "skills": [
+            "ui-demo",
+            "data-viz"
+          ],
+          "mcps": []
+        },
+        "blender_scene_coder": {
+          "enabled": true,
+          "primary": "codex-cli",
+          "primaryCandidateId": "codex-cli",
+          "adapters": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI Blender scene coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI Blender scene coder",
+              "effort": "max"
+            }
+          ],
+          "candidates": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI Blender scene coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI Blender scene coder",
+              "effort": "max"
+            }
+          ],
+          "lastUsed": {
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          "maxConcurrency": 4,
+          "timeoutSec": 240,
+          "maxRetries": 1,
+          "skills": [
+            "3d-blender-modeling"
+          ],
+          "mcps": []
+        },
+        "game_script_coder": {
+          "enabled": true,
+          "primary": "codex-cli",
+          "primaryCandidateId": "codex-cli",
+          "adapters": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel GDScript & test script coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI GDScript coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI GDScript coder",
+              "effort": "max"
+            }
+          ],
+          "candidates": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel GDScript & test script coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI GDScript coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI GDScript coder",
+              "effort": "max"
+            }
+          ],
+          "lastUsed": {
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          "maxConcurrency": 4,
+          "timeoutSec": 240,
+          "maxRetries": 1,
+          "skills": [
+            "game-godot-4"
+          ],
+          "mcps": []
+        },
+        "game_scene_coder": {
+          "enabled": true,
+          "primary": "codex-cli",
+          "primaryCandidateId": "codex-cli",
+          "adapters": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel Godot scene/shader/UI coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI Godot scene coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI Godot scene coder",
+              "effort": "max"
+            }
+          ],
+          "candidates": [
+            {
+              "candidateId": "codex-cli",
+              "executorId": "codex-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Codex CLI parallel Godot scene/shader/UI coder",
+              "effort": "max"
+            },
+            {
+              "candidateId": "agy-cli",
+              "executorId": "agy-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "xhigh",
+              "priority": 100,
+              "notes": "Antigravity CLI Godot scene coder",
+              "effort": "xhigh"
+            },
+            {
+              "candidateId": "claude-cli",
+              "executorId": "claude-cli",
+              "enabled": true,
+              "currentModel": null,
+              "currentEffort": "max",
+              "priority": 100,
+              "notes": "Claude Code CLI Godot scene coder",
+              "effort": "max"
+            }
+          ],
+          "lastUsed": {
+            "adapterId": "codex-cli",
+            "candidateId": "codex-cli",
+            "model": null,
+            "effort": "max"
+          },
+          "maxConcurrency": 4,
+          "timeoutSec": 240,
+          "maxRetries": 1,
+          "skills": [
+            "game-godot-4"
+          ],
+          "mcps": []
+        }
+      }
+    }
+  },
   "brains": [
     {
       "id": "external-mcp-brain",
@@ -9,7 +681,7 @@
       "enabled": true,
       "preferred": true,
       "hostHint": "antigravity / claude-code / codex / cursor",
-      "notes": "Primary control entry via stdio MCP (`npm run mcp:gateway`). AgentForge has no built-in brain."
+      "notes": "Primary control entry via stdio MCP (`npm run mcp:gateway`). VideoCreator has no built-in brain."
     }
   ],
   "imageProviders": [
@@ -27,7 +699,7 @@
       ],
       "args": [],
       "timeoutSec": 120,
-      "notes": "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `reference_manage(action='import')`."
+      "notes": "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `import_reference`."
     },
     {
       "id": "agy-image",
@@ -43,7 +715,7 @@
       "command": "agy",
       "args": [],
       "timeoutSec": 360,
-      "notes": "Independent single-image generation via Antigravity CLI built-in generator with isolated local reference directory and max effort."
+      "notes": ""
     },
     {
       "id": "codex-image",
@@ -59,11 +731,11 @@
       "command": "codex",
       "args": [],
       "timeoutSec": 600,
-      "notes": "Independent local Codex CLI built-in image generator via ephemeral read-only Codex exec. Disabled by default; requires explicit user approval to enable. Legacy alias: `openai-compatible-image`."
+      "notes": "Uses the local Codex CLI image generation tool. Legacy alias: openai-compatible-image."
     },
     {
       "id": "comfyui-mcp",
-      "name": "ComfyUI CLI + MCP Image Generator",
+      "name": "ComfyUI CLI + MCP Image Generator (Optional)",
       "kind": "mcp_tool",
       "enabled": false,
       "isDefault": false,
@@ -73,6 +745,12 @@
         "image"
       ],
       "transport": "stdio",
+      "mcpToolName": "generate_image",
+      "mcpArgsTemplate": {
+        "prompt": "{{prompt}}",
+        "wait": true,
+        "timeout_seconds": 60
+      },
       "command": "uvx",
       "args": [
         "comfy-mcp"
@@ -80,57 +758,17 @@
       "env": {
         "DO_NOT_TRACK": "1"
       },
-      "mcpToolName": "generate_image",
-      "mcpArgsTemplate": {
-        "prompt": "{{prompt}}",
-        "wait": true,
-        "timeout_seconds": 60
-      },
       "timeoutSec": 120,
-      "purpose": "Run local or remote ComfyUI workflows and generate controllable reference/asset images via MCP (`generate_image`, `run_workflow`, `partner_generate`).",
+      "purpose": "Run local or remote ComfyUI workflows and generate reference or asset images via MCP.",
       "recommendedFor": [
         "product_promo",
         "motion_poster",
         "tech_explainer"
       ],
-      "notes": "Self-contained ComfyUI MCP image generator with embedded stdio transport. Disabled by default; requires explicit user approval to enable."
+      "notes": ""
     }
   ],
   "videoProviders": [
-    {
-      "id": "cloud-video-generic",
-      "name": "Generic Cloud Video HTTP API",
-      "kind": "http_video_api",
-      "enabled": false,
-      "isDefault": false,
-      "optional": true,
-      "protocolVersion": "videocreator.video.v1",
-      "modes": ["t2v", "i2v", "first_last"],
-      "supportsNativeAudio": false,
-      "durationRangeSec": [2, 10],
-      "baseUrlEnv": "VIDEOCREATOR_VIDEO_BASE_URL",
-      "apiKeyEnv": "VIDEOCREATOR_VIDEO_API_KEY",
-      "modelEnv": "VIDEOCREATOR_VIDEO_MODEL",
-      "timeoutSec": 300,
-      "notes": "Vendor-agnostic cloud HTTP video API slot. Store real URLs/keys in .env only; requires explicit user approval to enable."
-    },
-    {
-      "id": "kling-api",
-      "name": "Kling Cloud Video API Slot",
-      "kind": "http_video_api",
-      "enabled": false,
-      "isDefault": false,
-      "optional": true,
-      "protocolVersion": "videocreator.video.v1",
-      "modes": ["t2v", "i2v", "first_last"],
-      "supportsNativeAudio": true,
-      "durationRangeSec": [3, 10],
-      "baseUrlEnv": "KLING_API_BASE_URL",
-      "apiKeyEnv": "KLING_API_KEY",
-      "modelEnv": "KLING_VIDEO_MODEL",
-      "timeoutSec": 300,
-      "notes": "Disabled cloud video API slot for Kling; configure env vars in .env and request user approval to enable."
-    },
     {
       "id": "kling-cli",
       "name": "Kling AI Official CLI (kling-plugin CN)",
@@ -139,54 +777,35 @@
       "isDefault": false,
       "optional": true,
       "protocolVersion": "videocreator.video.v1",
-      "modes": ["t2v", "i2v", "first_last", "full_ref"],
+      "modes": [
+        "t2v",
+        "i2v",
+        "first_last",
+        "full_ref"
+      ],
+      "supportedResolutions": [
+        "480p",
+        "720p",
+        "1080p"
+      ],
+      "defaultDraftResolution": "480p",
+      "defaultFinalResolution": "1080p",
       "supportsNativeAudio": true,
-      "supportsDraftToFinal": true,
-      "supportsElements": true,
-      "supportsMotionControl": true,
-      "region": "cn",
-      "durationRangeSec": [3, 45],
+      "durationRangeSec": [
+        3,
+        45
+      ],
       "promptCharLimit": 16000,
       "negativeCharLimit": 0,
       "command": "kling-plugin",
       "args": [],
+      "region": "cn",
+      "supportsDraftToFinal": true,
+      "supportsElements": true,
+      "supportsMotionControl": true,
       "timeoutSec": 600,
       "purpose": "Official Kling Plugin CLI (/mcp/plugin) supporting Kling 4.5 Preview (3-45s, 480p draft->1080p final), Omni-Ref, Motion Control, and Elements.",
       "notes": "Disabled by default. Install @klingai/plugin-cn (China) or @klingai/plugin-global (Global), complete OAuth via 'kling-plugin login', then request user approval to enable. Never read ~/.kling/.credentials."
-    },
-    {
-      "id": "veo-api",
-      "name": "Veo Cloud Video API Slot",
-      "kind": "http_video_api",
-      "enabled": false,
-      "isDefault": false,
-      "optional": true,
-      "protocolVersion": "videocreator.video.v1",
-      "modes": ["t2v", "i2v", "first_last"],
-      "supportsNativeAudio": true,
-      "durationRangeSec": [4, 8],
-      "baseUrlEnv": "VEO_API_BASE_URL",
-      "apiKeyEnv": "VEO_API_KEY",
-      "modelEnv": "VEO_VIDEO_MODEL",
-      "timeoutSec": 300,
-      "notes": "Disabled cloud video API slot for Veo; configure env vars in .env and request user approval to enable."
-    },
-    {
-      "id": "seedance-api",
-      "name": "Seedance Cloud Video API Slot",
-      "kind": "http_video_api",
-      "enabled": false,
-      "isDefault": false,
-      "optional": true,
-      "protocolVersion": "videocreator.video.v1",
-      "modes": ["t2v", "i2v", "first_last", "full_ref"],
-      "supportsNativeAudio": false,
-      "durationRangeSec": [2, 12],
-      "baseUrlEnv": "SEEDANCE_API_BASE_URL",
-      "apiKeyEnv": "SEEDANCE_API_KEY",
-      "modelEnv": "SEEDANCE_VIDEO_MODEL",
-      "timeoutSec": 300,
-      "notes": "Disabled cloud video API slot for Seedance; configure env vars in .env and request user approval to enable."
     },
     {
       "id": "comfyui-video-mcp",
@@ -196,20 +815,46 @@
       "isDefault": false,
       "optional": true,
       "protocolVersion": "videocreator.video.v1",
-      "modes": ["t2v", "i2v", "first_last"],
+      "modes": [
+        "t2v",
+        "i2v",
+        "first_last"
+      ],
+      "supportedResolutions": [
+        "480p",
+        "720p",
+        "1080p"
+      ],
+      "defaultDraftResolution": "480p",
+      "defaultFinalResolution": "1080p",
       "supportsNativeAudio": false,
-      "durationRangeSec": [2, 16],
+      "durationRangeSec": [
+        2,
+        16
+      ],
       "promptCharLimit": 4000,
       "negativeCharLimit": 2000,
       "transport": "stdio",
       "command": "uvx",
-      "args": ["comfy-mcp"],
+      "args": [
+        "comfy-mcp"
+      ],
       "env": {
         "DO_NOT_TRACK": "1"
       },
       "mcpToolName": "run_workflow",
       "mcpArgsTemplate": {
         "prompt": "{{prompt}}",
+        "negative_prompt": "{{negativePrompt}}",
+        "mode": "{{mode}}",
+        "resolution": "{{resolution}}",
+        "stage": "{{stage}}",
+        "duration_sec": "{{durationSec}}",
+        "aspect_ratio": "{{aspectRatio}}",
+        "seed": "{{seed}}",
+        "workflow_id": "{{workflowId}}",
+        "first_frame_path": "{{firstFramePath}}",
+        "last_frame_path": "{{lastFramePath}}",
         "wait": true,
         "timeout_seconds": 300
       },
@@ -221,7 +866,7 @@
   "modelingTools": [
     {
       "id": "blender-3d",
-      "name": "Blender Headless 3D Companion",
+      "name": "Blender Headless 3D Companion Slot",
       "category": "modeling_3d",
       "enabled": false,
       "required": false,
@@ -232,7 +877,7 @@
       "probeArgs": [
         "--version"
       ],
-      "notes": "Headless 3D scene rendering, GLB conversion, PBR/HDRI stills, and physics baking."
+      "notes": "Reserved slot for headless 3D scene rendering, GLB conversion and physics baking."
     },
     {
       "id": "sculta-mcp",
@@ -249,15 +894,17 @@
         "sculta-mcp"
       ],
       "env": {},
-      "probeArgs": [],
-      "purpose": "Generate watertight hard-surface .glb 3D models and .svg technical blueprints via MCP.",
+      "probeArgs": [
+        "--version"
+      ],
+      "purpose": "Generate watertight hard-surface .glb 3D models and .svg technical blueprints.",
       "recommendedFor": [
         "product_promo",
         "tech_explainer",
         "motion_poster"
       ],
       "licenseNote": "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)",
-      "notes": "Self-contained parametric 3D modeling MCP resource inside the modeling domain pool."
+      "notes": ""
     }
   ],
   "browserCapture": [
@@ -291,7 +938,7 @@
     },
     {
       "id": "kokoro-local",
-      "name": "Kokoro Local Offline Neural TTS",
+      "name": "Kokoro Multi-Lang Offline Neural TTS (sherpa-onnx)",
       "category": "tts",
       "enabled": false,
       "required": false,
@@ -323,7 +970,7 @@
         "en-female-heart",
         "en-male-adam"
       ],
-      "notes": "Offline local Kokoro ONNX neural TTS producing 24kHz WAV narration and optional word-level captions without cloud API keys."
+      "notes": "Optional offline Kokoro-82M multi-language TTS via sherpa-onnx. Auto-discovers .local/kokoro-multi-lang-v1_1 or .local/atelier/kokoro-multi-lang-v1_1 (or KOKORO_MODEL_DIR). Enable in agentforge.plugins.local.json when local model is installed."
     },
     {
       "id": "openai-tts",
@@ -339,6 +986,35 @@
       "voiceEnv": "VIDEOCREATOR_TTS_VOICE",
       "defaultVoice": "alloy",
       "notes": "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env."
+    },
+    {
+      "id": "asr-whisper",
+      "name": "Faster-Whisper Local ASR Caption Extractor",
+      "category": "asr_captions",
+      "enabled": false,
+      "required": false,
+      "command": "python",
+      "args": [
+        "domains/media/tools/asr_transcribe.py"
+      ],
+      "probeArgs": [
+        "domains/media/tools/asr_transcribe.py",
+        "--version"
+      ],
+      "notes": "Optional adapted Layer-2A driver for local audio-to-subtitle ASR transcription. Disabled by default; enable via Option B approval."
+    },
+    {
+      "id": "sox",
+      "name": "SoX Precision Audio Processor",
+      "category": "audio_synth",
+      "enabled": false,
+      "required": false,
+      "command": "sox",
+      "args": [],
+      "probeArgs": [
+        "--version"
+      ],
+      "notes": "Optional adapted Layer-2A driver for SoX audio slicing, fade, and normalization. Disabled by default; enable via Option B approval."
     }
   ],
   "mediaTools": [
@@ -380,6 +1056,19 @@
         "--version"
       ],
       "notes": "Reserved slot for formula, graph and algorithm explainer clips imported as video assets."
+    },
+    {
+      "id": "imagemagick",
+      "name": "ImageMagick Precision Image Processor",
+      "category": "media_processor",
+      "enabled": false,
+      "required": false,
+      "command": "magick",
+      "args": [],
+      "probeArgs": [
+        "-version"
+      ],
+      "notes": "Optional adapted Layer-2A driver for ImageMagick crop/resize/format transforms. Disabled by default; enable via Option B approval."
     }
   ],
   "gameTools": [
@@ -387,9 +1076,9 @@
       "id": "godot",
       "name": "Godot 4.x Headless & Runtime Engine Slot",
       "category": "game_engine",
-      "engineId": "godot4",
       "enabled": false,
       "required": false,
+      "engineId": "godot4",
       "command": "godot",
       "args": [],
       "probeArgs": [
@@ -401,9 +1090,9 @@
       "id": "godot-export-templates",
       "name": "Godot 4.x Export Templates Directory (Optional)",
       "category": "game_engine_addon",
-      "parentToolId": "godot",
       "enabled": false,
       "required": false,
+      "parentToolId": "godot",
       "command": "",
       "args": [],
       "probeArgs": [],
@@ -444,7 +1133,7 @@
       "allowedCustomShotImports": [
         "videocreator/primitives"
       ],
-      "notes": "KineticText, CameraKeyframeRig, MicroBreath, SpotlightFreeze, TextureOverlay, DiegeticLabel, VolumetricLightBeam, AmbientParticleField, ParallaxLayerStage, SvgPathDraw, spring hooks."
+      "notes": "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, spring hooks. Science and cinematic primitives: OrbitDiagram, MetricCompareBar, TimelineTrack, RuleMatrixCard, VolumetricLightBloom, AtmosphericParticles, ParallaxStage, ProceduralBorderFrame."
     },
     {
       "id": "remotion-motion-ecosystem",
@@ -498,7 +1187,7 @@
         "@remotion/three",
         "@react-three/fiber"
       ],
-      "notes": "Renders .glb 3D models (e.g. from Sculta or Blender) with orbital camera & lighting rigs."
+      "notes": "Renders .glb 3D models (e.g. from Sculta) with orbital camera & lighting rigs."
     }
   ],
   "skills": [
@@ -533,13 +1222,13 @@
       "name": "audio-tts-captions",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/audio-tts-captions/SKILL.md",
+      "path": "domains/media/skills/builtin/audio-tts-captions/SKILL.md",
       "tags": [
         "audio",
         "tts",
         "captions"
       ],
-      "description": "End-to-end audio, neural voiceover TTS (edge-tts / kokoro-local / openai-tts), local faster-whisper word-level ASR captions (@remotion/captions), and royalty-free presets/audio SFX/BGM workflow in VideoCreator."
+      "description": "Audio workflow for local CC0 presets, neural TTS, faster-whisper captions, synchronized timelines, ducking, and loudness QC."
     },
     {
       "id": "brain-worker-orchestration",
@@ -552,27 +1241,40 @@
         "worker",
         "orchestration"
       ],
-      "description": "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, or image work delegated to optional workers. Audit live models and maximum reasoning effort, assign disjoint work and scoped skills, and validate the integrated render before delivery."
+      "description": "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, or image work delegated to optional workers. Audit live models and maximum reasoning effort, assign disjoint work with lean built-in skills, and validate the integrated render before deliv"
+    },
+    {
+      "id": "cinematic-action-prompt",
+      "name": "cinematic-action-prompt",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/builtin/cinematic-action-prompt/SKILL.md",
+      "tags": [
+        "cinematic",
+        "action",
+        "prompt"
+      ],
+      "description": "Engineer high-tension cinematic action and epic storyboard prompts for AI video, keyframes, and mixed code fallback. Triggers: \"动作分镜提示词\", \"高燃视频提示词\", \"cinematic action storyboard\", \"tension I2V\". Do not use for calm SaaS UI demos, static social cards, or simple data charts."
     },
     {
       "id": "custom-shot-authoring",
       "name": "custom-shot-authoring",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/custom-shot-authoring/SKILL.md",
+      "path": "domains/media/skills/builtin/custom-shot-authoring/SKILL.md",
       "tags": [
         "custom",
         "shot",
         "authoring"
       ],
-      "description": "Sandbox rules, VideoCreator animation primitives (videocreator/primitives), allowlisted Remotion/Lucide/Three.js packages, and fast render_media(action='still') iteration loop for shot_coder workers writing custom TSX shots."
+      "description": "Sandbox contract, safe-zone layout, physical grounding, and fast still-frame iteration for custom TSX shots."
     },
     {
       "id": "data-viz",
       "name": "data-viz",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/data-viz/SKILL.md",
+      "path": "domains/media/skills/builtin/data-viz/SKILL.md",
       "tags": [
         "data",
         "viz"
@@ -584,24 +1286,25 @@
       "name": "diffusion-reference",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/diffusion-reference/SKILL.md",
+      "path": "domains/media/skills/builtin/diffusion-reference/SKILL.md",
       "tags": [
         "diffusion",
         "reference"
       ],
-      "description": "Use when an optional style anchor or generated image helps a VideoCreator shot. Choose an enabled independent image provider (`external-brain-image-gen`, `agy-image`, `codex-image`, or `comfyui-mcp`), inspect the reference sheet, and typeset final copy programmatically."
+      "description": "Route optional visual generation and multi-reference workflows across static visual, poster, and cinematic tracks while preserving exact copy and honest reference accounting."
     },
     {
-      "id": "marketing-batch",
-      "name": "marketing-batch",
+      "id": "diffusion-video-pipeline",
+      "name": "diffusion-video-pipeline",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/marketing-batch/SKILL.md",
+      "path": "domains/media/skills/builtin/diffusion-video-pipeline/SKILL.md",
       "tags": [
-        "marketing",
-        "batch"
+        "diffusion",
+        "video",
+        "pipeline"
       ],
-      "description": "Prepare CSV or JSON rows for template-driven marketing videos and matching static covers, then review per-item rendering and QC evidence."
+      "description": "Route VideoCreator video-diffusion shots through enabled videoProviders such as kling-cli or comfyui-video-mcp. Plan keyframes, review drafts, import verified clips and animate a still plate when video generation is unavailable."
     },
     {
       "id": "game-godot-4",
@@ -612,58 +1315,135 @@
       "tags": [
         "game",
         "godot",
-        "4",
-        "gdscript"
+        "4"
       ],
-      "description": "Author and validate Godot 4.x / GDScript game workspaces, ingest immutable GLB models, and enforce strict headless vs graphical and export-template version boundaries."
+      "description": "Plan Godot 4.x games in GDScript, import immutable GLB assets, and verify logic, rendering, and optional exports."
+    },
+    {
+      "id": "marketing-batch",
+      "name": "marketing-batch",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/builtin/marketing-batch/SKILL.md",
+      "tags": [
+        "marketing",
+        "batch"
+      ],
+      "description": "Prepare CSV or JSON rows for template-driven marketing videos and matching static covers, then review per-item rendering and QC evidence."
     },
     {
       "id": "motion-poster",
       "name": "motion-poster",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/motion-poster/SKILL.md",
+      "path": "domains/media/skills/builtin/motion-poster/SKILL.md",
       "tags": [
         "motion",
         "poster"
       ],
-      "description": "Typeset static posters and covers, then adapt the composition into a kinetic poster with controlled imagery, transitions, and typography."
+      "description": "Select an aspect and 3x3 visual gallery, render a static master, then animate a kinetic poster with controlled typography and imagery."
+    },
+    {
+      "id": "narrative-storytelling",
+      "name": "narrative-storytelling",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/builtin/narrative-storytelling/SKILL.md",
+      "tags": [
+        "narrative",
+        "storytelling"
+      ],
+      "description": "Plan 60–180s fast-cut micro-narratives, myths, historical shorts and documentaries with a cold open, recurring props, multicolor captions and a silence-before-drop climax."
     },
     {
       "id": "product-promo",
       "name": "product-promo",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/product-promo/SKILL.md",
+      "path": "domains/media/skills/builtin/product-promo/SKILL.md",
       "tags": [
         "product",
         "promo"
       ],
-      "description": "Plan and render a three-act product launch promo with product imagery, feature proof, and a clear call to action."
+      "description": "Plan and render a three-act product launch promo with product imagery, feature proof, audio, and visual acceptance."
+    },
+    {
+      "id": "style-craft-stopmotion-hybrid",
+      "name": "style-craft-stopmotion-hybrid",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/styles/style-craft-stopmotion-hybrid/SKILL.md",
+      "tags": [
+        "style",
+        "craft",
+        "stopmotion",
+        "hybrid"
+      ],
+      "description": "Direct handmade stop motion from static material sheets and deterministic Remotion code. Use 24 fps on twos or threes, plan three layers of movement and review every exposure for registration and texture continuity."
+    },
+    {
+      "id": "style-guofeng-craft-macro",
+      "name": "style-guofeng-craft-macro",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/styles/style-guofeng-craft-macro/SKILL.md",
+      "tags": [
+        "style",
+        "guofeng",
+        "craft",
+        "macro"
+      ],
+      "description": "Direct traditional East Asian craft macro shots for video_diffusion. 用宣纸、瓷、绣、漆、木刻和剪纸的受力细节组织微距转场、首尾帧交接、同步拟音与书法后合成。"
+    },
+    {
+      "id": "style-papercraft-3d",
+      "name": "style-papercraft-3d",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/styles/style-papercraft-3d/SKILL.md",
+      "tags": [
+        "style",
+        "papercraft",
+        "3d"
+      ],
+      "description": "Build hinged pop-up books, folded cardstock sets and miniature paper mechanisms in VideoCreator video_code with Remotion, @remotion/three and Three.js 0.187. Works entirely from geometry without an image-generation API."
     },
     {
       "id": "tech-explainer",
       "name": "tech-explainer",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/tech-explainer/SKILL.md",
+      "path": "domains/media/skills/builtin/tech-explainer/SKILL.md",
       "tags": [
         "tech",
         "explainer"
       ],
-      "description": "Explain technical systems, algorithms, and code with paced chapters, animated diagrams, and synchronized narration."
+      "description": "Explain technical systems, algorithms, and natural science/knowledge topics with paced chapters, bespoke visual metaphors, Manim/SVG diagrams, and synchronized narration."
+    },
+    {
+      "id": "video-reference-replication",
+      "name": "video-reference-replication",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/media/skills/builtin/video-reference-replication/SKILL.md",
+      "tags": [
+        "reference",
+        "replication",
+        "video"
+      ],
+      "description": "Decompose an imported reference video into scene-cut segments, keyframes, visual tokens, and audio beat/ASR summaries, then guide dual-track replication across Remotion (Video-Code) and Kling/ComfyUI (Video-Diffusion) with sequence fidelity verification."
     },
     {
       "id": "ui-demo",
       "name": "ui-demo",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/ui-demo/SKILL.md",
+      "path": "domains/media/skills/builtin/ui-demo/SKILL.md",
       "tags": [
         "ui",
         "demo"
       ],
-      "description": "Capture real interface states and browser motion for readable, outcome-driven UI demonstrations."
+      "description": "Capture real interface states and browser motion, then frame the result as a readable, outcome-driven UI demonstration."
     },
     {
       "id": "videocreator-platform",
@@ -675,7 +1455,7 @@
         "videocreator",
         "platform"
       ],
-      "description": "Route external-agent creation across 3D modeling and studio stills, precision and diffusion imaging, programmatic and diffusion video, and Godot 4.x games through Gateway/domain MCPs or planned DAGs."
+      "description": "Route external-agent creation across 3D, precision and diffusion imaging, programmatic video, and Godot games through direct tools or planned DAGs."
     },
     {
       "id": "visual-qc-review",
@@ -688,52 +1468,20 @@
         "qc",
         "review"
       ],
-      "description": "Stateless multimodal contact-sheet review checklist for catching visual, layout, and timing defects."
+      "description": "Evidence-gated visual review for contact sheets, stills, and rendered motion; routes domain checks to on-demand rubrics."
     },
     {
       "id": "visual-series-designer",
       "name": "visual-series-designer",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/visual-series-designer/SKILL.md",
+      "path": "domains/media/skills/builtin/visual-series-designer/SKILL.md",
       "tags": [
         "visual",
         "series",
-        "cover",
-        "poster",
-        "static"
+        "designer"
       ],
-      "description": "Track A progressive designer for multi-page visual series, social cards, and covers with two-stage contact-sheet gating, role-isolated references, and exact HTML Safe-Zone typography."
-    },
-    {
-      "id": "cinematic-action-prompt",
-      "name": "cinematic-action-prompt",
-      "enabled": true,
-      "source": "builtin_preset",
-      "path": "domains/media/skills/cinematic-action-prompt/SKILL.md",
-      "tags": [
-        "cinematic",
-        "action",
-        "prompt",
-        "i2v",
-        "storyboard"
-      ],
-      "description": "Track B director skill for high-tension AI video, action, and epic short films using 3-block prompt compilation, 6-level impact macros across 5 skins, and locked-camera fast-slow-fast tension-keyframe I2V."
-    },
-    {
-      "id": "narrative-storytelling",
-      "name": "narrative-storytelling",
-      "enabled": true,
-      "source": "builtin_preset",
-      "path": "domains/media/skills/narrative-storytelling/SKILL.md",
-      "tags": [
-        "narrative",
-        "storytelling",
-        "fast-cut",
-        "beat-sync",
-        "cinema-subtitles"
-      ],
-      "description": "Director skill for 60-180s fast-cut micro-narrative short films with 6s Cold Open hooks, scene-reference-first workflow, multi-color cinema_clean subtitles, prop continuity, and silence-before-drop climax rhythm."
+      "description": "Design coherent static visual series, covers, editorial cards, and social carousels from raw text or photos. Triggers: \"做一套系列海报\", \"九宫格视觉\", \"social carousel\", \"cover series\". Do not use for multi-shot video timelines or high-motion action storyboards; does not publish to social platforms."
     }
   ],
   "assetPacks": [
@@ -778,55 +1526,107 @@
       "priority": 100,
       "licenseNote": "Per-project MIT / Apache-2.0 / Public-Demo-Attribution (see catalog.json)",
       "notes": "Curated Top 40 cross-platform engineering showcase library. Project directories under domains/media/presets/library/*/ are optional local installs."
+    },
+    {
+      "id": "builtin-methodology-packs",
+      "name": "Opt-in Prompt Methodology Packs (Cinematic Motion & Static Visual)",
+      "enabled": false,
+      "source": "builtin_presets",
+      "rootPath": "domains/media/presets/methodology-packs",
+      "categories": [
+        "methodology-packs"
+      ],
+      "priority": 50,
+      "licenseNote": "MIT (repository-authored methodology reference JSONs)",
+      "notes": "Optional methodology catalogs (impact-macros, camera-and-physics, safety-protocols, tension-i2v-patterns, anti-collapse, layout-skeletons, series-quotas) kept off by default so baseline prompts stay style-neutral."
     }
   ],
-  "promptPacks": [],
   "workers": {
     "enabled": false,
     "notes": "Optional pluggable worker orchestration. Keep disabled when external MCP brains author shots directly.",
     "executors": {
       "codex-cli": {
-        "enabled": true,
         "kind": "codex_cli",
+        "enabled": true,
         "binary": "codex",
-        "extraArgs": [],
-        "effort": "max",
-        "tier": "balanced",
-        "maxConcurrency": 2,
-        "capabilities": [],
-        "recommendedRoles": [],
-        "notes": ""
-      },
-      "claude-cli": {
-        "enabled": true,
-        "kind": "claude_cli",
-        "binary": "claude",
-        "extraArgs": [],
-        "effort": "max",
-        "tier": "balanced",
-        "maxConcurrency": 2,
-        "capabilities": [],
-        "recommendedRoles": [],
-        "notes": ""
-      },
-      "gemini-cli": {
-        "enabled": true,
-        "kind": "gemini_cli",
-        "binary": "gemini",
-        "extraArgs": [],
-        "tier": "balanced",
-        "maxConcurrency": 2,
-        "capabilities": [],
-        "recommendedRoles": [],
-        "notes": ""
-      },
-      "agy-cli": {
-        "enabled": true,
-        "kind": "agy_cli",
-        "binary": "agy",
+        "currentModel": null,
+        "currentEffort": "max",
         "extraArgs": [],
         "effort": "max",
         "tier": "high",
+        "maxConcurrency": 6,
+        "capabilities": [
+          "multimodal",
+          "director",
+          "visual_reviewer",
+          "remotion_tsx",
+          "complex_3d"
+        ],
+        "recommendedRoles": [
+          "director",
+          "visual_reviewer",
+          "shot_coder",
+          "template_filler",
+          "blender_scene_coder"
+        ],
+        "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
+      },
+      "claude-cli": {
+        "kind": "claude_cli",
+        "enabled": true,
+        "binary": "claude",
+        "currentModel": null,
+        "currentEffort": "max",
+        "extraArgs": [],
+        "effort": "max",
+        "tier": "high",
+        "maxConcurrency": 4,
+        "capabilities": [
+          "multimodal",
+          "director",
+          "visual_reviewer",
+          "remotion_tsx"
+        ],
+        "recommendedRoles": [
+          "director",
+          "visual_reviewer",
+          "shot_coder",
+          "template_filler",
+          "blender_scene_coder"
+        ],
+        "notes": "Claude Code CLI adapter (per-session --model / --effort; strict Zero-MCP)."
+      },
+      "agy-cli": {
+        "kind": "agy_cli",
+        "enabled": true,
+        "binary": "agy",
+        "currentModel": null,
+        "currentEffort": "xhigh",
+        "extraArgs": [],
+        "effort": "xhigh",
+        "tier": "high",
+        "maxConcurrency": 2,
+        "capabilities": [
+          "multimodal",
+          "director",
+          "visual_reviewer",
+          "remotion_tsx"
+        ],
+        "recommendedRoles": [
+          "director",
+          "visual_reviewer",
+          "shot_coder",
+          "template_filler",
+          "blender_scene_coder"
+        ],
+        "notes": "Antigravity CLI multimodal adapter (per-session --model / inline Zero-MCP settings)."
+      },
+      "builtin-api": {
+        "kind": "builtin_api",
+        "enabled": false,
+        "currentModel": null,
+        "extraArgs": [],
+        "tier": "balanced",
         "maxConcurrency": 2,
         "capabilities": [
           "multimodal",
@@ -837,38 +1637,99 @@
           "director",
           "visual_reviewer"
         ],
-        "notes": "Antigravity CLI multimodal executor for Director and Visual Reviewer slots."
+        "notes": "Optional OpenAI-compatible / Anthropic Messages HTTP API executor. Store secrets in .env and enable via Option B approval."
       },
       "deterministic-local": {
-        "enabled": true,
         "kind": "deterministic_local",
+        "enabled": true,
+        "currentModel": "deterministic-local",
+        "modelFamily": "deterministic",
         "extraArgs": [],
         "tier": "balanced",
         "maxConcurrency": 2,
         "capabilities": [],
         "recommendedRoles": [],
-        "notes": ""
+        "notes": "",
+        "model": "deterministic-local"
       }
     },
     "slots": {
       "director": {
         "enabled": true,
-        "primary": "agy-cli",
-        "fallback": "codex-cli",
-        "candidates": [
+        "primary": "codex-cli",
+        "primaryCandidateId": "codex-cli",
+        "fallback": "agy-cli",
+        "fallbackCandidateId": "agy-cli",
+        "adapters": [
           {
-            "executorId": "agy-cli",
-            "enabled": true,
-            "priority": 100,
-            "notes": "Antigravity CLI multimodal creative director"
-          },
-          {
+            "candidateId": "codex-cli",
             "executorId": "codex-cli",
             "enabled": true,
-            "priority": 90,
-            "notes": "Codex CLI structured planning and spec refinement director"
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI structured planning and spec refinement director",
+            "effort": "max"
+          },
+          {
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI multimodal creative director",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI creative director",
+            "effort": "max"
           }
         ],
+        "candidates": [
+          {
+            "candidateId": "codex-cli",
+            "executorId": "codex-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI structured planning and spec refinement director",
+            "effort": "max"
+          },
+          {
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI multimodal creative director",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI creative director",
+            "effort": "max"
+          }
+        ],
+        "lastUsed": {
+          "adapterId": "codex-cli",
+          "candidateId": "codex-cli",
+          "model": null,
+          "effort": "max"
+        },
         "maxConcurrency": 1,
         "timeoutSec": 180,
         "maxRetries": 1,
@@ -882,22 +1743,78 @@
       },
       "template_filler": {
         "enabled": true,
-        "primary": "deterministic-local",
-        "fallback": "deterministic-local",
-        "candidates": [
+        "primary": "codex-cli",
+        "primaryCandidateId": "codex-cli",
+        "adapters": [
           {
-            "executorId": "deterministic-local",
+            "candidateId": "codex-cli",
+            "executorId": "codex-cli",
             "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
             "priority": 100,
-            "notes": "Deterministic local template props filler"
+            "notes": "Codex CLI template props filler",
+            "effort": "max"
           },
           {
-            "executorId": "codex-cli",
-            "enabled": false,
-            "priority": 90,
-            "notes": "Optional Codex CLI template props filler (enable via Option B)"
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI template props filler",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI template props filler",
+            "effort": "max"
           }
         ],
+        "candidates": [
+          {
+            "candidateId": "codex-cli",
+            "executorId": "codex-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI template props filler",
+            "effort": "max"
+          },
+          {
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI template props filler",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI template props filler",
+            "effort": "max"
+          }
+        ],
+        "lastUsed": {
+          "adapterId": "codex-cli",
+          "candidateId": "codex-cli",
+          "model": null,
+          "effort": "max"
+        },
         "maxConcurrency": 4,
         "timeoutSec": 180,
         "maxRetries": 1,
@@ -909,28 +1826,78 @@
       },
       "shot_coder": {
         "enabled": true,
-        "primary": "deterministic-local",
-        "fallback": "deterministic-local",
-        "candidates": [
+        "primary": "codex-cli",
+        "primaryCandidateId": "codex-cli",
+        "adapters": [
           {
-            "executorId": "deterministic-local",
-            "enabled": true,
-            "priority": 100,
-            "notes": "Default deterministic local fallback shot coder"
-          },
-          {
+            "candidateId": "codex-cli",
             "executorId": "codex-cli",
-            "enabled": false,
-            "priority": 95,
-            "notes": "Optional Codex CLI parallel Remotion TSX shot coder (enable via Option B)"
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI parallel Remotion TSX shot coder",
+            "effort": "max"
           },
           {
+            "candidateId": "agy-cli",
             "executorId": "agy-cli",
-            "enabled": false,
-            "priority": 85,
-            "notes": "Optional Antigravity CLI shot coder (enable via Option B)"
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI shot coder",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI shot coder",
+            "effort": "max"
           }
         ],
+        "candidates": [
+          {
+            "candidateId": "codex-cli",
+            "executorId": "codex-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI parallel Remotion TSX shot coder",
+            "effort": "max"
+          },
+          {
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI shot coder",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI shot coder",
+            "effort": "max"
+          }
+        ],
+        "lastUsed": {
+          "adapterId": "codex-cli",
+          "candidateId": "codex-cli",
+          "model": null,
+          "effort": "max"
+        },
         "maxConcurrency": 4,
         "timeoutSec": 180,
         "maxRetries": 1,
@@ -943,23 +1910,82 @@
       "visual_reviewer": {
         "enabled": true,
         "primary": "agy-cli",
+        "primaryCandidateId": "agy-cli",
         "fallback": "codex-cli",
-        "candidates": [
+        "fallbackCandidateId": "codex-cli",
+        "adapters": [
           {
-            "executorId": "agy-cli",
-            "enabled": true,
-            "priority": 100,
-            "notes": "Antigravity CLI multimodal visual reviewer"
-          },
-          {
+            "candidateId": "codex-cli",
             "executorId": "codex-cli",
             "enabled": true,
-            "priority": 90,
-            "notes": "Codex CLI multimodal visual reviewer with image attachments"
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI multimodal visual reviewer with image attachments",
+            "effort": "max"
+          },
+          {
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI multimodal visual reviewer",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI multimodal visual reviewer",
+            "effort": "max"
           }
         ],
+        "candidates": [
+          {
+            "candidateId": "codex-cli",
+            "executorId": "codex-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI multimodal visual reviewer with image attachments",
+            "effort": "max"
+          },
+          {
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI multimodal visual reviewer",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI multimodal visual reviewer",
+            "effort": "max"
+          }
+        ],
+        "lastUsed": {
+          "adapterId": "agy-cli",
+          "candidateId": "agy-cli",
+          "model": null,
+          "effort": "xhigh"
+        },
         "maxConcurrency": 1,
         "requiresMultimodal": true,
+        "heterogeneousPolicy": "warn_same_family",
         "timeoutSec": 180,
         "maxRetries": 1,
         "skills": [
@@ -970,21 +1996,77 @@
       "blender_scene_coder": {
         "enabled": true,
         "primary": "codex-cli",
-        "fallback": "agy-cli",
-        "candidates": [
+        "primaryCandidateId": "codex-cli",
+        "adapters": [
           {
+            "candidateId": "codex-cli",
             "executorId": "codex-cli",
             "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
             "priority": 100,
-            "notes": "Codex CLI parallel Blender 5.3+ scene script coder"
+            "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
+            "effort": "max"
           },
           {
+            "candidateId": "agy-cli",
             "executorId": "agy-cli",
             "enabled": true,
-            "priority": 90,
-            "notes": "Antigravity CLI fallback Blender scene coder"
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI Blender scene coder",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI Blender scene coder",
+            "effort": "max"
           }
         ],
+        "candidates": [
+          {
+            "candidateId": "codex-cli",
+            "executorId": "codex-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
+            "effort": "max"
+          },
+          {
+            "candidateId": "agy-cli",
+            "executorId": "agy-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "xhigh",
+            "priority": 100,
+            "notes": "Antigravity CLI Blender scene coder",
+            "effort": "xhigh"
+          },
+          {
+            "candidateId": "claude-cli",
+            "executorId": "claude-cli",
+            "enabled": true,
+            "currentModel": null,
+            "currentEffort": "max",
+            "priority": 100,
+            "notes": "Claude Code CLI Blender scene coder",
+            "effort": "max"
+          }
+        ],
+        "lastUsed": {
+          "adapterId": "codex-cli",
+          "candidateId": "codex-cli",
+          "model": null,
+          "effort": "max"
+        },
         "maxConcurrency": 4,
         "timeoutSec": 240,
         "maxRetries": 1,
@@ -993,6 +2075,115 @@
         ],
         "mcps": []
       }
+    }
+  },
+  "executors": {
+    "codex-cli": {
+      "kind": "codex_cli",
+      "enabled": true,
+      "binary": "codex",
+      "currentModel": null,
+      "currentEffort": "max",
+      "extraArgs": [],
+      "effort": "max",
+      "tier": "high",
+      "maxConcurrency": 6,
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer",
+        "remotion_tsx",
+        "complex_3d"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer",
+        "shot_coder",
+        "template_filler",
+        "blender_scene_coder"
+      ],
+      "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
+    },
+    "claude-cli": {
+      "kind": "claude_cli",
+      "enabled": true,
+      "binary": "claude",
+      "currentModel": null,
+      "currentEffort": "max",
+      "extraArgs": [],
+      "effort": "max",
+      "tier": "high",
+      "maxConcurrency": 4,
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer",
+        "remotion_tsx"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer",
+        "shot_coder",
+        "template_filler",
+        "blender_scene_coder"
+      ],
+      "notes": "Claude Code CLI adapter (per-session --model / --effort; strict Zero-MCP)."
+    },
+    "agy-cli": {
+      "kind": "agy_cli",
+      "enabled": true,
+      "binary": "agy",
+      "currentModel": null,
+      "currentEffort": "xhigh",
+      "extraArgs": [],
+      "effort": "xhigh",
+      "tier": "high",
+      "maxConcurrency": 2,
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer",
+        "remotion_tsx"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer",
+        "shot_coder",
+        "template_filler",
+        "blender_scene_coder"
+      ],
+      "notes": "Antigravity CLI multimodal adapter (per-session --model / inline Zero-MCP settings)."
+    },
+    "builtin-api": {
+      "kind": "builtin_api",
+      "enabled": false,
+      "currentModel": null,
+      "extraArgs": [],
+      "tier": "balanced",
+      "maxConcurrency": 2,
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer"
+      ],
+      "notes": "Optional OpenAI-compatible / Anthropic Messages HTTP API executor. Store secrets in .env and enable via Option B approval."
+    },
+    "deterministic-local": {
+      "kind": "deterministic_local",
+      "enabled": true,
+      "currentModel": "deterministic-local",
+      "modelFamily": "deterministic",
+      "extraArgs": [],
+      "tier": "balanced",
+      "maxConcurrency": 2,
+      "capabilities": [],
+      "recommendedRoles": [],
+      "notes": "",
+      "model": "deterministic-local"
     }
   }
 }

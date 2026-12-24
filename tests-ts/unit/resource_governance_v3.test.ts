@@ -207,7 +207,10 @@ describe("Domain-first v3 plugin registry governance", () => {
     expect(baseRaw.diffusionProviders).toBeUndefined();
     expect(baseRaw.tools).toBeUndefined();
 
-    const snapshot = loadOrCreatePluginRegistry(REPO_ROOT, undefined, { skipProbes: true });
+    const tmpCfgRoot = makeTempDir();
+    const isolatedCfg = path.join(tmpCfgRoot, "agentforge.plugins.json");
+    fs.copyFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), isolatedCfg);
+    const snapshot = loadOrCreatePluginRegistry(tmpCfgRoot, isolatedCfg, { skipProbes: true });
     expect(snapshot.config.schemaVersion).toBe(3);
     expect(snapshot.config.imageProviders.map((p) => p.id)).toEqual([
       "external-brain-image-gen",
@@ -222,22 +225,18 @@ describe("Domain-first v3 plugin registry governance", () => {
     expect(snapshot.config.browserCapture.map((t) => t.id).sort()).toEqual(["chromium"]);
     expect(snapshot.config.audioTools.some((t) => t.id === "kokoro-local")).toBe(true);
     expect(snapshot.config.engines.some((e) => e.id === "sculta-3d-companion")).toBe(false);
-    // Unadapted L0 stubs and optional opt-in Layer-2A drivers are excluded from default pools.
-    for (const stubId of [
-      "playwright-mcp",
-      "imagemagick",
-      "yt-dlp",
-      "sox",
-      "python-audio",
-      "asr-whisper",
-    ]) {
-      expect(
-        [
-          ...snapshot.config.browserCapture,
-          ...snapshot.config.audioTools,
-          ...snapshot.config.mediaTools,
-        ].some((t) => t.id === stubId),
-      ).toBe(false);
+    // Truly unadapted L0 stubs are excluded from default pools.
+    const allDefaultTools = [
+      ...snapshot.config.browserCapture,
+      ...snapshot.config.audioTools,
+      ...snapshot.config.mediaTools,
+    ];
+    for (const stubId of ["playwright-mcp", "yt-dlp", "python-audio"]) {
+      expect(allDefaultTools.some((t) => t.id === stubId)).toBe(false);
+    }
+    // Adapted optional Layer-2A drivers are explicitly listed with enabled: false (Option B governed).
+    for (const optInId of ["imagemagick", "sox", "asr-whisper"]) {
+      expect(allDefaultTools.some((t) => t.id === optInId && t.enabled === false)).toBe(true);
     }
   });
 

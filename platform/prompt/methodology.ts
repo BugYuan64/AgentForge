@@ -4,6 +4,8 @@ import {
   type EnrichmentDimension,
   EnrichmentDimensionSchema,
   type EnrichmentDimensionScore,
+  type EntryClarityDimension,
+  EntryClarityDimensionSchema,
   type GamePromptSpec,
   type ImagePromptSpec,
   type MetaPromptBrief,
@@ -11,6 +13,8 @@ import {
   type ModelingPromptSpec,
   type ProjectBible,
   ProjectBibleSchema,
+  type PromptEntryAssessment,
+  PromptEntryAssessmentSchema,
   type PromptGateMode,
   type PromptGateVerdict,
   PromptGateVerdictSchema,
@@ -19,26 +23,31 @@ import {
   type ShotPromptSpec,
   type VideoPromptSpec,
 } from "../contracts/prompt.js";
-import {
-  type StylePackSpec,
-  StylePackSpecSchema,
-  type UserStylePack,
-  UserStylePackSchema,
-} from "../contracts/stylePack.js";
 import { hasAntiLeakageClause, lintPromptSpec } from "./linter.js";
 
 const DIMENSION_PASS_SCORE = 60;
 const DIMENSION_HARD_FLOOR = 40;
-const MAX_WORLD_MEDIUM_LENGTH = 600;
-const MAX_ACCENT_RULE_LENGTH = 240;
-const MAX_LIGHTING_AND_LENS_LENGTH = 800;
-const MAX_SOUND_PALETTE_LENGTH = 300;
-const MAX_BIBLE_NOTES_LENGTH = 1200;
-const MAX_FORBIDDEN_PATTERNS = 32;
-const MAX_FORBIDDEN_PATTERN_LENGTH = 160;
 
 const CONCRETE_STYLE_CUE_RE =
-  /\b(?:film(?:ic)?|grain(?:y)?|agx|watercolou?r|ink|oil(?: paint(?:ing)?)?|ceramic|brushed|roughness|sss|pbr|metalness|backlight(?:ing)?|rim[- ]light(?:ing)?|chiaroscuro|matte|glossy|pixel[- ]art|low[- ]poly|cel[- ]shad(?:ed|ing)|bokeh|halation|claymation|stop[- ]motion)\b|宋画|宣纸|水墨|青绿|胶片|磨砂|颗粒|逆光|拉丝|粗糙度|次表面|厚涂|写实|赛博|[粘黏]土|定格/gi;
+  /\b(?:film(?:ic)?|grain(?:y)?|agx|watercolou?r|ink|oil(?: paint(?:ing)?)?|ceramic|brushed|roughness|sss|pbr|metalness|backlight(?:ing)?|rim[- ]light(?:ing)?|chiaroscuro|matte|glossy|pixel[- ]art|low[- ]poly|cel[- ]shad(?:ed|ing)|bokeh|halation|claymation|stop[- ]motion|papercraft|origami|editorial|documentary|cyberpunk|ghibli|shinkai|pixar|minimalist|keynote|anime|manga|miniature|diorama|woodblock|ukiyo-?e|noir)\b|宋画|国风|宣纸|老绢|水墨|青绿|工笔|胶片|磨砂|颗粒|逆光|拉丝|粗糙度|次表面|厚涂|写实|赛博|[粘黏]土|定格|剪纸|折纸|微缩|手绘|水彩|油画|版画|扁平|插画|皮克斯|宫崎骏|新海诚|复古港片|港片|纪实|极简|波普|赛璐珞|像素|低多边形|3D渲染/gi;
+
+const COLOR_AND_LIGHT_CLARITY_RE =
+  /#[0-9a-fA-F]{6}\b|\b(?:palette|warm|cool|amber|indigo|teal|ochre|slate|crimson|gold|vermilion|monochrome|pastel|contrast|shadow|highlight|key[- ]?light|rim[- ]?light|backlight|overcast|golden[- ]?hour|moonlight|chiaroscuro|volumetric|neon|\d{4}\s*k)\b|暖金|黛青|冷蓝|青绿|琥珀|朱红|墨绿|莫兰迪|黑白|高反差|低反差|暗部|低饱和|高饱和|撞色|冷暖|色温|色调|配色|金粉|逆光|侧光|轮廓光|体积光|丁达尔|霓虹|晨光|黄昏|夜景|柔光|硬光|三点布光/i;
+
+const CAMERA_AND_COMP_CLARITY_RE =
+  /\b(?:\d{2,3}\s*mm|wide|medium|close[- ]?up|macro|telephoto|eye[- ]?level|low[- ]?angle|high[- ]?angle|top[- ]?down|overhead|bird['’]?s[- ]?eye|dolly|orbit|crane|pan|tilt|handheld|tracking|bokeh|shallow|depth[- ]?of[- ]?field|foreground|midground|background|fg|mg|bg|framing|composition|negative[- ]?space)\b|特写|近景|中景|全景|远景|航拍|俯拍|仰拍|俯瞰|平视|过肩|跟拍|慢推|推镜|拉远|拉镜|环绕|摇镜|一镜到底|景深|虚化|构图|前景|中景|背景|留白|长卷|焦段|微距/i;
+
+const STRUCTURE_AND_PACING_CLARITY_RE =
+  /\b(?:\d+\s*(?:s|sec|secs|seconds|min|mins|shots?|scenes?|acts?)|storyboard|three[- ]?act|hook|climax|payoff|montage|fast[- ]?cut|slow[- ]?mo|freeze|pacing|rhythm|cadence|transition|outro|intro)\b|\d+\s*(?:秒|分钟|镜|幕|个场景)|分镜|三幕|开场|引子|转折|高潮|结尾|片尾|前静后爆|快切|慢镜|定格|卡点|节拍|节奏|呼吸感|转场|蒙太奇|片头/i;
+
+const DELIVERY_AND_CONSTRAINTS_CLARITY_RE =
+  /\b(?:\d+:\d+|\d+\s*fps|vertical|portrait|landscape|subtitle|caption|voiceover|narration|bgm|foley|sfx|must\s+not|never|avoid|without|no\s+text)\b|竖屏|横屏|方屏|字幕|文案|标题|旁白|口播|配音|配乐|拟音|鼓点|古琴|无台词|纯音乐|禁止|不要|严禁|避免|切忌|必须包含|保留|「[^」]+」|“[^”]+”|"[^"]+"/i;
+
+const PROHIBITION_CLAUSE_RE =
+  /(?:禁止|严禁|不要|避免|切忌|绝不|must\s+not|never|avoid|do\s+not|without|no\s+(?:text|watermark|neon|ui|cards?))/i;
+
+const GENERIC_FILLER_STRIP_RE =
+  /做一个|制作一个|生成一段|写一个|帮我做|请做|宣传片|短视频|视频|海报|画面|作品|风格(?:的)?|质感(?:的)?|电影感|高级感|高级一点|节奏明快|适合抖音传播|赛博|写实|make\s+a|create\s+a|generate\s+a|design\s+a|promo|video|poster|cinematic|high[- ]?end|style/gi;
 
 const DEEP_SURFACE_OR_OPTICAL_CRAFT_RE =
   /\b(?:brushed|weathered|matte|satin|grain\w*|rough\w*|worn|patina|bevel\w*|translucen\w*|sss|bokeh|halation|agx|filmic|vignett\w*|fib(?:er|re|rous)\w*|brushstroke\w*|oxidation|scratch\w*|dust\w*|moisture|mist\w*|spray|briny|rim|practical|gobo|volumetric|\d{4}\s*k)\b|做旧|颗粒|磨砂|氧化|划痕|纤维|肌理|晕染|漫反射|粗糙度|次表面|辉光|暗角|体积光|逆光|轮廓光/i;
@@ -48,6 +57,12 @@ const PBR_MATERIAL_CUE_RE =
 
 const LOOKDEV_LIGHTING_CUE_RE =
   /\b(?:agx|filmic|hdri|(?:three|3)[- ]point|contact[- ]shadows?|rim[- ]light|key[- ]to[- ]fill)\b|三点布光|接触阴影|轮廓光/i;
+
+const MODELING_STRUCTURE_AND_VIEW_RE =
+  /\b(?:assembly|exploded|turntable|orthographic|ortho|blueprint|cross[- ]section|cutaway|front|side|top|three[- ]quarter|silhouette|chamfer|bevel|fillet|manifold|watertight|pivot|rig|animation|lod\d*)\b|装配|爆炸图|转台|正交|三视图|蓝图|剖面|切面|轮廓|倒角|圆角|水密|流形|枢轴|绑定|骨骼|多细节层次/i;
+
+const MODELING_DELIVERY_AND_CONSTRAINTS_RE =
+  /\b(?:\d+(?:\.\d+)?\s*(?:mm|cm|m)\b|tolerance|watertight|manifold|polycount|tris?|triangles?|quads?|uv|texel|glb|gltf|fbx|obj|stl|ply|usd|usdz|svg|blend|godot|three\.?js|draco|collision|meshopt)\b|毫米|公差|水密|流形|面数|三角面|四边面|贴图分辨率|法线|导出|碰撞体|减面|三视图|CAD/i;
 
 const IMAGE_OPTICS_OR_ANGLE_RE =
   /\b(?:\d{2,3}\s*mm|wide|medium|close[- ]?up|macro|telephoto|eye[- ]?level|low[- ]?angle|high[- ]?angle|top[- ]?down|overhead|bird['’]?s[- ]?eye|three[- ]?quarter|isometric|orthographic|perspective|depth[- ]?of[- ]?field|shallow|bokeh|rule[- ]?of[- ]?thirds|foreground|midground|background|framing|angle)\b/i;
@@ -62,18 +77,20 @@ export interface EnrichmentEvaluationOptions {
   now?: string;
   requirePerSceneReference?: boolean;
   allowCodeOnlyExemption?: boolean;
-  stylePack?: UserStylePack | StylePackSpec;
 }
 
 export interface MetaPromptExpansionContract {
   neutralBaseline: boolean;
   entryMode: "ideation_then_refine" | "direct_refine";
+  entryAssessment: PromptEntryAssessment;
+  recommendedIdeationMode: PromptEntryAssessment["recommendedMode"];
+  proposalCountRange: [3, 4] | [3, 6];
+  preservedUserConstraints: string[];
   appliedStyleOrigin: string;
   userStyleNotes?: string;
   requiredDimensions: EnrichmentDimension[];
   systemChecklist: string[];
   targetSchemaHints: Record<string, unknown>;
-  userStyleOverlay?: UserStylePack;
 }
 
 function clampScore(value: number): number {
@@ -102,63 +119,6 @@ function hasAntiDriftGuardrails(spec: PromptSpecInput, bible: ProjectBible | und
   return [spec.antiDriftNegatives, bible?.antiDriftNegatives, bible?.forbiddenPatterns].some(
     (entries) => entries?.some((entry) => Boolean(nonEmpty(entry))),
   );
-}
-
-function fitPartsWithinLimit(
-  rawParts: ReadonlyArray<string | undefined>,
-  limit: number,
-  separator: string,
-): string {
-  const parts = rawParts
-    .map((item) => item?.trim())
-    .filter((item): item is string => Boolean(item));
-  if (!parts.length || limit <= 0) return "";
-  const full = parts.join(separator);
-  if (full.length <= limit) return full;
-
-  const sepOverhead = separator.length * (parts.length - 1);
-  const contentBudget = limit - sepOverhead;
-  if (contentBudget < parts.length * 8) {
-    return safeTruncate(full, limit);
-  }
-
-  const caps = new Array<number>(parts.length).fill(0);
-  const remaining = new Set<number>(parts.map((_, idx) => idx));
-  let budgetLeft = contentBudget;
-  let changed = true;
-  while (changed && remaining.size > 0) {
-    changed = false;
-    const share = Math.floor(budgetLeft / remaining.size);
-    for (const idx of [...remaining]) {
-      const len = parts[idx]!.length;
-      if (len <= share) {
-        caps[idx] = len;
-        budgetLeft -= len;
-        remaining.delete(idx);
-        changed = true;
-      }
-    }
-  }
-  if (remaining.size > 0) {
-    const baseCap = Math.floor(budgetLeft / remaining.size);
-    let extra = budgetLeft - baseCap * remaining.size;
-    for (const idx of remaining) {
-      caps[idx] = baseCap + (extra > 0 ? 1 : 0);
-      if (extra > 0) extra -= 1;
-    }
-  }
-  const fitted = parts.map((part, idx) => safeTruncate(part, caps[idx]!).trimEnd()).join(separator);
-  return safeTruncate(fitted, limit);
-}
-
-function normalizeUserStylePack(
-  stylePack?: UserStylePack | StylePackSpec,
-): UserStylePack | undefined {
-  if (!stylePack) return undefined;
-  const hasOrigin = "origin" in stylePack && stylePack.origin !== undefined;
-  if (hasOrigin) return UserStylePackSchema.parse(stylePack);
-  const parsed = StylePackSpecSchema.parse(stylePack);
-  return UserStylePackSchema.parse({ ...parsed, origin: "user_supplied" });
 }
 
 function makeDimension(
@@ -1501,254 +1461,6 @@ export function createNeutralStyleBaseline(): ProjectBible {
   return ProjectBibleSchema.parse({ genreGrammar: [] });
 }
 
-export function summarizeStylePackDirectives(stylePack: UserStylePack | StylePackSpec): string {
-  const pack = normalizeUserStylePack(stylePack)!;
-  const lines: string[] = [
-    `## Style Pack: ${pack.name} (${pack.id})`,
-    `- Subdomain: ${pack.subdomain} | Origin: ${pack.origin} | Summary: ${pack.oneLiner}`,
-  ];
-
-  const visualLines = [
-    `medium: ${pack.visualRules.medium}`,
-    nonEmpty(pack.visualRules.surfaceFinish)
-      ? `surfaceFinish: ${pack.visualRules.surfaceFinish!.trim()}`
-      : undefined,
-    `paletteStrategy: ${pack.visualRules.paletteStrategy}`,
-    `lightingStrategy: ${pack.visualRules.lightingStrategy}`,
-    nonEmpty(pack.visualRules.safeMargins)
-      ? `safeMargins: ${pack.visualRules.safeMargins!.trim()}`
-      : undefined,
-    nonEmpty(pack.visualRules.negativeSpaceRatio)
-      ? `negativeSpaceRatio: ${pack.visualRules.negativeSpaceRatio!.trim()}`
-      : undefined,
-  ].filter((item): item is string => Boolean(item));
-  lines.push(`- Visual rules: ${visualLines.join("; ")}`);
-
-  const cameraLines = [
-    nonEmpty(pack.cameraRules.defaultLens)
-      ? `defaultLens: ${pack.cameraRules.defaultLens!.trim()}`
-      : undefined,
-    nonEmpty(pack.cameraRules.angleRange)
-      ? `angleRange: ${pack.cameraRules.angleRange!.trim()}`
-      : undefined,
-    pack.cameraRules.allowedMoves.length > 0
-      ? `allowedMoves: [${pack.cameraRules.allowedMoves.join(", ")}]`
-      : undefined,
-    `noZoomCuts: ${pack.cameraRules.noZoomCuts}`,
-    nonEmpty(pack.cameraRules.heroMinFrameShare)
-      ? `heroMinFrameShare: ${pack.cameraRules.heroMinFrameShare!.trim()}`
-      : undefined,
-    nonEmpty(pack.cameraRules.transitionGrammar)
-      ? `transitionGrammar: ${pack.cameraRules.transitionGrammar!.trim()}`
-      : undefined,
-  ].filter((item): item is string => Boolean(item));
-  if (cameraLines.length) lines.push(`- Camera rules: ${cameraLines.join("; ")}`);
-
-  const pacingLines = [
-    `defaultFps: ${pack.pacingRules.defaultFps}`,
-    `stepOnFrames: ${pack.pacingRules.stepOnFrames}`,
-    pack.pacingRules.typicalDurationSec
-      ? `typicalDurationSec: ${pack.pacingRules.typicalDurationSec[0]}-${pack.pacingRules.typicalDurationSec[1]}s`
-      : undefined,
-    `maxStaticHoldSec: ${pack.pacingRules.maxStaticHoldSec}s`,
-    pack.pacingRules.maxNarrationShare !== undefined
-      ? `maxNarrationShare: ${pack.pacingRules.maxNarrationShare}`
-      : undefined,
-    `minActiveMotionLayers: ${pack.pacingRules.minActiveMotionLayers}`,
-    pack.pacingRules.beatRules.length > 0
-      ? `beatRules: ${pack.pacingRules.beatRules.join(" | ")}`
-      : undefined,
-  ].filter((item): item is string => Boolean(item));
-  lines.push(`- Pacing rules: ${pacingLines.join("; ")}`);
-
-  const audioLines = [
-    nonEmpty(pack.audioProfile.musicRole)
-      ? `musicRole: ${pack.audioProfile.musicRole!.trim()}`
-      : undefined,
-    pack.audioProfile.foleyFocus.length > 0
-      ? `foleyFocus: [${pack.audioProfile.foleyFocus.join(", ")}]`
-      : undefined,
-    pack.audioProfile.preDropSilenceSec
-      ? `preDropSilenceSec: ${pack.audioProfile.preDropSilenceSec[0]}-${pack.audioProfile.preDropSilenceSec[1]}s`
-      : undefined,
-    nonEmpty(pack.audioProfile.narrationRateLimit)
-      ? `narrationRateLimit: ${pack.audioProfile.narrationRateLimit!.trim()}`
-      : undefined,
-  ].filter((item): item is string => Boolean(item));
-  if (audioLines.length) lines.push(`- Audio profile: ${audioLines.join("; ")}`);
-
-  if (pack.transitions.length > 0) {
-    lines.push("- Transitions:");
-    for (const tr of pack.transitions) {
-      const details = [
-        `trigger=${tr.trigger}`,
-        tr.steps.length ? `steps=[${tr.steps.join(" -> ")}]` : undefined,
-        nonEmpty(tr.skipWhen) ? `skipWhen=${tr.skipWhen!.trim()}` : undefined,
-      ].filter(Boolean);
-      lines.push(`  - ${tr.label} (${tr.id}): ${details.join("; ")}`);
-    }
-  }
-  if (pack.promptDirectives.length > 0) {
-    lines.push(`- Prompt directives: ${pack.promptDirectives.join(" | ")}`);
-  }
-  if (pack.bannedPatterns.length > 0) {
-    lines.push(`- Banned patterns: ${pack.bannedPatterns.join("; ")}`);
-  }
-  if (pack.verificationChecks.length > 0) {
-    lines.push(`- Verification checks: ${pack.verificationChecks.join(" | ")}`);
-  }
-
-  return lines.join("\n");
-}
-
-export function applyUserStylePack(
-  bible: ProjectBible | undefined,
-  stylePack?: UserStylePack | StylePackSpec,
-): ProjectBible {
-  const base = bible ? ProjectBibleSchema.parse(bible) : createNeutralStyleBaseline();
-  if (!stylePack) return base;
-  const pack = normalizeUserStylePack(stylePack)!;
-
-  const seenBans = new Set((base.forbiddenPatterns ?? []).map((item) => item.toLowerCase()));
-  const mergedBans: string[] = [...(base.forbiddenPatterns ?? [])];
-  for (const ban of pack.bannedPatterns) {
-    const trimmed = safeTruncate(ban.trim(), MAX_FORBIDDEN_PATTERN_LENGTH);
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (seenBans.has(key)) continue;
-    if (mergedBans.length >= MAX_FORBIDDEN_PATTERNS) break;
-    seenBans.add(key);
-    mergedBans.push(trimmed);
-  }
-
-  const worldMedium = base.worldMedium
-    ? undefined
-    : fitPartsWithinLimit(
-        [
-          pack.visualRules.medium,
-          nonEmpty(pack.visualRules.surfaceFinish)
-            ? `finish: ${pack.visualRules.surfaceFinish!.trim()}`
-            : undefined,
-        ],
-        MAX_WORLD_MEDIUM_LENGTH,
-        "; ",
-      );
-
-  const accentRule = base.accentRule
-    ? undefined
-    : safeTruncate(pack.visualRules.paletteStrategy.trim(), MAX_ACCENT_RULE_LENGTH);
-
-  const hasCameraCues = Boolean(
-    nonEmpty(pack.cameraRules.defaultLens) ||
-      nonEmpty(pack.cameraRules.angleRange) ||
-      pack.cameraRules.allowedMoves.length > 0,
-  );
-  const lightingAndLens = base.lightingAndLens
-    ? undefined
-    : fitPartsWithinLimit(
-        [
-          hasCameraCues
-            ? `lighting: ${pack.visualRules.lightingStrategy.trim()}`
-            : pack.visualRules.lightingStrategy.trim(),
-          nonEmpty(pack.cameraRules.defaultLens)
-            ? `lens: ${pack.cameraRules.defaultLens!.trim()}`
-            : undefined,
-          nonEmpty(pack.cameraRules.angleRange)
-            ? `angles: ${pack.cameraRules.angleRange!.trim()}`
-            : undefined,
-          pack.cameraRules.allowedMoves.length > 0
-            ? `moves: ${pack.cameraRules.allowedMoves
-                .map((m) => m.trim())
-                .filter(Boolean)
-                .join(", ")}`
-            : undefined,
-        ],
-        MAX_LIGHTING_AND_LENS_LENGTH,
-        "; ",
-      );
-
-  const soundPalette = base.soundPalette
-    ? undefined
-    : fitPartsWithinLimit(
-        [
-          nonEmpty(pack.audioProfile.musicRole),
-          pack.audioProfile.foleyFocus.length > 0
-            ? `foley: ${pack.audioProfile.foleyFocus
-                .map((f) => f.trim())
-                .filter(Boolean)
-                .join(", ")}`
-            : undefined,
-        ],
-        MAX_SOUND_PALETTE_LENGTH,
-        "; ",
-      );
-
-  const baseNotes = base.notes?.trim() ?? "";
-  const directiveText = pack.promptDirectives
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .join(" | ");
-  const pacingSegments = [
-    `${pack.pacingRules.defaultFps}fps, maxHold=${pack.pacingRules.maxStaticHoldSec}s`,
-    pack.pacingRules.beatRules.length > 0
-      ? `beats: ${pack.pacingRules.beatRules
-          .map((rule) => rule.trim())
-          .filter(Boolean)
-          .join("; ")}`
-      : undefined,
-  ].filter((item): item is string => Boolean(item));
-  const pacingCue = `pacing: ${pacingSegments.join("; ")}`;
-  const framingSegments = [
-    nonEmpty(pack.visualRules.safeMargins)
-      ? `margins: ${pack.visualRules.safeMargins!.trim()}`
-      : undefined,
-    nonEmpty(pack.visualRules.negativeSpaceRatio)
-      ? `negSpace: ${pack.visualRules.negativeSpaceRatio!.trim()}`
-      : undefined,
-  ].filter((item): item is string => Boolean(item));
-  const framingCue = framingSegments.join("; ");
-  const checksCue =
-    pack.verificationChecks.length > 0
-      ? `checks: ${pack.verificationChecks
-          .map((check) => check.trim())
-          .filter(Boolean)
-          .join("; ")}`
-      : "";
-
-  const tailParts = [directiveText, pacingCue, framingCue, checksCue].filter(
-    (part) => Boolean(part) && !baseNotes?.includes(part),
-  );
-  let mergedNotes = baseNotes;
-  if (tailParts.length > 0) {
-    if (!baseNotes) {
-      mergedNotes = fitPartsWithinLimit(tailParts, MAX_BIBLE_NOTES_LENGTH, " | ");
-    } else {
-      const remaining = MAX_BIBLE_NOTES_LENGTH - baseNotes.length - 3;
-      if (remaining > 0) {
-        const fittedTail = fitPartsWithinLimit(tailParts, remaining, " | ");
-        mergedNotes = fittedTail
-          ? safeTruncate(`${baseNotes} | ${fittedTail}`, MAX_BIBLE_NOTES_LENGTH)
-          : baseNotes;
-      } else {
-        mergedNotes = safeTruncate(baseNotes, MAX_BIBLE_NOTES_LENGTH);
-      }
-    }
-  }
-
-  return ProjectBibleSchema.parse({
-    ...base,
-    ...(worldMedium ? { worldMedium } : {}),
-    ...(accentRule ? { accentRule } : {}),
-    ...(lightingAndLens ? { lightingAndLens } : {}),
-    ...(soundPalette ? { soundPalette } : {}),
-    ...(base.stepOnFrames === undefined && pack.pacingRules.stepOnFrames !== undefined
-      ? { stepOnFrames: pack.pacingRules.stepOnFrames }
-      : {}),
-    ...(mergedBans.length ? { forbiddenPatterns: mergedBans } : {}),
-    ...(mergedNotes ? { notes: mergedNotes } : {}),
-  });
-}
-
 export function evaluateMetaPromptEnrichment(
   spec: PromptSpecInput,
   bible?: ProjectBible,
@@ -1776,7 +1488,7 @@ export function evaluateMetaPromptEnrichment(
     domain: parsedSpec.domain,
     overallScore,
     passed,
-    neutralStyleApplied: !options.stylePack,
+    neutralStyleApplied: true,
     dimensions,
     createdAt: options.now ?? new Date().toISOString(),
   });
@@ -1814,36 +1526,188 @@ export function evaluatePromptGate(
   });
 }
 
-function resolveEffectiveEntryMode(
-  parsedBrief: MetaPromptBrief,
-  normalizedPack: UserStylePack | undefined,
-): "ideation_then_refine" | "direct_refine" {
-  if (
-    parsedBrief.entryMode === "direct_refine" ||
-    parsedBrief.entryMode === "ideation_then_refine"
+function extractPreservedUserConstraints(brief: MetaPromptBrief): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string) => {
+    const cleaned = safeTruncate(raw.replace(/\s+/g, " ").trim(), 300);
+    if (!cleaned || cleaned.length < 2) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key) || out.length >= 24) return;
+    seen.add(key);
+    out.push(cleaned);
+  };
+
+  for (const item of brief.preservedConstraints ?? []) {
+    push(item);
+  }
+  if (brief.totalDurationSec !== undefined) {
+    push(`Target duration: ${brief.totalDurationSec}s`);
+  }
+  if (brief.aspectRatio) {
+    push(`Aspect ratio: ${brief.aspectRatio}`);
+  }
+  if (brief.fps !== undefined) {
+    push(`Frame rate: ${brief.fps}fps`);
+  }
+  if (brief.sceneCountHint !== undefined) {
+    push(`Scene count hint: ${brief.sceneCountHint}`);
+  }
+
+  const combined = [brief.userMetaPrompt, brief.userStyleNotes].filter(Boolean).join("\n");
+  // Extract quoted verbatim copy (Chinese & English quotes)
+  for (const match of combined.matchAll(/「([^」]{1,160})」|“([^”]{1,160})”|"([^"]{2,160})"/g)) {
+    const quoted = (match[1] ?? match[2] ?? match[3])?.trim();
+    if (quoted) push(`Mandatory verbatim copy: "${quoted}"`);
+  }
+
+  // Split into natural clauses to preserve explicit prohibitions, must-haves, and user style directives
+  const clauses = combined
+    .split(/[。！？；;\r\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 4);
+  for (const clause of clauses) {
+    if (PROHIBITION_CLAUSE_RE.test(clause)) {
+      push(`Prohibition: ${clause}`);
+    } else if (/必须|严格保留|保留|主角|固定|锁定|竖屏|横屏|\d+:\d+|\d+秒|\d+fps/i.test(clause)) {
+      push(clause);
+    }
+  }
+  return out;
+}
+
+/**
+ * Evaluates user prompt clarity across 6 orthogonal bilingual dimensions so neither
+ * detailed natural-language prompts are wrongly rejected nor thin 2-word prompts bypass
+ * Phase 1 ideation, while extracting verbatim user constraints to prevent truncation.
+ */
+export function assessPromptEntryClarity(brief: MetaPromptBrief): PromptEntryAssessment {
+  const parsedBrief = MetaPromptBriefSchema.parse(brief);
+  const styleNotes = nonEmpty(parsedBrief.userStyleNotes) ?? "";
+  const fullText = [parsedBrief.userMetaPrompt, styleNotes].filter(Boolean).join("\n");
+
+  const strippedForSubject = parsedBrief.userMetaPrompt
+    .replace(GENERIC_FILLER_STRIP_RE, " ")
+    .replace(/[\s，,。！!？?、：:；;（）()【】[\]「」“”"'-]+/g, " ")
+    .trim();
+  const hasSubject = strippedForSubject.length >= 6;
+
+  const styleMatches = fullText.match(CONCRETE_STYLE_CUE_RE) ?? [];
+  const distinctStyleCues = new Set(styleMatches.map((m) => m.toLowerCase())).size;
+  const hasVisualAesthetic = distinctStyleCues >= 1;
+
+  const hasColorOrLight =
+    COLOR_AND_LIGHT_CLARITY_RE.test(fullText) || DEEP_SURFACE_OR_OPTICAL_CRAFT_RE.test(fullText);
+
+  const hasCameraOrComp =
+    CAMERA_AND_COMP_CLARITY_RE.test(fullText) ||
+    (parsedBrief.targetDomain === "game" && GAME_CAMERA_OR_VIEW_RE.test(fullText));
+
+  const hasStructureOrPacing =
+    STRUCTURE_AND_PACING_CLARITY_RE.test(fullText) ||
+    (parsedBrief.targetDomain === "modeling" && MODELING_STRUCTURE_AND_VIEW_RE.test(fullText)) ||
+    parsedBrief.totalDurationSec !== undefined ||
+    parsedBrief.sceneCountHint !== undefined;
+
+  const hasConstraintsOrDelivery =
+    DELIVERY_AND_CONSTRAINTS_CLARITY_RE.test(fullText) ||
+    (parsedBrief.targetDomain === "modeling" &&
+      MODELING_DELIVERY_AND_CONSTRAINTS_RE.test(fullText)) ||
+    Boolean(parsedBrief.aspectRatio) ||
+    parsedBrief.fps !== undefined ||
+    (parsedBrief.preservedConstraints?.length ?? 0) > 0;
+
+  const checks: Array<[EntryClarityDimension, boolean]> = [
+    ["subject_and_core", hasSubject],
+    ["visual_aesthetic", hasVisualAesthetic],
+    ["color_and_lighting", hasColorOrLight],
+    ["camera_and_composition", hasCameraOrComp],
+    ["structure_and_pacing", hasStructureOrPacing],
+    ["constraints_and_delivery", hasConstraintsOrDelivery],
+  ];
+  const specifiedDimensions = checks.filter(([, ok]) => ok).map(([dim]) => dim);
+  const missingDimensions = checks.filter(([, ok]) => !ok).map(([dim]) => dim);
+  const preservedUserConstraints = extractPreservedUserConstraints(parsedBrief);
+  const clarityScore = clampScore(
+    (specifiedDimensions.length / EntryClarityDimensionSchema.options.length) * 100,
+  );
+
+  const styleNotesHaveSubstance =
+    styleNotes.length >= 24 &&
+    (CONCRETE_STYLE_CUE_RE.test(styleNotes) ||
+      COLOR_AND_LIGHT_CLARITY_RE.test(styleNotes) ||
+      CAMERA_AND_COMP_CLARITY_RE.test(styleNotes) ||
+      DEEP_SURFACE_OR_OPTICAL_CRAFT_RE.test(styleNotes) ||
+      PROHIBITION_CLAUSE_RE.test(styleNotes) ||
+      /Locked direction/i.test(styleNotes));
+
+  let recommendedMode: PromptEntryAssessment["recommendedMode"];
+  let rationale: string;
+
+  if (parsedBrief.entryMode === "direct_refine") {
+    recommendedMode = "direct_refine";
+    rationale =
+      "Caller explicitly selected direct_refine; preserving user specifications verbatim.";
+  } else if (parsedBrief.entryMode === "open_ideation") {
+    recommendedMode = "open_ideation";
+    rationale = "Caller explicitly selected open_ideation for 3–4 broad creative directions.";
+  } else if (parsedBrief.entryMode === "guided_ideation") {
+    recommendedMode = "guided_ideation";
+    rationale = `Caller selected guided_ideation; locking ${preservedUserConstraints.length} user constraint(s) while enriching missing dimensions [${missingDimensions.join(", ")}].`;
+  } else if (parsedBrief.entryMode === "ideation_then_refine") {
+    recommendedMode =
+      preservedUserConstraints.length > 0 || specifiedDimensions.length >= 2
+        ? "guided_ideation"
+        : "open_ideation";
+    rationale = `Caller selected ideation_then_refine (${recommendedMode}); ${specifiedDimensions.length}/6 dimensions specified.`;
+  } else if (styleNotesHaveSubstance) {
+    recommendedMode = "direct_refine";
+    rationale =
+      "User supplied substantive style/craft notes; routing directly to direct_refine without altering user aesthetic.";
+  } else if (
+    hasVisualAesthetic &&
+    hasSubject &&
+    (specifiedDimensions.length >= 4 ||
+      (specifiedDimensions.length >= 3 &&
+        (hasColorOrLight || hasCameraOrComp || hasStructureOrPacing)))
   ) {
-    return parsedBrief.entryMode;
+    recommendedMode = "direct_refine";
+    rationale = `Prompt specifies ${specifiedDimensions.length}/6 clarity dimensions [${specifiedDimensions.join(", ")}] including concrete subject and aesthetic cues; routing to direct_refine.`;
+  } else if (preservedUserConstraints.length > 0 || specifiedDimensions.length >= 2) {
+    recommendedMode = "guided_ideation";
+    rationale = `Prompt defines ${specifiedDimensions.length}/6 dimensions [${specifiedDimensions.join(", ")}] with ${preservedUserConstraints.length} locked constraint(s) but leaves [${missingDimensions.join(", ")}] open; routing to guided_ideation (3–4 anchored proposals).`;
+  } else {
+    recommendedMode = "open_ideation";
+    rationale = `Prompt is broadly open (${specifiedDimensions.length}/6 dimensions specified); routing to open_ideation (3–4 distinct proposals).`;
   }
-  if (normalizedPack) return "direct_refine";
-  if ((nonEmpty(parsedBrief.userStyleNotes)?.length ?? 0) >= 24) return "direct_refine";
-  const cueMatches = parsedBrief.userMetaPrompt.match(CONCRETE_STYLE_CUE_RE);
-  if (cueMatches && new Set(cueMatches.map((m) => m.toLowerCase())).size >= 2) {
-    return "direct_refine";
-  }
-  return "ideation_then_refine";
+
+  return PromptEntryAssessmentSchema.parse({
+    recommendedMode,
+    effectiveEntryMode:
+      recommendedMode === "direct_refine" ? "direct_refine" : "ideation_then_refine",
+    clarityScore,
+    specifiedDimensions,
+    missingDimensions,
+    preservedUserConstraints,
+    rationale,
+  });
 }
 
 function buildDomainExpansionChecklist(
   parsedBrief: MetaPromptBrief,
-  entryMode: "ideation_then_refine" | "direct_refine",
+  assessment: PromptEntryAssessment,
 ): {
   systemChecklist: string[];
   requiredShotFields: string[];
 } {
+  const isMedia = parsedBrief.targetDomain === "video" || parsedBrief.targetDomain === "image";
+  const optionCountLabel = isMedia ? "3-4" : "3-6";
   const entryRule =
-    entryMode === "direct_refine"
+    assessment.recommendedMode === "direct_refine"
       ? "Direct refinement mode: lock the user's supplied style and specification verbatim; deepen physical micro-surface, lighting architecture, optical/motion or engineering craft, antiDriftNegatives, and engine-routed executionTokens without overriding the user's chosen look."
-      : "Two-phase entry (ideation -> refine): keep enrichment style-neutral during ideation (3-6 distinct options) until a direction is locked, then deepen all domain craft dimensions and engine tokens.";
+      : assessment.recommendedMode === "guided_ideation"
+        ? `Guided ideation mode (${optionCountLabel} anchored options): preserve ALL locked user constraints verbatim in userIntentAnchor & preservedUserConstraints (${assessment.preservedUserConstraints.slice(0, 4).join(" | ") || "keep every concrete user requirement"}), and enrich ONLY missing dimensions [${assessment.missingDimensions.join(", ")}] across ${optionCountLabel} distinct options${isMedia ? " (each with visualWorld, lookAndCraft, cinematography, audioDirection, and roleModelPlan)" : ""}.`
+        : `Two-phase entry (open ideation -> refine): keep enrichment style-neutral during ideation (${optionCountLabel} distinct options${isMedia ? ", each enriched with userIntentAnchor, visualWorld, lookAndCraft, cinematography, audioDirection, and roleModelPlan" : ""}) until a direction is locked, then deepen all domain craft dimensions and engine tokens.`;
 
   if (parsedBrief.targetDomain === "image") {
     return {
@@ -1968,15 +1832,16 @@ function buildDomainExpansionChecklist(
 
 export function buildMetaPromptExpansionContract(
   brief: MetaPromptBrief,
-  stylePack?: UserStylePack | StylePackSpec,
 ): MetaPromptExpansionContract {
   const parsedBrief = MetaPromptBriefSchema.parse(brief);
-  const normalizedPack = normalizeUserStylePack(stylePack);
   const userStyleNotes = nonEmpty(parsedBrief.userStyleNotes);
-  const entryMode = resolveEffectiveEntryMode(parsedBrief, normalizedPack);
+  const entryAssessment = assessPromptEntryClarity(parsedBrief);
+  const entryMode = entryAssessment.effectiveEntryMode;
+  const isMedia = parsedBrief.targetDomain === "video" || parsedBrief.targetDomain === "image";
+  const proposalCountRange: [3, 4] | [3, 6] = isMedia ? [3, 4] : [3, 6];
   const { systemChecklist, requiredShotFields } = buildDomainExpansionChecklist(
     parsedBrief,
-    entryMode,
+    entryAssessment,
   );
 
   const targetSchemaHints: Record<string, unknown> =
@@ -1984,8 +1849,13 @@ export function buildMetaPromptExpansionContract(
       ? {
           domain: parsedBrief.targetDomain,
           entryMode,
+          recommendedIdeationMode: entryAssessment.recommendedMode,
+          proposalCountRange,
           metaPrompt: parsedBrief.userMetaPrompt,
           ...(userStyleNotes ? { userStyleNotes } : {}),
+          ...(entryAssessment.preservedUserConstraints.length > 0
+            ? { preservedUserConstraints: entryAssessment.preservedUserConstraints }
+            : {}),
           sceneCountHint: parsedBrief.sceneCountHint,
           totalDurationSec: parsedBrief.totalDurationSec,
           aspectRatio: parsedBrief.aspectRatio,
@@ -1997,22 +1867,29 @@ export function buildMetaPromptExpansionContract(
       : {
           domain: parsedBrief.targetDomain,
           entryMode,
+          recommendedIdeationMode: entryAssessment.recommendedMode,
+          proposalCountRange,
           metaPrompt: parsedBrief.userMetaPrompt,
           ...(userStyleNotes ? { userStyleNotes } : {}),
+          ...(entryAssessment.preservedUserConstraints.length > 0
+            ? { preservedUserConstraints: entryAssessment.preservedUserConstraints }
+            : {}),
           ...(parsedBrief.aspectRatio ? { aspectRatio: parsedBrief.aspectRatio } : {}),
           ...(parsedBrief.audience ? { audience: parsedBrief.audience } : {}),
           requiredShotFields,
         };
 
   return {
-    neutralBaseline: !normalizedPack,
+    neutralBaseline: true,
     entryMode,
-    appliedStyleOrigin:
-      normalizedPack?.origin ?? (userStyleNotes ? "user_style_notes" : "neutral_baseline"),
+    entryAssessment,
+    recommendedIdeationMode: entryAssessment.recommendedMode,
+    proposalCountRange,
+    preservedUserConstraints: entryAssessment.preservedUserConstraints,
+    appliedStyleOrigin: userStyleNotes ? "user_style_notes" : "neutral_baseline",
     ...(userStyleNotes ? { userStyleNotes } : {}),
     requiredDimensions: [...EnrichmentDimensionSchema.options],
     systemChecklist,
     targetSchemaHints,
-    ...(normalizedPack ? { userStyleOverlay: normalizedPack } : {}),
   };
 }

@@ -1,7 +1,11 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
 import {
   isToolDisabled,
   ResourceDisabledError,
@@ -742,23 +746,24 @@ export class EdgeTtsProvider implements TtsProvider {
     }
     args.push("--text", text, "--write-media", mp3Path);
     const runEdge = (argv: string[]) =>
-      execFileSync(this.command, argv, {
+      execFileAsync(this.command, argv, {
         windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
         timeout: 60_000,
+        maxBuffer: 4 * 1024 * 1024,
       });
     try {
       try {
-        runEdge([...args, "--write-subtitles", vttPath]);
+        await runEdge([...args, "--write-subtitles", vttPath]);
       } catch (error) {
         // Older CLIs may reject the subtitle option. Propagate unrelated synthesis errors.
-        const stderr = String((error as { stderr?: Buffer }).stderr ?? "") || String(error);
+        const stderr =
+          String((error as { stderr?: string | Buffer }).stderr ?? "") || String(error);
         const unsupportedFlag =
           /(?:unrecognized|unknown|unsupported|no such|invalid) (?:option|argument|flag)/i;
         if (!unsupportedFlag.test(stderr)) throw error;
-        runEdge(args);
+        await runEdge(args);
       }
-      execFileSync(
+      await execFileAsync(
         resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
         [
           "-y",
@@ -773,7 +778,7 @@ export class EdgeTtsProvider implements TtsProvider {
           "24000",
           wavPath,
         ],
-        { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 },
+        { windowsHide: true, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
       );
       const wavBuffer = fs.readFileSync(wavPath);
       const audio: SynthesizedAudio = { wavBuffer, durationSec: wavDurationSec(wavBuffer) };

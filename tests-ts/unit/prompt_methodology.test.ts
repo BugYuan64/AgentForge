@@ -8,9 +8,7 @@ import {
   PromptSpecInputSchema,
   VideoPromptSpecSchema,
 } from "../../platform/contracts/prompt.js";
-import { StylePackSpecSchema, UserStylePackSchema } from "../../platform/contracts/stylePack.js";
 import {
-  applyUserStylePack,
   buildMetaPromptExpansionContract,
   createNeutralStyleBaseline,
   evaluateMetaPromptEnrichment,
@@ -18,76 +16,17 @@ import {
 
 const now = "2026-06-01T12:00:00.000Z";
 const dimensions = [...EnrichmentDimensionSchema.options].sort();
-const pack = UserStylePackSchema.parse({
-  id: "harbor",
-  name: "Harbor",
-  origin: "custom_inline",
-  license: "Private",
-  subdomain: "hybrid",
-  oneLiner: "Dawn in the harbor",
-  goodFor: ["seascapes"],
-  visualRules: { medium: "ink", paletteStrategy: "muted blues", lightingStrategy: "side light" },
-  cameraRules: {},
-  pacingRules: {},
-  audioProfile: { musicRole: "follow the tide" },
-  bannedPatterns: ["glare", "flares"],
-  promptDirectives: ["Trace the wake", "Frame the sail"],
-});
 
-describe("prompt style and expansion", () => {
-  it("starts with an empty grammar and only adds a style when supplied", () => {
+describe("prompt neutral baseline and expansion", () => {
+  it("starts with an empty neutral grammar baseline", () => {
     expect(createNeutralStyleBaseline()).toStrictEqual({ genreGrammar: [] });
-    expect(applyUserStylePack(undefined)).toEqual(createNeutralStyleBaseline());
-    expect(applyUserStylePack(undefined, pack)).toMatchObject({
-      worldMedium: pack.visualRules.medium,
-      soundPalette: pack.audioProfile.musicRole,
-      forbiddenPatterns: pack.bannedPatterns,
-    });
   });
 
-  it("preserves explicit project choices, deduplicates bans and appends directives", () => {
-    const bible = ProjectBibleSchema.parse({
-      worldMedium: "paper",
-      soundPalette: "field recordings",
-      notes: "Hold the horizon",
-      forbiddenPatterns: ["fog", "glare"],
-    });
-    const merged = applyUserStylePack(bible, pack);
-    expect(merged).toMatchObject({
-      worldMedium: "paper",
-      soundPalette: "field recordings",
-      forbiddenPatterns: ["fog", "glare", "flares"],
-    });
-    expect(merged.notes).toMatch(/^Hold the horizon.*Trace the wake.*Frame the sail/s);
-  });
-
-  it("fits longer style pack entries into the project bible limits", () => {
-    const forbiddenPatterns = Array.from({ length: 31 }, (_, i) => `ban-${i}`);
-    const notes = "n".repeat(1190);
-    const bible = ProjectBibleSchema.parse({ forbiddenPatterns, notes });
-    const oversized = StylePackSpecSchema.parse({
-      ...pack,
-      bannedPatterns: ["x".repeat(180), "overflow"],
-    });
-    const merged = ProjectBibleSchema.parse(applyUserStylePack(bible, oversized));
-    expect(merged.notes).toHaveLength(1200);
-    expect(merged.notes).toContain(notes);
-    expect(merged.forbiddenPatterns).toHaveLength(32);
-    expect(merged.forbiddenPatterns?.slice(0, 31)).toEqual(forbiddenPatterns);
-    expect(merged.forbiddenPatterns?.[31]).toHaveLength(160);
-  });
-
-  it("requires all six dimensions and carries the supplied style and its origin", () => {
+  it("requires all six dimensions under neutral baseline", () => {
     const brief = MetaPromptBriefSchema.parse({ userMetaPrompt: "A boat sails into dawn" });
     const neutral = buildMetaPromptExpansionContract(brief);
     expect(neutral.neutralBaseline).toBe(true);
     expect([...neutral.requiredDimensions].sort()).toEqual(dimensions);
-    expect(buildMetaPromptExpansionContract(brief, pack).userStyleOverlay).toEqual(pack);
-    const plain = StylePackSpecSchema.parse(pack);
-    expect(buildMetaPromptExpansionContract(brief, plain).userStyleOverlay).toEqual({
-      ...plain,
-      origin: "user_supplied",
-    });
   });
 });
 
@@ -179,10 +118,10 @@ describe("meta prompt enrichment", () => {
   });
 
   it("passes detailed shots but fails a high mean when missing first frames break isolation", () => {
-    const options = { now, stylePack: pack };
+    const options = { now };
     const rich = evaluateMetaPromptEnrichment(richVideo, richBible, options);
     checkScoring(rich);
-    expect(rich).toMatchObject({ passed: true, neutralStyleApplied: false });
+    expect(rich).toMatchObject({ passed: true, neutralStyleApplied: true });
     expect(rich.dimensions.every((row) => row.passed)).toBe(true);
 
     const shots = richVideo.shots.map((shot) => ({ ...shot, references: [] }));

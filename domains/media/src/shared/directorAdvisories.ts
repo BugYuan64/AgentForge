@@ -23,7 +23,12 @@ export interface DirectorAdvisory {
     | "thin_scene_detail"
     | "flat_color_script"
     | "monotonous_camera_angle"
-    | "flat_energy_curve";
+    | "flat_energy_curve"
+    | "diffusion_duration_out_of_provider_range"
+    | "diffusion_missing_required_anchor"
+    | "diffusion_provider_unavailable_fallback"
+    | "diffusion_native_audio_unmixed"
+    | "diffusion_text_in_frame_conflict";
   severity: "warning" | "suggestion";
   shotIds: string[];
   message: string;
@@ -43,10 +48,25 @@ const latinCharacter = /\p{Script=Latin}/u;
 const latinWord = /\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*/gu;
 const closeScales = new Set(["closeup", "extreme_closeup"]);
 const wideScales = new Set(["wide", "extreme_wide"]);
+const isDiffusionShot = (shot: Shot) => Boolean(shot.visualDriver?.startsWith("diffusion_"));
+const diffusionTextInFrame =
+  /(?:画面内文字|画面里写|生成文字|render text|exact text|baked[- ]in (?:text|caption|title)|in[- ]frame text)/i;
 
 function cueText(cue: SubtitleCue): string {
   const text = cue.spans?.map((span) => span.text).join("") ?? cue.text ?? "";
   return stripSubtitleMarkup(text).trim();
+}
+
+function hasSubtitleContent(shot: Shot): boolean {
+  if (shot.captionAssetId) return true;
+  return (
+    shot.subtitleCues?.some(
+      (cue) =>
+        cue.startFrame < shot.durationInFrames &&
+        cue.endFrame > cue.startFrame &&
+        cueText(cue).length > 0,
+    ) ?? Boolean(stripSubtitleMarkup(shot.subtitle ?? "").trim())
+  );
 }
 
 function hasSubtitleProgression(cues: SubtitleCue[] | undefined, duration: number): boolean {
@@ -114,10 +134,25 @@ export function analyzeStoryboardDirection(
       scope?: string;
       shotId?: string;
       mediaKind?: string;
+      role?: string;
     }>;
+    videoProviders?: ReadonlyArray<{
+      id: string;
+      enabled: boolean;
+      modes: readonly string[];
+      durationRangeSec?: readonly [number, number];
+      supportsNativeAudio?: boolean;
+    }>;
+    enableCompositionAudio?: boolean;
   },
 ): DirectorAdvisory[] {
   const { shots, fps, width, height } = storyboard;
+  const { projectReferences: references, videoProviders } = options ?? {};
+  const imageReferences = references?.filter(
+    ({ mediaKind }) => mediaKind === undefined || mediaKind === "image",
+  );
+  const compositionAudioEnabled =
+    options?.enableCompositionAudio ?? storyboard.enableCompositionAudio;
   const isPortrait = height > width;
   const advisories: DirectorAdvisory[] = [];
   const narrative = narrativeCategories.has(storyboard.category);
@@ -203,10 +238,20 @@ export function analyzeStoryboardDirection(
     const isSilentBreathing =
       shot.subtitlePolicy === "hidden" ||
       (shot.beatIntent !== undefined && breathingBeatIntents.has(shot.beatIntent));
+    const effectiveMode =
+      shot.subtitlePolicy === "hidden"
+        ? "hidden"
+        : (shot.subtitleStyleOverride?.mode ?? storyboard.subtitleStyle?.mode);
+    const diffusionShot = isDiffusionShot(shot);
+    const hasDiffusionMotion =
+      diffusionShot && shot.cameraMove !== undefined && shot.cameraMove !== "static";
     if (
       shot.durationInFrames > openingFrames &&
       !isSilentBreathing &&
-      !hasSubtitleProgression(shot.subtitleCues, shot.durationInFrames)
+      !hasSubtitleProgression(shot.subtitleCues, shot.durationInFrames) &&
+      (!hasDiffusionMotion ||
+        (effectiveMode !== "hidden" && hasSubtitleContent(shot)) ||
+        stripSubtitleMarkup(shot.narrationText ?? "").trim().length > 0)
     ) {
       advisories.push({
         code: "long_static_hold",
@@ -217,10 +262,6 @@ export function analyzeStoryboardDirection(
           "Add an internal visual beat, ramp the camera motion, split the shot into two cuts, or mark it as subtitlePolicy='hidden' / beatIntent='breathe' for an intentional silent hold.",
       });
     }
-    const effectiveMode =
-      shot.subtitlePolicy === "hidden"
-        ? "hidden"
-        : (shot.subtitleStyleOverride?.mode ?? storyboard.subtitleStyle?.mode);
     if (effectiveMode === "cinema_clean") {
       const captions = shot.subtitleCues?.map(cueText) ?? [
         stripSubtitleMarkup(shot.subtitle ?? "").trim(),
@@ -236,6 +277,98 @@ export function analyzeStoryboardDirection(
             : "Split long copy into short, single-line phrases. Aim for 2–14 characters in CJK captions.",
         });
       }
+    }
+
+    if (!diffusionShot) continue;
+
+    if (shot.visualDriver === "diffusion_i2v" || shot.visualDriver === "diffusion_first_last") {
+      const requiresClosingAnchor = shot.visualDriver === "diffusion_first_last";
+      const shotImages = imageReferences?.filter(
+        (ref) => ref.shotId === shot.id && (ref.scope === "shot" || ref.scope === undefined),
+      );
+      const hasOpeningAnchor =
+        (shot.referenceId &&
+          (!imageReferences || imageReferences.some(({ id }) => id === shot.referenceId))) ||
+        shotImages?.some(
+          (ref) =>
+            !requiresClosingAnchor || (ref.role !== "last_frame" && ref.id !== shot.endReferenceId),
+        );
+      const hasClosingAnchor =
+        !requiresClosingAnchor ||
+        Boolean(shot.endReferenceId) ||
+        shotImages?.some((ref) => ref.role === "last_frame");
+      if (!hasOpeningAnchor || !hasClosingAnchor) {
+        advisories.push({
+          code: "diffusion_missing_required_anchor",
+          severity: "warning",
+          shotIds: [shot.id],
+          message: requiresClosingAnchor
+            ? "First/last-frame diffusion requires opening and closing image anchors."
+            : "Image-to-video diffusion requires an opening image anchor.",
+          suggestedFix: requiresClosingAnchor
+            ? "Set referenceId and endReferenceId or attach opening and last_frame images to the shot."
+            : "Set referenceId or attach an opening image to the shot.",
+        });
+      }
+    }
+
+    if (
+      [shot.subtitle, shot.metaPrompt, shot.notes].some((text) =>
+        diffusionTextInFrame.test(text ?? ""),
+      )
+    ) {
+      advisories.push({
+        code: "diffusion_text_in_frame_conflict",
+        severity: "suggestion",
+        shotIds: [shot.id],
+        message: "This diffusion shot requests exact lettering inside the generated clip.",
+        suggestedFix: "Keep titles and captions in a Remotion overlay.",
+      });
+    }
+
+    const mode = shot.visualDriver?.slice("diffusion_".length);
+    if (!videoProviders || !mode) continue;
+
+    const compatibleProviders = videoProviders.filter(
+      ({ enabled, modes }) => enabled && modes.includes(mode),
+    );
+    const durationSec = shot.durationInFrames / fps;
+    if (compatibleProviders.length === 0) {
+      advisories.push({
+        code: "diffusion_provider_unavailable_fallback",
+        severity: "warning",
+        shotIds: [shot.id],
+        message: `No enabled video provider supports ${mode}. Routing falls back to plate_animated.`,
+        suggestedFix: `Enable a video provider that supports ${mode} or choose a deterministic visual driver.`,
+      });
+    } else if (
+      compatibleProviders.every(({ durationRangeSec }) => {
+        if (!durationRangeSec) return false;
+        const [min, max] = durationRangeSec;
+        return durationSec < min || durationSec > max;
+      })
+    ) {
+      advisories.push({
+        code: "diffusion_duration_out_of_provider_range",
+        severity: "warning",
+        shotIds: [shot.id],
+        message: `The ${durationSec.toFixed(2)}s shot falls outside the duration ranges of all enabled ${mode} providers.`,
+        suggestedFix: "Adjust the shot duration or enable a compatible provider that accepts it.",
+      });
+    }
+
+    if (
+      compositionAudioEnabled !== true &&
+      compatibleProviders.some(({ supportsNativeAudio }) => supportsNativeAudio === true)
+    ) {
+      advisories.push({
+        code: "diffusion_native_audio_unmixed",
+        severity: "suggestion",
+        shotIds: [shot.id],
+        message: `An enabled ${mode} provider can generate native audio, and composition audio is off.`,
+        suggestedFix:
+          "Enable composition audio to mix the clip or explicitly mute its native audio.",
+      });
     }
   }
 
@@ -301,7 +434,6 @@ export function analyzeStoryboardDirection(
     });
   }
 
-  const references = options?.projectReferences;
   if (references && sceneReferenceCategories.has(storyboard.category)) {
     const knownIds = new Set(references.map(({ id }) => id));
     const shotsWithImages = new Set(
@@ -315,6 +447,7 @@ export function analyzeStoryboardDirection(
       .filter(
         (shot) =>
           shot.visualDriver !== "code_only" &&
+          shot.visualDriver !== "diffusion_t2v" &&
           (!shot.referenceId || !knownIds.has(shot.referenceId)) &&
           !shotsWithImages.has(shot.id),
       )

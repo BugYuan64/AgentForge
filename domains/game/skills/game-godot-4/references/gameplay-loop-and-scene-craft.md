@@ -15,6 +15,8 @@ Use `CreativeProposalBundle` with `domain: "game"` for a new direction. Give eac
 - Recommend a slice with `recommendedProposalId` and summarize input, art and platform trade-offs in `comparisonSummary`. Use `openQuestions` for decisions about controls, platform or the finish condition.
 - Lock one room or route, one primary action, one escalating constraint, and a fast restart before planning extra levels.
 
+Compile the selected proposal’s design spec with `game_prompt(action="compile")`. Pass `proposalBundleId` and `proposalOptionId` to carry the selected proposal’s lineage into `game-design-manifest.json`, which captures `dimension`, `playerControls`, `winConditions`, `cameraViewportSpec`, `figureGroundReadability`, `audioCues`, and `verificationCriteria`.
+
 ## Godot 4.x scene boundaries
 
 Extend the scaffold’s `res://scenes/main.tscn` or register the chosen `Main.tscn` as `mainScene`. Match the exact case in `res://` paths on every platform.
@@ -31,6 +33,7 @@ Main
 - Separate visible meshes and collision shapes. Check grounding, slopes, camera framing and control recovery after collisions or resets.
 - Add short hit-stop at meaningful impacts. Preserve input sampling and let pause/menu recovery run. Limit camera shake by amplitude and duration, and give it a clear option to reduce or disable it.
 - Pair impact and confirmation sounds with visible world feedback. Reserve HUD space for current objective, state and the next input. Support readable focus, contrast and text at the target viewport size.
+- With `roles.workers.enabled`, optionally run `game_script_coder` and `game_scene_coder` in parallel. `gdscriptSandbox.ts` validates their patches before authoring applies them.
 
 ## Immutable 3D asset intake
 
@@ -38,6 +41,8 @@ Main
 2. Invoke `game.godot.import_asset` with `parameters.inputKey` when selecting an aliased input. The adapter verifies SHA-256 and GLB magic, stages `assets/models/` and a wrapper `.tscn` under `scenes/`, and records the source artifact in a `godot_project_patch`.
 3. Instance the wrapper in World. Put collision and behavior in your scene, and import a new immutable artifact when the source model changes.
 4. Inspect scale, orientation, UVs, animation and collision in-engine. Keep the wrapper’s resource references resolvable after reruns and export.
+
+For multi-asset intake, `godot_import_asset` supports `.glb`, `.gltf`, `.png`, `.jpg`, `.webp`, `.svg`, `.wav`, `.ogg`, `.mp3`, `.ttf`, `.otf`, `.woff2`, `.gdshader`, `.tres`, `.res`, `.hdr`, and `.exr`. It records source SHA-256 lineage, reuses identical files at the same destination, and rejects collisions with a different digest.
 
 ## Logic, graphics and packaging evidence
 
@@ -54,7 +59,12 @@ Exercise spawn, action acceptance, objective advancement, win/fail and reset. Ch
 
 | Check | Evidence and verdict |
 | --- | --- |
+| `godot_verify(check="batch_check")` | Run headless checks across scenes and test scripts. Set `retryFailedOnly: true` to reuse matching cached passes and rerun the remaining targets. |
 | `game.godot.visual_capture` | Inspect a PNG from a real Godot 4.x graphics session. Display or driver-init issues are `unavailable`; scene/runtime errors are `failed`. Play through the full loop for control feel. |
+| `godot_verify(check="capture_sheet")` | Capture multiple game states as PNGs with an optional FFmpeg contact sheet. Persist the captures under `.vc-game/captures/<jobId>/`. |
+| `godot_verify(check="approve_slice")` | Record an explicit `"approved"` or `"rejected"` verdict bound to the live `contentHash` and verified SHA-256 evidence digests. Writes `.vc-game/receipts/latest-verified-slice.json`. |
 | `game.godot.export` | Verify a named `preset` and output `filename` with `--export-release`. Exact Godot binary version/channel and export template match are required. Missing prerequisites make export verification `unavailable`; execution errors or an invalid/missing package after an attempted export are `failed`. |
+| `godot_export` | Configure presets with `export_preset_upsert`, package the approved slice with `export_release` or `export_debug`, and use `build_report` or `show_report` for the SHA-256-verified report. `cleanup` defaults to `dryRun: true`. |
+| Built-in DAG templates | Use `dag-godot-4-playable-slice` to author and verify the slice, then `dag-godot-4-release-export` to package the approved slice and build its report. |
 
 Confirm the exported build launches on the target when that platform is part of acceptance. Link the capture, headless report and package evidence independently.

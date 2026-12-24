@@ -1,8 +1,36 @@
-import type { FC } from "react";
-import { AbsoluteFill, OffthreadVideo, useVideoConfig } from "remotion";
+import type { CSSProperties, FC } from "react";
+import {
+  AbsoluteFill,
+  Freeze,
+  Loop,
+  OffthreadVideo,
+  useCurrentFrame,
+  useVideoConfig,
+} from "remotion";
 import type { VideoClipProps } from "../../../shared/contracts/index.js";
 import { KineticText, MotionStage, useSpringMotion } from "../primitives/index.js";
 import type { ThemeTokens } from "../themes.js";
+
+function buildColorGradeFilter(grade: VideoClipProps["colorGrade"]): string | undefined {
+  if (!grade) return undefined;
+  const parts: string[] = [];
+  if (grade.brightness !== undefined && Math.abs(grade.brightness - 1) > 1e-3) {
+    parts.push(`brightness(${grade.brightness})`);
+  }
+  if (grade.contrast !== undefined && Math.abs(grade.contrast - 1) > 1e-3) {
+    parts.push(`contrast(${grade.contrast})`);
+  }
+  if (grade.saturate !== undefined && Math.abs(grade.saturate - 1) > 1e-3) {
+    parts.push(`saturate(${grade.saturate})`);
+  }
+  if (grade.sepia !== undefined && grade.sepia > 1e-3) {
+    parts.push(`sepia(${grade.sepia})`);
+  }
+  if (grade.hueRotateDeg !== undefined && Math.abs(grade.hueRotateDeg) > 1e-3) {
+    parts.push(`hue-rotate(${grade.hueRotateDeg}deg)`);
+  }
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
 
 const VideoOverlay: FC<{ props: VideoClipProps; theme: ThemeTokens }> = ({ props, theme }) => {
   const { width, height, fps, durationInFrames } = useVideoConfig();
@@ -18,6 +46,13 @@ const VideoOverlay: FC<{ props: VideoClipProps; theme: ThemeTokens }> = ({ props
   const top = overlayPosition === "top_left";
   const label = kicker || badge;
   const titleSize = ((props.frameStyle === "cinema" ? 55 : 76) * Math.min(width, height)) / 1080;
+  const scrimBackground = centered
+    ? theme.bg
+    : top
+      ? `linear-gradient(to bottom, ${theme.bg} 0%, transparent 62%)`
+      : `linear-gradient(to top, ${theme.bg} 0%, transparent 62%)`;
+  const scrimOpacity = centered ? dimOpacity : Math.min(0.92, Math.max(0.32, dimOpacity * 2.1));
+
   return (
     <AbsoluteFill
       style={{
@@ -27,13 +62,13 @@ const VideoOverlay: FC<{ props: VideoClipProps; theme: ThemeTokens }> = ({ props
         alignItems: centered ? "center" : "flex-start",
         justifyContent: centered ? "center" : top ? "flex-start" : "flex-end",
         pointerEvents: "none",
-        color: "#fff",
+        color: theme.text,
         fontFamily: theme.fontSans,
         textAlign: centered ? "center" : "left",
-        textShadow: "0 2px 12px rgba(0,0,0,0.75)",
+        textShadow: `0 2px 12px ${theme.bg}cc`,
       }}
     >
-      <AbsoluteFill aria-hidden style={{ background: "#000", opacity: dimOpacity }} />
+      <AbsoluteFill aria-hidden style={{ background: scrimBackground, opacity: scrimOpacity }} />
       <div
         style={{
           position: "relative",
@@ -67,7 +102,8 @@ const VideoOverlay: FC<{ props: VideoClipProps; theme: ThemeTokens }> = ({ props
                   border: `1px solid ${accent}`,
                   borderRadius: "0.3em",
                   padding: "0.25em 0.55em",
-                  background: "rgba(10,12,16,0.7)",
+                  background: theme.bgAlt,
+                  color: theme.text,
                 }}
               >
                 {badge}
@@ -79,7 +115,7 @@ const VideoOverlay: FC<{ props: VideoClipProps; theme: ThemeTokens }> = ({ props
           <KineticText
             lines={[title]}
             fontSize={titleSize}
-            color="#fff"
+            color={theme.text}
             fontFamily={theme.fontDisplay}
             align={centered ? "center" : "left"}
           />
@@ -100,12 +136,14 @@ export const VideoClipShot: FC<{
   resolvedVideoSrc?: string;
 }> = ({ props, theme, resolvedVideoSrc }) => {
   const { width, height, fps } = useVideoConfig();
+  const frame = useCurrentFrame();
   const scale = Math.min(width, height) / 1080;
   const src = resolvedVideoSrc ?? props.videoSrc;
   const accent = props.accentColor ?? theme.accent;
   const cinema = props.frameStyle === "cinema";
   const device = props.frameStyle === "device";
   const framed = cinema || device;
+  const filter = buildColorGradeFilter(props.colorGrade);
 
   return (
     <MotionStage theme={theme} padding={0}>
@@ -113,8 +151,8 @@ export const VideoClipShot: FC<{
         style={{
           boxSizing: "border-box",
           background: framed
-            ? "radial-gradient(ellipse at 50% 35%, #242935, #0b0d12 76%)"
-            : "#0b0d12",
+            ? `radial-gradient(ellipse at 50% 35%, ${theme.surfaceMuted}, ${theme.bg} 76%)`
+            : theme.bg,
           padding: framed ? 56 * scale : 0,
         }}
       >
@@ -136,10 +174,10 @@ export const VideoClipShot: FC<{
               flexDirection: "column",
               boxSizing: "border-box",
               overflow: "hidden",
-              background: "#11141b",
-              border: framed ? "1px solid #ffffff30" : undefined,
+              background: theme.bgAlt,
+              border: framed ? `1px solid ${theme.border}` : undefined,
               borderRadius: device ? 18 * scale : undefined,
-              boxShadow: device ? `0 ${24 * scale}px ${76 * scale}px #0009` : undefined,
+              boxShadow: device ? `0 ${24 * scale}px ${76 * scale}px rgba(0,0,0,0.55)` : undefined,
             }}
           >
             {device && (
@@ -152,13 +190,13 @@ export const VideoClipShot: FC<{
                   gap: 7 * scale,
                   height: 38 * scale,
                   paddingInline: 15 * scale,
-                  background: "#20242c",
-                  borderBottom: "1px solid #ffffff16",
+                  background: theme.surface,
+                  borderBottom: `1px solid ${theme.border}`,
                 }}
               >
-                {["#858c98", "#616975", "#49505d"].map((color) => (
+                {[theme.textMuted, theme.border, theme.surfaceMuted].map((color, idx) => (
                   <span
-                    key={color}
+                    key={`${idx}-${color}`}
                     style={{
                       width: 7 * scale,
                       height: 7 * scale,
@@ -186,26 +224,45 @@ export const VideoClipShot: FC<{
                     ? `${Math.round(focal.x * 1000) / 10}% ${Math.round(focal.y * 1000) / 10}%`
                     : "50% 50%";
                   const startFrom = Math.round(props.trimStartSec * fps);
+                  const effectiveEndSec =
+                    props.trimEndSec !== undefined && props.trimEndSec > props.trimStartSec
+                      ? props.trimEndSec
+                      : props.sourceDurationSec !== undefined &&
+                          props.sourceDurationSec > props.trimStartSec
+                        ? props.sourceDurationSec
+                        : undefined;
                   const endAt =
                     props.trimEndSec !== undefined && props.trimEndSec > props.trimStartSec
                       ? Math.round(props.trimEndSec * fps)
                       : undefined;
-                  const videoStyle = crop
+                  const segmentFrames =
+                    effectiveEndSec !== undefined
+                      ? Math.max(
+                          1,
+                          Math.round(
+                            ((effectiveEndSec - props.trimStartSec) / props.playbackRate) * fps,
+                          ),
+                        )
+                      : undefined;
+                  // Apply colorGrade strictly on the video element so overlay typography remains ungraded.
+                  const videoStyle: CSSProperties = crop
                     ? {
                         width: `${100 / crop.width}%`,
                         height: `${100 / crop.height}%`,
                         transform: `translate(${-crop.x * 100}%, ${-crop.y * 100}%)`,
                         transformOrigin: "top left",
                         // Avoid double-zooming or letterboxing inside the expanded crop viewport.
-                        objectFit: "fill" as const,
+                        objectFit: "fill",
+                        ...(filter ? { filter } : {}),
                       }
                     : {
                         width: "100%",
                         height: "100%",
                         objectFit: props.fit,
                         objectPosition,
+                        ...(filter ? { filter } : {}),
                       };
-                  return (
+                  const videoNode = (
                     <OffthreadVideo
                       src={src}
                       startFrom={startFrom}
@@ -216,6 +273,17 @@ export const VideoClipShot: FC<{
                       style={videoStyle}
                     />
                   );
+                  if (props.endBehavior === "loop" && segmentFrames) {
+                    return <Loop durationInFrames={segmentFrames}>{videoNode}</Loop>;
+                  }
+                  if (props.endBehavior === "freeze_last" && segmentFrames) {
+                    return (
+                      <Freeze frame={segmentFrames - 1} active={frame >= segmentFrames}>
+                        {videoNode}
+                      </Freeze>
+                    );
+                  }
+                  return videoNode;
                 })()
               ) : (
                 <AbsoluteFill
@@ -223,7 +291,7 @@ export const VideoClipShot: FC<{
                     alignItems: "center",
                     justifyContent: "center",
                     background: `radial-gradient(ellipse at center, ${accent}24, transparent 70%)`,
-                    color: "#e5e8ef",
+                    color: theme.text,
                     fontFamily: theme.fontMono,
                     fontSize: "3cqmin",
                   }}

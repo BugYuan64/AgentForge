@@ -10,11 +10,13 @@ import type {
   TargetModelMode,
 } from "../shared/contracts/promptBlueprint.js";
 import { resolveContainedPath } from "../shared/paths.js";
+import { findBareIndexReferences } from "../shared/promptCompiler/linter.js";
 import type { PromptCompilerContext, SubCompilerOutput } from "../shared/promptCompiler/types.js";
 
 const PROMPT_LIMIT = 8000;
 const NEGATIVE_LIMIT = 2500;
-const PACK_DIR = "examples/style-packs/cinematic-motion";
+const PRESET_PACK_DIR = "domains/media/presets/methodology-packs/cinematic-motion";
+const EXAMPLE_PACK_DIR = "examples/style-packs/cinematic-motion";
 const SECTION_GLOBAL = "【第一板块·全局设定】";
 const SECTION_SEGMENTS = "【第二板块·分镜脚本】";
 const SECTION_NEGATIVES = "【第三板块·定向负面提示词】";
@@ -112,22 +114,40 @@ const cameraPackCache = new Map<string, CameraAndPhysicsPack>();
 const safetyPackCache = new Map<string, SafetyProtocolPack>();
 const tensionPackCache = new Map<string, TensionPatternPack>();
 
-function readPackJson<T>(repoRoot: string, filename: string): T {
-  const relativePath = `${PACK_DIR}/${filename}`;
-  const filePath = resolveContainedPath(repoRoot, relativePath);
+function readPackJson<T>(repoRoot: string, filename: string, overrideDir?: string): T {
+  const candidates = [
+    ...(overrideDir ? [{ root: overrideDir, relativePath: filename }] : []),
+    { root: repoRoot, relativePath: `${PRESET_PACK_DIR}/${filename}` },
+    { root: repoRoot, relativePath: `${EXAMPLE_PACK_DIR}/${filename}` },
+  ];
+  const match = candidates.find(({ root, relativePath }) =>
+    fs.statSync(path.join(root, relativePath), { throwIfNoEntry: false })?.isFile(),
+  );
+  if (!match) {
+    const searchedPaths = candidates.map(({ root, relativePath }) => path.join(root, relativePath));
+    throw new Error(
+      `Cinematic motion prompt pack '${filename}' was not found. Searched: ${searchedPaths.join(", ")}`,
+    );
+  }
+
+  const filePath = resolveContainedPath(match.root, match.relativePath);
   const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
   const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`Cinematic motion prompt pack '${relativePath}' must contain a JSON object.`);
+    throw new Error(`Cinematic motion prompt pack '${filePath}' must contain a JSON object.`);
   }
   return parsed as T;
 }
 
-function loadImpactPack(repoRoot: string): ImpactMacroPack {
-  const cacheKey = path.resolve(repoRoot);
+function packCacheKey(repoRoot: string, overrideDir?: string): string {
+  return JSON.stringify([path.resolve(repoRoot), overrideDir ? path.resolve(overrideDir) : ""]);
+}
+
+function loadImpactPack(repoRoot: string, overrideDir?: string): ImpactMacroPack {
+  const cacheKey = packCacheKey(repoRoot, overrideDir);
   const cached = impactPackCache.get(cacheKey);
   if (cached) return cached;
-  const pack = readPackJson<ImpactMacroPack>(repoRoot, "impact-macros.json");
+  const pack = readPackJson<ImpactMacroPack>(repoRoot, "impact-macros.json", overrideDir);
   if (!pack.macros || !pack.skins) {
     throw new Error("impact-macros.json must define both 'macros' and 'skins'.");
   }
@@ -135,11 +155,11 @@ function loadImpactPack(repoRoot: string): ImpactMacroPack {
   return pack;
 }
 
-function loadCameraPack(repoRoot: string): CameraAndPhysicsPack {
-  const cacheKey = path.resolve(repoRoot);
+function loadCameraPack(repoRoot: string, overrideDir?: string): CameraAndPhysicsPack {
+  const cacheKey = packCacheKey(repoRoot, overrideDir);
   const cached = cameraPackCache.get(cacheKey);
   if (cached) return cached;
-  const pack = readPackJson<CameraAndPhysicsPack>(repoRoot, "camera-and-physics.json");
+  const pack = readPackJson<CameraAndPhysicsPack>(repoRoot, "camera-and-physics.json", overrideDir);
   if (!Array.isArray(pack.baseVideoNegatives)) {
     throw new Error("camera-and-physics.json must define 'baseVideoNegatives' as an array.");
   }
@@ -147,20 +167,20 @@ function loadCameraPack(repoRoot: string): CameraAndPhysicsPack {
   return pack;
 }
 
-function loadSafetyPack(repoRoot: string): SafetyProtocolPack {
-  const cacheKey = path.resolve(repoRoot);
+function loadSafetyPack(repoRoot: string, overrideDir?: string): SafetyProtocolPack {
+  const cacheKey = packCacheKey(repoRoot, overrideDir);
   const cached = safetyPackCache.get(cacheKey);
   if (cached) return cached;
-  const pack = readPackJson<SafetyProtocolPack>(repoRoot, "safety-protocols.json");
+  const pack = readPackJson<SafetyProtocolPack>(repoRoot, "safety-protocols.json", overrideDir);
   safetyPackCache.set(cacheKey, pack);
   return pack;
 }
 
-function loadTensionPack(repoRoot: string): TensionPatternPack {
-  const cacheKey = path.resolve(repoRoot);
+function loadTensionPack(repoRoot: string, overrideDir?: string): TensionPatternPack {
+  const cacheKey = packCacheKey(repoRoot, overrideDir);
   const cached = tensionPackCache.get(cacheKey);
   if (cached) return cached;
-  const pack = readPackJson<TensionPatternPack>(repoRoot, "tension-i2v-patterns.json");
+  const pack = readPackJson<TensionPatternPack>(repoRoot, "tension-i2v-patterns.json", overrideDir);
   tensionPackCache.set(cacheKey, pack);
   return pack;
 }
@@ -247,10 +267,14 @@ function allocateCaps(lengths: readonly number[], budget: number): number[] {
   return caps;
 }
 
-function styleBibleLines(styleBible: StyleBible | undefined): string[] {
+function styleBibleLines(styleBible: StyleBible | undefined, ctx: PromptCompilerContext): string[] {
   if (!styleBible) return [];
   const lines: string[] = [];
   pushLabeled(lines, "风格圣经·世界媒介", styleBible.worldMedium);
+  pushLabeled(lines, "风格圣经·主题视角", styleBible.thematicLens);
+  if (styleBible.genreGrammar?.length) {
+    pushLabeled(lines, "风格圣经·类型语法", styleBible.genreGrammar.join("、"));
+  }
   const palette = (styleBible.palette ?? []).map((entry) => entry.trim()).filter(Boolean);
   if (palette.length > 0) lines.push(`风格圣经·色板：${palette.join("、")}`);
   const colorPairs = Object.entries(styleBible.semanticColorPairs ?? {});
@@ -266,6 +290,25 @@ function styleBibleLines(styleBible: StyleBible | undefined): string[] {
   if (symbols.length > 0) lines.push(`风格圣经·复现符号：${symbols.join("、")}`);
   pushLabeled(lines, "风格圣经·点缀规则", styleBible.accentRule);
   pushLabeled(lines, "风格圣经·光照与镜头", styleBible.lightingAndLens);
+  pushLabeled(lines, "风格圣经·微表面质感", styleBible.microSurface);
+  pushLabeled(lines, "风格圣经·光影结构", styleBible.lightingArchitecture);
+  pushLabeled(lines, "风格圣经·光学质感", styleBible.opticalLook);
+  pushLabeled(lines, "风格圣经·运动质感", styleBible.motionTexture);
+  if (styleBible.stepOnFrames !== undefined) {
+    pushLabeled(lines, "风格圣经·抽帧步进", `${styleBible.stepOnFrames}帧一拍`);
+  }
+  if (ctx.supportsNativeAudio === true) {
+    pushLabeled(lines, "风格圣经·声音质感", styleBible.soundPalette);
+  }
+  if (styleBible.colorScript?.length) {
+    lines.push("风格圣经·分幕色彩脚本：");
+    for (const act of styleBible.colorScript) {
+      const details = [act.palette.join("/")];
+      pushLabeled(details, "氛围", act.mood);
+      pushLabeled(details, "光照", act.lighting);
+      lines.push(`- ${act.label}(${act.actId}): ${details.join("；")}`);
+    }
+  }
   pushLabeled(lines, "风格圣经·补充说明", styleBible.notes);
   return lines;
 }
@@ -310,6 +353,26 @@ function entityBoundaryLines(
     const forbiddenText = forbidden.length > 0 ? `；禁止附着：${forbidden.join("、")}` : "";
     lines.push(`- ${truth.id}：实体真值：${truth.description}${forbiddenText}`);
   }
+
+  for (const entry of styleBible?.entityLedger ?? []) {
+    const idKey = entry.id.trim().toLowerCase();
+    if (coveredIds.has(idKey) || truthById.has(idKey)) continue;
+    coveredIds.add(idKey);
+
+    const label = nonEmpty(entry.label) ?? entry.id;
+    const details = [`- ${label}（${entry.id}，${entry.kind}）：实体真值：${entry.description}`];
+    pushLabeled(details, "状态", entry.state);
+    pushLabeled(details, "禁止附着", dedupeStrings(entry.forbiddenEffects ?? []).join("、"));
+    if (entry.noPersistentBodyVfx !== undefined) {
+      pushLabeled(
+        details,
+        "表层规则",
+        entry.noPersistentBodyVfx ? "禁止常驻附着特效" : "常驻附着特效按分镜约束处理",
+      );
+    }
+    pushLabeled(details, "允许触发源", dedupeStrings(entry.allowedTriggerSources ?? []).join("、"));
+    lines.push(details.join("；"));
+  }
   return lines;
 }
 
@@ -322,6 +385,9 @@ function modelAdaptationNote(mode: TargetModelMode): string | undefined {
   }
   if (mode === "single_i2v") {
     return "目标模型适配【single_i2v】：参考图角色映射为 first_frame=唯一起始画面锚点、tension_keyframe=可选的中段慢动作顶点构图参考、last_frame（若提供）=末段趋势终点而非硬切终点；其余角色只作身份与风格补充。所有动作必须写成去编号的具体视觉描述（主体的外观、服装、姿态、环境与光线如何变化），禁止仅以“图+数字”或纯序号指代参考图。";
+  }
+  if (mode === "text_to_video") {
+    return "目标模型适配【text_to_video】：无图像锚点，必须用完整具体的视觉属性锁定主体外观、构图、光源、材质、唯一主动作、镜头运动与收尾姿态，避免抽象形容词与编号指代。";
   }
   if (mode === "image_t2i") {
     return "目标模型适配【image_t2i】：无多图序号索引，所有主体、材质、姿态、光线与构图须以具体视觉语言自洽表述，禁止裸图号指代。";
@@ -368,7 +434,7 @@ function buildGlobalSetupParts(
     priorityLines.push(`镜头规格（默认）：${camera.lens}`);
   }
   pushLabeled(priorityLines, "调色规则", blueprint.paletteRule);
-  priorityLines.push(...styleBibleLines(ctx.styleBible));
+  priorityLines.push(...styleBibleLines(ctx.styleBible, ctx));
 
   // Task-critical constraints stay in priorityLines so truncation never drops them before catalogs.
   const boundaries = entityBoundaryLines(blueprint, ctx.styleBible);
@@ -643,6 +709,10 @@ function buildNegativeItems(
   }
   items.push(...(ctx.styleBible?.forbiddenPatterns ?? []));
   items.push(...(blueprint.customNegatives ?? []));
+  items.push(...(ctx.styleBible?.antiDriftNegatives ?? []));
+  for (const entry of ctx.styleBible?.entityLedger ?? []) {
+    items.push(...(entry.forbiddenEffects ?? []));
+  }
   return dedupeStrings(items);
 }
 
@@ -682,62 +752,25 @@ function collectPromptTextSources(
 
   const styleBible = ctx.styleBible;
   if (styleBible) {
+    push("styleBible.thematicLens", styleBible.thematicLens);
     (styleBible.palette ?? []).forEach((entry, index) => {
       push(`styleBible.palette[${index}]`, entry);
     });
     push("styleBible.accentRule", styleBible.accentRule);
     push("styleBible.lightingAndLens", styleBible.lightingAndLens);
+    push("styleBible.microSurface", styleBible.microSurface);
+    push("styleBible.lightingArchitecture", styleBible.lightingArchitecture);
+    push("styleBible.opticalLook", styleBible.opticalLook);
+    push("styleBible.motionTexture", styleBible.motionTexture);
     push("styleBible.notes", styleBible.notes);
     (styleBible.entityTruths ?? []).forEach((truth, index) => {
       push(`styleBible.entityTruths[${index}].description`, truth.description);
     });
+    (styleBible.entityLedger ?? []).forEach((entry, index) => {
+      push(`styleBible.entityLedger[${index}].description`, entry.description);
+    });
   }
   return sources;
-}
-
-const VISUAL_DESCRIPTOR_PATTERN =
-  /(?:少女|少年|男子|女子|人物|角色|服装|服饰|衣着|衣服|长袍|盔甲|裙|头发|发色|发型|银发|黑发|金发|长发|短发|白衣|黑衣|红衣|蓝衣|长刀|长剑|武器|道具|面部|眼睛|眼神|表情|姿态|姿势|动作|站姿|手持|身穿|披风|背景|场景|光线|光源|光影|色调|颜色|构图|镜位|镜头|材质|纹理|废墟|森林|城市|街道|雨|雪|雾|火|光|\b(?:silver|black|blond|hair|woman|man|girl|boy|character|wearing|coat|robe|armor|dress|pose|stance|light|shadow|scene|background|forest|street|city|composition|camera|weapon|sword|face|expression)\b)/iu;
-
-function hasConcreteDescriptionAfter(text: string, endIndex: number): boolean {
-  const tail = text
-    .slice(endIndex, Math.min(text.length, endIndex + 120))
-    .replace(/^[\s"'“”‘’「」『』（）()[\]]+/u, "");
-  if (!tail) return false;
-
-  const leadingPunctuation = tail[0] ?? "";
-  if (/[，,。；;、/→]/u.test(leadingPunctuation)) return false;
-
-  const trimmed = tail.trimStart();
-  const hadColon = /^[:：]/u.test(trimmed);
-  const withoutColon = trimmed.replace(/^[:：\-—–]+\s*/u, "");
-  if (!withoutColon) return false;
-  if (
-    /^(?:和|与|及|中|内|所示|作为|转为|变成|到|通过|使用|保持|延续|继承|继续|沿用|维持|参考|融合|替换|转|变|衔接|->|→|to\b)/iu.test(
-      withoutColon,
-    )
-  ) {
-    return false;
-  }
-
-  const clause = (withoutColon.split(/[，,。；;\n、/→]/u)[0] ?? "").trim();
-  const significantCount = [...clause].filter((character) =>
-    /[\p{L}\p{N}]/u.test(character),
-  ).length;
-  if (significantCount < 4) return false;
-  if (hadColon) return true;
-  return VISUAL_DESCRIPTOR_PATTERN.test(clause.slice(0, 64));
-}
-
-function findBareImageShorthands(text: string): string[] {
-  const pattern =
-    /(?:参考图|图片|(?<![构地插截草版视试意])图(?!像)|\bimage\b|\breference\b|\bref\b)\s*#?\s*(?:\d+|[一二三四五六七八九十]+)/giu;
-  const tokens: string[] = [];
-  for (const match of text.matchAll(pattern)) {
-    const token = match[0].trim();
-    const endIndex = (match.index ?? 0) + match[0].length;
-    if (!hasConcreteDescriptionAfter(text, endIndex)) tokens.push(token);
-  }
-  return dedupeStrings(tokens);
 }
 
 function lintBareImageShorthands(
@@ -754,7 +787,10 @@ function lintBareImageShorthands(
   }
 
   for (const source of collectPromptTextSources(blueprint, ctx)) {
-    const bareTokens = findBareImageShorthands(source.text);
+    const bareTokens = findBareIndexReferences(source.text, {
+      skipConcreteDescriptions: true,
+      includeReferenceTokens: true,
+    });
     if (bareTokens.length === 0) continue;
     const samples = bareTokens.slice(0, 4).join("、");
     lintIssues.push({
@@ -902,19 +938,19 @@ export function compileCinematicMotionBlueprint(
   const packs: CinematicMotionPacks = {};
   const loadedPacks: string[] = [];
   if (needsImpactPack) {
-    packs.impact = loadImpactPack(ctx.repoRoot);
+    packs.impact = loadImpactPack(ctx.repoRoot, ctx.methodologyPackDir);
     loadedPacks.push("impact-macros");
   }
   if (needsCameraPack) {
-    packs.camera = loadCameraPack(ctx.repoRoot);
+    packs.camera = loadCameraPack(ctx.repoRoot, ctx.methodologyPackDir);
     loadedPacks.push("camera-and-physics");
   }
   if (needsSafetyPack) {
-    packs.safety = loadSafetyPack(ctx.repoRoot);
+    packs.safety = loadSafetyPack(ctx.repoRoot, ctx.methodologyPackDir);
     loadedPacks.push("safety-protocols");
   }
   if (needsTensionPack) {
-    packs.tension = loadTensionPack(ctx.repoRoot);
+    packs.tension = loadTensionPack(ctx.repoRoot, ctx.methodologyPackDir);
     loadedPacks.push("tension-i2v-patterns");
   }
 

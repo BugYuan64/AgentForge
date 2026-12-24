@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { analyzeTemporalMetricsSync } from "../shared/clipVerify.js";
 import {
   computeShotTimeline,
   type MediaProbe,
-  MediaProbeSchema,
   type QcCheckResult,
   type QcReport,
   QcReportSchema,
@@ -15,21 +15,11 @@ import {
 } from "../shared/contracts/index.js";
 import { sha256File, shortId } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
+import { probeMedia } from "../shared/mediaProbe.js";
 import { resolveContainedPath } from "../shared/paths.js";
 import { resolveRuntimeToolCommand } from "../shared/pluginRegistry.js";
 
-interface ProbeStream {
-  codec_type?: string;
-  codec_name?: string;
-  avg_frame_rate?: string;
-  r_frame_rate?: string;
-  nb_frames?: string | number;
-  nb_read_frames?: string | number;
-  duration?: string;
-  width?: number;
-  height?: number;
-  sample_rate?: string;
-}
+export { probeMedia };
 
 const unverifiedItems = [
   "Subjective visual aesthetics and typography harmony require human or VLM review",
@@ -37,55 +27,6 @@ const unverifiedItems = [
   "Human acceptance requires a separate decision",
 ];
 const unavailableHash = "0".repeat(64);
-
-function nonnegative(value: unknown): number | undefined {
-  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? number : undefined;
-}
-
-function frameRate(value: string | undefined): number {
-  const [numerator = "0", denominator = "1"] = value?.split("/") ?? [];
-  return nonnegative(Number(numerator) / Number(denominator)) ?? 0;
-}
-
-export function probeMedia(videoPath: string): MediaProbe {
-  const output = execFileSync(
-    resolveRuntimeToolCommand("ffprobe", "ffprobe"),
-    [
-      "-v",
-      "quiet",
-      "-print_format",
-      "json",
-      "-show_format",
-      "-show_streams",
-      path.resolve(videoPath),
-    ],
-    { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  const { streams = [], format } = JSON.parse(output) as {
-    streams?: ProbeStream[];
-    format?: { duration?: string; bit_rate?: string; size?: string };
-  };
-  const video = streams.find((stream) => stream.codec_type === "video");
-  const audio = streams.find((stream) => stream.codec_type === "audio");
-  const nbFrames = [video?.nb_frames, video?.nb_read_frames]
-    .map(nonnegative)
-    .find((count) => count !== undefined && Number.isSafeInteger(count) && count > 0);
-  return MediaProbeSchema.parse({
-    durationSec: nonnegative(format?.duration) ?? nonnegative(video?.duration) ?? 0,
-    width: video?.width ?? 0,
-    height: video?.height ?? 0,
-    fps: frameRate(video?.avg_frame_rate) || frameRate(video?.r_frame_rate),
-    nbFrames,
-    videoCodec: video?.codec_name ?? "unknown",
-    hasAudio: Boolean(audio),
-    audioCodec: audio?.codec_name,
-    audioSampleRate: nonnegative(audio?.sample_rate) || undefined,
-    bitRate: nonnegative(format?.bit_rate),
-    fileBytes: nonnegative(format?.size) ?? fs.statSync(videoPath).size,
-  });
-}
 
 function runFfmpeg(args: string[], options: { log?: boolean; cwd?: string } = {}): string {
   // execFileSync returns stdout only. FFmpeg's report filters write to stderr.
@@ -409,6 +350,7 @@ export class QcVerifier {
       maxBlackFrameRatio?: number;
       durationToleranceSec?: number;
       sampleMode?: QcSampleMode;
+      strictDelivery?: boolean;
     },
   ): QcReport {
     const project = this.workspace.loadProject(projectId);
@@ -439,6 +381,7 @@ export class QcVerifier {
         storyboard.shots.some((shot) => Boolean(shot.audioAssetId)));
     const maxBlackFrameRatio = options?.maxBlackFrameRatio ?? 0.35;
     const durationToleranceSec = options?.durationToleranceSec ?? 0.45;
+    const strictDelivery = options?.strictDelivery === true;
     const qcId = shortId("qc");
     const outDir = resolveContainedPath(projectDir, `qc/${qcId}`);
     const checks: QcCheckResult[] = [];
@@ -516,15 +459,37 @@ export class QcVerifier {
     );
     if (probe.nbFrames !== undefined && probe.nbFrames > 0) {
       const frameDifference = Math.abs(probe.nbFrames - expectedFrames);
-      const frameTolerance = Math.max(2, Math.round(expectedFps * durationToleranceSec));
+      const frameTolerance = strictDelivery
+        ? 0
+        : Math.max(2, Math.round(expectedFps * durationToleranceSec));
       addCheck(
         "frame_count_match",
         "Frame count",
-        frameDifference <= 1,
-        `${expectedFrames} ± 1 frames`,
+        strictDelivery ? frameDifference === 0 : frameDifference <= 1,
+        strictDelivery ? `${expectedFrames} exact frames` : `${expectedFrames} ± 1 frames`,
         `${probe.nbFrames} frames`,
-        `Differences above ${frameTolerance} frames block delivery`,
-        frameDifference > frameTolerance ? "blocking" : "warning",
+        strictDelivery
+          ? "Strict delivery requires exact round(duration × fps) frame count"
+          : `Differences above ${frameTolerance} frames block delivery`,
+        strictDelivery || frameDifference > frameTolerance ? "blocking" : "warning",
+      );
+    }
+    if (fileExists && !probeError && probe.fps > 0 && probe.durationSec > 0) {
+      const estimatedFrames = probe.durationSec * probe.fps;
+      const vfrDetected =
+        probe.nbFrames !== undefined &&
+        probe.nbFrames > 0 &&
+        Math.abs(probe.nbFrames - estimatedFrames) > Math.max(2, probe.fps * 0.15);
+      addCheck(
+        "vfr_check",
+        "Constant frame rate",
+        !vfrDetected,
+        "CFR matching avg_frame_rate",
+        vfrDetected
+          ? `Drift detected (nbFrames=${probe.nbFrames} vs dur×fps=${estimatedFrames.toFixed(1)})`
+          : `CFR (${probe.fps} fps)`,
+        "Verify frame count stays locked to duration × fps (no VFR drift)",
+        strictDelivery ? "blocking" : "warning",
       );
     }
     if (requireAudio) {
@@ -556,6 +521,64 @@ export class QcVerifier {
       blackError ? "Unavailable" : `${(blackFrameRatio * 100).toFixed(2)}%`,
       blackError ?? "Measured using FFmpeg blackdetect",
     );
+
+    if (!probeError && probe.durationSec > 0) {
+      try {
+        const temporal = analyzeTemporalMetricsSync(
+          videoPath,
+          probe.durationSec,
+          probe.fps || expectedFps,
+        );
+        addCheck(
+          "temporal_flicker",
+          "Temporal flicker",
+          !temporal.flickerAlert,
+          "flickerScore < 6 and no strobe",
+          `flickerScore=${temporal.flickerScore}, meanDiff=${temporal.meanFrameDiff}`,
+          temporal.flickerAlert
+            ? "Detected abnormal frame-to-frame luminance flicker or strobe"
+            : "Measured using FFmpeg tblend+signalstats",
+          "warning",
+        );
+        // Multi-shot cuts trigger scdet legitimately; flag only abnormal diff spikes on full videos.
+        const multiShot = storyboard.shots.length > 1;
+        const jitterTriggered = multiShot
+          ? temporal.diffSpikeCount >= 2 && temporal.maxFrameDiff >= 60
+          : temporal.jitterAlert;
+        addCheck(
+          "temporal_jitter",
+          "Temporal jitter",
+          !jitterTriggered,
+          multiShot ? "no extreme spikes across shots" : "no abrupt cuts or spikes",
+          `maxDiff=${temporal.maxFrameDiff}, spikes=${temporal.diffSpikeCount}, sceneChanges=${temporal.sceneChangeCount}`,
+          jitterTriggered
+            ? "Detected possible frame-jump jitter or Z-fighting spikes"
+            : "Measured using FFmpeg scdet+tblend",
+          "warning",
+        );
+        addCheck(
+          "temporal_freeze",
+          "Temporal freeze",
+          temporal.frozenRatio < 0.8 || probe.durationSec < 1,
+          "< 80% frozen frames",
+          `${(temporal.frozenRatio * 100).toFixed(1)}% (${temporal.freezeEvents} event(s))`,
+          temporal.freezeEvents > 0
+            ? "Detected static/frozen interval(s) using FFmpeg freezedetect"
+            : "Measured using FFmpeg freezedetect",
+          "warning",
+        );
+      } catch (error) {
+        addCheck(
+          "temporal_flicker",
+          "Temporal flicker",
+          false,
+          "flickerScore < 6 and no strobe",
+          "Unavailable",
+          errorMessage(error),
+          "warning",
+        );
+      }
+    }
 
     let silentRatio: number | undefined;
     let loudnessLufs: number | undefined;
@@ -594,17 +617,20 @@ export class QcVerifier {
         loudnessError = errorMessage(error);
       }
       const peak = truePeakDbtp === undefined ? "" : `, ${truePeakDbtp} dBTP`;
+      const minLufs = strictDelivery ? -16.5 : -32;
+      const maxLufs = strictDelivery ? -11.5 : -8;
+      const maxPeak = strictDelivery ? -0.5 : 0.5;
       addCheck(
         "audio_loudness_ebur128",
         "Audio loudness (EBU R128)",
         loudnessLufs !== undefined &&
-          loudnessLufs >= -32 &&
-          loudnessLufs <= -8 &&
-          (truePeakDbtp === undefined || truePeakDbtp <= 0.5),
-        "-32 to -8 LUFS, true peak ≤ 0.5 dBTP",
+          loudnessLufs >= minLufs &&
+          loudnessLufs <= maxLufs &&
+          (truePeakDbtp === undefined || truePeakDbtp <= maxPeak),
+        `${minLufs} to ${maxLufs} LUFS, true peak ≤ ${maxPeak} dBTP`,
         loudnessLufs === undefined ? "Unavailable" : `${loudnessLufs} LUFS${peak}`,
         loudnessError ?? "Measured using FFmpeg ebur128 with true peak detection",
-        "warning",
+        strictDelivery ? "blocking" : "warning",
       );
     }
 
@@ -614,7 +640,13 @@ export class QcVerifier {
     if (!probeError && probe.width > 0 && probe.durationSec > 0) {
       try {
         const fps = Math.max(1, probe.fps || expectedFps);
-        const tailSec = Math.max(0, Math.min(probe.durationSec - 0.8, probe.durationSec - 1 / fps));
+        const tailSec = Math.max(
+          0,
+          Math.min(
+            probe.durationSec - 1 / fps,
+            Math.max(probe.durationSec * 0.85, probe.durationSec - 0.8),
+          ),
+        );
         const perShot = options?.sampleMode === "per_shot";
         const allTimestamps = perShot
           ? computePerShotSampleTimestamps(storyboard, probe.durationSec)
@@ -708,21 +740,24 @@ export class QcVerifier {
       throw new Error(`Project ${projectId} or its video changed during QC`);
     }
 
+    const isExternalVideo = options?.videoPath !== undefined && videoPath !== latestPath;
     fs.mkdirSync(outDir, { recursive: true });
     const json = `${JSON.stringify(QcReportSchema.parse(report), null, 2)}\n`;
     fs.writeFileSync(path.join(outDir, "qc.json"), json);
-    const latestTemp = path.join(path.dirname(outDir), `${qcId}.latest.tmp`);
-    fs.writeFileSync(latestTemp, json);
-    try {
-      fs.renameSync(latestTemp, path.join(path.dirname(outDir), "latest.json"));
-    } finally {
-      fs.rmSync(latestTemp, { force: true });
+    if (!isExternalVideo) {
+      const latestTemp = path.join(path.dirname(outDir), `${qcId}.latest.tmp`);
+      fs.writeFileSync(latestTemp, json);
+      try {
+        fs.renameSync(latestTemp, path.join(path.dirname(outDir), "latest.json"));
+      } finally {
+        fs.rmSync(latestTemp, { force: true });
+      }
+      const current = this.workspace.loadProject(projectId);
+      this.workspace.saveProject(
+        { ...current, latestQcId: qcId, status: state === "passed" ? "qc_passed" : "qc_failed" },
+        false,
+      );
     }
-    const current = this.workspace.loadProject(projectId);
-    this.workspace.saveProject(
-      { ...current, latestQcId: qcId, status: state === "passed" ? "qc_passed" : "qc_failed" },
-      false,
-    );
     return report;
   }
 

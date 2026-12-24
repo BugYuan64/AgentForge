@@ -26,7 +26,6 @@ import {
   ModelingPromptSpecSchema,
   PlanDraftSchema,
   ProjectBibleSchema,
-  StylePackSpecSchema,
   VideoPromptSpecSchema,
 } from "../../platform/contracts/index.js";
 import {
@@ -151,38 +150,18 @@ describe("Phase 1: Stop-loss style leak fixes & blind-review gate", () => {
     expect(compiled.positivePrompt).not.toContain("Sound palette");
   });
 
-  it("preserves complete StylePack visual/camera/pacing rules through promptBridge.styleBibleToProjectBible", () => {
-    const pack = StylePackSpecSchema.parse({
-      id: "silk-scroll",
-      name: "Silk Scroll",
-      subdomain: "hybrid",
-      oneLiner: "Aged silk mineral pigment animation",
-      goodFor: ["cultural"],
-      visualRules: {
-        medium: "aged silk mineral ink",
-        surfaceFinish: "fine woven silk fiber grain",
-        paletteStrategy: "stone cyan and ochre with vermilion seal accent",
-        lightingStrategy: "soft diffused side light with warm paper bounce",
-        safeMargins: "8% perimeter calm border",
-        negativeSpaceRatio: "35% open mist breathing room",
-      },
-      cameraRules: {
-        defaultLens: "50mm prime",
-        angleRange: "eye-level to elevated scroll pan",
-        allowedMoves: ["pan", "slow_push"],
-      },
-      pacingRules: {
-        defaultFps: 24,
+  it("preserves explicit styleBible and options through promptBridge.styleBibleToProjectBible", () => {
+    const merged = styleBibleToProjectBible(
+      {
+        worldMedium: "aged silk mineral ink, fine woven silk fiber grain",
+        accentRule: "stone cyan and ochre with vermilion seal accent",
+        lightingAndLens: "soft diffused side light with warm paper bounce; 50mm prime",
         stepOnFrames: 2,
-        maxStaticHoldSec: 5,
-        beatRules: ["breathe before title reveal"],
+        forbiddenPatterns: ["glossy 3D plastic", "neon cyberpunk rim light"],
+        notes: "8% perimeter calm border; 35% open mist breathing room",
       },
-      audioProfile: { musicRole: "sparse guqin and wind chimes", foleyFocus: ["paper brush"] },
-      bannedPatterns: ["glossy 3D plastic", "neon cyberpunk rim light"],
-      promptDirectives: ["Maintain mineral pigment grain"],
-    });
-
-    const merged = styleBibleToProjectBible(undefined, { stylePack: pack });
+      { category: "cultural_explainer" },
+    );
     expect(merged.worldMedium).toContain("fine woven silk fiber grain");
     expect(merged.accentRule).toContain("vermilion seal accent");
     expect(merged.lightingAndLens).toContain("50mm prime");
@@ -568,9 +547,12 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     expect(dirRes.planDraft?.tasks).toHaveLength(1);
 
     // 2. Non-multimodal visual_reviewer MUST return needs_brain_visual_review (never approve)
+    const isolatedCfgPath = path.join(dataRoot, "agentforge.plugins.json");
+    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), isolatedCfgPath);
     const blindReview = await dispatchPlatformVisualReview({
       repoRoot,
       dataRoot,
+      configPath: isolatedCfgPath,
       executorId: "deterministic-local",
       evidence: {
         domain: "modeling",
@@ -645,7 +627,9 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
 
   it("wires expertSlots, dispatch_director, import_plan_draft, and visual_review across control, modeling, and game MCPs without increasing tool counts", async () => {
     const dataRoot = makeTmpDir("af-mcp-experts-");
-    const ctrl = createControlMcpServer({ repoRoot, dataRoot });
+    const isolatedCfgPath = path.join(dataRoot, "agentforge.plugins.json");
+    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), isolatedCfgPath);
+    const ctrl = createControlMcpServer({ repoRoot, dataRoot, pluginsConfigPath: isolatedCfgPath });
     await withMcpClient(ctrl.server, async (client) => {
       const { tools } = await client.listTools();
       expect(tools).toHaveLength(8);
@@ -722,7 +706,7 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     const modSrv = createModelingMcpServer({ repoRoot, dataRoot: makeTmpDir("af-mod-exp-") });
     await withMcpClient(modSrv.server, async (client) => {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(10);
+      expect(tools).toHaveLength(11);
       const dryDir = JSON.parse(
         (
           (
@@ -747,7 +731,7 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     const gameSrv = createGameMcpServer({ repoRoot, dataRoot: makeTmpDir("af-game-exp-") });
     await withMcpClient(gameSrv.server, async (client) => {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(9);
+      expect(tools).toHaveLength(10);
       const gRev = JSON.parse(
         (
           (
@@ -777,7 +761,7 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
   });
 
   it("wires agy-cli and codex-cli into extensible boolean-gated Director and Visual Reviewer slots with Option B approval and runtime enforcement", async () => {
-    // 1. Committed repo agentforge.plugins.json & buildDefaultPluginRegistry include agy-cli + codex-cli with enabled gates
+    // 1. Committed repo agentforge.plugins.json & buildDefaultPluginRegistry include codex-cli + agy-cli + claude-cli with enabled gates & lastUsed defaults
     // Copy base config into a clean temp dir so machine-specific gitignored .local.json overrides don't affect unit determinism.
     const cleanBaseRoot = makeTmpDir("af-slot-base-");
     fs.copyFileSync(
@@ -789,14 +773,18 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
       repoRoot: cleanBaseRoot,
       role: "visual_reviewer",
     });
+    expect(dirSlot.enabled).toBe(true);
+    expect(dirSlot.primary).toBe("codex-cli");
+    expect(dirSlot.fallback).toBe("agy-cli");
+    expect(revSlot.enabled).toBe(true);
+    expect(revSlot.primary).toBe("agy-cli");
+    expect(revSlot.fallback).toBe("codex-cli");
     for (const slot of [dirSlot, revSlot]) {
-      expect(slot.enabled).toBe(true);
-      expect(slot.primary).toBe("agy-cli");
-      expect(slot.fallback).toBe("codex-cli");
-      expect(slot.availableExecutorIds).toEqual(["agy-cli", "codex-cli"]);
+      expect(slot.availableExecutorIds).toEqual(["codex-cli", "agy-cli", "claude-cli"]);
       expect(slot.candidates.map((c) => ({ id: c.executorId, enabled: c.enabled }))).toEqual([
-        { id: "agy-cli", enabled: true },
         { id: "codex-cli", enabled: true },
+        { id: "agy-cli", enabled: true },
+        { id: "claude-cli", enabled: true },
       ]);
     }
     expect(revSlot.requiresMultimodal).toBe(true);
@@ -806,12 +794,14 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     expect(defaults.workers.slots?.director.enabled).toBe(true);
     expect(defaults.workers.slots?.visual_reviewer.enabled).toBe(true);
     expect(defaults.workers.slots?.director.candidates?.map((c) => c.executorId)).toEqual([
-      "agy-cli",
       "codex-cli",
+      "agy-cli",
+      "claude-cli",
     ]);
     expect(defaults.workers.slots?.visual_reviewer.candidates?.map((c) => c.executorId)).toEqual([
-      "agy-cli",
       "codex-cli",
+      "agy-cli",
+      "claude-cli",
     ]);
 
     // 2. Extensible candidate merge + Option B approval lock on slot.enabled & candidate.enabled
@@ -827,13 +817,13 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
         slots: {
           director: {
             ...defaults.workers.slots!.director,
-            candidates: [{ executorId: "claude-cli", enabled: false, priority: 85 }],
+            candidates: [{ executorId: "builtin-api", enabled: false }],
           },
           template_filler: defaults.workers.slots!.template_filler,
           shot_coder: defaults.workers.slots!.shot_coder,
           visual_reviewer: {
             ...defaults.workers.slots!.visual_reviewer,
-            candidates: [{ executorId: "gemini-cli", enabled: false, priority: 80 }],
+            candidates: [{ executorId: "builtin-api", enabled: false }],
           },
         },
       },
@@ -841,10 +831,10 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     });
     expect(
       expandedDisabled.config.workers.slots?.director.candidates?.map((c) => c.executorId),
-    ).toEqual(["agy-cli", "codex-cli", "claude-cli"]);
+    ).toEqual(["codex-cli", "agy-cli", "claude-cli", "builtin-api"]);
     expect(
       expandedDisabled.config.workers.slots?.visual_reviewer.candidates?.map((c) => c.executorId),
-    ).toEqual(["agy-cli", "codex-cli", "gemini-cli"]);
+    ).toEqual(["codex-cli", "agy-cli", "claude-cli", "builtin-api"]);
 
     // Toggling candidate.enabled or slot.enabled without Option B approval must throw ResourceEnableApprovalError
     expect(() =>
@@ -854,7 +844,7 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
           slots: {
             director: {
               ...expandedDisabled.config.workers.slots!.director,
-              candidates: [{ executorId: "claude-cli", enabled: true, priority: 85 }],
+              candidates: [{ executorId: "builtin-api", enabled: true }],
             },
             template_filler: defaults.workers.slots!.template_filler,
             shot_coder: defaults.workers.slots!.shot_coder,
@@ -880,16 +870,16 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
       }),
     ).toThrow(ResourceEnableApprovalError);
 
-    // 3. Disabling primary candidate (agy-cli) auto-routes slot to next enabled candidate (codex-cli)
+    // 3. Disabling active lastUsed candidate (codex-cli) routes to explicit fallback (agy-cli)
     const fallbackRouted = patchPluginRegistry(repoRoot, cfgPath, {
       mergeMode: "merge",
       userApprovedEnableToggle: true,
-      approvalNote: "Disable agy-cli in director slot to test codex-cli fallback",
+      approvalNote: "Disable codex-cli in director slot to test explicit agy-cli fallback",
       workers: {
         slots: {
           director: {
             ...expandedDisabled.config.workers.slots!.director,
-            candidates: [{ executorId: "agy-cli", enabled: false, priority: 100 }],
+            candidates: [{ executorId: "codex-cli", enabled: false }],
           },
           template_filler: defaults.workers.slots!.template_filler,
           shot_coder: defaults.workers.slots!.shot_coder,
@@ -900,7 +890,7 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     });
     expect(
       fallbackRouted.config.workers.slots?.director.candidates?.find(
-        (c) => c.executorId === "agy-cli",
+        (c) => c.executorId === "codex-cli",
       )?.enabled,
     ).toBe(false);
 
@@ -909,8 +899,9 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
       role: "director",
       configPath: cfgPath,
     });
-    expect(routedSlot.primary).toBe("codex-cli");
-    expect(routedSlot.availableExecutorIds).toEqual(["codex-cli"]);
+    expect(routedSlot.primary).toBe("agy-cli");
+    expect(routedSlot.selectionSource).toBe("explicit_fallback");
+    expect(routedSlot.availableExecutorIds).toEqual(["agy-cli", "claude-cli"]);
 
     // Explicitly invoking disabled candidate is rejected with ResourceDisabledError
     await expect(
@@ -922,7 +913,7 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
         mode: "refine",
         brief: "Test disabled candidate gate",
         configPath: cfgPath,
-        executorId: "agy-cli",
+        executorId: "codex-cli",
         dryRun: true,
       }),
     ).rejects.toThrow(ResourceDisabledError);

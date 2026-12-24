@@ -23,15 +23,11 @@ import {
   MetaPromptBriefSchema,
   ProjectBibleSchema,
   PromptSpecInputSchema,
-  StylePackSpecSchema,
-  UserStylePackSchema,
 } from "../../platform/contracts/index.js";
 import {
-  applyUserStylePack,
   buildMetaPromptExpansionContract,
   compilePromptSpec,
   evaluateMetaPromptEnrichment,
-  summarizeStylePackDirectives,
 } from "../../platform/prompt/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -406,123 +402,18 @@ describe("P0 Methodology — Multi-Domain Evaluators & Expansion Contracts", () 
   });
 });
 
-describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", () => {
-  const richStylePack = UserStylePackSchema.parse({
-    id: "craft-diorama",
-    name: "Craft Diorama",
-    origin: "custom_inline",
-    license: "Private",
-    subdomain: "hybrid",
-    oneLiner: "Tactile layered diorama miniature with soft raking light",
-    goodFor: ["miniature explainers", "craft showcases"],
-    visualRules: {
-      medium: "Layered cotton cardstock miniature",
-      surfaceFinish: "matte deckle fiber roughness 0.9",
-      paletteStrategy: "Warm parchment base with cobalt shadows and single vermilion tab accent",
-      lightingStrategy: "Broad soft upper-left key rake with tight contact shadows",
-      safeMargins: "8% perimeter clearance at full fold",
-      negativeSpaceRatio: "25% quiet sky band for approved copy",
-    },
-    cameraRules: {
-      defaultLens: "50-70mm miniature macro tilt-shift",
-      angleRange: "25-40 deg elevated tripod",
-      allowedMoves: ["static", "dolly", "orbit", "rack_focus"],
-      noZoomCuts: true,
-      heroMinFrameShare: "55% frame width",
-      transitionGrammar: "Occlude cuts behind hinged leaf wipes",
-    },
-    pacingRules: {
-      defaultFps: 24,
-      stepOnFrames: 1,
-      typicalDurationSec: [2, 5],
-      maxStaticHoldSec: 1.5,
-      minActiveMotionLayers: 2,
-      beatRules: [
-        "Start parent fold first before child tabs rise",
-        "Settle final hinge shadow before moving camera",
-      ],
-    },
-    audioProfile: {
-      foleyFocus: ["cardstock crease", "slot latch click"],
-      musicRole: "Sparse felt piano leaving gaps around mechanical folds",
-    },
-    transitions: [
-      {
-        id: "leaf-wipe",
-        label: "Hinged leaf wipe",
-        trigger: "Panel rotates across camera plane",
-        steps: ["Collapse rear tabs", "Sweep leaf past lens", "Reveal next spread"],
-      },
-    ],
-    bannedPatterns: ["glossy plastic shine", "floating unsupported panels"],
-    promptDirectives: [
-      "Extrude rigid planar sheets with visible cut core edges",
-      "Keep every hinge anchored to the base board",
-    ],
-    verificationChecks: [
-      "Inspect closed, mid-fold, and settled frames for clipping",
-      "Verify contact shadow remains planted under every tab",
-    ],
-  });
-
-  it("preserves surfaceFinish, paletteStrategy, lightingStrategy, cameraRules, pacingRules, audio, and checks in applyUserStylePack() and untruncated summarizeStylePackDirectives()", () => {
-    const merged = applyUserStylePack(undefined, richStylePack);
-    expect(ProjectBibleSchema.parse(merged)).toEqual(merged);
-
-    expect(merged.worldMedium).toContain("Layered cotton cardstock miniature");
-    expect(merged.worldMedium).toContain("matte deckle fiber roughness 0.9");
-    expect(merged.accentRule).toContain("Warm parchment base");
-    expect(merged.lightingAndLens).toContain("Broad soft upper-left key rake");
-    expect(merged.lightingAndLens).toContain("50-70mm miniature macro");
-    expect(merged.lightingAndLens).toContain("25-40 deg elevated tripod");
-    expect(merged.lightingAndLens).toContain("static, dolly, orbit, rack_focus");
-    expect(merged.soundPalette).toContain("Sparse felt piano");
-    expect(merged.soundPalette).toContain("cardstock crease");
-    expect(merged.notes).toContain("24fps");
-    expect(merged.notes).toContain("maxHold=1.5s");
-    expect(merged.notes).toContain("Start parent fold first");
-    expect(merged.notes).toContain("8% perimeter clearance");
-    expect(merged.notes).toContain("25% quiet sky band");
-    expect(merged.notes).toContain("Inspect closed");
-    expect(merged.notes!.length).toBeLessThanOrEqual(1200);
-    expect(merged.forbiddenPatterns).toEqual([
-      "glossy plastic shine",
-      "floating unsupported panels",
-    ]);
-
-    // Full untruncated summary preserves everything without 400-char clipping
-    const summary = summarizeStylePackDirectives(richStylePack);
-    expect(summary.length).toBeGreaterThan(600);
-    expect(summary).toContain("surfaceFinish: matte deckle fiber roughness 0.9");
-    expect(summary).toContain("paletteStrategy: Warm parchment base");
-    expect(summary).toContain("lightingStrategy: Broad soft upper-left key rake");
-    expect(summary).toContain("defaultLens: 50-70mm miniature macro tilt-shift");
-    expect(summary).toContain("allowedMoves: [static, dolly, orbit, rack_focus]");
-    expect(summary).toContain("maxStaticHoldSec: 1.5s");
-    expect(summary).toContain("Hinged leaf wipe (leaf-wipe)");
-    expect(summary).toContain("Verify contact shadow remains planted under every tab");
-  });
-
-  it("handles 1,000-char notes, 10 promptDirectives, oversized fields without ZodError, and removes action auto-injection from cinematic_short", () => {
-    const oversizedPack = StylePackSpecSchema.parse({
-      ...richStylePack,
-      promptDirectives: Array.from(
-        { length: 10 },
-        (_, i) => `Directive ${i + 1}: ${"D".repeat(120)}`,
-      ),
-      bannedPatterns: Array.from({ length: 24 }, (_, i) => `PackBan-${i}: ${"B".repeat(165)}`),
-    });
+describe("P0 PromptBridge Hardening & Reference Forwarding", () => {
+  it("clamps oversized styleBible fields without ZodError and removes action auto-injection from cinematic_short", () => {
     const oversizedStyleBible = {
       worldMedium: `Medium ${"M".repeat(250)}`,
-      notes: `BaseNotes ${"N".repeat(1000)}`,
-      forbiddenPatterns: Array.from({ length: 20 }, (_, i) => `StyleBan-${i}: ${"S".repeat(170)}`),
+      notes: `BaseNotes ${"N".repeat(1200)}`,
+      forbiddenPatterns: Array.from({ length: 36 }, (_, i) => `StyleBan-${i}: ${"S".repeat(170)}`),
     } as unknown as StyleBible;
 
     const bible = styleBibleToProjectBible(oversizedStyleBible, {
       category: "cinematic_short",
       soundPalette: `Sound ${"A".repeat(360)}`,
       thematicLens: `Lens ${"T".repeat(300)}`,
-      stylePack: oversizedPack,
     });
 
     expect(ProjectBibleSchema.parse(bible)).toEqual(bible);
@@ -538,7 +429,7 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
     expect(bible.genreGrammar).toEqual(["narrative_drama"]);
   });
 
-  it("applies stylePack in MCP compile_prompt_spec and forwards promptSpec references + project stylePackId in generate_reference", async () => {
+  it("compiles explicit bible directives in MCP compile_prompt_spec and forwards promptSpec references in generate_reference", async () => {
     const dataRoot = makeTempDir("vc-p0-mcp-data-");
     const tmpCfgDir = makeTempDir("vc-p0-mcp-cfg-");
     const ws = new VideoWorkspace(dataRoot);
@@ -560,12 +451,16 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
       notes: "Locked lantern silhouette",
     });
 
-    // Attach papercraft stylePackId to storyboard & enable it in registry config
     ws.updateStoryboard(
       "mcp-fwd",
       StoryboardSchema.parse({
         ...created.storyboard,
-        stylePackId: "style-papercraft-3d",
+        styleBible: {
+          worldMedium: "cardstock solids with matte deckle fiber roughness 0.9",
+          accentRule: "Warm parchment base with vermilion tab accent",
+          lightingAndLens: "50-70mm miniature macro tilt-shift",
+          forbiddenPatterns: ["Glossy plastic faces"],
+        },
       }),
       created.revision,
     );
@@ -573,19 +468,7 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
     const baseRegistry = JSON.parse(
       fs.readFileSync(path.join(repoRoot, "agentforge.plugins.json"), "utf8"),
     );
-    const mergedRegistry = PluginRegistryConfigSchema.parse({
-      ...baseRegistry,
-      promptPacks: [
-        {
-          id: "style-papercraft-3d",
-          name: "Papercraft 3D Pop-Up",
-          enabled: true,
-          source: "builtin_prompt_pack",
-          category: "style_pack",
-          rootPath: "examples/style-packs/style-packs/papercraft-3d.json",
-        },
-      ],
-    });
+    const mergedRegistry = PluginRegistryConfigSchema.parse(baseRegistry);
     fs.writeFileSync(pluginsFile, JSON.stringify(mergedRegistry, null, 2));
 
     const { server } = createMediaMcpServer({
@@ -598,16 +481,21 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
     try {
-      // 1. prompt_manage(compile_spec) accepts stylePack and merges rules into positive & negative prompts
+      // 1. prompt_manage(compile_spec) compiles explicit ProjectBible fields into positive & negative prompts
       const compiledRes = await client.callTool({
         name: "prompt_manage",
         arguments: {
           action: "compile_spec",
+          bible: {
+            worldMedium: "matte deckle fiber roughness 0.9",
+            accentRule: "Warm parchment base",
+            lightingAndLens: "50-70mm miniature macro tilt-shift",
+            forbiddenPatterns: ["glossy plastic shine"],
+          },
           spec: {
             domain: "image",
             subjectTruth: "A folded cardstock lighthouse on a studio turntable",
           },
-          stylePack: richStylePack,
         },
       });
       expect(compiledRes.isError).not.toBe(true);
@@ -617,7 +505,7 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
       expect(compiledJson.positivePrompt).toContain("50-70mm miniature macro");
       expect(compiledJson.negativePrompt).toContain("glossy plastic shine");
 
-      // 2. reference_manage(generate) with promptSpec forwards compiled.referenceBindings + auto-loads storyboard.stylePackId
+      // 2. reference_manage(generate) with promptSpec forwards compiled.referenceBindings + storyboard.styleBible
       const genRes = await client.callTool({
         name: "reference_manage",
         arguments: {
@@ -656,7 +544,6 @@ describe("P0 StylePack Preservation, Summarization & PromptBridge Hardening", ()
       expect(genJson.request.referenceImages[0]?.notes).toBe("Match cool slate cardstock grain");
       expect(genJson.request.referenceImages[1]?.referenceId).toBe(imported.id);
       expect(genJson.request.referenceImages[1]?.notes).toBe("Keep exact hexagonal silhouette");
-      // Auto-loaded storyboard.stylePackId ("style-papercraft-3d") rules are compiled into prompt & negativePrompt
       expect(genJson.request.prompt).toContain("cardstock solids");
       expect(genJson.request.negativePrompt).toContain("Glossy plastic faces");
     } finally {

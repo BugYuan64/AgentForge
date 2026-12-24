@@ -7,6 +7,8 @@ import { resolveContainedPlatformPath } from "../core/paths.js";
 
 export { sanitizeWorkerEnv } from "./processUtils.js";
 
+export const DEFAULT_CODEX_WORKER_PROFILE_BASE = "agentforge-worker" as const;
+
 export type WorkerSandboxMode = "read-only" | "workspace-write";
 export type WorkerEffortLevel = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
@@ -236,7 +238,7 @@ function appendServer(lines: string[], id: string, server: WorkerMcpSpec): void 
 }
 
 export function syncCodexWorkerProfile(spec: WorkerIsolationSpec = {}): SyncedCodexProfile {
-  const base = spec.profileBaseName ?? "vc-worker";
+  const base = spec.profileBaseName ?? DEFAULT_CODEX_WORKER_PROFILE_BASE;
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/.test(base)) throw new Error("Invalid profileBaseName");
   const servers = allowedServers(spec);
   const meta = readCodexUserConfigMeta(spec.codexHome);
@@ -299,6 +301,26 @@ export function syncCodexWorkerProfile(spec: WorkerIsolationSpec = {}): SyncedCo
       withProfileLock(profilePath, () => fs.rmSync(profilePath, { force: true }));
     },
   };
+}
+
+/**
+ * Ensures the baseline Codex Zero-MCP profile (`agentforge-worker.config.toml`) exists
+ * in `$CODEX_HOME` (auto-creating the directory and file for first-time users).
+ */
+export function ensureCodexWorkerProfile(
+  options: Pick<
+    WorkerIsolationSpec,
+    "profileBaseName" | "codexHome" | "memories" | "omitSkillDescriptions" | "approvalPolicy"
+  > = {},
+): SyncedCodexProfile {
+  return syncCodexWorkerProfile({
+    profileBaseName: options.profileBaseName ?? DEFAULT_CODEX_WORKER_PROFILE_BASE,
+    codexHome: options.codexHome,
+    memories: options.memories ?? false,
+    omitSkillDescriptions: options.omitSkillDescriptions ?? true,
+    approvalPolicy: options.approvalPolicy ?? "never",
+    allowedMcps: [],
+  });
 }
 
 export function buildCodexProfileExecArgs(options: {

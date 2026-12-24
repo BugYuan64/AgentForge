@@ -27,6 +27,7 @@ export const WorkflowNodeStageSchema = z.enum([
   "preview",
   "render",
   "qc",
+  "delivery",
 ]);
 export type WorkflowNodeStage = z.infer<typeof WorkflowNodeStageSchema>;
 

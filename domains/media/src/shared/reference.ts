@@ -5,7 +5,6 @@ import { z } from "zod";
 import { ResourceDisabledError } from "../../../../platform/config/runtimeContext.js";
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { defaultImageProviderRegistry } from "../image/imageProviderRegistry.js";
-import { probeMedia } from "../video-code/qc.js";
 import {
   allImageProviders,
   type DiffusionProviderPlugin,
@@ -42,6 +41,7 @@ import {
 import { COMPONENT_PROP_SCHEMAS, type ComponentId } from "./contracts/templates.js";
 import { sha256File, sha256Json, shortId } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
+import { probeMedia } from "./mediaProbe.js";
 import { resolveContainedPath } from "./paths.js";
 import { resolveDiffusionEnvCredentials } from "./pluginRegistry.js";
 import { findPreset, resolvePresetFile } from "./presetCatalog.js";

@@ -154,10 +154,17 @@ function loadHdri(src: string, manager: THREE.LoadingManager) {
   return (isExr ? new EXRLoader(manager) : new HDRLoader(manager)).loadAsync(src);
 }
 
-function modelErrorMessage(error: unknown) {
+function modelErrorMessage(error: unknown, hasDracoDecoder = false) {
   const message = error instanceof Error ? error.message : "Unable to load model";
   // FileLoader includes the entire source URL, which may be an embedded GLB or a signed URL.
-  return message.replace(/"[^"]*"/g, '"model source"').slice(0, 180);
+  const sanitized = message.replace(/"[^"]*"/g, '"model source"');
+  if (!hasDracoDecoder && /draco|khr_draco_mesh_compression/i.test(sanitized)) {
+    return `${sanitized} (Draco GLB requires dracoDecoderPath or uncompressed export)`.slice(
+      0,
+      220,
+    );
+  }
+  return sanitized.slice(0, 180);
 }
 
 // Mount the manual ThreeCanvas frame loop after the inputs have loaded or fallen back.
@@ -208,7 +215,7 @@ function useAssets(
             }
           },
           (error: unknown) => {
-            if (!settled) result.modelError = modelErrorMessage(error);
+            if (!settled) result.modelError = modelErrorMessage(error, Boolean(dracoDecoderPath));
           },
         )
       : undefined;

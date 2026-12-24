@@ -11,15 +11,15 @@
    - MCP Server 内置自描述 `instructions`、`videocreator://` 资源（含 `videocreator://skills`、`videocreator://asset-packs`、`videocreator://resource-library`、`videocreator://modeling-presets`、`videocreator://game-capabilities`）与 Gateway `domain_skill`（及各域技能读取动作，从总路由技能 `videocreator-platform` 起步），跨目录挂载也能直接自助读取全部领域 SOP。
 2. **单源领域优先注册表内核 v3 + 双层插件适配器架构（`agentforge.plugins.json` + `agentforge.plugins.local.json`）**
    - 根 `agentforge.plugins.json`（叠加 gitignored 的 `agentforge.plugins.local.json`）为全平台唯一配置源（`platform/config/registryKernel.ts`），Gateway、Control、Media、Modeling、Game 统一按域投影并受 Option B 开关审批锁保护；仓库内 `agentforge.plugins.json` 保持**跨平台干净默认模板**（零个人路径、零私有模型名、零密钥），未适配的 L0 空壳工具（`playwright-mcp`、`yt-dlp`、`python-audio`）已移出默认配置（“先适配、再入池”）。
-   - **Layer-1 角色执行器插件 + Layer-2A 工具驱动插件 + Layer-2B 能力提供者注册表**：`platform/workers/` 统一托管 6 个标准角色执行器；`platform/plugins/toolDriver.ts` 与各域 `drivers/` 封装 `ffmpeg`、`ffprobe`、`chromium`、`blender-3d`、`sculta-mcp`、`godot`、`godot-export-templates`、`asr-whisper`、`imagemagick`、`sox` 的 5 要素版本探针、兼容垫片（FFmpeg 8.x `-/filter_complex`、Blender 5.3 合成器与 EEVEE、Chromium ANGLE）、Worker 避坑技能自动注入与校验器；五大能力提供者注册表（`ImageProviderRegistry`、`VideoGenProviderRegistry`、`TtsProviderRegistry`、`ModelingProviderRegistry`、`GameEngineRegistry`）向 `ResourceSetRegistry` 投影真实 `requiredTools` 与受限探针。
+   - **Layer-1 角色执行器插件 + Layer-2A 工具驱动插件 + Layer-2B 能力提供者注册表**：`platform/workers/` 统一托管 5 个标准角色执行器；`platform/plugins/toolDriver.ts` 与各域 `drivers/` 封装 `ffmpeg`、`ffprobe`、`chromium`、`blender-3d`、`sculta-mcp`、`godot`、`godot-export-templates`、`asr-whisper`、`imagemagick`、`sox` 的 5 要素版本探针、兼容垫片（FFmpeg 8.x `-/filter_complex`、Blender 5.3 合成器与 EEVEE、Chromium ANGLE）、Worker 避坑技能自动注入与校验器；五大能力提供者注册表（`ImageProviderRegistry`、`VideoGenProviderRegistry`、`TtsProviderRegistry`、`ModelingProviderRegistry`、`GameEngineRegistry`）向 `ResourceSetRegistry` 投影真实 `requiredTools` 与受限探针。
    - **外部大脑 (`brains`)**：标准 MCP 接入，零厂商绑定。
    - **可选图像与扩散生图节点 (`imageProviders`)**：遵循统一协议 `videocreator.reference.v1`，支持 `external-brain-image-gen`、`codex-image`、`agy-image`、外部 MCP（如 `comfyui-mcp`）等；默认由外部大脑生成后通过 `reference_manage(action="import")` 导入。CLI 探测说明命令可发现，生图结果以实际返回的图片产物为准。
-   - **扩散视频节点 (`videoProviders`)**：遵循 `videocreator.video.v1`（`cloud-video-generic`、`kling-api`、`kling-cli`、`veo-api`、`seedance-api`、`comfyui-video-mcp`，默认全关闭）。
+   - **扩散视频节点 (`videoProviders`)**：遵循 `videocreator.video.v1`（`kling-cli`、`comfyui-video-mcp`，默认全关闭）。
    - **Skills 技能库 (`skills`)**：19 个内置技能分布在 `host/skills/` 与 `domains/{media,modeling,game}/skills/`（含总路由 `videocreator-platform`、`game-godot-4`、`narrative-storytelling`、`tech-explainer`、`diffusion-video-pipeline` 等），支持 Gateway `domain_skill` 与域技能工具按需渐进读取。
    - **引擎库 (`engines`)**：`remotion-core`、`animation-primitives`（`videocreator/primitives` 动效原语）、`remotion-motion-ecosystem`、`lucide-icons`、`remotion-three-3d`，动态控制单镜 TSX 沙箱包白名单。
    - **按功能域分组的工具池**：`modelingTools`（`blender-3d`、`sculta-mcp`）、`browserCapture`（`chromium`）、`audioTools`（`edge-tts`、`kokoro-local`、`openai-tts`，及可选适配驱动 `asr-whisper`、`sox`）、`mediaTools`（`ffmpeg`、`ffprobe`、`manim`，及可选适配驱动 `imagemagick`）以及 `gameTools`（`godot`、`godot-export-templates`）。用 `media_env` / `modeling_env` / `game_env` 核对域工具，用 `platform_capabilities` 核对跨领域能力及其运行环境。
    - **可拔插资产包 (`assetPacks`)**：支持独立开关内置 14 类生产预设包（`builtin-production-presets`）、Top 40 工程库（`builtin-library-top40`）与 Modeling 3D 预设包（`domains/modeling/src/modelingPresets.ts`），也可挂载任意外部素材目录（`source: "external_pack"`），按 `priority` 去重合并并严格限制路径 containment。
-   - **可选 Worker 编排与 Layer-1 执行器插件 (`workers`)**：默认关闭；内建 6 个标准执行器插件（`codex_cli`、`agy_cli`、`claude_cli`、`gemini_cli`、`builtin_api`、`deterministic_local`）并支持通过 `RoleExecutorRegistry` 注册任意自定义执行器，统一覆盖 `director`、`visual_reviewer`、`shot_coder`、`template_filler` 与 `blender_scene_coder` 槽位。
+   - **可选 Worker 编排与 Layer-1 执行器插件 (`workers`)**：默认关闭；内建 5 个标准执行器插件（`codex_cli`、`agy_cli`、`claude_cli`、`builtin_api`、`deterministic_local`）并支持通过 `RoleExecutorRegistry` 注册任意自定义执行器，统一覆盖 `director`、`visual_reviewer`、`shot_coder`、`template_filler` 与 `blender_scene_coder` 槽位。
 3. **确定性代码视频 + 动效原语 + 3D + 扩散对照闭环**
    - **秒级静帧出图 (`render_media(action="still")`) 与非阻塞异步渲染 (`render_media(action="final", async=true)` → `status` / `cancel`)**：静帧 1~2 秒直出；长 3D 成片支持异步作业返回 `jobId` 并实时查询帧进度与 ETA，杜绝 MCP 超时。
    - **原生音画混音与语速控制**：支持 `backgroundAudioLoop` 无缝循环、`backgroundAudioVolume` / `backgroundAudioDuckingDb` 自动人声避让、`sfxCues` 帧级音效事件轨、`enableCompositionAudio` 保留 Remotion 原生 `<Audio>`，以及 `edge-tts` `--rate` / `--pitch` 参数。
@@ -105,14 +105,14 @@ npm run test
 
 接入后无需手工翻文档：MCP 握手自带 `instructions`，先调用 `domain_discover`、`domain_skill({ domain: "media", skillId: "videocreator-platform" })` 与 `domain_call({ domain: "media", tool: "media_env", arguments: { action: "registry" } })` 即可获得完整工作流路由。创建项目与生成产物时必须传入平台仓库之外的用户绝对目录 `projectDir`（或 CLI `--project-dir`）；本机个性化配置写入 gitignored 的 `agentforge.plugins.local.json`，避免污染仓库默认配置。
 
-### 6 个独立 MCP Server（50 个唯一工具）与跨领域 DAG 编排
+### 6 个独立 MCP Server（52 个唯一工具）与跨领域 DAG 编排
 
 | MCP Server | 启动方式 | 工具数 | 用途 |
 | --- | --- | ---: | --- |
 | `agentforge-gateway` | `npm run mcp:gateway` | **4** | 推荐唯一全局挂载（~620 tok）：`domain_discover`、`domain_call`、`domain_resource`、`domain_skill`，懒启动并热复用 `media` / `modeling` / `game` / `control`。 |
 | `agentforge-media` | `npm run mcp:media` | **15** | 图像、代码视频、扩散视频、音字幕、用户素材非破坏性剪辑、参考图、渲染、QC 与媒体 Worker。 |
-| `agentforge-modeling` | `npm run mcp:modeling` | **10** | 程序化/Blender 5.3/Sculta 建模、PBR 贴图、写渲分离 3D 场景脚本与 `handoff_bundle`。 |
-| `agentforge-game` | `npm run mcp:game` | **9** | Godot 4.x 脚手架、原子脚本补丁、GLB 导入、四级验证与 `handoff_bundle`。 |
+| `agentforge-modeling` | `npm run mcp:modeling` | **11** | 程序化/Blender 5.3/Sculta 建模、PBR 贴图、写渲分离 3D 场景脚本、`modeling_project`（作业/报告/清理）与 `handoff_bundle`。 |
+| `agentforge-game` | `npm run mcp:game` | **10** | Godot 4.x 非破坏脚手架、GDScript 沙箱补丁、多类型资产导入、切片门禁、`godot_export`（预设/导出/报告/清理）与 `handoff_bundle`。 |
 | `agentforge-control` | `npm run mcp:control` | **8** | `platform_capabilities`、`creation_project`、`plan_manage`、`run_control`、`artifact_manage`、`patch_submit`、`get_server_info`、`preflight_check`。 |
 | `agentforge-worker` | `platform/mcp/workerCli.ts` | **4** | 绑定单个 DAG 任务尝试的极窄 Worker MCP（仅任务契约、授权输入、暂存输出与提交）。 |
 
@@ -208,5 +208,5 @@ console.log(video.absolutePath, qc.state, frames.contactSheet, report.reportId)
 ## 文档索引
 
 - 多领域控制面、模块边界和工程约束见 [平台架构](docs/platform-architecture.md)。
-- 完整系统架构、6 个 MCP Server / 50 工具拓扑与功能实现详单见 [项目当前架构与功能实现文档](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
+- 完整系统架构、6 个 MCP Server / 52 工具拓扑与功能实现详单见 [项目当前架构与功能实现文档](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
 - 外部资源入库与 6 道门禁规范见 [资源入库指南](docs/RESOURCE_INGESTION_GUIDE.md)。

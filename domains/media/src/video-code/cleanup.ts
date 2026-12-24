@@ -24,6 +24,10 @@ export const CleanupProjectBuildOptionsSchema = z.object({
   shotStills: z.boolean().default(true),
   supersededFinalRenders: z.boolean().default(true),
   comparisons: z.boolean().default(false),
+  rejectedDraftClips: z.boolean().default(false),
+  diffusionVerifyStrips: z.boolean().default(false),
+  failedDiffusionClips: z.boolean().default(false),
+  orphanDiffusionClips: z.boolean().default(false),
   unusedAssets: z.boolean().default(false),
   remotionBundles: z.boolean().default(true),
   webpackCache: z.boolean().default(true),
@@ -61,6 +65,7 @@ const MAX_REMOVED_PATHS = 200;
 const reportPointerSchema = z.object({ reportId: z.string().regex(/^[\w-]+$/) });
 const reportArtifactsSchema = z.object({ artifacts: z.array(z.unknown()) });
 const artifactPathSchema = z.object({ relativePath: z.string() });
+const verifiedPreviewReceiptSchema = z.object({ sheetRelativePath: z.string() });
 
 type Selection = (relativePath: string, stat: fs.Stats) => "remove" | "search" | "skip";
 const removeTree: Selection = () => "remove";
@@ -278,6 +283,19 @@ function latestReportPaths(projectDir: string, report: CleanupReport): string[] 
   return paths;
 }
 
+function latestVerifiedPreviewPaths(projectDir: string, report: CleanupReport): string[] {
+  const filename = "renders/stills/latest-verified-preview.json";
+  const receipt = verifiedPreviewReceiptSchema.safeParse(readJson(projectDir, filename, report));
+  if (!receipt.success) return [];
+  try {
+    return [filename, normalizeSafeRelativePath(receipt.data.sheetRelativePath)];
+  } catch (error) {
+    if (!(error instanceof PathSecurityError)) throw error;
+    report.skipped.push({ target: filename, reason: error.message });
+    return [filename];
+  }
+}
+
 function cleanUnusedAssets(
   workspace: IVideoWorkspace,
   project: ProjectState,
@@ -368,6 +386,7 @@ export function cleanupProjectBuild(
     "reviews",
     "references",
     ...latestReportPaths(projectDir, report),
+    ...latestVerifiedPreviewPaths(projectDir, report),
   ]);
   if (project.latestFinalRender) {
     preservedPaths.add(normalizeSafeRelativePath(project.latestFinalRender.relativePath));
@@ -431,6 +450,85 @@ export function cleanupProjectBuild(
       (relativePath) => (relativePath === "comparisons" ? "search" : "remove"),
       buildProtectedPaths,
     );
+  }
+  if (
+    options.rejectedDraftClips ||
+    options.diffusionVerifyStrips ||
+    options.failedDiffusionClips ||
+    options.orphanDiffusionClips
+  ) {
+    const ledgerRaw = readJson(projectDir, "diffusion/jobs.json", report) as
+      | {
+          jobs?: Array<{
+            stage?: string;
+            status?: string;
+            draftVerdict?: string;
+            outputPath?: string;
+          }>;
+        }
+      | undefined;
+    const rejectedFiles = new Set<string>();
+    const failedFiles = new Set<string>();
+    const knownJobBasenames = new Set<string>();
+    const protectedBasenames = new Set<string>(
+      assetPaths.map(({ relativePath }) => path.posix.basename(relativePath).toLowerCase()),
+    );
+    for (const job of ledgerRaw?.jobs ?? []) {
+      if (!job.outputPath) continue;
+      const base = path.basename(job.outputPath).toLowerCase();
+      knownJobBasenames.add(base);
+      if (
+        (job.stage === "final" && job.status === "completed") ||
+        job.draftVerdict === "approved" ||
+        job.status === "queued" ||
+        job.status === "running"
+      ) {
+        protectedBasenames.add(base);
+      } else if (job.stage === "draft" && job.draftVerdict === "rejected") {
+        rejectedFiles.add(base);
+      } else if (job.status === "failed" || job.status === "cancelled") {
+        failedFiles.add(base);
+      }
+    }
+    const shouldInspectDiffusion =
+      options.diffusionVerifyStrips ||
+      (options.rejectedDraftClips && rejectedFiles.size > 0) ||
+      (options.failedDiffusionClips && failedFiles.size > 0) ||
+      options.orphanDiffusionClips;
+    if (shouldInspectDiffusion) {
+      cleanEntry(
+        projectDir,
+        "diffusion",
+        report,
+        (relativePath, stat) => {
+          const key = pathKey(relativePath);
+          if (key === "diffusion") return "search";
+          if (key === "diffusion/verify-strips") {
+            return options.diffusionVerifyStrips ? "search" : "skip";
+          }
+          if (key.startsWith("diffusion/verify-strips/")) {
+            return options.diffusionVerifyStrips ? "remove" : "skip";
+          }
+          if (stat.isDirectory()) return "skip";
+          const name = path.posix.basename(key);
+          if (name === "jobs.json" || name === ".jobs.lock" || protectedBasenames.has(name)) {
+            return "skip";
+          }
+          if (options.rejectedDraftClips && rejectedFiles.has(name)) return "remove";
+          if (options.failedDiffusionClips && failedFiles.has(name)) return "remove";
+          if (
+            options.orphanDiffusionClips &&
+            path.posix.dirname(key) === "diffusion" &&
+            name.endsWith(".mp4") &&
+            !knownJobBasenames.has(name)
+          ) {
+            return "remove";
+          }
+          return "skip";
+        },
+        buildProtectedPaths,
+      );
+    }
   }
 
   if (!report.dryRun && (options.shotPreviews || options.shotStills || options.comparisons)) {

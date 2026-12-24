@@ -177,6 +177,7 @@ export const VideoVisualDriverSchema = z.enum([
   "auto",
   "diffusion_i2v",
   "diffusion_first_last",
+  "diffusion_full_ref",
   "diffusion_t2v",
   "plate_animated",
   "reference_guided_code",
@@ -341,20 +342,47 @@ export const CameraDirectionSchema = z.object({
 });
 export type CameraDirection = z.infer<typeof CameraDirectionSchema>;
 
-export const PromptEntryModeSchema = z.enum(["auto", "ideation_then_refine", "direct_refine"]);
+export const PromptEntryModeSchema = z.enum([
+  "auto",
+  "open_ideation",
+  "guided_ideation",
+  "ideation_then_refine",
+  "direct_refine",
+]);
 export type PromptEntryMode = z.infer<typeof PromptEntryModeSchema>;
+
+export const EntryClarityDimensionSchema = z.enum([
+  "subject_and_core",
+  "visual_aesthetic",
+  "color_and_lighting",
+  "camera_and_composition",
+  "structure_and_pacing",
+  "constraints_and_delivery",
+]);
+export type EntryClarityDimension = z.infer<typeof EntryClarityDimensionSchema>;
+
+export const PromptEntryAssessmentSchema = z.object({
+  recommendedMode: z.enum(["direct_refine", "guided_ideation", "open_ideation"]),
+  effectiveEntryMode: z.enum(["direct_refine", "ideation_then_refine"]),
+  clarityScore: z.number().int().min(0).max(100),
+  specifiedDimensions: z.array(EntryClarityDimensionSchema).default([]),
+  missingDimensions: z.array(EntryClarityDimensionSchema).default([]),
+  preservedUserConstraints: z.array(z.string().min(1).max(320)).max(24).default([]),
+  rationale: z.string().min(1).max(600),
+});
+export type PromptEntryAssessment = z.infer<typeof PromptEntryAssessmentSchema>;
 
 export const MetaPromptBriefSchema = z.object({
   targetDomain: PromptDomainSchema.default("video"),
-  userMetaPrompt: z.string().min(1).max(4000),
+  userMetaPrompt: z.string().min(1).max(16000),
   entryMode: PromptEntryModeSchema.optional(),
   sceneCountHint: z.number().int().min(1).max(120).optional(),
   totalDurationSec: z.number().positive().max(600).optional(),
   aspectRatio: z.string().max(24).optional(),
   fps: z.number().int().min(12).max(60).optional(),
   audience: z.string().max(240).optional(),
-  userStyleNotes: z.string().max(1200).optional(),
-  userStylePackRef: z.string().max(200).optional(),
+  userStyleNotes: z.string().max(4000).optional(),
+  preservedConstraints: z.array(z.string().min(1).max(320)).max(24).optional(),
   requirePerSceneReference: z.boolean().default(true),
   allowCodeOnlyExemption: z.boolean().default(true),
 });
@@ -465,10 +493,29 @@ export const ModelingPurposeModeSchema = z.enum([
 ]);
 export type ModelingPurposeMode = z.infer<typeof ModelingPurposeModeSchema>;
 
+export const ModelingTargetDeliverySchema = z.enum([
+  "web_threejs",
+  "godot_game",
+  "blender_still",
+  "blender_turntable",
+  "cad_print",
+]);
+export type ModelingTargetDelivery = z.infer<typeof ModelingTargetDeliverySchema>;
+
+export const ModelingOutputFormatSchema = z.enum([
+  "glb",
+  "svg_blueprint",
+  "blend",
+  "png_still",
+  "png_turntable",
+]);
+export type ModelingOutputFormat = z.infer<typeof ModelingOutputFormatSchema>;
+
 export const ModelingPromptSpecSchema = z.object({
   domain: z.literal("modeling"),
   title: z.string().max(120).optional(),
   purposeMode: ModelingPurposeModeSchema.optional(),
+  targetDelivery: ModelingTargetDeliverySchema.optional(),
   subjectTruth: z.string().min(1).max(1600),
   structureKind: z
     .enum(["hard_surface", "organic", "architectural", "assembly"])
@@ -478,15 +525,24 @@ export const ModelingPromptSpecSchema = z.object({
   dimensionsMm: z
     .tuple([z.number().positive(), z.number().positive(), z.number().positive()])
     .optional(),
+  units: z.enum(["m", "cm", "mm"]).optional(),
+  upAxis: z.enum(["Y", "Z"]).optional(),
+  pivotOrigin: z.string().max(160).optional(),
   watertight: z.boolean().default(true),
   toleranceMm: z.number().positive().optional(),
   materials: z.array(z.string().min(1).max(120)).max(16).default([]),
   pbrMaterialSpecs: z.array(z.string().min(1).max(200)).max(16).optional(),
+  uvPolicy: z.string().max(240).optional(),
+  textureResolutionBudget: z.number().int().positive().max(8192).optional(),
   views: z
     .array(z.enum(["front", "side", "back", "top", "three_quarter", "exploded"]))
     .max(6)
     .default([]),
   polycountBudget: z.number().int().positive().max(10_000_000).optional(),
+  lodLevels: z.array(z.number().int().positive().max(10)).max(5).optional(),
+  rigAndAnimation: z.string().max(320).optional(),
+  collisionShape: z.enum(["none", "box", "sphere", "capsule", "convex", "trimesh"]).optional(),
+  outputFormats: z.array(ModelingOutputFormatSchema).max(5).optional(),
   lightingMood: z.string().max(240).optional(),
   lookdevLighting: z.string().max(400).optional(),
   references: z.array(PromptRefInputSchema).max(12).default([]),
@@ -590,7 +646,15 @@ export const ExecutionTokensSchema = z.object({
     worldEnvironment: z.string().max(280).optional(),
     figureGroundRules: z.string().max(360).optional(),
     shaderAndOutline: z.string().max(260).optional(),
+    cameraViewport: z.string().max(320).optional(),
     gameFeelTokens: z.array(z.string().min(1).max(180)).max(16).default([]),
+    playerControls: z.array(z.string().min(1).max(160)).max(16).optional(),
+    winConditions: z.array(z.string().min(1).max(200)).max(8).optional(),
+    audioCues: z.array(z.string().min(1).max(160)).max(16).optional(),
+    levels: z.array(z.string().min(1).max(240)).max(16).optional(),
+    entities: z.array(z.string().min(1).max(160)).max(24).optional(),
+    numericEconomy: z.array(z.string().min(1).max(180)).max(16).optional(),
+    semanticColorPairs: z.array(z.string().min(1).max(120)).max(16).optional(),
   }),
   forVisualReviewer: z.array(z.string().min(1).max(240)).max(12).default([]),
 });

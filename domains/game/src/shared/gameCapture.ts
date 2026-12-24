@@ -1,0 +1,373 @@
+import fs from "node:fs";
+import path from "node:path";
+import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
+import { atomicWritePlatformFile } from "../../../../platform/core/paths.js";
+import {
+  defaultToolDriverRegistry,
+  type ToolDriverSlotConfig,
+} from "../../../../platform/plugins/toolDriver.js";
+import {
+  classifyGodotFailure,
+  godotToolDriver,
+  verifyPngFileHeader,
+} from "../drivers/godotDriver.js";
+import { isFile, readGameWorkspace, resolveGamePath } from "../gameWorkspace.js";
+
+export interface CaptureGameSceneOptions {
+  projectRoot: string;
+  stateDir: string;
+  jobId?: string;
+  scene?: string;
+  label?: string;
+  waitFrames?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  godotSlot?: ToolDriverSlotConfig;
+  godotCommand?: string;
+  repoRoot?: string;
+  hasDisplaySession?: boolean;
+  headlessOnly?: boolean;
+}
+
+export interface GameCaptureOutcome {
+  verdict: "passed" | "failed" | "unavailable";
+  summary: string;
+  jobId: string;
+  captureDir: string;
+  capturePath?: string;
+  captureSha256?: string;
+  width?: number;
+  height?: number;
+  errorCode?: string;
+  metrics: Record<string, unknown>;
+}
+
+export interface GameCaptureSheetOutcome {
+  verdict: "passed" | "failed" | "unavailable";
+  summary: string;
+  jobId: string;
+  captureDir: string;
+  captures: Array<{
+    label: string;
+    scene: string;
+    capturePath?: string;
+    sha256?: string;
+    width?: number;
+    height?: number;
+    verdict: "passed" | "failed" | "unavailable";
+    summary: string;
+  }>;
+  capturePaths: string[];
+  captureSha256Map: Record<string, string>;
+  contactSheetPath?: string;
+  contactSheetSha256?: string;
+  manifestPath: string;
+  metrics: Record<string, unknown>;
+}
+
+function sanitizeLabel(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "scene";
+}
+
+function hasImplicitDisplaySignal(): boolean {
+  if (process.env.VIDEOCREATOR_HEADLESS_ONLY) return false;
+  if (process.platform === "win32" || process.platform === "darwin") {
+    return !process.env.CI;
+  }
+  return Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+}
+
+export async function captureGameScene(
+  options: CaptureGameSceneOptions,
+): Promise<GameCaptureOutcome> {
+  const jobId = options.jobId ?? platformShortId("cap");
+  const captureDir = path.join(path.resolve(options.stateDir), "captures", jobId);
+  fs.mkdirSync(captureDir, { recursive: true });
+
+  if (options.headlessOnly || options.hasDisplaySession === false) {
+    return {
+      verdict: "unavailable",
+      summary: "Graphical capture unavailable due to a missing graphics display session.",
+      jobId,
+      captureDir,
+      errorCode: "GRAPHICS_UNAVAILABLE",
+      metrics: { captureDir, graphicalSessionAvailable: false },
+    };
+  }
+  if (options.hasDisplaySession !== true && !hasImplicitDisplaySignal()) {
+    return {
+      verdict: "unavailable",
+      summary: "Graphical capture unavailable due to a missing graphics display session.",
+      jobId,
+      captureDir,
+      errorCode: "GRAPHICS_UNAVAILABLE",
+      metrics: { captureDir, graphicalSessionAvailable: false },
+    };
+  }
+
+  const workspace = readGameWorkspace(options.projectRoot);
+  const sceneInput = options.scene ?? workspace?.mainScene ?? "scenes/main.tscn";
+  const scenePath = resolveGamePath(options.projectRoot, sceneInput.replace(/^res:\/\//, ""));
+  if (!isFile(scenePath)) {
+    return {
+      verdict: "failed",
+      summary: `Capture scene '${sceneInput}' does not exist.`,
+      jobId,
+      captureDir,
+      errorCode: "SCENE_MISSING",
+      metrics: { captureDir, scene: sceneInput },
+    };
+  }
+
+  const sceneResource = `res://${path.relative(options.projectRoot, scenePath).split(path.sep).join("/")}`;
+  const label = sanitizeLabel(options.label ?? path.parse(scenePath).name);
+  const outputPath = path.join(captureDir, `${label}.png`);
+
+  try {
+    const invokeReq = {
+      action: "visual_capture",
+      cwd: options.projectRoot,
+      repoRoot: options.repoRoot,
+      timeoutMs: options.timeoutMs ?? 45_000,
+      signal: options.signal,
+      args: {
+        projectDir: options.projectRoot,
+        sceneResource,
+        outputPath,
+        waitFrames: options.waitFrames ?? 2,
+        ...(options.godotCommand
+          ? { godotCommand: options.godotCommand, bypassDisabledCheck: true }
+          : {}),
+      },
+    };
+    const invokeRes = options.godotCommand
+      ? await godotToolDriver.invoke!(options.godotSlot, invokeReq)
+      : await defaultToolDriverRegistry.invoke("godot", options.godotSlot, invokeReq);
+    if (!invokeRes.ok) {
+      const classified = classifyGodotFailure({
+        message: invokeRes.error,
+        stdout: invokeRes.stdout,
+        stderr: invokeRes.stderr,
+        exitCode: invokeRes.exitCode,
+        aborted: invokeRes.data?.aborted === true,
+        timedOut: invokeRes.data?.timedOut === true,
+      });
+      const verdict =
+        classified.code === "GRAPHICS_UNAVAILABLE" || classified.code === "BINARY_MISSING"
+          ? "unavailable"
+          : "failed";
+      return {
+        verdict,
+        summary: classified.message,
+        jobId,
+        captureDir,
+        errorCode: classified.code,
+        metrics: {
+          captureDir,
+          scene: sceneResource,
+          errorCode: classified.code,
+          exitCode: invokeRes.exitCode,
+          errors: invokeRes.data?.errors ?? [],
+        },
+      };
+    }
+
+    const producedPath = invokeRes.outputPaths?.[0] ?? outputPath;
+    if (!isFile(producedPath)) {
+      return {
+        verdict: "failed",
+        summary: "No graphical capture PNG was produced.",
+        jobId,
+        captureDir,
+        errorCode: "CAPTURE_MISSING",
+        metrics: { captureDir, scene: sceneResource },
+      };
+    }
+    const png = verifyPngFileHeader(producedPath);
+    if (!png.ok) {
+      return {
+        verdict: "failed",
+        summary: png.error ?? "Capture has an invalid PNG header.",
+        jobId,
+        captureDir,
+        errorCode: "CAPTURE_INVALID",
+        metrics: { captureDir, scene: sceneResource },
+      };
+    }
+    const { sha256 } = sha256FileStream(producedPath);
+    return {
+      verdict: "passed",
+      summary: `Verified graphical capture PNG (${png.width} x ${png.height})`,
+      jobId,
+      captureDir,
+      capturePath: producedPath,
+      captureSha256: sha256,
+      width: png.width,
+      height: png.height,
+      metrics: {
+        width: png.width,
+        height: png.height,
+        capturePath: producedPath,
+        captureSha256: sha256,
+        captureDir,
+        scene: sceneResource,
+      },
+    };
+  } catch (error) {
+    const classified = classifyGodotFailure({
+      message: error instanceof Error ? error.message : String(error),
+    });
+    if (classified.code === "DISABLED") throw error;
+    return {
+      verdict: classified.code === "GRAPHICS_UNAVAILABLE" ? "unavailable" : "failed",
+      summary: classified.message,
+      jobId,
+      captureDir,
+      errorCode: classified.code,
+      metrics: { captureDir, scene: sceneResource, errorCode: classified.code },
+    };
+  }
+}
+
+export async function captureGameSheet(
+  options: Omit<CaptureGameSceneOptions, "scene" | "label"> & {
+    states?: Array<{ label: string; scene?: string; waitFrames?: number }>;
+    ffmpegSlot?: ToolDriverSlotConfig;
+  },
+): Promise<GameCaptureSheetOutcome> {
+  const jobId = options.jobId ?? platformShortId("sheet");
+  const captureDir = path.join(path.resolve(options.stateDir), "captures", jobId);
+  fs.mkdirSync(captureDir, { recursive: true });
+  const workspace = readGameWorkspace(options.projectRoot);
+  const defaultScene = workspace?.mainScene ?? "scenes/main.tscn";
+  const states =
+    options.states && options.states.length > 0
+      ? options.states
+      : [{ label: "boot", scene: defaultScene, waitFrames: 2 }];
+
+  const captures: GameCaptureSheetOutcome["captures"] = [];
+  const capturePaths: string[] = [];
+  const captureSha256Map: Record<string, string> = {};
+
+  for (const state of states) {
+    const res = await captureGameScene({
+      ...options,
+      jobId,
+      scene: state.scene ?? defaultScene,
+      label: state.label,
+      waitFrames: state.waitFrames ?? options.waitFrames ?? 2,
+    });
+    captures.push({
+      label: state.label,
+      scene: state.scene ?? defaultScene,
+      capturePath: res.capturePath,
+      sha256: res.captureSha256,
+      width: res.width,
+      height: res.height,
+      verdict: res.verdict,
+      summary: res.summary,
+    });
+    if (res.verdict === "passed" && res.capturePath && res.captureSha256) {
+      capturePaths.push(res.capturePath);
+      captureSha256Map[path.basename(res.capturePath)] = res.captureSha256;
+    }
+    if (res.verdict === "unavailable" && captures.length === 1) {
+      break;
+    }
+  }
+
+  let contactSheetPath: string | undefined;
+  let contactSheetSha256: string | undefined;
+  // Best-effort contact sheet stitching via registered ffmpeg ToolDriverPlugin (no cross-domain import).
+  if (capturePaths.length >= 2 && defaultToolDriverRegistry.has("ffmpeg")) {
+    const candidateSheet = path.join(captureDir, "contact-sheet.png");
+    const cols = Math.min(3, capturePaths.length);
+    const inputArgs = capturePaths.flatMap((p) => ["-i", p]);
+    const filter = `${capturePaths.map((_, i) => `[${i}:v]scale=640:-1[v${i}]`).join(";")};${capturePaths.map((_, i) => `[v${i}]`).join("")}xstack=inputs=${capturePaths.length}:layout=${capturePaths
+      .map((_, i) => {
+        const c = i % cols;
+        const r = Math.floor(i / cols);
+        return `${c === 0 ? "0" : Array.from({ length: c }, (_, k) => `w${k}`).join("+")}_${r === 0 ? "0" : Array.from({ length: r }, (_, k) => `h${k * cols}`).join("+")}`;
+      })
+      .join("|")}[out]`;
+    try {
+      const stitch = await defaultToolDriverRegistry.invoke("ffmpeg", options.ffmpegSlot, {
+        action: "exec",
+        cwd: captureDir,
+        repoRoot: options.repoRoot,
+        timeoutMs: 30_000,
+        args: {
+          args: ["-y", ...inputArgs, "-filter_complex", filter, "-map", "[out]", candidateSheet],
+        },
+      });
+      if (stitch.ok && isFile(candidateSheet) && verifyPngFileHeader(candidateSheet).ok) {
+        contactSheetPath = candidateSheet;
+        contactSheetSha256 = sha256FileStream(candidateSheet).sha256;
+        captureSha256Map[path.basename(candidateSheet)] = contactSheetSha256;
+      }
+    } catch {
+      // Optional enhancement: keep individual PNGs intact if ffmpeg is disabled/unavailable.
+    }
+  }
+
+  const anyUnavailable = captures.some((c) => c.verdict === "unavailable");
+  const anyFailed = captures.some((c) => c.verdict === "failed");
+  const verdict: GameCaptureSheetOutcome["verdict"] = anyFailed
+    ? "failed"
+    : anyUnavailable || capturePaths.length === 0
+      ? "unavailable"
+      : "passed";
+
+  const manifestPath = path.join(captureDir, "capture-manifest.json");
+  atomicWritePlatformFile(
+    captureDir,
+    manifestPath,
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        jobId,
+        verdict,
+        captures,
+        contactSheetPath,
+        contactSheetSha256,
+        captureSha256Map,
+        createdAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
+  return {
+    verdict,
+    summary:
+      verdict === "passed"
+        ? `Captured ${capturePaths.length} game state PNG(s)${contactSheetPath ? " with contact sheet" : ""}.`
+        : verdict === "unavailable"
+          ? (captures.find((c) => c.verdict === "unavailable")?.summary ??
+            "Graphical capture unavailable.")
+          : (captures.find((c) => c.verdict === "failed")?.summary ?? "Graphical capture failed."),
+    jobId,
+    captureDir,
+    captures,
+    capturePaths,
+    captureSha256Map,
+    contactSheetPath,
+    contactSheetSha256,
+    manifestPath,
+    metrics: {
+      captureCount: capturePaths.length,
+      capturePath: contactSheetPath ?? capturePaths[0],
+      capturePaths,
+      contactSheetPath,
+      manifestPath,
+      captureSha256Map,
+      ...rowsCols(capturePaths.length),
+    },
+  };
+}
+
+function rowsCols(count: number): { cols: number; rows: number } {
+  const cols = Math.min(3, Math.max(1, count));
+  return { cols, rows: Math.max(1, Math.ceil(count / cols)) };
+}

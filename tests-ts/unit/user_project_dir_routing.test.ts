@@ -10,6 +10,7 @@ import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
 import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
+import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import {
   ProjectRootRegistry,
   resolveDomainOutputRoot,
@@ -42,6 +43,7 @@ function parseText(result: unknown): Record<string, unknown> {
 }
 
 afterEach(() => {
+  defaultPlatformConfigContext.reset();
   while (tmpDirs.length > 0) {
     fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
   }
@@ -93,10 +95,38 @@ describe("User projectDir build & output directory routing", () => {
     const userMediaDir = makeTmpDir("af-out-media-");
     const userModelDir = makeTmpDir("af-out-model-");
     const userGameDir = makeTmpDir("af-out-game-");
+    const gameCfgDir = makeTmpDir("af-game-cfg-");
+    const gameCfgPath = path.join(gameCfgDir, "game.plugins.json");
+    fs.writeFileSync(
+      gameCfgPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        domain: "game",
+        pools: {
+          gameTools: [
+            {
+              id: "godot",
+              name: "Godot 4.x",
+              category: "game_engine",
+              engineId: "godot4",
+              enabled: true,
+              required: false,
+              command: "godot",
+            },
+          ],
+        },
+        assetPacks: [],
+      }),
+      "utf8",
+    );
 
     const media = createMediaMcpServer({ repoRoot, dataRoot: metaMedia });
     const modeling = createModelingMcpServer({ repoRoot, dataRoot: metaModeling });
-    const game = createGameMcpServer({ repoRoot, dataRoot: metaGame });
+    const game = createGameMcpServer({
+      repoRoot,
+      dataRoot: metaGame,
+      configPath: gameCfgPath,
+    });
 
     const mediaClient = await connectInMemory(media.server);
     const modelClient = await connectInMemory(modeling.server);

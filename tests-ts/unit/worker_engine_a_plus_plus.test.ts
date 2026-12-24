@@ -82,12 +82,11 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
     ].join("\n");
     fs.writeFileSync(hostConfigPath, originalHostConfig, "utf8");
 
-    // 1. Baseline Zero-MCP profile
+    // 1. Baseline Zero-MCP profile (defaults to agentforge-worker.config.toml)
     const baseline = syncCodexWorkerProfile({
-      profileBaseName: "vc-worker",
       codexHome,
     });
-    expect(baseline.profileName).toBe("vc-worker");
+    expect(baseline.profileName).toBe("agentforge-worker");
     expect(baseline.isBaseline).toBe(true);
     expect(baseline.state).toBe("written");
     expect(baseline.disabledUserMcps).toBe(2);
@@ -100,14 +99,13 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
     expect(baselineText).toContain('[plugins."demo@marketplace"]\nenabled = false');
 
     // Second call reuses unchanged baseline and cleanup is a no-op
-    const baselineAgain = syncCodexWorkerProfile({ profileBaseName: "vc-worker", codexHome });
+    const baselineAgain = syncCodexWorkerProfile({ codexHome });
     expect(baselineAgain.state).toBe("unchanged");
     baselineAgain.cleanup();
     expect(fs.existsSync(baseline.profilePath)).toBe(true);
 
     // 2. Task-specific profile with colliding stdio MCP ID ("videocreator" vs host HTTP "videocreator")
     const taskProfile = syncCodexWorkerProfile({
-      profileBaseName: "vc-worker",
       codexHome,
       allowedMcps: [
         {
@@ -120,7 +118,7 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
       ],
     });
     expect(taskProfile.isBaseline).toBe(false);
-    expect(taskProfile.profileName).toMatch(/^vc-worker-[a-f0-9]{10}$/);
+    expect(taskProfile.profileName).toMatch(/^agentforge-worker-[a-f0-9]{10}$/);
     expect(taskProfile.effectiveMcpIds.videocreator).toBe("vc_videocreator");
     const taskText = fs.readFileSync(taskProfile.profilePath, "utf8");
     expect(taskText).toContain("[mcp_servers.videocreator]\nenabled = false");
@@ -678,9 +676,12 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
     expect(done.jobs.every((j) => j.status === "succeeded")).toBe(true);
     expect(done.jobs.every((j) => j.audit !== undefined)).toBe(true);
 
-    // Preflight probe on deterministic-local + ffmpeg
+    // Preflight probe on deterministic-local + ffmpeg against isolated portable base config
+    const isolatedPreflightCfg = path.join(dataRoot, "agentforge.plugins.json");
+    fs.copyFileSync(path.join(process.cwd(), "agentforge.plugins.json"), isolatedPreflightCfg);
     const preflight = await runPreflightCheck({
       repoRoot: process.cwd(),
+      pluginsConfigPath: isolatedPreflightCfg,
       targets: ["deterministic-local", "ffmpeg", "nonexistent-tool-xyz"],
     });
     expect(preflight.results.find((r) => r.target === "deterministic-local")?.status).toBe("ready");

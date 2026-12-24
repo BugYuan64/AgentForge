@@ -1,11 +1,14 @@
 import "../platform/drivers/index.js";
 import "../domains/media/src/drivers/index.js";
+import "../domains/modeling/src/drivers/index.js";
+import "../domains/game/src/drivers/index.js";
 import fs from "node:fs";
 import path from "node:path";
 import {
   createDefaultGameEngineRegistry,
   type GameEngineRegistry,
   type GodotProbeOptions,
+  registerGameDomainExtensions,
 } from "../domains/game/src/index.js";
 import {
   defaultImageProviderRegistry,
@@ -76,13 +79,14 @@ import {
 } from "../platform/orchestration/index.js";
 import { seedBuiltInPlanTemplates } from "../platform/orchestration/planTemplates.js";
 
+registerGameDomainExtensions();
+
 export * from "../domains/game/src/index.js";
 export * from "../domains/media/src/image/imageProviderRegistry.js";
 export * from "../domains/media/src/video-code/videoAdapter.js";
 export * from "../domains/media/src/video-code/videoProviders.js";
 export * from "../domains/media/src/video-code/videoWorkspace.js";
 export * from "../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
-export * from "../domains/media/src/video-diffusion/videoGenClient.js";
 export * from "../domains/media/src/video-diffusion/videoGenProviders.js";
 export * from "../domains/media/src/video-diffusion/videoGenRegistry.js";
 export * from "../domains/modeling/src/index.js";
@@ -147,8 +151,7 @@ export function createDefaultPlatformRuntime(options: {
   const listGameEngines = (): GameEngineDescriptor[] => {
     const probes = runtimeRef ? runtimeRef.adapters.probeAll() : [];
     const descriptors = gameEngineRegistry.describeEngines(probes);
-    if (!options.getPluginRegistryConfig) return descriptors;
-    const config = options.getPluginRegistryConfig();
+    const config = readConfig();
     return descriptors.map((descriptor) => {
       const slot = config.gameTools.find(
         (tool) => tool.id === descriptor.toolId || tool.engineId === descriptor.engineId,
@@ -258,29 +261,6 @@ export function createDefaultPlatformRuntime(options: {
           poolKey: "videoProviders",
           recommended: true,
         },
-      ];
-    }
-
-    if (poolKey === "promptPacks") {
-      const enabledPacks = config.promptPacks
-        .filter((pack) => pack.enabled && !isToolDisabled(pack.id))
-        .map((pack) => ({
-          id: pack.id,
-          label: pack.name,
-          description: pack.notes || undefined,
-          poolKey: "promptPacks",
-          resourceId: pack.id,
-          recommended: false,
-        }));
-      return [
-        {
-          id: "neutral",
-          label: "Keep the neutral style baseline",
-          description: "Style-neutral methodology enrichment without a preset style pack.",
-          poolKey: "promptPacks",
-          recommended: true,
-        },
-        ...enabledPacks,
       ];
     }
 
@@ -435,20 +415,6 @@ export function createDefaultPlatformRuntime(options: {
       return;
     }
 
-    if (poolKey === "promptPacks") {
-      for (const selected of selectedOptionIds) {
-        if (selected === "neutral" || selected === "user-supplied") continue;
-        const pack = config.promptPacks.find((item) => item.id === selected);
-        if ((pack && !pack.enabled) || isToolDisabled(selected)) {
-          throw new ResourceDisabledError("promptPacks", selected);
-        }
-        if (!pack) {
-          throw new Error(`Prompt pack '${selected}' is not registered in promptPacks`);
-        }
-      }
-      return;
-    }
-
     if (poolKey === "modelingTools") {
       const modules = modelingProviderRegistry.list();
       for (const selected of selectedOptionIds) {
@@ -543,8 +509,9 @@ export function createDefaultPlatformRuntime(options: {
         .find((entry) => entry.adapterId === provider.adapterId);
       const toolIds = new Set<string>(provider.requiredTools);
       if (engine) toolIds.add(engine.toolId);
+      const allToolSlots = DOMAIN_TOOL_POOLS.flatMap((pool) => config[pool]);
       for (const toolId of toolIds) {
-        if (!isSlotEnabled(config.gameTools, toolId, true)) return false;
+        if (!isSlotEnabled(allToolSlots, toolId, true)) return false;
       }
       return provider.enabled;
     }

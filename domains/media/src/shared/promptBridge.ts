@@ -5,14 +5,13 @@ import {
   ProjectBibleSchema,
   type PromptRefInput,
   type ShotPromptSpec,
-  type StylePackSpec,
   type TargetCapabilityDescriptor,
   type VideoCameraMove,
   type VideoPromptSpec,
   VideoPromptSpecSchema,
   type VideoVisualDriver,
 } from "../../../../platform/contracts/index.js";
-import { applyUserStylePack, compilePromptSpec } from "../../../../platform/prompt/index.js";
+import { compilePromptSpec } from "../../../../platform/prompt/index.js";
 import {
   type CinematicMotionBlueprint,
   CinematicMotionBlueprintSchema,
@@ -65,7 +64,6 @@ export function styleBibleToProjectBible(
     genreGrammar?: GenreGrammar[];
     thematicLens?: string;
     soundPalette?: string;
-    stylePack?: StylePackSpec;
   } = {},
 ): ProjectBible {
   const {
@@ -87,6 +85,20 @@ export function styleBibleToProjectBible(
     forbiddenPatterns.push(trimmed);
     if (forbiddenPatterns.length >= 32) break;
   }
+  const mergedEntities: NonNullable<ProjectBible["entityLedger"]> = [];
+  const seenEntityIds = new Set<string>();
+  for (const entity of style.entityLedger ?? []) {
+    const key = entity.id.toLowerCase();
+    if (seenEntityIds.has(key)) continue;
+    seenEntityIds.add(key);
+    mergedEntities.push(entity);
+  }
+  for (const entity of entityTruths ?? []) {
+    const key = entity.id.toLowerCase();
+    if (seenEntityIds.has(key)) continue;
+    seenEntityIds.add(key);
+    mergedEntities.push({ ...entity, kind: "character", allowedTriggerSources: [] });
+  }
   const base = ProjectBibleSchema.parse({
     ...style,
     worldMedium: truncate(worldMedium, 600),
@@ -99,20 +111,9 @@ export function styleBibleToProjectBible(
       (options.category ? inferGenreGrammar(options.category) : []),
     thematicLens: truncate(options.thematicLens ?? style.thematicLens, 240),
     soundPalette: truncate(options.soundPalette ?? style.soundPalette, 300),
-    entityLedger:
-      style.entityLedger ?? entityTruths?.map((entity) => ({ ...entity, kind: "character" })),
+    ...(mergedEntities.length > 0 ? { entityLedger: mergedEntities.slice(0, 24) } : {}),
   });
-  const { stylePack } = options;
-  if (!stylePack) return base;
-
-  const merged = applyUserStylePack(base, stylePack);
-  return ProjectBibleSchema.parse({
-    ...merged,
-    ...(base.notes && !merged.notes?.startsWith(base.notes) ? { notes: base.notes } : {}),
-    ...(merged.stepOnFrames === undefined && stylePack.pacingRules?.stepOnFrames !== undefined
-      ? { stepOnFrames: stylePack.pacingRules.stepOnFrames }
-      : {}),
-  });
+  return base;
 }
 
 type StoryboardReference = Pick<ReferenceArtifact, "id" | "scope" | "shotId" | "role" | "notes">;
@@ -126,7 +127,6 @@ interface StoryboardPromptOptions {
   genreGrammar?: GenreGrammar[];
   sceneLock?: string;
   defaultVisualDriver?: VideoVisualDriver;
-  stylePack?: StylePackSpec;
 }
 
 function aspectRatio({ width, height }: Storyboard): string {
@@ -199,7 +199,6 @@ export function storyboardToVideoPromptSpec(
   const bible = styleBibleToProjectBible(storyboard.styleBible, {
     category: storyboard.category,
     genreGrammar: options.genreGrammar,
-    stylePack: options.stylePack,
   });
   const references = options.references ?? [];
   const seconds = (frames: number) => Math.round((frames * 100) / storyboard.fps) / 100;
@@ -356,20 +355,85 @@ export function videoPromptSpecToCinematicBlueprint(
   const segments = spec.shots.map((shot) => {
     const start = shot.startSec ?? cursor;
     cursor = start + (shot.durationSec ?? defaultDuration);
-    const camera = [shot.shotScale, shot.cameraAngle, shot.cameraMove].filter(Boolean).join(", ");
+    const cameraParts = [
+      shot.shotScale ?? shot.cameraDirection?.shotScale,
+      shot.cameraAngle ?? shot.cameraDirection?.cameraAngle,
+      shot.cameraMove ?? shot.cameraDirection?.cameraMove,
+      shot.cameraDirection?.lensMm ? `${shot.cameraDirection.lensMm}mm` : undefined,
+      shot.cameraDirection?.depthOfField ? `dof=${shot.cameraDirection.depthOfField}` : undefined,
+      shot.cameraDirection?.focusTarget ? `focus=${shot.cameraDirection.focusTarget}` : undefined,
+      shot.cameraDirection?.compositionNote,
+      shot.cameraRule,
+    ].filter((part): part is string => Boolean(part?.trim()));
+    const cameraRule = [...new Set(cameraParts)].join(", ") || "static";
+
+    const baseAction = shot.action || shot.visualMetaphor || shot.title || shot.id;
+    const extraActionParts: string[] = [];
+    const appendIfMissing = (label: string, value: string | undefined) => {
+      const cleaned = value?.trim();
+      if (!cleaned) return;
+      if (baseAction.toLowerCase().includes(cleaned.toLowerCase())) return;
+      extraActionParts.push(`${label}: ${cleaned}`);
+    };
+    appendIfMissing("Blocking", shot.blocking);
+    appendIfMissing("Eyeline", shot.eyeline);
+    appendIfMissing("Lighting", shot.lightingMood);
+    if (shot.sceneDetail) {
+      const d = shot.sceneDetail;
+      appendIfMissing("FG", d.foreground);
+      appendIfMissing("MG", d.midground);
+      appendIfMissing("BG", d.background);
+      if (d.materials?.length) appendIfMissing("Materials", d.materials.join(", "));
+      appendIfMissing("Surface", d.microSurface);
+      appendIfMissing("EnvLife", d.environmentLife);
+      appendIfMissing("Atmosphere", d.atmosphere);
+      appendIfMissing("KeyLight", d.keyLightDirection);
+      appendIfMissing("LightArch", d.lightingArchitecture);
+      appendIfMissing("Contrast", d.lightContrast);
+      appendIfMissing("Optics", d.opticalLook);
+      appendIfMissing("Values", d.valueGrouping);
+      appendIfMissing("MotionTex", d.motionTexture);
+      if (d.stepOnFrames !== undefined) appendIfMissing("StepOn", `${d.stepOnFrames}f`);
+    }
+    if (shot.colorDirection) {
+      const c = shot.colorDirection;
+      if (c.dominantColors?.length) appendIfMissing("Colors", c.dominantColors.join(", "));
+      appendIfMissing("Accent", c.accentColor);
+      appendIfMissing("Temp", c.colorTemperature);
+      appendIfMissing("MoodShift", c.moodShiftNote);
+    }
+    if (shot.handoff) {
+      const h = shot.handoff;
+      appendIfMissing("ScreenDir", h.screenDirection);
+      appendIfMissing("ExitTrans", h.outgoingTransition);
+      appendIfMissing("ExitState", h.exitStateNote);
+      if (h.inheritEntityIds?.length) appendIfMissing("Carry", h.inheritEntityIds.join(", "));
+      if (h.silenceBeforeDropSec !== undefined) {
+        appendIfMissing("PreDropSilence", `${h.silenceBeforeDropSec}s`);
+      }
+    }
+    const actionAndImpact = [baseAction, ...extraActionParts].join(". ");
+
     return {
       id: shot.id.slice(0, 48),
       title: truncate(shot.title, 80),
       timeRange: `${start.toFixed(2)}-${cursor.toFixed(2)}s`,
-      cameraRule: shot.cameraRule || camera || "static",
-      actionAndImpact: truncate(shot.action || shot.visualMetaphor || shot.title || shot.id, 1000),
+      cameraRule: truncate(cameraRule, 260) ?? "static",
+      actionAndImpact: truncate(actionAndImpact, 1000) ?? shot.id,
       impactMacro: shot.impactMacro,
       environmentFeedback: shot.environmentFeedback,
       irreversibleDamageNote: truncate(shot.irreversibleDamageNote, 240),
     };
   });
-  const paletteRule = [bible?.palette?.join(", "), bible?.accentRule].filter(Boolean).join(". ");
+  const colorScriptText = bible?.colorScript
+    ?.slice(0, 4)
+    .map((act) => `${act.label}: ${act.palette.join("/")}${act.mood ? ` (${act.mood})` : ""}`)
+    .join(" -> ");
+  const paletteRule = [bible?.palette?.join(", "), bible?.accentRule, colorScriptText]
+    .filter(Boolean)
+    .join(". ");
   const cameraSpec = [
+    bible?.thematicLens,
     bible?.lightingAndLens,
     bible?.lightingArchitecture,
     bible?.opticalLook,
@@ -378,6 +442,7 @@ export function videoPromptSpecToCinematicBlueprint(
   ]
     .filter(Boolean)
     .join("; ");
+  const entityForbidden = bible?.entityLedger?.flatMap((e) => e.forbiddenEffects ?? []) ?? [];
   return CinematicMotionBlueprintSchema.parse({
     ...options,
     track: "cinematic_motion",
@@ -391,7 +456,18 @@ export function videoPromptSpecToCinematicBlueprint(
       label: entity.label ?? entity.id,
       noBodyEffects: entity.noPersistentBodyVfx,
       allowedTriggerSources: entity.allowedTriggerSources,
-      notes: truncate([entity.description, entity.state].filter(Boolean).join(". "), 300),
+      notes: truncate(
+        [
+          entity.description,
+          entity.state,
+          entity.forbiddenEffects?.length
+            ? `Avoid: ${entity.forbiddenEffects.join(", ")}`
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(". "),
+        300,
+      ),
     })),
     segments,
     referenceImages: cinematicReferences(spec),
@@ -401,6 +477,7 @@ export function videoPromptSpecToCinematicBlueprint(
         ...(spec.antiDriftNegatives ?? []),
         ...(bible?.forbiddenPatterns ?? []),
         ...(bible?.antiDriftNegatives ?? []),
+        ...entityForbidden,
       ]),
     ].slice(0, 32),
   });

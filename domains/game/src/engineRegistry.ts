@@ -47,7 +47,7 @@ export interface GameEngineModule {
   readonly planTemplateIds: readonly string[];
   readonly notes?: string;
   createAdapter(deps: AdapterDependencies): DomainAdapter;
-  createResourceSets(): ResourceSet[];
+  createResourceSets(options?: { isEnabled?: (toolId: string) => boolean }): ResourceSet[];
   createWorkspaceDriver(dataRoot: string): GameEngineWorkspaceDriver;
 }
 
@@ -58,11 +58,15 @@ export const godot4EngineModule: GameEngineModule = {
   adapterId: "game-godot",
   skillId: "game-godot-4",
   addonToolIds: ["godot-export-templates"],
-  planTemplateIds: ["dag-godot-4-playable-slice", "dag-cross-domain-3d-to-video-and-game"],
+  planTemplateIds: [
+    "dag-godot-4-playable-slice",
+    "dag-godot-4-release-export",
+    "dag-cross-domain-3d-to-video-and-game",
+  ],
   notes: "Graphical capture requires a graphics session. Export requires matching Godot templates.",
   createAdapter: ({ repoRoot, dataRoot, godotProbeOptions }) =>
     new GameDomainAdapter({ repoRoot, dataRoot, probeOptions: godotProbeOptions }),
-  createResourceSets: godot4ResourceSets,
+  createResourceSets: (options) => godot4ResourceSets(options),
   createWorkspaceDriver: (dataRoot) => new GodotWorkspaceDriver(dataRoot),
 };
 
@@ -118,8 +122,8 @@ export class GameEngineRegistry {
     return this.list().map((module) => module.createAdapter(deps));
   }
 
-  listResourceSets(): ResourceSet[] {
-    return this.list().flatMap((module) => module.createResourceSets());
+  listResourceSets(options?: { isEnabled?: (toolId: string) => boolean }): ResourceSet[] {
+    return this.list().flatMap((module) => module.createResourceSets(options));
   }
 
   createWorkspaceRouter(

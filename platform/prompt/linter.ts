@@ -27,11 +27,56 @@ export function hasAntiLeakageClause(prompt: string): boolean {
   );
 }
 
-export function findBareIndexReferences(text: string): string[] {
-  // Match the whole site-plan token before excluding 地图. Reference N is a structured label.
-  const pattern =
-    /(?:场地图|参考图片?|图片|(?<![构地插截草版视试意])图)\s*#?\s*(?:\d+|[零〇一二三四五六七八九十百两]+)|\b(?:image|ref)\s*#?\s*\d+\b/giu;
-  return [...new Set(text.match(pattern))];
+const VISUAL_DESCRIPTOR_PATTERN =
+  /(?:少女|少年|男子|女子|人物|角色|服装|服饰|衣着|衣服|长袍|盔甲|裙|头发|发色|发型|银发|黑发|金发|长发|短发|白衣|黑衣|红衣|蓝衣|长刀|长剑|武器|道具|面部|眼睛|眼神|表情|姿态|姿势|动作|站姿|手持|身穿|披风|背景|场景|光线|光源|光影|色调|颜色|构图|镜位|镜头|材质|纹理|废墟|森林|城市|街道|雨|雪|雾|火|光|\b(?:silver|black|blond|hair|woman|man|girl|boy|character|wearing|coat|robe|armor|dress|pose|stance|light|shadow|scene|background|forest|street|city|composition|camera|weapon|sword|face|expression)\b)/iu;
+
+function hasConcreteDescriptionAfter(text: string, endIndex: number): boolean {
+  const tail = text
+    .slice(endIndex, Math.min(text.length, endIndex + 120))
+    .replace(/^[\s"'“”‘’「」『』（）()[\]]+/u, "");
+  if (!tail) return false;
+  if (/[，,。；;、/→]/u.test(tail[0] ?? "")) return false;
+  const trimmed = tail.trimStart();
+  const hadColon = /^[:：]/u.test(trimmed);
+  const withoutColon = trimmed.replace(/^[:：\-—–]+\s*/u, "");
+  if (!withoutColon) return false;
+  if (
+    /^(?:和|与|及|中|内|所示|作为|转为|变成|到|通过|使用|保持|延续|继承|继续|沿用|维持|参考|融合|替换|转|变|衔接|->|→|to\b)/iu.test(
+      withoutColon,
+    )
+  ) {
+    return false;
+  }
+  const clause = (withoutColon.split(/[，,。；;\n、/→]/u)[0] ?? "").trim();
+  const significantCount = [...clause].filter((ch) => /[\p{L}\p{N}]/u.test(ch)).length;
+  if (significantCount < 4) return false;
+  if (hadColon) return true;
+  return VISUAL_DESCRIPTOR_PATTERN.test(clause.slice(0, 64));
+}
+
+export function hasNoTextExclusion(negativePrompt: string): boolean {
+  return /(?:\b(?:text|letters?|lettering|typography|watermark|logo|inscription|caption)\b|文字|字母|水印|标志|题字|字样|字体)/iu.test(
+    negativePrompt,
+  );
+}
+
+export function findBareIndexReferences(
+  text: string,
+  options?: { skipConcreteDescriptions?: boolean; includeReferenceTokens?: boolean },
+): string[] {
+  // Match the whole site-plan token before excluding 地图. Reference N is a structured label by default.
+  const pattern = options?.includeReferenceTokens
+    ? /(?:场地图|参考图片?|图片|(?<![构地插截草版视试意])图(?!像))\s*#?\s*(?:\d+|[零〇一二三四五六七八九十百两]+)|\b(?:image|reference|ref)\s*#?\s*\d+\b/giu
+    : /(?:场地图|参考图片?|图片|(?<![构地插截草版视试意])图(?!像))\s*#?\s*(?:\d+|[零〇一二三四五六七八九十百两]+)|\bimage\s*#?\s*\d+\b/giu;
+  const found: string[] = [];
+  for (const match of text.matchAll(pattern)) {
+    if (options?.skipConcreteDescriptions) {
+      const endIndex = (match.index ?? 0) + match[0].length;
+      if (hasConcreteDescriptionAfter(text, endIndex)) continue;
+    }
+    found.push(match[0].trim());
+  }
+  return [...new Set(found)];
 }
 
 // Inspect authored text, including nested layer and handoff notes, without scanning identifiers.
@@ -263,7 +308,7 @@ export function lintPromptSpec(
     case "video":
       lintVideo(spec, options, report);
       break;
-    case "modeling":
+    case "modeling": {
       if (spec.watertight && !spec.dimensionsMm && !spec.proportions?.trim()) {
         report(
           "MISSING_MODEL_SCALE_CONSTRAINT",
@@ -273,9 +318,116 @@ export function lintPromptSpec(
           "Specify dimensions in millimeters or relative proportions.",
         );
       }
+      if (!spec.targetDelivery) {
+        report(
+          "MISSING_MODEL_TARGET_DELIVERY",
+          "suggestion",
+          "targetDelivery",
+          "No targetDelivery is specified for the 3D asset.",
+          "Specify targetDelivery (web_threejs, godot_game, blender_still, blender_turntable, or cad_print).",
+        );
+      }
+      if (
+        (spec.targetDelivery === "godot_game" || spec.targetDelivery === "web_threejs") &&
+        spec.polycountBudget === undefined
+      ) {
+        report(
+          "MISSING_MODEL_POLYCOUNT_BUDGET",
+          "warning",
+          "polycountBudget",
+          `Real-time target '${spec.targetDelivery}' lacks a polycountBudget.`,
+          "Set a triangle budget appropriate for real-time rendering.",
+        );
+      }
+      if (spec.targetDelivery === "godot_game" && !spec.collisionShape && !spec.lodLevels?.length) {
+        report(
+          "MISSING_GAME_COLLISION_OR_LOD",
+          "suggestion",
+          "collisionShape",
+          "Game asset specifies neither collisionShape nor lodLevels.",
+          "Add collisionShape (e.g. box/convex/trimesh) and/or lodLevels for Godot integration.",
+        );
+      }
+      if (
+        (spec.targetDelivery === "cad_print" || spec.purposeMode === "cad_precision") &&
+        spec.views.length === 0
+      ) {
+        report(
+          "MISSING_WATERTIGHT_BLUEPRINT_VIEWS",
+          "warning",
+          "views",
+          "Precision CAD modeling spec lists no orthographic/blueprint views.",
+          "Include front, top, and side views for blueprint verification.",
+        );
+      }
+      if (spec.materials.length > 0 && !spec.pbrMaterialSpecs?.length && !spec.uvPolicy?.trim()) {
+        report(
+          "MISSING_MODEL_UV_OR_MATERIAL_SPEC",
+          "suggestion",
+          "pbrMaterialSpecs",
+          "Materials are named without PBR surface response or UV policy details.",
+          "Add pbrMaterialSpecs (roughness/metalness/bevel wear) or uvPolicy.",
+        );
+      }
+      if (spec.dimensionsMm && !spec.upAxis && !spec.units) {
+        report(
+          "MISSING_MODEL_UP_AXIS_OR_UNITS",
+          "suggestion",
+          "upAxis",
+          "Dimensions are provided without explicit upAxis/units convention.",
+          "Declare units ('m' or 'mm') and upAxis ('Y' for glTF/Godot or 'Z' for Blender).",
+        );
+      }
       break;
-    case "game":
-      if (!spec.verificationCriteria?.some((criterion) => criterion.trim())) {
+    }
+    case "game": {
+      if (!spec.playerControls.some((control) => control.trim())) {
+        report(
+          "MISSING_GAME_CONTROLS",
+          "warning",
+          "playerControls",
+          "The game spec defines no player controls or input actions.",
+          "Specify concrete movement, action, pause, and restart inputs.",
+        );
+      }
+      if (!spec.winConditions.some((cond) => cond.trim())) {
+        report(
+          "MISSING_GAME_WIN_CONDITION",
+          "warning",
+          "winConditions",
+          "The game spec defines no win, failure, or reset conditions.",
+          "Define observable win/loss states and a fast restart path.",
+        );
+      }
+      if (!spec.cameraViewportSpec?.trim()) {
+        report(
+          "MISSING_GAME_CAMERA_SPEC",
+          "suggestion",
+          "cameraViewportSpec",
+          "The game spec omits camera perspective and viewport framing.",
+          "Declare 2D/3D camera perspective, zoom/FOV, deadzone or follow behavior, and world bounds.",
+        );
+      }
+      if (!spec.figureGroundReadability?.trim()) {
+        report(
+          "MISSING_GAME_FIGURE_GROUND",
+          "suggestion",
+          "figureGroundReadability",
+          "The game spec omits figure-ground readability guidance.",
+          "Separate backdrop contrast from interactive entities, hazards, and HUD safe zones.",
+        );
+      }
+      if (!spec.targetEngineId?.trim()) {
+        report(
+          "MISSING_GAME_ENGINE",
+          "suggestion",
+          "targetEngineId",
+          "The game spec does not declare a target engine ID.",
+          "Lock a single registered engine ID (e.g. 'godot4') for the workspace.",
+        );
+      }
+      const criteria = spec.verificationCriteria.filter((criterion) => criterion.trim());
+      if (!criteria.length) {
         report(
           "MISSING_GAME_VERIFICATION",
           "suggestion",
@@ -283,8 +435,23 @@ export function lintPromptSpec(
           "The game has no verification criteria.",
           "Describe an observable outcome for the core loop and win conditions.",
         );
+      } else {
+        const hasHeadless = criteria.some((c) => /headless|logic|script|boot|test|reset/i.test(c));
+        const hasVisual = criteria.some((c) =>
+          /visual|screenshot|capture|render|hud|frame|contrast/i.test(c),
+        );
+        if (!hasHeadless || !hasVisual) {
+          report(
+            "MISSING_DUAL_TRACK_VERIFICATION",
+            "suggestion",
+            "verificationCriteria",
+            "Verification criteria should cover both headless logic checks and graphical visual inspection.",
+            "Include at least one headless logic/input/win-loss criterion and one graphical capture/HUD readability criterion.",
+          );
+        }
       }
       break;
+    }
   }
   return [...issues.values()];
 }

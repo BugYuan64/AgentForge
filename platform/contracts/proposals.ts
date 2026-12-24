@@ -21,10 +21,61 @@ export const PlanDraftTaskSchema = z.object({
 });
 export type PlanDraftTask = z.infer<typeof PlanDraftTaskSchema>;
 
+export const ProposalRoleModelAssignmentSchema = z.object({
+  role: z
+    .string()
+    .trim()
+    .regex(
+      /^[a-z][a-z0-9_]{1,63}$/,
+      "Role ID must be lowercase alphanumeric/underscore (2-64 chars, starting with a letter).",
+    ),
+  candidateId: z.string().trim().min(1).max(96).optional(),
+  executorId: z.string().trim().min(1).max(64),
+  currentModel: z.string().trim().min(1).max(160),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional(),
+  availableModels: z.array(z.string().trim().min(1).max(160)).max(32).optional(),
+  rationale: z.string().trim().max(240).optional(),
+});
+export type ProposalRoleModelAssignment = z.infer<typeof ProposalRoleModelAssignmentSchema>;
+
+export const ProposalLookAndCraftSchema = z.object({
+  microSurface: z.string().trim().min(2).max(400).optional(),
+  lightingArchitecture: z.string().trim().min(2).max(400).optional(),
+  colorArc: z.string().trim().min(2).max(400).optional(),
+  antiDriftNegatives: z.array(z.string().trim().min(1).max(160)).max(16).optional(),
+});
+export type ProposalLookAndCraft = z.infer<typeof ProposalLookAndCraftSchema>;
+
+export const ProposalCinematographySchema = z.object({
+  shotScaleMix: z.string().trim().min(2).max(320).optional(),
+  cameraLanguage: z.string().trim().min(2).max(360).optional(),
+  opticalLook: z.string().trim().min(2).max(320).optional(),
+  pacingAndMotion: z.string().trim().min(2).max(360).optional(),
+});
+export type ProposalCinematography = z.infer<typeof ProposalCinematographySchema>;
+
+export const ProposalAudioDirectionSchema = z.object({
+  musicRole: z.string().trim().min(2).max(240).optional(),
+  foleyCues: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
+  climaxSoundDesign: z.string().trim().min(2).max(240).optional(),
+  narrationBalance: z.string().trim().min(2).max(180).optional(),
+});
+export type ProposalAudioDirection = z.infer<typeof ProposalAudioDirectionSchema>;
+
+export const UserIntentAnchorSchema = z.object({
+  corePremise: z.string().trim().min(1).max(1200),
+  preservedConstraints: z.array(z.string().trim().min(1).max(320)).max(24),
+  mandatoryCopy: z.array(z.string().trim().min(1).max(320)).max(16).optional(),
+  explicitStyleCues: z.array(z.string().trim().min(1).max(160)).max(16).optional(),
+  explicitProhibitions: z.array(z.string().trim().min(1).max(160)).max(16).optional(),
+  verbatimLength: z.number().int().nonnegative().optional(),
+});
+export type UserIntentAnchor = z.infer<typeof UserIntentAnchorSchema>;
+
 export const PlanDraftSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   title: z.string().trim().min(1).max(160),
-  goal: z.string().trim().min(1).max(1200),
+  goal: z.string().trim().min(1).max(2400),
   domains: z
     .array(z.enum(["media", "modeling", "game"]))
     .min(1)
@@ -32,9 +83,10 @@ export const PlanDraftSchema = z.object({
   sharedFoundation: z.array(z.string().trim().min(1).max(240)).max(16).default([]),
   styleFidelityChecks: z.array(z.string().trim().min(1).max(240)).max(12).default([]),
   reviewGates: z.array(z.string().trim().min(1).max(240)).max(12).default([]),
+  roleModelPlan: z.array(ProposalRoleModelAssignmentSchema).max(8).optional(),
   tasks: z.array(PlanDraftTaskSchema).min(1).max(60),
   openQuestions: z.array(z.string().trim().min(1).max(240)).max(5).default([]),
-  notes: z.string().trim().max(800).optional(),
+  notes: z.string().trim().max(1200).optional(),
 });
 export type PlanDraft = z.infer<typeof PlanDraftSchema>;
 
@@ -46,6 +98,38 @@ export const CreativeAuthoringModeSchema = z.enum([
 export type CreativeAuthoringMode = z.infer<typeof CreativeAuthoringModeSchema>;
 
 const ProposalHexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+
+export const ProposalThemeIdSchema = z.enum([
+  "obsidian-editorial",
+  "ivory-press",
+  "cobalt-tech",
+  "emerald-pulse",
+  "amber-studio",
+]);
+export type ProposalThemeId = z.infer<typeof ProposalThemeIdSchema>;
+
+/** Strict 6-digit hex overrides carried on Phase-1 proposals (runtime storyboard themeOverrides also permits broader CSS color strings such as rgba()). */
+export const ProposalThemeOverridesSchema = z
+  .object({
+    bg: ProposalHexColorSchema.optional(),
+    bgAlt: ProposalHexColorSchema.optional(),
+    surface: ProposalHexColorSchema.optional(),
+    surfaceMuted: ProposalHexColorSchema.optional(),
+    border: ProposalHexColorSchema.optional(),
+    text: ProposalHexColorSchema.optional(),
+    textMuted: ProposalHexColorSchema.optional(),
+    accent: ProposalHexColorSchema.optional(),
+    accentSoft: ProposalHexColorSchema.optional(),
+    accentText: ProposalHexColorSchema.optional(),
+    success: ProposalHexColorSchema.optional(),
+    warning: ProposalHexColorSchema.optional(),
+    gridColor: z.string().trim().min(1).max(32).optional(),
+    fontDisplay: z.string().trim().min(1).max(240).optional(),
+    fontSans: z.string().trim().min(1).max(240).optional(),
+    fontMono: z.string().trim().min(1).max(240).optional(),
+  })
+  .strict();
+export type ProposalThemeOverrides = z.infer<typeof ProposalThemeOverridesSchema>;
 
 export const CreativeProposalVisualWorldSchema = z.object({
   medium: z.string().trim().min(2).max(160).optional(),
@@ -70,12 +154,20 @@ export const CreativeProposalOptionSchema = z.object({
   title: z.string().trim().min(1).max(120),
   thematicLens: z.string().trim().min(2).max(240).optional(),
   visualWorld: CreativeProposalVisualWorldSchema.optional(),
+  lookAndCraft: ProposalLookAndCraftSchema.optional(),
+  cinematography: ProposalCinematographySchema.optional(),
+  audioDirection: ProposalAudioDirectionSchema.optional(),
+  preservedUserConstraints: z.array(z.string().trim().min(1).max(320)).max(24).optional(),
+  creativeExpansions: z.array(z.string().trim().min(1).max(320)).max(16).optional(),
+  roleModelPlan: z.array(ProposalRoleModelAssignmentSchema).max(8).optional(),
+  recommendedTheme: ProposalThemeIdSchema.optional(),
+  themeOverrides: ProposalThemeOverridesSchema.optional(),
   authoringMode: CreativeAuthoringModeSchema.optional(),
-  styleDirection: z.string().trim().min(8).max(400),
+  styleDirection: z.string().trim().min(8).max(1000),
   flowStructure: z.array(z.string().trim().min(1).max(240)).min(2).max(16),
   differentiators: z.array(z.string().trim().min(1).max(240)).min(2).max(8),
   toolingAndAssets: z.array(z.string().trim().min(1).max(160)).min(1).max(12),
-  tradeoffs: z.string().trim().min(1).max(400),
+  tradeoffs: z.string().trim().min(1).max(500),
   estimatedEffort: z.enum(["low", "medium", "high"]).optional(),
 });
 export type CreativeProposalOption = z.infer<typeof CreativeProposalOptionSchema>;
@@ -97,13 +189,22 @@ export const CreativeProposalBundleSchema = z
   .object({
     schemaVersion: z.literal(1).default(1),
     domain: CreativeDomainSchema,
-    briefSummary: z.string().trim().min(1).max(400),
+    briefSummary: z.string().trim().min(1).max(1200),
+    userIntentAnchor: UserIntentAnchorSchema.optional(),
+    roleModelPlan: z.array(ProposalRoleModelAssignmentSchema).max(8).optional(),
     proposals: z.array(CreativeProposalOptionSchema).min(3).max(6),
     recommendedProposalId: z.string().trim().min(1).max(64),
-    comparisonSummary: z.string().trim().min(1).max(600),
+    comparisonSummary: z.string().trim().min(1).max(1200),
     openQuestions: z.array(CreativeProposalQuestionSchema).max(3).default([]),
   })
   .superRefine((bundle, ctx) => {
+    if ((bundle.domain === "video" || bundle.domain === "image") && bundle.proposals.length > 4) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["proposals"],
+        message: `Media (${bundle.domain}) proposals must contain 3 to 4 focused options (received ${bundle.proposals.length}).`,
+      });
+    }
     const seenIds = new Set<string>();
     const seenStyles = new Set<string>();
     const seenFlows = new Set<string>();
@@ -168,3 +269,135 @@ export const ProposalBundleRecordSchema = z.object({
   updatedAt: z.string(),
 });
 export type ProposalBundleRecord = z.infer<typeof ProposalBundleRecordSchema>;
+
+export interface ProposalRichnessAudit {
+  passed: boolean;
+  score: number;
+  missingByProposal: Record<string, string[]>;
+  warnings: string[];
+}
+
+export type ProposalRichnessAuditor = (bundle: CreativeProposalBundle) => ProposalRichnessAudit;
+
+const domainRichnessAuditors = new Map<string, ProposalRichnessAuditor>();
+
+/**
+ * Registers an optional domain-specific Phase-1 proposal richness auditor without coupling
+ * `platform/` to concrete domain implementations.
+ */
+export function registerProposalRichnessAuditor(
+  domain: CreativeDomain,
+  auditor: ProposalRichnessAuditor,
+): void {
+  domainRichnessAuditors.set(domain, auditor);
+}
+
+export function resetProposalRichnessAuditors(): void {
+  domainRichnessAuditors.clear();
+}
+
+/**
+ * Audits whether a Media (video and image) Phase-1 proposal bundle enriches every option across
+ * visualWorld, lookAndCraft, cinematography, audioDirection (video), and preserves any
+ * userIntentAnchor constraints without truncating or altering user intent. Non-media domains may
+ * plug in custom auditors via `registerProposalRichnessAuditor`.
+ */
+export function evaluateProposalBundleRichness(
+  bundle: CreativeProposalBundle,
+): ProposalRichnessAudit {
+  const customAuditor = domainRichnessAuditors.get(bundle.domain);
+  if (customAuditor) {
+    return customAuditor(bundle);
+  }
+  const isVideo = bundle.domain === "video";
+  const isMedia = isVideo || bundle.domain === "image";
+  const missingByProposal: Record<string, string[]> = {};
+  const warnings: string[] = [];
+  if (!isMedia) {
+    return { passed: true, score: 100, missingByProposal, warnings };
+  }
+  const anchorConstraints = bundle.userIntentAnchor?.preservedConstraints ?? [];
+  let totalPoints = 0;
+  const maxPerOption = isVideo ? 5 : 4;
+  for (const option of bundle.proposals) {
+    const missing: string[] = [];
+    let pts = 0;
+    const hasVisualWorld = Boolean(
+      option.visualWorld?.medium ||
+        option.visualWorld?.typographyVoice ||
+        (option.visualWorld?.semanticColorPairs &&
+          Object.keys(option.visualWorld.semanticColorPairs).length > 0),
+    );
+    if (hasVisualWorld) pts += 1;
+    else missing.push("visualWorld");
+
+    const hasLook = Boolean(
+      option.lookAndCraft?.microSurface ||
+        option.lookAndCraft?.lightingArchitecture ||
+        option.lookAndCraft?.colorArc,
+    );
+    if (hasLook) pts += 1;
+    else missing.push("lookAndCraft");
+
+    const hasCinema = Boolean(
+      option.cinematography?.shotScaleMix ||
+        option.cinematography?.cameraLanguage ||
+        option.cinematography?.opticalLook ||
+        option.cinematography?.pacingAndMotion,
+    );
+    if (hasCinema) pts += 1;
+    else missing.push("cinematography");
+
+    if (isVideo) {
+      const hasAudio = Boolean(
+        option.audioDirection?.musicRole ||
+          option.audioDirection?.climaxSoundDesign ||
+          option.audioDirection?.narrationBalance ||
+          (option.audioDirection?.foleyCues?.length ?? 0) > 0,
+      );
+      if (hasAudio) pts += 1;
+      else missing.push("audioDirection");
+      if (!option.recommendedTheme) {
+        warnings.push(
+          `Proposal '${option.id}' omits recommendedTheme; explicitly pick a fitting theme (ivory-press / amber-studio / cobalt-tech / emerald-pulse / obsidian-editorial) instead of blindly defaulting to obsidian-editorial.`,
+        );
+      }
+    }
+
+    const hasRoleModels = Boolean(
+      (option.roleModelPlan?.length ?? 0) > 0 || (bundle.roleModelPlan?.length ?? 0) > 0,
+    );
+    if (hasRoleModels) pts += 1;
+    else missing.push("roleModelPlan");
+
+    if (anchorConstraints.length > 0 && !(option.preservedUserConstraints?.length ?? 0)) {
+      missing.push("preservedUserConstraints");
+      warnings.push(
+        `Proposal '${option.id}' omits preservedUserConstraints despite userIntentAnchor locking ${anchorConstraints.length} user constraint(s).`,
+      );
+    }
+
+    if (missing.length > 0) missingByProposal[option.id] = missing;
+    totalPoints += pts;
+  }
+  const denominator = Math.max(1, bundle.proposals.length * maxPerOption);
+  const score = Math.round((totalPoints / denominator) * 100);
+  const hasCoreMissing = Object.values(missingByProposal).some(
+    (fields) =>
+      fields.includes("visualWorld") ||
+      fields.includes("lookAndCraft") ||
+      fields.includes("cinematography") ||
+      fields.includes("preservedUserConstraints"),
+  );
+  if (hasCoreMissing) {
+    warnings.push(
+      "One or more media proposals lack structured visualWorld, lookAndCraft, cinematography, or preservedUserConstraints.",
+    );
+  }
+  return {
+    passed: score >= 75 && !hasCoreMissing,
+    score,
+    missingByProposal,
+    warnings,
+  };
+}

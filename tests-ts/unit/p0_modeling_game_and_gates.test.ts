@@ -143,7 +143,7 @@ describe("Milestone 2A P0 fixes: Modeling, Game, Gates & Plan Templates", () => 
         }
       }
 
-      // Check videoProviders disabled fallback to plate_animated + promptPacks + proposals_bundle
+      // Check videoProviders disabled fallback to plate_animated + proposals_bundle
       const project = runtime.store.saveCreationProject(
         CreationProjectSchema.parse({
           id: "proj-diffusion-fallback",

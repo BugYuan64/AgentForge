@@ -1,5 +1,21 @@
 export * from "./drivers/index.js";
 export * from "./engineRegistry.js";
+export * from "./extensions.js";
 export * from "./gameAdapter.js";
 export * from "./gameProviders.js";
-export { GameDomainWorkspaceHandler, GodotWorkspaceDriver } from "./gameWorkspace.js";
+export {
+  GameDomainWorkspaceHandler,
+  GodotWorkspaceDriver,
+  listExportPresetNames,
+  readExportPresetsConfig,
+  upsertExportPresetConfig,
+} from "./gameWorkspace.js";
+export * from "./shared/assetPipeline.js";
+export * from "./shared/gameAdvisories.js";
+export * from "./shared/gameCapture.js";
+export * from "./shared/gameCleanup.js";
+export * from "./shared/gameJobLedger.js";
+export * from "./shared/gameReport.js";
+export * from "./shared/gameService.js";
+export * from "./shared/gameWorkers.js";
+export * from "./shared/gdscriptSandbox.js";

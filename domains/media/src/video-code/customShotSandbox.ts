@@ -75,10 +75,26 @@ const DEFAULT_IMPORTS = [
   "@react-three/fiber",
 ];
 const FORBIDDEN_APIS = new Set(["eval", "Function", "require", "fetch", "WebSocket", "process"]);
+const FORBIDDEN_CSS_ANIMATION_PROPS = new Set([
+  "transition",
+  "transitionProperty",
+  "transitionDuration",
+  "transitionTimingFunction",
+  "transitionDelay",
+  "animation",
+  "animationName",
+  "animationDuration",
+  "animationTimingFunction",
+  "animationDelay",
+  "animationIterationCount",
+  "animationDirection",
+  "animationFillMode",
+  "animationPlayState",
+]);
 
 const GLOBAL_OBJECTS = new Set(["window", "globalThis", "self", "global"]);
 
-function isGlobalObject(node: ts.Expression): boolean {
+function unwrapExpression(node: ts.Expression): ts.Expression {
   while (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
@@ -87,7 +103,73 @@ function isGlobalObject(node: ts.Expression): boolean {
   ) {
     node = node.expression;
   }
-  return ts.isIdentifier(node) && GLOBAL_OBJECTS.has(node.text);
+  return node;
+}
+
+function isGlobalObject(node: ts.Expression): boolean {
+  const unwrapped = unwrapExpression(node);
+  return ts.isIdentifier(unwrapped) && GLOBAL_OBJECTS.has(unwrapped.text);
+}
+
+function isStaticOrGlobalNamed(node: ts.Expression, expected: string): boolean {
+  const unwrapped = unwrapExpression(node);
+  if (ts.isIdentifier(unwrapped)) return unwrapped.text === expected;
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    return isGlobalObject(unwrapped.expression) && unwrapped.name.text === expected;
+  }
+  return false;
+}
+
+function nonDeterministicApiDiagnostic(node: ts.Node): string | undefined {
+  if (ts.isNewExpression(node) && isStaticOrGlobalNamed(node.expression, "Date")) {
+    return "Non-deterministic API in custom shot source: new Date";
+  }
+  if (ts.isPropertyAccessExpression(node)) {
+    const member = node.name.text;
+    if (member === "random" && isStaticOrGlobalNamed(node.expression, "Math")) {
+      return "Non-deterministic API in custom shot source: Math.random";
+    }
+    if (member === "now" && isStaticOrGlobalNamed(node.expression, "Date")) {
+      return "Non-deterministic API in custom shot source: Date.now";
+    }
+    if (member === "now" && isStaticOrGlobalNamed(node.expression, "performance")) {
+      return "Non-deterministic API in custom shot source: performance.now";
+    }
+  }
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    const member = node.argumentExpression.text;
+    if (member === "random" && isStaticOrGlobalNamed(node.expression, "Math")) {
+      return "Non-deterministic API in custom shot source: Math.random";
+    }
+    if (member === "now" && isStaticOrGlobalNamed(node.expression, "Date")) {
+      return "Non-deterministic API in custom shot source: Date.now";
+    }
+    if (member === "now" && isStaticOrGlobalNamed(node.expression, "performance")) {
+      return "Non-deterministic API in custom shot source: performance.now";
+    }
+  }
+  return undefined;
+}
+
+function collectForbiddenStyleProps(node: ts.Node, out: Set<string>): void {
+  if (ts.isExpression(node)) {
+    const unwrapped = unwrapExpression(node);
+    if (ts.isObjectLiteralExpression(unwrapped)) {
+      for (const prop of unwrapped.properties) {
+        if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
+          const propName =
+            ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)
+              ? prop.name.text
+              : undefined;
+          if (propName && FORBIDDEN_CSS_ANIMATION_PROPS.has(propName)) {
+            out.add(
+              `Forbidden CSS transition/animation in custom shot style: ${propName} (use useCurrentFrame/interpolate/spring instead)`,
+            );
+          }
+        }
+      }
+    }
+  }
 }
 
 function forbiddenApiName(node: ts.Node): string | undefined {
@@ -219,6 +301,22 @@ export function validateCustomShotSource(
       const label =
         name === "Function" ? "new Function" : name === "process" ? "process.env" : name;
       diagnostics.add(`Forbidden API in custom shot source: ${label}`);
+    }
+    if (!typeOnly) {
+      const nonDet = nonDeterministicApiDiagnostic(node);
+      if (nonDet) {
+        diagnostics.add(nonDet);
+      }
+      if (
+        ts.isJsxAttribute(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === "style" &&
+        node.initializer &&
+        ts.isJsxExpression(node.initializer) &&
+        node.initializer.expression
+      ) {
+        collectForbiddenStyleProps(node.initializer.expression, diagnostics);
+      }
     }
     if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
       checkModule(node.moduleSpecifier);

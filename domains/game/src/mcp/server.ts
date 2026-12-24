@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -22,15 +21,16 @@ import {
   CreationProjectSchema,
   CreativeProposalBundleSchema,
   DirectorModeSchema,
+  evaluateProposalBundleRichness,
   GamePromptSpecSchema,
   MetaPromptBriefSchema,
-  PlanTaskRecordSchema,
+  PlatformSlotRoleSchema,
   PlatformVisualEvidenceBundleSchema,
   ProjectBibleSchema,
-  UserStylePackSchema,
+  WorkerAllocationSlotSchema,
 } from "../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../platform/core/handoff.js";
-import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
+import { platformShortId } from "../../../../platform/core/hash.js";
 import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import {
   ProjectRootRegistry,
@@ -44,22 +44,53 @@ import {
 } from "../../../../platform/orchestration/index.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
-  applyUserStylePack,
   buildMetaPromptExpansionContract,
   evaluateMetaPromptEnrichment,
 } from "../../../../platform/prompt/methodology.js";
 import { discoverDomainSkills, readDomainSkill } from "../../../../platform/skills/loader.js";
 import {
+  buildRoleExecutionRoster,
+  listRoleModelCatalog,
+  switchRoleModel,
+} from "../../../../platform/workers/index.js";
+import { registerGameDomainExtensions } from "../extensions.js";
+import {
   GameDomainAdapter,
   type GodotProbeOptions,
   probeGodotEnvironment,
 } from "../gameAdapter.js";
+import { resolveGameWorkspace, validateGodotWorkspace } from "../gameWorkspace.js";
 import {
-  GodotWorkspaceDriver,
-  readGameWorkspace,
-  resolveGameWorkspace,
-  validateGodotWorkspace,
-} from "../gameWorkspace.js";
+  approveGameSlice,
+  assertGameEnabled,
+  authorGameWorkspace,
+  buildGameDeliveryReport,
+  cancelGameJob,
+  checkGameExportReadiness,
+  cleanupGameWorkspace,
+  exportGameProject,
+  findLatestPersistedCaptures,
+  getGameAdvisories,
+  getGameJob,
+  importGameAssets,
+  inheritProposalIntoGameSpec,
+  listGameJobs,
+  persistGameManifestFiles,
+  readGameDesignManifest,
+  recordGameVisualReview,
+  runGameBatchCheck,
+  runGameCaptureSheet,
+  runGameHeadlessCheck,
+  runGameVisualCapture,
+  scaffoldGameProject,
+  showGameDeliveryReport,
+  upsertGameExportPreset,
+} from "../shared/gameService.js";
+import {
+  dispatchGameWorkerBatch,
+  GameWorkerRoleSchema,
+  GameWorkerTaskSpecSchema,
+} from "../shared/gameWorkers.js";
 
 export interface GameServerOptions {
   repoRoot: string;
@@ -85,110 +116,8 @@ function makeProjectRecord(projectId: string, name?: string) {
   });
 }
 
-function makeTempGameTaskContext(
-  adapter: GameDomainAdapter,
-  projectId: string,
-  workspaceId: string,
-  capability: string,
-  parameters: Record<string, unknown>,
-  outputKind: string,
-  inputFiles: Record<string, string> = {},
-) {
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-game-"));
-  const inputsDir = path.join(workDir, "inputs");
-  const stagingDir = path.join(workDir, "staging");
-  fs.mkdirSync(inputsDir, { recursive: true });
-  fs.mkdirSync(stagingDir, { recursive: true });
-  const inputArtifacts: Record<
-    string,
-    {
-      artifactId: string;
-      kind: string;
-      filename: string;
-      sha256: string;
-      stagedInputPath: string;
-      metadata: Record<string, unknown>;
-    }
-  > = {};
-  for (const [alias, src] of Object.entries(inputFiles)) {
-    const absSrc = path.resolve(src);
-    const filename = path.basename(absSrc);
-    const staged = path.join(inputsDir, filename);
-    fs.copyFileSync(absSrc, staged);
-    const { sha256 } = sha256FileStream(staged);
-    inputArtifacts[alias] = {
-      artifactId: platformShortId("art"),
-      kind: "model_3d",
-      filename,
-      sha256,
-      stagedInputPath: staged,
-      metadata: {},
-    };
-  }
-  const now = new Date().toISOString();
-  const project = makeProjectRecord(projectId);
-  const task = PlanTaskRecordSchema.parse({
-    id: platformShortId("task"),
-    planId: "plan-direct",
-    projectId,
-    planRevision: 1,
-    title: capability,
-    objective: capability,
-    workspaceKind: "game",
-    workspaceId,
-    capability,
-    parameters,
-    outputSpec: { kind: outputKind },
-    status: "running",
-    attemptCount: 1,
-    createdAt: now,
-    updatedAt: now,
-  });
-  return {
-    workDir,
-    stagingDir,
-    project,
-    task,
-    context: {
-      project,
-      plan: {
-        id: "plan-direct",
-        projectId,
-        title: "Direct",
-        revision: 1,
-        status: "active" as const,
-        createdAt: now,
-        updatedAt: now,
-      },
-      task,
-      attempt: {
-        attemptId: platformShortId("att"),
-        projectId,
-        planId: "plan-direct",
-        planRevision: 1,
-        taskId: task.id,
-        attemptNumber: 1,
-        ownerId: "game-mcp",
-        executorId: adapter.id,
-        status: "running" as const,
-        summary: "",
-        inputHashes: {},
-        outputArtifactIds: [],
-        checkIds: [],
-        stagingDir,
-        selectionReasons: [],
-        startedAt: now,
-      },
-      workDir,
-      inputsDir,
-      stagingDir,
-      inputArtifacts,
-      signal: new AbortController().signal,
-    },
-  };
-}
-
 export function createGameHandlers(options: GameServerOptions) {
+  registerGameDomainExtensions();
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = path.resolve(options.dataRoot ?? path.join(repoRoot, "domains/game/.local"));
   const defaultFallbackConfigPath = path.resolve(repoRoot, "domains/game/game.plugins.json");
@@ -197,6 +126,7 @@ export function createGameHandlers(options: GameServerOptions) {
       ? path.resolve(options.configPath)
       : undefined;
   const configPath = explicitCustomConfigPath ?? defaultFallbackConfigPath;
+
   const loadGameRegistry = () => {
     if (explicitCustomConfigPath) {
       const loaded = loadDomainPluginConfig(explicitCustomConfigPath);
@@ -209,17 +139,16 @@ export function createGameHandlers(options: GameServerOptions) {
       fallbackDomainConfigPath: defaultFallbackConfigPath,
     });
   };
-  // Plan A: hydrate PlatformConfigContext on boot so Option B enabled=false cannot be bypassed.
   try {
     loadGameRegistry();
   } catch {
-    // Allow isolated temp-dir tests without any registry file to still start cleanly.
+    // Allow isolated temp-dir tests without any registry file to start cleanly.
   }
+
   const skillsRoots = [path.join(repoRoot, "domains/game/skills")];
   fs.mkdirSync(dataRoot, { recursive: true });
   const store = new PlatformStore(dataRoot);
   const projectRoots = new ProjectRootRegistry(dataRoot);
-  const driver = new GodotWorkspaceDriver(dataRoot);
 
   const resolveGodotProjectRoot = (
     toolName: string,
@@ -266,6 +195,8 @@ export function createGameHandlers(options: GameServerOptions) {
       probeOptions: effectiveProbeOptions(),
     });
 
+  const bypassOpt = () => Boolean(options.probeOptions?.godotCommand);
+
   const handlers: Record<string, (args: Record<string, unknown>) => Promise<GameToolOutcome>> = {
     game_env: async (args) => {
       const action = String(args.action ?? "info");
@@ -282,11 +213,62 @@ export function createGameHandlers(options: GameServerOptions) {
           },
         };
       }
-      if (action === "registry") {
-        return { data: loadGameRegistry() };
-      }
+      if (action === "registry") return { data: loadGameRegistry() };
       if (action === "probe_godot") {
         return { data: probeGodotEnvironment(effectiveProbeOptions()) };
+      }
+      if (action === "list_models") {
+        return {
+          data: await listRoleModelCatalog({
+            repoRoot,
+            configPath: explicitCustomConfigPath,
+            probeContext: {
+              probeMode: args.probeMode === "live" ? "live" : "fast",
+              probeAgyCatalog: args.probeMode === "live",
+            },
+          }),
+        };
+      }
+      if (action === "switch_model") {
+        const allocationSet = Array.isArray(args.allocationSet)
+          ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+          : undefined;
+        const effectiveScope =
+          args.scope === "executor" ||
+          args.scope === "role_candidate" ||
+          args.scope === "role_last_used" ||
+          args.scope === "worker_allocation_set"
+            ? args.scope
+            : allocationSet
+              ? "worker_allocation_set"
+              : args.role
+                ? "role_candidate"
+                : "executor";
+        return {
+          data: await switchRoleModel({
+            repoRoot,
+            configPath: explicitCustomConfigPath,
+            target:
+              args.target === "base" || args.target === "local" || args.target === "auto"
+                ? args.target
+                : undefined,
+            request: {
+              scope: effectiveScope,
+              role:
+                typeof args.role === "string" ? PlatformSlotRoleSchema.parse(args.role) : undefined,
+              candidateId: typeof args.candidateId === "string" ? args.candidateId : undefined,
+              executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+              ...(effectiveScope === "worker_allocation_set"
+                ? { allocationSet }
+                : { model: String(args.model ?? "") }),
+              effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+              setAsLastUsed:
+                typeof args.setAsLastUsed === "boolean" ? args.setAsLastUsed : undefined,
+              note: typeof args.note === "string" ? args.note : undefined,
+            },
+            probeContext: { probeMode: "live", probeAgyCatalog: true, forceRefresh: true },
+          }),
+        };
       }
       if (action === "configure") {
         const nextConfig = DomainPluginRegistryFileSchema.parse(args.config);
@@ -332,9 +314,7 @@ export function createGameHandlers(options: GameServerOptions) {
       }
       if (action === "read") {
         const skillId = String(args.skillId ?? "game-godot-4");
-        if (isSkillDisabled(skillId)) {
-          throw new ResourceDisabledError("skills", skillId);
-        }
+        if (isSkillDisabled(skillId)) throw new ResourceDisabledError("skills", skillId);
         return {
           data: readDomainSkill(
             skillsRoots,
@@ -353,14 +333,18 @@ export function createGameHandlers(options: GameServerOptions) {
           ...(args.bundle as Record<string, unknown>),
           domain: "game",
         });
-        return {
-          data: store.saveProposalBundle({
-            id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-            projectId: String(args.projectId ?? "game-default"),
-            title: typeof args.title === "string" ? args.title : undefined,
-            bundle,
-          }),
-        };
+        const saved = store.saveProposalBundle({
+          id: typeof args.bundleId === "string" ? args.bundleId : undefined,
+          projectId: String(args.projectId ?? "game-default"),
+          title: typeof args.title === "string" ? args.title : undefined,
+          bundle,
+        });
+        const richnessAudit = evaluateProposalBundleRichness(bundle);
+        const roleExecutionRoster = buildRoleExecutionRoster({
+          repoRoot,
+          configPath: explicitCustomConfigPath,
+        });
+        return { data: { ...saved, richnessAudit, roleExecutionRoster } };
       }
       if (action === "get") {
         const found = store.getProposalBundle(String(args.bundleId ?? ""));
@@ -394,7 +378,19 @@ export function createGameHandlers(options: GameServerOptions) {
           domain: "game",
           mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
           brief: String(args.brief ?? args.notes ?? ""),
+          entryMode:
+            typeof args.entryMode === "string"
+              ? (args.entryMode as Parameters<typeof dispatchPlatformDirector>[0]["entryMode"])
+              : undefined,
           userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+          contextFiles:
+            args.contextFiles && typeof args.contextFiles === "object"
+              ? (args.contextFiles as Record<string, string>)
+              : undefined,
+          capabilitiesSnapshot: args.capabilitiesSnapshot,
+          attachments: Array.isArray(args.attachments)
+            ? args.attachments.filter((a): a is string => typeof a === "string")
+            : undefined,
           executorId: typeof args.executorId === "string" ? args.executorId : undefined,
           model: typeof args.model === "string" ? args.model : undefined,
           effort: typeof args.effort === "string" ? args.effort : undefined,
@@ -416,8 +412,7 @@ export function createGameHandlers(options: GameServerOptions) {
           ...(args.brief as Record<string, unknown>),
           targetDomain: "game",
         });
-        const pack = args.stylePack ? UserStylePackSchema.parse(args.stylePack) : undefined;
-        return { data: buildMetaPromptExpansionContract(brief, pack) };
+        return { data: buildMetaPromptExpansionContract(brief) };
       }
       if (action === "list") {
         return {
@@ -434,68 +429,81 @@ export function createGameHandlers(options: GameServerOptions) {
         if (!found) throw new Error(`Prompt spec '${String(args.specId)}' not found`);
         return { data: found };
       }
-      const spec = GamePromptSpecSchema.parse({
+      let spec = GamePromptSpecSchema.parse({
         ...(args.spec as Record<string, unknown>),
         domain: "game",
       });
-      const pack = args.stylePack ? UserStylePackSchema.parse(args.stylePack) : undefined;
-      const baseBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
-      const effectiveBible = pack ? applyUserStylePack(baseBible, pack) : baseBible;
+      let effectiveBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
+      const proposalBundleId =
+        typeof args.proposalBundleId === "string" ? args.proposalBundleId : undefined;
+      let proposalOptionId =
+        typeof args.proposalOptionId === "string" ? args.proposalOptionId : undefined;
+      let inheritedFields: string[] = [];
+      if (proposalBundleId) {
+        const bundleRecord = store.getProposalBundle(proposalBundleId);
+        if (bundleRecord) {
+          const merged = inheritProposalIntoGameSpec({
+            spec,
+            bible: effectiveBible,
+            bundleRecord,
+            optionId: proposalOptionId,
+          });
+          spec = merged.spec;
+          effectiveBible = merged.bible;
+          proposalOptionId = merged.proposalOptionId;
+          inheritedFields = merged.inheritedFields;
+        }
+      }
 
-      const persistCompiledSpec = (
-        compiled: ReturnType<typeof compilePromptSpec>,
-        specId?: string,
-      ): string => {
+      const resolveOutRoot = () => {
         const rawProjId = String(args.projectId ?? "game-default");
         const safeProjId =
           rawProjId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "game-default";
         const registeredDir = projectRoots.get(rawProjId);
-        const outRoot =
-          (typeof args.projectDir === "string" && args.projectDir.trim()) || registeredDir
-            ? resolveDomainOutputRoot({
-                dataRoot,
-                repoRoot,
-                toolName: "game_prompt",
-                projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
-                registeredProjectDir: registeredDir,
-                subDir: "prompts",
-              }).rootDir
-            : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
-        fs.mkdirSync(outRoot, { recursive: true });
-        const specFile = path.join(outRoot, "compiled-spec.json");
-        fs.writeFileSync(
-          specFile,
-          `${JSON.stringify(
-            {
-              compiledAt: compiled.createdAt,
-              domain: "game",
-              projectId: rawProjId,
-              ...(specId ? { specId } : {}),
-              bible: effectiveBible,
-              spec,
-              positivePrompt: compiled.positivePrompt,
-              negativePrompt: compiled.negativePrompt,
-              ...(compiled.executionTokens ? { executionTokens: compiled.executionTokens } : {}),
-            },
-            null,
-            2,
-          )}\n`,
-          "utf8",
-        );
-        return specFile;
+        return (typeof args.projectDir === "string" && args.projectDir.trim()) || registeredDir
+          ? resolveDomainOutputRoot({
+              dataRoot,
+              repoRoot,
+              toolName: "game_prompt",
+              projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+              registeredProjectDir: registeredDir,
+              subDir: "prompts",
+            }).rootDir
+          : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
       };
 
-      if (action === "evaluate") {
-        return { data: evaluateMetaPromptEnrichment(spec, effectiveBible, { stylePack: pack }) };
+      if (action === "evaluate" || action === "gate") {
+        const audit = evaluateMetaPromptEnrichment(spec, effectiveBible);
+        return {
+          data:
+            action === "gate"
+              ? { gatePassed: audit.passed, overallScore: audit.overallScore, audit }
+              : audit,
+        };
       }
       if (action === "compile") {
         const compiled = compilePromptSpec(spec, { bible: effectiveBible });
-        const persistedSpecPath = persistCompiledSpec(compiled);
-        return { data: { ...compiled, persistedSpecPath } };
+        const persisted = persistGameManifestFiles({
+          outRoot: resolveOutRoot(),
+          projectId: String(args.projectId ?? "game-default"),
+          spec,
+          bible: effectiveBible,
+          compiled,
+          proposalBundleId,
+          proposalOptionId,
+        });
+        return {
+          data: {
+            ...compiled,
+            persistedSpecPath: persisted.compiledSpecPath,
+            designManifestPath: persisted.designManifestPath,
+            ...(inheritedFields.length ? { inheritedFields, proposalOptionId } : {}),
+          },
+        };
       }
       if (action === "save") {
         const compiled = compilePromptSpec(spec, { bible: effectiveBible });
-        const audit = evaluateMetaPromptEnrichment(spec, effectiveBible, { stylePack: pack });
+        const audit = evaluateMetaPromptEnrichment(spec, effectiveBible);
         const saved = store.savePromptSpec({
           id: typeof args.specId === "string" ? args.specId : platformShortId("spec"),
           projectId: String(args.projectId ?? "game-default"),
@@ -504,13 +512,31 @@ export function createGameHandlers(options: GameServerOptions) {
           spec,
           compiled,
         });
-        const persistedSpecPath = persistCompiledSpec(compiled, saved.id);
-        return { data: { record: saved, audit, persistedSpecPath } };
+        const persisted = persistGameManifestFiles({
+          outRoot: resolveOutRoot(),
+          projectId: String(args.projectId ?? "game-default"),
+          spec,
+          bible: effectiveBible,
+          compiled,
+          specId: saved.id,
+          proposalBundleId,
+          proposalOptionId,
+        });
+        return {
+          data: {
+            record: saved,
+            audit,
+            persistedSpecPath: persisted.compiledSpecPath,
+            designManifestPath: persisted.designManifestPath,
+            ...(inheritedFields.length ? { inheritedFields, proposalOptionId } : {}),
+          },
+        };
       }
       throw new Error(`Unknown game_prompt action '${action}'`);
     },
 
     godot_scaffold: async (args) => {
+      assertGameEnabled(bypassOpt());
       const projectId = String(args.projectId ?? platformShortId("game"));
       const workspaceId = String(args.workspaceId ?? "main");
       const root = resolveGodotProjectRoot("godot_scaffold", projectId, workspaceId, args, true);
@@ -518,62 +544,112 @@ export function createGameHandlers(options: GameServerOptions) {
         projectId,
         typeof args.title === "string" ? args.title : undefined,
       );
-      driver.ensureWorkspace(project, workspaceId, root);
-      const currentRev = readGameWorkspace(root)?.revision ?? 1;
-      const mainScene = typeof args.mainScene === "string" ? args.mainScene : "scenes/main.tscn";
-      const mainScript = "scripts/main.gd";
-      const patchRes = driver.applyPatch(
+      const res = scaffoldGameProject({
+        dataRoot,
         project,
-        {
-          workspaceKind: "game",
-          workspaceId,
-          patchKind: "godot_project_patch",
-          baseRevision: currentRev,
-          summary: "Scaffold Godot 4.x workspace",
-          payload: {
-            mainScene,
-            registerScenes: [mainScene],
-            registerScripts: [mainScript],
-            writeFiles: [
-              {
-                relativePath: mainScene,
-                content:
-                  '[gd_scene load_steps=3 format=3]\n\n[ext_resource type="Script" path="res://scripts/main.gd" id="1"]\n\n[sub_resource type="BoxMesh" id="BoxMesh_main"]\n\n[node name="Main" type="Node3D"]\nscript = ExtResource("1")\n\n[node name="Camera" type="Camera3D" parent="."]\nposition = Vector3(0, 0, 4)\ncurrent = true\n\n[node name="Light" type="DirectionalLight3D" parent="."]\nrotation_degrees = Vector3(-30, -30, 0)\n\n[node name="Box" type="MeshInstance3D" parent="."]\nmesh = SubResource("BoxMesh_main")\n',
-              },
-              {
-                relativePath: mainScript,
-                content: "extends Node3D\n\nfunc _ready() -> void:\n\tpass\n",
-              },
-            ],
-          },
-        },
-        { workspaceRootOverride: root },
-      );
-      if (!patchRes.ok) throw new Error(patchRes.conflict.message);
-      return {
-        data: {
-          projectId,
-          workspaceId,
-          root,
-          revision: patchRes.newRevision,
-          lint: validateGodotWorkspace(root),
-        },
-      };
+        workspaceId,
+        projectRoot: root,
+        mainScene: typeof args.mainScene === "string" ? args.mainScene : undefined,
+        dimension: args.dimension === "2d" || args.dimension === "3d" ? args.dimension : undefined,
+        viewportSize:
+          Array.isArray(args.viewportSize) && args.viewportSize.length === 2
+            ? [Number(args.viewportSize[0]), Number(args.viewportSize[1])]
+            : undefined,
+        renderingMethod:
+          args.renderingMethod === "forward_plus" ||
+          args.renderingMethod === "mobile" ||
+          args.renderingMethod === "gl_compatibility"
+            ? args.renderingMethod
+            : undefined,
+        promptSpecId: typeof args.promptSpecId === "string" ? args.promptSpecId : undefined,
+        proposalBundleId:
+          typeof args.proposalBundleId === "string" ? args.proposalBundleId : undefined,
+        proposalOptionId:
+          typeof args.proposalOptionId === "string" ? args.proposalOptionId : undefined,
+        creationMode:
+          args.creationMode === "direct_generate" || args.creationMode === "guided_debug"
+            ? args.creationMode
+            : undefined,
+        bypassDisabledCheck: bypassOpt(),
+      });
+      return { data: res };
     },
 
     godot_author: async (args) => {
+      assertGameEnabled(bypassOpt());
       const projectId = String(args.projectId ?? "");
       const workspaceId = String(args.workspaceId ?? "main");
       const root = resolveGodotProjectRoot("godot_author", projectId, workspaceId, args);
       const project = makeProjectRecord(projectId);
-      driver.ensureWorkspace(project, workspaceId, root);
-      const currentRev = readGameWorkspace(root)?.revision ?? 1;
-      const baseRevision = typeof args.baseRevision === "number" ? args.baseRevision : currentRev;
+      const action = typeof args.action === "string" ? args.action : "patch";
+      if (action === "author_batch") {
+        const rawTasks = Array.isArray(args.workerTasks) ? args.workerTasks : [];
+        if (rawTasks.length === 0) {
+          throw new Error("godot_author(action='author_batch') requires non-empty 'workerTasks'.");
+        }
+        const parsedTasks = rawTasks.map((entry) => GameWorkerTaskSpecSchema.parse(entry));
+        const role = args.role ? GameWorkerRoleSchema.parse(args.role) : parsedTasks[0]!.role;
+        const manifest = readGameDesignManifest(root);
+        const manifestSummary = manifest
+          ? JSON.stringify({
+              genre: manifest.genre,
+              dimension: manifest.dimension,
+              coreLoop: manifest.coreLoop,
+              artDirection: manifest.artDirection,
+              playerControls: manifest.playerControls,
+            })
+          : undefined;
+        const batch = await dispatchGameWorkerBatch({
+          repoRoot,
+          dataRoot,
+          projectRoot: root,
+          configPath: options.configPath,
+          role,
+          tasks: parsedTasks,
+          maxConcurrencyOverride:
+            typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+          dryRun: args.dryRun === true,
+          manifestSummary,
+        });
+        let applied: unknown;
+        if (args.apply === true && args.dryRun !== true && batch.stagedFiles.length > 0) {
+          applied = authorGameWorkspace({
+            dataRoot,
+            project,
+            workspaceId,
+            projectRoot: root,
+            baseRevision: typeof args.baseRevision === "number" ? args.baseRevision : undefined,
+            allowAutoRebase: args.allowAutoRebase === true,
+            allowSystemCalls: args.allowSystemCalls === true,
+            allowBrokenReferences: args.allowBrokenReferences === true,
+            summary:
+              typeof args.summary === "string"
+                ? args.summary
+                : `Apply ${batch.stagedFiles.length} game worker file(s)`,
+            payload: {
+              writeFiles: batch.stagedFiles,
+              registerScripts: batch.registerScripts,
+              registerScenes: batch.registerScenes,
+            },
+            bypassDisabledCheck: bypassOpt(),
+          });
+        }
+        return { data: applied ? { ...batch, applied } : batch };
+      }
+      if (action !== "patch") {
+        throw new Error(`Unsupported godot_author action '${action}'`);
+      }
       const patchPayload: Record<string, unknown> = {};
       for (const key of [
         "mainScene",
         "autoloads",
         "inputActions",
+        "dimension",
+        "viewportSize",
+        "renderingMethod",
+        "audioBuses",
+        "physicsLayers",
+        "exportPresets",
         "registerAssets",
         "registerScenes",
         "registerScripts",
@@ -582,96 +658,62 @@ export function createGameHandlers(options: GameServerOptions) {
       ]) {
         if (args[key] !== undefined) patchPayload[key] = args[key];
       }
-      const patchRes = driver.applyPatch(
+      const res = authorGameWorkspace({
+        dataRoot,
         project,
-        {
-          workspaceKind: "game",
-          workspaceId,
-          patchKind: "godot_project_patch",
-          baseRevision,
-          summary: typeof args.summary === "string" ? args.summary : "Author Godot workspace files",
-          payload: patchPayload,
-        },
-        { workspaceRootOverride: root },
-      );
-      if (!patchRes.ok) throw new Error(patchRes.conflict.message);
-      return {
-        data: {
-          projectId,
-          workspaceId,
-          root,
-          revision: patchRes.newRevision,
-          changedPaths: patchRes.changedPaths,
-          lint: validateGodotWorkspace(root),
-        },
-      };
+        workspaceId,
+        projectRoot: root,
+        baseRevision: typeof args.baseRevision === "number" ? args.baseRevision : undefined,
+        allowAutoRebase: args.allowAutoRebase === true,
+        allowSystemCalls: args.allowSystemCalls === true,
+        allowBrokenReferences: args.allowBrokenReferences === true,
+        summary: typeof args.summary === "string" ? args.summary : undefined,
+        payload: patchPayload,
+        bypassDisabledCheck: bypassOpt(),
+      });
+      return { data: res };
     },
 
     godot_import_asset: async (args) => {
+      assertGameEnabled(bypassOpt());
       const projectId = String(args.projectId ?? "");
       const workspaceId = String(args.workspaceId ?? "main");
-      let glbPath: string;
-      if (typeof args.handoffBundlePath === "string") {
-        const bundle = importHandoffBundle(args.handoffBundlePath, {
-          expectedKinds: ["model_3d"],
-          requirePassedChecks: args.requirePassedChecks !== false,
-        });
-        glbPath = bundle.assets[0]!.absolutePath;
-      } else if (typeof args.glbPath === "string") {
-        glbPath = path.resolve(args.glbPath);
-      } else {
-        throw new Error("godot_import_asset requires glbPath or handoffBundlePath");
-      }
-      const glbBytes = fs.readFileSync(glbPath);
-      if (glbBytes.length < 12 || glbBytes.toString("ascii", 0, 4) !== "glTF") {
-        throw new Error(`Expected a valid GLB 2.0 binary at '${glbPath}'`);
-      }
       const root = resolveGodotProjectRoot("godot_import_asset", projectId, workspaceId, args);
       const project = makeProjectRecord(projectId);
-      driver.ensureWorkspace(project, workspaceId, root);
-      const currentRev = readGameWorkspace(root)?.revision ?? 1;
-      const filename = path.basename(glbPath);
-      const stem = path
-        .basename(filename, path.extname(filename))
-        .replace(/[^A-Za-z0-9._-]+/g, "-")
-        .toLowerCase();
-      const sceneName = typeof args.sceneName === "string" ? args.sceneName : `scenes/${stem}.tscn`;
-      const assetRelPath = `assets/models/${filename}`;
-      const patchRes = driver.applyPatch(
+      const res = importGameAssets({
+        dataRoot,
         project,
-        {
-          workspaceKind: "game",
-          workspaceId,
-          patchKind: "godot_project_patch",
-          baseRevision: currentRev,
-          summary: `Import GLB '${filename}' and generate '${sceneName}'`,
-          payload: {
-            registerAssets: [{ relativePath: assetRelPath, kind: "model_3d" }],
-            registerScenes: [sceneName],
-            writeFiles: [
-              {
-                relativePath: assetRelPath,
-                content: glbBytes.toString("base64"),
-                encoding: "base64",
-              },
-              {
-                relativePath: sceneName,
-                content: `[gd_scene load_steps=2 format=3]\n\n[ext_resource type="PackedScene" path="res://${assetRelPath}" id="1"]\n\n[node name="${stem}" instance=ExtResource("1")]\n`,
-              },
-            ],
-          },
+        workspaceId,
+        projectRoot: root,
+        filePath:
+          typeof args.filePath === "string"
+            ? args.filePath
+            : typeof args.glbPath === "string"
+              ? args.glbPath
+              : undefined,
+        filePaths: Array.isArray(args.filePaths)
+          ? args.filePaths.filter((p): p is string => typeof p === "string")
+          : undefined,
+        handoffBundlePath:
+          typeof args.handoffBundlePath === "string" ? args.handoffBundlePath : undefined,
+        settings: {
+          ...(typeof args.sceneName === "string" ? { sceneName: args.sceneName } : {}),
+          ...(typeof args.targetSubDir === "string" ? { targetSubDir: args.targetSubDir } : {}),
+          generateWrapperScene: args.generateWrapperScene !== false,
+          requirePassedChecks: args.requirePassedChecks !== false,
         },
-        { workspaceRootOverride: root },
-      );
-      if (!patchRes.ok) throw new Error(patchRes.conflict.message);
+        bypassDisabledCheck: bypassOpt(),
+      });
+      const first = res.prepared.assets[0];
       return {
         data: {
           projectId,
           workspaceId,
-          assetRelativePath: assetRelPath,
-          scenePath: sceneName,
-          revision: patchRes.newRevision,
-          lint: validateGodotWorkspace(root),
+          assetRelativePath: first?.relativePath,
+          scenePath: first?.wrapperScenePath,
+          imported: res.prepared.assets,
+          revision: res.revision,
+          lint: res.lint,
         },
       };
     },
@@ -680,85 +722,316 @@ export function createGameHandlers(options: GameServerOptions) {
       const projectId = String(args.projectId ?? "");
       const workspaceId = String(args.workspaceId ?? "main");
       const check = String(args.check ?? "workspace_lint");
+
       if (check === "visual_review") {
+        let attachedPaths: string[] = [];
+        let captureSha256Map: Record<string, string> = {};
+        let resolvedRoot: string | undefined;
+        let manifestChecks: string[] = [];
+        let manifestCriteriaBrief = "";
+        if (projectId) {
+          try {
+            const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
+            if (fs.existsSync(root)) {
+              resolvedRoot = root;
+              const latest = findLatestPersistedCaptures(root);
+              attachedPaths = latest.capturePaths;
+              captureSha256Map = latest.captureSha256Map;
+              const manifest = readGameDesignManifest(root);
+              if (manifest) {
+                const tokenChecks = (
+                  manifest.executionTokens as { forVisualReviewer?: string[] } | undefined
+                )?.forVisualReviewer;
+                manifestChecks = [...(tokenChecks ?? []), ...manifest.verificationCriteria].slice(
+                  0,
+                  12,
+                );
+                if (manifest.figureGroundReadability) {
+                  manifestCriteriaBrief = `Figure-ground: ${manifest.figureGroundReadability}`;
+                }
+              }
+            }
+          } catch {
+            // Optional auto-attach; fall back to caller-supplied evidence.
+          }
+        }
+        const callerChecks = Array.isArray(args.styleFidelityChecks)
+          ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
+          : [];
         const evidence = PlatformVisualEvidenceBundleSchema.parse({
           domain: "game",
           projectId: projectId || "game-default",
+          ...(attachedPaths.length
+            ? {
+                evidenceImages: attachedPaths.map((p) => ({
+                  path: p,
+                  kind: "keyframe" as const,
+                })),
+              }
+            : {}),
           graphicalSessionAvailable:
             typeof args.graphicalSessionAvailable === "boolean"
               ? args.graphicalSessionAvailable
-              : undefined,
+              : attachedPaths.length > 0
+                ? true
+                : undefined,
           qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
-          styleFidelityChecks: Array.isArray(args.styleFidelityChecks)
-            ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
-            : [],
+          styleFidelityChecks: [...new Set([...callerChecks, ...manifestChecks])].slice(0, 12),
           ...((args.evidence as Record<string, unknown> | undefined) ?? {}),
         });
+        const mergedBrief = [
+          typeof args.brief === "string" ? args.brief : "",
+          manifestCriteriaBrief,
+        ]
+          .filter(Boolean)
+          .join("\n");
         const reviewResult = await dispatchPlatformVisualReview({
           repoRoot,
           dataRoot,
           evidence,
-          brief: typeof args.brief === "string" ? args.brief : undefined,
+          brief: mergedBrief || undefined,
           executorId: typeof args.executorId === "string" ? args.executorId : undefined,
           model: typeof args.model === "string" ? args.model : undefined,
           effort: typeof args.effort === "string" ? args.effort : undefined,
+          skills: ["visual-qc-review", "game-godot-4"],
+          skillSearchRoots: ["host/skills", "domains/game/skills"],
           dryRun: args.dryRun === true,
         });
-        return { data: reviewResult };
+        if (resolvedRoot && reviewResult.report && args.dryRun !== true) {
+          recordGameVisualReview(resolvedRoot, {
+            reviewId: reviewResult.report.reviewId,
+            reviewer: reviewResult.report.reviewerExecutor,
+            verdict: reviewResult.report.verdict,
+            summary: reviewResult.report.summary,
+            blockingCount: reviewResult.report.issues.filter((i) => i.severity === "blocking")
+              .length,
+          });
+        }
+        return { data: { ...reviewResult, captureSha256Map } };
       }
+
       const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
       if (check === "workspace_lint") {
-        return { data: { check, root, result: validateGodotWorkspace(root) } };
-      }
-      const adapter = makeAdapter();
-      const checkerId =
-        check === "headless_check"
-          ? "game.godot.headless_check"
-          : check === "visual_capture"
-            ? "game.godot.visual_capture"
-            : check === "export_readiness"
-              ? "game.godot.export_readiness"
-              : (() => {
-                  throw new Error(`Unknown godot_verify check '${check}'`);
-                })();
-      const temp = makeTempGameTaskContext(
-        adapter,
-        projectId,
-        workspaceId,
-        checkerId,
-        args,
-        "godot_check_report",
-      );
-      try {
-        const result = await adapter.runCheck({
-          checkerId,
-          project: temp.project,
-          task: temp.task,
-          attempt: temp.context.attempt,
-          workspaceRootOverride: root,
-          params: args,
-        });
-        const inlineImages: Array<{ path: string; mimeType?: string }> = [];
-        if (
-          check === "visual_capture" &&
-          result.verdict === "passed" &&
-          args.returnImage !== false
-        ) {
-          const capturePath =
-            typeof result.metrics?.capturePath === "string"
-              ? result.metrics.capturePath
-              : undefined;
-          if (capturePath && fs.existsSync(capturePath)) {
-            inlineImages.push({ path: capturePath, mimeType: "image/png" });
-          }
-        }
         return {
-          data: { check, checkerId, result },
+          data: {
+            check,
+            root,
+            result: validateGodotWorkspace(root),
+            advisories: getGameAdvisories({ projectRoot: root }),
+          },
+        };
+      }
+      if (check === "list_jobs") {
+        return { data: { check, jobs: listGameJobs(root) } };
+      }
+      if (check === "job_status") {
+        const jobId = String(args.jobId ?? "");
+        const job = getGameJob(root, jobId);
+        if (!job) throw new Error(`Game job '${jobId}' not found.`);
+        return { data: { check, job } };
+      }
+      if (check === "cancel_job") {
+        const job = cancelGameJob(
+          root,
+          String(args.jobId ?? ""),
+          typeof args.notes === "string" ? args.notes : undefined,
+        );
+        return { data: { check, job } };
+      }
+      if (check === "approve_slice") {
+        const verdict = args.verdict;
+        if (verdict !== "approved" && verdict !== "rejected") {
+          throw new Error("approve_slice requires explicit verdict: 'approved' or 'rejected'.");
+        }
+        const res = approveGameSlice({
+          projectRoot: root,
+          jobId: String(args.jobId ?? ""),
+          verdict,
+          expectedContentHash:
+            typeof args.expectedContentHash === "string" ? args.expectedContentHash : undefined,
+          notes: typeof args.notes === "string" ? args.notes : undefined,
+          approvedBy: typeof args.approvedBy === "string" ? args.approvedBy : undefined,
+          headlessPassed:
+            typeof args.headlessPassed === "boolean" ? args.headlessPassed : undefined,
+          allowVisualUnverified: args.allowVisualUnverified === true,
+          visualReviewId: typeof args.visualReviewId === "string" ? args.visualReviewId : undefined,
+          visualReviewVerdict:
+            args.visualReviewVerdict === "approve" ||
+            args.visualReviewVerdict === "revise" ||
+            args.visualReviewVerdict === "needs_brain_visual_review"
+              ? args.visualReviewVerdict
+              : undefined,
+        });
+        return { data: { check, ...res } };
+      }
+
+      assertGameEnabled(bypassOpt());
+      if (check === "export_readiness") {
+        return {
+          data: {
+            check,
+            result: checkGameExportReadiness({
+              projectRoot: root,
+              preset: typeof args.preset === "string" ? args.preset : undefined,
+              probeOptions: effectiveProbeOptions(),
+            }),
+          },
+        };
+      }
+      if (check === "headless_check") {
+        const run = await runGameHeadlessCheck({
+          projectRoot: root,
+          repoRoot,
+          testScript: typeof args.testScript === "string" ? args.testScript : undefined,
+          quitAfter: typeof args.quitAfter === "number" ? args.quitAfter : undefined,
+          probeOptions: effectiveProbeOptions(),
+          useCache: args.useCache === true,
+        });
+        return { data: { check, result: run.outcome, job: run.job, cached: run.cached } };
+      }
+      if (check === "batch_check") {
+        const run = await runGameBatchCheck({
+          projectRoot: root,
+          repoRoot,
+          testScripts: Array.isArray(args.testScripts)
+            ? args.testScripts.filter((s): s is string => typeof s === "string")
+            : undefined,
+          scenes: Array.isArray(args.scenes)
+            ? args.scenes.filter((s): s is string => typeof s === "string")
+            : undefined,
+          retryFailedOnly: args.retryFailedOnly === true,
+          quitAfter: typeof args.quitAfter === "number" ? args.quitAfter : undefined,
+          probeOptions: effectiveProbeOptions(),
+        });
+        return { data: { check, result: run, job: run.job } };
+      }
+      if (check === "visual_capture") {
+        const run = await runGameVisualCapture({
+          projectRoot: root,
+          repoRoot,
+          scene: typeof args.scene === "string" ? args.scene : undefined,
+          headlessOnly: args.headlessOnly === true,
+          probeOptions: effectiveProbeOptions(),
+        });
+        const inlineImages =
+          run.capture.verdict === "passed" &&
+          args.returnImage !== false &&
+          run.capture.capturePath &&
+          fs.existsSync(run.capture.capturePath)
+            ? [{ path: run.capture.capturePath, mimeType: "image/png" }]
+            : [];
+        return {
+          data: { check, result: run.capture, job: run.job },
           ...(inlineImages.length ? { inlineImages } : {}),
         };
-      } finally {
-        fs.rmSync(temp.workDir, { recursive: true, force: true });
       }
+      if (check === "capture_sheet") {
+        const states = Array.isArray(args.states)
+          ? (args.states as Array<{ label: string; scene?: string; waitFrames?: number }>)
+          : undefined;
+        const run = await runGameCaptureSheet({
+          projectRoot: root,
+          repoRoot,
+          states,
+          headlessOnly: args.headlessOnly === true,
+          probeOptions: effectiveProbeOptions(),
+        });
+        const imgPath = run.sheet.contactSheetPath ?? run.sheet.capturePaths[0];
+        const inlineImages =
+          run.sheet.verdict === "passed" &&
+          args.returnImage !== false &&
+          imgPath &&
+          fs.existsSync(imgPath)
+            ? [{ path: imgPath, mimeType: "image/png" }]
+            : [];
+        return {
+          data: { check, result: run.sheet, job: run.job },
+          ...(inlineImages.length ? { inlineImages } : {}),
+        };
+      }
+      throw new Error(`Unknown godot_verify check '${check}'`);
+    },
+
+    godot_export: async (args) => {
+      const action = String(args.action ?? "show_report");
+      const projectId = String(args.projectId ?? "");
+      const workspaceId = String(args.workspaceId ?? "main");
+      const root = resolveGodotProjectRoot("godot_export", projectId, workspaceId, args);
+      const project = makeProjectRecord(projectId);
+
+      if (action === "export_preset_upsert") {
+        assertGameEnabled(bypassOpt());
+        const preset = {
+          name: String(args.preset ?? args.name ?? ""),
+          platform: String(args.platform ?? "Windows Desktop"),
+          exportPath: String(args.exportPath ?? "exports/game.exe"),
+          runnable: args.runnable !== false,
+          options:
+            args.options && typeof args.options === "object"
+              ? (args.options as Record<string, string | number | boolean>)
+              : undefined,
+        };
+        return {
+          data: upsertGameExportPreset({
+            dataRoot,
+            project,
+            workspaceId,
+            projectRoot: root,
+            preset,
+            bypassDisabledCheck: bypassOpt(),
+          }),
+        };
+      }
+      if (action === "export_release" || action === "export_debug") {
+        assertGameEnabled(bypassOpt());
+        return {
+          data: await exportGameProject({
+            projectRoot: root,
+            repoRoot,
+            preset: String(args.preset ?? ""),
+            filename: String(args.filename ?? ""),
+            debug: action === "export_debug",
+            outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+            requireVisualVerified: args.requireVisualVerified === true,
+            allowUnverifiedSlice: args.allowUnverifiedSlice === true,
+            probeOptions: effectiveProbeOptions(),
+          }),
+        };
+      }
+      if (action === "build_report") {
+        return {
+          data: buildGameDeliveryReport({
+            projectId,
+            projectRoot: root,
+          }),
+        };
+      }
+      if (action === "show_report") {
+        return {
+          data: showGameDeliveryReport({
+            projectId,
+            projectRoot: root,
+          }),
+        };
+      }
+      if (action === "cleanup") {
+        return {
+          data: cleanupGameWorkspace({
+            projectId,
+            projectRoot: root,
+            options: {
+              tempCaptures: args.tempCaptures !== false,
+              godotCache: args.godotCache === true,
+              failedExports: args.failedExports === true,
+              supersededExports: args.supersededExports === true,
+              orphanExports: args.orphanExports === true,
+              unusedAssets: args.unusedAssets === true,
+              dryRun: args.dryRun !== false,
+            },
+          }),
+        };
+      }
+      throw new Error(`Unknown godot_export action '${action}'`);
     },
 
     handoff_bundle: async (args) => {
@@ -789,17 +1062,9 @@ export function createGameHandlers(options: GameServerOptions) {
           assets: [
             {
               sourcePath,
-              kind: (typeof args.kind === "string" ? args.kind : "other") as
-                | "model_3d"
-                | "image"
-                | "video"
-                | "audio"
-                | "script"
-                | "scene"
-                | "shader"
-                | "document"
-                | "archive"
-                | "other",
+              kind: (typeof args.kind === "string" ? args.kind : "other") as Parameters<
+                typeof exportHandoffBundle
+              >[0]["assets"][number]["kind"],
             },
           ],
         });
@@ -838,10 +1103,10 @@ function toCallToolResult(outcome: GameToolOutcome): CallToolResult {
 export function createGameMcpServer(options: GameServerOptions) {
   const ctx = createGameHandlers(options);
   const server = new McpServer(
-    { name: "agentforge-game", version: "0.1.0" },
+    { name: "agentforge-game", version: "0.2.0" },
     {
       instructions:
-        "Standalone Godot 4.x Game MCP (scaffolding, scene/script/shader authoring, GLB handoff import, honest headless/graphical/export verification, game prompt enrichment, and ideation). Style-neutral by default.",
+        "Standalone Godot 4.x Game MCP (10 tools): lifecycle from ideation/prompt manifest, non-destructive scaffold, multi-asset import, sandbox-checked authoring, dual-track verify/slice gate, export presets, delivery report, and safe cleanup.",
     },
   );
 
@@ -863,20 +1128,34 @@ export function createGameMcpServer(options: GameServerOptions) {
 
   register(
     "game_env",
-    "Inspect, probe, or configure the game slice of root agentforge.plugins.json (fallback: game.plugins.json) with Option B approval lock.",
+    "Inspect/probe Godot, list/switch role models, or configure game plugin slice (Option B lock).",
     z.object({
-      action: z.enum(["info", "registry", "probe_godot", "configure"]).default("info"),
+      action: z
+        .enum(["info", "registry", "probe_godot", "configure", "list_models", "switch_model"])
+        .default("info"),
       config: z.record(z.string(), z.unknown()).optional(),
-      target: z.enum(["local", "base"]).optional(),
+      target: z.enum(["auto", "local", "base"]).optional(),
       approveEnable: z.boolean().optional(),
       userApprovedEnableToggle: z.boolean().optional(),
       approvalNote: z.string().optional(),
       reason: z.string().optional(),
+      scope: z
+        .enum(["role_candidate", "executor", "role_last_used", "worker_allocation_set"])
+        .optional(),
+      role: PlatformSlotRoleSchema.optional(),
+      candidateId: z.string().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional(),
+      setAsLastUsed: z.boolean().optional(),
+      allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+      note: z.string().optional(),
+      probeMode: z.enum(["fast", "live"]).optional(),
     }),
   );
   register(
     "game_skills",
-    "List or read Godot 4 built-in SKILL.md and references.",
+    "List or read Godot 4 SKILL.md and references.",
     z.object({
       action: z.enum(["list", "read"]).default("list"),
       skillId: z.string().optional(),
@@ -885,7 +1164,7 @@ export function createGameMcpServer(options: GameServerOptions) {
   );
   register(
     "game_ideation",
-    "Save, list, inspect, select game proposal bundles, or dispatch single-instance platform Director.",
+    "Save/list/select game proposal bundles (with richness audit) or dispatch Director.",
     z.object({
       action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
@@ -897,7 +1176,12 @@ export function createGameMcpServer(options: GameServerOptions) {
       directorMode: DirectorModeSchema.optional(),
       brief: z.string().optional(),
       userStyleNotes: z.string().optional(),
-      entryMode: z.enum(["ideation_then_refine", "direct_refine"]).optional(),
+      entryMode: z
+        .enum(["auto", "open_ideation", "guided_ideation", "ideation_then_refine", "direct_refine"])
+        .optional(),
+      contextFiles: z.record(z.string(), z.string()).optional(),
+      capabilitiesSnapshot: z.record(z.string(), z.unknown()).optional(),
+      attachments: z.array(z.string()).optional(),
       executorId: z.string().optional(),
       model: z.string().optional(),
       effort: z.string().optional(),
@@ -907,47 +1191,64 @@ export function createGameMcpServer(options: GameServerOptions) {
   );
   register(
     "game_prompt",
-    "Evaluate, compile, expand, save, or list GamePromptSpec specs with optional UserStylePack.",
+    "Expand, evaluate, gate, compile, save, or list GamePromptSpec + game-design-manifest.json.",
     z.object({
       action: z
-        .enum(["evaluate", "compile", "expand_contract", "save", "get", "list"])
+        .enum(["evaluate", "gate", "compile", "expand_contract", "save", "get", "list"])
         .default("evaluate"),
       projectId: z.string().optional(),
       projectDir: z.string().optional(),
       specId: z.string().optional(),
+      proposalBundleId: z.string().optional(),
+      proposalOptionId: z.string().optional(),
       title: z.string().optional(),
       spec: z.record(z.string(), z.unknown()).optional(),
       brief: z.record(z.string(), z.unknown()).optional(),
       bible: z.record(z.string(), z.unknown()).optional(),
-      stylePack: z.record(z.string(), z.unknown()).optional(),
     }),
   );
   register(
     "godot_scaffold",
-    "Scaffold a Godot 4.x config_version=5 project in the user's absolute projectDir with starter main.tscn and main.gd, and run workspace_lint.",
+    "Non-destructively scaffold a Godot 4 config_version=5 project in user projectDir.",
     z.object({
       projectId: z.string().optional(),
-      projectDir: z
-        .string()
-        .optional()
-        .describe(
-          "User's absolute project working directory (required when using default repo dataRoot).",
-        ),
+      projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
       title: z.string().optional(),
       mainScene: z.string().optional(),
+      dimension: z.enum(["2d", "3d"]).optional(),
+      viewportSize: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+      renderingMethod: z.enum(["forward_plus", "mobile", "gl_compatibility"]).optional(),
+      promptSpecId: z.string().optional(),
+      proposalBundleId: z.string().optional(),
+      proposalOptionId: z.string().optional(),
+      creationMode: z.enum(["direct_generate", "guided_debug"]).optional(),
     }),
   );
   register(
     "godot_author",
-    "Apply an atomic optimistic-locked godot_project_patch (write/delete .gd/.tscn/.tres/.gdshader, keyboard/mouse/joypad inputs, autoloads).",
+    "Apply sandbox-checked godot_project_patch with lint rollback, or run author_batch game workers.",
     z.object({
+      action: z.enum(["patch", "author_batch"]).optional(),
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
+      role: GameWorkerRoleSchema.optional(),
+      workerTasks: z.array(GameWorkerTaskSpecSchema).optional(),
+      maxConcurrency: z.number().int().min(1).max(8).optional(),
+      dryRun: z.boolean().optional(),
+      apply: z.boolean().optional(),
       baseRevision: z.number().int().positive().optional(),
+      allowAutoRebase: z.boolean().optional(),
+      allowSystemCalls: z.boolean().optional(),
+      allowBrokenReferences: z.boolean().optional(),
       summary: z.string().optional(),
       mainScene: z.string().optional(),
+      dimension: z.enum(["2d", "3d"]).optional(),
+      viewportSize: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+      renderingMethod: z.enum(["forward_plus", "mobile", "gl_compatibility"]).optional(),
+      audioBuses: z.array(z.string()).optional(),
+      physicsLayers: z.record(z.string(), z.string()).optional(),
       autoloads: z.record(z.string(), z.string()).optional(),
       inputActions: z.record(z.string(), z.array(z.string())).optional(),
       registerAssets: z.array(z.record(z.string(), z.unknown())).optional(),
@@ -959,20 +1260,24 @@ export function createGameMcpServer(options: GameServerOptions) {
   );
   register(
     "godot_import_asset",
-    "Import a verified GLB (directly or from an agentforge.handoff.v1 bundle) into assets/models/ and generate its .tscn scene.",
+    "Import verified single/multi assets or handoff.v1 bundles with SHA-256 lineage & dedup.",
     z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
       glbPath: z.string().optional(),
+      filePath: z.string().optional(),
+      filePaths: z.array(z.string()).optional(),
       handoffBundlePath: z.string().optional(),
       sceneName: z.string().optional(),
+      targetSubDir: z.string().optional(),
+      generateWrapperScene: z.boolean().optional(),
       requirePassedChecks: z.boolean().optional(),
     }),
   );
   register(
     "godot_verify",
-    "Run honest Godot verification (workspace_lint, headless_check, visual_capture, export_readiness, visual_review).",
+    "Verify workspace lint, headless checks, captures/sheet, visual review, slice approval, or jobs.",
     z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
@@ -982,15 +1287,38 @@ export function createGameMcpServer(options: GameServerOptions) {
           "workspace_lint",
           "headless_check",
           "visual_capture",
+          "capture_sheet",
+          "batch_check",
           "export_readiness",
           "visual_review",
+          "approve_slice",
+          "list_jobs",
+          "job_status",
+          "cancel_job",
         ])
         .default("workspace_lint"),
       testScript: z.string().optional(),
+      testScripts: z.array(z.string()).optional(),
+      scenes: z.array(z.string()).optional(),
+      retryFailedOnly: z.boolean().optional(),
+      quitAfter: z.number().int().positive().optional(),
+      useCache: z.boolean().optional(),
       scene: z.string().optional(),
+      states: z.array(z.record(z.string(), z.unknown())).optional(),
+      preset: z.string().optional(),
+      jobId: z.string().optional(),
+      verdict: z.enum(["approved", "rejected"]).optional(),
+      expectedContentHash: z.string().optional(),
+      notes: z.string().optional(),
+      approvedBy: z.string().optional(),
+      headlessPassed: z.boolean().optional(),
+      allowVisualUnverified: z.boolean().optional(),
+      visualReviewId: z.string().optional(),
+      visualReviewVerdict: z.enum(["approve", "revise", "needs_brain_visual_review"]).optional(),
       evidence: z.record(z.string(), z.unknown()).optional(),
       brief: z.string().optional(),
       graphicalSessionAvailable: z.boolean().optional(),
+      headlessOnly: z.boolean().optional(),
       styleFidelityChecks: z.array(z.string()).optional(),
       qcPassed: z.boolean().optional(),
       executorId: z.string().optional(),
@@ -1001,8 +1329,43 @@ export function createGameMcpServer(options: GameServerOptions) {
     }),
   );
   register(
+    "godot_export",
+    "Upsert export presets, export release/debug builds, build/show SHA-256 report, or cleanup.",
+    z.object({
+      projectId: z.string().min(1),
+      projectDir: z.string().optional(),
+      workspaceId: z.string().optional(),
+      action: z
+        .enum([
+          "export_preset_upsert",
+          "export_release",
+          "export_debug",
+          "build_report",
+          "show_report",
+          "cleanup",
+        ])
+        .default("show_report"),
+      preset: z.string().optional(),
+      platform: z.string().optional(),
+      exportPath: z.string().optional(),
+      runnable: z.boolean().optional(),
+      options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      filename: z.string().optional(),
+      outputDir: z.string().optional(),
+      requireVisualVerified: z.boolean().optional(),
+      allowUnverifiedSlice: z.boolean().optional(),
+      tempCaptures: z.boolean().optional(),
+      godotCache: z.boolean().optional(),
+      failedExports: z.boolean().optional(),
+      supersededExports: z.boolean().optional(),
+      orphanExports: z.boolean().optional(),
+      unusedAssets: z.boolean().optional(),
+      dryRun: z.boolean().optional(),
+    }),
+  );
+  register(
     "handoff_bundle",
-    "Import or export an agentforge.handoff.v1 cross-domain asset bundle with SHA-256 verification.",
+    "Import or export SHA-256 verified agentforge.handoff.v1 asset bundles.",
     z.object({
       action: z.enum(["import", "export"]).default("import"),
       bundlePath: z.string().optional(),

@@ -406,9 +406,12 @@ describe("Batch 1: Extensible Game Engine Pool & Independent Routing", () => {
       "game.godot.scaffold",
       "game.godot.import_asset",
       "game.godot.write_script",
+      "game.godot.author_scene",
       "game.godot.logic_check",
       "game.godot.visual_capture",
+      "game.godot.visual_review",
       "game.godot.export",
+      "game.godot.report",
     ]);
     expect(registry.listResourceSets().map((s) => s.id)).toContain("game.mock2d.scaffold");
     expect(registry.describeEngines().map((e) => e.engineId)).toEqual(["godot4", "mock2d"]);

@@ -150,6 +150,62 @@ export const imagemagickToolDriver: ToolDriverPlugin<ImageMagickCompatProfile> =
       outputPaths: outputPaths.length ? outputPaths : undefined,
     };
   },
+
+  verifyArtifact(input) {
+    const targetPath = input.filePath ?? input.artifactPaths?.[0];
+    if (!targetPath) {
+      return {
+        ok: false,
+        verifierEngine: "imagemagick",
+        blockingIssues: ["Missing image filePath for imagemagick verification."],
+        warnings: [],
+      };
+    }
+    const stat = fs.statSync(targetPath, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size <= 0) {
+      return {
+        ok: false,
+        verifierEngine: "imagemagick",
+        blockingIssues: [`ImageMagick output missing or empty at '${targetPath}'.`],
+        warnings: [],
+      };
+    }
+    const ext = path.extname(targetPath).toLowerCase();
+    const fd = fs.openSync(targetPath, "r");
+    try {
+      const header = Buffer.alloc(12);
+      const bytesRead = fs.readSync(fd, header, 0, 12, 0);
+      if (ext === ".png") {
+        const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+        if (bytesRead < 8 || !header.subarray(0, 8).equals(pngSig)) {
+          return {
+            ok: false,
+            verifierEngine: "imagemagick",
+            blockingIssues: [`Invalid PNG signature in '${targetPath}'.`],
+            warnings: [],
+          };
+        }
+      } else if (ext === ".jpg" || ext === ".jpeg") {
+        if (bytesRead < 3 || header[0] !== 0xff || header[1] !== 0xd8 || header[2] !== 0xff) {
+          return {
+            ok: false,
+            verifierEngine: "imagemagick",
+            blockingIssues: [`Invalid JPEG signature in '${targetPath}'.`],
+            warnings: [],
+          };
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return {
+      ok: true,
+      verifierEngine: "imagemagick",
+      blockingIssues: [],
+      warnings: [],
+      metrics: { sizeBytes: stat.size, ext },
+    };
+  },
 };
 
 if (!defaultToolDriverRegistry.has(imagemagickToolDriver.id)) {

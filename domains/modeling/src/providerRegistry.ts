@@ -17,7 +17,11 @@ import {
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
 import { buildResourceProviderFromMeta } from "../../../platform/plugins/capabilityProvider.js";
-import { buildSafeSpawnInvocation } from "../../../platform/workers/processUtils.js";
+import {
+  buildSafeSpawnInvocation,
+  sanitizeWorkerEnv,
+} from "../../../platform/workers/processUtils.js";
+import { verifyBlenderScript } from "./blenderVerify.js";
 import {
   MODELING_PROVIDER_IDS,
   type ModelingGenerateProviderId,
@@ -297,6 +301,17 @@ export function probeModelingTool(
   };
 }
 
+const MAX_MODELING_OUTPUT_BYTES = 16 * 1024 * 1024;
+const MAX_MODELING_OUTPUT_CHARS = 8 * 1024 * 1024;
+
+function appendBoundedTail(current: string, chunk: string, maxChars: number): string {
+  const combined = current + chunk;
+  if (combined.length <= maxChars) return combined;
+  const marker = "[...output truncated...]\n";
+  const tailLength = maxChars - marker.length;
+  return marker + combined.slice(combined.length - tailLength);
+}
+
 export function runModelingTool(
   command: ToolCommand,
   args: string[],
@@ -304,7 +319,7 @@ export function runModelingTool(
   stdin?: string,
 ): Promise<string> {
   const invocation = buildSafeSpawnInvocation(command.filename, [...command.args, ...args]);
-  const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
+  const env = sanitizeWorkerEnv({ PYTHONDONTWRITEBYTECODE: "1" });
   const timeoutMs = context.task.budget.timeoutSec * 1000;
   if (invocation.windowsVerbatimArguments) {
     return new Promise((resolve, reject) => {
@@ -321,10 +336,10 @@ export function runModelingTool(
       let stderr = "";
       let spawnError: Error | undefined;
       child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
-        stdout += chunk;
+        stdout = appendBoundedTail(stdout, chunk, MAX_MODELING_OUTPUT_CHARS);
       });
       child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-        stderr += chunk;
+        stderr = appendBoundedTail(stderr, chunk, MAX_MODELING_OUTPUT_CHARS);
       });
       child.on("error", (error) => {
         spawnError = error;
@@ -355,6 +370,7 @@ export function runModelingTool(
         cwd: context.stagingDir,
         signal: context.signal,
         timeout: timeoutMs,
+        maxBuffer: MAX_MODELING_OUTPUT_BYTES,
         windowsHide: true,
         env,
       },
@@ -449,7 +465,6 @@ export const blenderBpyModelingModule: ModelingProviderModule = {
     return [probeModelingTool("blender-3d", blenderModelingCommand())];
   },
   async generateGlb({ taskContext, root, temporaryGlbPath }) {
-    const command = blenderModelingCommand();
     const { parameters } = taskContext.task;
     const bpyScript = stringParameter(parameters, "bpyScript");
     if (!bpyScript) {
@@ -459,6 +474,16 @@ export const blenderBpyModelingModule: ModelingProviderModule = {
         "Blender modeling provider requires bpyScript, a presetModelId, or a compatible source parameter",
       );
     }
+    const verification = verifyBlenderScript({
+      scriptCode: bpyScript,
+      repoRoot: taskContext.repoRoot,
+    });
+    if (!verification.ok) {
+      throw new Error(
+        `Blender bpyScript failed pre-execution verification: ${verification.blockingIssues.join("; ")}`,
+      );
+    }
+    const command = blenderModelingCommand();
     if (!probeModelingTool("blender-3d", command).available)
       throw new Error("Tool unavailable: blender-3d");
     const scriptPath = resolveContainedPlatformPath(root, "provider-script.py");

@@ -89,7 +89,7 @@ const profileKinds: Record<EvalExecutionMode, Record<WorkerRole, ExecutorKind>> 
     director: "claude_cli",
     template_filler: "builtin_api",
     shot_coder: "codex_cli",
-    visual_reviewer: "gemini_cli",
+    visual_reviewer: "agy_cli",
   },
   builtin_api_local: {
     director: "builtin_api",

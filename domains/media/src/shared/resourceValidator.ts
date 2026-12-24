@@ -494,9 +494,7 @@ export function validateResourceLibrary(
       }
     }
     const excluded =
-      pack.source === "builtin_presets"
-        ? new Set(["library", "skills", "roles", "prompt-packs"])
-        : undefined;
+      pack.source === "builtin_presets" ? new Set(["library", "skills", "roles"]) : undefined;
     for (const { filename, entry } of walkPack(root, excluded)) {
       if (forbiddenNames.has(entry.name.toLowerCase())) {
         packReport({

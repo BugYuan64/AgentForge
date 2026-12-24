@@ -25,14 +25,21 @@ describe("domain capability resource sets", () => {
       "modeling.generate_model",
       "modeling.apply_material",
       "modeling.render_still",
+      "modeling.render_scene",
+      "modeling.turntable",
+      "modeling.convert",
+      "modeling.qc",
     ]);
     expect(gameResourceSets().map((set) => set.id)).toEqual([
       "game.godot.scaffold",
       "game.godot.import_asset",
       "game.godot.write_script",
+      "game.godot.author_scene",
       "game.godot.logic_check",
       "game.godot.visual_capture",
+      "game.godot.visual_review",
       "game.godot.export",
+      "game.godot.report",
     ]);
     expect(modelingGenerateResourceSet().capability).toBe("modeling.generate_glb");
     expect(modelingGenerateProviderFromParameters({ scultaScript: "box()" })).toBe(

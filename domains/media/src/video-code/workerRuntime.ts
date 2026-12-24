@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveCommandOnPath } from "../../../../platform/config/envCheck.js";
+import { inferModelFamily } from "../../../../platform/contracts/expertSlots.js";
 import {
   defaultRoleExecutorRegistry,
   type RoleExecutorRegistry,
@@ -192,34 +193,6 @@ function inspectClaudeDefaults(homeDir: string, env: NodeJS.ProcessEnv): LocalCl
   };
 }
 
-function inspectGeminiDefaults(homeDir: string, env: NodeJS.ProcessEnv): LocalCliDefaults {
-  const settingsText = readSmallTextFile(path.join(homeDir, ".gemini", "settings.json"));
-  let settingsModel: string | undefined;
-  if (settingsText) {
-    try {
-      const parsed = JSON.parse(settingsText) as { model?: unknown };
-      if (typeof parsed.model === "string" && parsed.model.trim()) {
-        settingsModel = parsed.model.trim();
-      } else if (
-        parsed.model &&
-        typeof parsed.model === "object" &&
-        typeof (parsed.model as { name?: unknown }).name === "string"
-      ) {
-        settingsModel = (parsed.model as { name: string }).name.trim() || undefined;
-      }
-    } catch {
-      // Ignore malformed settings JSON.
-    }
-  }
-  const envModel = env.GEMINI_MODEL?.trim() || undefined;
-  const defaultModel = envModel ?? settingsModel;
-  return {
-    defaultModel,
-    defaultModelSource: envModel ? "env" : settingsModel ? "cli_config" : undefined,
-    availableModels: uniqueStrings([defaultModel]),
-  };
-}
-
 // The CLI's version probe also succeeds when signed out. Query only its model catalog,
 // and share the result across registry probes and the dispatch preflight in this process.
 const agyCatalogs = new Map<string, { models: Map<string, string>; error?: string }>();
@@ -323,8 +296,6 @@ export function inspectLocalCliDefaults(
       return inspectCodexDefaults(homeDir, env);
     case "claude_cli":
       return inspectClaudeDefaults(homeDir, env);
-    case "gemini_cli":
-      return inspectGeminiDefaults(homeDir, env);
     case "agy_cli":
       return inspectAgyDefaults(homeDir, options.binary?.trim() || "agy", options.probeAgy);
     case "builtin_api": {
@@ -380,12 +351,7 @@ function isExecutorAvailable(
         env.ANTHROPIC_API_KEY?.trim(),
     );
   }
-  if (
-    def.kind !== "codex_cli" &&
-    def.kind !== "claude_cli" &&
-    def.kind !== "gemini_cli" &&
-    def.kind !== "agy_cli"
-  ) {
+  if (def.kind !== "codex_cli" && def.kind !== "claude_cli" && def.kind !== "agy_cli") {
     const plugin = registry.get(def.kind);
     if (!plugin) return false;
     const pluginBin = def.binary?.trim() || plugin.defaultBinary?.trim();
@@ -394,9 +360,7 @@ function isExecutorAvailable(
       ? (fs.statSync(pluginBin, { throwIfNoEntry: false })?.isFile() ?? false)
       : Boolean(resolveCommandOnPath(pluginBin));
   }
-  const bin =
-    def.binary?.trim() ||
-    (def.kind === "codex_cli" ? "codex" : def.kind === "claude_cli" ? "claude" : "gemini");
+  const bin = def.binary?.trim() || (def.kind === "codex_cli" ? "codex" : "claude");
   return path.isAbsolute(bin)
     ? (fs.statSync(bin, { throwIfNoEntry: false })?.isFile() ?? false)
     : Boolean(resolveCommandOnPath(bin));
@@ -436,7 +400,9 @@ export function resolveExecutorRuntime(
   const rawOverrideModel = overrides?.modelOverride?.trim();
   const overrideModel =
     rawOverrideModel && rawOverrideModel.toLowerCase() !== "inherit" ? rawOverrideModel : undefined;
-  const rawConfiguredModel = def.model?.trim();
+  const rawConfiguredModel = (
+    (def as { currentModel?: string | null }).currentModel ?? def.model
+  )?.trim();
   const configuredModel =
     rawConfiguredModel && rawConfiguredModel.toLowerCase() !== "inherit"
       ? rawConfiguredModel
@@ -458,7 +424,8 @@ export function resolveExecutorRuntime(
   }
 
   const overrideEffort = overrides?.effortOverride;
-  const configuredEffort = def.effort;
+  const configuredEffort =
+    (def as { currentEffort?: ExecutorEffort | null }).currentEffort ?? def.effort;
   let effectiveEffort: string;
   let effectiveEffortSource: EffectiveValueSource;
   if (overrideEffort) {
@@ -539,7 +506,21 @@ export function resolveAllWorkerRuntimes(
 export function buildModelRoutingAdvisory(
   workersEnabled: boolean,
   runtimes: ResolvedWorkerRuntime[],
-  slots?: Partial<Record<WorkerRole, { primary?: string; fallback?: string }>>,
+  slots?: Partial<
+    Record<
+      WorkerRole,
+      {
+        primary?: string;
+        fallback?: string;
+        candidates?: Array<{
+          executorId: string;
+          enabled?: boolean;
+          currentModel?: string | null;
+          model?: string;
+        }>;
+      }
+    >
+  >,
 ): ModelRoutingAdvisory {
   if (!workersEnabled) {
     return {
@@ -552,6 +533,16 @@ export function buildModelRoutingAdvisory(
   const warnings: string[] = [];
 
   if (slots) {
+    const slotModel = (role: WorkerRole, rt?: ResolvedWorkerRuntime): string | undefined => {
+      if (!rt) return undefined;
+      const cand = slots[role]?.candidates?.find(
+        (c) => c.executorId === rt.executorId && c.enabled !== false,
+      );
+      const raw = cand?.currentModel ?? cand?.model ?? rt.effectiveModel;
+      return raw && raw !== "cli-default (unresolved)" && raw !== "deterministic-local"
+        ? raw
+        : undefined;
+    };
     const reviewerRt = runtimes.find((r) => r.executorId === slots.visual_reviewer?.primary);
     const directorRt = runtimes.find((r) => r.executorId === slots.director?.primary);
     const coderRt = runtimes.find((r) => r.executorId === slots.shot_coder?.primary);
@@ -560,17 +551,27 @@ export function buildModelRoutingAdvisory(
         "visual_reviewer slot is bound to non-multimodal 'deterministic-local' (supportsMultimodal=false); visual review will return 'needs_brain_visual_review' until bound to a multimodal CLI executor.",
       );
     } else if (reviewerRt?.enabled) {
-      const model = reviewerRt.effectiveModel;
-      const resolvedModel = model !== "cli-default (unresolved)" && model !== "deterministic-local";
-      const sharesAuthor = [directorRt, coderRt].some(
-        (rt) =>
-          rt &&
-          (rt.executorId === reviewerRt.executorId ||
-            (resolvedModel && rt.effectiveModel === model)),
-      );
+      const reviewerModel = slotModel("visual_reviewer", reviewerRt);
+      const reviewerFamily = inferModelFamily(reviewerModel, reviewerRt.kind);
+      const sharesAuthor = (
+        [
+          ["director", directorRt],
+          ["shot_coder", coderRt],
+        ] as const
+      ).some(([role, rt]) => {
+        if (!rt) return false;
+        const authorModel = slotModel(role, rt);
+        const authorFamily = inferModelFamily(authorModel, rt.kind);
+        if (reviewerModel && authorModel && reviewerModel === authorModel) return true;
+        if (reviewerFamily && authorFamily && reviewerFamily === authorFamily) return true;
+        return (
+          rt.executorId === reviewerRt.executorId &&
+          (!reviewerModel || !authorModel || reviewerFamily === authorFamily)
+        );
+      });
       if (sharesAuthor) {
         warnings.push(
-          "visual_reviewer shares an executor or effective model with the director or shot_coder. Use a heterogeneous VLM model for visual_reviewer to reduce author blindness.",
+          "visual_reviewer shares a model family or unresolved executor with the director or shot_coder. Use a heterogeneous VLM model family for visual_reviewer to reduce author blindness.",
         );
       }
     }

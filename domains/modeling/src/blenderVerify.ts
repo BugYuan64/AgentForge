@@ -129,6 +129,193 @@ export function scanBlenderDeprecatedApis(sourceCode: string): BlenderDeprecated
   return issues;
 }
 
+function stripPythonCommentsAndStrings(code: string): string {
+  // Replace comments and string literal bodies with spaces while preserving quotes for detection.
+  return code
+    .replace(/#.*$/gm, "")
+    .replace(/(?:[rRbBuUfF]{0,2})(?:"""[\s\S]*?"""|'''[\s\S]*?''')/g, (m) =>
+      m.replace(/[^\r\n]/g, " "),
+    )
+    .replace(/(?:[rRbBuUfF]{0,2})(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g, (m) =>
+      m.replace(/[^\r\n]/g, " "),
+    );
+}
+
+export function scanBlenderSecurityIssues(sourceCode: string): BlenderDeprecatedApiIssue[] {
+  const issues: BlenderDeprecatedApiIssue[] = [];
+  const rawLines = sourceCode.split(/\r?\n/);
+  const cleanedLines = stripPythonCommentsAndStrings(sourceCode).split(/\r?\n/);
+  const importedModules = new Set<string>();
+  const moduleAliases = new Map<string, string>();
+  const seedAliases = new Set<string>();
+  let socketIsVariable = false;
+
+  for (const cleaned of cleanedLines) {
+    const trimmed = cleaned.trim();
+    if (!trimmed) continue;
+    const importMatch = /^import\s+(.+)$/.exec(trimmed);
+    if (importMatch) {
+      for (const part of importMatch[1]!.split(",")) {
+        const seg = part.trim().split(/\s+as\s+/);
+        const mod = seg[0]?.trim() ?? "";
+        const alias = seg[1]?.trim() || mod.split(".")[0] || "";
+        if (mod) importedModules.add(mod);
+        if (alias && mod) moduleAliases.set(alias, mod);
+      }
+    }
+    const fromMatch = /^from\s+([A-Za-z0-9_.]+)\s+import\s+(.+)$/.exec(trimmed);
+    if (fromMatch) {
+      const mod = fromMatch[1]!;
+      const names = fromMatch[2]!;
+      if (mod === "random") {
+        for (const part of names.split(",")) {
+          const seg = part.trim().split(/\s+as\s+/);
+          if (seg[0]?.trim() === "seed") seedAliases.add(seg[1]?.trim() || "seed");
+        }
+      }
+    }
+    if (/\bsocket\s*=[^=]|def\s+\w+\([^)]*\bsocket\b/.test(trimmed)) {
+      socketIsVariable = true;
+    }
+  }
+
+  const seeded =
+    /\brandom\.seed\s*\(/.test(cleanedLines.join("\n")) ||
+    [...seedAliases].some((alias) =>
+      new RegExp(`\\b${alias}\\s*\\(`).test(cleanedLines.join("\n")),
+    );
+
+  const forbiddenPrefixes = ["subprocess", "socket", "urllib", "requests", "http.client"];
+  const resolveAlias = (ident: string) => moduleAliases.get(ident) ?? ident;
+
+  for (let idx = 0; idx < cleanedLines.length; idx++) {
+    const lineNum = idx + 1;
+    const cleaned = cleanedLines[idx] ?? "";
+    const trimmed = cleaned.trim();
+    if (!trimmed) continue;
+
+    // Imports
+    const importMatch = /^import\s+(.+)$/.exec(trimmed);
+    if (importMatch) {
+      for (const part of importMatch[1]!.split(",")) {
+        const mod =
+          part
+            .trim()
+            .split(/\s+as\s+/)[0]
+            ?.trim() ?? "";
+        if (forbiddenPrefixes.some((p) => mod === p || mod.startsWith(`${p}.`))) {
+          issues.push({
+            code: "SECURITY_FORBIDDEN_IMPORT",
+            severity: "error",
+            line: lineNum,
+            message: `Importing ${mod} is forbidden in Blender scene scripts.`,
+            suggestedFix: "Remove the import and use Blender APIs or local project data.",
+          });
+        }
+      }
+      continue;
+    }
+    const fromMatch = /^from\s+([A-Za-z0-9_.]+)\s+import\s+(.+)$/.exec(trimmed);
+    if (fromMatch) {
+      const mod = fromMatch[1]!;
+      const names = fromMatch[2]!.split(",").map((s) =>
+        s
+          .trim()
+          .split(/\s+as\s+/)[0]
+          ?.trim(),
+      );
+      const effectiveMod = mod === "http" && names.includes("client") ? "http.client" : mod;
+      if (forbiddenPrefixes.some((p) => effectiveMod === p || effectiveMod.startsWith(`${p}.`))) {
+        issues.push({
+          code: "SECURITY_FORBIDDEN_IMPORT",
+          severity: "error",
+          line: lineNum,
+          message: `Importing ${effectiveMod} is forbidden in Blender scene scripts.`,
+          suggestedFix: "Remove the import and use Blender APIs or local project data.",
+        });
+      }
+      continue;
+    }
+
+    // Dynamic execution builtins (exclude attribute calls like obj.eval(...))
+    const dynRegex = /(?:^|[^.\w])(eval|exec|__import__)\s*\(/g;
+    for (const match of trimmed.matchAll(dynRegex)) {
+      issues.push({
+        code: "SECURITY_DYNAMIC_EXEC",
+        severity: "error",
+        line: lineNum,
+        message: `Calling ${match[1]} executes dynamic Python code.`,
+        suggestedFix: "Use explicit function calls and static imports.",
+      });
+    }
+
+    // Forbidden qualified calls
+    const callRegex = /\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\s*\(/g;
+    for (const match of trimmed.matchAll(callRegex)) {
+      const rootIdent = match[1]!;
+      const root = resolveAlias(rootIdent);
+      const member = match[2]!;
+      const isForbiddenMod =
+        (root === "subprocess" ||
+          root === "urllib" ||
+          root === "requests" ||
+          (root === "socket" && (!socketIsVariable || importedModules.has("socket")))) &&
+        Boolean(member);
+      const isForbiddenOs =
+        root === "os" && (member === "system" || member === "popen" || member.startsWith("exec"));
+      const isForbiddenShutil = root === "shutil" && member === "rmtree";
+      if (isForbiddenMod || isForbiddenOs || isForbiddenShutil) {
+        issues.push({
+          code: "SECURITY_FORBIDDEN_CALL",
+          severity: "error",
+          line: lineNum,
+          message: `Calling ${root}.${member} is forbidden in Blender scene scripts.`,
+          suggestedFix: "Use Blender APIs and local project data for scene generation.",
+        });
+      }
+      if (
+        !seeded &&
+        root === "random" &&
+        ["random", "uniform", "randint", "randrange", "choice", "gauss", "shuffle"].includes(member)
+      ) {
+        issues.push({
+          code: "DETERMINISM_UNSEEDED_RANDOM",
+          severity: "warning",
+          line: lineNum,
+          message: "The script uses Python's random module without seeding it.",
+          suggestedFix: "Call random.seed(...) with a fixed seed before generating random values.",
+        });
+      }
+    }
+
+    // Unsafe literal filepath in save_as_mainfile / save_mainfile
+    const rawLine = rawLines[idx] ?? "";
+    if (/bpy\.ops\.wm\.(?:save_as_mainfile|save_mainfile)\s*\(/.test(trimmed)) {
+      const fpMatch = /filepath\s*=\s*(?:[rRbBuU]?)["']([^"']+)["']/.exec(rawLine);
+      if (fpMatch) {
+        const filepath = fpMatch[1]!;
+        if (
+          filepath.startsWith("/") ||
+          filepath.startsWith("\\") ||
+          /^[A-Za-z]:[/\\]/.test(filepath) ||
+          filepath.split(/[/\\]/).includes("..")
+        ) {
+          issues.push({
+            code: "SECURITY_UNSAFE_SAVE_PATH",
+            severity: "error",
+            line: lineNum,
+            message:
+              "The Blender save filepath is absolute or contains a parent directory segment.",
+            suggestedFix: "Use a project-relative filepath or a path supplied by the runner.",
+          });
+        }
+      }
+    }
+  }
+
+  return issues;
+}
+
 export function scanBlenderRenderLogs(logText: string): BlenderLogAlert[] {
   if (!logText.trim()) return [];
   const alerts: BlenderLogAlert[] = [];
@@ -438,7 +625,9 @@ export function verifyBlenderScript(options: {
       }
     }
 
-    const deprecatedApiIssues = sourceCode ? scanBlenderDeprecatedApis(sourceCode) : [];
+    const deprecatedApiIssues = sourceCode
+      ? [...scanBlenderDeprecatedApis(sourceCode), ...scanBlenderSecurityIssues(sourceCode)]
+      : [];
     const frameChecks = (options.framePaths ?? []).map((frame) => inspectBlenderPngFrame(frame));
     const logAlerts = options.renderLogs ? scanBlenderRenderLogs(options.renderLogs) : [];
 

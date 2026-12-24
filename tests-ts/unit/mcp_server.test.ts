@@ -84,12 +84,12 @@ describe("Standalone Domain, Control, Gateway & Scoped Worker MCP Servers", () =
       },
       {
         label: "modeling",
-        expectedCount: 10,
+        expectedCount: 11,
         create: () => createModelingMcpServer({ dataRoot: root, repoRoot }).server,
       },
       {
         label: "game",
-        expectedCount: 9,
+        expectedCount: 10,
         create: () => createGameMcpServer({ dataRoot: root, repoRoot }).server,
       },
     ];
@@ -138,7 +138,6 @@ describe("Standalone Domain, Control, Gateway & Scoped Worker MCP Servers", () =
       const uris = resources.resources.map((r) => r.uri).sort();
       expect(uris).toEqual([
         "videocreator://asset-packs",
-        "videocreator://prompt-packs",
         "videocreator://resource-library",
         "videocreator://skills",
         "videocreator://tts-voices",

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { probeMedia } from "../video-code/qc.js";
+import { probeMedia } from "./mediaProbe.js";
 
 /**
  * Expands `{{variable}}` placeholders across strings, arrays, and nested objects.

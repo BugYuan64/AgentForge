@@ -14,6 +14,7 @@ import {
   type ToolDriverSlotConfig,
   type ToolProbeContext,
   type ToolProbeReport,
+  type ToolVerifyInput,
 } from "../plugins/toolDriver.js";
 import { buildSafeSpawnInvocation } from "../workers/processUtils.js";
 
@@ -315,6 +316,22 @@ export const ffmpegToolDriver: ToolDriverPlugin<FfmpegCompatProfile> = {
     });
     return { ok: true, stdout: res.stdout, stderr: res.stderr, exitCode: 0 };
   },
+
+  verifyArtifact(input: ToolVerifyInput | string) {
+    const paths =
+      typeof input === "string"
+        ? [input]
+        : [...(input.filePath ? [input.filePath] : []), ...(input.artifactPaths ?? [])];
+    const blockingIssues: string[] = [];
+    if (!paths.length) blockingIssues.push("No media artifact path supplied.");
+    for (const file of paths) {
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.size <= 0) {
+        blockingIssues.push(`Expected non-empty media artifact at '${file}'.`);
+      }
+    }
+    return { ok: blockingIssues.length === 0, blockingIssues, warnings: [] };
+  },
 };
 
 export const ffprobeToolDriver: ToolDriverPlugin<FfprobeCompatProfile> = {
@@ -370,6 +387,22 @@ export const ffprobeToolDriver: ToolDriverPlugin<FfprobeCompatProfile> = {
       signal: req.signal,
     });
     return { ok: true, stdout: res.stdout, stderr: res.stderr, exitCode: 0 };
+  },
+
+  verifyArtifact(input: ToolVerifyInput | string) {
+    const paths =
+      typeof input === "string"
+        ? [input]
+        : [...(input.filePath ? [input.filePath] : []), ...(input.artifactPaths ?? [])];
+    const blockingIssues: string[] = [];
+    if (!paths.length) blockingIssues.push("No media artifact path supplied.");
+    for (const file of paths) {
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.size <= 0) {
+        blockingIssues.push(`Expected non-empty media artifact at '${file}'.`);
+      }
+    }
+    return { ok: blockingIssues.length === 0, blockingIssues, warnings: [] };
   },
 };
 

@@ -2,9 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { ResourceDisabledError } from "../../../../../platform/config/runtimeContext.js";
 import {
+  type WorkerAllocationSlot,
+  WorkerAllocationSlotSchema,
+} from "../../../../../platform/contracts/expertSlots.js";
+import {
   type CircuitCheckResult,
   defaultExpertSlotLock,
   defaultWorkerCircuitBreaker,
+  normalizeExecutorModel,
   PersistedWorkerJobManager,
   type WorkerAuditSummary,
   type WorkerCircuitBreaker,
@@ -162,6 +167,37 @@ type WorkerInput = Pick<
 };
 type ApplyResult = (result: RoleExecutionResult) => void | Promise<void>;
 
+type WorkerBatchTask = Omit<
+  Parameters<PipelineOrchestrator["dispatchWorker"]>[0],
+  "projectId" | "triggeredBy" | "dryRun" | "signal" | "onPid" | "onActivity" | "onEvent"
+> & { taskId?: string };
+
+type WorkerBatchOptions = {
+  projectId: string;
+  triggeredBy: PipelineRunState["triggeredBy"];
+  tasks: WorkerBatchTask[];
+  allocationSet?: WorkerAllocationSlot[];
+  maxConcurrency?: number;
+  dryRun?: boolean;
+  onEvent?: OrchestratorEventHandler;
+};
+
+type WorkerBatchSlot = Pick<WorkerAllocationSlot, "slotIndex" | "adapterId" | "model" | "effort">;
+
+function isParallelWorkerRole(role: WorkerRole): role is "shot_coder" | "template_filler" {
+  return role === "shot_coder" || role === "template_filler";
+}
+
+function assignWorkerBatchSlot(task: WorkerBatchTask, slot?: WorkerBatchSlot): WorkerBatchTask {
+  if (!slot || !isParallelWorkerRole(task.role)) return task;
+  return {
+    ...task,
+    executorId: task.executorId ?? slot.adapterId,
+    model: task.model ?? slot.model ?? undefined,
+    effort: task.effort ?? slot.effort ?? undefined,
+  };
+}
+
 class PipelineStop extends Error {
   constructor(
     readonly status: "cancelled" | "budget_exhausted",
@@ -250,23 +286,26 @@ function workerJobOutputMeta(
 
 async function runLimited<T>(
   items: T[],
-  work: (item: T) => Promise<void>,
+  work: (item: T, slotIndex: number) => Promise<void>,
   concurrency = shotConcurrency,
 ): Promise<void> {
   const queue = items.values();
   let failure: { error: unknown } | undefined;
   await Promise.all(
-    Array.from({ length: Math.min(items.length, Math.max(1, concurrency)) }, async () => {
-      while (!failure) {
-        const next = queue.next();
-        if (next.done) return;
-        try {
-          await work(next.value);
-        } catch (error) {
-          failure ??= { error };
+    Array.from(
+      { length: Math.min(items.length, Math.max(1, concurrency)) },
+      async (_, slotIndex) => {
+        while (!failure) {
+          const next = queue.next();
+          if (next.done) return;
+          try {
+            await work(next.value, slotIndex);
+          } catch (error) {
+            failure ??= { error };
+          }
         }
-      }
-    }),
+      },
+    ),
   );
   if (failure) throw failure.error;
 }
@@ -783,7 +822,10 @@ export class PipelineOrchestrator {
           this.requireSuccess(attempt);
           finalAttempt = attempt;
 
-          const staticDiags = validateCustomShotSource(candidateCode!);
+          const allowedImports = this.pluginRegistry
+            ? getAllowedCustomShotImports(this.pluginRegistry)
+            : undefined;
+          const staticDiags = validateCustomShotSource(candidateCode!, { allowedImports });
           if (staticDiags.length > 0) {
             if (repairRound < maxSelfRepairs) {
               selfRepairCount++;
@@ -798,6 +840,30 @@ export class PipelineOrchestrator {
               continue;
             }
             throw new Error(staticDiags.join("; "));
+          }
+
+          if (autoApply) {
+            const written = await writeCustomShot(
+              this.workspace,
+              projectId,
+              targetShot.id,
+              candidateCode!,
+              { repoRoot: this.repoRoot, allowedImports },
+            );
+            if (!written.ok) {
+              if (repairRound < maxSelfRepairs) {
+                selfRepairCount++;
+                repairIssues = written.diagnostics.map((diag) => ({
+                  shotId: targetShot.id,
+                  severity: "blocking" as const,
+                  category: "content" as const,
+                  message: diag.slice(0, 300),
+                  suggestedFix: "Resolve the TypeScript diagnostic in output/shot.tsx.",
+                }));
+                continue;
+              }
+              throw new Error(written.diagnostics.join("; "));
+            }
           }
 
           latestStrip = await this.renderer.renderIsolatedShotPreviewStrip(
@@ -825,35 +891,6 @@ export class PipelineOrchestrator {
             }));
             repairAttachments = [...(options.attachments ?? []), latestStrip.stripPath];
             continue;
-          }
-
-          if (autoApply) {
-            const written = await writeCustomShot(
-              this.workspace,
-              projectId,
-              targetShot.id,
-              candidateCode!,
-              {
-                repoRoot: this.repoRoot,
-                allowedImports: this.pluginRegistry
-                  ? getAllowedCustomShotImports(this.pluginRegistry)
-                  : undefined,
-              },
-            );
-            if (!written.ok) {
-              if (repairRound < maxSelfRepairs) {
-                selfRepairCount++;
-                repairIssues = written.diagnostics.map((diag) => ({
-                  shotId: targetShot.id,
-                  severity: "blocking" as const,
-                  category: "content" as const,
-                  message: diag.slice(0, 300),
-                  suggestedFix: "Resolve the TypeScript diagnostic in output/shot.tsx.",
-                }));
-                continue;
-              }
-              throw new Error(written.diagnostics.join("; "));
-            }
           }
           break;
         }
@@ -952,43 +989,19 @@ export class PipelineOrchestrator {
     }
   }
 
-  async dispatchWorkers(options: {
-    projectId: string;
-    triggeredBy: PipelineRunState["triggeredBy"];
-    tasks: Array<{
-      taskId?: string;
-      role: WorkerRole;
-      directorMode?: DirectorMode;
-      brief: string;
-      shotId?: string;
-      executorId?: string;
-      fallbackExecutorId?: string | null;
-      model?: string;
-      effort?: ExecutorEffort;
-      skills?: string[];
-      mcps?: string[];
-      attachments?: string[];
-      includeVideoCreatorMcp?: boolean;
-      autoApply?: boolean;
-      smokePreview?: boolean;
-      maxSelfRepairs?: number;
-      timeoutSec?: number;
-      idleTimeoutSec?: number;
-    }>;
-    maxConcurrency?: number;
-    dryRun?: boolean;
-    onEvent?: OrchestratorEventHandler;
-  }): Promise<{
+  async dispatchWorkers(options: WorkerBatchOptions): Promise<{
     mode: "dry_run" | "executed";
     projectId: string;
     total: number;
     succeeded: number;
     failed: number;
+    allocationSet?: WorkerBatchSlot[];
     results: Array<{
       taskId: string;
       ok: boolean;
       role: WorkerRole;
       shotId?: string;
+      allocationSlotIndex?: number;
       selectedExecutorId?: string;
       selectedTier?: ExecutorTier;
       effectiveModel?: string;
@@ -1042,6 +1055,11 @@ export class PipelineOrchestrator {
       }
     }
 
+    const effectiveAllocationSet = this.resolveBatchAllocationSet(
+      options.tasks,
+      options.allocationSet,
+      options.maxConcurrency,
+    );
     const indexed = options.tasks.map((task, idx) => ({
       taskId: task.taskId ?? `task-${idx + 1}`,
       task,
@@ -1052,6 +1070,7 @@ export class PipelineOrchestrator {
       ok: boolean;
       role: WorkerRole;
       shotId?: string;
+      allocationSlotIndex?: number;
       selectedExecutorId?: string;
       selectedTier?: ExecutorTier;
       effectiveModel?: string;
@@ -1074,15 +1093,32 @@ export class PipelineOrchestrator {
       error?: string;
     }>(indexed.length);
 
-    const concurrency = Math.min(12, Math.max(1, options.maxConcurrency ?? indexed.length));
-    await runLimited(
-      indexed,
-      async ({ taskId, task, index }) => {
+    const poolWidth = Math.min(
+      indexed.length,
+      Math.min(
+        12,
+        Math.max(
+          1,
+          options.maxConcurrency ??
+            (effectiveAllocationSet.length > 0 ? effectiveAllocationSet.length : indexed.length),
+        ),
+      ),
+    );
+    let cursor = 0;
+    const runPoolSlot = async (slotIdx: number) => {
+      const slot =
+        effectiveAllocationSet.length > 0
+          ? effectiveAllocationSet[slotIdx % effectiveAllocationSet.length]
+          : undefined;
+      while (cursor < indexed.length) {
+        const current = indexed[cursor++]!;
+        const { taskId, task, index } = current;
+        const routedTask = assignWorkerBatchSlot(task, slot);
         try {
           const out = await this.dispatchWorker({
             projectId: options.projectId,
             triggeredBy: options.triggeredBy,
-            ...task,
+            ...routedTask,
             dryRun: options.dryRun,
             onEvent: options.onEvent,
           });
@@ -1091,6 +1127,9 @@ export class PipelineOrchestrator {
             ok: true,
             role: out.role,
             shotId: out.shotId,
+            ...(slot && isParallelWorkerRole(task.role)
+              ? { allocationSlotIndex: slot.slotIndex }
+              : {}),
             selectedExecutorId: out.selectedExecutorId,
             selectedTier: out.selectedTier,
             effectiveModel: out.effectiveModel,
@@ -1117,12 +1156,15 @@ export class PipelineOrchestrator {
             ok: false,
             role: task.role,
             shotId: task.shotId,
+            ...(slot && isParallelWorkerRole(task.role)
+              ? { allocationSlotIndex: slot.slotIndex }
+              : {}),
             error: message(error),
           };
         }
-      },
-      concurrency,
-    );
+      }
+    };
+    await Promise.all(Array.from({ length: poolWidth }, (_, slotIdx) => runPoolSlot(slotIdx)));
 
     const succeeded = results.filter((r) => r.ok).length;
     return {
@@ -1131,6 +1173,7 @@ export class PipelineOrchestrator {
       total: results.length,
       succeeded,
       failed: results.length - succeeded,
+      ...(effectiveAllocationSet.length > 0 ? { allocationSet: effectiveAllocationSet } : {}),
       results,
     };
   }
@@ -1208,33 +1251,11 @@ export class PipelineOrchestrator {
     });
   }
 
-  startWorkerBatch(options: {
-    projectId: string;
-    triggeredBy: PipelineRunState["triggeredBy"];
-    tasks: Array<{
-      taskId?: string;
-      role: WorkerRole;
-      directorMode?: DirectorMode;
-      brief: string;
-      shotId?: string;
-      executorId?: string;
-      fallbackExecutorId?: string | null;
-      model?: string;
-      effort?: ExecutorEffort;
-      skills?: string[];
-      mcps?: string[];
-      attachments?: string[];
-      includeVideoCreatorMcp?: boolean;
-      autoApply?: boolean;
-      smokePreview?: boolean;
-      maxSelfRepairs?: number;
-      timeoutSec?: number;
-      idleTimeoutSec?: number;
-    }>;
-    maxConcurrency?: number;
-    dryRun?: boolean;
-    onEvent?: OrchestratorEventHandler;
-  }): { batchId: string; jobs: WorkerJobRecord[] } {
+  startWorkerBatch(options: WorkerBatchOptions): {
+    batchId: string;
+    jobs: WorkerJobRecord[];
+    allocationSet?: WorkerBatchSlot[];
+  } {
     if (options.tasks.length === 0) {
       throw new Error("startWorkerBatch requires at least one task.");
     }
@@ -1267,13 +1288,33 @@ export class PipelineOrchestrator {
     }
 
     const batchId = shortId("batch");
-    const cap = Math.min(12, Math.max(1, options.maxConcurrency ?? options.tasks.length));
+    const effectiveAllocationSet = this.resolveBatchAllocationSet(
+      options.tasks,
+      options.allocationSet,
+      options.maxConcurrency,
+    );
+    const cap = Math.min(
+      12,
+      Math.max(
+        1,
+        options.maxConcurrency ??
+          (effectiveAllocationSet.length > 0
+            ? effectiveAllocationSet.length
+            : options.tasks.length),
+      ),
+    );
     const batchGate = new ExecutorConcurrencyGate();
     const project = this.workspace.loadProject(options.projectId);
 
     // Pre-validate every task upfront so invalid batches fail fast before creating any job.
-    const planned = options.tasks.map((task, idx) => {
-      const role = WorkerRoleSchema.parse(task.role);
+    let parallelIdx = 0;
+    const planned = options.tasks.map((rawTask, idx) => {
+      const role = WorkerRoleSchema.parse(rawTask.role);
+      const slot =
+        effectiveAllocationSet.length > 0 && isParallelWorkerRole(role)
+          ? effectiveAllocationSet[parallelIdx++ % effectiveAllocationSet.length]
+          : undefined;
+      const task = assignWorkerBatchSlot(rawTask, slot);
       if ((role === "shot_coder" || role === "template_filler") && !task.shotId) {
         throw new Error(`Role '${role}' requires a target 'shotId'.`);
       }
@@ -1359,7 +1400,11 @@ export class PipelineOrchestrator {
       });
     });
 
-    return { batchId, jobs };
+    return {
+      batchId,
+      jobs,
+      ...(effectiveAllocationSet.length > 0 ? { allocationSet: effectiveAllocationSet } : {}),
+    };
   }
 
   getWorkerJob(jobId: string): WorkerJobRecord | undefined {
@@ -1607,6 +1652,53 @@ export class PipelineOrchestrator {
       throw new Error(`${attempt.role} failed: ${attempt.summary}`);
   }
 
+  private resolveBatchAllocationSet(
+    tasks: WorkerBatchTask[],
+    allocationOverride?: WorkerAllocationSlot[],
+    maxConcurrency?: number,
+  ): WorkerBatchSlot[] {
+    const hasParallelTask = tasks.some((t) => isParallelWorkerRole(t.role));
+    if (!hasParallelTask) return [];
+
+    const validateAndNormalize = (rawSlots: WorkerAllocationSlot[]): WorkerBatchSlot[] => {
+      const limit =
+        maxConcurrency !== undefined
+          ? Math.max(1, Math.min(12, Math.round(maxConcurrency)))
+          : rawSlots.length;
+      return rawSlots.slice(0, limit).map((raw, idx) => {
+        const parsed = WorkerAllocationSlotSchema.parse({ ...raw, slotIndex: idx });
+        if (this.isExecutorDisabled(parsed.adapterId)) {
+          throw new ResourceDisabledError("roles.workers.allocationSet", parsed.adapterId);
+        }
+        const workerAdapter = this.pluginRegistry?.roles?.workers?.adapters?.find(
+          (a) => a.executorId === parsed.adapterId,
+        );
+        if (workerAdapter && workerAdapter.enabled === false) {
+          throw new ResourceDisabledError("roles.workers.adapters", parsed.adapterId);
+        }
+        const def = this.config.executors[parsed.adapterId];
+        return {
+          slotIndex: idx,
+          adapterId: parsed.adapterId,
+          model:
+            normalizeExecutorModel(
+              parsed.model ?? workerAdapter?.currentModel ?? workerAdapter?.model ?? def?.model,
+            ) ?? null,
+          effort: parsed.effort ?? workerAdapter?.currentEffort ?? def?.effort ?? null,
+        };
+      });
+    };
+
+    if (allocationOverride && allocationOverride.length > 0) {
+      return validateAndNormalize(allocationOverride);
+    }
+    const configuredLastUsed = this.pluginRegistry?.roles?.workers?.lastUsed?.allocationSet;
+    if (configuredLastUsed && configuredLastUsed.length > 0) {
+      return validateAndNormalize(configuredLastUsed);
+    }
+    return [];
+  }
+
   private resolveRoleExecutionPlan(
     role: WorkerRole,
     override?: DynamicRoleOverride,
@@ -1634,23 +1726,43 @@ export class PipelineOrchestrator {
     if (!slotEnabled) {
       throw new ResourceDisabledError("workers.slots", role);
     }
-    const candidates = registrySlot?.candidates ?? binding.candidates ?? [];
-    const sortedEnabledCandidates = [...candidates]
-      .sort((a, b) => (b.priority ?? 100) - (a.priority ?? 100))
-      .filter((c) => c.enabled && !this.isExecutorDisabled(c.executorId));
+    // Keep adapters/candidates in declared registration order (no invented priority weights).
+    const candidates =
+      registrySlot?.adapters ?? registrySlot?.candidates ?? binding.candidates ?? [];
+    const enabledCandidates = candidates.filter(
+      (c) => c.enabled && !this.isExecutorDisabled(c.executorId),
+    );
     const isCandidateDisabled = (id: string): boolean => {
       const entry = candidates.find((c) => c.executorId === id);
       return entry !== undefined && entry.enabled === false;
     };
 
-    let primaryId = override?.executorId ?? binding.primary;
+    const roleLastUsed =
+      registrySlot?.lastUsed ??
+      (isParallelWorkerRole(role) &&
+      this.pluginRegistry?.roles?.workers?.lastUsed?.allocationSet?.[0]
+        ? {
+            adapterId: this.pluginRegistry.roles.workers.lastUsed.allocationSet[0].adapterId,
+            model: this.pluginRegistry.roles.workers.lastUsed.allocationSet[0].model,
+            effort: this.pluginRegistry.roles.workers.lastUsed.allocationSet[0].effort,
+          }
+        : undefined);
+
+    let primaryId = override?.executorId ?? roleLastUsed?.adapterId ?? binding.primary;
     if (override?.executorId) {
       if (this.isExecutorDisabled(primaryId) || isCandidateDisabled(primaryId)) {
         throw new ResourceDisabledError("workers.executors", primaryId);
       }
     } else if (this.isExecutorDisabled(primaryId) || isCandidateDisabled(primaryId)) {
-      if (sortedEnabledCandidates.length > 0) {
-        primaryId = sortedEnabledCandidates[0]!.executorId;
+      if (
+        binding.fallback &&
+        binding.fallback !== primaryId &&
+        !this.isExecutorDisabled(binding.fallback) &&
+        !isCandidateDisabled(binding.fallback)
+      ) {
+        primaryId = binding.fallback;
+      } else if (enabledCandidates.length > 0 && !roleLastUsed) {
+        primaryId = enabledCandidates[0]!.executorId;
       } else {
         throw new ResourceDisabledError("workers.executors", primaryId);
       }
@@ -1666,7 +1778,7 @@ export class PipelineOrchestrator {
           !this.isExecutorDisabled(binding.fallback) &&
           !isCandidateDisabled(binding.fallback)
             ? binding.fallback
-            : sortedEnabledCandidates.find((c) => c.executorId !== primaryId)?.executorId));
+            : undefined));
     const fallback =
       fallbackCandidateId &&
       !this.isExecutorDisabled(fallbackCandidateId) &&
@@ -1713,20 +1825,34 @@ export class PipelineOrchestrator {
     const fallbackCandidate = fallback
       ? candidates.find((c) => c.executorId === fallback.id)
       : undefined;
+    const lastUsedApplies = !override?.executorId && roleLastUsed?.adapterId === primaryId;
+    const resolvedCandidateModel = normalizeExecutorModel(
+      (lastUsedApplies ? roleLastUsed?.model : undefined) ??
+        primaryCandidate?.currentModel ??
+        primaryCandidate?.model,
+    );
+    const resolvedCandidateEffort =
+      (lastUsedApplies ? (roleLastUsed?.effort ?? undefined) : undefined) ??
+      primaryCandidate?.currentEffort ??
+      primaryCandidate?.effort;
 
     return {
       primary,
       primaryTier: primaryDef.tier,
-      primaryModel: primaryCandidate?.model ?? primaryDef.model,
-      primaryEffort: primaryCandidate?.effort ?? primaryDef.effort,
+      primaryModel: resolvedCandidateModel ?? primaryDef.model,
+      primaryEffort: (resolvedCandidateEffort ?? primaryDef.effort) as ExecutorEffort | undefined,
       primaryMaxConcurrency: primaryDef.maxConcurrency,
       fallback,
       fallbackMaxConcurrency: fallbackDef?.maxConcurrency,
-      fallbackModelOverride: fallbackCandidate?.model,
-      fallbackEffortOverride: fallbackCandidate?.effort,
+      fallbackModelOverride: normalizeExecutorModel(
+        fallbackCandidate?.currentModel ?? fallbackCandidate?.model,
+      ),
+      fallbackEffortOverride: (fallbackCandidate?.currentEffort ?? fallbackCandidate?.effort) as
+        | ExecutorEffort
+        | undefined,
       maxRetries: binding.maxRetries,
-      modelOverride: override?.model ?? primaryCandidate?.model,
-      effortOverride: override?.effort ?? primaryCandidate?.effort,
+      modelOverride: override?.model ?? resolvedCandidateModel,
+      effortOverride: (override?.effort ?? resolvedCandidateEffort) as ExecutorEffort | undefined,
       timeoutSec,
       idleTimeoutSec,
       skills,

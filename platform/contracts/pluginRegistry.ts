@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { PlatformExpertSlotCandidateSchema } from "./expertSlots.js";
+import {
+  PlatformExpertSlotCandidateSchema,
+  RoleAdapterSelectionSchema,
+  WorkerLastUsedSelectionSchema,
+} from "./expertSlots.js";
 
 export const REFERENCE_PROTOCOL_VERSION = "videocreator.reference.v1" as const;
 export const VIDEO_PROTOCOL_VERSION = "videocreator.video.v1" as const;
@@ -13,11 +17,20 @@ export const CoreWorkerRoleSchema = z.enum([
 ]);
 export type CoreWorkerRole = z.infer<typeof CoreWorkerRoleSchema>;
 
+/** Open worker role identifier supporting built-in and domain-registered worker slots. */
+export const WorkerRoleIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z][a-z0-9_]{1,63}$/,
+    "Role ID must be lowercase alphanumeric/underscore (2-64 chars, starting with a letter).",
+  );
+export type WorkerRoleId = CoreWorkerRole | (string & {});
+
 /** Standard built-in executor kinds plus arbitrary custom plugin kinds registered at runtime. */
 export const BuiltinExecutorKindSchema = z.enum([
   "codex_cli",
   "claude_cli",
-  "gemini_cli",
   "agy_cli",
   "builtin_api",
   "deterministic_local",
@@ -47,7 +60,10 @@ export const RegistryExecutorDefinitionSchema = z.object({
   kind: ExtensibleExecutorKindSchema,
   enabled: z.boolean().default(true),
   binary: z.string().optional(),
+  currentModel: z.string().min(1).max(160).nullable().optional(),
+  currentEffort: RegistryExecutorEffortSchema.nullable().optional(),
   model: z.string().optional(),
+  modelFamily: z.string().min(1).max(48).optional(),
   apiBaseUrl: z.string().optional(),
   apiKeyEnv: z.string().optional(),
   passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
@@ -56,7 +72,7 @@ export const RegistryExecutorDefinitionSchema = z.object({
   tier: RegistryExecutorTierSchema.default("balanced"),
   maxConcurrency: z.number().int().min(1).max(16).default(2),
   capabilities: z.array(z.string().min(1)).default([]),
-  recommendedRoles: z.array(CoreWorkerRoleSchema).default([]),
+  recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().max(240).default(""),
 });
 export type RegistryExecutorDefinition = z.infer<typeof RegistryExecutorDefinitionSchema>;
@@ -64,10 +80,17 @@ export type RegistryExecutorDefinition = z.infer<typeof RegistryExecutorDefiniti
 export const RegistryRoleBindingSchema = z.object({
   enabled: z.boolean().optional(),
   primary: z.string().min(1),
+  primaryCandidateId: z.string().min(1).max(96).optional(),
   fallback: z.string().min(1).optional(),
+  fallbackCandidateId: z.string().min(1).max(96).optional(),
+  /** Unified role-level adapter bindings (mirrored with legacy `candidates`). */
+  adapters: z.array(PlatformExpertSlotCandidateSchema).optional(),
   candidates: z.array(PlatformExpertSlotCandidateSchema).optional(),
+  /** Last-used adapter selection recorded on the role interface (default for next run). */
+  lastUsed: RoleAdapterSelectionSchema.optional(),
   maxConcurrency: z.number().int().min(1).max(16).optional(),
   requiresMultimodal: z.boolean().optional(),
+  heterogeneousPolicy: z.enum(["warn_same_family", "strict_heterogeneous"]).optional(),
   timeoutSec: z.number().int().min(10).max(900).default(180),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
@@ -132,16 +155,14 @@ export const DiffusionProviderPluginSchema = z.object({
 });
 export type DiffusionProviderPlugin = z.infer<typeof DiffusionProviderPluginSchema>;
 
-export const VideoProviderKindSchema = z.enum([
-  "http_video_api",
-  "mcp_tool",
-  "cli_agent",
-  "external_brain_agent",
-]);
+export const VideoProviderKindSchema = z.enum(["mcp_tool", "cli_agent", "external_brain_agent"]);
 export type VideoProviderKind = z.infer<typeof VideoProviderKindSchema>;
 
 export const VideoProviderModeSchema = z.enum(["t2v", "i2v", "first_last", "full_ref"]);
 export type VideoProviderMode = z.infer<typeof VideoProviderModeSchema>;
+
+export const VideoResolutionSchema = z.enum(["480p", "720p", "1080p", "4k"]);
+export type VideoResolution = z.infer<typeof VideoResolutionSchema>;
 
 export const VideoProviderPluginSchema = z.object({
   id: z.string().min(1).max(64),
@@ -152,6 +173,9 @@ export const VideoProviderPluginSchema = z.object({
   optional: z.literal(true).default(true),
   protocolVersion: z.literal(VIDEO_PROTOCOL_VERSION).default(VIDEO_PROTOCOL_VERSION),
   modes: z.array(VideoProviderModeSchema).min(1).default(["i2v"]),
+  supportedResolutions: z.array(VideoResolutionSchema).min(1).optional(),
+  defaultDraftResolution: VideoResolutionSchema.optional(),
+  defaultFinalResolution: VideoResolutionSchema.optional(),
   supportsNativeAudio: z.boolean().default(false),
   durationRangeSec: z.tuple([z.number().positive(), z.number().positive()]).optional(),
   promptCharLimit: z.number().int().positive().max(64000).default(8000),
@@ -169,11 +193,15 @@ export const VideoProviderPluginSchema = z.object({
   passEnv: z.array(z.string().min(1).max(80)).max(32).optional(),
   url: z.string().url().optional(),
   mcpToolName: z.string().min(1).max(120).optional(),
+  mcpStatusToolName: z.string().min(1).max(120).optional(),
+  mcpCancelToolName: z.string().min(1).max(120).optional(),
   mcpArgsTemplate: z.record(z.string(), z.unknown()).optional(),
   region: z.enum(["cn", "global"]).optional(),
   supportsDraftToFinal: z.boolean().optional(),
   supportsElements: z.boolean().optional(),
   supportsMotionControl: z.boolean().optional(),
+  supportsWatermarkFree: z.boolean().optional(),
+  supportsBatchPoll: z.boolean().optional(),
   timeoutSec: z.number().int().min(10).max(1800).default(300),
   purpose: z.string().max(240).optional(),
   recommendedFor: z.array(z.string().min(1)).optional(),
@@ -304,6 +332,7 @@ export const AssetPackCategorySchema = z.enum([
   "image-templates",
   "manim",
   "workflows",
+  "methodology-packs",
 ]);
 export type AssetPackCategory = z.infer<typeof AssetPackCategorySchema>;
 
@@ -319,33 +348,6 @@ export const AssetPackPluginSchema = z.object({
   notes: z.string().max(400).default(""),
 });
 export type AssetPackPlugin = z.infer<typeof AssetPackPluginSchema>;
-
-export const PromptPackSourceSchema = z.enum(["builtin_prompt_pack", "external_pack"]);
-export type PromptPackSource = z.infer<typeof PromptPackSourceSchema>;
-
-export const PromptPackCategorySchema = z.enum([
-  "style_pack",
-  "cinematic_motion",
-  "static_visual",
-  "directing_grammar",
-  "mixed",
-]);
-export type PromptPackCategory = z.infer<typeof PromptPackCategorySchema>;
-
-export const PromptPackPluginSchema = z.object({
-  id: z.string().min(1).max(64),
-  name: z.string().min(1).max(120),
-  enabled: z.boolean().default(true),
-  source: PromptPackSourceSchema.default("builtin_prompt_pack"),
-  rootPath: z.string().min(1).max(300),
-  category: PromptPackCategorySchema.default("style_pack"),
-  subdomain: z.enum(["video_code", "video_diffusion", "hybrid"]).optional(),
-  priority: z.number().int().min(0).max(1000).default(100),
-  tags: z.array(z.string().min(1).max(48)).max(16).default([]),
-  licenseNote: z.string().max(160).optional(),
-  notes: z.string().max(400).default(""),
-});
-export type PromptPackPlugin = z.infer<typeof PromptPackPluginSchema>;
 
 export const WorkersSlotsSchema = z
   .object({
@@ -388,7 +390,6 @@ export const RESOURCE_POOLS = [
   "engines",
   "skills",
   "assetPacks",
-  "promptPacks",
 ] as const;
 export type ResourcePoolKey = (typeof RESOURCE_POOLS)[number];
 
@@ -408,9 +409,50 @@ export const DOMAIN_POOL_SLICES: Record<PluginDomainId, readonly string[]> = {
   game: ["gameTools"],
 } as const;
 
+export const CoderWorkerSlotsSchema = z
+  .object({
+    template_filler: RegistryRoleBindingSchema.optional(),
+    shot_coder: RegistryRoleBindingSchema.optional(),
+    blender_scene_coder: RegistryRoleBindingSchema.optional(),
+  })
+  .catchall(RegistryRoleBindingSchema);
+export type CoderWorkerSlots = z.infer<typeof CoderWorkerSlotsSchema>;
+
+export const RolesBrainSectionSchema = z.object({
+  enabled: z.boolean().default(true),
+  entries: z.array(ExternalBrainPluginSchema).default([]),
+});
+export type RolesBrainSection = z.infer<typeof RolesBrainSectionSchema>;
+
+export const RolesWorkersSectionSchema = z.object({
+  enabled: z.boolean().default(false),
+  notes: z
+    .string()
+    .max(300)
+    .default(
+      "Optional parallel coding workers (built-in and domain-registered slots). Independent from director and visualReviewer.",
+    ),
+  /** Unified role-level adapter registry shared across parallel worker slots. */
+  adapters: z.array(PlatformExpertSlotCandidateSchema).optional(),
+  /** Last-used parallel dispatch allocation set recorded on the Worker role interface. */
+  lastUsed: WorkerLastUsedSelectionSchema.optional(),
+  slots: CoderWorkerSlotsSchema.optional(),
+});
+export type RolesWorkersSection = z.infer<typeof RolesWorkersSectionSchema>;
+
+export const RolesPluginSectionSchema = z.object({
+  brain: RolesBrainSectionSchema.optional(),
+  director: RegistryRoleBindingSchema.optional(),
+  visualReviewer: RegistryRoleBindingSchema.optional(),
+  workers: RolesWorkersSectionSchema.optional(),
+});
+export type RolesPluginSection = z.infer<typeof RolesPluginSectionSchema>;
+
 export const PluginRegistryConfigSchema = z.object({
-  schemaVersion: z.union([z.literal(2), z.literal(3)]).default(3),
+  schemaVersion: z.union([z.literal(2), z.literal(3), z.literal(4)]).default(3),
   mode: z.literal("headless_pluggable").default("headless_pluggable"),
+  executors: z.record(z.string(), RegistryExecutorDefinitionSchema).optional(),
+  roles: RolesPluginSectionSchema.optional(),
   brains: z.array(ExternalBrainPluginSchema).default([]),
   imageProviders: z.array(DiffusionProviderPluginSchema).default([]),
   videoProviders: z.array(VideoProviderPluginSchema).default([]),
@@ -422,7 +464,6 @@ export const PluginRegistryConfigSchema = z.object({
   engines: z.array(EngineLibraryPluginSchema).default([]),
   skills: z.array(SkillPluginSchema).default([]),
   assetPacks: z.array(AssetPackPluginSchema).default([]),
-  promptPacks: z.array(PromptPackPluginSchema).default([]),
   workers: WorkersPluginSectionSchema.default({}),
   /** Legacy v2 compatibility fields (automatically migrated into domain pools on load). */
   diffusionProviders: z.array(DiffusionProviderPluginSchema).optional(),
@@ -478,6 +519,8 @@ export class ResourceEnableApprovalError extends Error {
 export const PluginProbeItemSchema = z.object({
   category: z.enum([
     "brains",
+    "executors",
+    "roles",
     "imageProviders",
     "videoProviders",
     "modelingTools",
@@ -491,7 +534,6 @@ export const PluginProbeItemSchema = z.object({
     "engines",
     "tools",
     "assetPacks",
-    "promptPacks",
     "workers",
   ]),
   id: z.string().min(1),

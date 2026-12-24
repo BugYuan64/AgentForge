@@ -6,6 +6,7 @@ export * from "./project.js";
 export * from "./promptBlueprint.js";
 export * from "./qc.js";
 export * from "./reference.js";
+export * from "./referenceBreakdown.js";
 export * from "./resourceCatalog.js";
 export * from "./subtitleMarkup.js";
 export * from "./svg.js";

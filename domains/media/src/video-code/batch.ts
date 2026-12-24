@@ -9,7 +9,7 @@ import {
   type ThemeId,
   validateComponentProps,
 } from "../shared/contracts/index.js";
-import { shortId } from "../shared/hash.js";
+import { sha256File, sha256Json, shortId } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
 import type { QcVerifier } from "./qc.js";
 import type { VideoRenderer } from "./renderer.js";
@@ -75,11 +75,13 @@ export function parseCsvRows(csvText: string): Array<Record<string, string>> {
 export interface BatchItemResult {
   index: number;
   itemId: string;
+  inputHash?: string;
   status: "succeeded" | "validation_failed" | "render_failed" | "qc_failed";
   projectId?: string;
   videoPath?: string;
   videoSha256?: string;
   qcState?: string;
+  resumed?: boolean;
   durationMs: number;
   errors: string[];
 }
@@ -90,6 +92,7 @@ export interface BatchRenderSummary {
   total: number;
   succeeded: number;
   failed: number;
+  resumedCount?: number;
   concurrency: number;
   durationMs: number;
   summaryJsonPath: string;
@@ -97,7 +100,7 @@ export interface BatchRenderSummary {
   items: BatchItemResult[];
 }
 
-interface BatchOptions {
+export interface BatchOptions {
   templateId: string;
   rows: Array<Record<string, unknown>>;
   concurrency?: number;
@@ -106,6 +109,12 @@ interface BatchOptions {
   aspect?: AspectPreset;
   fps?: number;
   scale?: number;
+  lutId?: string;
+  normalizeLoudness?: boolean;
+  segmented?: boolean | "auto";
+  batchId?: string;
+  resumeFromBatchDir?: string;
+  retryFailedOnly?: boolean;
   outputDir?: string;
 }
 
@@ -151,7 +160,7 @@ function buildStoryboard(
     shots: preset.sampleShots.map((shot) => ({
       ...shot,
       kind: "template",
-      transition: "fade",
+      transition: (shot as { transition?: string }).transition ?? "fade",
       props: shot.componentId === preset.primaryComponent ? props : shot.props,
     })),
   });
@@ -183,6 +192,43 @@ function itemError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function writeFileAtomic(targetPath: string, content: string): void {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tempPath = path.join(path.dirname(targetPath), `.${shortId("bs")}.tmp`);
+  try {
+    fs.writeFileSync(tempPath, content, "utf8");
+    fs.renameSync(tempPath, targetPath);
+  } finally {
+    fs.rmSync(tempPath, { force: true });
+  }
+}
+
+function writeSummaryAtomic(summary: BatchRenderSummary): void {
+  writeFileAtomic(summary.summaryJsonPath, `${JSON.stringify(summary, null, 2)}\n`);
+  writeFileAtomic(summary.summaryMarkdownPath, renderSummary(summary));
+}
+
+function isReusableBatchItem(
+  prior: BatchItemResult | undefined,
+  requireQc: boolean,
+): prior is BatchItemResult {
+  if (
+    prior?.status !== "succeeded" ||
+    (requireQc && prior.qcState !== "passed") ||
+    !prior.videoPath ||
+    !prior.videoSha256
+  ) {
+    return false;
+  }
+  try {
+    const stat = fs.statSync(prior.videoPath, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size <= 0) return false;
+    return sha256File(prior.videoPath).sha256 === prior.videoSha256;
+  } catch {
+    return false;
+  }
+}
+
 export async function runBatchRender(
   workspace: IVideoWorkspace,
   renderer: VideoRenderer,
@@ -192,24 +238,96 @@ export async function runBatchRender(
   const started = Date.now();
   const preset = TEMPLATE_PRESETS.find(({ id }) => id === options.templateId);
   if (!preset) throw new Error(`Unknown template ${options.templateId}`);
-  const batchId = shortId("batch");
+  const resumeDir = options.resumeFromBatchDir
+    ? path.resolve(options.resumeFromBatchDir)
+    : undefined;
+  let priorSummary: BatchRenderSummary | undefined;
+  if (resumeDir) {
+    const priorJsonPath = path.join(resumeDir, "batch-summary.json");
+    if (fs.statSync(priorJsonPath, { throwIfNoEntry: false })?.isFile()) {
+      priorSummary = JSON.parse(fs.readFileSync(priorJsonPath, "utf8")) as BatchRenderSummary;
+    }
+  }
+  const outputDir = path.resolve(
+    options.outputDir ??
+      resumeDir ??
+      path.join(workspace.dataRoot, "batches", options.batchId ?? shortId("batch")),
+  );
+  const batchId =
+    options.batchId ??
+    (priorSummary && resumeDir === outputDir ? priorSummary.batchId : undefined) ??
+    shortId("batch");
   const requestedConcurrency = options.concurrency ?? 2;
   const concurrency = Number.isNaN(requestedConcurrency)
     ? 2
     : Math.max(1, Math.min(4, Math.trunc(requestedConcurrency)));
-  const outputDir = path.resolve(
-    options.outputDir ?? path.join(workspace.dataRoot, "batches", batchId),
-  );
   fs.mkdirSync(outputDir, { recursive: true });
+  const summaryJsonPath = path.join(outputDir, "batch-summary.json");
+  const summaryMarkdownPath = path.join(outputDir, "batch-summary.md");
+  const priorByIndex = new Map<number, BatchItemResult>();
+  const priorByItemId = new Map<string, BatchItemResult>();
+  for (const prior of priorSummary?.items ?? []) {
+    priorByIndex.set(prior.index, prior);
+    if (prior.itemId) priorByItemId.set(prior.itemId, prior);
+  }
   const items: BatchItemResult[] = new Array(options.rows.length);
   let nextIndex = 0;
 
+  const buildCurrentSummary = (): BatchRenderSummary => {
+    const completed = items.filter((item): item is BatchItemResult => Boolean(item));
+    const succeeded = completed.filter(({ status }) => status === "succeeded").length;
+    const resumedCount = completed.filter(({ resumed }) => resumed === true).length;
+    return {
+      batchId,
+      templateId: preset.id,
+      total: options.rows.length,
+      succeeded,
+      failed: completed.length - succeeded,
+      resumedCount,
+      concurrency,
+      durationMs: Date.now() - started,
+      items: completed,
+      summaryJsonPath,
+      summaryMarkdownPath,
+    };
+  };
+
   const processRow = async (index: number): Promise<BatchItemResult> => {
-    const started = Date.now();
+    const rowStarted = Date.now();
     const row = options.rows[index]!;
+    const explicitId =
+      row && typeof row === "object" && !Array.isArray(row) ? (row.itemId ?? row.id) : undefined;
+    const hasExplicitId =
+      (typeof explicitId === "string" && explicitId.trim().length > 0) ||
+      typeof explicitId === "number";
+    const derivedItemId = hasExplicitId ? String(explicitId).trim() : `row-${index + 1}`;
+    const normalizedInput =
+      typeof row === "object" && row !== null && !Array.isArray(row) ? normalizeProps(row) : row;
+    const inputHash = sha256Json({
+      templateId: preset.id,
+      theme: options.theme ?? preset.theme,
+      aspect: options.aspect ?? preset.aspect,
+      fps: options.fps ?? preset.fps,
+      scale: options.scale ?? 1,
+      lutId: options.lutId ?? null,
+      normalizeLoudness: options.normalizeLoudness ?? null,
+      runQc: options.runQc !== false,
+      row: normalizedInput,
+    });
+    const prior = hasExplicitId ? priorByItemId.get(derivedItemId) : priorByIndex.get(index);
+    const hashMatches =
+      typeof prior?.inputHash === "string" &&
+      prior.inputHash.length > 0 &&
+      prior.inputHash === inputHash;
+    // Both resume modes, including retryFailedOnly, preserve hash-verified successes
+    // and retry missing, failed, invalid, or stale rows.
+    if (resumeDir && hashMatches && isReusableBatchItem(prior, options.runQc !== false)) {
+      return { ...prior, index, inputHash, resumed: true };
+    }
     const item: BatchItemResult = {
       index,
-      itemId: `row-${index + 1}`,
+      itemId: derivedItemId,
+      inputHash,
       status: "validation_failed",
       durationMs: 0,
       errors: [],
@@ -218,8 +336,6 @@ export async function runBatchRender(
       if (typeof row !== "object" || row === null || Array.isArray(row)) {
         throw new Error("Expected an object containing component properties");
       }
-      const id = row.itemId ?? row.id;
-      if ((typeof id === "string" && id.trim()) || typeof id === "number") item.itemId = String(id);
       const result = validateComponentProps(preset.primaryComponent, normalizeProps(row));
       if (!result.ok) {
         item.errors.push(...result.issues);
@@ -228,18 +344,24 @@ export async function runBatchRender(
       const name = `${preset.name} · ${item.itemId}`.slice(0, 120);
       const storyboard = buildStoryboard(preset, options, name, result.data);
       item.status = "render_failed";
+      const rowProjectId = `${batchId}-${index + 1}-${shortId("r").slice(-4)}`;
       const project = workspace.createProject({
-        id: `${batchId}-${index + 1}`,
+        id: rowProjectId,
         name,
         templateId: preset.id,
         storyboard,
-        ...(options.outputDir
-          ? { projectDir: path.join(outputDir, "projects", `${batchId}-${index + 1}`) }
+        ...(options.outputDir || resumeDir
+          ? { projectDir: path.join(outputDir, "projects", rowProjectId) }
           : {}),
       });
       item.projectId = project.id;
       const { artifact, absolutePath } = await renderer.renderFinal(project.id, {
         scale: options.scale,
+        ...(options.lutId ? { lutId: options.lutId } : {}),
+        ...(options.normalizeLoudness !== undefined
+          ? { normalizeLoudness: options.normalizeLoudness }
+          : {}),
+        ...(options.segmented !== undefined ? { segmented: options.segmented } : {}),
       });
       item.videoPath = absolutePath;
       item.videoSha256 = artifact.sha256;
@@ -263,7 +385,7 @@ export async function runBatchRender(
       item.errors.push(itemError(error));
       return item;
     } finally {
-      item.durationMs = Date.now() - started;
+      item.durationMs = Date.now() - rowStarted;
     }
   };
 
@@ -271,23 +393,11 @@ export async function runBatchRender(
     while (nextIndex < options.rows.length) {
       const index = nextIndex++;
       items[index] = await processRow(index);
+      writeSummaryAtomic(buildCurrentSummary());
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, options.rows.length) }, worker));
-  const succeeded = items.filter(({ status }) => status === "succeeded").length;
-  const summary: BatchRenderSummary = {
-    batchId,
-    templateId: preset.id,
-    total: items.length,
-    succeeded,
-    failed: items.length - succeeded,
-    concurrency,
-    durationMs: Date.now() - started,
-    items,
-    summaryJsonPath: path.join(outputDir, "batch-summary.json"),
-    summaryMarkdownPath: path.join(outputDir, "batch-summary.md"),
-  };
-  fs.writeFileSync(summary.summaryJsonPath, `${JSON.stringify(summary, null, 2)}\n`);
-  fs.writeFileSync(summary.summaryMarkdownPath, renderSummary(summary));
+  const summary = buildCurrentSummary();
+  writeSummaryAtomic(summary);
   return summary;
 }

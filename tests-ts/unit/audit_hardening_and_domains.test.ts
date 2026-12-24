@@ -177,11 +177,15 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
       ]),
     );
 
-    // Resource sets cover modeling (3 sets), video/image (7 sets), and game (6 sets with godot_check_report)
+    // Resource sets cover modeling (7 sets), video/image (7 sets), and game (6 sets with godot_check_report)
     expect(modelingResourceSets().map((s) => s.id)).toEqual([
       "modeling.generate_model",
       "modeling.apply_material",
       "modeling.render_still",
+      "modeling.render_scene",
+      "modeling.turntable",
+      "modeling.convert",
+      "modeling.qc",
     ]);
     expect(videoResourceSets().map((s) => s.id)).toEqual(
       expect.arrayContaining(["image.typeset", "video.audio_analysis", "video.manim"]),

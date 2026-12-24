@@ -1,3 +1,4 @@
+import type { PlatformExecutorModelCatalog } from "../contracts/expertSlots.js";
 import type { UpstreamFailureClassification } from "./circuitBreaker.js";
 import type { WorkerEffortLevel, WorkerMcpSpec } from "./isolation.js";
 import type { WorkerAuditSummary } from "./schema.js";
@@ -7,8 +8,11 @@ export interface RoleExecutorRuntimeDef {
   kind: string;
   enabled?: boolean;
   binary?: string;
+  currentModel?: string | null;
+  currentEffort?: string | null;
   model?: string;
   effort?: string;
+  modelFamily?: string;
   apiBaseUrl?: string;
   apiKeyEnv?: string;
   passEnv?: string[];
@@ -93,9 +97,23 @@ export interface ExecutorEventAudit {
 
 export interface ExecutorPluginProbeContext {
   codexHome?: string;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
   probeMode?: "fast" | "live";
   probeAgyCatalog?: boolean;
+  forceRefresh?: boolean;
   timeoutMs?: number;
+}
+
+export interface ExecutorModelValidationResult {
+  ok: boolean;
+  normalizedModel?: string;
+  normalizedEffort?: string;
+  supportedEfforts?: string[];
+  modelFamily?: string;
+  supportsMultimodal: boolean;
+  detail: string;
+  availableModels: string[];
 }
 
 export interface ExecutorPluginProbeResult {
@@ -149,6 +167,15 @@ export interface RoleExecutorPlugin {
     def: RoleExecutorRuntimeDef,
     ctx?: ExecutorPluginProbeContext,
   ): Promise<ExecutorPluginProbeResult>;
+  listModels?(
+    def: RoleExecutorRuntimeDef,
+    ctx?: ExecutorPluginProbeContext,
+  ): Promise<PlatformExecutorModelCatalog> | PlatformExecutorModelCatalog;
+  validateModel?(
+    def: RoleExecutorRuntimeDef,
+    modelId: string,
+    ctx?: ExecutorPluginProbeContext,
+  ): Promise<ExecutorModelValidationResult> | ExecutorModelValidationResult;
 }
 
 export interface UnifiedWorkerRunResult {
@@ -178,18 +205,72 @@ const VALID_EFFORTS = new Set<WorkerEffortLevel>([
   "ultra",
 ]);
 
-export function normalizeExecutorModel(model?: string): string | undefined {
+export function normalizeExecutorModel(model?: string | null): string | undefined {
   const trimmed = model?.trim();
   if (!trimmed || trimmed.toLowerCase() === "inherit") return undefined;
   return trimmed;
 }
 
-export function normalizeExecutorEffort(effort?: string): WorkerEffortLevel | undefined {
+export function normalizeExecutorEffort(effort?: string | null): WorkerEffortLevel | undefined {
   const trimmed = effort?.trim().toLowerCase();
   if (!trimmed || trimmed === "inherit") return undefined;
   return VALID_EFFORTS.has(trimmed as WorkerEffortLevel)
     ? (trimmed as WorkerEffortLevel)
     : undefined;
+}
+
+/**
+ * Resolves the effective model for an adapter invocation using strict precedence:
+ * explicit per-call override > role candidate currentModel > executor currentModel > live probed defaultModel.
+ */
+export function resolveEffectiveAdapterModel(options: {
+  callModel?: string | null;
+  candidateCurrentModel?: string | null;
+  executorCurrentModel?: string | null;
+  probedDefaultModel?: string | null;
+}): {
+  model?: string;
+  source:
+    | "call_override"
+    | "candidate_current_model"
+    | "executor_current_model"
+    | "adapter_default"
+    | "unresolved";
+} {
+  const callModel = normalizeExecutorModel(options.callModel);
+  if (callModel) return { model: callModel, source: "call_override" };
+  const candidateModel = normalizeExecutorModel(options.candidateCurrentModel);
+  if (candidateModel) return { model: candidateModel, source: "candidate_current_model" };
+  const executorModel = normalizeExecutorModel(options.executorCurrentModel);
+  if (executorModel) return { model: executorModel, source: "executor_current_model" };
+  const defaultModel = normalizeExecutorModel(options.probedDefaultModel);
+  if (defaultModel) return { model: defaultModel, source: "adapter_default" };
+  return { model: undefined, source: "unresolved" };
+}
+
+export function resolveEffectiveAdapterEffort(options: {
+  callEffort?: string | null;
+  candidateCurrentEffort?: string | null;
+  executorCurrentEffort?: string | null;
+  probedDefaultEffort?: string | null;
+}): {
+  effort?: WorkerEffortLevel;
+  source:
+    | "call_override"
+    | "candidate_current_effort"
+    | "executor_current_effort"
+    | "adapter_default"
+    | "unresolved";
+} {
+  const callEffort = normalizeExecutorEffort(options.callEffort);
+  if (callEffort) return { effort: callEffort, source: "call_override" };
+  const candidateEffort = normalizeExecutorEffort(options.candidateCurrentEffort);
+  if (candidateEffort) return { effort: candidateEffort, source: "candidate_current_effort" };
+  const executorEffort = normalizeExecutorEffort(options.executorCurrentEffort);
+  if (executorEffort) return { effort: executorEffort, source: "executor_current_effort" };
+  const defaultEffort = normalizeExecutorEffort(options.probedDefaultEffort);
+  if (defaultEffort) return { effort: defaultEffort, source: "adapter_default" };
+  return { effort: undefined, source: "unresolved" };
 }
 
 export function stripMarkdownJsonFence(raw: string): string {
@@ -250,6 +331,106 @@ export class RoleExecutorRegistry {
       );
     }
     return plugin;
+  }
+
+  async listModels(
+    def: RoleExecutorRuntimeDef,
+    ctx?: ExecutorPluginProbeContext,
+  ): Promise<PlatformExecutorModelCatalog> {
+    const plugin = this.get(def.kind);
+    if (!plugin) {
+      return {
+        executorId: def.id,
+        kind: def.kind,
+        available: false,
+        models: [],
+        unavailableReason: `No RoleExecutorPlugin registered for executor kind '${def.kind}'.`,
+      };
+    }
+    if (plugin.listModels) {
+      const catalog = await plugin.listModels(def, ctx);
+      return { ...catalog, executorId: catalog.executorId ?? def.id };
+    }
+    const probe = plugin.probe ? await plugin.probe(def, ctx) : undefined;
+    const configured = normalizeExecutorModel(def.currentModel ?? def.model);
+    const ids = [
+      ...new Set([
+        ...(probe?.availableModels ?? []),
+        ...(probe?.effectiveModel ? [probe.effectiveModel] : []),
+        ...(configured ? [configured] : []),
+      ]),
+    ];
+    return {
+      executorId: def.id,
+      kind: def.kind,
+      available: probe ? probe.available : true,
+      defaultModel: probe?.effectiveModel ?? configured,
+      defaultEffort:
+        probe?.effectiveEffort ?? normalizeExecutorEffort(def.currentEffort ?? def.effort),
+      models: ids.map((id) => ({ id, supportsMultimodal: plugin.supportsMultimodal })),
+      unavailableReason: probe && !probe.available ? probe.detail : undefined,
+    };
+  }
+
+  async validateModel(
+    def: RoleExecutorRuntimeDef,
+    modelId: string,
+    ctx?: ExecutorPluginProbeContext,
+  ): Promise<ExecutorModelValidationResult> {
+    const normalized = normalizeExecutorModel(modelId);
+    if (!normalized) {
+      return {
+        ok: false,
+        supportsMultimodal: false,
+        detail: "Target model ID must be a non-empty string (not 'inherit').",
+        availableModels: [],
+      };
+    }
+    const plugin = this.get(def.kind);
+    if (!plugin) {
+      return {
+        ok: false,
+        supportsMultimodal: false,
+        detail: `No RoleExecutorPlugin registered for executor kind '${def.kind}'.`,
+        availableModels: [],
+      };
+    }
+    if (plugin.validateModel) {
+      return await plugin.validateModel(def, normalized, ctx);
+    }
+    const catalog = await this.listModels(def, {
+      ...ctx,
+      probeAgyCatalog: true,
+      forceRefresh: ctx?.forceRefresh,
+    });
+    const availableModels = catalog.models.map((m) => m.id);
+    if (!catalog.available) {
+      return {
+        ok: false,
+        supportsMultimodal: plugin.supportsMultimodal,
+        detail:
+          catalog.unavailableReason ??
+          `Executor '${def.id}' (${def.kind}) is currently unavailable.`,
+        availableModels,
+      };
+    }
+    const matched = catalog.models.find((m) => m.id === normalized || m.displayName === normalized);
+    if (availableModels.length > 0 && !matched && def.kind === "agy_cli") {
+      return {
+        ok: false,
+        supportsMultimodal: plugin.supportsMultimodal,
+        detail: `Model '${normalized}' is not in the live catalog for '${def.id}'.`,
+        availableModels,
+      };
+    }
+    return {
+      ok: true,
+      normalizedModel: matched?.id ?? normalized,
+      modelFamily: matched?.modelFamily,
+      supportsMultimodal: matched?.supportsMultimodal ?? plugin.supportsMultimodal,
+      detail: `Model '${matched?.id ?? normalized}' verified via ${def.kind} adapter.`,
+      availableModels,
+    };
   }
 
   list(): RoleExecutorPlugin[] {

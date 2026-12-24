@@ -10,10 +10,10 @@ import {
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import { captureUiPage, recordWebScene, renderPageAt } from "../image/capture.js";
 import { writeCustomShot } from "../video-code/customShotSandbox.js";
-import { probeMedia } from "../video-code/qc.js";
 import { CustomShotSchema } from "./contracts/project.js";
 import { sha256File, sha256String, shortId } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
+import { probeMedia } from "./mediaProbe.js";
 import { resolveContainedPath } from "./paths.js";
 import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
 import { findPreset, resolvePresetFile } from "./presetCatalog.js";

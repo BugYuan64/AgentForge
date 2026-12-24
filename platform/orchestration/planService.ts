@@ -624,9 +624,17 @@ export class PlanService {
             changed = true;
           }
         }
-      } else if (gateTask.nodeTypeId === "node.video.select_style_pack") {
-        if (selectedId !== "neutral" && nextParams.stylePackId === undefined) {
-          nextParams.stylePackId = selectedId;
+      } else if (gateTask.nodeTypeId === "node.game.select_engine") {
+        const normalizedEngineId = selectedId === "godot" ? "godot4" : selectedId;
+        if (nextParams.selectedEngineId === undefined) {
+          nextParams.selectedEngineId = normalizedEngineId;
+          changed = true;
+        }
+        if (adapterId && !nextPolicy.adapterId) {
+          nextPolicy = TaskExecutorPolicySchema.parse({
+            ...nextPolicy,
+            adapterId,
+          });
           changed = true;
         }
       } else if (gateTask.nodeTypeId === "node.ideation.proposals") {

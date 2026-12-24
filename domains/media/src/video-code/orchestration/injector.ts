@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getActivePromptPacks } from "../../../../../platform/config/runtimeContext.js";
 import {
   formatSkillDesignationSection,
   resolveSafeSkillSource,
@@ -37,7 +36,6 @@ export interface IsolatedWorkerBundle {
   stagedAttachmentPaths?: string[];
   sharedModulePaths?: string[];
   previousShotPath?: string;
-  stylePackPath?: string;
   compiledSpecPath?: string;
 }
 
@@ -153,12 +151,13 @@ const MEDIA_SKILL_SEARCH_ROOTS = [
   "host/skills",
   "domains/modeling/skills",
   "domains/game/skills",
-  "domains/media/skills",
+  "domains/media/skills/builtin",
+  "domains/media/skills/styles",
 ] as const;
 
 /**
  * Resolves a designated built-in skill strictly contained inside the repository
- * (`host/skills/`, `domains/{media,modeling,game}/skills/`, or validated built-in registry path). External host skill
+ * (`host/skills/`, `domains/{media/skills/{builtin,styles},modeling/skills,game/skills}/`, or validated built-in registry path). External host skill
  * catalogs are intentionally excluded from platform workers.
  */
 export function resolveSkillSourceFile(
@@ -237,7 +236,6 @@ export function prepareIsolatedWorkerBundle(options: {
   let referencesManifestPath: string | undefined;
   const sharedModulePaths: string[] = [];
   let previousShotPath: string | undefined;
-  let stylePackPath: string | undefined;
   let compiledSpecPath: string | undefined;
 
   if (project) {
@@ -306,9 +304,6 @@ export function prepareIsolatedWorkerBundle(options: {
           theme: project.storyboard.theme,
           ...(project.storyboard.themeOverrides !== undefined
             ? { themeOverrides: project.storyboard.themeOverrides }
-            : {}),
-          ...(project.storyboard.stylePackId !== undefined
-            ? { stylePackId: project.storyboard.stylePackId }
             : {}),
           width: project.storyboard.width,
           height: project.storyboard.height,
@@ -396,34 +391,6 @@ export function prepareIsolatedWorkerBundle(options: {
       )}\n`,
       "utf8",
     );
-
-    if (project.storyboard.stylePackId) {
-      const requestedPackId = project.storyboard.stylePackId;
-      const activePack = (getActivePromptPacks(repoRoot) ?? []).find(
-        (pack) =>
-          pack.enabled && (pack.id === requestedPackId || pack.id === `style-${requestedPackId}`),
-      );
-      if (activePack) {
-        try {
-          const resolvedPack =
-            activePack.source === "external_pack" && path.isAbsolute(activePack.rootPath)
-              ? activePack.rootPath
-              : resolveContainedPath(repoRoot, activePack.rootPath);
-          const stat = fs.statSync(resolvedPack, { throwIfNoEntry: false });
-          const packFile = stat?.isDirectory()
-            ? path.join(resolvedPack, "pack.json")
-            : resolvedPack;
-          if (fs.statSync(packFile, { throwIfNoEntry: false })?.isFile()) {
-            const rawPack = fs.readFileSync(packFile, "utf8");
-            JSON.parse(rawPack);
-            stylePackPath = path.join(contextDir, "style-pack.json");
-            fs.writeFileSync(stylePackPath, rawPack, "utf8");
-          }
-        } catch {
-          stylePackPath = undefined;
-        }
-      }
-    }
   }
 
   if (projectDir && fs.statSync(projectDir, { throwIfNoEntry: false })?.isDirectory()) {
@@ -537,9 +504,6 @@ export function prepareIsolatedWorkerBundle(options: {
     ...(previousShotPath
       ? ["- `context/previous-shot.tsx` (current custom shot code to revise)"]
       : []),
-    ...(stylePackPath
-      ? ["- `context/style-pack.json` (active style pack camera/pacing/material rules)"]
-      : []),
     ...(compiledSpecPath
       ? [
           "- `context/compiled-spec.json` (refined prompt spec, anti-drift guardrails, and engine-routed executionTokens)",
@@ -627,7 +591,6 @@ export function prepareIsolatedWorkerBundle(options: {
     stagedAttachmentPaths,
     sharedModulePaths,
     previousShotPath,
-    stylePackPath,
     ...(compiledSpecPath ? { compiledSpecPath } : {}),
   };
 }

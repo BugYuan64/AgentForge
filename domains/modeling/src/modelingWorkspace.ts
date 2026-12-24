@@ -39,11 +39,34 @@ const renderSettingsSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
 });
+const sceneScriptSchema = z.object({
+  artifactId: EntityIdSchema.optional(),
+  relativePath: z.string().min(1),
+  verified: z.boolean().optional(),
+  smokePassed: z.boolean().optional(),
+  notes: z.string().optional(),
+});
+const derivedAssetSchema = z.object({
+  derivedAssetId: z.string().min(1),
+  relativePath: z.string().min(1),
+  operation: z.string().min(1),
+  derivedFromPath: z.string().optional(),
+  sha256: z.string().optional(),
+});
 const sceneSchema = z.object({
   schemaVersion: z.literal(1),
   workspaceId: EntityIdSchema,
   revision: z.number().int().positive(),
   models: z.record(z.string().min(1), modelSchema),
+  scenes: z.record(z.string().min(1), sceneScriptSchema).optional(),
+  blends: z.record(z.string().min(1), z.string().min(1)).optional(),
+  renders: z.record(z.string().min(1), z.string().min(1)).optional(),
+  derivedAssets: z.record(z.string().min(1), derivedAssetSchema).optional(),
+  draftApprovals: z
+    .record(z.string().min(1), z.enum(["pending", "approved", "rejected"]))
+    .optional(),
+  latestQcId: z.string().min(1).optional(),
+  latestReportId: z.string().min(1).optional(),
   renderSettings: renderSettingsSchema,
   updatedAt: z.string(),
 });
@@ -58,6 +81,15 @@ const patchSchema = z
           .strict(),
       )
       .optional(),
+    scenes: z.record(z.string().min(1), sceneScriptSchema.partial().strict()).optional(),
+    blends: z.record(z.string().min(1), z.string().min(1)).optional(),
+    renders: z.record(z.string().min(1), z.string().min(1)).optional(),
+    derivedAssets: z.record(z.string().min(1), derivedAssetSchema).optional(),
+    draftApprovals: z
+      .record(z.string().min(1), z.enum(["pending", "approved", "rejected"]))
+      .optional(),
+    latestQcId: z.string().min(1).optional(),
+    latestReportId: z.string().min(1).optional(),
     renderSettings: renderSettingsSchema.partial().strict().optional(),
     copyModelArtifacts: z
       .array(
@@ -258,10 +290,39 @@ export class ModelingDomainWorkspaceHandler implements DomainWorkspaceHandler {
       }
       copiedPaths.push(copy.relativePath);
     }
+    const nextScenes = payload.data.scenes
+      ? Object.fromEntries(
+          Object.entries({ ...(scene.scenes ?? {}), ...payload.data.scenes }).map(([k, v]) => [
+            k,
+            {
+              ...(scene.scenes?.[k] ?? {}),
+              ...v,
+              relativePath: normalizePlatformRelativePath(
+                v.relativePath ?? scene.scenes?.[k]?.relativePath ?? `${k}.py`,
+              ),
+            },
+          ]),
+        )
+      : scene.scenes;
     const newRevision = scene.revision + 1;
     this.writeScene(filename, {
       ...scene,
       models: Object.fromEntries(models),
+      ...(nextScenes ? { scenes: nextScenes } : {}),
+      ...(payload.data.blends
+        ? { blends: { ...(scene.blends ?? {}), ...payload.data.blends } }
+        : {}),
+      ...(payload.data.renders
+        ? { renders: { ...(scene.renders ?? {}), ...payload.data.renders } }
+        : {}),
+      ...(payload.data.derivedAssets
+        ? { derivedAssets: { ...(scene.derivedAssets ?? {}), ...payload.data.derivedAssets } }
+        : {}),
+      ...(payload.data.draftApprovals
+        ? { draftApprovals: { ...(scene.draftApprovals ?? {}), ...payload.data.draftApprovals } }
+        : {}),
+      ...(payload.data.latestQcId ? { latestQcId: payload.data.latestQcId } : {}),
+      ...(payload.data.latestReportId ? { latestReportId: payload.data.latestReportId } : {}),
       renderSettings: { ...scene.renderSettings, ...payload.data.renderSettings },
       revision: newRevision,
       updatedAt: new Date().toISOString(),

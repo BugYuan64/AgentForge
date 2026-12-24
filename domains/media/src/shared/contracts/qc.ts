@@ -10,6 +10,11 @@ export const MediaProbeSchema = z.object({
   fps: z.number().nonnegative(),
   nbFrames: z.number().int().nonnegative().optional(),
   videoCodec: z.string(),
+  sampleAspectRatio: z.string().optional(),
+  pixFmt: z.string().optional(),
+  colorSpace: z.string().optional(),
+  colorPrimaries: z.string().optional(),
+  colorTransfer: z.string().optional(),
   hasAudio: z.boolean(),
   audioCodec: z.string().optional(),
   audioSampleRate: z.number().int().positive().optional(),
@@ -127,6 +132,15 @@ export const ReviewReportPackageSchema = z.object({
       }),
     )
     .default([]),
+  diffusionSummary: z
+    .object({
+      totalJobs: z.number().int().nonnegative(),
+      draftCount: z.number().int().nonnegative(),
+      finalCount: z.number().int().nonnegative(),
+      approvedDrafts: z.number().int().nonnegative(),
+      failedOrCancelled: z.number().int().nonnegative(),
+    })
+    .optional(),
   artifacts: z.array(ReportArtifactRefSchema),
   unverifiedItems: z.array(z.string()),
   reportDirRelativePath: z.string().min(1),

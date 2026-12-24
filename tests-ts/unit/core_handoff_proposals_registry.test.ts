@@ -7,11 +7,7 @@ import {
   loadDomainPluginConfig,
   saveDomainPluginConfig,
 } from "../../platform/config/registryCore.js";
-import {
-  CreativeProposalBundleSchema,
-  StylePackSpecSchema,
-  UserStylePackSchema,
-} from "../../platform/contracts/index.js";
+import { CreativeProposalBundleSchema } from "../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../platform/core/handoff.js";
 import { PlatformStore } from "../../platform/core/store.js";
 import { discoverDomainSkills, readDomainSkill } from "../../platform/skills/loader.js";
@@ -166,7 +162,6 @@ describe("Milestone 1 core kernel primitives", () => {
             ],
           },
           assetPacks: [],
-          promptPacks: [],
         },
         null,
         2,
@@ -206,25 +201,7 @@ describe("Milestone 1 core kernel primitives", () => {
     expect(auditLog).toContain("blender-3d");
   });
 
-  it("accepts non-video subdomains on StylePackSpecSchema and discovers skills cleanly", () => {
-    const modelingPack = UserStylePackSchema.parse({
-      id: "user-brutalist-cad",
-      name: "Brutalist Concrete CAD",
-      subdomain: "modeling",
-      oneLiner: "Raw cast concrete and blackened steel architectural product study",
-      goodFor: ["architectural props", "hardware prototypes"],
-      visualRules: {
-        medium: "Photorealistic studio CAD render",
-        paletteStrategy: "Warm concrete grey #9A968E + matte charcoal #1F2124",
-        lightingStrategy: "Directional raking key light at 35deg with soft ambient fill",
-      },
-      domainExtensions: { targetPolycount: 45000, bevelMm: 1.5 },
-    });
-    expect(modelingPack.subdomain).toBe("modeling");
-    expect(StylePackSpecSchema.parse({ ...modelingPack, subdomain: "game" }).subdomain).toBe(
-      "game",
-    );
-
+  it("discovers domain skills with nested references cleanly", () => {
     const skillsDir = makeTmpDir("vc-skills-");
     const sample = path.join(skillsDir, "my-skill");
     fs.mkdirSync(path.join(sample, "references"), { recursive: true });

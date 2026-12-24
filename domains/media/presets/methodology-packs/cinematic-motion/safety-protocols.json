@@ -1,0 +1,53 @@
+{
+  "zero-blood-particle": {
+    "id": "zero-blood-particle",
+    "name": "零血腥·干冷粒子瓦解",
+    "directive": "全程零血液、零肢体血腥、零断肢。所有受击对象在命中点直接干碎为清脆的干燥火花与粒子：使用三级色阶渐变 #FF7A18 -> #E8500F -> #FFB24A 与三级颗粒尺寸 2-4px / 1-2px / <1px；粒子遵循 radial burst -> hover（径向爆发后短暂悬停）-> dissipate（缓慢飘散熄灭）三阶段，绝不产生红色液体或喷血效果。",
+    "negatives": [
+      "blood（血液）",
+      "gore（血腥内脏）",
+      "dismemberment（断肢）",
+      "red blood spray（红色喷血）",
+      "wounds（开放性伤口）",
+      "flesh tearing（皮肉撕裂）",
+      "red mist（血雾）"
+    ]
+  },
+  "zero-blood-carbonize": {
+    "id": "zero-blood-carbonize",
+    "name": "零血腥·碳化灰烬",
+    "directive": "全程零血液。受击部位只允许呈现焦炭化表层、灰烬粉尘、崩落的石块与金属碎屑，并配合环形冲击波；焦化边缘余烬明灭，不出现任何血液、伤口或生物组织。",
+    "negatives": [
+      "blood（血液）",
+      "gore（血腥）",
+      "red liquid（红色液体）",
+      "dismemberment（断肢）",
+      "wounds（伤口）",
+      "flesh（血肉组织）"
+    ]
+  },
+  "ink-dissolve": {
+    "id": "ink-dissolve",
+    "name": "水墨消解",
+    "directive": "受击对象溶解为干燥墨屑、水雾与留白泼溅，随墨势向四周晕开并融入宣纸纹理；全程无血液与写实碎肉，消解过程保持水墨笔触与飞白质感。",
+    "negatives": [
+      "blood（血液）",
+      "gore（血腥）",
+      "realistic metal shards（写实金属碎片）",
+      "photorealistic debris（照片级碎屑）",
+      "red stains（红色污渍）"
+    ]
+  },
+  "pop-shatter": {
+    "id": "pop-shatter",
+    "name": "波普几何碎裂",
+    "directive": "受击对象炸裂为带粗黑描边的几何波普色块碎片，碎片为纯色平涂、硬边折线飞溅并阶梯式定格；全程无血液、无写实烟雾与写实碎肉。",
+    "negatives": [
+      "blood（血液）",
+      "gore（血腥）",
+      "soft realistic smoke（柔和写实烟雾）",
+      "realistic flesh debris（写实血肉碎片）",
+      "gradient airbrush shading（柔光渐变上色）"
+    ]
+  }
+}

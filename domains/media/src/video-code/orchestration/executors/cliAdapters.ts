@@ -7,6 +7,7 @@ import {
   buildClaudeIsolationBundle,
   buildCodexProfileExecArgs,
   classifyUpstreamWorkerFailure,
+  DEFAULT_CODEX_WORKER_PROFILE_BASE,
   diffWorkDirFiles,
   readCodexUserConfigMeta,
   snapshotWorkDirFiles,
@@ -37,11 +38,6 @@ function resolveModel(def: ExecutorDefinition, req: RoleExecutionRequest): strin
   const raw = (req.modelOverride ?? def.model)?.trim();
   if (!raw || raw.toLowerCase() === "inherit") return undefined;
   return raw;
-}
-
-function modelArgs(def: ExecutorDefinition, req: RoleExecutionRequest): string[] {
-  const model = resolveModel(def, req);
-  return model ? ["--model", model] : [];
 }
 
 function buildWorkerMcpSpecs(bundle: IsolatedWorkerBundle): WorkerMcpSpec[] {
@@ -107,7 +103,7 @@ export function buildCodexExecArgs(
   const profileName =
     options?.profileName ??
     syncCodexWorkerProfile({
-      profileBaseName: "vc-worker",
+      profileBaseName: DEFAULT_CODEX_WORKER_PROFILE_BASE,
       memories: false,
       omitSkillDescriptions: true,
       approvalPolicy: "never",
@@ -143,24 +139,6 @@ export function buildClaudeCliArgs(req: RoleExecutionRequest, def: ExecutorDefin
     },
   );
   return bundle.args;
-}
-
-export function buildGeminiCliArgs(req: RoleExecutionRequest, def: ExecutorDefinition): string[] {
-  const allowedMcps = [
-    ...(req.bundle.includeVideoCreatorMcp ? ["videocreator"] : []),
-    ...req.bundle.companionMcpIds,
-  ];
-  return [
-    "--prompt",
-    "Follow the task supplied on stdin.",
-    "--output-format",
-    "json",
-    // An explicit empty allowlist prevents inheriting host MCPs.
-    "--allowed-mcp-server-names",
-    allowedMcps.join(","),
-    ...modelArgs(def, req),
-    ...def.extraArgs,
-  ];
 }
 
 export function buildAgyCliArgs(req: RoleExecutionRequest, def: ExecutorDefinition): string[] {
@@ -492,7 +470,7 @@ interface PreparedCliExecution {
 }
 
 export abstract class CliAdapter implements IRoleExecutor {
-  abstract readonly kind: "codex_cli" | "claude_cli" | "gemini_cli" | "agy_cli";
+  abstract readonly kind: "codex_cli" | "claude_cli" | "agy_cli";
   protected abstract readonly defaultBinary: string;
   protected abstract buildArgs(req: RoleExecutionRequest, def: ExecutorDefinition): string[];
   protected abstract extract(stdout: string): unknown;
@@ -642,7 +620,7 @@ export class CodexCliAdapter extends CliAdapter {
   protected override prepareExecution(req: RoleExecutionRequest): PreparedCliExecution {
     const mcpSpecs = buildWorkerMcpSpecs(req.bundle);
     const synced = syncCodexWorkerProfile({
-      profileBaseName: "vc-worker",
+      profileBaseName: DEFAULT_CODEX_WORKER_PROFILE_BASE,
       memories: false,
       omitSkillDescriptions: true,
       approvalPolicy: "never",
@@ -671,31 +649,6 @@ export class ClaudeCodeCliAdapter extends CliAdapter {
   protected readonly buildArgs = buildClaudeCliArgs;
   protected extract(stdout: string): unknown {
     return jsonResponse(stdout, "result");
-  }
-}
-
-export class GeminiCliAdapter extends CliAdapter {
-  readonly kind = "gemini_cli";
-  protected readonly defaultBinary = "gemini";
-  protected readonly buildArgs = buildGeminiCliArgs;
-  protected extract(stdout: string): unknown {
-    return jsonResponse(stdout, "response");
-  }
-
-  protected setup(req: RoleExecutionRequest): void {
-    const settingsDir = path.join(req.bundle.workerDir, ".gemini");
-    fs.mkdirSync(settingsDir, { recursive: true });
-    const config = JSON.parse(fs.readFileSync(req.bundle.mcpConfigPath, "utf8")) as {
-      mcpServers?: Record<string, Record<string, unknown>>;
-    };
-    if (config.mcpServers?.videocreator) {
-      config.mcpServers.videocreator.excludeTools = orchestratorTools;
-    }
-    fs.writeFileSync(
-      path.join(settingsDir, "settings.json"),
-      JSON.stringify(config, null, 2),
-      "utf8",
-    );
   }
 }
 

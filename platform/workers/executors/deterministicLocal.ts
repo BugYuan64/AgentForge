@@ -1,12 +1,15 @@
 import { extractJsonObject, type RoleExecutorPlugin } from "../executorPlugin.js";
 
+const KIND = "deterministic_local";
+const MODEL = "deterministic-local";
+
 /**
  * Deterministic local fallback plugin.
  * Strictly declares `supportsMultimodal: false` so visual review hard gates
  * never mistake deterministic fallbacks for pixel-verified visual inspection.
  */
 export const deterministicLocalExecutorPlugin: RoleExecutorPlugin = {
-  kind: "deterministic_local",
+  kind: KIND,
   supportsMultimodal: false,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
@@ -32,15 +35,49 @@ export const deterministicLocalExecutorPlugin: RoleExecutorPlugin = {
     return null;
   },
 
+  listModels(def) {
+    return {
+      executorId: def.id,
+      kind: KIND,
+      available: true,
+      defaultModel: MODEL,
+      defaultModelSource: "builtin",
+      defaultEffort: "none",
+      defaultEffortSource: "builtin",
+      models: [{ id: MODEL, modelFamily: "deterministic", supportsMultimodal: false }],
+    };
+  },
+
+  validateModel(_def, modelId) {
+    const availableModels = [MODEL];
+    if (modelId !== MODEL) {
+      return {
+        ok: false,
+        supportsMultimodal: false,
+        detail: "The deterministic local executor only supports 'deterministic-local'.",
+        availableModels,
+      };
+    }
+    return {
+      ok: true,
+      normalizedModel: MODEL,
+      modelFamily: "deterministic",
+      supportsMultimodal: false,
+      detail: "Model 'deterministic-local' accepted by the deterministic local executor.",
+      availableModels,
+    };
+  },
+
   async probe() {
     return {
       available: true,
       status: "ready",
       detail: "Deterministic local fallback executor is always available.",
-      effectiveModel: "deterministic-local",
+      effectiveModel: MODEL,
       effectiveModelSource: "builtin",
       effectiveEffort: "none",
       effectiveEffortSource: "builtin",
+      availableModels: [MODEL],
     };
   },
 };

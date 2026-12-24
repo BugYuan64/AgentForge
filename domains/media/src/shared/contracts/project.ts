@@ -2,8 +2,11 @@ import { z } from "zod";
 import {
   CameraDirectionSchema,
   ColorDirectionSchema,
+  PromptBeatIntentSchema,
+  PromptShotScaleSchema,
   SceneDetailEnrichmentSchema,
   VideoCameraMoveSchema,
+  VideoVisualDriverSchema,
 } from "../../../../../platform/contracts/prompt.js";
 import { ProjectIdSchema, ShotIdSchema } from "./ids.js";
 import { StyleBibleSchema } from "./promptBlueprint.js";
@@ -44,68 +47,10 @@ export type TransitionType = z.infer<typeof TransitionTypeSchema>;
 export const TimingModeSchema = z.enum(["narration", "music_beats", "manual"]);
 export type TimingMode = z.infer<typeof TimingModeSchema>;
 
-export const ShotScaleSchema = normalizedEnum(
-  [
-    "extreme_wide",
-    "wide",
-    "medium_wide",
-    "medium",
-    "medium_close",
-    "closeup",
-    "extreme_closeup",
-    "top_down",
-  ],
-  {
-    close_up: "closeup",
-    cu: "closeup",
-    extreme_close_up: "extreme_closeup",
-    ecu: "extreme_closeup",
-    medium_closeup: "medium_close",
-    mcu: "medium_close",
-    ms: "medium",
-    medium_shot: "medium",
-    mws: "medium_wide",
-    ws: "wide",
-    long_shot: "wide",
-    full_shot: "wide",
-    ls: "wide",
-    ews: "extreme_wide",
-    establishing: "extreme_wide",
-    overhead: "top_down",
-    birds_eye: "top_down",
-  },
-);
+export const ShotScaleSchema = PromptShotScaleSchema;
 export type ShotScale = z.infer<typeof ShotScaleSchema>;
 
-export const BeatIntentSchema = normalizedEnum(
-  [
-    "hook",
-    "setup",
-    "establish",
-    "escalation",
-    "twist",
-    "freeze",
-    "breathe",
-    "silence",
-    "montage",
-    "drop",
-    "payoff",
-  ],
-  {
-    climax: "payoff",
-    peak: "payoff",
-    resolution: "payoff",
-    outro: "payoff",
-    intro: "hook",
-    opening: "hook",
-    build: "escalation",
-    rising: "escalation",
-    pause: "breathe",
-    rest: "breathe",
-    turn: "twist",
-    reveal: "twist",
-  },
-);
+export const BeatIntentSchema = PromptBeatIntentSchema;
 export type BeatIntent = z.infer<typeof BeatIntentSchema>;
 
 const SfxCueObjectSchema = z.object({
@@ -277,6 +222,7 @@ export type ShotImpactProfile = z.infer<typeof ShotImpactProfileSchema>;
 
 const CssColorValueSchema = z.string().min(3).max(48);
 
+/** Runtime Remotion theme overrides (accepts CSS color strings including #RRGGBB and rgba(); more permissive than ProposalThemeOverridesSchema). */
 export const ThemeOverridesSchema = z.object({
   bg: CssColorValueSchema.optional(),
   bgAlt: CssColorValueSchema.optional(),
@@ -304,15 +250,7 @@ export const ShotLayerPlanSchema = z.object({
 });
 export type ShotLayerPlan = z.infer<typeof ShotLayerPlanSchema>;
 
-export const VisualDriverSchema = z.enum([
-  "auto",
-  "diffusion_t2v",
-  "diffusion_i2v",
-  "diffusion_first_last",
-  "plate_animated",
-  "reference_guided_code",
-  "code_only",
-]);
+export const VisualDriverSchema = VideoVisualDriverSchema;
 export type VisualDriver = z.infer<typeof VisualDriverSchema>;
 
 const ShotBaseSchema = z.object({
@@ -381,7 +319,6 @@ export const StoryboardSchema = z
     category: VideoCategorySchema,
     theme: ThemeIdSchema.default("obsidian-editorial"),
     themeOverrides: ThemeOverridesSchema.optional(),
-    stylePackId: z.string().min(1).max(64).optional(),
     fps: z.number().int().min(15).max(60).default(30),
     width: z.number().int().min(320).max(3840).default(1920),
     height: z.number().int().min(320).max(3840).default(1080),
@@ -466,6 +403,12 @@ export const AssetRecordSchema = z.object({
   durationSec: z.number().nonnegative().optional(),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
+  sampleAspectRatio: z.string().optional(),
+  pixFmt: z.string().optional(),
+  colorSpace: z.string().optional(),
+  colorPrimaries: z.string().optional(),
+  colorTransfer: z.string().optional(),
+  diffusionProvenance: z.record(z.string(), z.unknown()).optional(),
   sourceUrl: z.string().optional(),
   derivedFromAssetId: z.string().min(1).max(64).optional(),
   editOperation: z.string().min(1).max(64).optional(),

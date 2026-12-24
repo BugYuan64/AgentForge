@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -12,24 +11,23 @@ import {
 import { ResourceDisabledError } from "../../../../platform/config/runtimeContext.js";
 import {
   CREATION_MODE_ADVISORY,
-  CreationProjectSchema,
   CreativeProposalBundleSchema,
   DirectorModeSchema,
+  evaluateProposalBundleRichness,
   MetaPromptBriefSchema,
-  PlanTaskRecordSchema,
+  PlatformSlotRoleSchema,
   PlatformVisualEvidenceBundleSchema,
   ProjectBibleSchema,
   type PromptRefInput,
   type PromptSpecInput,
   PromptSpecInputSchema,
   type ReferenceBindingRecord,
-  StylePackSpecSchema,
   TargetCapabilityDescriptorSchema,
-  UserStylePackSchema,
-  type VideoGenMode,
+  VideoResolutionSchema,
+  WorkerAllocationSlotSchema,
 } from "../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../platform/core/handoff.js";
-import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
+import { platformShortId } from "../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
 import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
@@ -37,15 +35,20 @@ import {
   dispatchPlatformDirector,
   dispatchPlatformVisualReview,
 } from "../../../../platform/orchestration/index.js";
-import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
+import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
+import { adaptPromptForTarget, compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
-  applyUserStylePack,
   buildMetaPromptExpansionContract,
   evaluateMetaPromptEnrichment,
   evaluatePromptGate,
 } from "../../../../platform/prompt/methodology.js";
 import { readDomainSkill } from "../../../../platform/skills/loader.js";
-import { PersistedWorkerJobManager } from "../../../../platform/workers/index.js";
+import {
+  buildRoleExecutionRoster,
+  listRoleModelCatalog,
+  PersistedWorkerJobManager,
+  switchRoleModel,
+} from "../../../../platform/workers/index.js";
 import "../drivers/index.js";
 import { captureUiPage, recordWebScene } from "../image/capture.js";
 import { analyzeAudioTrack, listAvailableTtsVoices, syncAudioTimeline } from "../shared/audio.js";
@@ -68,6 +71,7 @@ import { analyzeStoryboardDirection } from "../shared/directorAdvisories.js";
 import { computeDirectoryHash, shortId } from "../shared/hash.js";
 import {
   cropImageAsset,
+  extractAudioFromVideoAsset,
   extractVideoFrameAsset,
   sliceAudioAsset,
   transcribeAudioAssetAsr,
@@ -86,13 +90,12 @@ import {
   resolvePresetFile,
   searchPresets,
 } from "../shared/presetCatalog.js";
+import { applyShotPreset } from "../shared/productionPresets.js";
 import {
-  applyShotPreset,
-  renderImageTemplate,
-  renderManimScene,
-  renderShader,
-} from "../shared/productionPresets.js";
-import { compileStoryboardShotPrompts, styleBibleToProjectBible } from "../shared/promptBridge.js";
+  compileStoryboardShotPrompts,
+  styleBibleToProjectBible,
+  videoPromptSpecToCinematicBlueprint,
+} from "../shared/promptBridge.js";
 import { compilePromptBlueprint } from "../shared/promptCompiler/index.js";
 import {
   executeReferenceGenerationNode,
@@ -101,13 +104,16 @@ import {
   promoteReferenceToAsset,
   renderReferenceSheet,
 } from "../shared/reference.js";
+import { buildReplicationDraft } from "../shared/replicationDraft.js";
 import {
   importLibraryAsset,
   listPresetCatalogs,
   readResourceLibraryCatalog,
   searchResourceLibrary,
 } from "../shared/resourceLibrary.js";
+import { compareVideoSequences } from "../shared/sequenceCompare.js";
 import { defaultTtsProviderRegistry } from "../shared/ttsRegistry.js";
+import { analyzeReferenceVideo, loadReferenceBreakdown } from "../shared/videoBreakdown.js";
 import { compareShotWithReference } from "../shared/visualCompare.js";
 import { VideoWorkspace } from "../shared/workspace.js";
 import { runBatchRender } from "../video-code/batch.js";
@@ -124,12 +130,13 @@ import { ANIMATION_PRIMITIVES_CATALOG } from "../video-code/remotion/primitives/
 import { VideoRenderer } from "../video-code/renderer.js";
 import { ReportBuilder } from "../video-code/report.js";
 import { VideoDomainAdapter } from "../video-code/videoAdapter.js";
-import { VideoDomainWorkspaceHandler } from "../video-code/videoWorkspace.js";
+import { DiffusionJobLedger } from "../video-diffusion/jobLedger.js";
 import { VideoDiffusionDomainAdapter } from "../video-diffusion/videoDiffusionAdapter.js";
 import {
   describeVideoProviderCapabilities,
   routeShotVisualDriver,
 } from "../video-diffusion/videoGenProviders.js";
+import { createMediaProduceHandler } from "./handlers/produceHandlers.js";
 
 export interface MediaServerOptions {
   repoRoot: string;
@@ -248,7 +255,8 @@ export function createMediaHandlers(options: MediaServerOptions) {
     options.configPath ?? path.join(repoRoot, "domains/media/media.plugins.json"),
   );
   const skillsRoots = [
-    path.join(repoRoot, "domains/media/skills"),
+    path.join(repoRoot, "domains/media/skills/builtin"),
+    path.join(repoRoot, "domains/media/skills/styles"),
     path.join(repoRoot, "host/skills"),
   ];
   fs.mkdirSync(dataRoot, { recursive: true });
@@ -280,55 +288,16 @@ export function createMediaHandlers(options: MediaServerOptions) {
     // Allow isolated temp-dir tests without a registry file to start cleanly.
   }
 
-  const loadEnabledStylePack = (stylePackId?: string) => {
-    if (!stylePackId) return undefined;
-    const entry = readLegacyConfig().promptPacks.find((p) => p.id === stylePackId);
-    if (!entry) return undefined;
-    if (!entry.enabled) {
-      throw new ResourceDisabledError("promptPacks", stylePackId);
-    }
-    const target =
-      entry.source === "external_pack" && path.isAbsolute(entry.rootPath)
-        ? entry.rootPath
-        : resolveContainedPath(repoRoot, entry.rootPath);
-    const jsonFile = fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()
-      ? path.join(target, "pack.json")
-      : target;
-    if (!fs.existsSync(jsonFile)) return undefined;
-    const raw = JSON.parse(fs.readFileSync(jsonFile, "utf8").replace(/^\uFEFF/, ""));
-    const parsed = StylePackSpecSchema.safeParse(raw);
-    if (parsed.success) return parsed.data;
-    const userParsed = UserStylePackSchema.safeParse(raw);
-    return userParsed.success ? userParsed.data : undefined;
-  };
-
-  const resolveStylePackArg = (args: Record<string, unknown>, fallbackStylePackId?: string) => {
-    if (args.stylePack) {
-      const sp = StylePackSpecSchema.safeParse(args.stylePack);
-      if (sp.success) return sp.data;
-      return UserStylePackSchema.parse(args.stylePack);
-    }
-    const packId =
-      typeof args.stylePackId === "string" && args.stylePackId.trim()
-        ? args.stylePackId.trim()
-        : fallbackStylePackId;
-    return loadEnabledStylePack(packId);
-  };
-
   const evaluateProjectPromptGate = (
     projectId: string,
     mode: "strict" | "advisory",
     allowOverride = false,
   ) => {
     const project = workspace.loadProject(projectId);
-    const effectiveStylePack = loadEnabledStylePack(project.storyboard.stylePackId);
     const compiled = compileStoryboardShotPrompts(project.storyboard, {
       references: project.references,
-      stylePack: effectiveStylePack,
     });
-    const audit = evaluateMetaPromptEnrichment(compiled.spec, compiled.bible, {
-      stylePack: effectiveStylePack,
-    });
+    const audit = evaluateMetaPromptEnrichment(compiled.spec, compiled.bible);
     const gate = evaluatePromptGate(audit, { mode });
     if (mode === "strict" && !gate.passed && !allowOverride) {
       throw new Error(
@@ -350,7 +319,6 @@ export function createMediaHandlers(options: MediaServerOptions) {
       engines: config.engines,
       skills: config.skills,
       assetPacks: config.assetPacks,
-      promptPacks: config.promptPacks,
       workers: [
         { id: "orchestration", enabled: config.workers.enabled },
         ...Object.entries(config.workers.executors).map(([id, ex]) => ({
@@ -391,11 +359,6 @@ export function createMediaHandlers(options: MediaServerOptions) {
         enabled: p.enabled,
         priority: p.priority,
         categories: p.categories,
-      })),
-      promptPacks: config.promptPacks.map((p) => ({
-        id: p.id,
-        enabled: p.enabled,
-        priority: p.priority,
       })),
       enabledSkillCount: config.skills.filter((s) => s.enabled).length,
       totalSkillCount: config.skills.length,
@@ -441,6 +404,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
     dataRoot,
     getPluginRegistryConfig: readLegacyConfig,
   });
+  const activeDiffusionControllers = new Map<string, AbortController>();
 
   const handlers: Record<string, (args: Record<string, unknown>) => Promise<MediaToolOutcome>> = {
     media_env: async (args) => {
@@ -497,6 +461,57 @@ export function createMediaHandlers(options: MediaServerOptions) {
               args.probeMode === "live" || args.probeMode === "fast" ? args.probeMode : undefined,
           }),
         };
+      }
+      if (action === "list_models") {
+        return {
+          data: await listRoleModelCatalog({
+            repoRoot,
+            configPath: options.legacyPluginsConfigPath,
+            probeContext: {
+              probeMode: args.probeMode === "live" ? "live" : "fast",
+              probeAgyCatalog: args.probeMode === "live",
+            },
+          }),
+        };
+      }
+      if (action === "switch_model") {
+        const allocationSet = Array.isArray(args.allocationSet)
+          ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+          : undefined;
+        const effectiveScope =
+          args.scope === "executor" ||
+          args.scope === "role_candidate" ||
+          args.scope === "role_last_used" ||
+          args.scope === "worker_allocation_set"
+            ? args.scope
+            : allocationSet
+              ? "worker_allocation_set"
+              : args.role
+                ? "role_candidate"
+                : "executor";
+        const result = await switchRoleModel({
+          repoRoot,
+          configPath: options.legacyPluginsConfigPath,
+          target:
+            args.target === "base" || args.target === "local" || args.target === "auto"
+              ? args.target
+              : undefined,
+          request: {
+            scope: effectiveScope,
+            role: typeof args.role === "string" ? (args.role as any) : undefined,
+            candidateId: typeof args.candidateId === "string" ? args.candidateId : undefined,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            ...(effectiveScope === "worker_allocation_set"
+              ? { allocationSet }
+              : { model: String(args.model ?? "") }),
+            effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+            setAsLastUsed: typeof args.setAsLastUsed === "boolean" ? args.setAsLastUsed : undefined,
+            note: typeof args.note === "string" ? args.note : undefined,
+          },
+          probeContext: { probeMode: "live", probeAgyCatalog: true, forceRefresh: true },
+        });
+        if (result.ok) cachedOrchestrator = undefined;
+        return { data: result };
       }
       if (action === "configure") {
         cachedOrchestrator = undefined;
@@ -700,6 +715,32 @@ export function createMediaHandlers(options: MediaServerOptions) {
             ? args.creationMode
             : undefined;
         const blankCustom = args.blankCustom === true;
+        const proposalBundleId =
+          typeof args.proposalBundleId === "string" && args.proposalBundleId.trim()
+            ? args.proposalBundleId.trim()
+            : undefined;
+        const proposalOptionId =
+          typeof args.proposalOptionId === "string" && args.proposalOptionId.trim()
+            ? args.proposalOptionId.trim()
+            : undefined;
+        const savedBundle = proposalBundleId
+          ? store.getProposalBundle(proposalBundleId)
+          : undefined;
+        if (proposalBundleId && !savedBundle) {
+          throw new Error(`Proposal bundle '${proposalBundleId}' not found.`);
+        }
+        const selectedOption = savedBundle
+          ? savedBundle.bundle.proposals.find(
+              (option) => option.id === (proposalOptionId ?? savedBundle.selectedProposalId),
+            )
+          : undefined;
+        if (proposalOptionId && !selectedOption) {
+          throw new Error(
+            `Proposal option '${proposalOptionId}' not found in bundle '${proposalBundleId}'.`,
+          );
+        }
+        const inheritedTheme = selectedOption?.recommendedTheme;
+        const inheritedThemeOverrides = selectedOption?.themeOverrides;
         const created = workspace.createProject({
           id: requestedProjectId,
           projectDir: resolvedRoot.projectDir,
@@ -723,7 +764,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
                     ? "narrative_story"
                     : "product_promo",
           blankCustom,
-          theme: typeof args.theme === "string" ? (args.theme as any) : undefined,
+          theme: typeof args.theme === "string" ? (args.theme as any) : (inheritedTheme as any),
           aspect: typeof args.aspect === "string" ? (args.aspect as any) : undefined,
           fps: typeof args.fps === "number" ? args.fps : undefined,
           creationMode,
@@ -731,13 +772,21 @@ export function createMediaHandlers(options: MediaServerOptions) {
         });
         const customWidth = typeof args.width === "number" ? args.width : undefined;
         const customHeight = typeof args.height === "number" ? args.height : undefined;
-        const hasThemeOverrides = args.themeOverrides && typeof args.themeOverrides === "object";
+        const effectiveThemeOverrides =
+          args.themeOverrides && typeof args.themeOverrides === "object"
+            ? {
+                ...(inheritedThemeOverrides ?? {}),
+                ...(args.themeOverrides as Record<string, unknown>),
+              }
+            : inheritedThemeOverrides;
+        const hasThemeOverrides =
+          effectiveThemeOverrides && Object.keys(effectiveThemeOverrides).length > 0;
         if (customWidth !== undefined || customHeight !== undefined || hasThemeOverrides) {
           workspace.updateStoryboard(created.id, {
             ...created.storyboard,
             ...(customWidth !== undefined ? { width: customWidth } : {}),
             ...(customHeight !== undefined ? { height: customHeight } : {}),
-            ...(hasThemeOverrides ? { themeOverrides: args.themeOverrides as any } : {}),
+            ...(hasThemeOverrides ? { themeOverrides: effectiveThemeOverrides as any } : {}),
           });
         }
         const reloaded = workspace.loadProject(created.id);
@@ -745,6 +794,16 @@ export function createMediaHandlers(options: MediaServerOptions) {
           data: {
             projectKind,
             project: reloaded,
+            ...(selectedOption
+              ? {
+                  inheritedFromProposal: {
+                    bundleId: proposalBundleId,
+                    optionId: selectedOption.id,
+                    ...(inheritedTheme ? { recommendedTheme: inheritedTheme } : {}),
+                    ...(inheritedThemeOverrides ? { themeOverrides: inheritedThemeOverrides } : {}),
+                  },
+                }
+              : {}),
             ...(creationMode ? {} : { creationModeAdvisory: CREATION_MODE_ADVISORY }),
           },
         };
@@ -784,6 +843,9 @@ export function createMediaHandlers(options: MediaServerOptions) {
                 ? { supersededFinalRenders: args.supersededFinalRenders }
                 : {}),
               ...(typeof args.comparisons === "boolean" ? { comparisons: args.comparisons } : {}),
+              ...(typeof args.rejectedDraftClips === "boolean"
+                ? { rejectedDraftClips: args.rejectedDraftClips }
+                : {}),
               ...(typeof args.unusedAssets === "boolean"
                 ? { unusedAssets: args.unusedAssets }
                 : {}),
@@ -828,13 +890,24 @@ export function createMediaHandlers(options: MediaServerOptions) {
         );
         const domain = raw.domain === "image" ? "image" : "video";
         const bundle = CreativeProposalBundleSchema.parse({ ...raw, domain });
+        const richnessAudit = evaluateProposalBundleRichness(bundle);
+        if (args.strictRichness === true && !richnessAudit.passed) {
+          throw new Error(
+            `Media proposal bundle failed Phase-1 richness gate (score=${richnessAudit.score}/100): ${richnessAudit.warnings.join("; ")}`,
+          );
+        }
+        const saved = store.saveProposalBundle({
+          id: typeof args.bundleId === "string" ? args.bundleId : undefined,
+          projectId: String(args.projectId ?? "media-default"),
+          title: typeof args.title === "string" ? args.title : undefined,
+          bundle,
+        });
+        const roleExecutionRoster = buildRoleExecutionRoster({
+          repoRoot,
+          configPath: options.legacyPluginsConfigPath,
+        });
         return {
-          data: store.saveProposalBundle({
-            id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-            projectId: String(args.projectId ?? "media-default"),
-            title: typeof args.title === "string" ? args.title : undefined,
-            bundle,
-          }),
+          data: { ...saved, richnessAudit, roleExecutionRoster },
         };
       }
       if (action === "get") {
@@ -871,13 +944,18 @@ export function createMediaHandlers(options: MediaServerOptions) {
           mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
           brief: String(args.brief ?? args.notes ?? ""),
           userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+          candidateId: typeof args.candidateId === "string" ? args.candidateId : undefined,
           executorId: typeof args.executorId === "string" ? args.executorId : undefined,
           model: typeof args.model === "string" ? args.model : undefined,
           effort: typeof args.effort === "string" ? args.effort : undefined,
           skills: Array.isArray(args.skills)
             ? args.skills.filter((s): s is string => typeof s === "string")
             : undefined,
-          skillSearchRoots: ["host/skills", "domains/media/skills"],
+          skillSearchRoots: [
+            "host/skills",
+            "domains/media/skills/builtin",
+            "domains/media/skills/styles",
+          ],
           dryRun: args.dryRun === true,
         });
         return { data: directorResult };
@@ -898,6 +976,8 @@ export function createMediaHandlers(options: MediaServerOptions) {
             ? args.projectId.trim()
             : undefined;
         let lockedProposal: Record<string, unknown> | undefined;
+        let lockedPreservedConstraints: string[] = [];
+        let lockedRichNotes: string | undefined;
         if (projectIdStr) {
           const lockedBundle = store
             .listProposalBundles({ projectId: projectIdStr })
@@ -911,28 +991,91 @@ export function createMediaHandlers(options: MediaServerOptions) {
                 bundleId: lockedBundle.id,
                 selectedProposalId: lockedBundle.selectedProposalId,
                 title: option.title,
+                thematicLens: option.thematicLens,
                 styleDirection: option.styleDirection,
                 visualWorld: option.visualWorld,
+                lookAndCraft: option.lookAndCraft,
+                cinematography: option.cinematography,
+                audioDirection: option.audioDirection,
+                flowStructure: option.flowStructure,
+                userIntentAnchor: lockedBundle.bundle.userIntentAnchor,
+                preservedUserConstraints: option.preservedUserConstraints,
+                creativeExpansions: option.creativeExpansions,
+                roleModelPlan: option.roleModelPlan ?? lockedBundle.bundle.roleModelPlan,
+                ...(lockedBundle.selectionNotes
+                  ? { selectionNotes: lockedBundle.selectionNotes }
+                  : {}),
               };
+              lockedPreservedConstraints = [
+                ...new Set([
+                  ...(lockedBundle.bundle.userIntentAnchor?.preservedConstraints ?? []),
+                  ...(option.preservedUserConstraints ?? []),
+                ]),
+              ];
+              const noteParts: string[] = [
+                `Locked direction '${option.title}': ${option.styleDirection}`,
+              ];
+              if (option.thematicLens) noteParts.push(`Thematic lens: ${option.thematicLens}`);
+              if (option.visualWorld?.medium) {
+                noteParts.push(`Visual medium: ${option.visualWorld.medium}`);
+              }
+              if (option.visualWorld?.typographyVoice) {
+                noteParts.push(`Typography: ${option.visualWorld.typographyVoice}`);
+              }
+              if (option.lookAndCraft?.microSurface) {
+                noteParts.push(`Micro-surface: ${option.lookAndCraft.microSurface}`);
+              }
+              if (option.lookAndCraft?.lightingArchitecture) {
+                noteParts.push(`Lighting: ${option.lookAndCraft.lightingArchitecture}`);
+              }
+              if (option.lookAndCraft?.colorArc) {
+                noteParts.push(`Color arc: ${option.lookAndCraft.colorArc}`);
+              }
+              if (option.cinematography?.shotScaleMix || option.cinematography?.cameraLanguage) {
+                noteParts.push(
+                  `Cinematography: ${[option.cinematography.shotScaleMix, option.cinematography.cameraLanguage, option.cinematography.opticalLook, option.cinematography.pacingAndMotion].filter(Boolean).join("; ")}`,
+                );
+              }
+              if (option.audioDirection?.musicRole || option.audioDirection?.climaxSoundDesign) {
+                noteParts.push(
+                  `Audio: ${[option.audioDirection.musicRole, option.audioDirection.climaxSoundDesign, option.audioDirection.narrationBalance].filter(Boolean).join("; ")}`,
+                );
+              }
+              if (option.flowStructure.length > 0) {
+                noteParts.push(`Flow: ${option.flowStructure.join(" -> ")}`);
+              }
+              if (lockedBundle.selectionNotes) {
+                noteParts.push(`User selection notes: ${lockedBundle.selectionNotes}`);
+              }
+              lockedRichNotes = noteParts.join("\n").slice(0, 4000);
             }
           }
         }
-        const seededBrief =
-          lockedProposal && !rawBrief.userStyleNotes
-            ? {
-                ...rawBrief,
-                userStyleNotes: `Locked direction '${String(lockedProposal.title)}': ${String(lockedProposal.styleDirection ?? "")}`,
-              }
-            : rawBrief;
+        const existingConstraints = Array.isArray(rawBrief.preservedConstraints)
+          ? rawBrief.preservedConstraints.filter((c): c is string => typeof c === "string")
+          : [];
+        const mergedPreserved = [
+          ...new Set([...existingConstraints, ...lockedPreservedConstraints]),
+        ];
+        const seededBrief = lockedProposal
+          ? {
+              ...rawBrief,
+              ...(!rawBrief.userStyleNotes && lockedRichNotes
+                ? { userStyleNotes: lockedRichNotes }
+                : {}),
+              ...(mergedPreserved.length > 0 ? { preservedConstraints: mergedPreserved } : {}),
+            }
+          : rawBrief;
         const brief = MetaPromptBriefSchema.parse(seededBrief);
-        const fallbackPackId =
-          projectIdStr && workspace.projectExists(projectIdStr)
-            ? workspace.loadProject(projectIdStr).storyboard.stylePackId
-            : undefined;
-        const pack = resolveStylePackArg(args, fallbackPackId);
-        const contract = buildMetaPromptExpansionContract(brief, pack);
+        const contract = buildMetaPromptExpansionContract(brief);
+        const roleExecutionRoster = buildRoleExecutionRoster({
+          repoRoot,
+          configPath: options.legacyPluginsConfigPath,
+        });
         return {
-          data: lockedProposal ? { ...contract, lockedProposal } : contract,
+          data: lockedProposal
+            ? { ...contract, lockedProposal, roleExecutionRoster }
+            : { ...contract, roleExecutionRoster },
         };
       }
       if (action === "list") {
@@ -951,9 +1094,18 @@ export function createMediaHandlers(options: MediaServerOptions) {
         return { data: found };
       }
       if (action === "compile_blueprint") {
-        const blueprint = PromptBlueprintInputSchema.parse(
-          loadJsonArg(args.blueprint, args.blueprintFilePath, "blueprint"),
-        );
+        const rawBlueprint = loadJsonArg(args.blueprint, args.blueprintFilePath, "blueprint");
+        const blueprintInput =
+          rawBlueprint &&
+          typeof rawBlueprint === "object" &&
+          !Array.isArray(rawBlueprint) &&
+          typeof args.includeExamplePacks === "boolean"
+            ? {
+                ...(rawBlueprint as Record<string, unknown>),
+                includeExamplePacks: args.includeExamplePacks,
+              }
+            : rawBlueprint;
+        const blueprint = PromptBlueprintInputSchema.parse(blueprintInput);
         const styleBible =
           typeof args.projectId === "string" && args.inheritStyleBible !== false
             ? workspace.loadProject(args.projectId).storyboard.styleBible
@@ -965,7 +1117,6 @@ export function createMediaHandlers(options: MediaServerOptions) {
       if (action === "compile_storyboard") {
         const project = workspace.loadProject(String(args.projectId ?? ""));
         const videoProviders = readLegacyConfig().videoProviders;
-        const effectiveStylePack = resolveStylePackArg(args, project.storyboard.stylePackId);
         let storyboardTarget = args.target
           ? TargetCapabilityDescriptorSchema.parse(args.target)
           : undefined;
@@ -984,14 +1135,13 @@ export function createMediaHandlers(options: MediaServerOptions) {
             typeof args.defaultVisualDriver === "string"
               ? (args.defaultVisualDriver as any)
               : undefined,
-          stylePack: effectiveStylePack,
           target: storyboardTarget,
         });
         const routing = compiled.spec.shots.map((shot) =>
           routeShotVisualDriver(shot, videoProviders),
         );
+        const routeByShotId = new Map(routing.map((item) => [item.shotId, item]));
         const enrichmentAudit = evaluateMetaPromptEnrichment(compiled.spec, compiled.bible, {
-          stylePack: effectiveStylePack,
           requirePerSceneReference: args.requirePerSceneReference !== false,
           allowCodeOnlyExemption: args.allowCodeOnlyExemption !== false,
         });
@@ -1003,22 +1153,141 @@ export function createMediaHandlers(options: MediaServerOptions) {
             `Prompt gate blocked storyboard '${project.id}' (overall=${gate.overallScore}/${gate.minOverallScore}, blockingDimensions=[${gate.blockingDimensions.join(", ")}]): ${gate.blockers.join("; ")} (enrich the storyboard or pass gateMode='advisory' / allowGateOverride=true).`,
           );
         }
+        const shotSpecById = new Map(compiled.spec.shots.map((s) => [s.id, s]));
+        const combinedAntiDrift = [
+          ...new Set([
+            ...(compiled.spec.antiDriftNegatives ?? []),
+            ...(compiled.bible?.antiDriftNegatives ?? []),
+            ...(project.storyboard.antiDriftNegatives ?? []),
+            ...(project.storyboard.styleBible?.antiDriftNegatives ?? []),
+          ]),
+        ];
+        const diffusionShots: Record<string, Record<string, unknown>> = {};
+        const routedShotEntries = Object.fromEntries(
+          compiled.shotPackages.map((entry) => {
+            const shotSpec = shotSpecById.get(entry.shotId);
+            const decision = routeByShotId.get(entry.shotId);
+            const resolvedDriver = decision?.resolvedDriver ?? "plate_animated";
+            const isDiffusion = resolvedDriver.startsWith("diffusion_");
+            if (isDiffusion && shotSpec) {
+              const targetDescriptor =
+                storyboardTarget ??
+                (decision?.providerId
+                  ? (() => {
+                      const provider = videoProviders.find((p) => p.id === decision.providerId);
+                      return provider ? describeVideoProviderCapabilities(provider) : undefined;
+                    })()
+                  : undefined);
+              const targetModelMode =
+                resolvedDriver === "diffusion_first_last"
+                  ? "first_last_frame"
+                  : resolvedDriver === "diffusion_full_ref"
+                    ? "full_ref"
+                    : resolvedDriver === "diffusion_t2v"
+                      ? "text_to_video"
+                      : "single_i2v";
+              const singleShotSpec = {
+                ...compiled.spec,
+                title: shotSpec.title,
+                totalDurationSec: shotSpec.durationSec,
+                shots: [{ ...shotSpec, startSec: 0 }],
+              };
+              const blueprint = videoPromptSpecToCinematicBlueprint(
+                singleShotSpec,
+                compiled.bible,
+                { targetModelMode },
+              );
+              const trackB = compilePromptBlueprint(blueprint, {
+                repoRoot,
+                styleBible: project.storyboard.styleBible,
+              });
+              const adapted = targetDescriptor
+                ? adaptPromptForTarget(
+                    {
+                      ...entry.compiled,
+                      positivePrompt: trackB.prompt,
+                      negativePrompt: trackB.negativePrompt,
+                    },
+                    targetDescriptor,
+                  )
+                : {
+                    ...entry.compiled,
+                    positivePrompt: trackB.prompt,
+                    negativePrompt: trackB.negativePrompt,
+                  };
+              const diffusionPackage = {
+                track: "cinematic_motion" as const,
+                providerId: decision?.providerId ?? targetDescriptor?.providerId,
+                videoMode: decision?.videoMode,
+                targetModelMode,
+                positivePrompt: adapted.positivePrompt,
+                negativePrompt: adapted.negativePrompt,
+                referenceBindings: adapted.referenceBindings,
+                adaptationsApplied: adapted.adaptationsApplied,
+                lintIssues: trackB.lintIssues,
+                executionTokens: entry.compiled.executionTokens
+                  ? {
+                      forDiffusion: entry.compiled.executionTokens.forDiffusion,
+                      forVisualReviewer: entry.compiled.executionTokens.forVisualReviewer,
+                    }
+                  : undefined,
+              };
+              diffusionShots[entry.shotId] = diffusionPackage;
+              return [
+                entry.shotId,
+                {
+                  route: "video_diffusion" as const,
+                  visualDriver: entry.visualDriver,
+                  resolvedDriver,
+                  positivePrompt: diffusionPackage.positivePrompt,
+                  negativePrompt: diffusionPackage.negativePrompt,
+                  ...(diffusionPackage.executionTokens
+                    ? { executionTokens: diffusionPackage.executionTokens }
+                    : {}),
+                  diffusionPackage,
+                  ...(shotSpec.handoff ? { handoff: shotSpec.handoff } : {}),
+                },
+              ];
+            }
+            const codePackage = {
+              positivePrompt: entry.compiled.positivePrompt,
+              ...(entry.compiled.executionTokens
+                ? {
+                    executionTokens: {
+                      forRemotion: entry.compiled.executionTokens.forRemotion,
+                      forVisualReviewer: entry.compiled.executionTokens.forVisualReviewer,
+                    },
+                  }
+                : {}),
+              ...(shotSpec?.handoff ? { handoff: shotSpec.handoff } : {}),
+              ...(shotSpec?.subtitlePolicy ? { subtitlePolicy: shotSpec.subtitlePolicy } : {}),
+            };
+            return [
+              entry.shotId,
+              {
+                route: "video_code" as const,
+                visualDriver: entry.visualDriver,
+                resolvedDriver,
+                positivePrompt: entry.compiled.positivePrompt,
+                negativePrompt: entry.compiled.negativePrompt,
+                ...(codePackage.executionTokens
+                  ? { executionTokens: codePackage.executionTokens }
+                  : {}),
+                codePackage,
+                ...(shotSpec?.handoff ? { handoff: shotSpec.handoff } : {}),
+              },
+            ];
+          }),
+        );
         let persistedCompiledPath: string | undefined;
+        let persistedDiffusionShotsPath: string | undefined;
         if (args.persist !== false) {
           const { projectDir } = workspace.getProjectPaths(project.id);
           const targetFile = resolveContainedPath(projectDir, "prompts/compiled-storyboard.json");
           fs.mkdirSync(path.dirname(targetFile), { recursive: true });
-          const shotSpecById = new Map(compiled.spec.shots.map((s) => [s.id, s]));
-          const combinedAntiDrift = [
-            ...new Set([
-              ...(compiled.spec.antiDriftNegatives ?? []),
-              ...(compiled.bible?.antiDriftNegatives ?? []),
-              ...(project.storyboard.antiDriftNegatives ?? []),
-              ...(project.storyboard.styleBible?.antiDriftNegatives ?? []),
-            ]),
-          ];
+          const compiledAt = new Date().toISOString();
           const persistedPayload = {
-            compiledAt: new Date().toISOString(),
+            compiledAt,
             gate,
             enrichmentAudit,
             bible: compiled.bible,
@@ -1026,23 +1295,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
               ? { executionTokens: compiled.storyboardPackage.executionTokens }
               : {}),
             ...(combinedAntiDrift.length > 0 ? { antiDriftNegatives: combinedAntiDrift } : {}),
-            shots: Object.fromEntries(
-              compiled.shotPackages.map((entry) => {
-                const shotSpec = shotSpecById.get(entry.shotId);
-                return [
-                  entry.shotId,
-                  {
-                    visualDriver: entry.visualDriver,
-                    positivePrompt: entry.compiled.positivePrompt,
-                    negativePrompt: entry.compiled.negativePrompt,
-                    ...(entry.compiled.executionTokens
-                      ? { executionTokens: entry.compiled.executionTokens }
-                      : {}),
-                    ...(shotSpec?.handoff ? { handoff: shotSpec.handoff } : {}),
-                  },
-                ];
-              }),
-            ),
+            shots: routedShotEntries,
           };
           fs.writeFileSync(targetFile, `${JSON.stringify(persistedPayload, null, 2)}\n`, "utf8");
           const specFile = resolveContainedPath(projectDir, "prompts/compiled-spec.json");
@@ -1050,7 +1303,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
             specFile,
             `${JSON.stringify(
               {
-                compiledAt: persistedPayload.compiledAt,
+                compiledAt,
                 domain: "video",
                 projectId: project.id,
                 gate,
@@ -1070,28 +1323,43 @@ export function createMediaHandlers(options: MediaServerOptions) {
             "utf8",
           );
           persistedCompiledPath = targetFile;
+          if (Object.keys(diffusionShots).length > 0) {
+            persistedDiffusionShotsPath = resolveContainedPath(
+              projectDir,
+              "prompts/compiled-diffusion-shots.json",
+            );
+            fs.writeFileSync(
+              persistedDiffusionShotsPath,
+              `${JSON.stringify(
+                {
+                  compiledAt,
+                  projectId: project.id,
+                  track: "cinematic_motion",
+                  shots: diffusionShots,
+                },
+                null,
+                2,
+              )}\n`,
+              "utf8",
+            );
+          }
         }
         return {
           data: {
             ...compiled,
             routing,
+            routedShots: routedShotEntries,
             enrichmentAudit,
             audit: enrichmentAudit,
             gate,
             ...(persistedCompiledPath ? { persistedCompiledPath } : {}),
-            ...(effectiveStylePack ? { appliedStylePackId: effectiveStylePack.id } : {}),
+            ...(persistedDiffusionShotsPath ? { persistedDiffusionShotsPath } : {}),
           },
         };
       }
 
       const spec = PromptSpecInputSchema.parse(loadJsonArg(args.spec, args.specFilePath, "spec"));
-      const fallbackStylePackId =
-        typeof args.projectId === "string" && workspace.projectExists(args.projectId.trim())
-          ? workspace.loadProject(args.projectId.trim()).storyboard.stylePackId
-          : undefined;
-      const pack = resolveStylePackArg(args, fallbackStylePackId);
-      const baseBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
-      const effectiveBible = pack ? applyUserStylePack(baseBible, pack) : baseBible;
+      const effectiveBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
       let effectiveTarget = args.target
         ? TargetCapabilityDescriptorSchema.parse(args.target)
         : undefined;
@@ -1107,7 +1375,6 @@ export function createMediaHandlers(options: MediaServerOptions) {
 
       if (action === "evaluate") {
         const audit = evaluateMetaPromptEnrichment(spec, effectiveBible, {
-          stylePack: pack,
           requirePerSceneReference: args.requirePerSceneReference !== false,
           allowCodeOnlyExemption: args.allowCodeOnlyExemption !== false,
         });
@@ -1131,7 +1398,6 @@ export function createMediaHandlers(options: MediaServerOptions) {
           target: effectiveTarget,
         });
         const audit = evaluateMetaPromptEnrichment(spec, effectiveBible, {
-          stylePack: pack,
           requirePerSceneReference: args.requirePerSceneReference !== false,
           allowCodeOnlyExemption: args.allowCodeOnlyExemption !== false,
         });
@@ -1262,8 +1528,11 @@ export function createMediaHandlers(options: MediaServerOptions) {
                 directorAdvisories: project
                   ? analyzeStoryboardDirection(parsed.data, {
                       projectReferences: project.references,
+                      videoProviders: readLegacyConfig().videoProviders,
                     })
-                  : analyzeStoryboardDirection(parsed.data),
+                  : analyzeStoryboardDirection(parsed.data, {
+                      videoProviders: readLegacyConfig().videoProviders,
+                    }),
               }
             : { ok: false, issues: parsed.error.issues },
         };
@@ -1435,10 +1704,24 @@ export function createMediaHandlers(options: MediaServerOptions) {
         });
         return { data: result };
       }
+      if (action === "extract_audio") {
+        const result = await extractAudioFromVideoAsset(workspace, projectId, {
+          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
+          format: args.format === "mp3" ? "mp3" : "wav",
+          sampleRate: typeof args.sampleRate === "number" ? args.sampleRate : undefined,
+          channels: args.channels === 2 ? 2 : args.channels === 1 ? 1 : undefined,
+          startSec: typeof args.startSec === "number" ? args.startSec : undefined,
+          endSec: typeof args.endSec === "number" ? args.endSec : undefined,
+          durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
+          assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return { data: result };
+      }
       if (action === "extract_frame") {
         const result = await extractVideoFrameAsset(workspace, projectId, {
           sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
           timestampSec: typeof args.timestampSec === "number" ? args.timestampSec : undefined,
+          fromEndSec: typeof args.fromEndSec === "number" ? args.fromEndSec : undefined,
           frame: typeof args.frame === "number" ? args.frame : undefined,
           fps: typeof args.fps === "number" ? args.fps : undefined,
           cropRect: args.cropRect as any,
@@ -1499,7 +1782,39 @@ export function createMediaHandlers(options: MediaServerOptions) {
             responseFormat,
             repoRoot,
           });
-        const ttsProvider = ttsToolId ? buildProvider(ttsToolId) : undefined;
+        let ttsProvider = ttsToolId ? buildProvider(ttsToolId) : undefined;
+        if (!ttsProvider && args.generateMissingForNarration === true) {
+          const preferredIds = ["kokoro-local", "edge-tts", "openai-tts"];
+          const enabledReal = preferredIds.find((candidateId) => {
+            const slot = reg.audioTools.find((t) => t.id === candidateId && t.enabled);
+            if (!slot) return false;
+            try {
+              const driver = defaultToolDriverRegistry.get(candidateId);
+              if (!driver) return false;
+              const probe = driver.probe(
+                {
+                  id: slot.id,
+                  enabled: slot.enabled,
+                  command: slot.command,
+                  args: slot.args,
+                  probeArgs: slot.probeArgs,
+                  env: slot.env,
+                },
+                { repoRoot },
+              );
+              return !(probe instanceof Promise) && probe.available;
+            } catch {
+              return false;
+            }
+          });
+          if (enabledReal) {
+            try {
+              ttsProvider = buildProvider(enabledReal);
+            } catch {
+              // Fall back cleanly if provider construction fails in offline environments.
+            }
+          }
+        }
         let resolvedBeatFrames = Array.isArray(args.beatFrames)
           ? (args.beatFrames as number[])
           : undefined;
@@ -1587,19 +1902,13 @@ export function createMediaHandlers(options: MediaServerOptions) {
             ? PromptSpecInputSchema.parse(args.promptSpec)
             : saved!.spec;
           const project = workspace.loadProject(projectId);
-          const effectiveStylePack = args.stylePack
-            ? UserStylePackSchema.parse(args.stylePack)
-            : loadEnabledStylePack(project.storyboard.stylePackId);
-          const baseBible =
+          const effectiveBible =
             saved?.bible ??
             (args.inheritStyleBible !== false
               ? styleBibleToProjectBible(project.storyboard.styleBible, {
                   category: project.storyboard.category,
                 })
               : undefined);
-          const effectiveBible = effectiveStylePack
-            ? applyUserStylePack(baseBible, effectiveStylePack)
-            : baseBible;
           const compiled = compilePromptSpec(rawSpec, { bible: effectiveBible });
           const errors = compiled.lintIssues.filter((issue) => issue.severity === "error");
           if (errors.length > 0 && args.allowLintErrors !== true) {
@@ -1821,6 +2130,107 @@ export function createMediaHandlers(options: MediaServerOptions) {
           }),
         };
       }
+      if (action === "analyze_video") {
+        const res = await analyzeReferenceVideo(workspace, projectId, {
+          sourceAssetId:
+            typeof args.sourceAssetId === "string"
+              ? args.sourceAssetId
+              : typeof args.assetId === "string"
+                ? args.assetId
+                : undefined,
+          sourcePath: typeof args.sourcePath === "string" ? args.sourcePath : undefined,
+          sceneThreshold: typeof args.sceneThreshold === "number" ? args.sceneThreshold : undefined,
+          minSegmentSec: typeof args.minSegmentSec === "number" ? args.minSegmentSec : undefined,
+          maxSegments: typeof args.maxSegments === "number" ? args.maxSegments : undefined,
+          analyzeAudio: args.analyzeAudio !== false,
+          runAsr: args.runAsr === true,
+          asrModel: typeof args.asrModel === "string" ? args.asrModel : undefined,
+          asrLanguage: typeof args.asrLanguage === "string" ? args.asrLanguage : undefined,
+          repoRoot,
+          breakdownId: typeof args.breakdownId === "string" ? args.breakdownId : undefined,
+        });
+        return {
+          data: res,
+          inlineImages:
+            args.returnImage !== false && fs.existsSync(res.contactSheetPath)
+              ? [{ path: res.contactSheetPath, mimeType: "image/png" }]
+              : undefined,
+        };
+      }
+      if (action === "build_replication_draft") {
+        const breakdown = loadReferenceBreakdown(
+          workspace,
+          projectId,
+          typeof args.breakdownId === "string" ? args.breakdownId : undefined,
+        );
+        const mode =
+          args.mode === "code" || args.mode === "diffusion" || args.mode === "hybrid"
+            ? args.mode
+            : "hybrid";
+        const draft = await buildReplicationDraft(workspace, projectId, breakdown, {
+          breakdownId: breakdown.breakdownId,
+          mode,
+          title: typeof args.title === "string" ? args.title : undefined,
+          aspectPreset:
+            args.aspectPreset === "16:9" ||
+            args.aspectPreset === "9:16" ||
+            args.aspectPreset === "1:1"
+              ? args.aspectPreset
+              : undefined,
+          targetFps: typeof args.targetFps === "number" ? args.targetFps : undefined,
+          targetDurationScale:
+            typeof args.targetDurationScale === "number" ? args.targetDurationScale : undefined,
+          snapToBeats: args.snapToBeats === true,
+          autoSlicePacingVideos: args.autoSlicePacingVideos !== false,
+          registerReferences: args.registerReferences !== false,
+          providerId: typeof args.providerId === "string" ? args.providerId : undefined,
+          segmentAnnotations: Array.isArray(args.segmentAnnotations)
+            ? (args.segmentAnnotations as any[])
+            : undefined,
+          applyToStoryboard: args.applyToStoryboard === true,
+        });
+        return { data: draft };
+      }
+      if (action === "compare_video") {
+        const breakdown =
+          typeof args.breakdownId === "string" && args.breakdownId.trim()
+            ? loadReferenceBreakdown(workspace, projectId, args.breakdownId)
+            : typeof args.referencePath !== "string" && typeof args.sourcePath !== "string"
+              ? loadReferenceBreakdown(workspace, projectId)
+              : undefined;
+        const candidatePath =
+          typeof args.candidatePath === "string" && args.candidatePath.trim()
+            ? path.resolve(args.candidatePath)
+            : typeof args.candidateAssetId === "string" && args.candidateAssetId.trim()
+              ? workspace.resolveAssetAbsolutePath(projectId, args.candidateAssetId.trim())
+              : "";
+        if (!candidatePath) {
+          throw new Error(
+            "reference_manage(compare_video) requires 'candidatePath' or 'candidateAssetId'.",
+          );
+        }
+        const projectPaths = workspace.getProjectPaths(projectId);
+        const report = await compareVideoSequences({
+          breakdown,
+          referenceVideoPath:
+            typeof args.referencePath === "string"
+              ? args.referencePath
+              : typeof args.sourcePath === "string"
+                ? args.sourcePath
+                : undefined,
+          candidateVideoPath: candidatePath,
+          outputDir: path.join(projectPaths.comparisonsDir, "sequences"),
+          sampleCount: typeof args.sampleCount === "number" ? args.sampleCount : undefined,
+          sceneThreshold: typeof args.sceneThreshold === "number" ? args.sceneThreshold : undefined,
+        });
+        return {
+          data: report,
+          inlineImages:
+            args.returnImage !== false && fs.existsSync(report.comparisonStripPath)
+              ? [{ path: report.comparisonStripPath, mimeType: "image/png" }]
+              : undefined,
+        };
+      }
       throw new Error(`Unknown reference_manage action '${action}'`);
     },
 
@@ -1842,347 +2252,16 @@ export function createMediaHandlers(options: MediaServerOptions) {
       throw new Error(`Unknown web_capture action '${action}'`);
     },
 
-    media_produce: async (args) => {
-      const action = String(args.action ?? "image_template");
-      const projectId = String(args.projectId ?? "");
-      if (action === "image_template") {
-        const res = await renderImageTemplate(workspace, repoRoot, projectId, {
-          presetId: String(args.presetId ?? "launch-orbit"),
-          props: args.props as Record<string, string> | undefined,
-          imageAssetId: typeof args.imageAssetId === "string" ? args.imageAssetId : undefined,
-          fontId: typeof args.fontId === "string" ? args.fontId : undefined,
-          assetId: typeof args.assetId === "string" ? args.assetId : undefined,
-        });
-        const abs = workspace.resolveAssetAbsolutePath(projectId, res.asset.id);
-        return {
-          data: res,
-          inlineImages:
-            args.returnImage !== false ? [{ path: abs, mimeType: "image/png" }] : undefined,
-        };
-      }
-      if (action === "shader") {
-        const res = await renderShader(workspace, repoRoot, projectId, args as any);
-        const abs = workspace.resolveAssetAbsolutePath(projectId, res.asset.id);
-        return {
-          data: res,
-          inlineImages:
-            args.returnImage !== false && res.asset.kind === "image" && fs.existsSync(abs)
-              ? [{ path: abs, mimeType: "image/png" }]
-              : undefined,
-        };
-      }
-      if (action === "manim") {
-        return { data: await renderManimScene(workspace, repoRoot, projectId, args as any) };
-      }
-      if (action === "diffusion_video") {
-        const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-media-diff-"));
-        const inputsDir = path.join(workDir, "inputs");
-        const stagingDir = path.join(workDir, "staging");
-        fs.mkdirSync(inputsDir, { recursive: true });
-        fs.mkdirSync(stagingDir, { recursive: true });
-        try {
-          const inputArtifacts: Record<string, any> = {};
-          if (args.referencePaths && typeof args.referencePaths === "object") {
-            for (const [role, src] of Object.entries(
-              args.referencePaths as Record<string, string>,
-            )) {
-              const abs = path.resolve(src);
-              const dest = path.join(inputsDir, path.basename(abs));
-              fs.copyFileSync(abs, dest);
-              inputArtifacts[role] = {
-                artifactId: platformShortId("art"),
-                kind: "image_png",
-                filename: path.basename(abs),
-                sha256: sha256FileStream(dest).sha256,
-                stagedInputPath: dest,
-                metadata: {},
-              };
-            }
-          }
-          const now = new Date().toISOString();
-          const project = CreationProjectSchema.parse({
-            id: projectId || "media-direct",
-            name: "Diffusion Video Direct",
-            goal: "Direct diffusion video generation",
-            workspaceKinds: ["video"],
-            createdAt: now,
-            updatedAt: now,
-          });
-          let effectiveDiffPrompt = typeof args.prompt === "string" ? args.prompt : "";
-          let effectiveDiffNegative =
-            typeof args.negativePrompt === "string" ? args.negativePrompt : undefined;
-          const configuredVideoProviders = readLegacyConfig().videoProviders;
-          const activeVideoProvider =
-            typeof args.providerId === "string"
-              ? configuredVideoProviders.find((p) => p.id === args.providerId)
-              : undefined;
-          const diffTarget = activeVideoProvider
-            ? describeVideoProviderCapabilities(activeVideoProvider)
-            : undefined;
-          if (
-            !effectiveDiffPrompt.trim() &&
-            (args.promptSpec || typeof args.promptSpecId === "string")
-          ) {
-            const saved =
-              typeof args.promptSpecId === "string"
-                ? store.getPromptSpec(args.promptSpecId)
-                : undefined;
-            if (typeof args.promptSpecId === "string" && !saved) {
-              throw new Error(`Unknown prompt spec '${args.promptSpecId}'.`);
-            }
-            const rawSpec = args.promptSpec
-              ? PromptSpecInputSchema.parse(args.promptSpec)
-              : saved!.spec;
-            const pack = resolveStylePackArg(
-              args,
-              projectId && workspace.projectExists(projectId)
-                ? workspace.loadProject(projectId).storyboard.stylePackId
-                : undefined,
-            );
-            const baseBible =
-              saved?.bible ??
-              (projectId && workspace.projectExists(projectId)
-                ? styleBibleToProjectBible(workspace.loadProject(projectId).storyboard.styleBible)
-                : undefined);
-            const effectiveBible = pack ? applyUserStylePack(baseBible, pack) : baseBible;
-            const compiled = compilePromptSpec(rawSpec, {
-              bible: effectiveBible,
-              target: diffTarget,
-            });
-            const directives =
-              compiled.executionTokens?.forDiffusion?.conciseStyleDirectives?.filter(Boolean) ?? [];
-            effectiveDiffPrompt =
-              directives.length > 0
-                ? `${compiled.positivePrompt}\nStyle directives: ${directives.join(", ")}`
-                : compiled.positivePrompt;
-            const mergedNeg = [
-              ...new Set(
-                [
-                  effectiveDiffNegative,
-                  compiled.negativePrompt,
-                  ...(compiled.executionTokens?.forDiffusion?.antiDriftNegatives ?? []),
-                ].filter((s): s is string => typeof s === "string" && s.trim().length > 0),
-              ),
-            ];
-            effectiveDiffNegative = mergedNeg.length > 0 ? mergedNeg.join(", ") : undefined;
-          } else if (
-            !effectiveDiffPrompt.trim() &&
-            projectId &&
-            workspace.projectExists(projectId) &&
-            typeof args.shotId === "string"
-          ) {
-            try {
-              const compiledSbPath = resolveContainedPath(
-                workspace.getProjectPaths(projectId).projectDir,
-                "prompts/compiled-storyboard.json",
-              );
-              if (fs.statSync(compiledSbPath, { throwIfNoEntry: false })?.isFile()) {
-                const compiledSb = JSON.parse(fs.readFileSync(compiledSbPath, "utf8")) as {
-                  antiDriftNegatives?: string[];
-                  shots?: Record<string, { positivePrompt?: string; negativePrompt?: string }>;
-                };
-                const shotEntry = compiledSb.shots?.[args.shotId.trim()];
-                if (shotEntry?.positivePrompt) {
-                  effectiveDiffPrompt = shotEntry.positivePrompt;
-                  const mergedNeg = [
-                    ...new Set(
-                      [
-                        effectiveDiffNegative,
-                        shotEntry.negativePrompt,
-                        ...(compiledSb.antiDriftNegatives ?? []),
-                      ].filter((s): s is string => typeof s === "string" && s.trim().length > 0),
-                    ),
-                  ];
-                  effectiveDiffNegative = mergedNeg.length > 0 ? mergedNeg.join(", ") : undefined;
-                }
-              }
-            } catch {
-              // Optional fallback to compiled storyboard shot prompt.
-            }
-          }
-          const task = PlanTaskRecordSchema.parse({
-            id: platformShortId("task"),
-            planId: "plan-direct",
-            projectId: project.id,
-            planRevision: 1,
-            title: "video.generate_diffusion",
-            objective: "Generate diffusion video clip",
-            workspaceKind: "video",
-            capability: "video.generate_diffusion",
-            parameters: {
-              prompt: effectiveDiffPrompt,
-              negativePrompt: effectiveDiffNegative,
-              mode: (typeof args.mode === "string" ? args.mode : "i2v") as VideoGenMode,
-              providerId: typeof args.providerId === "string" ? args.providerId : undefined,
-              durationSec: typeof args.durationSec === "number" ? args.durationSec : undefined,
-              aspectRatio: typeof args.aspectRatio === "string" ? args.aspectRatio : undefined,
-              model: typeof args.model === "string" ? args.model : undefined,
-              seed: typeof args.seed === "number" ? args.seed : undefined,
-              draftOnly: typeof args.draftOnly === "boolean" ? args.draftOnly : undefined,
-              sourceWorkRef:
-                typeof args.sourceWorkRef === "string" ? args.sourceWorkRef : undefined,
-              workflowId: typeof args.workflowId === "string" ? args.workflowId : undefined,
-              referenceUrls:
-                args.referenceUrls &&
-                typeof args.referenceUrls === "object" &&
-                !Array.isArray(args.referenceUrls)
-                  ? args.referenceUrls
-                  : undefined,
-              generateAudio:
-                typeof args.generateAudio === "boolean" ? args.generateAudio : undefined,
-              outputFilename:
-                typeof args.outputFilename === "string"
-                  ? args.outputFilename
-                  : "diffusion-clip.mp4",
-            },
-            outputSpec: { kind: "video_clip" },
-            status: "running",
-            attemptCount: 1,
-            createdAt: now,
-            updatedAt: now,
-          });
-          const res = await diffusionAdapter.executeTask({
-            repoRoot,
-            dataRoot,
-            project,
-            task,
-            attempt: {
-              attemptId: platformShortId("att"),
-              projectId: project.id,
-              planId: "plan-direct",
-              planRevision: 1,
-              taskId: task.id,
-              attemptNumber: 1,
-              ownerId: "media-mcp",
-              executorId: diffusionAdapter.id,
-              status: "running",
-              summary: "",
-              inputHashes: {},
-              outputArtifactIds: [],
-              checkIds: [],
-              stagingDir,
-              selectionReasons: [],
-              startedAt: now,
-            },
-            workDir,
-            inputsDir,
-            stagingDir,
-            inputArtifacts,
-            signal: new AbortController().signal,
-          });
-          const outDir = resolveDomainOutputRoot({
-            dataRoot,
-            repoRoot,
-            toolName: "media_produce(diffusion_video)",
-            projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
-            outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
-            registeredProjectDir:
-              projectId && workspace.projectExists(projectId)
-                ? workspace.getProjectPaths(projectId).projectDir
-                : undefined,
-            subDir: "diffusion",
-          }).rootDir;
-          fs.mkdirSync(outDir, { recursive: true });
-          const stagedFile = path.join(stagingDir, res.submission.outputs[0]!.stagedRelativePath);
-          const finalPath = path.join(outDir, path.basename(stagedFile));
-          fs.copyFileSync(stagedFile, finalPath);
-          return { data: { outputPath: finalPath, submission: res.submission } };
-        } finally {
-          fs.rmSync(workDir, { recursive: true, force: true });
-        }
-      }
-      if (action === "bind_clip") {
-        const clipPath = path.resolve(String(args.clipPath ?? ""));
-        const shotId = String(args.shotId ?? platformShortId("clip"));
-        const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-media-bind-"));
-        const inputsDir = path.join(workDir, "inputs");
-        const stagingDir = path.join(workDir, "staging");
-        fs.mkdirSync(inputsDir, { recursive: true });
-        fs.mkdirSync(stagingDir, { recursive: true });
-        try {
-          const stagedIn = path.join(inputsDir, path.basename(clipPath));
-          fs.copyFileSync(clipPath, stagedIn);
-          const now = new Date().toISOString();
-          const project = CreationProjectSchema.parse({
-            id: projectId,
-            name: projectId,
-            goal: "Bind clip",
-            workspaceKinds: ["video"],
-            createdAt: now,
-            updatedAt: now,
-          });
-          const task = PlanTaskRecordSchema.parse({
-            id: platformShortId("task"),
-            planId: "plan-direct",
-            projectId,
-            planRevision: 1,
-            title: "video.bind_clip",
-            objective: "Bind video clip to shot",
-            workspaceKind: "video",
-            workspaceId: projectId,
-            capability: "video.bind_clip",
-            parameters: {
-              shotId,
-              title: typeof args.title === "string" ? args.title : undefined,
-              durationInFrames:
-                typeof args.durationInFrames === "number" ? args.durationInFrames : undefined,
-            },
-            outputSpec: { kind: "video_clip" },
-            status: "running",
-            attemptCount: 1,
-            createdAt: now,
-            updatedAt: now,
-          });
-          const res = await videoAdapter.executeTask({
-            repoRoot,
-            dataRoot,
-            project,
-            task,
-            attempt: {
-              attemptId: platformShortId("att"),
-              projectId,
-              planId: "plan-direct",
-              planRevision: 1,
-              taskId: task.id,
-              attemptNumber: 1,
-              ownerId: "media-mcp",
-              executorId: videoAdapter.id,
-              status: "running",
-              summary: "",
-              inputHashes: {},
-              outputArtifactIds: [],
-              checkIds: [],
-              stagingDir,
-              selectionReasons: [],
-              startedAt: now,
-            },
-            workDir,
-            inputsDir,
-            stagingDir,
-            inputArtifacts: {
-              clip: {
-                artifactId: platformShortId("art"),
-                kind: "video_clip",
-                filename: path.basename(clipPath),
-                sha256: sha256FileStream(stagedIn).sha256,
-                stagedInputPath: stagedIn,
-                metadata: {},
-              },
-            },
-            signal: new AbortController().signal,
-          });
-          const handler = new VideoDomainWorkspaceHandler(workspace, repoRoot);
-          for (const patch of res.submission.patches) {
-            const applied = await handler.applyPatch(project, patch);
-            if (!applied.ok) throw new Error(applied.conflict.message);
-          }
-          return { data: { bound: true, shotId, submission: res.submission } };
-        } finally {
-          fs.rmSync(workDir, { recursive: true, force: true });
-        }
-      }
-      throw new Error(`Unknown media_produce action '${action}'`);
-    },
+    media_produce: createMediaProduceHandler({
+      repoRoot,
+      dataRoot,
+      workspace,
+      store,
+      videoAdapter,
+      diffusionAdapter,
+      readLegacyConfig,
+      activeDiffusionControllers,
+    }),
 
     render_media: async (args) => {
       const action = String(args.action ?? "still");
@@ -2212,6 +2291,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
               : undefined,
           columns: typeof args.columns === "number" ? args.columns : undefined,
           maxShots: typeof args.maxShots === "number" ? args.maxShots : undefined,
+          lutId: typeof args.lutId === "string" ? args.lutId : undefined,
           force: args.force === true,
         });
         return {
@@ -2227,6 +2307,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
           data: await renderer.renderShotPreview(projectId, String(args.shotId ?? ""), {
             repoRoot,
             scale: typeof args.scale === "number" ? args.scale : undefined,
+            lutId: typeof args.lutId === "string" ? args.lutId : undefined,
           }),
         };
       }
@@ -2239,6 +2320,15 @@ export function createMediaHandlers(options: MediaServerOptions) {
           codec: typeof args.codec === "string" ? (args.codec as any) : undefined,
           normalizeLoudness: args.normalizeLoudness === true,
           lutId: typeof args.lutId === "string" ? args.lutId : undefined,
+          requireVerifiedPreview: args.requireVerifiedPreview === true,
+          requiredSampleMode:
+            args.requiredSampleMode === "mid" ||
+            args.requiredSampleMode === "tri" ||
+            args.requiredSampleMode === "seam"
+              ? (args.requiredSampleMode as "mid" | "tri" | "seam")
+              : undefined,
+          expectedPreviewHash:
+            typeof args.expectedPreviewHash === "string" ? args.expectedPreviewHash : undefined,
           segmented:
             args.segmented === "auto"
               ? ("auto" as const)
@@ -2277,6 +2367,8 @@ export function createMediaHandlers(options: MediaServerOptions) {
         const report = qcVerifier.verifyProject(projectId, {
           sampleMode: (args.sampleMode as any) ?? "per_shot",
           requireAudio: typeof args.requireAudio === "boolean" ? args.requireAudio : undefined,
+          strictDelivery:
+            typeof args.strictDelivery === "boolean" ? args.strictDelivery : undefined,
         });
         const sheetPath = path.join(
           workspace.getProjectPaths(projectId).projectDir,
@@ -2460,6 +2552,29 @@ export function createMediaHandlers(options: MediaServerOptions) {
         } catch {
           // Allow caller-supplied evidence images before full QC exists.
         }
+        if (typeof args.jobId === "string" && args.jobId.trim()) {
+          const diffLedgerPath = path.join(dir, "diffusion", "jobs.json");
+          if (fs.statSync(diffLedgerPath, { throwIfNoEntry: false })?.isFile()) {
+            const job = new DiffusionJobLedger(path.join(dir, "diffusion")).get(args.jobId.trim());
+            if (job?.verifySummary?.stripPath && fs.existsSync(job.verifySummary.stripPath)) {
+              defaultImages.push({ path: job.verifySummary.stripPath, kind: "contact_sheet" });
+            }
+          }
+        }
+        if (Array.isArray(args.evidencePaths)) {
+          for (const rawPath of args.evidencePaths) {
+            if (typeof rawPath !== "string" || !rawPath.trim()) continue;
+            const resolved = path.isAbsolute(rawPath) ? rawPath : path.resolve(dir, rawPath);
+            if (fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+              const lower = path.basename(resolved).toLowerCase();
+              defaultImages.push({
+                path: resolved,
+                kind:
+                  lower.includes("strip") || lower.includes("sheet") ? "contact_sheet" : "keyframe",
+              });
+            }
+          }
+        }
         const styleFidelityChecks: string[] = Array.isArray(args.styleFidelityChecks)
           ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
           : [];
@@ -2469,20 +2584,31 @@ export function createMediaHandlers(options: MediaServerOptions) {
             if (fs.statSync(specFile, { throwIfNoEntry: false })?.isFile()) {
               const parsedSpec = JSON.parse(fs.readFileSync(specFile, "utf8")) as {
                 executionTokens?: {
-                  forVisualReviewer?: {
-                    styleFidelityChecks?: string[];
-                    mustRejectArtifacts?: string[];
-                  };
+                  forVisualReviewer?:
+                    | string[]
+                    | {
+                        styleFidelityChecks?: string[];
+                        mustRejectArtifacts?: string[];
+                      };
                 };
               };
               const revTokens = parsedSpec.executionTokens?.forVisualReviewer;
-              if (revTokens?.styleFidelityChecks?.length) {
-                styleFidelityChecks.push(...revTokens.styleFidelityChecks);
-              }
-              if (revTokens?.mustRejectArtifacts?.length) {
+              if (Array.isArray(revTokens)) {
                 styleFidelityChecks.push(
-                  ...revTokens.mustRejectArtifacts.map((a) => `Reject artifact: ${a}`),
+                  ...revTokens.filter(
+                    (entry): entry is string =>
+                      typeof entry === "string" && entry.trim().length > 0,
+                  ),
                 );
+              } else if (revTokens) {
+                if (revTokens.styleFidelityChecks?.length) {
+                  styleFidelityChecks.push(...revTokens.styleFidelityChecks);
+                }
+                if (revTokens.mustRejectArtifacts?.length) {
+                  styleFidelityChecks.push(
+                    ...revTokens.mustRejectArtifacts.map((a) => `Reject artifact: ${a}`),
+                  );
+                }
               }
             }
           } catch {
@@ -2597,10 +2723,14 @@ export function createMediaHandlers(options: MediaServerOptions) {
             : undefined;
         const orch = requireOrchestrator();
         const tasks = Array.isArray(args.tasks) ? (args.tasks as any[]) : [];
+        const allocationSet = Array.isArray(args.allocationSet)
+          ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+          : undefined;
         const batchOpts = {
           projectId,
           triggeredBy: "external_brain" as const,
           tasks,
+          allocationSet,
           maxConcurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
           dryRun: args.dryRun === true,
         };
@@ -2789,21 +2919,6 @@ export function createMediaMcpServer(options: MediaServerOptions) {
         inventory: presetInventory(ctx.repoRoot, { assetPacks: snapshot.config.assetPacks }),
       };
     },
-    "prompt-packs": () => {
-      const snapshot = ctx.readLegacySnapshot(false);
-      const probeById = new Map(
-        snapshot.probes.filter((p) => p.category === "promptPacks").map((p) => [p.id, p]),
-      );
-      return {
-        schemaVersion: 1,
-        styleNeutralBaseline: snapshot.config.promptPacks.length === 0,
-        optionalExamplesDir: "examples/style-packs/",
-        promptPacks: snapshot.config.promptPacks.map((pack) => ({
-          ...pack,
-          probe: probeById.get(pack.id),
-        })),
-      };
-    },
     "resource-library": () =>
       readResourceLibraryCatalog(ctx.repoRoot, ctx.readLegacyConfig().assetPacks),
     "tts-voices": () => listAvailableTtsVoices(ctx.readLegacyConfig()),
@@ -2865,10 +2980,21 @@ export function createMediaMcpServer(options: MediaServerOptions) {
 
   register(
     "media_env",
-    "Inspect, preflight, or configure media.plugins.json / v3 plugin registry (imageProviders, videoProviders, audio/media/browser tools) with Option B approval lock.",
+    "Inspect, preflight, switch role models, or configure media plugins with approval lock.",
     z.object({
-      action: z.enum(["info", "registry", "preflight", "configure"]).default("info"),
-      scope: z.enum(["domain", "registry"]).optional(),
+      action: z
+        .enum(["info", "registry", "preflight", "configure", "list_models", "switch_model"])
+        .default("info"),
+      scope: z
+        .enum([
+          "domain",
+          "registry",
+          "role_candidate",
+          "executor",
+          "role_last_used",
+          "worker_allocation_set",
+        ])
+        .optional(),
       detail: z.enum(["summary", "full"]).optional(),
       targets: z.array(z.string()).optional(),
       probeMode: z.enum(["fast", "live"]).optional(),
@@ -2881,6 +3007,14 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       userApprovedEnableToggle: z.boolean().optional(),
       reason: z.string().optional(),
       approvalNote: z.string().optional(),
+      role: PlatformSlotRoleSchema.optional(),
+      candidateId: z.string().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional(),
+      setAsLastUsed: z.boolean().optional(),
+      allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+      note: z.string().optional(),
     }),
   );
   register(
@@ -2916,34 +3050,21 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "media_project",
-    "Create, inspect, list, or clean media projects (pass absolute projectDir on create so build caches & final outputs stay in the user directory).",
+    "Create, inspect, list, or clean media projects.",
     z.object({
       action: z.enum(["create", "get", "list", "cleanup", "clear_cache"]).default("list"),
       projectId: z.string().optional(),
-      projectDir: z
-        .string()
-        .optional()
-        .describe(
-          "User's absolute project working directory (required when using default repo dataRoot).",
-        ),
+      projectDir: z.string().optional().describe("Absolute user dir."),
       projectKind: z.enum(["image", "video"]).optional(),
       title: z.string().optional(),
       name: z.string().optional(),
       templateId: z.string().optional(),
-      blankCustom: z
-        .boolean()
-        .optional()
-        .describe(
-          "Create a clean template-free custom-shot project shell (default 16:9 narrative_story).",
-        ),
-      category: z
-        .string()
-        .optional()
-        .describe(
-          "Video category: product_promo | ui_demo | tech_explainer | data_viz | motion_poster | marketing_batch | narrative_story (alias: narrative_storytelling) | cultural_explainer | cinematic_short.",
-        ),
+      blankCustom: z.boolean().optional().describe("Template-free custom shell."),
+      category: z.string().optional().describe("Video category."),
       theme: z.string().optional(),
       themeOverrides: z.record(z.string(), z.unknown()).optional(),
+      proposalBundleId: z.string().optional().describe("Phase-1 bundle id."),
+      proposalOptionId: z.string().optional().describe("Option id in bundle."),
       aspect: z.string().optional(),
       width: z.number().int().positive().optional(),
       height: z.number().int().positive().optional(),
@@ -2958,6 +3079,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       shotStills: z.boolean().optional(),
       supersededFinalRenders: z.boolean().optional(),
       comparisons: z.boolean().optional(),
+      rejectedDraftClips: z.boolean().optional(),
       unusedAssets: z.boolean().optional(),
       remotionBundles: z.boolean().optional(),
       webpackCache: z.boolean().optional(),
@@ -2968,7 +3090,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "media_ideation",
-    "Save, list, inspect, select persisted CreativeProposalBundle proposals, or dispatch single-instance platform Director for image/video projects.",
+    "Manage CreativeProposalBundle proposals or dispatch Director.",
     z.object({
       action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
@@ -2979,9 +3101,11 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       bundleFilePath: z.string().optional(),
       selectedProposalId: z.string().optional(),
       notes: z.string().optional(),
+      strictRichness: z.boolean().optional(),
       directorMode: DirectorModeSchema.optional(),
       brief: z.string().optional(),
       userStyleNotes: z.string().optional(),
+      candidateId: z.string().optional(),
       executorId: z.string().optional(),
       model: z.string().optional(),
       effort: z.string().optional(),
@@ -2991,7 +3115,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "prompt_manage",
-    "Evaluate, compile, expand, save, or list Image/Video prompt specs & blueprints (supports file paths or inline JSON + UserStylePack).",
+    "Evaluate, compile, expand, save, or list Image/Video prompt specs with dual-track routing.",
     z.object({
       action: z
         .enum([
@@ -3016,8 +3140,6 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       brief: z.record(z.string(), z.unknown()).optional(),
       briefFilePath: z.string().optional(),
       bible: z.record(z.string(), z.unknown()).optional(),
-      stylePackId: z.string().optional(),
-      stylePack: z.record(z.string(), z.unknown()).optional(),
       target: z.record(z.string(), z.unknown()).optional(),
       videoProviderId: z.string().optional(),
       inheritStyleBible: z.boolean().optional(),
@@ -3053,7 +3175,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "shot_code",
-    "Author sandboxed custom Remotion TSX shots (single or batch), shared helper modules (.ts or .tsx; JSX auto-detects .tsx when extension is omitted), or apply shot presets.",
+    "Write sandboxed Remotion TSX shots, shared modules, or presets.",
     z.object({
       action: z
         .enum(["write_shot", "write_shared", "write_batch", "apply_preset"])
@@ -3072,7 +3194,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "asset_manage",
-    "Import local files or media library assets, perform non-destructive derived edits (trim_video, crop_image, slice_audio, extract_frame -> assets/derived/*), delete assets, or prune unused assets.",
+    "Import, derive (trim/crop/slice/extract), delete, or prune assets.",
     z.object({
       action: z
         .enum([
@@ -3083,6 +3205,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
           "trim_video",
           "crop_image",
           "slice_audio",
+          "extract_audio",
           "extract_frame",
         ])
         .default("import"),
@@ -3100,6 +3223,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       endSec: z.number().positive().optional(),
       durationSec: z.number().positive().optional(),
       timestampSec: z.number().nonnegative().optional(),
+      fromEndSec: z.number().nonnegative().optional(),
       frame: z.number().int().nonnegative().optional(),
       fps: z.number().positive().optional(),
       cropRect: z
@@ -3124,13 +3248,15 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       normalize: z.boolean().optional(),
       mute: z.boolean().optional(),
       format: z.enum(["png", "jpg", "webp", "wav", "mp3"]).optional(),
+      sampleRate: z.number().int().min(8000).max(96000).optional(),
+      channels: z.union([z.literal(1), z.literal(2)]).optional(),
       engine: z.enum(["auto", "ffmpeg", "imagemagick", "sox"]).optional(),
       returnImage: z.boolean().optional(),
     }),
   );
   register(
     "audio_manage",
-    "Deterministically analyze audio BPM/beats/drops, transcribe audio via asr-whisper driver, or synthesize and sync TTS narration/BGM timeline.",
+    "Analyze audio beats, run ASR, or sync TTS/BGM timeline.",
     z.object({
       action: z.enum(["analyze", "sync_timeline", "transcribe_asr"]).default("analyze"),
       projectId: z.string().min(1),
@@ -3165,17 +3291,26 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "reference_manage",
-    "Generate (with promptSpecId + auto referenceBindings), import, inspect, sheet-render, compare, or promote scene references.",
+    "Manage references, video breakdown, replication drafts, and compare.",
     z.object({
       action: z
-        .enum(["generate", "import", "inspect", "sheet", "compare", "promote"])
+        .enum([
+          "generate",
+          "import",
+          "inspect",
+          "sheet",
+          "compare",
+          "promote",
+          "analyze_video",
+          "build_replication_draft",
+          "compare_video",
+        ])
         .default("inspect"),
       projectId: z.string().min(1),
       referenceId: z.string().optional(),
       promptSpecId: z.string().optional(),
       promptSpec: z.record(z.string(), z.unknown()).optional(),
       blueprint: z.record(z.string(), z.unknown()).optional(),
-      stylePack: z.record(z.string(), z.unknown()).optional(),
       styleAnchorId: z.string().optional(),
       prompt: z.string().optional(),
       negativePrompt: z.string().optional(),
@@ -3199,6 +3334,27 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       sourcePath: z.string().optional(),
       referencePath: z.string().optional(),
       candidatePath: z.string().optional(),
+      candidateAssetId: z.string().optional(),
+      sourceAssetId: z.string().optional(),
+      breakdownId: z.string().optional(),
+      sceneThreshold: z.number().positive().optional(),
+      minSegmentSec: z.number().positive().optional(),
+      maxSegments: z.number().int().positive().max(32).optional(),
+      sampleCount: z.number().int().positive().max(16).optional(),
+      analyzeAudio: z.boolean().optional(),
+      runAsr: z.boolean().optional(),
+      asrModel: z.string().optional(),
+      asrLanguage: z.string().optional(),
+      mode: z.enum(["code", "diffusion", "hybrid"]).optional(),
+      title: z.string().optional(),
+      aspectPreset: z.enum(["16:9", "9:16", "1:1"]).optional(),
+      targetFps: z.number().int().min(15).max(60).optional(),
+      targetDurationScale: z.number().positive().optional(),
+      snapToBeats: z.boolean().optional(),
+      autoSlicePacingVideos: z.boolean().optional(),
+      registerReferences: z.boolean().optional(),
+      segmentAnnotations: z.array(z.record(z.string(), z.unknown())).optional(),
+      applyToStoryboard: z.boolean().optional(),
       referenceImages: z.array(z.record(z.string(), z.unknown())).optional(),
       assetId: z.string().optional(),
       frame: z.number().int().nonnegative().optional(),
@@ -3211,7 +3367,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "web_capture",
-    "Capture deterministic UI screenshots or smooth recorded web demo clips using playwright-core.",
+    "Capture UI screenshots or recorded web demo clips.",
     z.object({
       action: z.enum(["still", "record"]).default("still"),
       projectId: z.string().min(1),
@@ -3238,14 +3394,27 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "media_produce",
-    "Produce Safe-Zone image templates, GLSL shaders, Manim clips, direct diffusion videos (kling/HTTP/ComfyUI), or bind video clips to storyboard shots.",
+    "Produce templates, shaders, Manim, diffusion videos, or bind clips.",
     z.object({
       action: z
-        .enum(["image_template", "shader", "manim", "diffusion_video", "bind_clip"])
+        .enum([
+          "image_template",
+          "shader",
+          "manim",
+          "diffusion_video",
+          "provider_capabilities",
+          "provider_assets",
+          "verify_clip",
+          "approve_draft",
+          "diffusion_list",
+          "diffusion_status",
+          "diffusion_cancel",
+          "bind_clip",
+        ])
         .default("image_template"),
       projectId: z.string().optional(),
       presetId: z.string().optional(),
-      props: z.record(z.string(), z.string()).optional(),
+      props: z.record(z.string(), z.unknown()).optional(),
       imageAssetId: z.string().optional(),
       fontId: z.string().optional(),
       assetId: z.string().optional(),
@@ -3259,8 +3428,6 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       quality: z.enum(["preview", "high"]).optional(),
       promptSpecId: z.string().optional(),
       promptSpec: z.record(z.string(), z.unknown()).optional(),
-      stylePackId: z.string().optional(),
-      stylePack: z.record(z.string(), z.unknown()).optional(),
       prompt: z.string().optional(),
       negativePrompt: z.string().optional(),
       mode: z.enum(["t2v", "i2v", "first_last", "full_ref"]).optional(),
@@ -3268,9 +3435,48 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       model: z.string().optional(),
       seed: z.number().int().optional(),
       draftOnly: z.boolean().optional(),
+      resolution: VideoResolutionSchema.optional(),
+      stage: z.enum(["draft", "final"]).optional(),
+      poll: z.boolean().optional(),
+      noWatermark: z.boolean().optional(),
+      providerParams: z.record(z.string(), z.unknown()).optional(),
+      includeAccount: z.boolean().optional(),
+      assetKind: z.enum(["elements", "motions", "voices", "workflows"]).optional(),
+      jobId: z.string().optional(),
+      jobIds: z.array(z.string()).optional(),
+      draftJobId: z.string().optional(),
+      verdict: z.enum(["pending", "approved", "rejected"]).optional(),
+      notes: z.string().optional(),
+      visualReviewId: z.string().optional(),
+      stripSha256: z.string().optional(),
+      skipCache: z.boolean().optional(),
+      skipStrip: z.boolean().optional(),
+      allowUnverified: z.boolean().optional(),
+      normalizeStream: z.boolean().optional(),
+      skipStrictProbe: z.boolean().optional(),
+      maxRetries: z.number().int().min(0).max(3).optional(),
+      budget: z
+        .object({
+          maxTotalJobs: z.number().int().positive().optional(),
+          maxDraftJobsPerShot: z.number().int().positive().optional(),
+          maxTotalDurationSec: z.number().positive().optional(),
+        })
+        .optional(),
+      firstFrameRefPath: z.string().optional(),
+      lastFrameRefPath: z.string().optional(),
+      expectedDurationSec: z.number().positive().optional(),
+      expectedWidth: z.number().int().positive().optional(),
+      expectedHeight: z.number().int().positive().optional(),
+      expectedFps: z.number().positive().optional(),
+      requireAudio: z.boolean().optional(),
       sourceWorkRef: z.string().optional(),
       workflowId: z.string().optional(),
-      referenceUrls: z.record(z.string(), z.string()).optional(),
+      referenceUrls: z
+        .union([
+          z.array(z.object({ role: z.string().min(1), url: z.string().url() })),
+          z.record(z.string(), z.string()),
+        ])
+        .optional(),
       durationSec: z.number().positive().optional(),
       aspectRatio: z.string().optional(),
       generateAudio: z.boolean().optional(),
@@ -3287,7 +3493,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "render_media",
-    "Render fast shot stills, storyboard preview sheets, shot previews, final MP4s, async job status/cancel, or batch renders (keeps Remotion cache warm; returns inline PNGs).",
+    "Render stills, preview sheets, shot previews, final MP4s, async status/cancel, or batch renders.",
     z.object({
       action: z
         .enum(["still", "preview_sheet", "shot", "final", "status", "cancel", "batch"])
@@ -3307,11 +3513,17 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       codec: z.string().optional(),
       normalizeLoudness: z.boolean().optional(),
       lutId: z.string().optional(),
+      requireVerifiedPreview: z.boolean().optional(),
+      requiredSampleMode: z.enum(["mid", "tri", "seam"]).optional(),
+      expectedPreviewHash: z.string().optional(),
       segmented: z.union([z.boolean(), z.literal("auto")]).optional(),
       templateId: z.string().optional(),
       rows: z.array(z.record(z.string(), z.unknown())).optional(),
       concurrency: z.number().int().positive().optional(),
       runQc: z.boolean().optional(),
+      batchId: z.string().optional(),
+      resumeFromBatchDir: z.string().optional(),
+      retryFailedOnly: z.boolean().optional(),
       theme: z.string().optional(),
       aspect: z.string().optional(),
       fps: z.number().int().positive().optional(),
@@ -3321,7 +3533,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "qc_and_report",
-    "Run machine QC + contact-sheet extraction, inspect keyframes, dispatch multimodal visual_review, submit visual reviews, and build/show delivery reports (returns inline 3x2 contact-sheet PNG).",
+    "Run machine QC, inspect keyframes, dispatch visual_review, submit reviews, and build/show reports.",
     z.object({
       action: z
         .enum([
@@ -3337,8 +3549,11 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       projectId: z.string().min(1),
       sampleMode: z.enum(["even", "uniform", "per_shot"]).optional(),
       requireAudio: z.boolean().optional(),
+      strictDelivery: z.boolean().optional(),
       cleanupBuild: z.boolean().optional(),
       evidence: z.record(z.string(), z.unknown()).optional(),
+      evidencePaths: z.array(z.string()).optional(),
+      jobId: z.string().optional(),
       brief: z.string().optional(),
       styleFidelityChecks: z.array(z.string()).optional(),
       qcPassed: z.boolean().optional(),
@@ -3359,7 +3574,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
   register(
     "worker_and_handoff",
-    "Run isolated Zero-MCP media workers or export/import cross-domain agentforge.handoff.v1 asset bundles (e.g. GLB from modeling).",
+    "Run isolated media workers or exchange handoff.v1 bundles.",
     z.object({
       action: z
         .enum([
@@ -3396,6 +3611,7 @@ export function createMediaMcpServer(options: MediaServerOptions) {
       async: z.boolean().optional(),
       dryRun: z.boolean().optional(),
       tasks: z.array(z.record(z.string(), z.unknown())).optional(),
+      allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
       maxConcurrency: z.number().int().positive().optional(),
       jobId: z.string().optional(),
       jobIds: z.array(z.string()).optional(),

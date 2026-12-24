@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "description": "Scale, pose-variety, and review quotas for multi-image static visual series. A new composition requires a genuinely different pose, crop logic, staging, or spatial relationship—not only a camera swap, wardrobe change, or prop substitution.",
+  "poseDeduplicationRule": "Camera swaps, lens changes, clothing changes, colourway swaps, and single-prop substitutions do not create a new pose. Count only a distinct body attitude, gesture, gaze/silhouette relationship, or subject-to-environment action.",
+  "presets": [
+    {
+      "id": "nine-grid-portrait",
+      "name": "Nine-grid portrait series",
+      "description": "A balanced 3x3 character series with scale rhythm and three repeated pose families at most.",
+      "count": 9,
+      "closeups": 2,
+      "mediums": 4,
+      "wides": 3,
+      "subjectHeightPctRange": [50, 75],
+      "maxSimilarPoses": 2,
+      "canaryPages": [1, 2, 5, 8, 9],
+      "poseDeduplication": "A camera push, lens change, outfit swap, colourway change, or handheld prop swap is the same pose and does not justify a new slot.",
+      "notes": "Use close-ups for expression and material truth, mediums for gesture and costume, and wides for place, silhouette, and scale contrast."
+    },
+    {
+      "id": "xhs-nine-page-minimal",
+      "name": "Xiaohongshu nine-page minimal deck",
+      "description": "A restrained editorial sequence mixing air, structure, and one decisive full-bleed statement.",
+      "count": 9,
+      "closeups": 2,
+      "mediums": 3,
+      "wides": 4,
+      "subjectHeightPctRange": [42, 68],
+      "maxSimilarPoses": 2,
+      "canaryPages": [1, 3, 6, 9],
+      "poseDeduplication": "Zooming, changing wardrobe, changing a prop, or flipping a colourway does not create a new pose; vary posture, gesture, scale, and spatial relationship instead.",
+      "notes": "Alternate dense and quiet pages; check page 1 for cover clarity and page 9 for a deliberate closing beat rather than a recycled card."
+    },
+    {
+      "id": "xhs-nine-page-bold",
+      "name": "Xiaohongshu nine-page bold campaign",
+      "description": "A punchy 3x3 social sequence with strong scale jumps and controlled colour/gesture escalation.",
+      "count": 9,
+      "closeups": 2,
+      "mediums": 3,
+      "wides": 4,
+      "subjectHeightPctRange": [55, 82],
+      "maxSimilarPoses": 2,
+      "canaryPages": [1, 4, 7, 9],
+      "poseDeduplication": "Camera angle, clothing, accessory colour, or a single prop swap is not a new pose. Change body attitude, interaction, energy, or framing logic to earn a slot.",
+      "notes": "Prevent every page from becoming a loud headline lock-up; vary image dominance and preserve breathing room on canary pages."
+    },
+    {
+      "id": "xhs-nine-page-collage",
+      "name": "Xiaohongshu nine-page collage journal",
+      "description": "A tactile nine-page collage sequence with irregular rhythm, paper layers, and editorial motifs.",
+      "count": 9,
+      "closeups": 2,
+      "mediums": 4,
+      "wides": 3,
+      "subjectHeightPctRange": [45, 72],
+      "maxSimilarPoses": 2,
+      "canaryPages": [2, 5, 7, 9],
+      "poseDeduplication": "Reusing the same cutout with camera crop, outfit, or prop changes counts as one pose; require a new gesture, overlap, or spatial action.",
+      "notes": "Check that pages do not collapse into uniform UI cards, equal grids, or repeated sticker wallpaper; keep one dominant cutout per page."
+    },
+    {
+      "id": "four-card-campaign",
+      "name": "Four-card campaign set",
+      "description": "A compact four-image campaign with one anchor, two supporting beats, and one scale contrast.",
+      "count": 4,
+      "closeups": 1,
+      "mediums": 2,
+      "wides": 1,
+      "subjectHeightPctRange": [52, 78],
+      "maxSimilarPoses": 2,
+      "canaryPages": [1, 3, 4],
+      "poseDeduplication": "Camera angle, outfit, colourway, or prop substitutions do not count as a new pose; ensure the four cards differ in pose family, scale, and narrative beat.",
+      "notes": "Page 1 carries the campaign image, page 4 resolves the sequence; avoid making all four cards the same subject scale."
+    }
+  ]
+}

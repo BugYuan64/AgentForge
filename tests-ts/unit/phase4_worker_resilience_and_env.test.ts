@@ -446,7 +446,7 @@ describe("live preflight", () => {
       args: [
         "exec",
         "--profile",
-        "vc-worker",
+        "agentforge-worker",
         "--sandbox",
         "read-only",
         "--ephemeral",
@@ -460,9 +460,9 @@ describe("live preflight", () => {
       prompt: "Reply with OK",
     });
     expect(first).not.toHaveProperty("allowed");
-    expect(fs.readFileSync(path.join(codexHome, "vc-worker.config.toml"), "utf8")).toContain(
-      "[mcp_servers.test]\nenabled = false",
-    );
+    expect(
+      fs.readFileSync(path.join(codexHome, "agentforge-worker.config.toml"), "utf8"),
+    ).toContain("[mcp_servers.test]\nenabled = false");
     const passed = JSON.parse(fs.readFileSync(ready.log, "utf8"));
     expect(passed.allowed).toBe("explicit-provider-test-key");
     expect(passed).not.toHaveProperty("unrelated");
@@ -488,7 +488,7 @@ describe("live preflight", () => {
     fs.writeFileSync(
       path.join(root, "agentforge.plugins.json"),
       JSON.stringify({
-        workers: { executors: { hung: { kind: "gemini_cli", binary: hung.launcher } } },
+        workers: { executors: { hung: { kind: "claude_cli", binary: hung.launcher } } },
       }),
     );
     const live = await runPreflightCheck({

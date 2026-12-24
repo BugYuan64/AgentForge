@@ -45,6 +45,15 @@ const assetImportSchema = z.object({
   assetId: AssetRecordSchema.shape.id.optional(),
   kind: AssetRecordSchema.shape.kind,
   filename: z.string().min(1).optional(),
+  durationSec: z.number().nonnegative().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  sampleAspectRatio: z.string().optional(),
+  pixFmt: z.string().optional(),
+  colorSpace: z.string().optional(),
+  colorPrimaries: z.string().optional(),
+  colorTransfer: z.string().optional(),
+  diffusionProvenance: z.record(z.string(), z.unknown()).optional(),
 });
 
 const attachAssetAndUpsertShotSchema = z.object({
@@ -98,6 +107,15 @@ export function prepareImmutableVideoAsset(
     relativePath,
     sha256,
     bytes: buffer.byteLength,
+    ...(options.durationSec !== undefined ? { durationSec: options.durationSec } : {}),
+    ...(options.width !== undefined ? { width: options.width } : {}),
+    ...(options.height !== undefined ? { height: options.height } : {}),
+    ...(options.sampleAspectRatio ? { sampleAspectRatio: options.sampleAspectRatio } : {}),
+    ...(options.pixFmt ? { pixFmt: options.pixFmt } : {}),
+    ...(options.colorSpace ? { colorSpace: options.colorSpace } : {}),
+    ...(options.colorPrimaries ? { colorPrimaries: options.colorPrimaries } : {}),
+    ...(options.colorTransfer ? { colorTransfer: options.colorTransfer } : {}),
+    ...(options.diffusionProvenance ? { diffusionProvenance: options.diffusionProvenance } : {}),
     createdAt: createdAt ?? new Date().toISOString(),
   });
   return { asset, buffer, reused: false };

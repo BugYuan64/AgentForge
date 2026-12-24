@@ -59,11 +59,13 @@ export interface DispatchPlatformVisualReviewOptions {
   skills?: string[];
   skillSearchRoots?: string[];
   configPath?: string;
+  candidateId?: string;
   executorId?: string;
   model?: string;
   effort?: string;
   timeoutSec?: number;
   dryRun?: boolean;
+  requireQcPass?: boolean;
   executorOverride?: PlatformVisualReviewerExecutor;
   executorRegistry?: RoleExecutorRegistry;
   slotLock?: SingleInstanceSlotLock;
@@ -74,8 +76,12 @@ export interface DispatchPlatformVisualReviewResult {
   role: "visual_reviewer";
   domain: PlatformExpertDomain;
   projectId: string;
+  selectedCandidateId?: string;
   selectedExecutorId: string;
   executorKind: PlatformExecutorKind;
+  effectiveModel?: string;
+  effectiveEffort?: string;
+  modelFamily?: string;
   slotEnabled: boolean;
   availableExecutorIds: string[];
   multimodalSupported: boolean;
@@ -169,6 +175,11 @@ export async function dispatchPlatformVisualReview(
   options: DispatchPlatformVisualReviewOptions,
 ): Promise<DispatchPlatformVisualReviewResult> {
   const evidence = PlatformVisualEvidenceBundleSchema.parse(options.evidence);
+  if (options.requireQcPass && evidence.qcPassed === false) {
+    throw new Error(
+      `Visual review blocked: machine QC has not passed (qcPassed=false) for project '${evidence.projectId}'. Fix blocking QC issues before visual review.`,
+    );
+  }
   const lock = options.slotLock ?? defaultExpertSlotLock;
   const release = lock.acquire(evidence.projectId, "visual_reviewer");
 
@@ -178,6 +189,7 @@ export async function dispatchPlatformVisualReview(
       repoRoot: options.repoRoot,
       role: "visual_reviewer",
       configPath: options.configPath,
+      candidateIdOverride: options.candidateId,
       executorOverride: options.executorId,
       skillsOverride: options.skills,
       timeoutSecOverride: options.timeoutSec,
@@ -187,11 +199,22 @@ export async function dispatchPlatformVisualReview(
       assertExpertSlotEnabled(slot, options.executorId);
     }
 
+    let selectedCandidateId = options.candidateId ?? slot.primaryCandidateId;
     let selectedExecutorId = options.executorOverride?.id ?? slot.primary;
     let executorKind: PlatformExecutorKind = options.executorOverride?.kind ?? slot.primaryKind;
-    const multimodalSupported =
+    let resolvedEffectiveModel = options.model ?? slot.effectiveModel;
+    let resolvedEffectiveEffort = options.effort ?? slot.effectiveEffort;
+    let resolvedModelFamily = slot.modelFamily;
+
+    const primaryMultimodal =
       options.executorOverride?.supportsMultimodal ??
       executorSupportsMultimodal(executorKind, registry);
+    const hasMultimodalFallback =
+      !options.executorOverride &&
+      !options.executorId &&
+      !options.candidateId &&
+      slot.candidates.some((c) => c.effectiveEnabled && c.multimodalSupported);
+    let multimodalSupported = primaryMultimodal || hasMultimodalFallback;
 
     const runId = platformShortId("vreview");
     const workerDir = resolveContainedPlatformPath(
@@ -285,8 +308,12 @@ export async function dispatchPlatformVisualReview(
         role: "visual_reviewer",
         domain: evidence.domain,
         projectId: evidence.projectId,
+        ...(selectedCandidateId ? { selectedCandidateId } : {}),
         selectedExecutorId,
         executorKind,
+        ...(resolvedEffectiveModel ? { effectiveModel: resolvedEffectiveModel } : {}),
+        ...(resolvedEffectiveEffort ? { effectiveEffort: resolvedEffectiveEffort } : {}),
+        ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
         slotEnabled: slot.enabled,
         availableExecutorIds: slot.availableExecutorIds,
         multimodalSupported,
@@ -418,39 +445,79 @@ export async function dispatchPlatformVisualReview(
         effort: effectiveEffort,
       });
     } else {
-      const candidateOrder = options.executorId
-        ? [selectedExecutorId]
-        : [
-            selectedExecutorId,
-            ...[slot.fallback, ...slot.availableExecutorIds].filter((id): id is string =>
-              Boolean(id && id !== selectedExecutorId),
-            ),
-          ];
-      const uniqueOrder = [...new Set(candidateOrder)];
+      type AttemptTarget = { candidateId?: string; executorId: string; isPrimary: boolean };
+      const attemptTargets: AttemptTarget[] = [];
+      const seenAttempt = new Set<string>();
+      const pushAttempt = (t: AttemptTarget) => {
+        const key = `${t.candidateId ?? ""}|${t.executorId}`;
+        if (seenAttempt.has(key)) return;
+        seenAttempt.add(key);
+        attemptTargets.push(t);
+      };
+      if (options.candidateId || options.executorId) {
+        pushAttempt({
+          candidateId: selectedCandidateId,
+          executorId: selectedExecutorId,
+          isPrimary: true,
+        });
+      } else {
+        pushAttempt({
+          candidateId: slot.primaryCandidateId,
+          executorId: slot.primary,
+          isPrimary: true,
+        });
+        if (slot.fallback) {
+          pushAttempt({
+            candidateId: slot.fallbackCandidateId,
+            executorId: slot.fallback,
+            isPrimary: false,
+          });
+        }
+        for (const cand of slot.candidates) {
+          if (!cand.effectiveEnabled || !cand.multimodalSupported) continue;
+          pushAttempt({
+            candidateId: cand.candidateId,
+            executorId: cand.executorId,
+            isPrimary: false,
+          });
+        }
+      }
       execResult = { ok: false, error: `No multimodal visual reviewer executor available.` };
       const attemptErrors: string[] = [];
-      for (const candidateId of uniqueOrder) {
-        const candidateSlot =
-          candidateId === slot.primary
-            ? slot
-            : loadPlatformExpertSlotConfig({
-                repoRoot: options.repoRoot,
-                role: "visual_reviewer",
-                configPath: options.configPath,
-                executorOverride: candidateId,
-                registry,
-              });
+      for (const target of attemptTargets) {
+        const candidateSlot = target.isPrimary
+          ? slot
+          : loadPlatformExpertSlotConfig({
+              repoRoot: options.repoRoot,
+              role: "visual_reviewer",
+              configPath: options.configPath,
+              candidateIdOverride: target.candidateId,
+              executorOverride: target.executorId,
+              registry,
+            });
         if (
           !candidateSlot.primaryEnabled ||
           !executorSupportsMultimodal(candidateSlot.primaryKind, registry)
         ) {
           continue;
         }
-        selectedExecutorId = candidateId;
+        selectedCandidateId = candidateSlot.primaryCandidateId ?? target.candidateId;
+        selectedExecutorId = target.executorId;
         executorKind = candidateSlot.primaryKind;
+        multimodalSupported = true;
+        // Never leak caller primary model override to a different fallback executor
+        const attemptModel = target.isPrimary
+          ? (options.model ?? candidateSlot.effectiveModel)
+          : candidateSlot.effectiveModel;
+        const attemptEffort = target.isPrimary
+          ? (options.effort ?? candidateSlot.effectiveEffort)
+          : candidateSlot.effectiveEffort;
+        resolvedEffectiveModel = attemptModel;
+        resolvedEffectiveEffort = attemptEffort;
+        resolvedModelFamily = candidateSlot.modelFamily;
         execResult = await runMultimodalReviewerViaPlugin({
           registry,
-          executorId: candidateId,
+          executorId: target.executorId,
           kind: candidateSlot.primaryKind,
           binary: candidateSlot.primaryBinary,
           extraArgs: candidateSlot.primaryExtraArgs,
@@ -461,11 +528,13 @@ export async function dispatchPlatformVisualReview(
           prompt,
           imagePaths: stagedImagePaths,
           timeoutSec: slot.timeoutSec,
-          model: options.model ?? candidateSlot.effectiveModel,
-          effort: options.effort ?? candidateSlot.effectiveEffort,
+          model: attemptModel,
+          effort: attemptEffort,
         });
         if (execResult.ok) break;
-        attemptErrors.push(`${candidateId}: ${execResult.error ?? "failed"}`);
+        attemptErrors.push(
+          `${target.candidateId ?? target.executorId}: ${execResult.error ?? "failed"}`,
+        );
       }
       if (!execResult.ok && attemptErrors.length > 0) {
         execResult = {
@@ -524,8 +593,12 @@ export async function dispatchPlatformVisualReview(
       role: "visual_reviewer",
       domain: evidence.domain,
       projectId: evidence.projectId,
+      ...(selectedCandidateId ? { selectedCandidateId } : {}),
       selectedExecutorId,
       executorKind,
+      ...(resolvedEffectiveModel ? { effectiveModel: resolvedEffectiveModel } : {}),
+      ...(resolvedEffectiveEffort ? { effectiveEffort: resolvedEffectiveEffort } : {}),
+      ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
       slotEnabled: slot.enabled,
       availableExecutorIds: slot.availableExecutorIds,
       multimodalSupported,

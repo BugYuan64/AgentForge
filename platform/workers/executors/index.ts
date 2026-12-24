@@ -4,7 +4,6 @@ import { builtinApiExecutorPlugin } from "./builtinApi.js";
 import { claudeCliExecutorPlugin } from "./claudeCli.js";
 import { codexCliExecutorPlugin } from "./codexCli.js";
 import { deterministicLocalExecutorPlugin } from "./deterministicLocal.js";
-import { geminiCliExecutorPlugin } from "./geminiCli.js";
 
 export {
   agyCliExecutorPlugin,
@@ -13,7 +12,6 @@ export {
   claudeCliExecutorPlugin,
   codexCliExecutorPlugin,
   deterministicLocalExecutorPlugin,
-  geminiCliExecutorPlugin,
 };
 
 export function createDefaultRoleExecutorRegistry(): RoleExecutorRegistry {
@@ -21,7 +19,6 @@ export function createDefaultRoleExecutorRegistry(): RoleExecutorRegistry {
     .register(codexCliExecutorPlugin)
     .register(agyCliExecutorPlugin)
     .register(claudeCliExecutorPlugin)
-    .register(geminiCliExecutorPlugin)
     .register(builtinApiExecutorPlugin)
     .register(deterministicLocalExecutorPlugin);
 }

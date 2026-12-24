@@ -8,6 +8,8 @@ import {
   CoreWorkerRoleSchema,
   type ExtensibleExecutorKind,
   ExtensibleExecutorKindSchema,
+  type WorkerRoleId,
+  WorkerRoleIdSchema,
 } from "../../../../../platform/contracts/pluginRegistry.js";
 import {
   type CreativeAuthoringMode,
@@ -53,6 +55,8 @@ export {
   PlanDraftSchema,
   type PlanDraftTask,
   PlanDraftTaskSchema,
+  type WorkerRoleId,
+  WorkerRoleIdSchema,
 };
 
 export const WorkerRoleSchema = z.enum([
@@ -118,7 +122,7 @@ export const ResolvedWorkerRuntimeSchema = z.object({
   availableModels: z.array(z.string().min(1)).default([]),
   maxConcurrency: z.number().int().min(1).max(16),
   capabilities: z.array(z.string().min(1)).default([]),
-  recommendedRoles: z.array(CoreWorkerRoleSchema).default([]),
+  recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().default(""),
 });
 export type ResolvedWorkerRuntime = z.infer<typeof ResolvedWorkerRuntimeSchema>;
@@ -154,7 +158,7 @@ export const ExecutorDefinitionSchema = z.object({
   tier: ExecutorTierSchema.default("balanced"),
   maxConcurrency: z.number().int().min(1).max(16).default(2),
   capabilities: z.array(z.string().min(1)).default([]),
-  recommendedRoles: z.array(CoreWorkerRoleSchema).default([]),
+  recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().max(240).default(""),
 });
 export type ExecutorDefinition = z.infer<typeof ExecutorDefinitionSchema>;

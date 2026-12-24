@@ -280,6 +280,7 @@ def parse_args():
     p_ren.add_argument("--product-studio", action="store_true")
     p_ren.add_argument("--placement", choices=["center", "left", "right", "lower"], default="center")
     p_ren.add_argument("--screen")
+    p_ren.add_argument("--rigs-dir", default="")
 
     p_tt = sub.add_parser("turntable")
     p_tt.add_argument("--input", required=True)
@@ -308,6 +309,10 @@ def parse_args():
     p_run.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto")
     p_run.add_argument("--shadow-pool-size", default="512")
     p_run.add_argument("--shadow-resolution-scale", type=float, default=0.75)
+    p_run.add_argument("--bloom", action="store_true")
+    p_run.add_argument("--hdri", default="")
+    p_run.add_argument("--transparent", action="store_true")
+    p_run.add_argument("--rigs-dir", default="")
 
     return parser.parse_args(argv)
 
@@ -401,6 +406,35 @@ def setup_world_and_lights(hdri_path: str, center: Vector, radius: float):
             lobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
 
+def _try_enable_cycles_denoising(scene) -> bool:
+    """Enable Cycles denoising only when OpenImageDenoise (or supported denoiser) is available."""
+    try:
+        build_opts = getattr(bpy.app, "build_options", None)
+        has_oidn = bool(getattr(build_opts, "openimagedenoise", False)) if build_opts is not None else True
+        if has_oidn and hasattr(scene.cycles, "use_denoising"):
+            scene.cycles.use_denoising = True
+            return True
+    except Exception:
+        pass
+    try:
+        if hasattr(scene.cycles, "use_denoising"):
+            scene.cycles.use_denoising = False
+    except Exception:
+        pass
+    return False
+
+
+def _resolve_blender_rigs_dir(explicit_dir: str = "") -> str:
+    env_dir = os.environ.get("AGENTFORGE_BLENDER_RIGS_DIR", "").strip()
+    for candidate in (explicit_dir.strip(), env_dir):
+        if candidate and os.path.isdir(candidate):
+            return os.path.abspath(candidate)
+    repo = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    )
+    return os.path.join(repo, "domains", "modeling", "presets", "blender-rigs")
+
+
 def configure_render_engine(
     engine: str,
     width: int,
@@ -418,7 +452,7 @@ def configure_render_engine(
         scene.render.engine = "CYCLES"
         details["cyclesDevice"] = configure_cycles_device(scene, device_mode)
         scene.cycles.samples = max(4, samples)
-        scene.cycles.use_denoising = True
+        details["denoisingEnabled"] = _try_enable_cycles_denoising(scene)
     else:
         details["eevee"] = configure_eevee_safe_defaults(
             scene,
@@ -519,11 +553,10 @@ def cmd_convert(args):
 
 def setup_product_studio(args, center, size, radius):
     """Frame a catalog product with space for title copy and an optional emissive UI capture."""
-    repo = os.path.dirname(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    )
+    rigs_dir = _resolve_blender_rigs_dir(getattr(args, "rigs_dir", ""))
     sys.dont_write_bytecode = True
-    sys.path.insert(0, os.path.join(repo, "domains", "modeling", "presets", "blender-rigs"))
+    if rigs_dir not in sys.path and os.path.isdir(rigs_dir):
+        sys.path.insert(0, rigs_dir)
     from lighting import studio
     from orbit import turntable
 
@@ -651,19 +684,26 @@ def cmd_run_script(args):
     clear_scene()
     helper_dir = os.path.dirname(os.path.abspath(__file__))
     script_dir = os.path.dirname(script_path)
-    for candidate in (helper_dir, script_dir):
-        if candidate not in sys.path:
+    rigs_dir = _resolve_blender_rigs_dir(getattr(args, "rigs_dir", ""))
+    for candidate in (helper_dir, script_dir, rigs_dir):
+        if os.path.isdir(candidate) and candidate not in sys.path:
             sys.path.insert(0, candidate)
 
     runpy.run_path(script_path, run_name="__main__")
 
     scene = bpy.context.scene
+    if getattr(args, "hdri", "") and os.path.isfile(args.hdri):
+        center, _, radius = compute_mesh_bounds()
+        setup_world_and_lights(args.hdri, center, radius)
     if args.width > 0:
         scene.render.resolution_x = args.width
     if args.height > 0:
         scene.render.resolution_y = args.height
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
+    if getattr(args, "transparent", False):
+        scene.render.image_settings.color_mode = "RGBA"
+        scene.render.film_transparent = True
 
     engine_details = {}
     effective_engine = args.engine or ("CYCLES" if scene.render.engine == "CYCLES" else "EEVEE")
@@ -672,6 +712,7 @@ def cmd_run_script(args):
         engine_details["cyclesDevice"] = configure_cycles_device(scene, args.device)
         if args.samples > 0:
             scene.cycles.samples = max(4, args.samples)
+        engine_details["denoisingEnabled"] = _try_enable_cycles_denoising(scene)
     else:
         eevee_samples = args.samples if args.samples > 0 else getattr(scene.eevee, "taa_render_samples", 16)
         engine_details["eevee"] = configure_eevee_safe_defaults(
@@ -680,13 +721,25 @@ def cmd_run_script(args):
             shadow_pool_size=args.shadow_pool_size,
             shadow_resolution_scale=args.shadow_resolution_scale,
         )
+    if getattr(args, "bloom", False):
+        engine_details["compositor"] = setup_compositor_glare(scene)
 
     if scene.camera is None:
         center, _, radius = compute_mesh_bounds()
         create_orbit_camera(center, radius, 35.0, 22.0)
 
     if args.frames.strip():
-        frame_numbers = [int(tok.strip()) for tok in args.frames.split(",") if tok.strip()]
+        frame_numbers = []
+        for tok in args.frames.split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            fnum = int(tok)
+            if fnum < 1:
+                raise ValueError(f"Frame numbers must be positive integers (got {fnum})")
+            frame_numbers.append(fnum)
+        if not frame_numbers:
+            raise ValueError("No valid positive frame numbers parsed from --frames")
     else:
         f_start = int(scene.frame_start)
         f_end = max(f_start, int(scene.frame_end))

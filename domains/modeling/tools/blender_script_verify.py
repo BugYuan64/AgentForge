@@ -13,20 +13,21 @@ import sys
 import zlib
 
 
+_FORBIDDEN_CALL_MODULES = ("subprocess", "socket", "urllib", "requests")
+_FORBIDDEN_IMPORT_MODULES = (*_FORBIDDEN_CALL_MODULES, "http.client")
+_DYNAMIC_EXEC_NAMES = {"eval", "exec", "__import__"}
+_RANDOM_DRAW_METHODS = {"random", "uniform", "randint", "randrange", "choice", "gauss", "shuffle"}
+
+
 def _is_version_or_feature_guard(test_node: ast.AST, guard_vars=None) -> bool:
     """Detect `if bpy.app.version ...`, `if hasattr(...)`, or boolean variables bound to them."""
-    src = ast.dump(test_node)
-    if (
-        "attr='version'" in src
-        or "id='hasattr'" in src
-        or "attr='compositing_node_group'" in src
-        or "attr='layers'" in src
-    ):
-        return True
-    if guard_vars:
-        for var in guard_vars:
-            if f"id='{var}'" in src:
-                return True
+    for node in ast.walk(test_node):
+        if isinstance(node, ast.Name) and guard_vars and node.id in guard_vars:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in ("version", "compositing_node_group", "layers"):
+            return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "hasattr":
+            return True
     return False
 
 
@@ -100,7 +101,10 @@ def scan_deprecated_apis(source: str, tree: ast.AST):
                         )
 
         if isinstance(node, ast.Attribute):
-            if node.attr == "fcurves" and isinstance(node.value, ast.Name) and "action" in node.value.id.lower():
+            if node.attr == "fcurves" and (
+                (isinstance(node.value, ast.Name) and "action" in node.value.id.lower())
+                or (isinstance(node.value, ast.Attribute) and "action" in node.value.attr.lower())
+            ):
                 add_issue(
                     "BLENDER_5_LAYERED_ACTION_FCURVES",
                     "info" if guarded else "warning",
@@ -126,6 +130,114 @@ def scan_deprecated_apis(source: str, tree: ast.AST):
     return issues
 
 
+def _qualified_call_name(node: ast.AST, module_aliases: dict) -> str:
+    attributes = []
+    while isinstance(node, ast.Attribute):
+        attributes.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return ""
+    if not attributes:
+        return node.id
+    return ".".join([module_aliases.get(node.id, node.id), *reversed(attributes)])
+
+
+def scan_security_issues(tree: ast.AST):
+    nodes = list(ast.walk(tree))
+    module_aliases = {}
+    seed_names = set()
+    socket_is_variable = False
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    module_aliases[alias.asname] = alias.name
+                else:
+                    root = alias.name.partition(".")[0]
+                    module_aliases[root] = root
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "random":
+            seed_names.update(alias.asname or alias.name for alias in node.names if alias.name == "seed")
+        elif (
+            isinstance(node, ast.Name) and node.id == "socket" and isinstance(node.ctx, ast.Store)
+        ) or (isinstance(node, ast.arg) and node.arg == "socket"):
+            socket_is_variable = True
+
+    call_names = {node: _qualified_call_name(node.func, module_aliases) for node in nodes if isinstance(node, ast.Call)}
+    seeded = any(name == "random.seed" or name in seed_names for name in call_names.values())
+    issues = []
+
+    def add_issue(node, code, message, suggested_fix, severity="error"):
+        issues.append({
+            "code": code,
+            "severity": severity,
+            "line": node.lineno,
+            "message": message,
+            "suggestedFix": suggested_fix,
+        })
+
+    relevant_nodes = (node for node in nodes if isinstance(node, (ast.Import, ast.ImportFrom, ast.Call)))
+    for node in sorted(relevant_nodes, key=lambda node: (node.lineno, node.col_offset)):
+        if isinstance(node, ast.Call):
+            name = call_names[node]
+            if name in _DYNAMIC_EXEC_NAMES:
+                add_issue(
+                    node, "SECURITY_DYNAMIC_EXEC", f"Calling {name} executes dynamic Python code.",
+                    "Use explicit function calls and static imports.",
+                )
+            root, _, member = name.partition(".")
+            forbidden_module_call = member and root in _FORBIDDEN_CALL_MODULES and not (
+                root == "socket" and socket_is_variable and "socket" not in module_aliases
+            )
+            if (
+                forbidden_module_call
+                or (root == "os" and (member in ("system", "popen") or (member.startswith("exec") and "." not in member)))
+                or name == "shutil.rmtree"
+            ):
+                add_issue(
+                    node, "SECURITY_FORBIDDEN_CALL", f"Calling {name} is forbidden in Blender scene scripts.",
+                    "Use Blender APIs and local project data for scene generation.",
+                )
+            if name in ("bpy.ops.wm.save_as_mainfile", "bpy.ops.wm.save_mainfile"):
+                for keyword in node.keywords:
+                    if keyword.arg != "filepath" or not isinstance(keyword.value, ast.Constant):
+                        continue
+                    filepath = keyword.value.value
+                    if isinstance(filepath, str) and (
+                        filepath.startswith(("/", "\\"))
+                        or re.match(r"^[A-Za-z]:[/\\]", filepath)
+                        or ".." in re.split(r"[/\\]", filepath)
+                    ):
+                        add_issue(
+                            node, "SECURITY_UNSAFE_SAVE_PATH",
+                            "The Blender save filepath is absolute or contains a parent directory segment.",
+                            "Use a project-relative filepath or a path supplied by the runner.",
+                        )
+            if not seeded and root == "random" and member in _RANDOM_DRAW_METHODS:
+                add_issue(
+                    node, "DETERMINISM_UNSEEDED_RANDOM",
+                    "The script uses Python's random module without seeding it.",
+                    "Call random.seed(...) with a fixed seed before generating random values.",
+                    "warning",
+                )
+            continue
+
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif node.level == 0 and node.module:
+            modules = [node.module]
+            if node.module == "http" and any(alias.name == "client" for alias in node.names):
+                modules = ["http.client"]
+        else:
+            continue
+        for module in modules:
+            if any(module == prefix or module.startswith(prefix + ".") for prefix in _FORBIDDEN_IMPORT_MODULES):
+                add_issue(
+                    node, "SECURITY_FORBIDDEN_IMPORT", f"Importing {module} is forbidden in Blender scene scripts.",
+                    "Remove the import and use Blender APIs or local project data.",
+                )
+    return issues
+
+
 def _paeth(a: int, b: int, c: int) -> int:
     p = a + b - c
     pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
@@ -147,8 +259,9 @@ def inspect_png_image(image_path: str):
             "isAllTransparent": False,
             "warnings": [f"Image file not found: {image_path}"],
         }
-    raw = open(image_path, "rb").read()
-    if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+    with open(image_path, "rb") as image:
+        raw = image.read()
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
         return {
             "path": os.path.abspath(image_path),
             "validPng": False,
@@ -159,16 +272,28 @@ def inspect_png_image(image_path: str):
             "warnings": ["File does not have a valid PNG signature"],
         }
 
-    width = height = bit_depth = color_type = 0
+    width = height = bit_depth = color_type = interlace = 0
     idat_chunks = []
+    warnings = []
     pos = 8
-    while pos + 12 <= len(raw):
-        length = struct.unpack(">I", raw[pos : pos + 4])[0]
+    while pos < len(raw):
+        if pos + 8 > len(raw):
+            warnings.append(f"Truncated PNG chunk header at byte {pos}")
+            break
+        length = struct.unpack_from(">I", raw, pos)[0]
         ctype = raw[pos + 4 : pos + 8]
+        if length > len(raw) - (pos + 12):
+            chunk_name = ctype.decode("ascii", errors="replace")
+            warnings.append(f"Truncated or corrupt PNG chunk {chunk_name} at byte {pos}")
+            break
         chunk_data = raw[pos + 8 : pos + 8 + length]
         pos += 12 + length
-        if ctype == b"IHDR" and len(chunk_data) >= 13:
-            width, height, bit_depth, color_type = struct.unpack(">IIBB", chunk_data[:10])
+        if ctype == b"IHDR":
+            if length != 13:
+                warnings.append("PNG IHDR chunk has an invalid length")
+                break
+            width, height, bit_depth, color_type = struct.unpack_from(">IIBB", chunk_data)
+            interlace = chunk_data[12]
         elif ctype == b"IDAT":
             idat_chunks.append(chunk_data)
         elif ctype == b"IEND":
@@ -181,74 +306,86 @@ def inspect_png_image(image_path: str):
         "height": height,
         "isNearBlack": False,
         "isAllTransparent": False,
-        "warnings": [],
+        "warnings": warnings,
     }
     if not result["validPng"]:
-        result["warnings"].append("PNG IHDR has invalid zero dimensions")
+        warnings.append("PNG IHDR is missing or has invalid zero dimensions")
         return result
 
-    # Pure-stdlib pixel sampling for standard 8-bit RGB (2) / RGBA (6) non-interlaced PNGs
-    if bit_depth == 8 and color_type in (2, 6) and idat_chunks:
-        bpp = 3 if color_type == 2 else 4
-        stride = width * bpp
-        try:
-            data = zlib.decompress(b"".join(idat_chunks))
-            if len(data) >= height * (stride + 1):
-                prev_row = bytearray(stride)
-                step_y = max(1, height // 64)
-                step_x = max(1, width // 64)
-                lumas = []
-                transparent_count = 0
-                sampled_count = 0
-                offset = 0
-                for y in range(height):
-                    filt = data[offset]
-                    row = bytearray(data[offset + 1 : offset + 1 + stride])
-                    offset += 1 + stride
-                    if filt == 1:
-                        for i in range(bpp, stride):
-                            row[i] = (row[i] + row[i - bpp]) & 0xFF
-                    elif filt == 2:
-                        for i in range(stride):
-                            row[i] = (row[i] + prev_row[i]) & 0xFF
-                    elif filt == 3:
-                        for i in range(stride):
-                            left = row[i - bpp] if i >= bpp else 0
-                            row[i] = (row[i] + ((left + prev_row[i]) >> 1)) & 0xFF
-                    elif filt == 4:
-                        for i in range(stride):
-                            left = row[i - bpp] if i >= bpp else 0
-                            up = prev_row[i]
-                            up_left = prev_row[i - bpp] if i >= bpp else 0
-                            row[i] = (row[i] + _paeth(left, up, up_left)) & 0xFF
-                    if y % step_y == 0:
-                        for x in range(0, width, step_x):
-                            idx = x * bpp
-                            r, g, b = row[idx], row[idx + 1], row[idx + 2]
-                            a = row[idx + 3] if bpp == 4 else 255
-                            sampled_count += 1
-                            if a < 8:
-                                transparent_count += 1
-                            lumas.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
-                    prev_row = row
-                if sampled_count > 0:
-                    mean_luma = sum(lumas) / len(lumas)
-                    var = sum((v - mean_luma) ** 2 for v in lumas) / len(lumas)
-                    std_luma = var ** 0.5
-                    trans_ratio = transparent_count / sampled_count
-                    result["meanLuma"] = round(mean_luma, 2)
-                    result["lumaStdDev"] = round(std_luma, 2)
-                    result["transparentRatio"] = round(trans_ratio, 4)
-                    result["isAllTransparent"] = trans_ratio >= 0.99
-                    result["isNearBlack"] = (not result["isAllTransparent"]) and mean_luma < 6.0 and std_luma < 5.0
-                    if result["isAllTransparent"]:
-                        result["warnings"].append("Rendered PNG frame is completely transparent")
-                    elif result["isNearBlack"]:
-                        result["warnings"].append(
-                            f"Rendered PNG frame is near-black (meanLuma={result['meanLuma']}, std={result['lumaStdDev']})"
-                        )
-        except Exception as exc:
-            result["warnings"].append(f"Could not decode PNG pixel data: {exc}")
+    if interlace != 0 or (bit_depth, color_type) not in {(8, 2), (8, 6), (16, 2), (16, 6)}:
+        warnings.append(
+            f"Skipped pixel luminance check for unsupported PNG format "
+            f"(bit_depth={bit_depth}, color_type={color_type}, interlace={interlace})"
+        )
+        return result
+    if not idat_chunks:
+        warnings.append("Skipped pixel luminance check because PNG has no IDAT chunks")
+        return result
+
+    # PNG filters operate on bytes. For 16-bit channels, sample only the high byte.
+    channel_width = bit_depth // 8
+    has_alpha = color_type == 6
+    bpp = (4 if has_alpha else 3) * channel_width
+    stride = width * bpp
+    try:
+        data = zlib.decompress(b"".join(idat_chunks))
+    except zlib.error as exc:
+        warnings.append(f"Could not decode PNG pixel data: {exc}")
+        return result
+    if len(data) < height * (stride + 1):
+        warnings.append("Could not decode PNG pixel data: decompressed scanlines are truncated")
+        return result
+
+    prev_row = bytearray(stride)
+    step_y = max(1, height // 64)
+    step_x = max(1, width // 64)
+    lumas = []
+    transparent_count = 0
+    offset = 0
+    for y in range(height):
+        filt = data[offset]
+        row = bytearray(data[offset + 1 : offset + 1 + stride])
+        offset += 1 + stride
+        if filt == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif filt == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev_row[i]) & 0xFF
+        elif filt == 3:
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((left + prev_row[i]) >> 1)) & 0xFF
+        elif filt == 4:
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                up = prev_row[i]
+                up_left = prev_row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + _paeth(left, up, up_left)) & 0xFF
+        elif filt != 0:
+            warnings.append(f"Could not decode PNG pixel data: invalid filter {filt} on row {y + 1}")
+            return result
+        if y % step_y == 0:
+            for x in range(0, width, step_x):
+                idx = x * bpp
+                r, g, b = row[idx], row[idx + channel_width], row[idx + 2 * channel_width]
+                if has_alpha and row[idx + 3 * channel_width] < 8:
+                    transparent_count += 1
+                lumas.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
+        prev_row = row
+
+    mean_luma = sum(lumas) / len(lumas)
+    std_luma = (sum((v - mean_luma) ** 2 for v in lumas) / len(lumas)) ** 0.5
+    trans_ratio = transparent_count / len(lumas)
+    result["meanLuma"] = round(mean_luma, 2)
+    result["lumaStdDev"] = round(std_luma, 2)
+    result["transparentRatio"] = round(trans_ratio, 4)
+    result["isAllTransparent"] = trans_ratio >= 0.99
+    result["isNearBlack"] = not result["isAllTransparent"] and mean_luma < 6.0 and std_luma < 5.0
+    if result["isAllTransparent"]:
+        warnings.append("Rendered PNG frame is completely transparent")
+    elif result["isNearBlack"]:
+        warnings.append(f"Rendered PNG frame is near-black (meanLuma={result['meanLuma']}, std={result['lumaStdDev']})")
     return result
 
 
@@ -304,11 +441,13 @@ def main():
         syntax_errors.append(msg)
         blocking_issues.append(msg)
     else:
-        source = open(script_path, "r", encoding="utf-8-sig").read()
+        with open(script_path, "r", encoding="utf-8-sig") as script:
+            source = script.read()
         try:
             compile(source, script_path, "exec")
             tree = ast.parse(source, filename=script_path)
             deprecated_issues = scan_deprecated_apis(source, tree)
+            deprecated_issues.extend(scan_security_issues(tree))
             for issue in deprecated_issues:
                 if issue["severity"] == "error":
                     blocking_issues.append(f"[{issue['code']}] line {issue['line']}: {issue['message']}")
@@ -325,7 +464,8 @@ def main():
 
     log_alerts = []
     if args.log and os.path.isfile(args.log):
-        log_alerts = scan_render_logs(open(args.log, "r", encoding="utf-8", errors="replace").read())
+        with open(args.log, "r", encoding="utf-8", errors="replace") as log:
+            log_alerts = scan_render_logs(log.read())
         for alert in log_alerts:
             if alert["severity"] == "error":
                 blocking_issues.append(f"[{alert['code']}] {alert['message']}")

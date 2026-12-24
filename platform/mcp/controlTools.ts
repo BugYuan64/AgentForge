@@ -2,6 +2,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { loadRootPluginRegistry } from "../config/registryKernel.js";
 import { ResourceDisabledError } from "../config/runtimeContext.js";
 import {
   ArtifactSchema,
@@ -24,11 +25,14 @@ import {
   PlanTaskInputSchema,
   PlanTemplateSchema,
   PlatformExpertDomainSchema,
+  PlatformSlotRoleSchema,
   PlatformVisualEvidenceBundleSchema,
   PromptEntryModeSchema,
+  RoleModelSwitchScopeSchema,
   Sha256Schema,
   TaskControlGateSchema,
   TaskExecutorPolicySchema,
+  WorkerAllocationSlotSchema,
   WorkflowNodeDefinitionSchema,
   WorkflowNodeDomainSchema,
   WorkflowNodeEnableApprovalError,
@@ -45,7 +49,13 @@ import {
   dispatchPlatformVisualReview,
   type PlatformRuntime,
 } from "../orchestration/index.js";
-import { loadPlatformExpertSlotConfig } from "../workers/index.js";
+import {
+  collectWorkerSlotIds,
+  listRoleModelCatalog,
+  loadPlatformExpertSlotConfig,
+  loadPlatformRoleSlotConfig,
+  switchRoleModel,
+} from "../workers/index.js";
 import { buildMcpErrorResult } from "./errorEnvelope.js";
 import { PLATFORM_CONTROL_TOOLS, type PlatformControlToolName } from "./policy.js";
 
@@ -94,6 +104,7 @@ export function registerPlatformControlTools(
   runtime: PlatformRuntime,
   options?: {
     repoRoot?: string;
+    pluginsConfigPath?: string;
     registerResources?: boolean;
     onToolRegistered?: (name: PlatformControlToolName) => void;
   },
@@ -134,6 +145,31 @@ export function registerPlatformControlTools(
           repoRoot: runtime.repoRoot,
           role: "visual_reviewer",
         }),
+      },
+      roles: {
+        director: loadPlatformExpertSlotConfig({ repoRoot: runtime.repoRoot, role: "director" }),
+        visualReviewer: loadPlatformExpertSlotConfig({
+          repoRoot: runtime.repoRoot,
+          role: "visual_reviewer",
+        }),
+        workers: (() => {
+          let configSlots: Record<string, unknown> | undefined;
+          let legacySlots: Record<string, unknown> | undefined;
+          try {
+            const loaded = loadRootPluginRegistry(runtime.repoRoot, { hydrateContext: false });
+            configSlots = loaded.config.roles?.workers?.slots;
+            legacySlots = loaded.config.workers.slots;
+          } catch {
+            // Optional registry file in isolated temp-dir tests.
+          }
+          const ids = collectWorkerSlotIds(configSlots, legacySlots);
+          return Object.fromEntries(
+            ids.map((roleId) => [
+              roleId,
+              loadPlatformRoleSlotConfig({ repoRoot: runtime.repoRoot, role: roleId }),
+            ]),
+          );
+        })(),
       },
       gameEngines: !workspaceKind || workspaceKind === "game" ? runtime.listGameEngines() : [],
       ...(includeWorkflowNodes && {
@@ -257,16 +293,85 @@ export function registerPlatformControlTools(
 
   register(
     PLATFORM_CONTROL_TOOLS[0],
-    "Inspect supported workspace capabilities, adapter probes and active execution leases.",
+    "Inspect supported workspace capabilities, adapter probes, role/executor model catalogs, or explicitly probe-and-switch a role/executor model.",
     {
+      action: z
+        .enum(["inspect", "list_models", "switch_model"])
+        .optional()
+        .describe(
+          "Default 'inspect'; 'list_models' queries live Layer-1 model catalogs; 'switch_model' probes then persists currentModel.",
+        ),
       workspaceKind: WorkspaceKindSchema.optional().describe("Filter by workspace kind."),
       includeTemplates: z.boolean().optional().describe("Include reusable plan templates."),
       includeWorkflowNodes: z
         .boolean()
         .optional()
         .describe("Include workflow nodes for the selected domain."),
+      scope: RoleModelSwitchScopeSchema.optional(),
+      role: PlatformSlotRoleSchema.optional(),
+      candidateId: z.string().optional(),
+      executorId: z.string().optional(),
+      model: z.string().optional(),
+      effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional(),
+      setAsLastUsed: z.boolean().optional(),
+      allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+      target: z.enum(["auto", "local", "base"]).optional(),
+      note: z.string().optional(),
+      probeMode: z.enum(["fast", "live"]).optional(),
     },
-    ({ workspaceKind, includeTemplates, includeWorkflowNodes }) => {
+    async ({
+      action,
+      workspaceKind,
+      includeTemplates,
+      includeWorkflowNodes,
+      scope,
+      role,
+      candidateId,
+      executorId,
+      model,
+      effort,
+      setAsLastUsed,
+      allocationSet,
+      target,
+      note,
+      probeMode,
+    }) => {
+      if (action === "list_models") {
+        return listRoleModelCatalog({
+          repoRoot: runtime.repoRoot,
+          configPath: options?.pluginsConfigPath,
+          probeContext: {
+            probeMode: probeMode ?? "fast",
+            probeAgyCatalog: probeMode === "live",
+          },
+        });
+      }
+      if (action === "switch_model") {
+        const effectiveScope =
+          scope ?? (allocationSet ? "worker_allocation_set" : role ? "role_candidate" : "executor");
+        return switchRoleModel({
+          repoRoot: runtime.repoRoot,
+          configPath: options?.pluginsConfigPath,
+          target,
+          request: {
+            scope: effectiveScope,
+            role,
+            candidateId,
+            executorId,
+            ...(effectiveScope === "worker_allocation_set"
+              ? { allocationSet }
+              : { model: required(model, "model") }),
+            effort,
+            setAsLastUsed,
+            note,
+          },
+          probeContext: {
+            probeMode: "live",
+            probeAgyCatalog: true,
+            forceRefresh: true,
+          },
+        });
+      }
       return {
         ...capabilities(workspaceKind, includeWorkflowNodes),
         claims: claims.listActiveClaims(),
@@ -467,6 +572,7 @@ export function registerPlatformControlTools(
       brief: z.string().optional(),
       entryMode: PromptEntryModeSchema.optional(),
       userStyleNotes: z.string().optional(),
+      candidateId: z.string().optional(),
       executorId: z.string().optional(),
       model: z.string().optional(),
       effort: z.string().optional(),
@@ -498,6 +604,7 @@ export function registerPlatformControlTools(
           return dispatchPlatformDirector({
             repoRoot: runtime.repoRoot,
             dataRoot: runtime.dataRoot,
+            configPath: options?.pluginsConfigPath,
             projectId: targetProjectId,
             domain: input.expertDomain ?? "cross_domain",
             mode: input.directorMode ?? "plan",
@@ -505,6 +612,7 @@ export function registerPlatformControlTools(
             entryMode: input.entryMode,
             userStyleNotes: input.userStyleNotes,
             capabilitiesSnapshot: capabilities(),
+            candidateId: input.candidateId,
             executorId: input.executorId,
             model: input.model,
             effort: input.effort,
@@ -670,6 +778,7 @@ export function registerPlatformControlTools(
       limit: positiveInteger.optional().describe("Maximum number of events to return."),
       evidence: objectRecord.optional(),
       brief: z.string().optional(),
+      candidateId: z.string().optional(),
       executorId: z.string().optional(),
       model: z.string().optional(),
       effort: z.string().optional(),
@@ -687,6 +796,7 @@ export function registerPlatformControlTools(
       limit,
       evidence,
       brief,
+      candidateId,
       executorId,
       model,
       effort,
@@ -700,8 +810,10 @@ export function registerPlatformControlTools(
         return dispatchPlatformVisualReview({
           repoRoot: runtime.repoRoot,
           dataRoot: runtime.dataRoot,
+          configPath: options?.pluginsConfigPath,
           evidence: parsedEvidence,
           brief,
+          candidateId,
           executorId,
           model,
           effort,

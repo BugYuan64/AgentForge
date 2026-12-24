@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { isSkillDisabled, ResourceDisabledError } from "../../../platform/config/runtimeContext.js";
+import type { WorkerAllocationSlot } from "../../../platform/contracts/expertSlots.js";
 import { platformShortId } from "../../../platform/core/hash.js";
 import { resolveContainedPlatformPath } from "../../../platform/core/paths.js";
 import { defaultToolDriverRegistry } from "../../../platform/plugins/toolDriver.js";
@@ -15,8 +16,11 @@ import {
   buildSafeSpawnInvocation,
   defaultRoleExecutorRegistry,
   loadPlatformRoleSlotConfig,
+  type ResolvedWorkerAllocationSlot,
   type RoleExecutorRegistry,
+  resolveWorkerAllocationSet,
   runRoleExecutor,
+  sanitizeWorkerEnv,
   terminateProcessTree,
   type WorkerAuditSummary,
   type WorkerEffortLevel,
@@ -24,6 +28,7 @@ import {
 } from "../../../platform/workers/index.js";
 import { type BlenderScriptVerifyReport, verifyBlenderScript } from "./blenderVerify.js";
 import { blenderModelingCommand, probeModelingTool } from "./providerRegistry.js";
+import { formatBlenderExecutionGuidance, loadCompiledModelingSpec } from "./shared/promptBridge.js";
 
 export interface BlenderSceneWorkerBundle {
   workerId: string;
@@ -98,6 +103,7 @@ export function prepareBlenderSceneWorkerBundle(options: {
   storyboardSnapshotPath?: string;
   skills?: string[];
   attachments?: string[];
+  compiledSpecPath?: string;
 }): BlenderSceneWorkerBundle {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = path.resolve(options.dataRoot);
@@ -203,7 +209,11 @@ export function prepareBlenderSceneWorkerBundle(options: {
   fs.writeFileSync(agentsMdPath, `${agentsContent}\n`, "utf8");
 
   const briefPath = path.join(workerDir, "BRIEF.md");
-  fs.writeFileSync(briefPath, `${options.brief.trim()}\n`, "utf8");
+  const compiledGuidance = formatBlenderExecutionGuidance(
+    loadCompiledModelingSpec(options.compiledSpecPath),
+  );
+  const fullBrief = [options.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n");
+  fs.writeFileSync(briefPath, `${fullBrief}\n`, "utf8");
 
   return {
     workerId,
@@ -218,6 +228,16 @@ export function prepareBlenderSceneWorkerBundle(options: {
     skillPaths,
     briefPath,
   };
+}
+
+const MAX_BLENDER_LOG_CHARS = 8 * 1024 * 1024;
+const BLENDER_LOG_TRUNCATION_PREFIX = "[...output truncated...]\n";
+
+function appendBoundedTail(current: string, chunk: string, maxChars: number): string {
+  const output = current + chunk;
+  if (output.length <= maxChars) return output;
+  const tailLength = maxChars - BLENDER_LOG_TRUNCATION_PREFIX.length;
+  return BLENDER_LOG_TRUNCATION_PREFIX + output.slice(-tailLength);
 }
 
 async function runBlenderHelperProcess(options: {
@@ -270,10 +290,9 @@ async function runBlenderHelperProcess(options: {
           windowsHide: true,
           windowsVerbatimArguments: invocation.windowsVerbatimArguments,
           stdio: ["ignore", "pipe", "pipe"],
-          env: {
-            ...process.env,
+          env: sanitizeWorkerEnv({
             AGENTFORGE_BLENDER_HELPER_DIR: path.dirname(helperPath),
-          },
+          }),
         });
         let stdout = "";
         let stderr = "";
@@ -285,11 +304,11 @@ async function runBlenderHelperProcess(options: {
           if (child.pid) terminateProcessTree(child.pid);
         };
         options.signal?.addEventListener("abort", onAbort, { once: true });
-        child.stdout.on("data", (chunk: Buffer) => {
-          stdout += chunk.toString("utf8");
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+          stdout = appendBoundedTail(stdout, chunk, MAX_BLENDER_LOG_CHARS);
         });
-        child.stderr.on("data", (chunk: Buffer) => {
-          stderr += chunk.toString("utf8");
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+          stderr = appendBoundedTail(stderr, chunk, MAX_BLENDER_LOG_CHARS);
         });
         child.once("error", (err) => {
           clearTimeout(timer);
@@ -544,6 +563,7 @@ export async function dispatchBlenderSceneWorker(options: {
   storyboardSnapshotPath?: string;
   skills?: string[];
   attachments?: string[];
+  compiledSpecPath?: string;
   executorId?: string;
   configPath?: string;
   executorRegistry?: RoleExecutorRegistry;
@@ -580,6 +600,7 @@ export async function dispatchBlenderSceneWorker(options: {
     storyboardSnapshotPath: options.storyboardSnapshotPath,
     skills: options.skills ?? (slot.skills.length > 0 ? slot.skills : undefined),
     attachments: options.attachments,
+    compiledSpecPath: options.compiledSpecPath,
   });
 
   if (options.dryRun) {
@@ -732,8 +753,8 @@ export async function dispatchBlenderSceneWorker(options: {
         mode: "executed",
         sceneId: bundle.sceneId,
         workerId: bundle.workerId,
-        selectedExecutorId: slot.primary,
-        executorKind: slot.primaryKind,
+        selectedExecutorId: activeExecutorId,
+        executorKind: activeExecutorKind,
         isolatedWorkDir: bundle.workerDir,
         scriptPath: finalScriptPath,
         skillPaths: bundle.skillPaths,
@@ -759,8 +780,8 @@ export async function dispatchBlenderSceneWorker(options: {
     mode: "executed",
     sceneId: bundle.sceneId,
     workerId: bundle.workerId,
-    selectedExecutorId: slot.primary,
-    executorKind: slot.primaryKind,
+    selectedExecutorId: activeExecutorId,
+    executorKind: activeExecutorKind,
     isolatedWorkDir: bundle.workerDir,
     scriptPath: bundle.scriptOutputPath,
     skillPaths: bundle.skillPaths,
@@ -784,8 +805,11 @@ export async function dispatchBlenderSceneWorkers(options: {
     storyboardSnapshotPath?: string;
     skills?: string[];
     attachments?: string[];
+    compiledSpecPath?: string;
     smokeFrames?: number[];
   }>;
+  allocationSet?: WorkerAllocationSlot[];
+  compiledSpecPath?: string;
   executorId?: string;
   configPath?: string;
   executorRegistry?: RoleExecutorRegistry;
@@ -800,14 +824,36 @@ export async function dispatchBlenderSceneWorkers(options: {
   total: number;
   succeeded: number;
   failed: number;
+  allocationSet?: Array<Pick<WorkerAllocationSlot, "slotIndex" | "adapterId" | "model" | "effort">>;
   results: BlenderSceneWorkerResult[];
 }> {
   const runId = safeId(options.runId ?? platformShortId("blendbatch"), "blendbatch");
-  const limit = Math.max(1, Math.min(8, options.maxConcurrency ?? 4));
+  let resolvedSlots: ResolvedWorkerAllocationSlot[] = [];
+  try {
+    const resolved = resolveWorkerAllocationSet({
+      repoRoot: options.repoRoot,
+      configPath: options.configPath,
+      role: "blender_scene_coder",
+      allocationOverride: options.allocationSet,
+      maxConcurrencyOverride: options.maxConcurrency,
+      registry: options.executorRegistry,
+    });
+    resolvedSlots = resolved.allocationSet;
+  } catch (error) {
+    if (options.allocationSet?.length) throw error;
+    resolvedSlots = [];
+  }
+
+  const limit = Math.max(
+    1,
+    Math.min(8, options.maxConcurrency ?? (resolvedSlots.length > 0 ? resolvedSlots.length : 4)),
+  );
   const results = new Array<BlenderSceneWorkerResult>(options.tasks.length);
   let cursor = 0;
 
-  const runner = async () => {
+  const runner = async (slotIdx: number) => {
+    const slot =
+      resolvedSlots.length > 0 ? resolvedSlots[slotIdx % resolvedSlots.length] : undefined;
     while (cursor < options.tasks.length) {
       const idx = cursor++;
       const task = options.tasks[idx]!;
@@ -816,11 +862,12 @@ export async function dispatchBlenderSceneWorkers(options: {
         dataRoot: options.dataRoot,
         runId,
         ...task,
-        executorId: options.executorId,
+        compiledSpecPath: task.compiledSpecPath ?? options.compiledSpecPath,
+        executorId: options.executorId ?? slot?.adapterId,
         configPath: options.configPath,
         executorRegistry: options.executorRegistry,
-        model: options.model,
-        effort: options.effort,
+        model: options.model ?? slot?.model,
+        effort: options.effort ?? (slot?.effort as WorkerEffortLevel | undefined),
         smokeRender: options.smokeRender,
         dryRun: options.dryRun,
         signal: options.signal,
@@ -828,13 +875,25 @@ export async function dispatchBlenderSceneWorkers(options: {
     }
   };
 
-  await Promise.all(Array.from({ length: Math.min(limit, options.tasks.length) }, () => runner()));
+  await Promise.all(
+    Array.from({ length: Math.min(limit, options.tasks.length) }, (_, slotIdx) => runner(slotIdx)),
+  );
   const succeeded = results.filter((r) => r.ok).length;
   return {
     runId,
     total: results.length,
     succeeded,
     failed: results.length - succeeded,
+    ...(resolvedSlots.length > 0
+      ? {
+          allocationSet: resolvedSlots.map((s) => ({
+            slotIndex: s.slotIndex,
+            adapterId: s.adapterId,
+            model: s.model ?? null,
+            effort: (s.effort as WorkerAllocationSlot["effort"]) ?? null,
+          })),
+        }
+      : {}),
     results,
   };
 }

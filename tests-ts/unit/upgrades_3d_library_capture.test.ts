@@ -442,7 +442,7 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
         extraArgs: [],
       });
       const profileName = args[args.indexOf("-p") + 1]!;
-      expect(profileName).toMatch(/^vc-worker-[a-f0-9]{10}$/);
+      expect(profileName).toMatch(/^agentforge-worker-[a-f0-9]{10}$/);
       const profileToml = fs.readFileSync(
         path.join(fakeCodexHome, `${profileName}.config.toml`),
         "utf8",
@@ -456,28 +456,50 @@ describe("3D, VideoClip, Resource Library, HDRI, Audio & Isolation Upgrades", ()
 
     const reg = loadOrCreatePluginRegistry(process.cwd());
     const testConfig = structuredClone(reg.config);
-    testConfig.imageProviders.push({
-      id: "http-mcp-diff",
-      name: "HTTP MCP Diffusion",
-      kind: "mcp_tool",
-      enabled: true,
-      isDefault: false,
-      optional: true,
-      protocolVersion: "videocreator.reference.v1",
-      mediaKinds: ["image"],
-      transport: "http",
-      url: "https://example.local/mcp",
-      mcpToolName: "generate",
-      args: [],
-      timeoutSec: 60,
-      notes: "",
-    });
+    testConfig.imageProviders.push(
+      {
+        id: "http-mcp-diff",
+        name: "HTTP MCP Diffusion",
+        kind: "mcp_tool",
+        enabled: true,
+        isDefault: false,
+        optional: true,
+        protocolVersion: "videocreator.reference.v1",
+        mediaKinds: ["image"],
+        transport: "http",
+        url: "https://example.local/mcp",
+        mcpToolName: "generate",
+        args: [],
+        timeoutSec: 60,
+        notes: "",
+      },
+      {
+        id: "http-mcp-diff-invalid",
+        name: "HTTP MCP Diffusion Missing URL",
+        kind: "mcp_tool",
+        enabled: true,
+        isDefault: false,
+        optional: true,
+        protocolVersion: "videocreator.reference.v1",
+        mediaKinds: ["image"],
+        transport: "http",
+        mcpToolName: "generate",
+        args: [],
+        timeoutSec: 60,
+        notes: "",
+      },
+    );
     const probes = probePluginRegistry(process.cwd(), testConfig);
     const httpDiffProbe = probes.find(
       (p) => p.category === "imageProviders" && p.id === "http-mcp-diff",
     );
-    expect(httpDiffProbe?.available).toBe(false);
-    expect(httpDiffProbe?.status).toBe("optional_unconfigured");
+    expect(httpDiffProbe?.available).toBe(true);
+    expect(httpDiffProbe?.status).toBe("ready");
+    const invalidHttpProbe = probes.find(
+      (p) => p.category === "imageProviders" && p.id === "http-mcp-diff-invalid",
+    );
+    expect(invalidHttpProbe?.available).toBe(false);
+    expect(invalidHttpProbe?.status).toBe("optional_unconfigured");
   });
 
   it("measures audio once and applies the measurement and a catalog LUT on the encoding pass", () => {

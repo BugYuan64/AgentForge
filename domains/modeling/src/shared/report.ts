@@ -1,0 +1,283 @@
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
+import {
+  atomicWritePlatformFile,
+  resolveContainedPlatformPath,
+} from "../../../../platform/core/paths.js";
+
+export const ModelingReportArtifactRefSchema = z.object({
+  relativePath: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().nonnegative(),
+  kind: z.string().min(1),
+});
+export type ModelingReportArtifactRef = z.infer<typeof ModelingReportArtifactRefSchema>;
+
+export const ModelingReportPackageSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  reportId: z.string().min(1),
+  projectId: z.string().min(1),
+  createdAt: z.string(),
+  contentHash: z.string().min(1),
+  reportDirRelativePath: z.string().min(1),
+  compiledSpecPath: z.string().optional(),
+  compiledSpecSha256: z.string().optional(),
+  previewReceiptPath: z.string().optional(),
+  previewReceiptSha256: z.string().optional(),
+  jobLedgerPath: z.string().optional(),
+  jobCount: z.number().int().nonnegative().default(0),
+  approvedDraftCount: z.number().int().nonnegative().default(0),
+  finalJobCount: z.number().int().nonnegative().default(0),
+  failedJobCount: z.number().int().nonnegative().default(0),
+  qcReportPath: z.string().optional(),
+  qcState: z.string().optional(),
+  glbInspections: z.array(z.unknown()).default([]),
+  visualReviews: z.array(z.unknown()).default([]),
+  handoffBundlePaths: z.array(z.string()).default([]),
+  notes: z.string().optional(),
+  artifacts: z.array(ModelingReportArtifactRefSchema).default([]),
+});
+export type ModelingReportPackage = z.infer<typeof ModelingReportPackageSchema>;
+
+function computeModelingReportContentHash(
+  input: Pick<
+    ModelingReportPackage,
+    "projectId" | "artifacts" | "qcState" | "jobCount" | "approvedDraftCount" | "finalJobCount"
+  >,
+): string {
+  return sha256Buffer(
+    JSON.stringify({
+      projectId: input.projectId,
+      artifacts: input.artifacts.map((a) => ({ p: a.relativePath, h: a.sha256 })),
+      qcState: input.qcState,
+      jobCount: input.jobCount,
+      approvedDraftCount: input.approvedDraftCount,
+      finalJobCount: input.finalJobCount,
+    }),
+  );
+}
+
+function escMd(value: string | number): string {
+  return String(value)
+    .replace(/[\\`*_{}[\]<>|]/g, "\\$&")
+    .replace(/\r?\n|\r/g, " ");
+}
+
+function addArtifactIfExists(
+  projectDir: string,
+  relOrAbs: string,
+  kind: string,
+  seen: Set<string>,
+  artifacts: ModelingReportArtifactRef[],
+): ModelingReportArtifactRef | undefined {
+  const rel = path.relative(projectDir, path.resolve(projectDir, relOrAbs)).replaceAll("\\", "/");
+  let abs: string;
+  try {
+    abs = resolveContainedPlatformPath(projectDir, rel);
+  } catch {
+    return undefined;
+  }
+  const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.isSymbolicLink()) return undefined;
+  if (seen.has(rel)) return artifacts.find((a) => a.relativePath === rel);
+  seen.add(rel);
+  const { sha256, size } = sha256FileStream(abs);
+  const ref: ModelingReportArtifactRef = { relativePath: rel, sha256, bytes: size, kind };
+  artifacts.push(ref);
+  return ref;
+}
+
+export function buildModelingReport(options: {
+  projectDir: string;
+  projectId: string;
+  reportId?: string;
+  glbInspections?: unknown[];
+  visualReviews?: unknown[];
+  handoffBundlePaths?: string[];
+  extraArtifactPaths?: string[];
+  notes?: string;
+}): { report: ModelingReportPackage; reportJsonPath: string; reportMarkdownPath: string } {
+  const root = path.resolve(options.projectDir);
+  const reportId = options.reportId ?? platformShortId("mrpt");
+  const reportDirRel = `reports/${reportId}`;
+  const artifacts: ModelingReportArtifactRef[] = [];
+  const seen = new Set<string>();
+
+  const compiledSpecRef = addArtifactIfExists(
+    root,
+    "prompts/compiled-spec.json",
+    "compiled_spec",
+    seen,
+    artifacts,
+  );
+  const previewRef = addArtifactIfExists(
+    root,
+    "renders/stills/latest-verified-preview.json",
+    "preview_receipt",
+    seen,
+    artifacts,
+  );
+  const ledgerRef = addArtifactIfExists(root, "modeling/jobs.json", "job_ledger", seen, artifacts);
+  let jobCount = 0;
+  let approvedDraftCount = 0;
+  let finalJobCount = 0;
+  let failedJobCount = 0;
+  if (ledgerRef) {
+    try {
+      const ledger = JSON.parse(
+        fs.readFileSync(path.join(root, ledgerRef.relativePath), "utf8"),
+      ) as {
+        jobs?: Array<{
+          stage?: string;
+          status?: string;
+          draftVerdict?: string;
+          outputPaths?: string[];
+        }>;
+      };
+      for (const job of ledger.jobs ?? []) {
+        jobCount++;
+        if (job.draftVerdict === "approved") approvedDraftCount++;
+        if (job.stage === "final" && job.status === "completed") finalJobCount++;
+        if (job.status === "failed") failedJobCount++;
+        for (const out of job.outputPaths ?? []) {
+          addArtifactIfExists(root, out, "job_output", seen, artifacts);
+        }
+      }
+    } catch {
+      // Keep counts zero if ledger is unreadable.
+    }
+  }
+
+  const qcRef = addArtifactIfExists(root, "qc/latest.json", "qc_report", seen, artifacts);
+  let qcState: string | undefined;
+  if (qcRef) {
+    try {
+      const qc = JSON.parse(fs.readFileSync(path.join(root, qcRef.relativePath), "utf8")) as {
+        state?: string;
+      };
+      qcState = qc.state;
+    } catch {
+      qcState = undefined;
+    }
+  }
+
+  for (const bundlePath of options.handoffBundlePaths ?? []) {
+    addArtifactIfExists(root, bundlePath, "handoff_bundle", seen, artifacts);
+  }
+  for (const extra of options.extraArtifactPaths ?? []) {
+    addArtifactIfExists(root, extra, "artifact", seen, artifacts);
+  }
+
+  const contentHash = computeModelingReportContentHash({
+    projectId: options.projectId,
+    artifacts,
+    qcState,
+    jobCount,
+    approvedDraftCount,
+    finalJobCount,
+  });
+
+  const report = ModelingReportPackageSchema.parse({
+    schemaVersion: 1,
+    reportId,
+    projectId: options.projectId,
+    createdAt: new Date().toISOString(),
+    contentHash,
+    reportDirRelativePath: reportDirRel,
+    compiledSpecPath: compiledSpecRef?.relativePath,
+    compiledSpecSha256: compiledSpecRef?.sha256,
+    previewReceiptPath: previewRef?.relativePath,
+    previewReceiptSha256: previewRef?.sha256,
+    jobLedgerPath: ledgerRef?.relativePath,
+    jobCount,
+    approvedDraftCount,
+    finalJobCount,
+    failedJobCount,
+    qcReportPath: qcRef?.relativePath,
+    qcState,
+    glbInspections: options.glbInspections ?? [],
+    visualReviews: options.visualReviews ?? [],
+    handoffBundlePaths: options.handoffBundlePaths ?? [],
+    notes: options.notes,
+    artifacts,
+  });
+
+  const mdLines = [
+    `# Modeling Delivery Report: ${escMd(report.projectId)}`,
+    "",
+    `- **Report ID**: \`${report.reportId}\``,
+    `- **Created At**: \`${report.createdAt}\``,
+    `- **Content Hash**: \`${report.contentHash}\``,
+    `- **Jobs**: total=${report.jobCount}, approvedDrafts=${report.approvedDraftCount}, finals=${report.finalJobCount}, failed=${report.failedJobCount}`,
+    `- **QC State**: \`${report.qcState ?? "unavailable"}\``,
+    ...(report.notes ? [`- **Notes**: ${escMd(report.notes)}`] : []),
+    "",
+    "## Verified Artifacts",
+    "",
+    "| Kind | Relative Path | Bytes | SHA-256 |",
+    "| --- | --- | ---: | --- |",
+    ...report.artifacts.map(
+      (a) =>
+        `| ${escMd(a.kind)} | [${escMd(a.relativePath)}](../../${a.relativePath.split("/").map(encodeURIComponent).join("/")}) | ${a.bytes} | \`${a.sha256}\` |`,
+    ),
+    "",
+  ];
+
+  const reportJsonPath = resolveContainedPlatformPath(root, `${reportDirRel}/report.json`);
+  const reportMarkdownPath = resolveContainedPlatformPath(root, `${reportDirRel}/report.md`);
+  const latestPath = resolveContainedPlatformPath(root, "reports/latest.json");
+  atomicWritePlatformFile(root, reportJsonPath, `${JSON.stringify(report, null, 2)}\n`);
+  atomicWritePlatformFile(root, reportMarkdownPath, `${mdLines.join("\n")}\n`);
+  atomicWritePlatformFile(
+    root,
+    latestPath,
+    `${JSON.stringify({ reportId: report.reportId, createdAt: report.createdAt, contentHash: report.contentHash }, null, 2)}\n`,
+  );
+
+  return { report, reportJsonPath, reportMarkdownPath };
+}
+
+export function showModelingReport(
+  projectDir: string,
+  reportId?: string,
+): { report: ModelingReportPackage; integrityOk: boolean; staleArtifacts: string[] } {
+  const root = path.resolve(projectDir);
+  let targetId = reportId;
+  if (!targetId) {
+    const latestPath = resolveContainedPlatformPath(root, "reports/latest.json");
+    const pointer = JSON.parse(fs.readFileSync(latestPath, "utf8")) as { reportId: string };
+    targetId = pointer.reportId;
+  }
+  const reportJsonPath = resolveContainedPlatformPath(root, `reports/${targetId}/report.json`);
+  const report = ModelingReportPackageSchema.parse(
+    JSON.parse(fs.readFileSync(reportJsonPath, "utf8")),
+  );
+  const staleArtifacts: string[] = [];
+  for (const art of report.artifacts) {
+    try {
+      const abs = resolveContainedPlatformPath(root, art.relativePath);
+      const stat = fs.lstatSync(abs, { throwIfNoEntry: false });
+      if (stat?.isSymbolicLink()) {
+        staleArtifacts.push(`${art.relativePath} (symlink)`);
+      } else if (!stat?.isFile()) {
+        staleArtifacts.push(`${art.relativePath} (missing)`);
+      } else if (sha256FileStream(abs).sha256 !== art.sha256) {
+        staleArtifacts.push(`${art.relativePath} (sha256 mismatch)`);
+      }
+    } catch (error) {
+      staleArtifacts.push(
+        `${art.relativePath} (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+  }
+  const expectedContentHash = computeModelingReportContentHash(report);
+  if (expectedContentHash !== report.contentHash) {
+    staleArtifacts.push("report.json (contentHash mismatch)");
+  }
+  if (report.artifacts.length === 0) {
+    staleArtifacts.push("report.json (empty artifact list)");
+  }
+  return { report, integrityOk: staleArtifacts.length === 0, staleArtifacts };
+}

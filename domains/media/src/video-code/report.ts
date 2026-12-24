@@ -157,6 +157,15 @@ function renderMarkdown(
       `  ${markdownText(review.summary)}`,
     );
   }
+  if (report.diffusionSummary) {
+    const d = report.diffusionSummary;
+    lines.push(
+      "",
+      "## Diffusion provenance",
+      "",
+      `- Total jobs: ${d.totalJobs} · drafts: ${d.draftCount} (${d.approvedDrafts} approved) · finals: ${d.finalCount} · failed/cancelled: ${d.failedOrCancelled}`,
+    );
+  }
   lines.push(
     "",
     "## Change inventory",
@@ -278,6 +287,40 @@ export class ReportBuilder {
       unverifiedItems.add("Recorded visual reviews apply to earlier project content");
     }
 
+    const compiledSpecFile = resolveContainedPath(projectDir, "prompts/compiled-spec.json");
+    if (fileExists(compiledSpecFile)) {
+      collectEvidence("compiled-spec.json", compiledSpecFile);
+    }
+    const previewReceiptFile = resolveContainedPath(
+      projectDir,
+      "renders/stills/latest-verified-preview.json",
+    );
+    if (fileExists(previewReceiptFile)) {
+      collectEvidence("latest-verified-preview.json", previewReceiptFile);
+    }
+    let diffusionSummary: ReviewReportPackage["diffusionSummary"];
+    const diffusionJobsFile = resolveContainedPath(projectDir, "diffusion/jobs.json");
+    if (fileExists(diffusionJobsFile)) {
+      collectEvidence("diffusion-jobs.json", diffusionJobsFile);
+      try {
+        const parsedLedger = JSON.parse(fs.readFileSync(diffusionJobsFile, "utf8")) as {
+          jobs?: Array<{ stage?: string; status?: string; draftVerdict?: string }>;
+        };
+        const jobs = Array.isArray(parsedLedger.jobs) ? parsedLedger.jobs : [];
+        diffusionSummary = {
+          totalJobs: jobs.length,
+          draftCount: jobs.filter((j) => j.stage === "draft").length,
+          finalCount: jobs.filter((j) => j.stage === "final").length,
+          approvedDrafts: jobs.filter((j) => j.stage === "draft" && j.draftVerdict === "approved")
+            .length,
+          failedOrCancelled: jobs.filter((j) => j.status === "failed" || j.status === "cancelled")
+            .length,
+        };
+      } catch (error) {
+        unverifiedItems.add(`Diffusion job ledger summary unavailable (${errorMessage(error)})`);
+      }
+    }
+
     let qc: QcReport | undefined;
     let qcSummary: ReviewReportPackage["qcSummary"];
     let recordedState: ReviewReportPackage["recordedState"] = "unverified";
@@ -328,6 +371,7 @@ export class ReportBuilder {
       changes,
       qcSummary,
       visualReviews,
+      ...(diffusionSummary ? { diffusionSummary } : {}),
       artifacts,
       unverifiedItems: [...unverifiedItems],
     };

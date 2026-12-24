@@ -12,7 +12,9 @@
         "required": false,
         "command": "godot",
         "args": [],
-        "probeArgs": ["--version"],
+        "probeArgs": [
+          "--version"
+        ],
         "notes": "Godot 4.x engine binary for project import, GDScript checks, headless logic tests, and graphical capture."
       },
       {
@@ -29,6 +31,5 @@
       }
     ]
   },
-  "assetPacks": [],
-  "promptPacks": []
+  "assetPacks": []
 }

@@ -13,16 +13,10 @@ const styleSkills = new Set([
 
 const videoSetup = [
   {
-    id: "stage1-select-user-style",
-    capability: "workflow.decision_gate",
-    nodeTypeId: "node.video.select_style_pack",
-    dependsOn: [],
-  },
-  {
     id: "stage2-enrich-meta-prompt",
     capability: "workflow.decision_gate",
     nodeTypeId: "node.video.meta_prompt_enrich",
-    dependsOn: ["stage1-select-user-style"],
+    dependsOn: [],
   },
   {
     id: "stage3-scene-reference-sheet",
@@ -59,13 +53,39 @@ describe("built-in plan templates", () => {
           dependsOn: ["stage3-scene-reference-sheet"],
         },
         {
-          id: "stage5-generate-diffusion-clips",
+          id: "stage5a-generate-draft",
           capability: "video.generate_diffusion",
           dependsOn: ["stage3-scene-reference-sheet", "stage4-select-video-provider"],
-          inputArtifacts: [{ artifactId: "stage3-scene-reference-sheet", alias: "first_frame" }],
+          inputArtifacts: [
+            { artifactId: "stage3-scene-reference-sheet", alias: "reference_sheet" },
+          ],
           parameters: {
             prompt: "Compiled per-scene enriched prompt (replace per shot)",
             mode: "i2v",
+            draftOnly: true,
+            stage: "draft",
+            resolution: "480p",
+          },
+          outputSpec: { kind: "video_clip" },
+        },
+        {
+          id: "stage5b-draft-qc-gate",
+          capability: "workflow.decision_gate",
+          nodeTypeId: "node.video.review_diffusion_draft",
+          dependsOn: ["stage5a-generate-draft"],
+          inputArtifacts: [{ artifactId: "stage5a-generate-draft", alias: "draft_clip" }],
+        },
+        {
+          id: "stage5c-promote-final",
+          capability: "video.generate_diffusion",
+          dependsOn: ["stage5b-draft-qc-gate"],
+          inputArtifacts: [{ artifactId: "stage5a-generate-draft", alias: "draft_clip" }],
+          parameters: {
+            prompt: "Compiled per-scene enriched prompt (replace per shot)",
+            mode: "i2v",
+            draftOnly: false,
+            stage: "final",
+            resolution: "1080p",
           },
           outputSpec: { kind: "video_clip" },
         },
@@ -73,7 +93,7 @@ describe("built-in plan templates", () => {
           id: "stage6-bind-clips-to-timeline",
           capability: "video.bind_clip",
           nodeTypeId: "node.video.bind_clip",
-          dependsOn: ["stage5-generate-diffusion-clips"],
+          dependsOn: ["stage5c-promote-final"],
         },
         {
           id: "stage7-final-mix-and-render",
@@ -126,7 +146,7 @@ describe("built-in plan templates", () => {
       workspaceKind: "game",
       gateId: "stage0-select-game-engine",
       nodeTypeId: "node.game.select_engine",
-      firstTaskId: "stage1-godot-scaffold",
+      firstTaskId: "stage1-enrich-game-prompt",
     },
   ])(
     "$templateId requires $nodeTypeId before $firstTaskId",

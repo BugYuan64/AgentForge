@@ -76,7 +76,6 @@ function buildAuditSummary(input: {
   const knownKind =
     input.plugin.kind === "codex_cli" ||
     input.plugin.kind === "claude_cli" ||
-    input.plugin.kind === "gemini_cli" ||
     input.plugin.kind === "agy_cli" ||
     input.plugin.kind === "builtin_api" ||
     input.plugin.kind === "deterministic_local"

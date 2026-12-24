@@ -17,7 +17,6 @@ import { DeterministicLocalExecutor } from "../../domains/media/src/video-code/o
 import {
   buildClaudeCliArgs,
   buildCodexExecArgs,
-  buildGeminiCliArgs,
 } from "../../domains/media/src/video-code/orchestration/executors/cliAdapters.js";
 import type {
   IRoleExecutor,
@@ -227,18 +226,6 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     expect(claudeArgs).toContain("--strict-mcp-config");
     expect(claudeArgs).toContain(path.join(bundle.workerDir, "claude-mcp-config.json"));
     expect(claudeArgs).toContain("max");
-
-    const geminiArgs = buildGeminiCliArgs(dummyReq, {
-      kind: "gemini_cli",
-      enabled: true,
-      extraArgs: [],
-      tier: "balanced",
-      maxConcurrency: 2,
-      capabilities: [],
-      recommendedRoles: [],
-      notes: "",
-    });
-    expect(geminiArgs.some((a) => a === "-p" || a === "--prompt")).toBe(true);
   });
 
   it("enforces per-shot write locks to prevent concurrent workers touching the same shot", () => {
@@ -485,7 +472,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           name: "custom-shot-authoring",
           enabled: true,
           source: "builtin_preset" as const,
-          path: "domains/media/skills/custom-shot-authoring/SKILL.md",
+          path: "domains/media/skills/builtin/custom-shot-authoring/SKILL.md",
           tags: ["custom", "shot"],
           description: "Built-in custom shot authoring",
         },
@@ -494,7 +481,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           name: "product-promo",
           enabled: true,
           source: "builtin_preset" as const,
-          path: "domains/media/skills/product-promo/SKILL.md",
+          path: "domains/media/skills/builtin/product-promo/SKILL.md",
           tags: ["promo"],
           description: "Built-in promo",
         },
@@ -636,7 +623,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
         },
       );
       const profileName = codexArgs[codexArgs.indexOf("-p") + 1]!;
-      expect(profileName).toMatch(/^vc-worker-[a-f0-9]{10}$/);
+      expect(profileName).toMatch(/^agentforge-worker-[a-f0-9]{10}$/);
       const profileToml = fs.readFileSync(
         path.join(fakeCodexHome, `${profileName}.config.toml`),
         "utf8",

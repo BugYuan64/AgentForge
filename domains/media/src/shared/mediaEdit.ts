@@ -8,7 +8,6 @@ import {
 import { runFfmpeg } from "../../../../platform/drivers/ffmpegDriver.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import "../drivers/index.js";
-import { probeMedia } from "../video-code/qc.js";
 import {
   type AssetRecord,
   type NormalizedCropRect,
@@ -19,6 +18,7 @@ import {
 } from "./contracts/index.js";
 import { sha256Json } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
+import { probeMedia } from "./mediaProbe.js";
 import { resolveContainedPath } from "./paths.js";
 
 export interface DerivedAssetOutcome {
@@ -551,6 +551,7 @@ export async function sliceAudioAsset(
 export interface ExtractVideoFrameOptions {
   sourceAssetId: string;
   timestampSec?: number;
+  fromEndSec?: number;
   frame?: number;
   fps?: number;
   cropRect?: NormalizedCropRect;
@@ -577,6 +578,10 @@ export async function extractVideoFrameAsset(
   );
   const srcProbe = probeMedia(sourcePath);
   const fps = options.fps ?? (srcProbe.fps > 0 ? srcProbe.fps : 30);
+  const useFromEnd = options.fromEndSec !== undefined;
+  const effectiveFromEndSec = useFromEnd
+    ? Math.max(1 / Math.max(1, fps), Math.max(0, options.fromEndSec!))
+    : undefined;
   const timestampSec =
     options.timestampSec !== undefined
       ? Math.max(0, options.timestampSec)
@@ -614,8 +619,9 @@ export async function extractVideoFrameAsset(
       "-hide_banner",
       "-nostdin",
       "-y",
-      "-ss",
-      String(timestampSec),
+      ...(useFromEnd
+        ? ["-sseof", `-${effectiveFromEndSec!.toFixed(4)}`]
+        : ["-ss", String(timestampSec)]),
       "-i",
       sourcePath,
       "-frames:v",
@@ -627,7 +633,7 @@ export async function extractVideoFrameAsset(
 
     const outProbe = probeMedia(tmpOut);
     const editParams: Record<string, unknown> = {
-      timestampSec,
+      ...(useFromEnd ? { fromEndSec: options.fromEndSec } : { timestampSec }),
       ...(options.cropRect ? { cropRect: options.cropRect } : {}),
       ...(options.focalPoint ? { focalPoint: options.focalPoint } : {}),
       ...(options.width ? { width: options.width } : {}),
@@ -645,6 +651,103 @@ export async function extractVideoFrameAsset(
       height: outProbe.height,
       derivedFromAssetId: sourceAsset.id,
       editOperation: "extract_frame",
+      editParams,
+    });
+    return {
+      ...result,
+      absolutePath: workspace.resolveAssetAbsolutePath(projectId, result.asset.id),
+      derivedFromAssetId: sourceAsset.id,
+      engineUsed: "ffmpeg",
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export interface ExtractAudioFromVideoOptions {
+  sourceAssetId: string;
+  format?: "wav" | "mp3";
+  sampleRate?: number;
+  channels?: 1 | 2;
+  startSec?: number;
+  endSec?: number;
+  durationSec?: number;
+  assetId?: string;
+}
+
+/**
+ * Non-destructively extracts an audio track from a video asset into an immutable
+ * derived audio file under `assets/derived/` so `audio_manage(analyze)` can inspect
+ * BPM, beatFrames, dropFrames, and silences without modifying the source video.
+ */
+export async function extractAudioFromVideoAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  options: ExtractAudioFromVideoOptions,
+): Promise<DerivedAssetOutcome> {
+  const { asset: sourceAsset, sourcePath } = resolveSourceAsset(
+    workspace,
+    projectId,
+    options.sourceAssetId,
+    ["video"],
+  );
+  const srcProbe = probeMedia(sourcePath);
+  if (!srcProbe.hasAudio) {
+    throw new Error(`extract_audio source video '${sourceAsset.id}' has no audio stream.`);
+  }
+  const format = options.format === "mp3" ? "mp3" : "wav";
+  const sampleRate = Math.max(8000, Math.min(96000, Math.round(options.sampleRate ?? 16000)));
+  const channels = options.channels === 2 ? 2 : 1;
+  const startSec = Math.max(0, options.startSec ?? 0);
+  let durationSec = options.durationSec;
+  if (options.endSec !== undefined) {
+    if (options.endSec <= startSec) {
+      throw new Error(
+        `extract_audio requires endSec (${options.endSec}) > startSec (${startSec}).`,
+      );
+    }
+    durationSec = options.endSec - startSec;
+  }
+  if (durationSec !== undefined && durationSec <= 0) {
+    throw new Error(`extract_audio requires positive durationSec (got ${durationSec}).`);
+  }
+
+  const tmpDir = makeTempEditDir(workspace, projectId, "edit-audio-");
+  try {
+    const tmpOut = path.join(tmpDir, `extracted.${format}`);
+    const args: string[] = ["-hide_banner", "-nostdin", "-y"];
+    if (startSec > 0) args.push("-ss", String(startSec));
+    args.push("-i", sourcePath);
+    if (durationSec !== undefined) args.push("-t", String(durationSec));
+    args.push("-vn", "-ac", String(channels), "-ar", String(sampleRate));
+    if (format === "mp3") {
+      args.push("-c:a", "libmp3lame", "-b:a", "192k");
+    } else {
+      args.push("-c:a", "pcm_s16le");
+    }
+    args.push(tmpOut);
+    await runFfmpeg(args, { cwd: tmpDir });
+
+    const outProbe = probeMedia(tmpOut);
+    const editParams: Record<string, unknown> = {
+      format,
+      sampleRate,
+      channels,
+      ...(startSec > 0 ? { startSec } : {}),
+      ...(options.endSec !== undefined ? { endSec: options.endSec } : {}),
+      ...(durationSec !== undefined ? { durationSec } : {}),
+    };
+    const filename = deterministicDerivedFilename("audio", `.${format}`, {
+      sourceSha: sourceAsset.sha256,
+      editParams,
+    });
+    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+      id: options.assetId,
+      kind: "audio",
+      filename,
+      durationSec: outProbe.durationSec,
+      derivedFromAssetId: sourceAsset.id,
+      editOperation: "extract_audio",
       editParams,
     });
     return {

@@ -75,6 +75,7 @@ export function createControlMcpServer(options: ControlMcpServerOptions) {
   const registeredTools: string[] = [];
   registerPlatformControlTools(server, platform, {
     repoRoot,
+    pluginsConfigPath,
     registerResources: options.registerResources !== false,
     onToolRegistered: (name) => registeredTools.push(name),
   });

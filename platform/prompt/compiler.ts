@@ -36,7 +36,7 @@ export interface CompilePromptSpecOptions {
 
 interface PromptBlock {
   text: string;
-  priority: "critical" | "normal" | "low";
+  priority: "immutable" | "critical" | "normal" | "low";
 }
 
 function clean(value: string | undefined): string | undefined {
@@ -232,12 +232,16 @@ function formatReferenceBlock(
 
 function buildImageBlocks(spec: ImagePromptSpec): PromptBlock[] {
   const blocks: PromptBlock[] = [];
-  const task = [
+  const coreLines = [
     spec.title ? `Title: ${spec.title}` : undefined,
     spec.aspectRatio ? `Aspect ratio: ${spec.aspectRatio}` : undefined,
     spec.language ? `Language context: ${spec.language}` : undefined,
     `Subject truth: ${spec.subjectTruth}`,
     spec.styleDirection ? `Style direction: ${spec.styleDirection}` : undefined,
+  ].filter(Boolean);
+  blocks.push({ text: `## Image Spec\n${coreLines.join("\n")}`, priority: "immutable" });
+
+  const craftLines = [
     clean(spec.microSurface) ? `Micro-surface: ${clean(spec.microSurface)}` : undefined,
     clean(spec.lightingArchitecture)
       ? `Lighting architecture: ${clean(spec.lightingArchitecture)}`
@@ -245,7 +249,9 @@ function buildImageBlocks(spec: ImagePromptSpec): PromptBlock[] {
     clean(spec.opticalLook) ? `Optical look: ${clean(spec.opticalLook)}` : undefined,
     clean(spec.valueGrouping) ? `Value grouping: ${clean(spec.valueGrouping)}` : undefined,
   ].filter(Boolean);
-  blocks.push({ text: `## Image Spec\n${task.join("\n")}`, priority: "critical" });
+  if (craftLines.length) {
+    blocks.push({ text: `## Image Craft\n${craftLines.join("\n")}`, priority: "critical" });
+  }
 
   if (spec.layoutIntent || spec.safeZoneIntents?.length) {
     const layoutLines: string[] = [];
@@ -455,7 +461,7 @@ function buildVideoBlocks(
     clean(spec.sceneLock) ? `Scene lock: ${clean(spec.sceneLock)}` : undefined,
   ].filter(Boolean);
   if (overview.length) {
-    blocks.push({ text: `## Video Direction\n${overview.join("\n")}`, priority: "critical" });
+    blocks.push({ text: `## Video Direction\n${overview.join("\n")}`, priority: "immutable" });
   }
   const shotText = spec.shots
     .map((shot, index) => formatShotLine(shot, index, actionEnabled))
@@ -464,29 +470,67 @@ function buildVideoBlocks(
   return blocks;
 }
 
-function buildModelingBlocks(spec: ModelingPromptSpec): PromptBlock[] {
-  const lines = [
+function buildModelingBlocks(
+  spec: ModelingPromptSpec,
+  target?: TargetCapabilityDescriptor,
+): PromptBlock[] {
+  const immutableLines = [
     spec.title ? `Title: ${spec.title}` : undefined,
     spec.purposeMode ? `Purpose mode: ${spec.purposeMode}` : undefined,
+    spec.targetDelivery ? `Target delivery: ${spec.targetDelivery}` : undefined,
     `Subject truth: ${spec.subjectTruth}`,
     `Structure kind: ${spec.structureKind}`,
+    spec.dimensionsMm ? `Dimensions (mm): ${spec.dimensionsMm.join(" x ")}` : undefined,
+    spec.units ? `Units: ${spec.units}` : undefined,
+    spec.upAxis ? `Up axis: ${spec.upAxis}-up` : undefined,
+    clean(spec.pivotOrigin) ? `Pivot origin: ${clean(spec.pivotOrigin)}` : undefined,
+    `Watertight: ${spec.watertight ? "required" : "optional"}`,
+    spec.toleranceMm !== undefined ? `Tolerance: ${spec.toleranceMm} mm` : undefined,
+    spec.polycountBudget !== undefined ? `Polycount budget: ${spec.polycountBudget}` : undefined,
+  ].filter(Boolean);
+
+  const criticalLines = [
     clean(spec.silhouetteAndCraft)
       ? `Silhouette & craft: ${clean(spec.silhouetteAndCraft)}`
       : undefined,
     clean(spec.proportions) ? `Proportions: ${clean(spec.proportions)}` : undefined,
-    spec.dimensionsMm ? `Dimensions (mm): ${spec.dimensionsMm.join(" x ")}` : undefined,
-    `Watertight: ${spec.watertight ? "required" : "optional"}`,
-    spec.toleranceMm !== undefined ? `Tolerance: ${spec.toleranceMm} mm` : undefined,
     spec.materials.length ? `Materials: ${spec.materials.join(", ")}` : undefined,
     spec.pbrMaterialSpecs?.length
       ? `PBR material specs: ${spec.pbrMaterialSpecs.join("; ")}`
       : undefined,
+    clean(spec.uvPolicy) ? `UV policy: ${clean(spec.uvPolicy)}` : undefined,
+    spec.textureResolutionBudget !== undefined
+      ? `Texture resolution budget: ${spec.textureResolutionBudget}px`
+      : undefined,
+    spec.lodLevels?.length ? `LOD levels: ${spec.lodLevels.join(", ")}` : undefined,
+    clean(spec.rigAndAnimation) ? `Rig & animation: ${clean(spec.rigAndAnimation)}` : undefined,
+    spec.collisionShape ? `Collision shape: ${spec.collisionShape}` : undefined,
+    spec.outputFormats?.length ? `Output formats: ${spec.outputFormats.join(", ")}` : undefined,
+  ].filter(Boolean);
+
+  const normalLines = [
     spec.views.length ? `Views: ${spec.views.join(", ")}` : undefined,
-    spec.polycountBudget !== undefined ? `Polycount budget: ${spec.polycountBudget}` : undefined,
     clean(spec.lightingMood) ? `Studio lighting mood: ${clean(spec.lightingMood)}` : undefined,
     clean(spec.lookdevLighting) ? `Lookdev lighting: ${clean(spec.lookdevLighting)}` : undefined,
+    target?.providerId ? `Target provider adapter: ${target.providerId}` : undefined,
   ].filter(Boolean);
-  return [{ text: `## 3D Modeling Spec\n${lines.join("\n")}`, priority: "critical" }];
+
+  const blocks: PromptBlock[] = [
+    { text: `## 3D Modeling Spec\n${immutableLines.join("\n")}`, priority: "immutable" },
+  ];
+  if (criticalLines.length) {
+    blocks.push({
+      text: `## 3D Craft & Delivery Constraints\n${criticalLines.join("\n")}`,
+      priority: "critical",
+    });
+  }
+  if (normalLines.length) {
+    blocks.push({
+      text: `## 3D Views & Lookdev\n${normalLines.join("\n")}`,
+      priority: "normal",
+    });
+  }
+  return blocks;
 }
 
 function buildGameBlocks(spec: GamePromptSpec): PromptBlock[] {
@@ -513,7 +557,7 @@ function buildGameBlocks(spec: GamePromptSpec): PromptBlock[] {
       : undefined,
     clean(spec.targetEngineId) ? `Target engine: ${clean(spec.targetEngineId)}` : undefined,
   ].filter(Boolean);
-  return [{ text: `## Interactive Game Spec\n${lines.join("\n")}`, priority: "critical" }];
+  return [{ text: `## Interactive Game Spec\n${lines.join("\n")}`, priority: "immutable" }];
 }
 
 function fitBlocksToLimit(
@@ -529,8 +573,26 @@ function fitBlocksToLimit(
       .join("\n\n");
   if (join().length <= limit) return join();
 
-  for (const tier of ["low", "normal"] as const) {
+  // Shed lowest-priority blocks first while preserving user-core immutable intent to the very end.
+  for (const tier of ["low", "normal", "critical"] as const) {
     if (join().length <= limit) break;
+    if (tier === "critical") {
+      // Only shed critical blocks when an immutable block exists to protect user core intent.
+      const hasImmutable = working.some((b) => b.priority === "immutable" && b.text.length > 0);
+      if (!hasImmutable) break;
+      // Protect Reference Role Isolation (anti-leakage) until non-reference critical blocks are shed.
+      for (let i = working.length - 1; i >= 0 && join().length > limit; i--) {
+        if (
+          working[i]!.priority !== tier ||
+          working[i]!.text.startsWith("## Reference Role Isolation")
+        ) {
+          continue;
+        }
+        working[i]!.text = "";
+        adaptations.push(`shed_${tier}_priority_section`);
+      }
+      if (join().length <= limit) break;
+    }
     for (let i = working.length - 1; i >= 0 && join().length > limit; i--) {
       if (working[i]!.priority !== tier) continue;
       working[i]!.text = "";
@@ -540,6 +602,9 @@ function fitBlocksToLimit(
   const combined = join();
   if (combined.length <= limit) return combined;
   adaptations.push("truncated_to_prompt_limit");
+  if (working.some((b) => b.priority === "immutable" && b.text.length > 0)) {
+    adaptations.push("user_intent_truncated");
+  }
   return safeTruncate(combined, limit);
 }
 
@@ -592,9 +657,16 @@ export function adaptPromptForTarget(
   });
 
   let positivePrompt = pkg.positivePrompt;
-  if (validTarget.deindexRequired && !positivePrompt.includes("no bare image numbers")) {
-    const note =
-      "\n\nNote: Describe all visual elements concretely with no bare image numbers or index shorthands.";
+  const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
+    positivePrompt,
+  );
+  const alreadyDeindexed =
+    positivePrompt.includes("no bare image numbers") ||
+    /禁止仅以[“"']?图\+数字|禁止裸图号|去编号的具体视觉/.test(positivePrompt);
+  if (validTarget.deindexRequired && !alreadyDeindexed) {
+    const note = hasCjk
+      ? "\n\n注意：请用具体视觉属性描述主体、场景、光源与构图，禁止使用裸图号或纯序号指代。"
+      : "\n\nNote: Describe all visual elements concretely with no bare image numbers or index shorthands.";
     if (positivePrompt.length + note.length <= validTarget.promptCharLimit) {
       positivePrompt += note;
       adaptations.push("deindex_guidance_added");
@@ -668,14 +740,14 @@ export function buildExecutionTokens(
     spec.domain === "image" ? clean(spec.styleDirection) : undefined,
     clean(bible?.microSurface),
     spec.domain === "image" ? clean(spec.microSurface) : undefined,
-    shotMicroSurfaces[0],
+    ...dedupeStrings(shotMicroSurfaces).slice(0, 2),
     clean(bible?.lightingArchitecture ?? bible?.lightingAndLens),
     spec.domain === "image" ? clean(spec.lightingArchitecture) : undefined,
     spec.domain === "modeling" ? clean(spec.lookdevLighting ?? spec.lightingMood) : undefined,
-    shotLightingArches[0],
+    ...dedupeStrings(shotLightingArches).slice(0, 2),
     clean(bible?.opticalLook),
     spec.domain === "image" ? clean(spec.opticalLook) : undefined,
-    shotOpticalLooks[0],
+    ...dedupeStrings(shotOpticalLooks).slice(0, 2),
     spec.domain === "game" ? clean(spec.artDirection) : undefined,
   ])
     .slice(0, 8)
@@ -830,7 +902,51 @@ export function buildExecutionTokens(
             shaderAndOutline: safeTruncate(clean(bible?.worldMedium ?? spec.artDirection)!, 260),
           }
         : {}),
+      ...(spec.domain === "game" && clean(spec.cameraViewportSpec)
+        ? { cameraViewport: safeTruncate(clean(spec.cameraViewportSpec)!, 320) }
+        : {}),
       gameFeelTokens,
+      ...(spec.domain === "game"
+        ? {
+            playerControls: spec.playerControls
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 16)
+              .map((entry) => safeTruncate(entry, 160)),
+            winConditions: spec.winConditions
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 8)
+              .map((entry) => safeTruncate(entry, 200)),
+            audioCues: spec.audioCues
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 16)
+              .map((entry) => safeTruncate(entry, 160)),
+            levels: spec.levels
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 16)
+              .map((entry) => safeTruncate(entry, 240)),
+            entities: spec.entities
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 24)
+              .map((entry) => safeTruncate(entry, 160)),
+            numericEconomy: (spec.numericEconomy ?? [])
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 16)
+              .map((entry) => safeTruncate(entry, 180)),
+          }
+        : {}),
+      ...(bible?.semanticColorPairs
+        ? {
+            semanticColorPairs: Object.entries(bible.semanticColorPairs)
+              .slice(0, 16)
+              .map(([k, v]) => safeTruncate(`${k}: ${Array.isArray(v) ? v.join("/") : v}`, 120)),
+          }
+        : {}),
     },
     forVisualReviewer: dedupeStrings(reviewerChecks)
       .slice(0, 12)
@@ -865,7 +981,7 @@ export function compilePromptSpec(
       : spec.domain === "video"
         ? buildVideoBlocks(spec, effectiveGrammar)
         : spec.domain === "modeling"
-          ? buildModelingBlocks(spec)
+          ? buildModelingBlocks(spec, target)
           : buildGameBlocks(spec)),
     ...formatBibleBlocks(bible, effectiveGrammar),
   ];

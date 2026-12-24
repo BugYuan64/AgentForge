@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isToolDisabled, ResourceDisabledError } from "../../../platform/config/runtimeContext.js";
 import type {
   AdapterEnvironmentProbe,
   AdapterPatchContext,
@@ -25,23 +26,39 @@ import {
 } from "../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../platform/core/workspaceRegistry.js";
 import { withRenderLock } from "../../../platform/workers/renderLock.js";
-import { verifyBlenderScript } from "./blenderVerify.js";
 import { smokeVerifyBlenderScene } from "./blenderWorker.js";
 import "./drivers/index.js";
 import { findModelingPreset, resolveModelingPresetFile } from "./modelingPresets.js";
-import { MODELING_GENERATE_CAPABILITY, MODELING_PROVIDER_IDS } from "./modelingProviders.js";
+import {
+  MODELING_GENERATE_CAPABILITY,
+  MODELING_PROVIDER_IDS,
+  modelingGenerateResourceSet,
+} from "./modelingProviders.js";
 import { embedMaterial, embedMaterialBuffer } from "./modelMaterial.js";
 import {
   blenderModelingCommand,
   createDefaultModelingProviderRegistry,
-  finiteTuple,
   type ModelingProviderRegistry,
   probeModelingTool,
   runModelingTool,
   stringParameter,
 } from "./providerRegistry.js";
 
+import {
+  type GlbInspectionReport,
+  inspectGlbFile,
+  validateSvgBlueprint,
+} from "./shared/glbInspect.js";
+import {
+  convertModelViaDriver,
+  renderSceneViaDriver,
+  renderTurntableViaDriver,
+  verifyBlenderScriptViaDriver,
+} from "./shared/modelingService.js";
+import { runModelingQc } from "./shared/qc.js";
+
 export { buildProceduralGlbBox } from "./providerRegistry.js";
+export { type GlbInspectionReport, inspectGlbFile };
 
 type Vector3 = [number, number, number];
 
@@ -69,148 +86,6 @@ type ScenePatchPayload = {
     height?: number;
   };
 };
-
-export interface GlbInspectionReport {
-  valid: boolean;
-  version?: number;
-  byteLength: number;
-  meshCount: number;
-  materialCount: number;
-  nodeCount: number;
-  primitiveCount: number;
-  hasBounds: boolean;
-  bounds?: { min: Vector3; max: Vector3 };
-  errors: string[];
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function isIndex(value: unknown, length: number): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < length;
-}
-
-function readGlbDocument(bytes: Buffer): Record<string, unknown> {
-  if (bytes.length < 20) throw new Error("GLB header or JSON chunk header is truncated");
-  if (bytes.readUInt32LE(0) !== 0x46546c67) throw new Error("Invalid GLB magic (expected glTF)");
-  if (bytes.readUInt32LE(4) !== 2) throw new Error("Unsupported GLB version (expected 2)");
-  if (bytes.readUInt32LE(8) !== bytes.length)
-    throw new Error("GLB length does not match file size");
-
-  const jsonLength = bytes.readUInt32LE(12);
-  const jsonEnd = 20 + jsonLength;
-  if (bytes.readUInt32LE(16) !== 0x4e4f534a) throw new Error("First GLB chunk must be JSON");
-  if (jsonLength % 4 || jsonEnd > bytes.length) throw new Error("Invalid GLB JSON chunk length");
-  if (jsonEnd < bytes.length) {
-    if (jsonEnd + 8 > bytes.length) throw new Error("GLB BIN chunk header is truncated");
-    const binLength = bytes.readUInt32LE(jsonEnd);
-    if (bytes.readUInt32LE(jsonEnd + 4) !== 0x004e4942) {
-      throw new Error("Second GLB chunk must be BIN");
-    }
-    if (binLength % 4 || jsonEnd + 8 + binLength !== bytes.length) {
-      throw new Error("Invalid GLB BIN chunk length");
-    }
-  }
-
-  const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-    bytes.subarray(20, jsonEnd),
-  );
-  const document = record(JSON.parse(json));
-  if (!document || record(document.asset)?.version !== "2.0") {
-    throw new Error('GLB JSON must declare glTF asset version "2.0"');
-  }
-  return document;
-}
-
-export function inspectGlbFile(filePath: string): GlbInspectionReport {
-  const report: GlbInspectionReport = {
-    valid: false,
-    byteLength: 0,
-    meshCount: 0,
-    materialCount: 0,
-    nodeCount: 0,
-    primitiveCount: 0,
-    hasBounds: false,
-    errors: [],
-  };
-  try {
-    const bytes = fs.readFileSync(filePath);
-    report.byteLength = bytes.length;
-    if (bytes.length >= 8 && bytes.readUInt32LE(0) === 0x46546c67) {
-      report.version = bytes.readUInt32LE(4);
-    }
-    const document = readGlbDocument(bytes);
-    inspectMeshes(document, report);
-  } catch (error) {
-    report.errors.push((error as Error).message);
-  }
-  report.valid = report.errors.length === 0 && report.hasBounds && report.meshCount > 0;
-  return report;
-}
-
-function inspectMeshes(document: Record<string, unknown>, report: GlbInspectionReport): void {
-  const meshes: unknown[] = Array.isArray(document.meshes) ? document.meshes : [];
-  const accessors: unknown[] = Array.isArray(document.accessors) ? document.accessors : [];
-  report.meshCount = meshes.length;
-  report.materialCount = Array.isArray(document.materials) ? document.materials.length : 0;
-  report.nodeCount = Array.isArray(document.nodes) ? document.nodes.length : 0;
-  if (!meshes.length) report.errors.push("GLB contains no meshes");
-
-  const positions = new Set<number>();
-  for (const [meshIndex, entry] of meshes.entries()) {
-    const primitives = record(entry)?.primitives;
-    if (!Array.isArray(primitives) || !primitives.length) {
-      report.errors.push(`Mesh ${meshIndex} has no primitives`);
-      continue;
-    }
-    report.primitiveCount += primitives.length;
-    for (const [index, value] of primitives.entries()) {
-      const label = `Mesh ${meshIndex} primitive ${index}`;
-      const primitive = record(value);
-      if (primitive?.material !== undefined && !isIndex(primitive.material, report.materialCount)) {
-        report.errors.push(`${label} has an invalid material index`);
-      }
-      const position = record(primitive?.attributes)?.POSITION;
-      if (!isIndex(position, accessors.length)) {
-        report.errors.push(`${label} has no valid POSITION accessor`);
-      } else {
-        positions.add(position);
-      }
-    }
-  }
-
-  const bounds: NonNullable<GlbInspectionReport["bounds"]> = {
-    min: [Infinity, Infinity, Infinity],
-    max: [-Infinity, -Infinity, -Infinity],
-  };
-  let boundedPositions = 0;
-  for (const index of positions) {
-    const accessor = record(accessors[index]);
-    const min = accessor?.min;
-    const max = accessor?.max;
-    if (
-      !finiteTuple(min, 3) ||
-      !finiteTuple(max, 3) ||
-      min.some((value, axis) => value > max[axis]!) ||
-      min.every((value, axis) => value === max[axis])
-    ) {
-      report.errors.push(
-        `POSITION accessor ${index} must have finite, ordered min/max bounds with non-zero extent`,
-      );
-      continue;
-    }
-    boundedPositions++;
-    for (const axis of [0, 1, 2] as const) {
-      bounds.min[axis] = Math.min(bounds.min[axis], min[axis]!);
-      bounds.max[axis] = Math.max(bounds.max[axis], max[axis]!);
-    }
-  }
-  report.hasBounds = boundedPositions > 0 && boundedPositions === positions.size;
-  if (report.hasBounds) report.bounds = bounds;
-}
 
 function integerParameter(
   parameters: Record<string, unknown>,
@@ -434,7 +309,7 @@ export class ModelingDomainAdapter implements DomainAdapter {
         description:
           "Generate a procedural box, export a Sculta script, or assemble a catalog GLB and update the modeling scene.",
         outputKinds: ["model_3d"],
-        optionalTools: ["sculta"],
+        optionalTools: ["sculta-mcp"],
         mutatesWorkspace: true,
       },
       {
@@ -466,6 +341,39 @@ export class ModelingDomainAdapter implements DomainAdapter {
         outputKinds: ["script", "image"],
         optionalTools: ["blender-3d"],
         supportsWorkers: true,
+        mutatesWorkspace: true,
+      },
+      {
+        ...defaults,
+        capability: "modeling.render_scene",
+        description:
+          "Render a verified Blender 5.3+ bpy scene script behind the serialized gpu_render lock.",
+        outputKinds: ["image"],
+        requiredTools: ["blender-3d"],
+      },
+      {
+        ...defaults,
+        capability: "modeling.turntable",
+        description:
+          "Render a 360-degree PNG turntable sequence from a staged or preset GLB model.",
+        outputKinds: ["image"],
+        requiredTools: ["blender-3d"],
+      },
+      {
+        ...defaults,
+        capability: "modeling.convert",
+        description:
+          "Convert .blend/.obj/.fbx/.stl/.ply/.usd models to centered/Draco GLB 2.0 via headless Blender.",
+        outputKinds: ["model_3d"],
+        requiredTools: ["blender-3d"],
+      },
+      {
+        ...defaults,
+        capability: "modeling.qc",
+        description:
+          "Run deterministic GLB structure, polycount/UV/normal budget, SVG blueprint, and rendered frame QC.",
+        outputKinds: ["qc_report"],
+        optionalTools: ["ffmpeg"],
       },
     ];
   }
@@ -473,7 +381,8 @@ export class ModelingDomainAdapter implements DomainAdapter {
   resolveRequiredWriteClaims(project: CreationProject, task: PlanTaskRecord): string[] {
     if (
       task.capability !== "modeling.generate_glb" &&
-      task.capability !== "modeling.apply_material"
+      task.capability !== "modeling.apply_material" &&
+      task.capability !== "modeling.author_blender_scene"
     ) {
       return [];
     }
@@ -495,6 +404,7 @@ export class ModelingDomainAdapter implements DomainAdapter {
     let logs: string | undefined;
     let metadata: Record<string, unknown> = {};
     let patches: AdapterTaskExecutionResult["submission"]["patches"] = [];
+    const extraOutputs: StagedOutputFile[] = [];
 
     switch (capability) {
       case "modeling.generate_glb":
@@ -542,6 +452,17 @@ export class ModelingDomainAdapter implements DomainAdapter {
         } else {
           throw new Error("modeling.author_blender_scene requires bpyScript or scriptPath");
         }
+        if (parameters.smokeRender === true) {
+          if (isToolDisabled("blender-3d")) {
+            throw new ResourceDisabledError("modelingTools", "blender-3d");
+          }
+          const blenderCmd = blenderModelingCommand();
+          if (!probeModelingTool("blender-3d", blenderCmd).available) {
+            throw new Error(
+              "modeling.author_blender_scene(smokeRender=true) requires an available 'blender-3d' binary.",
+            );
+          }
+        }
         const smoke = await smokeVerifyBlenderScene({
           repoRoot: this.deps.repoRoot,
           scriptPath: targetScript,
@@ -564,6 +485,196 @@ export class ModelingDomainAdapter implements DomainAdapter {
         }
         break;
       }
+      case "modeling.render_scene": {
+        const scriptArtifact = Object.values(context.inputArtifacts).find((a) =>
+          /\.py$/i.test(a.filename),
+        );
+        const scriptPath =
+          stringParameter(parameters, "scriptPath") ?? scriptArtifact?.stagedInputPath;
+        if (!scriptPath) {
+          throw new Error(
+            "modeling.render_scene requires scriptPath or a staged .py input artifact",
+          );
+        }
+        const renderOutDir = path.join(context.workDir, "scene-renders");
+        const rendered = await renderSceneViaDriver({
+          repoRoot: this.deps.repoRoot,
+          scriptPath,
+          outDir: renderOutDir,
+          frames: Array.isArray(parameters.frames)
+            ? parameters.frames.filter((n): n is number => typeof n === "number")
+            : undefined,
+          width: typeof parameters.width === "number" ? parameters.width : undefined,
+          height: typeof parameters.height === "number" ? parameters.height : undefined,
+          samples: typeof parameters.samples === "number" ? parameters.samples : undefined,
+          engine:
+            parameters.engine === "CYCLES" || parameters.engine === "EEVEE"
+              ? parameters.engine
+              : undefined,
+          device:
+            parameters.device === "auto" ||
+            parameters.device === "gpu" ||
+            parameters.device === "cpu"
+              ? parameters.device
+              : "auto",
+          transparent: parameters.transparent === true,
+          bloom: parameters.bloom === true,
+          signal: context.signal,
+        });
+        const validFrames = rendered.renderedFrames.filter((frame) => {
+          const st = fs.statSync(frame, { throwIfNoEntry: false });
+          return Boolean(st?.isFile() && st.size > 0);
+        });
+        const firstFrame = validFrames[0];
+        if (!firstFrame) {
+          throw new Error("modeling.render_scene produced no non-empty output PNG frames");
+        }
+        filename = outputFilename(parameters, "scene-render.png");
+        mimeType = "image/png";
+        fs.copyFileSync(firstFrame, resolveContainedPlatformPath(root, filename));
+        for (let i = 1; i < validFrames.length; i++) {
+          const extraName = `scene-render-${String(i + 1).padStart(4, "0")}.png`;
+          fs.copyFileSync(validFrames[i]!, resolveContainedPlatformPath(root, extraName));
+          extraOutputs.push({
+            stagedRelativePath: extraName,
+            filename: extraName,
+            kind: context.task.outputSpec.kind,
+            mimeType: "image/png",
+            metadata: { frameIndex: i + 1 },
+          });
+        }
+        logs = [rendered.stdout, rendered.stderr].filter(Boolean).join("\n");
+        metadata = {
+          renderedFrames: validFrames,
+          frameCount: validFrames.length,
+          verify: rendered.verify,
+        };
+        break;
+      }
+      case "modeling.turntable": {
+        const input = this.inputGlb(context);
+        const ttOutDir = path.join(context.workDir, "turntable");
+        const hdriId = stringParameter(parameters, "hdriId");
+        const hdriPath = hdriId
+          ? resolveModelingPresetFile(
+              this.deps.repoRoot,
+              "hdri",
+              findModelingPreset(this.deps.repoRoot, "hdri", hdriId),
+            )
+          : undefined;
+        const tt = await renderTurntableViaDriver({
+          repoRoot: this.deps.repoRoot,
+          inputPath: input,
+          outDir: ttOutDir,
+          frames: typeof parameters.frames === "number" ? parameters.frames : 8,
+          width: typeof parameters.width === "number" ? parameters.width : 960,
+          height: typeof parameters.height === "number" ? parameters.height : 540,
+          samples: typeof parameters.samples === "number" ? parameters.samples : 8,
+          engine:
+            parameters.engine === "CYCLES" || parameters.engine === "EEVEE"
+              ? parameters.engine
+              : "EEVEE",
+          device:
+            parameters.device === "auto" ||
+            parameters.device === "gpu" ||
+            parameters.device === "cpu"
+              ? parameters.device
+              : "auto",
+          hdriPath,
+          elevation: typeof parameters.elevation === "number" ? parameters.elevation : 20,
+          transparent: parameters.transparent === true,
+          bloom: parameters.bloom === true,
+          signal: context.signal,
+        });
+        const validFrames = tt.renderedFrames.filter((frame) => {
+          const st = fs.statSync(frame, { throwIfNoEntry: false });
+          return Boolean(st?.isFile() && st.size > 0);
+        });
+        const firstFrame = validFrames[0];
+        if (!firstFrame) {
+          throw new Error("modeling.turntable produced no non-empty output PNG frames");
+        }
+        filename = outputFilename(parameters, "turntable-0001.png");
+        mimeType = "image/png";
+        fs.copyFileSync(firstFrame, resolveContainedPlatformPath(root, filename));
+        for (let i = 1; i < validFrames.length; i++) {
+          const extraName = `turntable-${String(i + 1).padStart(4, "0")}.png`;
+          fs.copyFileSync(validFrames[i]!, resolveContainedPlatformPath(root, extraName));
+          extraOutputs.push({
+            stagedRelativePath: extraName,
+            filename: extraName,
+            kind: context.task.outputSpec.kind,
+            mimeType: "image/png",
+            metadata: { frameIndex: i + 1 },
+          });
+        }
+        logs = [tt.stdout, tt.stderr].filter(Boolean).join("\n");
+        metadata = { renderedFrames: validFrames, frameCount: validFrames.length };
+        break;
+      }
+      case "modeling.convert": {
+        const anyInput = Object.values(context.inputArtifacts)[0];
+        const inputPath = stringParameter(parameters, "inputPath") ?? anyInput?.stagedInputPath;
+        if (!inputPath) {
+          throw new Error("modeling.convert requires inputPath or a staged input artifact");
+        }
+        filename = outputFilename(parameters, "converted.glb");
+        mimeType = "model/gltf-binary";
+        const converted = await convertModelViaDriver({
+          repoRoot: this.deps.repoRoot,
+          inputPath,
+          outputPath: resolveContainedPlatformPath(root, filename),
+          center: parameters.center === true,
+          draco: parameters.draco === true,
+          signal: context.signal,
+        });
+        logs = [converted.stdout, converted.stderr].filter(Boolean).join("\n");
+        metadata = { inspection: converted.inspection };
+        break;
+      }
+      case "modeling.qc": {
+        const glbArtifact = Object.values(context.inputArtifacts).find((a) =>
+          /\.glb$/i.test(a.filename),
+        );
+        const svgArtifact = Object.values(context.inputArtifacts).find((a) =>
+          /\.svg$/i.test(a.filename),
+        );
+        const pngArtifacts = Object.values(context.inputArtifacts)
+          .filter((a) => /\.png$/i.test(a.filename))
+          .map((a) => a.stagedInputPath);
+        const qcReport = runModelingQc({
+          projectId: context.project.id,
+          glbPath: glbArtifact?.stagedInputPath ?? stringParameter(parameters, "glbPath"),
+          blueprintSvgPath:
+            svgArtifact?.stagedInputPath ?? stringParameter(parameters, "blueprintSvgPath"),
+          framePaths: [
+            ...pngArtifacts,
+            ...(Array.isArray(parameters.framePaths)
+              ? parameters.framePaths.filter((p): p is string => typeof p === "string")
+              : []),
+          ],
+          polycountBudget:
+            typeof parameters.polycountBudget === "number" ? parameters.polycountBudget : undefined,
+          requireUv: parameters.requireUv === true,
+          requireBlueprintSvg: parameters.requireBlueprintSvg === true,
+        });
+        filename = "modeling-qc.json";
+        mimeType = "application/json";
+        atomicWritePlatformFile(
+          root,
+          resolveContainedPlatformPath(root, filename),
+          `${JSON.stringify(qcReport, null, 2)}\n`,
+        );
+        metadata = { state: qcReport.state, qcId: qcReport.qcId };
+        if (qcReport.state === "failed") {
+          const failedSummary = qcReport.checks
+            .filter((c) => c.blocking && c.verdict === "failed")
+            .map((c) => `${c.id}: ${c.summary}`)
+            .join("; ");
+          throw new Error(`Modeling QC failed: ${failedSummary}`);
+        }
+        break;
+      }
       default:
         throw new Error(`Unsupported modeling capability '${capability}'`);
     }
@@ -580,7 +691,7 @@ export class ModelingDomainAdapter implements DomainAdapter {
         taskId: context.task.id,
         attemptId: context.attempt.attemptId,
         summary: `${capability} wrote ${filename}`,
-        outputs: [output],
+        outputs: [output, ...extraOutputs],
         patches,
         selfChecks: [],
       },
@@ -592,7 +703,7 @@ export class ModelingDomainAdapter implements DomainAdapter {
     input: Parameters<NonNullable<DomainAdapter["runCheck"]>>[0],
   ): Promise<Omit<CheckResult, "id" | "createdAt">> {
     if (input.checkerId === "modeling.blender_script_verify") {
-      const report = verifyBlenderScript({
+      const report = verifyBlenderScriptViaDriver({
         scriptPath: input.artifactPath,
         repoRoot: this.deps.repoRoot,
       });
@@ -614,6 +725,107 @@ export class ModelingDomainAdapter implements DomainAdapter {
           deprecatedApiCount: report.deprecatedApiIssues.length,
           blockingCount: report.blockingIssues.length,
         },
+        evidence: [],
+      };
+    }
+    if (input.checkerId === "modeling.sculta_verify") {
+      const targetPath = input.artifactPath ?? "";
+      const ext = path.extname(targetPath).toLowerCase();
+      if (ext === ".svg") {
+        const svg = validateSvgBlueprint(targetPath, { isPath: true });
+        return {
+          projectId: input.project.id,
+          planId: input.task.planId,
+          taskId: input.task.id,
+          attemptId: input.attempt.attemptId,
+          checkerId: input.checkerId,
+          kind: "automatic",
+          verdict: svg.ok ? "passed" : "failed",
+          blocking: true,
+          summary: svg.ok
+            ? `Valid SVG blueprint (${svg.primitiveCount} primitives)`
+            : svg.errors.join("; ").slice(0, 600),
+          metrics: { ...svg },
+          evidence: [],
+        };
+      }
+      const report = inspectGlbFile(targetPath);
+      return {
+        projectId: input.project.id,
+        planId: input.task.planId,
+        taskId: input.task.id,
+        attemptId: input.attempt.attemptId,
+        checkerId: input.checkerId,
+        kind: "automatic",
+        verdict: report.valid ? "passed" : "failed",
+        blocking: true,
+        summary: report.valid
+          ? `Valid Sculta GLB (${report.meshCount} mesh(es), ${report.triangleCount ?? 0} tris)`
+          : report.errors.join("; ").slice(0, 600),
+        metrics: { ...report },
+        evidence: [],
+      };
+    }
+    if (input.checkerId === "modeling.mesh_budget") {
+      const budget =
+        typeof input.task.parameters.polycountBudget === "number"
+          ? input.task.parameters.polycountBudget
+          : undefined;
+      const report = inspectGlbFile(input.artifactPath ?? "", {
+        polycountBudget: budget,
+        requireUv: input.task.parameters.requireUv === true,
+      });
+      return {
+        projectId: input.project.id,
+        planId: input.task.planId,
+        taskId: input.task.id,
+        attemptId: input.attempt.attemptId,
+        checkerId: input.checkerId,
+        kind: "automatic",
+        verdict: report.valid ? "passed" : "failed",
+        blocking: true,
+        summary: report.valid
+          ? `Mesh budget passed (${report.triangleCount ?? 0} tris)`
+          : report.errors.join("; ").slice(0, 600),
+        metrics: { ...report },
+        evidence: [],
+      };
+    }
+    if (
+      input.checkerId === "modeling.render_verify" ||
+      input.checkerId === "modeling.turntable_qc"
+    ) {
+      const frame = input.artifactPath ?? "";
+      const frameSet = new Set<string>();
+      if (frame) {
+        const resolved = path.resolve(frame);
+        frameSet.add(resolved);
+        const dir = path.dirname(resolved);
+        if (fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+          for (const entry of fs.readdirSync(dir).sort()) {
+            if (!/\.png$/i.test(entry)) continue;
+            const candidate = path.join(dir, entry);
+            if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+              frameSet.add(candidate);
+            }
+          }
+        }
+      }
+      const qc = runModelingQc({
+        projectId: input.project.id,
+        framePaths: [...frameSet].sort(),
+      });
+      return {
+        projectId: input.project.id,
+        planId: input.task.planId,
+        taskId: input.task.id,
+        attemptId: input.attempt.attemptId,
+        checkerId: input.checkerId,
+        kind: "automatic",
+        verdict: qc.state === "passed" ? "passed" : "failed",
+        blocking: true,
+        summary: qc.checks.map((c) => `${c.id}:${c.verdict}`).join(", "),
+        metrics: { state: qc.state },
         evidence: [],
       };
     }
@@ -697,9 +909,6 @@ export class ModelingDomainAdapter implements DomainAdapter {
         "modeling.apply_material requires materialId and either a staged .glb input artifact or presetModelId",
       );
     }
-    if (capability !== "modeling.apply_material" && materialId && !presetId) {
-      throw new Error("materialId requires presetModelId");
-    }
     const { repoRoot, dataRoot } = this.deps;
     const output = resolveContainedPlatformPath(root, filename);
     const temporary = resolveContainedPlatformPath(root, `${platformShortId("model")}.glb`);
@@ -740,12 +949,24 @@ export class ModelingDomainAdapter implements DomainAdapter {
         if (
           assignedProviderId !== undefined &&
           explicitProvider === undefined &&
-          inferredProvider !== MODELING_PROVIDER_IDS.builtin &&
-          assignedProviderId !== inferredProvider
+          module.providerId !== assignedProviderId
         ) {
           throw new Error(
-            `Selected modeling provider '${assignedProviderId}' cannot run parameters intended for '${inferredProvider}'; add requiredFeatures or request the matching provider`,
+            `Refusing to substitute modeling provider '${module.providerId}' for scheduled provider '${assignedProviderId}'.`,
           );
+        }
+        const providerMeta = modelingGenerateResourceSet().providers.find(
+          (entry) => entry.id === module.providerId,
+        );
+        if (providerMeta) {
+          if (providerMeta.enabled === false) {
+            throw new Error(`Modeling provider '${module.providerId}' is disabled.`);
+          }
+          for (const toolId of providerMeta.requiredTools) {
+            if (isToolDisabled(toolId)) {
+              throw new ResourceDisabledError("modelingTools", toolId);
+            }
+          }
         }
         const res = await module.generateGlb({
           repoRoot,
@@ -756,6 +977,15 @@ export class ModelingDomainAdapter implements DomainAdapter {
           presetGlb: (id) => this.presetGlb(id),
         });
         logs = res.logs;
+        if (materialId) {
+          const material = findModelingPreset(repoRoot, "materials", materialId);
+          const bodyMaterialName = stringParameter(parameters, "bodyMaterialName");
+          const materialized = embedMaterialBuffer(fs.readFileSync(temporary), repoRoot, material, {
+            bodyMaterialName,
+            label: filename,
+          });
+          fs.writeFileSync(temporary, materialized);
+        }
       }
       context.signal.throwIfAborted();
       const report = inspectGlbFile(temporary);
@@ -772,6 +1002,9 @@ export class ModelingDomainAdapter implements DomainAdapter {
     root: string,
     filename: string,
   ): Promise<string> {
+    if (isToolDisabled("blender-3d")) {
+      throw new ResourceDisabledError("modelingTools", "blender-3d");
+    }
     const command = blenderModelingCommand();
     if (!probeModelingTool("blender-3d", command).available)
       throw new Error("Tool unavailable: blender-3d");
@@ -846,6 +1079,17 @@ export class ModelingDomainAdapter implements DomainAdapter {
       args.push("--device", device.toLowerCase());
     }
     if (parameters.bloom === true) args.push("--bloom");
+    const screenImagePath = stringParameter(parameters, "screenImagePath");
+    if (screenImagePath !== undefined) {
+      if (parameters.productStudio !== true) {
+        throw new Error("screenImagePath requires productStudio=true");
+      }
+      const resolvedScreen = path.resolve(screenImagePath);
+      if (!fs.statSync(resolvedScreen, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`screenImagePath file not found: '${resolvedScreen}'`);
+      }
+      args.push("--screen", resolvedScreen);
+    }
     try {
       const logs = await withRenderLock(
         {

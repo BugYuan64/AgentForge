@@ -14,17 +14,10 @@ import {
 import {
   collectMcpCapableResources,
   PluginRegistryConfigSchema,
-  ResourceEnableApprovalError,
   StoryboardSchema,
 } from "../../domains/media/src/shared/contracts/index.js";
 import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
-import {
-  buildDefaultPromptPacks,
-  loadOrCreatePluginRegistry,
-  patchPluginRegistry,
-  syncActivePromptPacks,
-  validatePluginRegistryConfig,
-} from "../../domains/media/src/shared/pluginRegistry.js";
+import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
 import { storyboardToVideoPromptSpec } from "../../domains/media/src/shared/promptBridge.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import { buildRolePrompt } from "../../domains/media/src/video-code/orchestration/executors/apiAdapter.js";
@@ -33,26 +26,9 @@ import {
   defaultPlatformConfigContext,
   ResourceDisabledError,
 } from "../../platform/config/runtimeContext.js";
-import {
-  PlanTaskRecordSchema,
-  type StylePackSpec,
-  StylePackSpecSchema,
-} from "../../platform/contracts/index.js";
+import { PlanTaskRecordSchema } from "../../platform/contracts/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const examplesRoot = path.join(repoRoot, "examples/style-packs");
-const papercraftPack = PluginRegistryConfigSchema.parse({
-  promptPacks: [
-    {
-      id: "style-papercraft-3d",
-      name: "Papercraft 3D Pop-Up",
-      enabled: true,
-      source: "builtin_prompt_pack",
-      kind: "style_pack",
-      rootPath: "examples/style-packs/style-packs/papercraft-3d.json",
-    },
-  ],
-}).promptPacks[0]!;
 const tempRoot = fs.realpathSync(os.tmpdir());
 const tempDirs: string[] = [];
 
@@ -232,91 +208,50 @@ describe("Video sub-domain split & videoProviders registry", () => {
   });
 });
 
-describe("promptPacks pool, StylePackSpec & optional style examples", () => {
-  it("validates the three example packs and their companion skills", () => {
-    const catalogPath = path.join(examplesRoot, "style-packs/catalog.json");
-    const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8")) as {
-      packs: Array<{ id: string; file: string; skillId: string }>;
-    };
-    expect(catalog.packs.map((p) => p.id)).toEqual([
-      "papercraft-3d",
-      "guofeng-craft-macro",
-      "craft-stopmotion-hybrid",
-    ]);
-    for (const entry of catalog.packs) {
-      const raw = JSON.parse(
-        fs.readFileSync(path.join(examplesRoot, "style-packs", entry.file), "utf8"),
-      );
-      const parsed = StylePackSpecSchema.parse(raw);
-      expect(parsed.id).toBe(entry.id);
-      expect(parsed.skillId).toBe(entry.skillId);
-      const skillPath = path.join(examplesRoot, "skills", entry.skillId, "SKILL.md");
-      expect(fs.existsSync(skillPath), skillPath).toBe(true);
-    }
-  });
-
-  it("discovers the media diffusion pipeline and keeps example styles out of the defaults", () => {
+describe("split media skills (builtin/ + styles/) and retired promptPacks", () => {
+  it("discovers builtin and style skills cleanly with style tags and no promptPacks field", () => {
     const baseFile = path.join(makeTempDir(), "agentforge.plugins.json");
     fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), baseFile);
     const defaults = JSON.parse(fs.readFileSync(baseFile, "utf8"));
-    expect(defaults.promptPacks).toEqual([]);
-    expect(buildDefaultPromptPacks()).toEqual([]);
-    expect(defaults.skills).not.toContainEqual(
-      expect.objectContaining({ id: "diffusion-video-pipeline" }),
-    );
+    expect(defaults.promptPacks).toBeUndefined();
 
     const { config } = loadOrCreatePluginRegistry(repoRoot, baseFile, { skipProbes: true });
-    expect(config.promptPacks).toHaveLength(0);
+    expect("promptPacks" in config).toBe(false);
     expect(config.skills.filter((s) => s.id === "diffusion-video-pipeline")).toMatchObject([
-      { path: "domains/media/skills/diffusion-video-pipeline/SKILL.md" },
+      { path: "domains/media/skills/builtin/diffusion-video-pipeline/SKILL.md" },
     ]);
-    const ids = config.skills.map((skill) => skill.id);
-    expect(ids).not.toContain("style-papercraft-3d");
-    expect(ids).not.toContain("style-guofeng-craft-macro");
-    expect(ids).not.toContain("style-craft-stopmotion-hybrid");
+    for (const styleId of [
+      "style-papercraft-3d",
+      "style-guofeng-craft-macro",
+      "style-craft-stopmotion-hybrid",
+    ]) {
+      expect(config.skills.filter((s) => s.id === styleId)).toMatchObject([
+        {
+          path: `domains/media/skills/styles/${styleId}/SKILL.md`,
+          tags: expect.arrayContaining(["style"]),
+        },
+      ]);
+    }
+    expect(fs.existsSync(path.join(repoRoot, "examples/style-packs/style-packs"))).toBe(false);
+    expect(fs.existsSync(path.join(repoRoot, "examples/style-packs/skills"))).toBe(false);
   });
 
-  it("enforces promptPacks path containment and approval for changes to enabled packs", () => {
-    expect(() =>
-      validatePluginRegistryConfig({
-        promptPacks: [
-          {
-            id: "evil-pack",
-            name: "Evil",
-            enabled: true,
-            source: "builtin_prompt_pack",
-            rootPath: "../outside.json",
-          },
-        ],
-      }),
-    ).toThrow(/External or absolute path/);
-
-    const tmpRepo = makeTempDir();
-    const baseFile = path.join(tmpRepo, "agentforge.plugins.json");
-    const auditRoot = makeTempDir();
-    fs.writeFileSync(
-      baseFile,
-      JSON.stringify(PluginRegistryConfigSchema.parse({ promptPacks: [papercraftPack] })),
-    );
-    expect(() =>
-      patchPluginRegistry(tmpRepo, baseFile, {
-        promptPacks: [{ ...papercraftPack, enabled: false }],
-        mergeMode: "merge",
-        auditRoot,
-      }),
-    ).toThrow(ResourceEnableApprovalError);
+  it("ignores legacy promptPacks field in JSON config gracefully without crashing", () => {
+    const parsed = PluginRegistryConfigSchema.parse({
+      promptPacks: [{ id: "legacy-pack", rootPath: "unused.json" }],
+    });
+    expect("promptPacks" in parsed).toBe(false);
   });
 });
 
 describe("promptBridge, directorAdvisories & worker injector upgrades", () => {
-  it("preserves distinct camera moves, anchor roles, stylePack directives, and new director advisories", () => {
-    const papercraft = StylePackSpecSchema.parse(
-      JSON.parse(fs.readFileSync(path.join(repoRoot, papercraftPack.rootPath), "utf8")),
-    ) as StylePackSpec;
+  it("preserves distinct camera moves, anchor roles, styleBible fields, and new director advisories", () => {
     const sb = StoryboardSchema.parse({
       title: "Paper Town",
       category: "narrative_story",
-      stylePackId: "style-papercraft-3d",
+      styleBible: {
+        worldMedium: "matte cardstock solids, finish: cotton fiber grain",
+      },
       fps: 24,
       width: 1920,
       height: 1080,
@@ -372,13 +307,12 @@ describe("promptBridge, directorAdvisories & worker injector upgrades", () => {
     });
 
     const { bible, spec } = storyboardToVideoPromptSpec(sb, {
-      stylePack: papercraft,
       references: [
         { id: "r1", scope: "project", role: "motion_anchor", notes: "slow hinge" },
         { id: "r2", scope: "shot", shotId: "s1", role: "backdrop_candidate", notes: "grid" },
       ],
     });
-    expect(bible.worldMedium).toContain(papercraft.visualRules.medium);
+    expect(bible.worldMedium).toContain("matte cardstock solids");
     expect(bible.worldMedium).toContain("finish:");
     expect(spec.shots[0]?.cameraMove).toBe("slow_push");
     expect(spec.shots[1]?.cameraMove).toBe("still_breathe");
@@ -396,7 +330,7 @@ describe("promptBridge, directorAdvisories & worker injector upgrades", () => {
     expect(codes.has("long_cinema_subtitle")).toBe(true);
   });
 
-  it("stages neighborShots and active style-pack.json into isolated worker bundles and injects them into buildRolePrompt", () => {
+  it("stages neighborShots into isolated worker bundles and injects them into buildRolePrompt without style-pack.json", () => {
     const dataRoot = makeTempDir();
     const ws = new VideoWorkspace(dataRoot);
     const created = ws.createProject({
@@ -423,10 +357,8 @@ describe("promptBridge, directorAdvisories & worker injector upgrades", () => {
     ];
     const project = ws.updateStoryboard("inj-proj", {
       ...created.storyboard,
-      stylePackId: "style-papercraft-3d",
       shots,
     });
-    syncActivePromptPacks([papercraftPack], repoRoot);
 
     const bundle = prepareIsolatedWorkerBundle({
       dataRoot,
@@ -437,18 +369,14 @@ describe("promptBridge, directorAdvisories & worker injector upgrades", () => {
       runId: "run-1",
       taskBrief: "Animate shot B",
       project,
-      skills: [],
+      skills: ["style-papercraft-3d"],
       companionMcps: [],
       includeVideoCreatorMcp: false,
-    });
-    expect(bundle.stylePackPath).toBeTruthy();
-    expect(JSON.parse(fs.readFileSync(bundle.stylePackPath!, "utf8"))).toMatchObject({
-      id: "papercraft-3d",
     });
     const snapshot = JSON.parse(fs.readFileSync(bundle.snapshotPath!, "utf8"));
     expect(snapshot.neighborShots.prev.id).toBe("shot-a");
     expect(snapshot.neighborShots.next.id).toBe("shot-c");
-    expect(snapshot.stylePackId).toBe("style-papercraft-3d");
+    expect("stylePackId" in snapshot).toBe(false);
 
     const prompt = buildRolePrompt(
       {
@@ -465,7 +393,7 @@ describe("promptBridge, directorAdvisories & worker injector upgrades", () => {
       false,
     );
     expect(prompt).toContain("context/references.manifest.json");
-    expect(prompt).toContain("context/style-pack.json");
+    expect(prompt).not.toContain("context/style-pack.json");
     expect(prompt).toContain("Neighbor continuity:");
     expect(prompt).toContain("shot-a");
     expect(prompt).toContain("shot-c");

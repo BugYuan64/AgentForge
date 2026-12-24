@@ -197,11 +197,34 @@ function parseSeriesPresets(raw: unknown): {
   };
 }
 
+function readMethodologyJsonIfExists(
+  repoRoot: string,
+  filename: string,
+  overrideDir?: string,
+): unknown {
+  const candidates = [
+    overrideDir ? path.join(overrideDir, filename) : undefined,
+    `domains/media/presets/methodology-packs/static-visual/${filename}`,
+    `examples/style-packs/static-visual/${filename}`,
+  ].filter((item): item is string => Boolean(item));
+  for (const relOrAbs of candidates) {
+    if (path.isAbsolute(relOrAbs)) {
+      if (fs.statSync(relOrAbs, { throwIfNoEntry: false })?.isFile()) {
+        return JSON.parse(fs.readFileSync(relOrAbs, "utf8").replace(/^\uFEFF/, ""));
+      }
+      continue;
+    }
+    const parsed = readJsonIfExists(repoRoot, relOrAbs);
+    if (parsed !== undefined) return parsed;
+  }
+  return undefined;
+}
+
 function loadAntiCollapsePack(repoRoot: string): Map<string, AntiCollapseRule> {
   const root = path.resolve(repoRoot);
   const cached = antiCollapseCache.get(root);
   if (cached) return cached;
-  const raw = readJsonIfExists(root, "examples/style-packs/static-visual/anti-collapse.json");
+  const raw = readMethodologyJsonIfExists(root, "anti-collapse.json");
   const parsed = parseAntiCollapseRules(raw);
   antiCollapseCache.set(root, parsed);
   return parsed;
@@ -211,7 +234,7 @@ function loadLayoutSkeletonPack(repoRoot: string): Map<string, LayoutSkeleton> {
   const root = path.resolve(repoRoot);
   const cached = layoutSkeletonCache.get(root);
   if (cached) return cached;
-  const raw = readJsonIfExists(root, "examples/style-packs/static-visual/layout-skeletons.json");
+  const raw = readMethodologyJsonIfExists(root, "layout-skeletons.json");
   const parsed = parseLayoutSkeletons(raw);
   layoutSkeletonCache.set(root, parsed);
   return parsed;
@@ -221,7 +244,7 @@ function loadSeriesQuotaPack(repoRoot: string): SeriesPackData {
   const root = path.resolve(repoRoot);
   const cached = seriesQuotaCache.get(root);
   if (cached) return cached;
-  const raw = readJsonIfExists(root, "examples/style-packs/static-visual/series-quotas.json");
+  const raw = readMethodologyJsonIfExists(root, "series-quotas.json");
   const series = parseSeriesPresets(raw);
   const loaded: SeriesPackData = {
     seriesPresets: series.presets,

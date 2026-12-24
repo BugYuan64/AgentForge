@@ -39,9 +39,26 @@ const AssetSchema = z.object({
   artifactId: EntityIdSchema.optional(),
   relativePath: z.string().min(1),
   kind: z.string().min(1),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/i)
+    .optional(),
+  bundleId: z.string().min(1).optional(),
+  importSettings: z.record(z.string(), z.unknown()).optional(),
+  license: z.string().min(1).optional(),
+  provenance: z.record(z.string(), z.unknown()).optional(),
 });
 const AutoloadsSchema = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().min(1));
 const InputActionsSchema = z.record(z.string().regex(/^[\w./ -]+$/), z.array(z.string().min(1)));
+const RenderingMethodSchema = z.enum(["forward_plus", "mobile", "gl_compatibility"]);
+const PhysicsLayersSchema = z.record(
+  z.string().regex(/^(?:[1-9]|[12]\d|3[0-2])$/),
+  z.string().min(1),
+);
+const WorkspaceDimensionSchema = z.enum(["2d", "3d"]);
+const CreationModeSchema = z.enum(["direct_generate", "guided_debug"]);
+const ViewportSizeSchema = z.tuple([z.number().int().positive(), z.number().int().positive()]);
+
 const WorkspaceSchema = z.object({
   schemaVersion: z.literal(1),
   workspaceId: EntityIdSchema,
@@ -53,12 +70,36 @@ const WorkspaceSchema = z.object({
   autoloads: AutoloadsSchema,
   inputActions: InputActionsSchema,
   mainScene: z.string().optional(),
+  dimension: WorkspaceDimensionSchema.optional(),
+  viewportSize: ViewportSizeSchema.optional(),
+  renderingMethod: RenderingMethodSchema.optional(),
+  audioBuses: z.array(z.string().min(1)).optional(),
+  physicsLayers: PhysicsLayersSchema.optional(),
+  exportPresets: z.array(z.string().min(1)).optional(),
+  promptSpecId: z.string().min(1).optional(),
+  proposalBundleId: z.string().min(1).optional(),
+  proposalOptionId: z.string().min(1).optional(),
+  creationMode: CreationModeSchema.optional(),
+  latestVerifiedSlicePath: z.string().min(1).optional(),
+  latestExport: z.record(z.string(), z.unknown()).optional(),
   updatedAt: z.string(),
 });
 const PatchSchema = z.object({
   mainScene: z.string().min(1).optional(),
   autoloads: AutoloadsSchema.optional(),
   inputActions: InputActionsSchema.optional(),
+  dimension: WorkspaceDimensionSchema.optional(),
+  viewportSize: ViewportSizeSchema.optional(),
+  renderingMethod: RenderingMethodSchema.optional(),
+  audioBuses: z.array(z.string().min(1)).optional(),
+  physicsLayers: PhysicsLayersSchema.optional(),
+  exportPresets: z.array(z.string().min(1)).optional(),
+  promptSpecId: z.string().min(1).optional(),
+  proposalBundleId: z.string().min(1).optional(),
+  proposalOptionId: z.string().min(1).optional(),
+  creationMode: CreationModeSchema.optional(),
+  latestVerifiedSlicePath: z.string().min(1).optional(),
+  latestExport: z.record(z.string(), z.unknown()).optional(),
   registerAssets: z.array(AssetSchema).optional(),
   registerScenes: z.array(z.string().min(1)).optional(),
   registerScripts: z.array(z.string().min(1)).optional(),
@@ -74,7 +115,18 @@ const PatchSchema = z.object({
   deleteFiles: z.array(z.string().min(1)).optional(),
 });
 export type GodotProjectPatch = z.input<typeof PatchSchema>;
-type GameWorkspace = z.infer<typeof WorkspaceSchema>;
+export type GameWorkspace = z.infer<typeof WorkspaceSchema>;
+
+export interface GodotExportPresetInput {
+  name: string;
+  platform: string;
+  exportPath: string;
+  runnable?: boolean;
+  dedicatedServer?: boolean;
+  customFeatures?: string;
+  exportFilter?: "all_resources" | "selected_scenes" | "resources" | "exclude";
+  options?: Record<string, string | number | boolean>;
+}
 
 export function resolveGamePath(root: string, relativePath: string): string {
   const segments = relativePath.replaceAll("\\", "/").split("/");
@@ -306,7 +358,16 @@ function mergeGodotConfig(source: string, settings: Settings): string {
 
 export function buildGodotProjectConfig(
   name: string,
-  state: Pick<GameWorkspace, "mainScene" | "autoloads" | "inputActions">,
+  state: Pick<
+    GameWorkspace,
+    | "mainScene"
+    | "autoloads"
+    | "inputActions"
+    | "dimension"
+    | "viewportSize"
+    | "renderingMethod"
+    | "physicsLayers"
+  >,
   existing?: string,
   incoming?: string,
 ): string {
@@ -327,6 +388,25 @@ export function buildGodotProjectConfig(
   }
   if (state.mainScene)
     application.set("run/main_scene", JSON.stringify(`res://${state.mainScene}`));
+  if (state.viewportSize) {
+    const display = settings.get("display") ?? new Map<string, string>();
+    display.set("window/size/viewport_width", String(state.viewportSize[0]));
+    display.set("window/size/viewport_height", String(state.viewportSize[1]));
+    settings.set("display", display);
+  }
+  if (state.renderingMethod) {
+    const rendering = settings.get("rendering") ?? new Map<string, string>();
+    rendering.set("renderer/rendering_method", JSON.stringify(state.renderingMethod));
+    settings.set("rendering", rendering);
+  }
+  if (state.physicsLayers && Object.keys(state.physicsLayers).length > 0) {
+    const layerNames = settings.get("layer_names") ?? new Map<string, string>();
+    const prefix = state.dimension === "2d" ? "2d_physics" : "3d_physics";
+    for (const [layer, label] of Object.entries(state.physicsLayers)) {
+      layerNames.set(`${prefix}/layer_${layer}`, JSON.stringify(label));
+    }
+    settings.set("layer_names", layerNames);
+  }
   for (const [key, resource] of Object.entries(state.autoloads)) {
     settings.get("autoload")!.set(key, JSON.stringify(`*res://${resource}`));
   }
@@ -336,6 +416,136 @@ export function buildGodotProjectConfig(
     settings.get("input")!.set(key, `{"deadzone": 0.5, "events": [${events.join(", ")}]}`);
   }
   return mergeGodotConfig(existing ?? "; Engine configuration file.\n", settings);
+}
+
+function parseGodotIniSections(text: string): Map<string, Map<string, string>> {
+  const sections = new Map<string, Map<string, string>>();
+  const config = text.replace(/^\uFEFF/, "");
+  let current = "";
+  sections.set(current, new Map());
+  for (const entry of configEntries(config)) {
+    if (entry.key === undefined) {
+      current = entry.section;
+      if (!sections.has(current)) sections.set(current, new Map());
+      continue;
+    }
+    const map = sections.get(current) ?? new Map<string, string>();
+    sections.set(current, map);
+    map.set(entry.key, config.slice(entry.valueStart, entry.end).trim());
+  }
+  return sections;
+}
+
+function unquoteGodotString(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed) as string;
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  return trimmed;
+}
+
+function formatGodotValue(value: string | number | boolean): string {
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "0";
+  return JSON.stringify(value);
+}
+
+export function readExportPresetsConfig(root: string): Array<{
+  index: number;
+  name: string;
+  platform: string;
+  exportPath: string;
+  runnable: boolean;
+}> {
+  const cfgPath = resolveGamePath(root, "export_presets.cfg");
+  if (!isFile(cfgPath)) return [];
+  const sections = parseGodotIniSections(fs.readFileSync(cfgPath, "utf8"));
+  const presets: Array<{
+    index: number;
+    name: string;
+    platform: string;
+    exportPath: string;
+    runnable: boolean;
+  }> = [];
+  for (const [section, entries] of sections) {
+    const match = /^preset\.(\d+)$/.exec(section);
+    if (!match) continue;
+    const index = Number.parseInt(match[1]!, 10);
+    const name = unquoteGodotString(entries.get("name"));
+    const platform = unquoteGodotString(entries.get("platform")) ?? "";
+    const exportPath = unquoteGodotString(entries.get("export_path")) ?? "";
+    const runnable = entries.get("runnable") === "true";
+    if (name) {
+      presets.push({ index, name, platform, exportPath, runnable });
+    }
+  }
+  return presets.sort((a, b) => a.index - b.index);
+}
+
+export function listExportPresetNames(root: string): string[] {
+  return readExportPresetsConfig(root).map((preset) => preset.name);
+}
+
+export function upsertExportPresetConfig(
+  root: string,
+  preset: GodotExportPresetInput,
+): { configPath: string; presetIndex: number; presets: string[]; created: boolean } {
+  if (/[\r\n\0]/.test(preset.name) || !preset.name.trim() || preset.name.length > 120) {
+    throw new Error(`Invalid Godot export preset name '${preset.name}'`);
+  }
+  const cfgPath = resolveGamePath(root, "export_presets.cfg");
+  const existing = isFile(cfgPath) ? fs.readFileSync(cfgPath, "utf8") : "";
+  const sections = existing
+    ? parseGodotIniSections(existing)
+    : new Map<string, Map<string, string>>();
+  let targetIndex = -1;
+  let maxIndex = -1;
+  for (const [section, entries] of sections) {
+    const match = /^preset\.(\d+)$/.exec(section);
+    if (!match) continue;
+    const idx = Number.parseInt(match[1]!, 10);
+    if (idx > maxIndex) maxIndex = idx;
+    if (unquoteGodotString(entries.get("name")) === preset.name.trim()) {
+      targetIndex = idx;
+    }
+  }
+  const created = targetIndex === -1;
+  if (created) targetIndex = maxIndex + 1;
+  const presetSection = `preset.${targetIndex}`;
+  const optionsSection = `preset.${targetIndex}.options`;
+  const patchSettings: Settings = new Map();
+  const presetEntries = new Map<string, string>([
+    ["name", JSON.stringify(preset.name.trim())],
+    ["platform", JSON.stringify(preset.platform.trim())],
+    ["runnable", preset.runnable === false ? "false" : "true"],
+    ["dedicated_server", preset.dedicatedServer === true ? "true" : "false"],
+    ["custom_features", JSON.stringify(preset.customFeatures ?? "")],
+    ["export_filter", JSON.stringify(preset.exportFilter ?? "all_resources")],
+    ["export_path", JSON.stringify(preset.exportPath.trim())],
+  ]);
+  patchSettings.set(presetSection, presetEntries);
+  if (preset.options && Object.keys(preset.options).length > 0) {
+    const optionEntries = new Map<string, string>();
+    for (const [k, v] of Object.entries(preset.options)) {
+      optionEntries.set(k, formatGodotValue(v));
+    }
+    patchSettings.set(optionsSection, optionEntries);
+  } else if (!sections.has(optionsSection)) {
+    patchSettings.set(optionsSection, new Map());
+  }
+  const merged = mergeGodotConfig(existing, patchSettings);
+  atomicWritePlatformFile(root, cfgPath, merged.endsWith("\n") ? merged : `${merged}\n`);
+  return {
+    configPath: cfgPath,
+    presetIndex: targetIndex,
+    presets: listExportPresetNames(root),
+    created,
+  };
 }
 
 export function patchConflict(
@@ -487,7 +697,7 @@ export function validateGodotWorkspace(
     if (!filename || !/\.tscn$/i.test(filename)) continue;
     const source = fs.readFileSync(filename, "utf8");
     for (const match of source.matchAll(
-      /^\s*\[ext_resource\b[^\r\n]*?\bpath\s*=\s*("(?:[^"\\]|\\.)*\.(?:glb|gd|tscn)")/gim,
+      /^\s*\[ext_resource\b[^\r\n]*?\bpath\s*=\s*("(?:[^"\\]|\\.)*\.(?:glb|gltf|gd|tscn|tres|res|gdshader|png|jpg|jpeg|webp|svg|wav|ogg|mp3|ttf|otf|woff2|hdr|exr)")/gim,
     )) {
       verifyFile(JSON.parse(match[1]!) as string, scene);
     }
@@ -497,6 +707,15 @@ export function validateGodotWorkspace(
     verifyFile(resource.replace(/^\*/, ""), `Autoload '${name}'`);
   }
   for (const asset of state?.assets ?? []) verifyFile(asset.relativePath, "Asset");
+  const exportPresetsCfg = resolveGamePath(root, "export_presets.cfg");
+  let exportPresetCount = 0;
+  if (isFile(exportPresetsCfg)) {
+    try {
+      exportPresetCount = listExportPresetNames(root).length;
+    } catch (error) {
+      errors.push(`export_presets.cfg: ${String(error)}`);
+    }
+  }
   return {
     verdict: errors.length ? "failed" : "passed",
     summary: errors.length
@@ -508,6 +727,7 @@ export function validateGodotWorkspace(
       scriptCount: state?.scripts.length ?? 0,
       autoloadCount: Object.keys(state?.autoloads ?? {}).length,
       assetCount: state?.assets.length ?? 0,
+      exportPresetCount,
     },
   };
 }
@@ -800,6 +1020,26 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
           ),
         },
         inputActions: { ...current.inputActions, ...payload.inputActions },
+        ...(payload.dimension !== undefined ? { dimension: payload.dimension } : {}),
+        ...(payload.viewportSize !== undefined ? { viewportSize: payload.viewportSize } : {}),
+        ...(payload.renderingMethod !== undefined
+          ? { renderingMethod: payload.renderingMethod }
+          : {}),
+        ...(payload.audioBuses !== undefined ? { audioBuses: payload.audioBuses } : {}),
+        ...(payload.physicsLayers !== undefined ? { physicsLayers: payload.physicsLayers } : {}),
+        ...(payload.exportPresets !== undefined ? { exportPresets: payload.exportPresets } : {}),
+        ...(payload.promptSpecId !== undefined ? { promptSpecId: payload.promptSpecId } : {}),
+        ...(payload.proposalBundleId !== undefined
+          ? { proposalBundleId: payload.proposalBundleId }
+          : {}),
+        ...(payload.proposalOptionId !== undefined
+          ? { proposalOptionId: payload.proposalOptionId }
+          : {}),
+        ...(payload.creationMode !== undefined ? { creationMode: payload.creationMode } : {}),
+        ...(payload.latestVerifiedSlicePath !== undefined
+          ? { latestVerifiedSlicePath: payload.latestVerifiedSlicePath }
+          : {}),
+        ...(payload.latestExport !== undefined ? { latestExport: payload.latestExport } : {}),
       };
       const configPath = resolveGamePath(root, "project.godot");
       const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : undefined;
@@ -838,7 +1078,16 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
   }
 
   private ensureDirectories(root: string): void {
-    for (const directory of ["scenes", "scripts", "assets/models"]) {
+    for (const directory of [
+      "scenes",
+      "scripts",
+      "assets/models",
+      "assets/textures",
+      "assets/audio",
+      "assets/fonts",
+      "assets/shaders",
+      "assets/resources",
+    ]) {
       fs.mkdirSync(resolveGamePath(root, directory), { recursive: true });
     }
   }

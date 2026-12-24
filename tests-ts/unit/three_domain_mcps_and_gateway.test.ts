@@ -35,6 +35,7 @@ async function connectInMemory(server: McpServer) {
 }
 
 afterEach(() => {
+  defaultPlatformConfigContext.reset();
   while (tmpDirs.length > 0) {
     fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
   }
@@ -223,9 +224,37 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
     const modelingData = makeTmpDir("af-mod-mcp-");
     const gameData = makeTmpDir("af-game-mcp-");
     const mediaData = makeTmpDir("af-media-mcp-");
+    const gameCfgDir = makeTmpDir("af-game-cfg-");
+    const gameCfgPath = path.join(gameCfgDir, "game.plugins.json");
+    fs.writeFileSync(
+      gameCfgPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        domain: "game",
+        pools: {
+          gameTools: [
+            {
+              id: "godot",
+              name: "Godot 4.x",
+              category: "game_engine",
+              engineId: "godot4",
+              enabled: true,
+              required: false,
+              command: "godot",
+            },
+          ],
+        },
+        assetPacks: [],
+      }),
+      "utf8",
+    );
 
     const modelingSrv = createModelingMcpServer({ repoRoot, dataRoot: modelingData });
-    const gameSrv = createGameMcpServer({ repoRoot, dataRoot: gameData });
+    const gameSrv = createGameMcpServer({
+      repoRoot,
+      dataRoot: gameData,
+      configPath: gameCfgPath,
+    });
     const mediaSrv = createMediaMcpServer({ repoRoot, dataRoot: mediaData });
 
     const modClient = await connectInMemory(modelingSrv.server);
@@ -239,8 +268,8 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
         gameClient.listTools(),
         mediaClient.listTools(),
       ]);
-      expect(modTools.tools.length).toBe(10);
-      expect(gameTools.tools.length).toBe(9);
+      expect(modTools.tools.length).toBe(11);
+      expect(gameTools.tools.length).toBe(10);
       expect(mediaTools.tools.length).toBe(15);
 
       const modTok = Math.round(Buffer.byteLength(JSON.stringify(modTools.tools), "utf8") / 4);

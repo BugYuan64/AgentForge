@@ -95,22 +95,18 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
       required: true,
     });
     expect(defaults.audioTools.some((t) => t.id === "edge-tts" && t.category === "tts")).toBe(true);
-    // Unadapted L0 stubs (playwright-mcp, yt-dlp, python-audio) and optional opt-in Layer-2A drivers
-    // (imagemagick, sox, asr-whisper) are kept out of default pools.
-    for (const stubId of [
-      "playwright-mcp",
-      "imagemagick",
-      "yt-dlp",
-      "sox",
-      "python-audio",
-      "asr-whisper",
-    ]) {
-      const allIds = [
-        ...defaults.browserCapture,
-        ...defaults.audioTools,
-        ...defaults.mediaTools,
-      ].map((t) => t.id);
-      expect(allIds).not.toContain(stubId);
+    // Truly unadapted L0 stubs remain excluded from default pools.
+    const allToolEntries = [
+      ...defaults.browserCapture,
+      ...defaults.audioTools,
+      ...defaults.mediaTools,
+    ];
+    for (const stubId of ["playwright-mcp", "yt-dlp", "python-audio"]) {
+      expect(allToolEntries.map((t) => t.id)).not.toContain(stubId);
+    }
+    // Adapted optional Layer-2A drivers are explicitly present with enabled: false (Option B governed).
+    for (const optInId of ["imagemagick", "sox", "asr-whisper"]) {
+      expect(allToolEntries.some((t) => t.id === optInId && t.enabled === false)).toBe(true);
     }
     expect(defaults.gameTools.some((t) => t.id === "godot" && t.enabled === false)).toBe(true);
 

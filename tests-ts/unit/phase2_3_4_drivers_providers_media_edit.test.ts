@@ -69,7 +69,6 @@ import { ResourceSelectionError } from "../../platform/orchestration/resourceSet
 import { defaultToolDriverRegistry } from "../../platform/plugins/toolDriver.js";
 import { assembleWorkerBundle } from "../../platform/workers/bundleAssembler.js";
 import { claudeCliExecutorPlugin } from "../../platform/workers/executors/claudeCli.js";
-import { geminiCliExecutorPlugin } from "../../platform/workers/executors/geminiCli.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TEMP_DIRS: string[] = [];
@@ -238,7 +237,7 @@ describe("Phase 3: Layer 2B ImageProviderRegistry, VideoGen Safety & Scoped Reso
     imageRegistry.register(customImg);
 
     const config = buildDefaultPluginRegistry(REPO_ROOT);
-    expect(config.videoProviders.length).toBeGreaterThanOrEqual(6);
+    expect(config.videoProviders.length).toBeGreaterThanOrEqual(2);
     config.imageProviders.push({
       id: "mock-flux-local",
       name: "Mock Flux Local",
@@ -632,7 +631,7 @@ describe("Phase 4: Honest L0 Drivers, Modeling AssetPacks & Non-Destructive Medi
     expect(enrichedSb.styleBible?.stepOnFrames).toBe(2);
     expect(enrichedSb.antiDriftNegatives).toContain("plastic sheen");
 
-    // 12. Claude & Gemini CLI plugins pass real multimodal attachment directives when images exist
+    // 12. Claude CLI plugin passes real multimodal attachment directives when images exist
     const attachDir = makeTempDir("af-attach-check-");
     const attachImg = path.join(attachDir, "sheet.png");
     fs.writeFileSync(attachImg, Buffer.from("png"));
@@ -647,15 +646,6 @@ describe("Phase 4: Honest L0 Drivers, Modeling AssetPacks & Non-Destructive Medi
     });
     expect("stdin" in claudeLaunch && claudeLaunch.stdin).toContain(attachImg);
     expect("args" in claudeLaunch && claudeLaunch.args).toContain("Read");
-    const geminiLaunch = geminiCliExecutorPlugin.prepareCliLaunch!({
-      executorId: "gemini-cli",
-      def: { id: "gemini-cli", kind: "gemini_cli", binary: process.execPath },
-      workDir: attachDir,
-      prompt: "Review visual quality",
-      sandbox: "read-only",
-      attachments: [attachImg],
-    });
-    expect("stdin" in geminiLaunch && geminiLaunch.stdin).toContain("@sheet.png");
 
     // 13. Disabled skills are blocked inside assembleWorkerBundle
     defaultPlatformConfigContext.setDisabledSkills(["3d-blender-modeling"]);

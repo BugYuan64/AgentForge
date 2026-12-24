@@ -1,0 +1,49 @@
+{
+  "cameraDefaults": {
+    "lens": "35mm prime zero-distortion（35mm 定焦零畸变，真实透视与浅景深）",
+    "shutter": "180deg motion blur, 1/500 crisp debris on hit（180 度快门自然运动模糊，受击瞬间 1/500 秒定格清晰碎屑）",
+    "lag": "0.25-frame inertial follow lag（0.25 帧惯性跟随延迟，镜头永远略微滞后于动作）",
+    "microBreath": "1.0-1.5Hz subtle handheld breathing; never frozen static dead frame（1.0-1.5Hz 微幅手持呼吸，杜绝静止死帧）",
+    "offFrameRecovery": "whip-pan catch-up on frame exit（主体出画时甩镜迅速追回，保持动作连续）"
+  },
+  "biomechanics": {
+    "footAndHip": "grounded foot-push & hip torque（脚掌蹬地、髋部扭转发力，全段零脚底滑动）",
+    "motionArc": "anticipation -> impact -> follow-through inertia（预备蓄力 -> 接触爆发 -> 惯性随动，严禁动作弹簧式急停）",
+    "secondaryLag": "trailing cloth/hair lag（衣摆、发丝、饰物滞后跟随并自然回弹）",
+    "weightShift": "重心随发力方向真实转移，承重腿稳定，落地有重量回震",
+    "contactRules": "手、足、武器与地面/对手接触点严格锁定，无穿模、无悬浮、无瞬间跳位"
+  },
+  "environmentFeedbackCatalog": {
+    "groundGouge": "ground gouge（脚掌或冲击沿地面犁出沟痕，尘土沿沟槽翻起）",
+    "radialDustRings": "radial dust rings（冲击波贴地推起同心尘环，向四周扩散衰减）",
+    "glassSpiderwebThenShatter": "glass spiderweb-then-shatter（玻璃先出现蛛网裂纹，随后沿裂纹整块碎裂飞溅）",
+    "airCavityDisplacement": "air-cavity displacement（高速动作排开空气形成压缩空腔与折射波纹）",
+    "irreversibleTerrainDamage": "irreversible terrain damage continuity across segments（地表裂痕、焦痕、碎屑堆叠跨镜头持续存在，不可无故复原）",
+    "dustAndEmberWake": "dust and ember wake（受击后扬尘与余烬在空气中缓慢沉降）",
+    "clothAndDebrisRecoil": "cloth and debris recoil（环境布料、碎屑、枝叶随冲击波统一方向摆动）"
+  },
+  "internalTransitions": {
+    "dustCurtain": "dust curtain（由尘土幕帘快速掠过画面转场）",
+    "whiteImpactFlash": "white impact flash（冲击白闪瞬间过曝衔接动作切点）",
+    "darkMistEngulfment": "dark mist engulfment（暗色墨雾/烟尘吞没画面后再揭开）",
+    "whipPanSmear": "whip-pan smear（高速甩镜运动模糊拖影连接下一镜头）",
+    "lightFlareBridge": "light-flare bridge（镜头掠过光源形成耀斑过渡）",
+    "transitionRule": "所有镜头衔接使用运动匹配或遮挡过渡，禁止突兀死切硬跳"
+  },
+  "baseVideoNegatives": [
+    "0-frame freeze（第 0 帧静止死帧）",
+    "static dead camera（完全静止的死机位）",
+    "stiff standing duel（僵硬站桩对峙）",
+    "foot sliding（脚底打滑漂移）",
+    "expressionless face（面部无表情无张力）",
+    "unanchored floating VFX（无根悬浮特效）",
+    "VFX obscuring face（特效遮挡面部）",
+    "cheap glowing body aura（廉价全身发光光环）",
+    "missing hit-stop/impact feedback（缺失 hit-stop 与冲击反馈）",
+    "UI/HUD/text/watermark/logo/BGM（界面、文字、水印、标志、背景音乐）",
+    "deformed hands/anatomy（手部与人体结构畸变）",
+    "premature stop on final second（最后一秒提前静止收尾）",
+    "morphing identity between frames（人物与物体身份漂移）",
+    "teleporting limbs or props（肢体道具瞬移）"
+  ]
+}

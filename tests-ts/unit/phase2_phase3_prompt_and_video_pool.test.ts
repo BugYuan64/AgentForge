@@ -24,17 +24,12 @@ import {
 import { compilePromptBlueprint } from "../../domains/media/src/shared/promptCompiler/index.js";
 import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import {
-  pollHttpCloudVideoJob,
-  submitHttpCloudVideoJob,
-} from "../../domains/media/src/video-diffusion/videoGenClient.js";
-import {
   BUILT_IN_VIDEO_PROVIDER_TEMPLATES,
   describeVideoProviderCapabilities,
   routeShotVisualDriver,
   VIDEO_DIFFUSION_RESOURCE_SET_ID,
   videoDiffusionResourceSet,
 } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
-import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   type ProjectBible,
   ProjectBibleSchema,
@@ -428,43 +423,46 @@ describe("Phase 2 — Domain-Agnostic Prompt IR, Compiler, Linter & Versioning",
   });
 });
 
-describe("Phase 3 — videoProviders Pool, Routing, Cloud HTTP Client & MCP Integration", () => {
-  it("loads disabled cloud video provider slots, enforces approval lock, and projects resource sets", () => {
+describe("Phase 3 — videoProviders Pool, Routing & MCP Integration", () => {
+  it("loads disabled video provider slots, enforces approval lock, and projects resource sets", () => {
     const dataRoot = makeTempRoot();
     expect(BUILT_IN_VIDEO_PROVIDER_TEMPLATES.every((p) => p.enabled === false)).toBe(true);
-    const snapshot = loadOrCreatePluginRegistry(repoRoot, "agentforge.plugins.json", {
+    // Isolate from any developer-local agentforge.plugins.local.json overrides in repoRoot.
+    const cleanCfgRoot = makeTempRoot();
+    fs.copyFileSync(
+      path.join(repoRoot, "agentforge.plugins.json"),
+      path.join(cleanCfgRoot, "agentforge.plugins.json"),
+    );
+    const snapshot = loadOrCreatePluginRegistry(cleanCfgRoot, "agentforge.plugins.json", {
       skipProbes: true,
     });
     expect(snapshot.config.videoProviders.map((p) => p.id)).toEqual([
-      "cloud-video-generic",
-      "kling-api",
       "kling-cli",
-      "veo-api",
-      "seedance-api",
       "comfyui-video-mcp",
     ]);
     expect(snapshot.config.videoProviders.every((p) => p.enabled === false)).toBe(true);
 
     const set = videoDiffusionResourceSet(snapshot.config);
     expect(set.id).toBe(VIDEO_DIFFUSION_RESOURCE_SET_ID);
-    expect(set.providers).toHaveLength(6);
+    expect(set.providers).toHaveLength(2);
     expect(set.providers.every((p) => p.enabled === false)).toBe(true);
     expect(set.providers.every((p) => p.adapterId === "video-diffusion")).toBe(true);
-    expect(set.providers.find((p) => p.id === "kling-api")?.features).toContain("native_audio");
+    expect(set.providers.find((p) => p.id === "kling-cli")?.features).toContain("native_audio");
     expect(set.providers.find((p) => p.id === "kling-cli")?.features).toContain("draft_to_final");
     expect(set.providers.find((p) => p.id === "comfyui-video-mcp")?.features).toContain("mcp_tool");
 
-    const seedanceCaps = describeVideoProviderCapabilities(
-      snapshot.config.videoProviders.find((p) => p.id === "seedance-api")!,
+    const klingCliCaps = describeVideoProviderCapabilities(
+      snapshot.config.videoProviders.find((p) => p.id === "kling-cli")!,
     );
-    expect(seedanceCaps.deindexRequired).toBe(false);
-    expect(seedanceCaps.supportedRefRoles).toContain("prop_sheet");
+    expect(klingCliCaps.deindexRequired).toBe(false);
+    expect(klingCliCaps.supportsNativeAudio).toBe(true);
+    expect(klingCliCaps.supportedRefRoles).toContain("prop_sheet");
 
-    const klingCaps = describeVideoProviderCapabilities(
-      snapshot.config.videoProviders.find((p) => p.id === "kling-api")!,
+    const comfyCaps = describeVideoProviderCapabilities(
+      snapshot.config.videoProviders.find((p) => p.id === "comfyui-video-mcp")!,
     );
-    expect(klingCaps.deindexRequired).toBe(true);
-    expect(klingCaps.supportsNativeAudio).toBe(true);
+    expect(comfyCaps.deindexRequired).toBe(true);
+    expect(comfyCaps.supportsNativeAudio).toBe(false);
 
     // Workflow node registered
     const node = new WorkflowNodeRegistry({ repoRoot, dataRoot }).get(
@@ -484,23 +482,23 @@ describe("Phase 3 — videoProviders Pool, Routing, Cloud HTTP Client & MCP Inte
         2,
       ),
     );
-    const kling = BUILT_IN_VIDEO_PROVIDER_TEMPLATES.find((p) => p.id === "kling-api")!;
+    const klingCli = BUILT_IN_VIDEO_PROVIDER_TEMPLATES.find((p) => p.id === "kling-cli")!;
     expect(() =>
       patchPluginRegistry(tmpRepo, baseFile, {
-        videoProviders: [{ ...kling, enabled: true }],
+        videoProviders: [{ ...klingCli, enabled: true }],
         mergeMode: "merge",
         auditRoot: dataRoot,
       }),
     ).toThrow(ResourceEnableApprovalError);
 
     const approved = patchPluginRegistry(tmpRepo, baseFile, {
-      videoProviders: [{ ...kling, enabled: true }],
+      videoProviders: [{ ...klingCli, enabled: true }],
       mergeMode: "merge",
       userApprovedEnableToggle: true,
-      approvalNote: "User approved enabling Kling cloud API slot for testing",
+      approvalNote: "User approved enabling Kling CLI slot for testing",
       auditRoot: dataRoot,
     });
-    expect(approved.config.videoProviders.find((p) => p.id === "kling-api")?.enabled).toBe(true);
+    expect(approved.config.videoProviders.find((p) => p.id === "kling-cli")?.enabled).toBe(true);
   });
 
   it("routes visual drivers strictly across enabled compatible providers and falls back to plate_animated", () => {
@@ -513,7 +511,7 @@ describe("Phase 3 — videoProviders Pool, Routing, Cloud HTTP Client & MCP Inte
     expect(fallback.requireAnchorStill).toBe(true);
 
     const enabled = BUILT_IN_VIDEO_PROVIDER_TEMPLATES.map((p) =>
-      p.id === "kling-api" ? { ...p, enabled: true, isDefault: true } : p,
+      p.id === "kling-cli" ? { ...p, enabled: true, isDefault: true } : p,
     );
     const flf = routeShotVisualDriver(
       {
@@ -528,10 +526,10 @@ describe("Phase 3 — videoProviders Pool, Routing, Cloud HTTP Client & MCP Inte
       enabled,
     );
     expect(flf.resolvedDriver).toBe("diffusion_first_last");
-    expect(flf.providerId).toBe("kling-api");
+    expect(flf.providerId).toBe("kling-cli");
 
     const outOfRange = routeShotVisualDriver(
-      { id: "s3", visualDriver: "diffusion_i2v", durationSec: 20, references: [] },
+      { id: "s3", visualDriver: "diffusion_i2v", durationSec: 60, references: [] },
       enabled,
     );
     expect(outOfRange.resolvedDriver).toBe("plate_animated");
@@ -544,83 +542,16 @@ describe("Phase 3 — videoProviders Pool, Routing, Cloud HTTP Client & MCP Inte
     expect(codeOnly.requireAnchorStill).toBe(false);
   });
 
-  it("enforces disabled/env checks, redacts secrets, and supports mocked HTTP create+poll", async () => {
-    const disabled = VideoProviderPluginSchema.parse({
-      id: "kling-api",
-      name: "Kling",
-      kind: "http_video_api",
-      enabled: false,
-      baseUrlEnv: "KLING_API_BASE_URL",
-      apiKeyEnv: "KLING_API_KEY",
-      modes: ["i2v"],
-      durationRangeSec: [3, 10],
-    });
-    await expect(
-      submitHttpCloudVideoJob(disabled, { prompt: "Test", mode: "i2v", durationSec: 5 }),
-    ).rejects.toThrow(ResourceDisabledError);
-
-    const enabled = { ...disabled, enabled: true };
-    await expect(
-      submitHttpCloudVideoJob(
-        enabled,
-        { prompt: "Test", mode: "i2v", durationSec: 5 },
-        { env: {} },
-      ),
-    ).rejects.toThrow(/KLING_API_BASE_URL/);
-
-    const env = {
-      KLING_API_BASE_URL: "https://api.example.invalid",
-      KLING_API_KEY: "super-secret-token-value",
-    };
-    const errorFetch = vi.fn(
-      async () =>
-        new Response(JSON.stringify({ error: { message: "bad key super-secret-token-value" } }), {
-          status: 401,
-        }),
-    );
-    await expect(
-      submitHttpCloudVideoJob(
-        enabled,
-        { prompt: "Test", mode: "i2v", durationSec: 5 },
-        { env, fetchImpl: errorFetch as unknown as typeof fetch },
-      ),
-    ).rejects.toThrow(/\[REDACTED\]/);
-
-    const okFetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ data: { job_id: "job-123", status: "queued" } }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            data: {
-              job_id: "job-123",
-              status: "succeeded",
-              video_url: "https://cdn.example.invalid/out.mp4",
-            },
-          }),
-          { status: 200 },
-        ),
-      );
-    const created = await submitHttpCloudVideoJob(
-      enabled,
-      { prompt: "Ocean fog", mode: "i2v", durationSec: 5 },
-      { env, fetchImpl: okFetch as unknown as typeof fetch },
-    );
-    expect(created).toMatchObject({ providerId: "kling-api", jobId: "job-123", status: "queued" });
-    const polled = await pollHttpCloudVideoJob(enabled, "job-123", {
-      env,
-      fetchImpl: okFetch as unknown as typeof fetch,
-    });
-    expect(polled).toMatchObject({
-      providerId: "kling-api",
-      jobId: "job-123",
-      status: "succeeded",
-      videoUrl: "https://cdn.example.invalid/out.mp4",
-    });
+  it("rejects removed http_video_api kind at schema validation time", () => {
+    expect(() =>
+      VideoProviderPluginSchema.parse({
+        id: "legacy-http",
+        name: "Legacy HTTP",
+        kind: "http_video_api",
+        enabled: false,
+        modes: ["i2v"],
+      }),
+    ).toThrow();
   });
 
   it("exposes compile_spec and compile_storyboard over Media MCP prompt_manage", async () => {

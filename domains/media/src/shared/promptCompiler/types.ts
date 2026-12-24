@@ -9,6 +9,8 @@ import type {
 export interface PromptCompilerContext {
   repoRoot: string;
   styleBible?: StyleBible;
+  supportsNativeAudio?: boolean;
+  methodologyPackDir?: string;
 }
 
 export interface SubCompilerOutput {

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   buildCodexProfileExecArgs,
+  DEFAULT_CODEX_WORKER_PROFILE_BASE,
   syncCodexWorkerProfile,
 } from "../../../../platform/workers/isolation.js";
 import { sanitizeWorkerEnv } from "../../../../platform/workers/processUtils.js";
@@ -156,7 +157,7 @@ export async function generateCodexImage(
     }),
   ].join("\n");
   const profile = syncCodexWorkerProfile({
-    profileBaseName: "vc-worker",
+    profileBaseName: DEFAULT_CODEX_WORKER_PROFILE_BASE,
     memories: false,
     omitSkillDescriptions: true,
     approvalPolicy: "never",

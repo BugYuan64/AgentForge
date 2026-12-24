@@ -11,6 +11,7 @@ import {
   buildClaudeIsolationBundle,
   buildCodexProfileExecArgs,
   buildSafeSpawnInvocation,
+  DEFAULT_CODEX_WORKER_PROFILE_BASE,
   defaultRoleExecutorRegistry,
   defaultWorkerCircuitBreaker,
   diffWorkDirFiles,
@@ -43,7 +44,7 @@ export interface CliWorkerCommandSpec {
   profileName?: string;
   cleanup?: () => void;
   stdinPayload?: string;
-  executorKind?: "codex_cli" | "claude_cli" | "agy_cli" | "gemini_cli" | (string & {});
+  executorKind?: "codex_cli" | "claude_cli" | "agy_cli" | (string & {});
   allowedMcpIds?: string[];
 }
 
@@ -150,7 +151,7 @@ export function buildDefaultCliWorkerCommand(
     case "codex-cli": {
       const { allowedMcps } = readBundledMcps();
       const profile = syncCodexWorkerProfile({
-        profileBaseName: "vc-worker",
+        profileBaseName: DEFAULT_CODEX_WORKER_PROFILE_BASE,
         memories: false,
         omitSkillDescriptions: true,
         approvalPolicy: "never",
@@ -199,28 +200,6 @@ export function buildDefaultCliWorkerCommand(
         executorKind: "claude_cli",
         allowedMcpIds: claudeBundle.allowedMcpIds,
         args: claudeBundle.args,
-      };
-    }
-    case "gemini":
-    case "gemini-cli": {
-      const { allowedMcps } = readBundledMcps();
-      const allowedMcpIds = allowedMcps.map((m) =>
-        m.id === "videocreator_worker" ? "videocreator" : m.id,
-      );
-      return {
-        command: "gemini",
-        cwd: bundle.workDir,
-        executorKind: "gemini_cli",
-        allowedMcpIds,
-        args: [
-          "--prompt",
-          "Follow the task supplied on stdin.",
-          "--output-format",
-          "json",
-          "--allowed-mcp-server-names",
-          allowedMcpIds.join(","),
-          ...(model ? ["--model", model] : []),
-        ],
       };
     }
     case "agy":
@@ -588,14 +567,12 @@ export function createCliWorkerExecutor(options: {
       const changedFiles = diffWorkDirFiles(beforeFiles, bundle.workDir).filter(
         (file) => file !== "worker.log" && file !== "worker.stream.log",
       );
-      const auditKind: "codex_cli" | "claude_cli" | "gemini_cli" | "agy_cli" =
+      const auditKind: "codex_cli" | "claude_cli" | "agy_cli" =
         spec.executorKind === "claude_cli"
           ? "claude_cli"
-          : spec.executorKind === "gemini_cli"
-            ? "gemini_cli"
-            : spec.executorKind === "agy_cli"
-              ? "agy_cli"
-              : "codex_cli";
+          : spec.executorKind === "agy_cli"
+            ? "agy_cli"
+            : "codex_cli";
       const audit = auditWorkerRun({
         kind: auditKind,
         stdout: stdoutStr,

@@ -1358,7 +1358,7 @@ describe("platform audit closure", () => {
           );
           expect(codex.args[codex.args.indexOf("-s") + 1]).toBe("workspace-write");
           const profileName = codex.args[codex.args.indexOf("-p") + 1]!;
-          expect(profileName).toMatch(/^vc-worker-[a-f0-9]{10}$/);
+          expect(profileName).toMatch(/^agentforge-worker-[a-f0-9]{10}$/);
           expect(codex.args).not.toContain('approval_policy="never"');
           const profilePath = path.join(configRoot, `${profileName}.config.toml`);
           const profileToml = fs.readFileSync(profilePath, "utf8");

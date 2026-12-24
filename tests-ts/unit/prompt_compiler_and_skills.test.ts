@@ -394,7 +394,8 @@ describe("Automated Built-in Skill Anti-Bloat & Contract Audit", () => {
     "host/skills",
     "domains/modeling/skills",
     "domains/game/skills",
-    "domains/media/skills",
+    "domains/media/skills/builtin",
+    "domains/media/skills/styles",
   ]
     .flatMap((dir) => fs.readdirSync(path.join(repoRoot, dir), { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())

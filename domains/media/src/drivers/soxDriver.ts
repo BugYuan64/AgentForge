@@ -157,6 +157,56 @@ export const soxToolDriver: ToolDriverPlugin<SoxCompatProfile> = {
       outputPaths: outputPaths.length ? outputPaths : undefined,
     };
   },
+
+  verifyArtifact(input) {
+    const targetPath = input.filePath ?? input.artifactPaths?.[0];
+    if (!targetPath) {
+      return {
+        ok: false,
+        verifierEngine: "sox",
+        blockingIssues: ["Missing audio filePath for sox verification."],
+        warnings: [],
+      };
+    }
+    const stat = fs.statSync(targetPath, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size <= 0) {
+      return {
+        ok: false,
+        verifierEngine: "sox",
+        blockingIssues: [`SoX audio output missing or empty at '${targetPath}'.`],
+        warnings: [],
+      };
+    }
+    const ext = path.extname(targetPath).toLowerCase();
+    if (ext === ".wav") {
+      const fd = fs.openSync(targetPath, "r");
+      try {
+        const header = Buffer.alloc(12);
+        const bytesRead = fs.readSync(fd, header, 0, 12, 0);
+        if (
+          bytesRead < 12 ||
+          header.subarray(0, 4).toString("ascii") !== "RIFF" ||
+          header.subarray(8, 12).toString("ascii") !== "WAVE"
+        ) {
+          return {
+            ok: false,
+            verifierEngine: "sox",
+            blockingIssues: [`Invalid WAV RIFF/WAVE header in '${targetPath}'.`],
+            warnings: [],
+          };
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    return {
+      ok: true,
+      verifierEngine: "sox",
+      blockingIssues: [],
+      warnings: [],
+      metrics: { sizeBytes: stat.size, ext },
+    };
+  },
 };
 
 if (!defaultToolDriverRegistry.has(soxToolDriver.id)) {

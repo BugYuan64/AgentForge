@@ -142,6 +142,12 @@ describe("local plugin registry overrides", () => {
         rootPath: "domains/media/presets",
         enabled: true,
       },
+      {
+        id: "builtin-methodology-packs",
+        priority: 50,
+        rootPath: "domains/media/presets/methodology-packs",
+        enabled: false,
+      },
     ]);
     expect(merged.config.workers).toMatchObject({
       enabled: true,
@@ -568,7 +574,8 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       "host/skills",
       "domains/modeling/skills",
       "domains/game/skills",
-      "domains/media/skills",
+      "domains/media/skills/builtin",
+      "domains/media/skills/styles",
     ];
     const trackedFiles = [
       path.join(repoRoot, "agentforge.plugins.json"),

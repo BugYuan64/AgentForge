@@ -120,13 +120,7 @@ function relativePath(raw: string): string | undefined {
 }
 
 export function auditWorkerRun(input: {
-  kind:
-    | "codex_cli"
-    | "claude_cli"
-    | "gemini_cli"
-    | "agy_cli"
-    | "builtin_api"
-    | "deterministic_local";
+  kind: "codex_cli" | "claude_cli" | "agy_cli" | "builtin_api" | "deterministic_local";
   stdout: string;
   stderr?: string;
   exitCode: number | null;

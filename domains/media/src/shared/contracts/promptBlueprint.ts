@@ -1,22 +1,11 @@
 import { z } from "zod";
 import {
-  ColorScriptActSchema,
-  EntityLedgerEntrySchema,
   GenreGrammarSchema,
+  ProjectBibleSchema,
+  PromptRefRoleSchema,
 } from "../../../../../platform/contracts/prompt.js";
 
-export const ReferenceImageRoleSchema = z.enum([
-  "edit_target",
-  "style_reference",
-  "layout_skeleton",
-  "identity_truth",
-  "prop_sheet",
-  "texture_anchor",
-  "pacing_video",
-  "first_frame",
-  "last_frame",
-  "tension_keyframe",
-]);
+export const ReferenceImageRoleSchema = PromptRefRoleSchema.exclude(["audio_ref"]);
 export type ReferenceImageRole = z.infer<typeof ReferenceImageRoleSchema>;
 
 export const ReferenceImageInputSchema = z
@@ -61,38 +50,9 @@ export const StyleBibleEntityTruthSchema = z.object({
 });
 export type StyleBibleEntityTruth = z.infer<typeof StyleBibleEntityTruthSchema>;
 
-const StyleBibleHexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
-
-export const StyleBibleSchema = z.object({
-  worldMedium: z.string().max(600).optional(),
-  thematicLens: z.string().max(240).optional(),
+export const StyleBibleSchema = ProjectBibleSchema.omit({ genreGrammar: true }).extend({
   genreGrammar: z.array(GenreGrammarSchema).max(6).optional(),
-  palette: z.array(z.string().min(1).max(40)).max(12).optional(),
-  semanticColorPairs: z
-    .record(
-      z.string().min(1).max(40),
-      z.union([
-        StyleBibleHexColorSchema,
-        z.tuple([StyleBibleHexColorSchema, StyleBibleHexColorSchema]),
-      ]),
-    )
-    .optional(),
-  typographyVoice: z.string().max(200).optional(),
-  recurringSymbols: z.array(z.string().min(1).max(80)).max(16).optional(),
-  accentRule: z.string().max(240).optional(),
-  lightingAndLens: z.string().max(800).optional(),
-  microSurface: z.string().max(500).optional(),
-  lightingArchitecture: z.string().max(500).optional(),
-  opticalLook: z.string().max(400).optional(),
-  motionTexture: z.string().max(400).optional(),
-  stepOnFrames: z.number().int().min(1).max(4).optional(),
-  soundPalette: z.string().max(300).optional(),
-  colorScript: z.array(ColorScriptActSchema).max(12).optional(),
   entityTruths: z.array(StyleBibleEntityTruthSchema).max(16).optional(),
-  entityLedger: z.array(EntityLedgerEntrySchema).max(24).optional(),
-  forbiddenPatterns: z.array(z.string().min(1).max(160)).max(32).optional(),
-  antiDriftNegatives: z.array(z.string().min(1).max(160)).max(32).optional(),
-  notes: z.string().max(1200).optional(),
 });
 export type StyleBible = z.infer<typeof StyleBibleSchema>;
 
@@ -109,6 +69,7 @@ export const TargetModelModeSchema = z.enum([
   "full_ref",
   "first_last_frame",
   "single_i2v",
+  "text_to_video",
   "image_t2i",
   "image_edit",
   "remotion_code",

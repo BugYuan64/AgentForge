@@ -62,3 +62,29 @@ export const HandoffManifestSchema = z.object({
   checks: z.array(HandoffCheckReceiptSchema).max(32).default([]),
 });
 export type HandoffManifest = z.infer<typeof HandoffManifestSchema>;
+
+/**
+ * Optional standardized 3D delivery metadata carried inside `HandoffAssetEntry.metadata`
+ * when exporting `model_3d` assets across domains (modeling -> media / game).
+ */
+export const ModelingHandoffMetadataSchema = z
+  .object({
+    units: z.enum(["m", "cm", "mm"]).optional(),
+    upAxis: z.enum(["Y", "Z"]).optional(),
+    bounds: z
+      .object({
+        min: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        max: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      })
+      .optional(),
+    polycount: z.number().int().nonnegative().optional(),
+    animations: z.array(z.string().min(1)).optional(),
+    lodPaths: z.array(z.string().min(1)).optional(),
+    collisionShape: z.enum(["none", "box", "sphere", "capsule", "convex", "trimesh"]).optional(),
+    dracoCompressed: z.boolean().optional(),
+    blueprintRelPath: z.string().min(1).optional(),
+    bodyMaterialName: z.string().min(1).optional(),
+    materialId: z.string().min(1).optional(),
+  })
+  .passthrough();
+export type ModelingHandoffMetadata = z.infer<typeof ModelingHandoffMetadataSchema>;

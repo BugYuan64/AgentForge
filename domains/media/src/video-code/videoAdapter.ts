@@ -63,6 +63,7 @@ import {
   VideoClipPropsSchema,
   validateComponentProps,
 } from "../shared/contracts/index.js";
+import { sha256File } from "../shared/hash.js";
 import { normalizeSafeRelativePath } from "../shared/paths.js";
 import {
   buildDefaultPluginRegistry,
@@ -72,7 +73,9 @@ import {
 } from "../shared/pluginRegistry.js";
 import { renderImageTemplate, renderManimScene } from "../shared/productionPresets.js";
 import { generateReference } from "../shared/reference.js";
+import { compareVideoSequences } from "../shared/sequenceCompare.js";
 import { defaultTtsProviderRegistry, type TtsProviderRegistry } from "../shared/ttsRegistry.js";
+import { analyzeReferenceVideo } from "../shared/videoBreakdown.js";
 import { VideoWorkspace } from "../shared/workspace.js";
 import { probeMedia, QcVerifier } from "./qc.js";
 import { type RenderOptions, VideoRenderer } from "./renderer.js";
@@ -627,6 +630,19 @@ export class VideoDomainAdapter implements DomainAdapter {
         ["ffprobe"],
         true,
       ),
+      declare(
+        "video.analyze_reference",
+        "Decompose a reference video into scdet segments, isolated keyframes, contact sheet, and audio BPM/beats (optional ASR).",
+        ["reference_breakdown", "image_png"],
+        ["ffmpeg", "ffprobe"],
+        ["asr-whisper"],
+      ),
+      declare(
+        "video.compare_sequence",
+        "Compare a candidate video sequence against a reference video or breakdown JSON and render a comparison strip.",
+        ["sequence_compare_report", "image_png"],
+        ["ffmpeg", "ffprobe"],
+      ),
     ];
   }
 
@@ -757,9 +773,34 @@ export class VideoDomainAdapter implements DomainAdapter {
       case "video.render_manim":
         outputs = [await this.renderManimTask(context)];
         break;
-      case "image.generate_reference":
-        outputs = [await this.generateReferenceTask(context)];
+      case "image.generate_reference": {
+        const refResult = await this.generateReferenceTask(context);
+        if ("delegated" in refResult) {
+          const receiptTarget = stagedOutput(
+            context,
+            "delegation_receipt",
+            "delegation-receipt.json",
+            "application/json",
+          );
+          const payload = {
+            delegated: true,
+            status: "delegate_to_brain",
+            providerId: refResult.providerId,
+            nextTool: "reference_manage(action='import')",
+            instruction: refResult.instruction,
+          };
+          atomicWritePlatformFile(
+            context.stagingDir,
+            receiptTarget.absolutePath,
+            `${JSON.stringify(payload, null, 2)}\n`,
+          );
+          receiptTarget.output.metadata = payload;
+          outputs = [receiptTarget.output];
+          break;
+        }
+        outputs = [refResult];
         break;
+      }
       case "audio.tts_synthesize":
         outputs = await this.ttsSynthesizeTask(context);
         break;
@@ -767,6 +808,104 @@ export class VideoDomainAdapter implements DomainAdapter {
         const bound = await this.bindClipTask(context);
         outputs = bound.outputs;
         patches.push(bound.patch);
+        break;
+      }
+      case "video.analyze_reference": {
+        const params = task.parameters;
+        const firstVideo = Object.values(context.inputArtifacts).find((art) =>
+          /\.(mp4|mov|webm|mkv)$/i.test(art.filename),
+        );
+        const sourcePath =
+          typeof params.sourcePath === "string" && params.sourcePath.trim()
+            ? params.sourcePath.trim()
+            : firstVideo?.stagedInputPath;
+        const jsonOut = stagedOutput(
+          context,
+          "reference_breakdown",
+          "reference-breakdown.json",
+          "application/json",
+        );
+        const sheetOut = stagedOutput(context, "image_png", "contact-sheet.png", "image/png");
+        await this.withShadowWorkspace(
+          context,
+          videoWorkspaceId(context.project, task, params),
+          async (shadowWs) => {
+            const analyzed = await analyzeReferenceVideo(shadowWs, context.project.id, {
+              sourcePath,
+              sourceAssetId:
+                typeof params.sourceAssetId === "string" ? params.sourceAssetId : undefined,
+              sceneThreshold:
+                typeof params.sceneThreshold === "number" ? params.sceneThreshold : undefined,
+              minSegmentSec:
+                typeof params.minSegmentSec === "number" ? params.minSegmentSec : undefined,
+              maxSegments: typeof params.maxSegments === "number" ? params.maxSegments : undefined,
+              analyzeAudio: params.analyzeAudio !== false,
+              runAsr: params.runAsr === true,
+              asrModel: typeof params.asrModel === "string" ? params.asrModel : undefined,
+              asrLanguage: typeof params.asrLanguage === "string" ? params.asrLanguage : undefined,
+              repoRoot: this.deps.repoRoot,
+            });
+            atomicWritePlatformFile(
+              context.stagingDir,
+              jsonOut.absolutePath,
+              `${JSON.stringify(analyzed.breakdown, null, 2)}\n`,
+            );
+            copyFileSafeCow(analyzed.contactSheetPath, sheetOut.absolutePath);
+          },
+        );
+        outputs = [jsonOut.output, sheetOut.output];
+        break;
+      }
+      case "video.compare_sequence": {
+        const params = task.parameters;
+        const refArt = context.inputArtifacts.reference;
+        const candArt = context.inputArtifacts.candidate;
+        const allVideos = Object.values(context.inputArtifacts).filter((art) =>
+          /\.(mp4|mov|webm|mkv)$/i.test(art.filename),
+        );
+        const referenceVideoPath =
+          typeof params.referencePath === "string" && params.referencePath.trim()
+            ? params.referencePath.trim()
+            : (refArt?.stagedInputPath ?? allVideos[0]?.stagedInputPath);
+        const candidateVideoPath =
+          typeof params.candidatePath === "string" && params.candidatePath.trim()
+            ? params.candidatePath.trim()
+            : (candArt?.stagedInputPath ??
+              allVideos[1]?.stagedInputPath ??
+              allVideos[0]?.stagedInputPath);
+        if (!candidateVideoPath) {
+          throw new Error("video.compare_sequence requires candidatePath or a staged video input.");
+        }
+        const compareDir = resolveContainedPlatformPath(context.workDir, ".seq-compare");
+        fs.mkdirSync(compareDir, { recursive: true });
+        const report = await compareVideoSequences({
+          referenceVideoPath,
+          candidateVideoPath,
+          outputDir: compareDir,
+          sampleCount: typeof params.sampleCount === "number" ? params.sampleCount : undefined,
+          sceneThreshold:
+            typeof params.sceneThreshold === "number" ? params.sceneThreshold : undefined,
+        });
+        const reportOut = stagedOutput(
+          context,
+          "sequence_compare_report",
+          "sequence-compare.json",
+          "application/json",
+        );
+        atomicWritePlatformFile(
+          context.stagingDir,
+          reportOut.absolutePath,
+          `${JSON.stringify(report, null, 2)}\n`,
+        );
+        outputs = [reportOut.output];
+        if (
+          report.comparisonStripPath &&
+          fs.statSync(report.comparisonStripPath, { throwIfNoEntry: false })?.isFile()
+        ) {
+          const stripOut = stagedOutput(context, "image_png", "comparison-strip.png", "image/png");
+          copyFileSafeCow(report.comparisonStripPath, stripOut.absolutePath);
+          outputs.push(stripOut.output);
+        }
         break;
       }
       default:
@@ -1092,7 +1231,9 @@ export class VideoDomainAdapter implements DomainAdapter {
     return target.output;
   }
 
-  private async generateReferenceTask(context: AdapterTaskContext): Promise<StagedOutputFile> {
+  private async generateReferenceTask(
+    context: AdapterTaskContext,
+  ): Promise<StagedOutputFile | { delegated: true; providerId: string; instruction: string }> {
     const { project, task } = context;
     const params = z
       .object({
@@ -1136,6 +1277,24 @@ export class VideoDomainAdapter implements DomainAdapter {
     }
     const target = stagedOutput(context, "image_png", "reference.png", "image/png");
     const registry = this.readPluginRegistryConfig();
+    if (!this.deps.generateReferenceFn) {
+      const configuredProviders = registry.imageProviders.filter((p) => p.enabled);
+      const selected = providerId
+        ? configuredProviders.find((p) => p.id === providerId)
+        : (configuredProviders.find((p) => p.isDefault) ?? configuredProviders[0]);
+      if (
+        selected &&
+        (selected.kind === "external_brain_agent" || selected.kind === "external_agent_import")
+      ) {
+        return {
+          delegated: true,
+          providerId: selected.id,
+          instruction:
+            selected.notes ||
+            `Generate the reference image with your External Brain image tool and import it via reference_manage(action='import').`,
+        };
+      }
+    }
     const runGenerateReference = this.deps.generateReferenceFn ?? generateReference;
     const reference = await this.withShadowWorkspace(context, id, async (workspace) => {
       this.ensureShadowProject(workspace, context, id);
@@ -1276,17 +1435,20 @@ export class VideoDomainAdapter implements DomainAdapter {
         title: z.string().min(1).max(100).optional(),
         durationInFrames: z.number().int().min(15).max(3600).optional(),
         props: z.record(z.string(), z.unknown()).optional(),
+        normalizeStream: z.boolean().default(false),
+        skipStrictProbe: z.boolean().default(false),
+        diffusionProvenance: z.record(z.string(), z.unknown()).optional(),
         outputFilename: z.string().min(1).max(260).optional(),
         manifestFilename: z.string().min(1).max(260).optional(),
       })
       .parse(task.parameters);
     const input = selectInput(context, params.inputKey, isVideoInput, "video clip");
-    const sourcePath = inputPath(context, input);
+    let effectiveSourcePath = inputPath(context, input);
+    let effectiveSha256 = input.sha256;
     const id = videoWorkspaceId(project, task, task.parameters);
     const { videoWorkspace } = this.deps;
     const rawExt = path.extname(input.filename).toLowerCase();
-    const safeExt = /\.(mp4|mov|webm|mkv)$/i.test(rawExt) ? rawExt : ".mp4";
-    const assetId = params.assetId ?? `clip-${input.sha256.slice(0, 20)}`;
+    let safeExt = /\.(mp4|mov|webm|mkv)$/i.test(rawExt) ? rawExt : ".mp4";
     const state = videoWorkspace.projectExists(id) ? videoWorkspace.loadProject(id) : undefined;
     const metadata = project.workspaceRefs.find(
       (ref) => ref.kind === this.workspaceKind && ref.workspaceId === id,
@@ -1296,14 +1458,79 @@ export class VideoDomainAdapter implements DomainAdapter {
 
     let probed: ReturnType<typeof probeMedia> | undefined;
     try {
-      const result = probeMedia(sourcePath);
+      const result = probeMedia(effectiveSourcePath);
       if (result.durationSec > 0 && result.width > 0 && result.height > 0) {
         probed = result;
+      } else if (!params.skipStrictProbe) {
+        throw new Error(
+          `Clip '${input.filename}' reported invalid stream metadata (width=${result.width}, height=${result.height}, durationSec=${result.durationSec}).`,
+        );
       }
-    } catch {
-      // Allow binding even when ffprobe is unavailable or a synthetic test clip is staged.
+    } catch (error) {
+      if (!params.skipStrictProbe) {
+        throw new Error(
+          `Failed to probe video clip '${input.filename}' before binding: ${errorMessage(error)}. Pass skipStrictProbe=true only for synthetic test clips.`,
+        );
+      }
     }
 
+    if (params.normalizeStream && probed) {
+      const normalizedPath = path.join(
+        context.workDir,
+        `normalized-${input.sha256.slice(0, 8)}.mp4`,
+      );
+      fs.mkdirSync(context.workDir, { recursive: true });
+      const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
+      const normArgs = [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-i",
+        effectiveSourcePath,
+        "-vf",
+        "setsar=1",
+        "-pix_fmt",
+        "yuv420p",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-c:v",
+        "libx264",
+        "-crf",
+        "16",
+        ...(probed.hasAudio ? ["-c:a", "copy"] : ["-an"]),
+        "-movflags",
+        "+faststart",
+        normalizedPath,
+      ];
+      const normRes = spawnSync(ffmpeg, normArgs, {
+        encoding: "utf8",
+        windowsHide: true,
+        stdio: ["ignore", "ignore", "pipe"],
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      if (normRes.error) throw normRes.error;
+      if (normRes.status !== 0) {
+        throw new Error(
+          `Failed to normalize video clip stream (exit ${normRes.status}): ${String(
+            normRes.stderr ?? "",
+          )
+            .trim()
+            .slice(0, 400)}`,
+        );
+      }
+      effectiveSourcePath = normalizedPath;
+      safeExt = ".mp4";
+      effectiveSha256 = sha256File(normalizedPath).sha256;
+      probed = probeMedia(normalizedPath);
+    }
+
+    const assetId = params.assetId ?? `clip-${effectiveSha256.slice(0, 20)}`;
     const probedFrames =
       probed && probed.durationSec > 0
         ? Math.min(3600, Math.max(15, Math.round(probed.durationSec * fps)))
@@ -1335,17 +1562,33 @@ export class VideoDomainAdapter implements DomainAdapter {
                 ? existing.props
                 : {}),
               title,
+              ...(probed && probed.durationSec > 0
+                ? { sourceDurationSec: probed.durationSec }
+                : {}),
               ...params.props,
               videoAssetId: assetId,
             }),
           });
 
     const attachment: AttachedAsset = {
-      sourcePath,
+      sourcePath: effectiveSourcePath,
       assetId,
       kind: "video",
       filename: `${assetId}${safeExt}`,
-      sha256: input.sha256,
+      sha256: effectiveSha256,
+      ...(probed
+        ? {
+            durationSec: probed.durationSec,
+            ...(probed.width > 0 ? { width: probed.width } : {}),
+            ...(probed.height > 0 ? { height: probed.height } : {}),
+            ...(probed.sampleAspectRatio ? { sampleAspectRatio: probed.sampleAspectRatio } : {}),
+            ...(probed.pixFmt ? { pixFmt: probed.pixFmt } : {}),
+            ...(probed.colorSpace ? { colorSpace: probed.colorSpace } : {}),
+            ...(probed.colorPrimaries ? { colorPrimaries: probed.colorPrimaries } : {}),
+            ...(probed.colorTransfer ? { colorTransfer: probed.colorTransfer } : {}),
+          }
+        : {}),
+      ...(params.diffusionProvenance ? { diffusionProvenance: params.diffusionProvenance } : {}),
       createdAt: new Date().toISOString(),
     };
     const { asset } = prepareImmutableVideoAsset(videoWorkspace, state, attachment);
@@ -1374,12 +1617,14 @@ export class VideoDomainAdapter implements DomainAdapter {
       params.manifestFilename ?? "scene-manifest.json",
     );
     signal.throwIfAborted();
-    copyFileSafeCow(sourcePath, clipTarget.absolutePath);
+    copyFileSafeCow(effectiveSourcePath, clipTarget.absolutePath);
     clipTarget.output.metadata = {
       workspaceId: id,
       shotId: shot.id,
       assetId,
       bytes: asset.bytes,
+      normalizedStream: params.normalizeStream,
+      ...(params.diffusionProvenance ? { diffusionProvenance: params.diffusionProvenance } : {}),
       ...(probed
         ? {
             width: probed.width,
@@ -1388,6 +1633,9 @@ export class VideoDomainAdapter implements DomainAdapter {
             durationSec: probed.durationSec,
             hasAudio: probed.hasAudio,
             videoCodec: probed.videoCodec,
+            ...(probed.sampleAspectRatio ? { sampleAspectRatio: probed.sampleAspectRatio } : {}),
+            ...(probed.pixFmt ? { pixFmt: probed.pixFmt } : {}),
+            ...(probed.colorSpace ? { colorSpace: probed.colorSpace } : {}),
           }
         : {}),
     };

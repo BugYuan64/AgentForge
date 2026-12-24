@@ -19,7 +19,6 @@ const apiId = "builtin-api";
 const cliAgents = [
   { id: "codex-cli", kind: "codex_cli", binary: "codex" },
   { id: "claude-cli", kind: "claude_cli", binary: "claude" },
-  { id: "gemini-cli", kind: "gemini_cli", binary: "gemini" },
   { id: "agy-cli", kind: "agy_cli", binary: "agy" },
 ] as const;
 

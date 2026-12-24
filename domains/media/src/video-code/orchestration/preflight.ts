@@ -19,6 +19,7 @@ import {
 import {
   buildAgyIsolationSettings,
   buildClaudeIsolationBundle,
+  DEFAULT_CODEX_WORKER_PROFILE_BASE,
   readCodexUserConfigMeta,
   syncCodexWorkerProfile,
 } from "../../../../../platform/workers/isolation.js";
@@ -91,17 +92,6 @@ const KNOWN_EXECUTOR_DEFAULTS: Record<string, ExecutorDefinition> = {
     extraArgs: [],
     tier: "balanced",
     maxConcurrency: 4,
-    capabilities: [],
-    recommendedRoles: [],
-    notes: "",
-  },
-  "gemini-cli": {
-    enabled: true,
-    kind: "gemini_cli",
-    binary: "gemini",
-    extraArgs: [],
-    tier: "balanced",
-    maxConcurrency: 2,
     capabilities: [],
     recommendedRoles: [],
     notes: "",
@@ -241,12 +231,7 @@ async function probeExecutorTarget(
     };
   }
 
-  if (
-    def.kind !== "codex_cli" &&
-    def.kind !== "claude_cli" &&
-    def.kind !== "gemini_cli" &&
-    def.kind !== "agy_cli"
-  ) {
+  if (def.kind !== "codex_cli" && def.kind !== "claude_cli" && def.kind !== "agy_cli") {
     const plugin = executorRegistry.get(def.kind);
     if (!plugin) {
       return {
@@ -351,14 +336,14 @@ async function probeExecutorTarget(
 
     const userMeta = readCodexUserConfigMeta(codexHome);
     const synced = syncCodexWorkerProfile({
-      profileBaseName: "vc-worker",
+      profileBaseName: DEFAULT_CODEX_WORKER_PROFILE_BASE,
       codexHome,
       memories: false,
       omitSkillDescriptions: true,
       approvalPolicy: "never",
     });
 
-    // Verify `codex exec -p vc-worker --help` exits cleanly without config.toml transport errors.
+    // Verify `codex exec -p agentforge-worker --help` exits cleanly without config.toml transport errors.
     const helpProbe = runVersionProbe(
       resolvedPath,
       ["exec", "-p", synced.profileName, "--help"],
@@ -519,7 +504,7 @@ async function checkLiveHandshake(
         args = [
           "exec",
           "--profile",
-          result.profileName ?? "vc-worker",
+          result.profileName ?? DEFAULT_CODEX_WORKER_PROFILE_BASE,
           "--sandbox",
           "read-only",
           "--ephemeral",
@@ -551,18 +536,6 @@ async function checkLiveHandshake(
         input = prompt;
         break;
       }
-      case "gemini_cli":
-        // The CLI allowlist supersedes user and project MCP settings. No server has this name.
-        args = [
-          "-p",
-          prompt,
-          "--approval-mode",
-          "plan",
-          "--allowed-mcp-server-names",
-          path.basename(cwd),
-          ...modelArgs,
-        ];
-        break;
       case "agy_cli": {
         const isolated = buildAgyIsolationSettings(
           { model },
@@ -987,20 +960,6 @@ async function probeVideoDiffusionTarget(
       latencyMs: Math.round(performance.now() - started),
     };
   }
-  if (provider.kind === "http_video_api") {
-    const hasUrl = Boolean(provider.baseUrlEnv && process.env[provider.baseUrlEnv]?.trim());
-    const hasKey = Boolean(provider.apiKeyEnv && process.env[provider.apiKeyEnv]?.trim());
-    return {
-      target: provider.id,
-      kind: "video_diffusion",
-      status: hasUrl && hasKey ? "ready" : "blocked",
-      detail:
-        hasUrl && hasKey
-          ? `Cloud HTTP video API env configured (${provider.baseUrlEnv} / ${provider.apiKeyEnv}).`
-          : `Missing env vars: ${[provider.baseUrlEnv, provider.apiKeyEnv].filter(Boolean).join(", ")}.`,
-      latencyMs: Math.round(performance.now() - started),
-    };
-  }
   if (provider.kind === "mcp_tool") {
     if (!provider.transport) {
       return {
@@ -1055,14 +1014,7 @@ async function probeVideoDiffusionTarget(
 
 const DOMAIN_TARGET_GROUPS: Record<string, string[]> = {
   video: ["ffmpeg", "ffprobe", "chromium", "edge-tts", "kokoro-local"],
-  video_diffusion: [
-    "cloud-video-generic",
-    "kling-api",
-    "kling-cli",
-    "veo-api",
-    "seedance-api",
-    "comfyui-video-mcp",
-  ],
+  video_diffusion: ["kling-cli", "comfyui-video-mcp"],
   image: ["chromium", "external-brain-image-gen", "agy-image", "codex-image", "comfyui-mcp"],
   modeling: ["blender-3d", "sculta-mcp"],
   game: ["godot", "godot-export-templates"],
@@ -1116,7 +1068,18 @@ export async function runPreflightCheck(options: {
   const providers = allImageProviders(config);
   const videoProviders = config.videoProviders;
   const mcps = collectMcpCapableResources(config);
-  const executors = config.workers.executors;
+  const executors = config.executors ?? config.workers.executors;
+  const expertExecutorIds = [
+    config.roles?.director ?? config.workers.slots?.director,
+    config.roles?.visualReviewer ?? config.workers.slots?.visual_reviewer,
+  ].flatMap((slot) => {
+    if (!slot || slot.enabled === false) return [];
+    return [
+      slot.primary,
+      ...(slot.fallback ? [slot.fallback] : []),
+      ...(slot.candidates ?? []).filter((c) => c.enabled).map((c) => c.executorId),
+    ].filter((id): id is string => Boolean(id && Object.hasOwn(executors, id)));
+  });
   const targets = options.targets?.length
     ? expandRequestedTargets(
         options.targets,
@@ -1126,7 +1089,9 @@ export async function runPreflightCheck(options: {
         ]),
       )
     : [
-        ...(config.workers.enabled ? Object.keys(executors) : ["codex-cli", "deterministic-local"]),
+        ...(config.workers.enabled
+          ? Object.keys(executors)
+          : [...new Set(["codex-cli", "deterministic-local", ...expertExecutorIds])]),
         ...["ffmpeg", "ffprobe", "chromium", "edge-tts"].filter((id) =>
           tools.some((tool) => tool.id === id),
         ),

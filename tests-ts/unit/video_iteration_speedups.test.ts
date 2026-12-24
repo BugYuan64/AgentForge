@@ -277,7 +277,9 @@ describe("preview sheet orchestration", () => {
     );
     expect(close).toHaveBeenCalledTimes(1);
     const stillsDir = path.join(projectDir, "renders", "stills");
-    expect(fs.readdirSync(stillsDir)).toEqual([path.basename(first.absolutePath)]);
+    expect(fs.readdirSync(stillsDir).sort()).toEqual(
+      ["latest-verified-preview.json", path.basename(first.absolutePath)].sort(),
+    );
 
     const cached = await renderer.renderStoryboardPreviewSheet(project.id, {
       sampleMode: "tri",
@@ -296,7 +298,9 @@ describe("preview sheet orchestration", () => {
       }),
     ).rejects.toThrow("Still failed");
     expect(close).toHaveBeenCalledTimes(2);
-    expect(fs.readdirSync(stillsDir)).toEqual([path.basename(first.absolutePath)]);
+    expect(fs.readdirSync(stillsDir).sort()).toEqual(
+      ["latest-verified-preview.json", path.basename(first.absolutePath)].sort(),
+    );
     expect(fs.readFileSync(first.absolutePath, "utf8")).toBe("stitched preview");
   });
 });

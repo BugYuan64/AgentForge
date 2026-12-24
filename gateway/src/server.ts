@@ -29,7 +29,7 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
       "Image generation/typesetting, Remotion code video, diffusion video, audio mastering, and QC.",
     cliCommand: "npm run vc:media --",
     mcpEntryRelativePath: "domains/media/src/mcp/cli.ts",
-    skillDirs: ["domains/media/skills", "host/skills"],
+    skillDirs: ["domains/media/skills/builtin", "domains/media/skills/styles", "host/skills"],
   },
   modeling: {
     domain: "modeling",
@@ -46,7 +46,7 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
       "Godot 4 project scaffolding, asset import, GDScript/scene patches, and verification.",
     cliCommand: "npm run vc:game --",
     mcpEntryRelativePath: "domains/game/src/mcp/cli.ts",
-    skillDirs: ["domains/game/skills"],
+    skillDirs: ["domains/game/skills", "host/skills"],
   },
   control: {
     domain: "control",

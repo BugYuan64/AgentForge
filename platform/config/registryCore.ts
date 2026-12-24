@@ -41,7 +41,6 @@ export const DomainPluginRegistryFileSchema = z.object({
         .passthrough(),
     )
     .default([]),
-  promptPacks: z.array(DomainPluginPoolItemSchema).default([]),
 });
 export type DomainPluginRegistryFile = z.infer<typeof DomainPluginRegistryFileSchema>;
 
@@ -157,7 +156,6 @@ export function detectDomainEnableChanges(
     checkItems(poolName, previous.pools[poolName] ?? [], next.pools[poolName] ?? []);
   }
   checkItems("assetPacks", previous.assetPacks, next.assetPacks);
-  checkItems("promptPacks", previous.promptPacks, next.promptPacks);
   return changes;
 }
 
@@ -192,7 +190,6 @@ export function loadDomainPluginConfig(configPath: string): {
     ...base,
     pools: mergedPools,
     assetPacks: Array.isArray(overrideRaw.assetPacks) ? overrideRaw.assetPacks : base.assetPacks,
-    promptPacks: mergeDomainPoolById(base.promptPacks, overrideRaw.promptPacks),
   });
   return { config, configPath: resolved, localOverridePath, hasLocalOverride: true };
 }

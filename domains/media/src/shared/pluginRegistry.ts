@@ -20,6 +20,7 @@ import {
 } from "../../../../platform/config/index.js";
 import { isUnadaptedL0ToolId } from "../../../../platform/contracts/pluginRegistry.js";
 import { ENGINE_SELECTION_POLICY } from "../../../../platform/contracts/workflowNode.js";
+import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import {
   buildModelRoutingAdvisory,
   resolveAllWorkerRuntimes,
@@ -42,7 +43,6 @@ import {
   type PluginProbeItem,
   type PluginRegistryConfig,
   PluginRegistryConfigSchema,
-  type PromptPackPlugin,
   RESOURCE_POOLS,
   type ResolvedWorkerRuntime,
   ResourceEnableApprovalError,
@@ -109,12 +109,19 @@ export function buildDefaultAssetPacks(): AssetPackPlugin[] {
       notes:
         "Curated Top 40 cross-platform engineering showcase library. Project directories under domains/media/presets/library/*/ are optional local installs.",
     },
+    {
+      id: "builtin-methodology-packs",
+      name: "Opt-in Prompt Methodology Packs (Cinematic Motion & Static Visual)",
+      enabled: false,
+      source: "builtin_presets",
+      rootPath: "domains/media/presets/methodology-packs",
+      categories: ["methodology-packs"],
+      priority: 50,
+      licenseNote: "MIT (repository-authored methodology reference JSONs)",
+      notes:
+        "Optional methodology catalogs (impact-macros, camera-and-physics, safety-protocols, tension-i2v-patterns, anti-collapse, layout-skeletons, series-quotas) kept off by default so baseline prompts stay style-neutral.",
+    },
   ];
-}
-
-export function buildDefaultPromptPacks(): PromptPackPlugin[] {
-  // Style packs are always user-supplied; optional reference examples live under examples/style-packs/.
-  return [];
 }
 
 function extractSkillFrontmatterDescription(skillFile: string): string | undefined {
@@ -149,15 +156,16 @@ function discoverPresetSkills(
   repoRoot: string,
   skipDescriptionIds?: ReadonlySet<string>,
 ): SkillPlugin[] {
-  const roots = [
-    "host/skills",
-    "domains/modeling/skills",
-    "domains/game/skills",
-    "domains/media/skills",
+  const roots: Array<{ relRoot: string; extraTags: string[] }> = [
+    { relRoot: "host/skills", extraTags: [] },
+    { relRoot: "domains/modeling/skills", extraTags: [] },
+    { relRoot: "domains/game/skills", extraTags: [] },
+    { relRoot: "domains/media/skills/builtin", extraTags: [] },
+    { relRoot: "domains/media/skills/styles", extraTags: ["style"] },
   ];
   const seen = new Set<string>();
   const skills: SkillPlugin[] = [];
-  for (const relRoot of roots) {
+  for (const { relRoot, extraTags } of roots) {
     const skillsDir = path.join(repoRoot, relRoot);
     if (!fs.existsSync(skillsDir)) continue;
     for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
@@ -175,7 +183,7 @@ function discoverPresetSkills(
         enabled: true,
         source: "builtin_preset",
         path: `${relRoot}/${entry.name}/SKILL.md`,
-        tags: entry.name.split("-").filter(Boolean),
+        tags: [...new Set([...entry.name.split("-").filter(Boolean), ...extraTags])],
         description,
       });
     }
@@ -220,7 +228,7 @@ const DEFAULT_KOKORO_TOOL: ToolchainPlugin = {
 
 export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConfig {
   const presetSkills = discoverPresetSkills(repoRoot);
-  return PluginRegistryConfigSchema.parse({
+  return validatePluginRegistryConfig({
     schemaVersion: 3,
     mode: "headless_pluggable",
     brains: [
@@ -422,6 +430,30 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         notes:
           "Optional HTTP `/audio/speech` TTS endpoint. Set env var names here and store secrets in .env.",
       },
+      {
+        id: "asr-whisper",
+        name: "Faster-Whisper Local ASR Caption Extractor",
+        category: "asr_captions",
+        enabled: false,
+        required: false,
+        command: "python",
+        args: ["domains/media/tools/asr_transcribe.py"],
+        probeArgs: ["domains/media/tools/asr_transcribe.py", "--version"],
+        notes:
+          "Optional adapted Layer-2A driver for local audio-to-subtitle ASR transcription. Disabled by default; enable via Option B approval.",
+      },
+      {
+        id: "sox",
+        name: "SoX Precision Audio Processor",
+        category: "audio_synth",
+        enabled: false,
+        required: false,
+        command: "sox",
+        args: [],
+        probeArgs: ["--version"],
+        notes:
+          "Optional adapted Layer-2A driver for SoX audio slicing, fade, and normalization. Disabled by default; enable via Option B approval.",
+      },
     ],
     mediaTools: [
       {
@@ -460,6 +492,18 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         notes:
           "Reserved slot for formula, graph and algorithm explainer clips imported as video assets.",
       },
+      {
+        id: "imagemagick",
+        name: "ImageMagick Precision Image Processor",
+        category: "media_processor",
+        enabled: false,
+        required: false,
+        command: "magick",
+        args: [],
+        probeArgs: ["-version"],
+        notes:
+          "Optional adapted Layer-2A driver for ImageMagick crop/resize/format transforms. Disabled by default; enable via Option B approval.",
+      },
     ],
     gameTools: [
       {
@@ -490,7 +534,87 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
       },
     ],
     assetPacks: buildDefaultAssetPacks(),
-    promptPacks: buildDefaultPromptPacks(),
+    roles: {
+      brain: {
+        enabled: true,
+        entries: [
+          {
+            id: "external-mcp-brain",
+            name: "External MCP Brain (Antigravity / Claude Code / Codex / Cursor)",
+            protocol: "mcp",
+            enabled: true,
+            preferred: true,
+            hostHint: "antigravity / claude-code / codex / cursor",
+            notes:
+              "Primary control entry via stdio MCP (`npm run mcp:gateway`). VideoCreator has no built-in brain.",
+          },
+        ],
+      },
+      workers: {
+        enabled: false,
+        notes:
+          "Optional parallel coding workers (shot_coder, template_filler, blender_scene_coder). Independent from director and visualReviewer.",
+        adapters: [
+          {
+            candidateId: "codex-cli",
+            executorId: "codex-cli",
+            enabled: true,
+            currentModel: null,
+            currentEffort: "max",
+            notes: "Codex CLI parallel coding worker adapter",
+          },
+          {
+            candidateId: "agy-cli",
+            executorId: "agy-cli",
+            enabled: true,
+            currentModel: null,
+            currentEffort: "xhigh",
+            notes: "Antigravity CLI coding worker adapter",
+          },
+          {
+            candidateId: "claude-cli",
+            executorId: "claude-cli",
+            enabled: true,
+            currentModel: null,
+            currentEffort: "max",
+            notes: "Claude Code CLI coding worker adapter",
+          },
+        ],
+        lastUsed: {
+          concurrency: 4,
+          allocationSet: [
+            {
+              slotIndex: 0,
+              adapterId: "codex-cli",
+              candidateId: "codex-cli",
+              model: null,
+              effort: "max",
+            },
+            {
+              slotIndex: 1,
+              adapterId: "codex-cli",
+              candidateId: "codex-cli",
+              model: null,
+              effort: "max",
+            },
+            {
+              slotIndex: 2,
+              adapterId: "codex-cli",
+              candidateId: "codex-cli",
+              model: null,
+              effort: "max",
+            },
+            {
+              slotIndex: 3,
+              adapterId: "codex-cli",
+              candidateId: "codex-cli",
+              model: null,
+              effort: "max",
+            },
+          ],
+        },
+      },
+    },
     workers: {
       enabled: false,
       notes:
@@ -500,48 +624,147 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           kind: "codex_cli",
           enabled: true,
           binary: "codex",
+          currentModel: null,
+          currentEffort: "max",
           effort: "max",
+          tier: "high",
+          maxConcurrency: 6,
+          capabilities: ["multimodal", "director", "visual_reviewer", "remotion_tsx", "complex_3d"],
+          recommendedRoles: [
+            "director",
+            "visual_reviewer",
+            "shot_coder",
+            "template_filler",
+            "blender_scene_coder",
+          ],
+          notes:
+            "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile).",
           extraArgs: [],
         },
         "claude-cli": {
           kind: "claude_cli",
           enabled: true,
           binary: "claude",
+          currentModel: null,
+          currentEffort: "max",
           effort: "max",
+          tier: "high",
+          maxConcurrency: 4,
+          capabilities: ["multimodal", "director", "visual_reviewer", "remotion_tsx"],
+          recommendedRoles: [
+            "director",
+            "visual_reviewer",
+            "shot_coder",
+            "template_filler",
+            "blender_scene_coder",
+          ],
+          notes: "Claude Code CLI adapter (per-session --model / --effort; strict Zero-MCP).",
           extraArgs: [],
         },
-        "gemini-cli": { kind: "gemini_cli", enabled: true, binary: "gemini", extraArgs: [] },
         "agy-cli": {
           kind: "agy_cli",
           enabled: true,
           binary: "agy",
-          effort: "max",
+          currentModel: null,
+          currentEffort: "xhigh",
+          effort: "xhigh",
           tier: "high",
+          maxConcurrency: 2,
+          capabilities: ["multimodal", "director", "visual_reviewer", "remotion_tsx"],
+          recommendedRoles: [
+            "director",
+            "visual_reviewer",
+            "shot_coder",
+            "template_filler",
+            "blender_scene_coder",
+          ],
+          notes:
+            "Antigravity CLI multimodal adapter (per-session --model / inline Zero-MCP settings).",
+          extraArgs: [],
+        },
+        "builtin-api": {
+          kind: "builtin_api",
+          enabled: false,
+          currentModel: null,
+          tier: "balanced",
           maxConcurrency: 2,
           capabilities: ["multimodal", "director", "visual_reviewer"],
           recommendedRoles: ["director", "visual_reviewer"],
-          notes: "Antigravity CLI multimodal executor for Director and Visual Reviewer slots.",
+          notes:
+            "Optional OpenAI-compatible / Anthropic Messages HTTP API executor. Store secrets in .env and enable via Option B approval.",
           extraArgs: [],
         },
-        "deterministic-local": { kind: "deterministic_local", enabled: true, extraArgs: [] },
+        "deterministic-local": {
+          kind: "deterministic_local",
+          enabled: true,
+          currentModel: "deterministic-local",
+          modelFamily: "deterministic",
+          extraArgs: [],
+        },
       },
       slots: {
         director: {
           enabled: true,
-          primary: "agy-cli",
-          fallback: "codex-cli",
-          candidates: [
+          primary: "codex-cli",
+          primaryCandidateId: "codex-cli",
+          fallback: "agy-cli",
+          fallbackCandidateId: "agy-cli",
+          lastUsed: {
+            adapterId: "codex-cli",
+            candidateId: "codex-cli",
+            model: null,
+            effort: "max",
+          },
+          adapters: [
             {
+              candidateId: "codex-cli",
+              executorId: "codex-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Codex CLI structured planning and spec refinement director",
+            },
+            {
+              candidateId: "agy-cli",
               executorId: "agy-cli",
               enabled: true,
-              priority: 100,
+              currentModel: null,
+              currentEffort: "xhigh",
               notes: "Antigravity CLI multimodal creative director",
             },
             {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI creative director",
+            },
+          ],
+          candidates: [
+            {
+              candidateId: "codex-cli",
               executorId: "codex-cli",
               enabled: true,
-              priority: 90,
+              currentModel: null,
+              currentEffort: "max",
               notes: "Codex CLI structured planning and spec refinement director",
+            },
+            {
+              candidateId: "agy-cli",
+              executorId: "agy-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI multimodal creative director",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI creative director",
             },
           ],
           maxConcurrency: 1,
@@ -555,15 +778,135 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           ],
         },
         template_filler: {
-          primary: "deterministic-local",
-          fallback: "deterministic-local",
+          enabled: true,
+          primary: "codex-cli",
+          primaryCandidateId: "codex-cli",
+          lastUsed: {
+            adapterId: "codex-cli",
+            candidateId: "codex-cli",
+            model: null,
+            effort: "max",
+          },
+          adapters: [
+            {
+              candidateId: "codex-cli",
+              executorId: "codex-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Codex CLI template props filler",
+            },
+            {
+              candidateId: "agy-cli",
+              executorId: "agy-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI template props filler",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI template props filler",
+            },
+          ],
+          candidates: [
+            {
+              candidateId: "codex-cli",
+              executorId: "codex-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Codex CLI template props filler",
+            },
+            {
+              candidateId: "agy-cli",
+              executorId: "agy-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI template props filler",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI template props filler",
+            },
+          ],
+          maxConcurrency: 4,
           timeoutSec: 180,
           maxRetries: 1,
           skills: ["marketing-batch", "motion-poster"],
         },
         shot_coder: {
-          primary: "deterministic-local",
-          fallback: "deterministic-local",
+          enabled: true,
+          primary: "codex-cli",
+          primaryCandidateId: "codex-cli",
+          lastUsed: {
+            adapterId: "codex-cli",
+            candidateId: "codex-cli",
+            model: null,
+            effort: "max",
+          },
+          adapters: [
+            {
+              candidateId: "codex-cli",
+              executorId: "codex-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Codex CLI parallel Remotion TSX shot coder",
+            },
+            {
+              candidateId: "agy-cli",
+              executorId: "agy-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI shot coder",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI shot coder",
+            },
+          ],
+          candidates: [
+            {
+              candidateId: "codex-cli",
+              executorId: "codex-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Codex CLI parallel Remotion TSX shot coder",
+            },
+            {
+              candidateId: "agy-cli",
+              executorId: "agy-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI shot coder",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI shot coder",
+            },
+          ],
+          maxConcurrency: 4,
           timeoutSec: 180,
           maxRetries: 1,
           skills: ["ui-demo", "data-viz"],
@@ -571,23 +914,70 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         visual_reviewer: {
           enabled: true,
           primary: "agy-cli",
+          primaryCandidateId: "agy-cli",
           fallback: "codex-cli",
-          candidates: [
+          fallbackCandidateId: "codex-cli",
+          lastUsed: {
+            adapterId: "agy-cli",
+            candidateId: "agy-cli",
+            model: null,
+            effort: "xhigh",
+          },
+          adapters: [
             {
+              candidateId: "codex-cli",
+              executorId: "codex-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Codex CLI multimodal visual reviewer with image attachments",
+            },
+            {
+              candidateId: "agy-cli",
               executorId: "agy-cli",
               enabled: true,
-              priority: 100,
+              currentModel: null,
+              currentEffort: "xhigh",
               notes: "Antigravity CLI multimodal visual reviewer",
             },
             {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI multimodal visual reviewer",
+            },
+          ],
+          candidates: [
+            {
+              candidateId: "codex-cli",
               executorId: "codex-cli",
               enabled: true,
-              priority: 90,
+              currentModel: null,
+              currentEffort: "max",
               notes: "Codex CLI multimodal visual reviewer with image attachments",
+            },
+            {
+              candidateId: "agy-cli",
+              executorId: "agy-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI multimodal visual reviewer",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI multimodal visual reviewer",
             },
           ],
           maxConcurrency: 1,
           requiresMultimodal: true,
+          heterogeneousPolicy: "warn_same_family",
           timeoutSec: 180,
           maxRetries: 1,
           skills: ["visual-qc-review"],
@@ -595,19 +985,63 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
         blender_scene_coder: {
           enabled: true,
           primary: "codex-cli",
-          fallback: "agy-cli",
-          candidates: [
+          primaryCandidateId: "codex-cli",
+          lastUsed: {
+            adapterId: "codex-cli",
+            candidateId: "codex-cli",
+            model: null,
+            effort: "max",
+          },
+          adapters: [
             {
+              candidateId: "codex-cli",
               executorId: "codex-cli",
               enabled: true,
-              priority: 100,
+              currentModel: null,
+              currentEffort: "max",
               notes: "Codex CLI parallel Blender 5.3+ scene script coder",
             },
             {
+              candidateId: "agy-cli",
               executorId: "agy-cli",
               enabled: true,
-              priority: 90,
-              notes: "Antigravity CLI fallback Blender scene coder",
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI Blender scene coder",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI Blender scene coder",
+            },
+          ],
+          candidates: [
+            {
+              candidateId: "codex-cli",
+              executorId: "codex-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Codex CLI parallel Blender 5.3+ scene script coder",
+            },
+            {
+              candidateId: "agy-cli",
+              executorId: "agy-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "xhigh",
+              notes: "Antigravity CLI Blender scene coder",
+            },
+            {
+              candidateId: "claude-cli",
+              executorId: "claude-cli",
+              enabled: true,
+              currentModel: null,
+              currentEffort: "max",
+              notes: "Claude Code CLI Blender scene coder",
             },
           ],
           maxConcurrency: 4,
@@ -794,13 +1228,7 @@ export function probePluginRegistry(
     } else if (provider.kind === "mcp_tool") {
       const { available, detail } = !provider.mcpToolName?.trim()
         ? { available: false, detail: "Missing mcpToolName (e.g. generate_image)" }
-        : provider.transport === "http"
-          ? {
-              available: false,
-              detail:
-                "HTTP MCP transport is not supported for direct diffusion tool execution (use stdio transport).",
-            }
-          : probeMcpAvailability(repoRoot, provider);
+        : probeMcpAvailability(repoRoot, provider);
       probes.push({
         category: "imageProviders",
         id: provider.id,
@@ -868,21 +1296,7 @@ export function probePluginRegistry(
       });
       continue;
     }
-    if (provider.kind === "http_video_api") {
-      const baseUrl = provider.baseUrlEnv ? process.env[provider.baseUrlEnv]?.trim() : undefined;
-      const apiKey = provider.apiKeyEnv ? process.env[provider.apiKeyEnv]?.trim() : undefined;
-      const ready = Boolean(baseUrl && apiKey);
-      probes.push({
-        category: "videoProviders",
-        id: provider.id,
-        enabled: true,
-        available: ready,
-        status: ready ? "ready" : "optional_unconfigured",
-        detail: ready
-          ? `Cloud HTTP video API env configured (${provider.modes.join(", ")})`
-          : `Set env vars ${[provider.baseUrlEnv, provider.apiKeyEnv].filter(Boolean).join(" / ")} in .env to enable live API calls`,
-      });
-    } else if (provider.kind === "external_brain_agent") {
+    if (provider.kind === "external_brain_agent") {
       probes.push({
         category: "videoProviders",
         id: provider.id,
@@ -1022,6 +1436,44 @@ export function probePluginRegistry(
         detail: `No runtime plugin adapter is registered for '${tool.id}' yet (adapt before pooling).`,
       });
       continue;
+    }
+    const registeredDriver = defaultToolDriverRegistry.get(tool.id);
+    if (
+      registeredDriver &&
+      !tool.transport &&
+      tool.id !== "godot-export-templates" &&
+      tool.category !== "browser_runtime" &&
+      !tool.apiKeyEnv &&
+      !tool.baseUrlEnv &&
+      !(tool.args[0] && /\.(?:py|mjs|cjs|js)$/i.test(tool.args[0]))
+    ) {
+      const resolvedCmd = toolCommand(repoRoot, tool);
+      const driverProbe = registeredDriver.probe(
+        {
+          id: tool.id,
+          enabled: tool.enabled,
+          command: resolvedCmd,
+          args: tool.args,
+          probeArgs: tool.probeArgs,
+          env: tool.env,
+        },
+        { repoRoot },
+      );
+      if (driverProbe && !(driverProbe instanceof Promise)) {
+        probes.push({
+          category: pool,
+          id: tool.id,
+          enabled: true,
+          available: driverProbe.available,
+          status: driverProbe.available
+            ? "ready"
+            : tool.required
+              ? "unavailable"
+              : "optional_unconfigured",
+          detail: driverProbe.detail,
+        });
+        continue;
+      }
     }
     if (tool.transport) {
       const { available, detail } = probeMcpAvailability(repoRoot, tool);
@@ -1252,43 +1704,22 @@ export function probePluginRegistry(
     });
   }
 
-  for (const pack of config.promptPacks) {
-    if (!pack.enabled) {
-      probes.push({
-        category: "promptPacks",
-        id: pack.id,
-        enabled: false,
-        available: false,
-        status: "disabled",
-        detail: pack.notes || "Prompt pack disabled",
-      });
-      continue;
+  const expertActiveExecutorIds = new Set<string>();
+  for (const expertBinding of [
+    config.roles?.director ?? config.workers.slots?.director,
+    config.roles?.visualReviewer ?? config.workers.slots?.visual_reviewer,
+  ]) {
+    if (!expertBinding || expertBinding.enabled === false) continue;
+    if (expertBinding.primary) expertActiveExecutorIds.add(expertBinding.primary);
+    if (expertBinding.fallback) expertActiveExecutorIds.add(expertBinding.fallback);
+    for (const cand of expertBinding.candidates ?? []) {
+      if (cand.enabled) expertActiveExecutorIds.add(cand.executorId);
     }
-    let resolvedRoot: string | undefined;
-    try {
-      resolvedRoot =
-        pack.source === "external_pack" && path.isAbsolute(pack.rootPath)
-          ? pack.rootPath
-          : resolveContainedPath(repoRoot, pack.rootPath);
-    } catch {
-      resolvedRoot = undefined;
-    }
-    const stat = resolvedRoot ? fs.statSync(resolvedRoot, { throwIfNoEntry: false }) : undefined;
-    const exists = Boolean(stat && (stat.isFile() || stat.isDirectory()));
-    probes.push({
-      category: "promptPacks",
-      id: pack.id,
-      enabled: true,
-      available: exists,
-      status: exists ? "ready" : "unavailable",
-      detail: exists
-        ? `Prompt pack ready (${pack.category}${pack.subdomain ? `/${pack.subdomain}` : ""}): ${pack.rootPath}`
-        : `Prompt pack path not found: ${pack.rootPath}`,
-    });
   }
 
-  for (const [id, exec] of Object.entries(config.workers.executors)) {
-    if (!config.workers.enabled || !exec.enabled) {
+  for (const [id, exec] of Object.entries(config.executors ?? config.workers.executors)) {
+    const usedByEnabledExpert = expertActiveExecutorIds.has(id);
+    if (!exec.enabled || (!config.workers.enabled && !usedByEnabledExpert)) {
       probes.push(disabledProbe("workers", id));
       continue;
     }
@@ -1301,7 +1732,7 @@ export function probePluginRegistry(
       status: runtime.available ? "ready" : "optional_unconfigured",
       detail: runtime.available
         ? `tier=${runtime.tier}, model=${runtime.effectiveModel} (${runtime.effectiveModelSource}), effort=${runtime.effectiveEffort}, maxConcurrency=${runtime.maxConcurrency}`
-        : `Optional worker unavailable (${exec.binary ?? exec.kind}), model=${runtime.effectiveModel}`,
+        : `Optional executor unavailable (${exec.binary ?? exec.kind}), model=${runtime.effectiveModel}`,
     });
   }
 
@@ -1372,20 +1803,6 @@ export function getActiveAssetPacks(repoRoot?: string): AssetPackPlugin[] | unde
 
 export function resetActiveAssetPacks(): void {
   defaultPlatformConfigContext.resetActiveAssetPacks();
-}
-
-export function syncActivePromptPacks(packs: PromptPackPlugin[], repoRoot = process.cwd()): void {
-  defaultPlatformConfigContext.setActivePromptPacks(repoRoot, packs);
-}
-
-export function getActivePromptPacks(repoRoot?: string): PromptPackPlugin[] | undefined {
-  return defaultPlatformConfigContext.getActivePromptPacks(repoRoot) as
-    | PromptPackPlugin[]
-    | undefined;
-}
-
-export function resetActivePromptPacks(): void {
-  defaultPlatformConfigContext.resetActivePromptPacks();
 }
 
 function mergeArrayById(
@@ -1535,7 +1952,6 @@ export function loadOrCreatePluginRegistry(
   } = readRegistry(repoRoot, configPath, true);
   syncActiveToolchain(config, repoRoot);
   syncActiveAssetPacks(config.assetPacks, repoRoot);
-  syncActivePromptPacks(config.promptPacks, repoRoot);
   const workerRuntimes = options.skipProbes
     ? []
     : resolveAllWorkerRuntimes(config.workers.executors, options);
@@ -1593,10 +2009,53 @@ export function patchPluginRegistry(
       return [pool, mergeArrayById(entries, override[pool])];
     }),
   );
+  const mergedWorkers = mergeWorkersSection(current.config.workers, patch.workers, !isMerge);
+  const mergedExecutors =
+    patch.executors !== undefined
+      ? isMerge
+        ? {
+            ...(current.config.executors ?? current.config.workers.executors),
+            ...patch.executors,
+          }
+        : patch.executors
+      : patch.workers?.executors !== undefined
+        ? (mergedWorkers as { executors?: unknown }).executors
+        : current.config.executors;
+  const preservedWorkerRoleMeta =
+    current.config.roles?.workers?.adapters || current.config.roles?.workers?.lastUsed
+      ? {
+          workers: {
+            enabled:
+              typeof (mergedWorkers as { enabled?: unknown }).enabled === "boolean"
+                ? (mergedWorkers as { enabled: boolean }).enabled
+                : current.config.workers.enabled,
+            notes: current.config.roles.workers.notes,
+            ...(current.config.roles.workers.adapters
+              ? { adapters: current.config.roles.workers.adapters }
+              : {}),
+            ...(current.config.roles.workers.lastUsed
+              ? { lastUsed: current.config.roles.workers.lastUsed }
+              : {}),
+          },
+        }
+      : undefined;
+  const mergedRoles =
+    patch.roles !== undefined
+      ? isMerge
+        ? { ...(current.config.roles ?? {}), ...patch.roles }
+        : patch.roles
+      : patch.workers !== undefined || patch.brains !== undefined
+        ? preservedWorkerRoleMeta
+        : current.config.roles;
   const next = validatePluginRegistryConfig({
     ...current.config,
     ...pools,
-    workers: mergeWorkersSection(current.config.workers, patch.workers, !isMerge),
+    ...(mergedExecutors !== undefined ? { executors: mergedExecutors } : {}),
+    ...(mergedRoles !== undefined ? { roles: mergedRoles } : { roles: undefined }),
+    workers:
+      patch.executors !== undefined && mergedExecutors !== undefined
+        ? { ...(mergedWorkers as Record<string, unknown>), executors: mergedExecutors }
+        : mergedWorkers,
   });
   const changes = detectEnableChanges(current.config, next);
   const target = patch.target ?? "auto";
@@ -1654,7 +2113,6 @@ export function savePluginRegistry(
   afterWrite?.();
   syncActiveToolchain(validated, repoRoot);
   syncActiveAssetPacks(validated.assetPacks, repoRoot);
-  syncActivePromptPacks(validated.promptPacks, repoRoot);
   const hasLocalOverride =
     localOverridePath !== baseFilename &&
     (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);

@@ -167,14 +167,14 @@ else:
       );
     }
 
-    // Verify Modeling MCP exposes verify_blender_script & author_scene while preserving 10-tool cap
+    // Verify Modeling MCP exposes verify_blender_script, author_scene, and modeling_project (11 tools)
     const srv = createModelingMcpServer({ repoRoot, dataRoot });
     const client = new Client({ name: "p2-mod-test", version: "1.0.0" });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await Promise.all([srv.server.connect(st), client.connect(ct)]);
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(10);
+      expect(tools).toHaveLength(11);
 
       const verifyRes = await client.callTool({
         name: "inspect_glb",

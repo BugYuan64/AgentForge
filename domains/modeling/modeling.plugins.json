@@ -10,8 +10,12 @@
         "enabled": false,
         "required": false,
         "command": "blender",
-        "args": ["--background"],
-        "probeArgs": ["--version"],
+        "args": [
+          "--background"
+        ],
+        "probeArgs": [
+          "--version"
+        ],
         "notes": "Headless 3D scene rendering, GLB conversion, PBR/HDRI studio stills, and bpy script execution."
       },
       {
@@ -22,7 +26,12 @@
         "required": false,
         "transport": "stdio",
         "command": "npx",
-        "args": ["-y", "-p", "sculta-3d", "sculta-mcp"],
+        "args": [
+          "-y",
+          "-p",
+          "sculta-3d",
+          "sculta-mcp"
+        ],
         "env": {},
         "timeoutSec": 180,
         "licenseNote": "GPL-3.0-or-later (invoked strictly as external companion MCP/CLI process)",
@@ -36,10 +45,14 @@
       "name": "Built-in 3D Modeling Presets (Models, PBR Materials, HDRIs, Blender Rigs)",
       "enabled": true,
       "rootPath": "domains/modeling/presets",
-      "categories": ["models", "materials", "hdri", "blender-rigs"],
+      "categories": [
+        "models",
+        "materials",
+        "hdri",
+        "blender-rigs"
+      ],
       "priority": 100,
       "licenseNote": "Mixed CC0-1.0 / MIT (see per-category catalog.json)"
     }
-  ],
-  "promptPacks": []
+  ]
 }

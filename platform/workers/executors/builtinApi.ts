@@ -1,8 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  inferModelFamily,
+  type PlatformExecutorModelCatalog,
+  type PlatformModelCatalogEntry,
+} from "../../contracts/expertSlots.js";
 import { classifyUpstreamWorkerFailure } from "../circuitBreaker.js";
 import {
+  type ExecutorPluginProbeContext,
   extractJsonObject,
+  normalizeExecutorEffort,
   normalizeExecutorModel,
   type RoleExecutorPlugin,
   type RoleExecutorRuntimeDef,
@@ -12,39 +19,138 @@ function normalizeBaseUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, "");
 }
 
-function resolveApiCredentials(def: Pick<RoleExecutorRuntimeDef, "apiBaseUrl" | "apiKeyEnv">): {
+function targetsAnthropic(baseUrl?: string): boolean {
+  if (!baseUrl) return false;
+  try {
+    const { hostname } = new URL(baseUrl);
+    return hostname === "anthropic.com" || hostname.endsWith(".anthropic.com");
+  } catch {
+    return false;
+  }
+}
+
+export function resolveWorkerApiCredentials(
+  def: Pick<RoleExecutorRuntimeDef, "apiBaseUrl" | "apiKeyEnv">,
+  env: NodeJS.ProcessEnv = process.env,
+): {
   envName?: string;
   key?: string;
   baseUrl: string;
   anthropic: boolean;
 } {
+  const configuredKeyEnv = def.apiKeyEnv?.trim();
+  const baseOverride =
+    def.apiBaseUrl?.trim() ||
+    env.AGENTFORGE_API_BASE_URL?.trim() ||
+    env.VIDEOCREATOR_API_BASE_URL?.trim();
+  const useAnthropicKey =
+    configuredKeyEnv === "ANTHROPIC_API_KEY" ||
+    targetsAnthropic(baseOverride || env.OPENAI_BASE_URL);
   const candidates = [
-    ...(def.apiKeyEnv?.trim() ? [def.apiKeyEnv.trim()] : []),
+    ...(configuredKeyEnv ? [configuredKeyEnv] : []),
     "AGENTFORGE_API_KEY",
     "VIDEOCREATOR_API_KEY",
-    "OPENAI_API_KEY",
+    ...(useAnthropicKey ? [] : ["OPENAI_API_KEY"]),
     "ANTHROPIC_API_KEY",
   ];
   let envName: string | undefined;
   let key: string | undefined;
   for (const name of candidates) {
-    const val = process.env[name]?.trim();
+    const val = env[name]?.trim();
     if (val) {
       envName = name;
       key = val;
       break;
     }
   }
-  const anthropic = envName === "ANTHROPIC_API_KEY";
+  const anthropicKey = envName === "ANTHROPIC_API_KEY" || configuredKeyEnv === "ANTHROPIC_API_KEY";
   const baseUrl = normalizeBaseUrl(
-    def.apiBaseUrl?.trim() ||
-      process.env.AGENTFORGE_API_BASE_URL?.trim() ||
-      process.env.VIDEOCREATOR_API_BASE_URL?.trim() ||
-      (anthropic
+    baseOverride ||
+      (anthropicKey
         ? "https://api.anthropic.com/v1"
-        : process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1"),
+        : env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1"),
   );
-  return { envName, key, baseUrl, anthropic };
+  return { envName, key, baseUrl, anthropic: anthropicKey || targetsAnthropic(baseUrl) };
+}
+
+export function resolveWorkerApiDefaultModel(
+  anthropic: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): { model: string; source: "env" | "builtin" } {
+  const model =
+    normalizeExecutorModel(env.VIDEOCREATOR_API_MODEL) ??
+    normalizeExecutorModel(env.AGENTFORGE_API_MODEL) ??
+    normalizeExecutorModel(env.OPENAI_MODEL);
+  return model
+    ? { model, source: "env" }
+    : { model: anthropic ? "claude-sonnet-4-6" : "gpt-4o-mini", source: "builtin" };
+}
+
+function apiAuthHeaders(key: string, anthropic: boolean): Record<string, string> {
+  return anthropic
+    ? { "x-api-key": key, "anthropic-version": "2023-06-01" }
+    : { Authorization: `Bearer ${key}` };
+}
+
+function openAiReasoningEffort(model: string, effort?: string): string | undefined {
+  const normalized = normalizeExecutorEffort(effort);
+  const slug = model.toLowerCase();
+  if (
+    !normalized ||
+    !/^(?:gpt-5|o1|o3|o4-mini)(?:[.-]|$)/.test(slug) ||
+    /(?:-chat-latest$|^o1-(?:mini|preview)(?:-|$))/.test(slug)
+  ) {
+    return undefined;
+  }
+  return normalized === "max" || normalized === "ultra" || normalized === "xhigh"
+    ? "high"
+    : normalized;
+}
+
+export function postWorkerApiCompletion(input: {
+  baseUrl: string;
+  key: string;
+  anthropic: boolean;
+  model: string;
+  prompt: string;
+  images?: Array<{ mime: string; b64: string }>;
+  effort?: string;
+  signal?: AbortSignal;
+}): Promise<Response> {
+  const { anthropic, model, prompt, images = [] } = input;
+  const text = { type: "text", text: prompt };
+  const content = anthropic
+    ? [
+        text,
+        ...images.map(({ mime, b64 }) => ({
+          type: "image",
+          source: { type: "base64", media_type: mime, data: b64 },
+        })),
+      ]
+    : images.length
+      ? [
+          text,
+          ...images.map(({ mime, b64 }) => ({
+            type: "image_url",
+            image_url: { url: `data:${mime};base64,${b64}` },
+          })),
+        ]
+      : prompt;
+  const reasoningEffort = anthropic ? undefined : openAiReasoningEffort(model, input.effort);
+  const body = {
+    model,
+    ...(anthropic
+      ? { max_tokens: 4096 }
+      : { response_format: { type: "json_object" }, reasoning_effort: reasoningEffort }),
+    messages: [{ role: "user", content }],
+  };
+  const endpoint = anthropic ? "messages" : "chat/completions";
+  return fetch(`${input.baseUrl}/${endpoint}`, {
+    method: "POST",
+    headers: { ...apiAuthHeaders(input.key, anthropic), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: input.signal,
+  });
 }
 
 function imageMime(filePath: string): string | undefined {
@@ -77,14 +183,120 @@ function extractUsage(usage: unknown) {
   };
 }
 
+export async function readWorkerApiCompletion(response: Response, anthropic: boolean) {
+  const payload = (await response.json()) as {
+    content?: Array<{ type?: string; text?: string }>;
+    choices?: Array<{ message?: { content?: unknown } }>;
+    usage?: unknown;
+  };
+  const content = anthropic
+    ? (payload.content ?? [])
+        .flatMap((part) =>
+          part.type === "text" && typeof part.text === "string" ? [part.text.trim()] : [],
+        )
+        .join("\n")
+        .trim()
+    : payload.choices?.[0]?.message?.content;
+  return { content, tokenUsage: extractUsage(payload.usage) };
+}
+
+/** Infer image input support when the provider supplies no capability metadata. */
+export function supportsModelImages(modelId: string): boolean {
+  const slug = modelId.toLowerCase().split("/").at(-1) ?? "";
+  if (
+    /(?:^|[-_])(?:embeddings?|tts|transcribe|realtime|audio|imagen|dall-e)(?:[-_]|$)/.test(slug) ||
+    /^(?:o1-(?:mini|preview)|o3-mini|claude-(?:instant|[12](?:[.-]|$)))/.test(slug)
+  ) {
+    return false;
+  }
+  return (
+    /^(?:gpt-4(?:o|\.[15]|-turbo|-vision)|gpt-5|o1|o3|o4-mini|codex-mini)(?:[.-]|$)/.test(slug) ||
+    /^(?:claude-)?(?:opus|sonnet|haiku)(?:[-.]|$)|^claude-[34](?:[-.]|$)/.test(slug) ||
+    /^(?:auto-)?gemini-(?:1\.5|[2-9])(?:[.-]|$)/.test(slug) ||
+    /(?:^|[-_])(?:vision|vl|neon|carbon|helium|hydrogen)(?:[-_]|$)/.test(slug)
+  );
+}
+
+const KIND = "builtin_api";
+
+function readApiModels(payload: unknown): PlatformModelCatalogEntry[] {
+  const data = (payload as { data?: unknown } | null)?.data;
+  const models = new Map<string, PlatformModelCatalogEntry>();
+  if (!Array.isArray(data)) return [];
+  for (const raw of data) {
+    const id = typeof raw?.id === "string" ? normalizeExecutorModel(raw.id) : undefined;
+    if (!id || id.length > 160) continue;
+    const displayName = typeof raw.display_name === "string" ? raw.display_name.trim() : undefined;
+    const modalities = raw.input_modalities ?? raw.architecture?.input_modalities;
+    const supportsImages = raw.supports_multimodal ?? raw.supportsMultimodal;
+    models.set(id, {
+      id,
+      displayName: displayName && displayName.length <= 200 ? displayName : undefined,
+      modelFamily: inferModelFamily(id, KIND),
+      supportsMultimodal:
+        typeof supportsImages === "boolean"
+          ? supportsImages
+          : Array.isArray(modalities)
+            ? modalities.includes("image")
+            : supportsModelImages(id),
+    });
+  }
+  return [...models.values()];
+}
+
+async function inspectApiModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginProbeContext) {
+  const creds = resolveWorkerApiCredentials(def, ctx?.env);
+  const configuredModel = normalizeExecutorModel(def.currentModel ?? def.model);
+  const configuredEffort = normalizeExecutorEffort(def.currentEffort ?? def.effort);
+  const fallback = resolveWorkerApiDefaultModel(creds.anthropic, ctx?.env);
+  const defaultModel = configuredModel ?? fallback.model;
+  const catalog: PlatformExecutorModelCatalog = {
+    executorId: def.id,
+    kind: KIND,
+    available: Boolean(creds.key),
+    defaultModel,
+    defaultModelSource: configuredModel ? undefined : fallback.source,
+    defaultEffort: configuredEffort ?? "default",
+    defaultEffortSource: configuredEffort ? undefined : "builtin",
+    models: [defaultModel].map((id) => ({
+      id,
+      modelFamily: inferModelFamily(id, KIND),
+      supportsMultimodal: supportsModelImages(id),
+    })),
+  };
+  if (!creds.key) {
+    catalog.unavailableReason = `API key missing (${def.apiKeyEnv ?? "AGENTFORGE_API_KEY / VIDEOCREATOR_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY"}).`;
+  } else if (ctx?.probeMode === "live" || ctx?.forceRefresh) {
+    try {
+      const timeoutMs = Math.min(ctx.timeoutMs ?? 4_000, 4_000);
+      const response = await fetch(`${creds.baseUrl}/models`, {
+        method: "GET",
+        headers: apiAuthHeaders(creds.key, creds.anthropic),
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.ok) {
+        const liveModels = readApiModels(await response.json());
+        if (liveModels.length > 0) catalog.models = liveModels;
+      } else if (response.status === 401 || response.status === 403) {
+        catalog.available = false;
+        catalog.unavailableReason = `API model catalog rejected the configured credentials (HTTP ${response.status}).`;
+      }
+    } catch {
+      // A network failure or unsupported catalog endpoint leaves the configured model usable.
+    }
+  }
+  return { catalog, keyEnv: creds.envName };
+}
+
 export const builtinApiExecutorPlugin: RoleExecutorPlugin = {
-  kind: "builtin_api",
+  kind: KIND,
   supportsMultimodal: true,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
 
   async executeDirect(req) {
-    const creds = resolveApiCredentials(req.def);
+    const creds = resolveWorkerApiCredentials(req.def);
     if (!creds.key) {
       return {
         ok: false,
@@ -96,10 +308,8 @@ export const builtinApiExecutorPlugin: RoleExecutorPlugin = {
       };
     }
     const model =
-      normalizeExecutorModel(req.model ?? req.def.model) ??
-      process.env.AGENTFORGE_API_MODEL?.trim() ??
-      process.env.VIDEOCREATOR_API_MODEL?.trim() ??
-      (creds.anthropic ? "claude-sonnet-4-6" : "gpt-4o-mini");
+      normalizeExecutorModel(req.model ?? req.def.currentModel ?? req.def.model) ??
+      resolveWorkerApiDefaultModel(creds.anthropic).model;
 
     const rawImages: Array<{ mime: string; b64: string }> = [];
     for (const rawPath of req.attachments ?? []) {
@@ -109,108 +319,37 @@ export const builtinApiExecutorPlugin: RoleExecutorPlugin = {
       rawImages.push({ mime, b64: fs.readFileSync(resolved).toString("base64") });
     }
 
-    const useAnthropicProtocol = creds.anthropic || /anthropic\.com/i.test(creds.baseUrl);
-    if (useAnthropicProtocol) {
-      const anthropicContent: Array<Record<string, unknown>> = [
-        { type: "text", text: req.prompt },
-        ...rawImages.map(({ mime, b64 }) => ({
-          type: "image",
-          source: { type: "base64", media_type: mime, data: b64 },
-        })),
-      ];
-      const response = await fetch(`${creds.baseUrl}/messages`, {
-        method: "POST",
-        headers: {
-          "x-api-key": creds.key,
-          "anthropic-version": "2023-06-01",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 4096,
-          messages: [{ role: "user", content: anthropicContent }],
-        }),
-        signal: req.signal,
-      });
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => "");
-        const detail = `HTTP ${response.status} ${errBody.slice(0, 400)}`.trim();
-        return {
-          ok: false,
-          exitCode: 1,
-          stdout: "",
-          stderr: detail,
-          error: `builtin_api Anthropic messages failed (${detail})`,
-        };
-      }
-      const payload = (await response.json()) as {
-        content?: Array<{ type?: string; text?: string }>;
-        usage?: unknown;
-      };
-      const text = (payload.content ?? [])
-        .filter((part) => part.type === "text" && typeof part.text === "string")
-        .map((part) => part.text!.trim())
-        .join("\n")
-        .trim();
-      return {
-        ok: true,
-        exitCode: 0,
-        stdout: text,
-        text,
-        json: extractJsonObject(text),
-        tokenUsage: extractUsage(payload.usage),
-      };
-    }
-
-    const imageParts: Array<Record<string, unknown>> = rawImages.map(({ mime, b64 }) => ({
-      type: "image_url",
-      image_url: { url: `data:${mime};base64,${b64}` },
-    }));
-
-    const userContent =
-      imageParts.length > 0 ? [{ type: "text", text: req.prompt }, ...imageParts] : req.prompt;
-
-    const response = await fetch(`${creds.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${creds.key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: userContent }],
-      }),
+    const response = await postWorkerApiCompletion({
+      ...creds,
+      key: creds.key,
+      model,
+      prompt: req.prompt,
+      images: rawImages,
+      effort: req.effort ?? req.def.currentEffort ?? req.def.effort,
       signal: req.signal,
     });
-
     if (!response.ok) {
       const errBody = await response.text().catch(() => "");
       const detail = `HTTP ${response.status} ${errBody.slice(0, 400)}`.trim();
+      const operation = creds.anthropic ? "Anthropic messages" : "completion";
       return {
         ok: false,
         exitCode: 1,
         stdout: "",
         stderr: detail,
-        error: `builtin_api completion failed (${detail})`,
+        error: `builtin_api ${operation} failed (${detail})`,
       };
     }
 
-    const payload = (await response.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-      usage?: unknown;
-    };
-    const rawContent = payload.choices?.[0]?.message?.content;
-    const text =
-      typeof rawContent === "string" ? rawContent.trim() : JSON.stringify(rawContent ?? {});
-    const json = typeof rawContent === "string" ? extractJsonObject(text) : rawContent;
+    const { content, tokenUsage } = await readWorkerApiCompletion(response, creds.anthropic);
+    const text = typeof content === "string" ? content.trim() : JSON.stringify(content ?? {});
     return {
       ok: true,
       exitCode: 0,
       stdout: text,
       text,
-      json,
-      tokenUsage: extractUsage(payload.usage),
+      json: typeof content === "string" ? extractJsonObject(text) : content,
+      tokenUsage,
     };
   },
 
@@ -226,33 +365,54 @@ export const builtinApiExecutorPlugin: RoleExecutorPlugin = {
     return classified.shouldTripCircuit ? classified : null;
   },
 
-  async probe(def) {
-    const creds = resolveApiCredentials(def);
-    const effectiveModel =
-      normalizeExecutorModel(def.model) ??
-      process.env.AGENTFORGE_API_MODEL?.trim() ??
-      process.env.VIDEOCREATOR_API_MODEL?.trim() ??
-      (creds.anthropic ? "claude-sonnet-4-6" : "gpt-4o-mini");
-    if (!creds.key) {
+  async listModels(def, ctx) {
+    return (await inspectApiModels(def, ctx)).catalog;
+  },
+
+  async validateModel(def, modelId, ctx) {
+    const { catalog } = await inspectApiModels(def, ctx);
+    const availableModels = catalog.models.map((model) => model.id);
+    const requested = normalizeExecutorModel(modelId);
+    if (!catalog.available || !requested) {
       return {
-        available: false,
-        status: "blocked",
-        detail: `API key missing (${def.apiKeyEnv ?? "AGENTFORGE_API_KEY / VIDEOCREATOR_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY"}).`,
-        effectiveModel,
-        effectiveModelSource: normalizeExecutorModel(def.model) ? "plugin_config" : "builtin",
-        effectiveEffort: "default",
-        effectiveEffortSource: "builtin",
-        fallbackHint: "Set API key in .env or switch to an available CLI executor.",
+        ok: false,
+        supportsMultimodal: false,
+        detail:
+          catalog.unavailableReason ??
+          "Target model ID must be non-empty and different from 'inherit'.",
+        availableModels,
       };
     }
+    const matched =
+      catalog.models.find((model) => model.id === requested) ??
+      catalog.models.find((model) => model.displayName === requested);
+    const normalizedModel = matched?.id ?? requested;
     return {
-      available: true,
-      status: "ready",
-      effectiveModel,
-      effectiveModelSource: normalizeExecutorModel(def.model) ? "plugin_config" : "env",
-      effectiveEffort: "default",
-      effectiveEffortSource: "builtin",
-      detail: `API key configured via ${creds.envName} (${effectiveModel}).`,
+      ok: true,
+      normalizedModel,
+      normalizedEffort: normalizeExecutorEffort(catalog.defaultEffort),
+      modelFamily: matched?.modelFamily ?? inferModelFamily(normalizedModel, KIND),
+      supportsMultimodal: matched?.supportsMultimodal ?? supportsModelImages(normalizedModel),
+      detail: `Model '${normalizedModel}' accepted by the configured API executor.`,
+      availableModels,
+    };
+  },
+
+  async probe(def, ctx) {
+    const { catalog, keyEnv } = await inspectApiModels(def, ctx);
+    return {
+      available: catalog.available,
+      status: catalog.available ? "ready" : "blocked",
+      detail:
+        catalog.unavailableReason ?? `API key configured via ${keyEnv} (${catalog.defaultModel}).`,
+      effectiveModel: catalog.defaultModel,
+      effectiveModelSource: catalog.defaultModelSource ?? "plugin_config",
+      effectiveEffort: catalog.defaultEffort,
+      effectiveEffortSource: catalog.defaultEffortSource ?? "plugin_config",
+      availableModels: catalog.models.map((model) => model.id),
+      fallbackHint: catalog.available
+        ? undefined
+        : "Set API key in .env or switch to an available CLI executor.",
     };
   },
 };
