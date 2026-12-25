@@ -2,8 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BENCHMARK_SCENARIOS } from "../../domains/media/src/video-code/eval/fixtures.js";
-import { runBenchmarkSuite } from "../../domains/media/src/video-code/eval/runner.js";
+import { BENCHMARK_SCENARIOS } from "../../domains/video/src/video-code/eval/fixtures.js";
+import { runBenchmarkSuite } from "../../domains/video/src/video-code/eval/runner.js";
 
 const tempDirs: string[] = [];
 

@@ -5,31 +5,31 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   PluginRegistryConfigSchema,
   ResourceEnableApprovalError,
   StoryboardSchema,
   VideoProviderPluginSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
+} from "../../domains/video/src/shared/contracts/index.js";
 import {
   loadOrCreatePluginRegistry,
   patchPluginRegistry,
-} from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
 import {
   compileStoryboardShotPrompts,
   storyboardToVideoPromptSpec,
   videoPromptSpecToCinematicBlueprint,
-} from "../../domains/media/src/shared/promptBridge.js";
-import { compilePromptBlueprint } from "../../domains/media/src/shared/promptCompiler/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/promptBridge.js";
+import { compilePromptBlueprint } from "../../domains/video/src/shared/promptCompiler/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   BUILT_IN_VIDEO_PROVIDER_TEMPLATES,
   describeVideoProviderCapabilities,
   routeShotVisualDriver,
   VIDEO_DIFFUSION_RESOURCE_SET_ID,
   videoDiffusionResourceSet,
-} from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   type ProjectBible,
   ProjectBibleSchema,

@@ -1,18 +1,18 @@
 import "../platform/drivers/index.js";
-import "../domains/media/src/drivers/index.js";
+import "../domains/video/src/drivers/index.js";
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { computeDirectoryHash } from "../domains/media/src/shared/hash.js";
-import { VideoWorkspace } from "../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../domains/media/src/video-code/renderer.js";
+import { computeDirectoryHash } from "../domains/video/src/shared/hash.js";
+import { VideoWorkspace } from "../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../domains/video/src/video-code/renderer.js";
 import { loadRootPluginRegistry } from "../platform/config/index.js";
 import { PluginRegistryConfigSchema } from "../platform/contracts/index.js";
+import { runPreflightCheck } from "../platform/executors/preflight.js";
 import { registerPlatformControlTools } from "../platform/mcp/controlTools.js";
 import { buildMcpErrorResult } from "../platform/mcp/errorEnvelope.js";
-import { runPreflightCheck } from "../platform/workers/preflight.js";
 import { createDefaultPlatformRuntime } from "./index.js";
 
 export interface ControlMcpServerOptions {
@@ -56,7 +56,8 @@ export function createControlMcpServer(options: ControlMcpServerOptions) {
       "platform",
       "adapters",
       "gateway/src",
-      "domains/media/src",
+      "domains/image/src",
+      "domains/video/src",
       "domains/modeling/src",
       "domains/game/src",
     ]

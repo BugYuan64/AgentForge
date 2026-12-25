@@ -6,22 +6,22 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { probeMedia } from "../../domains/media/src/shared/mediaProbe.js";
-import { resolveRuntimeToolCommand } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { runBatchRender } from "../../domains/media/src/video-code/batch.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { probeMedia } from "../../domains/video/src/shared/mediaProbe.js";
+import { resolveRuntimeToolCommand } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { runBatchRender } from "../../domains/video/src/video-code/batch.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import {
   pruneBundleCache,
   type VideoRenderer,
-} from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/video-code/renderer.js";
 import {
   executeWithDiffusionResilience,
   isReferenceSheetRole,
-} from "../../domains/media/src/video-diffusion/diffusionService.js";
-import { hashText } from "../../domains/media/src/video-diffusion/jobLedger.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/diffusionService.js";
+import { hashText } from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   buildKlingCliArgs,
   classifyVideoProviderFailure,
@@ -34,7 +34,7 @@ import {
   queryKlingWhoAmI,
   VideoGenExecutionError,
   type VideoGenProviderModule,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

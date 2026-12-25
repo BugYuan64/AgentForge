@@ -25,6 +25,21 @@ import {
   VideoProviderPluginSchema,
 } from "../contracts/pluginRegistry.js";
 import { atomicWritePlatformFile } from "../core/paths.js";
+import {
+  RESOURCE_CATEGORY_TAGS,
+  UnifiedResourceRegistryFileSchema,
+} from "../resources/contracts.js";
+import {
+  mergeUnifiedResourceRegistries,
+  pluginRegistryToUnifiedResources,
+  projectLegacyResourcePools,
+  unifiedResourcesToPluginRegistryConfig,
+} from "../resources/migration.js";
+import {
+  defaultDomainSubscriptionRegistry,
+  defaultResourcePluginRegistry,
+  type ResolvedResourceEntry,
+} from "../resources/registry.js";
 import { loadProjectEnv } from "./envLoader.js";
 import {
   type DomainPluginPoolItem,
@@ -120,6 +135,15 @@ export function resolveRootPluginConfigPath(repoRoot: string, configPath?: strin
 
 export function resolveLocalOverridePath(configPath: string): string {
   return resolveLocalPluginOverridePath(configPath);
+}
+
+function upgradeLegacySkillPath(rawPath: string): string {
+  const norm = rawPath.replaceAll("\\", "/").trim();
+  const nestedLegacy = /^(.+\/skills)\/(?:builtin|workflows)\/([^/]+)\/SKILL\.md$/.exec(norm);
+  if (nestedLegacy?.[1] && nestedLegacy[2]) {
+    return `${nestedLegacy[1]}/domain/${nestedLegacy[2]}/SKILL.md`;
+  }
+  return rawPath;
 }
 
 function legacyMcpCategory(id: string): ToolchainPlugin["category"] {
@@ -492,6 +516,9 @@ export function migratePluginRegistryV2ToV3(
       config.audioTools.push(structuredClone(kokoro));
     }
   }
+  for (const skill of config.skills) {
+    skill.path = upgradeLegacySkillPath(skill.path);
+  }
   const nextVersion = config.schemaVersion === 4 ? 4 : 3;
   return synchronizeTopLevelRolesAndLegacyWorkers({
     ...config,
@@ -506,6 +533,17 @@ export function validatePluginRegistryConfig(
   raw: unknown,
   options: ValidateRegistryKernelOptions = {},
 ): PluginRegistryConfig {
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).schemaVersion === 5
+  ) {
+    assertNoPlaintextSecrets(raw, "unifiedResources");
+    const unified = UnifiedResourceRegistryFileSchema.parse(raw);
+    const projected = unifiedResourcesToPluginRegistryConfig(unified);
+    return validatePluginRegistryConfig(projected, options);
+  }
   const normalized =
     typeof raw === "object" &&
     raw !== null &&
@@ -767,6 +805,15 @@ export function normalizeLegacyOverrides(
       override[pool] = [...tools[pool], ...overrideEntries(override[pool])];
   }
   if (images.size > 0) override.imageProviders = [...images.values()];
+  if (Array.isArray(override.skills)) {
+    override.skills = override.skills.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+      const rec = entry as Record<string, unknown>;
+      if (typeof rec.path !== "string") return rec;
+      const upgraded = upgradeLegacySkillPath(rec.path);
+      return upgraded === rec.path ? rec : { ...rec, path: upgraded };
+    });
+  }
 }
 
 function candidateMergeKey(entry: Record<string, unknown>): string | undefined {
@@ -1214,6 +1261,53 @@ export interface LoadedRootRegistry {
   effectiveWritePath: string;
 }
 
+const LEGACY_MEDIA_DOMAIN_PREFIX = `${["domains", "media"].join("/")}/`;
+const CANONICAL_VIDEO_DOMAIN_PREFIX = `${["domains", "video"].join("/")}/`;
+
+function upgradeLegacyDomainRelPath(repoRoot: string, value: string): string {
+  const normalized = value.replaceAll("\\", "/");
+  if (!normalized.startsWith(LEGACY_MEDIA_DOMAIN_PREFIX)) return value;
+  const candidate = `${CANONICAL_VIDEO_DOMAIN_PREFIX}${normalized.slice(LEGACY_MEDIA_DOMAIN_PREFIX.length)}`;
+  if (
+    !fs.existsSync(path.resolve(repoRoot, normalized)) &&
+    fs.existsSync(path.resolve(repoRoot, candidate))
+  ) {
+    return candidate;
+  }
+  return value;
+}
+
+export function upgradeLegacyMediaPathsInConfig(
+  repoRoot: string,
+  config: PluginRegistryConfig,
+): PluginRegistryConfig {
+  const rewriteArgs = (args: string[] | undefined) =>
+    args?.map((arg) => upgradeLegacyDomainRelPath(repoRoot, arg));
+  const rewriteTools = (tools: ToolchainPlugin[]) =>
+    tools.map((tool) => ({
+      ...tool,
+      ...(tool.command ? { command: upgradeLegacyDomainRelPath(repoRoot, tool.command) } : {}),
+      args: rewriteArgs(tool.args) ?? [],
+      probeArgs: rewriteArgs(tool.probeArgs) ?? [],
+    }));
+  return {
+    ...config,
+    modelingTools: rewriteTools(config.modelingTools),
+    browserCapture: rewriteTools(config.browserCapture),
+    audioTools: rewriteTools(config.audioTools),
+    mediaTools: rewriteTools(config.mediaTools),
+    gameTools: rewriteTools(config.gameTools),
+    skills: config.skills.map((skill) => ({
+      ...skill,
+      path: upgradeLegacyDomainRelPath(repoRoot, skill.path),
+    })),
+    assetPacks: config.assetPacks.map((pack) => ({
+      ...pack,
+      rootPath: upgradeLegacyDomainRelPath(repoRoot, pack.rootPath),
+    })),
+  };
+}
+
 export function loadRootPluginRegistry(
   repoRoot: string,
   options: ValidateRegistryKernelOptions & {
@@ -1251,12 +1345,40 @@ export function loadRootPluginRegistry(
       const localRaw: unknown = JSON.parse(
         fs.readFileSync(localOverridePath, "utf8").replace(/^\uFEFF/, ""),
       );
-      const parsedBase = PluginRegistryConfigSchema.parse(raw);
-      config = mergePluginRegistryConfigs(
-        { ...parsedBase, assetPacks: config.assetPacks },
-        localRaw,
-        options,
-      );
+      if (
+        typeof raw === "object" &&
+        raw !== null &&
+        !Array.isArray(raw) &&
+        (raw as Record<string, unknown>).schemaVersion === 5
+      ) {
+        assertNoPlaintextSecrets(localRaw, "unifiedResources.local");
+        const baseUnified = UnifiedResourceRegistryFileSchema.parse(raw);
+        if (
+          typeof localRaw === "object" &&
+          localRaw !== null &&
+          !Array.isArray(localRaw) &&
+          ((localRaw as Record<string, unknown>).schemaVersion === 5 ||
+            Array.isArray((localRaw as Record<string, unknown>).resources))
+        ) {
+          const mergedUnified = mergeUnifiedResourceRegistries(
+            baseUnified,
+            localRaw as Record<string, unknown>,
+          );
+          config = validatePluginRegistryConfig(
+            unifiedResourcesToPluginRegistryConfig(mergedUnified),
+            options,
+          );
+        } else {
+          config = mergePluginRegistryConfigs(config, localRaw, options);
+        }
+      } else {
+        const parsedBase = PluginRegistryConfigSchema.parse(raw);
+        config = mergePluginRegistryConfigs(
+          { ...parsedBase, assetPacks: config.assetPacks },
+          localRaw,
+          options,
+        );
+      }
     }
   } catch (error) {
     if (error instanceof PluginRegistryError) throw error;
@@ -1265,6 +1387,7 @@ export function loadRootPluginRegistry(
       { cause: error },
     );
   }
+  config = upgradeLegacyMediaPathsInConfig(repoRoot, config);
   if (options.hydrateContext !== false) {
     hydratePlatformConfigContext(repoRoot, config, options.context);
   }
@@ -1464,6 +1587,7 @@ export function patchRootPluginRegistry(
 
 function assetPackMatchesDomain(pack: AssetPackPlugin, domain: PluginDomainId): boolean {
   const modelingCats = new Set(["models", "materials", "hdri", "blender-rigs"]);
+  const imageCats = new Set(["image-templates", "style-anchors", "fonts", "vectors", "workflows"]);
   if (domain === "modeling") {
     return pack.id.includes("modeling") || pack.categories.some((cat) => modelingCats.has(cat));
   }
@@ -1471,20 +1595,83 @@ function assetPackMatchesDomain(pack: AssetPackPlugin, domain: PluginDomainId): 
     const normalizedRoot = pack.rootPath.replaceAll("\\", "/").toLowerCase();
     return pack.id.includes("game") || normalizedRoot.includes("/game/");
   }
-  // media owns non-modeling packs or wildcard/media category packs
+  if (domain === "image") {
+    return (
+      pack.id.includes("image") || pack.categories.some((cat) => cat === "*" || imageCats.has(cat))
+    );
+  }
+  // video / media owns non-modeling packs or wildcard/media category packs
   return (
     !pack.id.includes("modeling") &&
     pack.categories.some((cat) => cat === "*" || !modelingCats.has(cat))
   );
 }
 
-/** Projects a domain-scoped view from the single-source root registry (Plan A). */
+const CATEGORY_TAG_TO_POOL_KEY: Record<string, string> = {
+  [RESOURCE_CATEGORY_TAGS.image_provider]: "imageProviders",
+  [RESOURCE_CATEGORY_TAGS.video_provider]: "videoProviders",
+  [RESOURCE_CATEGORY_TAGS.modeling_tool]: "modelingTools",
+  [RESOURCE_CATEGORY_TAGS.browser_capture]: "browserCapture",
+  [RESOURCE_CATEGORY_TAGS.audio_tool]: "audioTools",
+  [RESOURCE_CATEGORY_TAGS.media_tool]: "mediaTools",
+  [RESOURCE_CATEGORY_TAGS.game_tool]: "gameTools",
+  [RESOURCE_CATEGORY_TAGS.code_engine]: "engines",
+};
+
+function ownedPoolKeysForDomain(domain: PluginDomainId): string[] {
+  const subscription = defaultDomainSubscriptionRegistry.get(domain);
+  if (!subscription) {
+    return [...DOMAIN_POOL_SLICES[domain]];
+  }
+  const poolKeys: string[] = [];
+  for (const selector of subscription.selectors) {
+    for (const tag of selector.allTags ?? []) {
+      const mapped = CATEGORY_TAG_TO_POOL_KEY[tag];
+      if (mapped && !poolKeys.includes(mapped)) {
+        poolKeys.push(mapped);
+      }
+    }
+  }
+  // Image domain also configures browserCapture & mediaTools slices via its capability selectors
+  if (domain === "image") {
+    for (const fallback of ["browserCapture", "mediaTools"]) {
+      if (!poolKeys.includes(fallback)) poolKeys.push(fallback);
+    }
+  }
+  return poolKeys.length > 0 ? poolKeys : [...DOMAIN_POOL_SLICES[domain]];
+}
+
+/** Projects a domain-scoped view from the single-source root registry via DomainResourceSubscription (Plan A). */
 export function projectDomainSliceFromRoot(
   rootConfig: PluginRegistryConfig,
   domain: PluginDomainId,
 ): DomainPluginRegistryFile {
-  const poolKeys = DOMAIN_POOL_SLICES[domain];
+  const subscription = defaultDomainSubscriptionRegistry.get(domain);
+  const poolKeys = ownedPoolKeysForDomain(domain);
   const pools: Record<string, DomainPluginPoolItem[]> = {};
+
+  if (subscription) {
+    const unified = pluginRegistryToUnifiedResources(rootConfig);
+    const resolved = defaultResourcePluginRegistry.resolveDomainResources(
+      unified.resources,
+      subscription,
+    );
+    const projected = projectLegacyResourcePools(resolved.map((item) => item.entry));
+    const projectedRecord = projected as unknown as Record<string, unknown[]>;
+    for (const key of poolKeys) {
+      const items = projectedRecord[key];
+      pools[key] = Array.isArray(items)
+        ? items.map((item) => ({ ...(item as Record<string, unknown>) }) as DomainPluginPoolItem)
+        : [];
+    }
+    return DomainPluginRegistryFileSchema.parse({
+      schemaVersion: 1,
+      domain,
+      pools,
+      assetPacks: projected.assetPacks.map((pack) => ({ ...pack })),
+    });
+  }
+
   for (const key of poolKeys) {
     const items = (rootConfig as Record<string, unknown>)[key];
     pools[key] = Array.isArray(items)
@@ -1560,6 +1747,7 @@ export interface DomainSliceLoadResult {
   localOverridePath: string;
   hasLocalOverride: boolean;
   rootConfig?: PluginRegistryConfig;
+  subscribedResources?: ResolvedResourceEntry[];
 }
 
 /**
@@ -1583,6 +1771,13 @@ export function loadDomainSliceRegistry(options: {
       hydrateContext: options.hydrateContext,
       context: options.context,
     });
+    const subscription = defaultDomainSubscriptionRegistry.get(options.domain);
+    const subscribedResources = subscription
+      ? defaultResourcePluginRegistry.resolveDomainResources(
+          pluginRegistryToUnifiedResources(loaded.config).resources,
+          subscription,
+        )
+      : undefined;
     return {
       config: projectDomainSliceFromRoot(loaded.config, options.domain),
       sourceMode: "root_single_source",
@@ -1590,6 +1785,7 @@ export function loadDomainSliceRegistry(options: {
       localOverridePath: loaded.localOverridePath,
       hasLocalOverride: loaded.hasLocalOverride,
       rootConfig: loaded.config,
+      ...(subscribedResources ? { subscribedResources } : {}),
     };
   }
   if (!options.fallbackDomainConfigPath || !fs.existsSync(options.fallbackDomainConfigPath)) {
@@ -1685,7 +1881,7 @@ export function saveDomainSliceRegistry(options: {
       hydrateContext: false,
     });
     const parsedSlice = DomainPluginRegistryFileSchema.parse(options.nextConfig);
-    const allowedPools = DOMAIN_POOL_SLICES[options.domain];
+    const allowedPools = ownedPoolKeysForDomain(options.domain);
     const patch: PluginRegistryPatch = {
       target: options.target === "base" ? "base" : "local",
       mergeMode: "replace",

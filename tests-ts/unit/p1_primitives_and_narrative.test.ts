@@ -6,15 +6,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   StoryboardSchema,
   TransitionTypeSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { writeCustomShot } from "../../domains/media/src/video-code/customShotSandbox.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { writeCustomShot } from "../../domains/video/src/video-code/customShotSandbox.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import {
   ANIMATION_PRIMITIVES_CATALOG,
   CameraKeyframeRig,
@@ -22,8 +22,8 @@ import {
   MicroBreath,
   SpotlightFreeze,
   TextureOverlay,
-} from "../../domains/media/src/video-code/remotion/primitives/index.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/video-code/remotion/primitives/index.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());

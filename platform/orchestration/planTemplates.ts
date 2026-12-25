@@ -1379,6 +1379,67 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
       },
     ],
   }),
+  PlanTemplateSchema.parse({
+    id: "dag-image-studio-pipeline",
+    name: "Standalone Image Studio Pipeline (Generate -> Edit -> Inspect)",
+    description:
+      "Standalone Image domain workflow: select an enabled image provider, generate or render precision HTML/CSS/SVG assets, run deterministic crop/upscale/contact-sheet edits, and verify visual tokens before handoff.",
+    workspaceKinds: ["image"],
+    tags: ["image", "image-studio", "precision-render", "diffusion", "handoff"],
+    createdAt: WORKFLOW_GATES_TIMESTAMP,
+    updatedAt: WORKFLOW_GATES_TIMESTAMP,
+    tasks: [
+      {
+        id: "stage1-select-image-provider",
+        title: "Select Image Generation Provider",
+        objective: "Confirm the active enabled image provider from the unified resource pool.",
+        workspaceKind: "image",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.image.select_provider",
+        dependsOn: [],
+        outputSpec: { kind: "decision", description: "Selected enabled image provider." },
+        executorPolicy: { mode: "adapter", skills: ["image-director-workflow"] },
+      },
+      {
+        id: "stage2-generate-hero-image",
+        title: "Generate or Import Hero Image Asset",
+        objective:
+          "Produce or import the hero image asset inside the standalone Image Studio workspace.",
+        workspaceKind: "image",
+        capability: "image.generate",
+        nodeTypeId: "node.image.generate",
+        dependsOn: ["stage1-select-image-provider"],
+        outputSpec: { kind: "image_png", description: "Generated or imported hero PNG asset." },
+        executorPolicy: { mode: "adapter", skills: ["image-generation-pipeline"] },
+      },
+      {
+        id: "stage3-edit-and-compose",
+        title: "Crop, Upscale, or Compose Contact Sheet",
+        objective:
+          "Run deterministic image edits (crop, upscale, parallax layers, or contact sheet) for review and delivery.",
+        workspaceKind: "image",
+        capability: "image.edit",
+        nodeTypeId: "node.image.edit",
+        dependsOn: ["stage2-generate-hero-image"],
+        inputArtifacts: [{ artifactId: "stage2-generate-hero-image", alias: "source" }],
+        outputSpec: { kind: "image_png", description: "Edited or composed image output." },
+        executorPolicy: { mode: "adapter", skills: ["image-precision-render"] },
+      },
+      {
+        id: "stage4-inspect-tokens",
+        title: "Inspect Image Visual Tokens & QC",
+        objective:
+          "Extract deterministic dimensions, palette swatches, contrast spread, and focal composition tokens for visual review.",
+        workspaceKind: "image",
+        capability: "image.inspect",
+        nodeTypeId: "node.image.inspect",
+        dependsOn: ["stage3-edit-and-compose"],
+        inputArtifacts: [{ artifactId: "stage3-edit-and-compose", alias: "source" }],
+        outputSpec: { kind: "report", description: "Image visual token inspection report." },
+        executorPolicy: { mode: "adapter", skills: ["image-visual-review-rubric"] },
+      },
+    ],
+  }),
 ];
 
 export function seedBuiltInPlanTemplates(store: PlatformStore): void {

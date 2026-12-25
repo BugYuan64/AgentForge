@@ -5,15 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type VideoProviderPlugin,
   VideoProviderPluginSchema,
-} from "../domains/media/src/shared/contracts/index.js";
+} from "../domains/video/src/shared/contracts/index.js";
 import {
   buildHttpVideoMultipartFormData,
   buildHttpVideoRequestPayload,
   createHttpApiVideoProviderModule,
   detectServerIgnoredFirstFrame,
   extractHttpVideoEnvelope,
-} from "../domains/media/src/video-diffusion/httpVideoProvider.js";
-import { classifyVideoProviderFailure } from "../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../domains/video/src/video-diffusion/httpVideoProvider.js";
+import { classifyVideoProviderFailure } from "../domains/video/src/video-diffusion/videoGenRegistry.js";
 
 const tempDirs: string[] = [];
 function makeTmp(prefix: string): string {

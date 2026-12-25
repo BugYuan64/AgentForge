@@ -68,10 +68,20 @@ export const ControlGateOptionSchema = z.object({
 });
 export type ControlGateOption = z.infer<typeof ControlGateOptionSchema>;
 
+export const ControlGateTagQuerySchema = z.object({
+  allTags: z.array(z.string().min(1).max(80)).optional(),
+  anyTags: z.array(z.string().min(1).max(80)).optional(),
+  noneTags: z.array(z.string().min(1).max(80)).optional(),
+  adapterIds: z.array(z.string().min(1).max(80)).optional(),
+  onlyEnabled: z.boolean().optional(),
+});
+export type ControlGateTagQuery = z.infer<typeof ControlGateTagQuerySchema>;
+
 export const WorkflowNodeControlGateSpecSchema = z.object({
   optionSource: WorkflowOptionSourceSchema,
   poolKey: z.string().min(1).max(64).optional(),
   toolCategory: z.string().min(1).max(64).optional(),
+  tagQuery: ControlGateTagQuerySchema.optional(),
   selectionCardinality: z.enum(["single", "multi"]).default("single"),
   autoStrategy: WorkflowAutoStrategySchema.default("highest_priority_enabled"),
   promptHint: z.string().max(300).optional(),
@@ -85,6 +95,7 @@ export const TaskControlGateSchema = z.object({
   optionSource: WorkflowOptionSourceSchema.default("custom_choices"),
   poolKey: z.string().min(1).max(64).optional(),
   toolCategory: z.string().min(1).max(64).optional(),
+  tagQuery: ControlGateTagQuerySchema.optional(),
   selectionCardinality: z.enum(["single", "multi"]).default("single"),
   autoStrategy: WorkflowAutoStrategySchema.default("highest_priority_enabled"),
   promptHint: z.string().max(300).optional(),

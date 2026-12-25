@@ -7,21 +7,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type ProjectState,
   StoryboardSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   analyzeFrameImageMetrics,
   composePreviewStrip,
   planBeatSampleFrames,
-} from "../../domains/media/src/video-code/previewInspect.js";
-import { classifyShotMotionRisk, QcVerifier } from "../../domains/media/src/video-code/qc.js";
+} from "../../domains/video/src/video-code/previewInspect.js";
+import { classifyShotMotionRisk, QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import {
   planPreviewSheetTargets,
   VideoRenderer,
-} from "../../domains/media/src/video-code/renderer.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
-import { buildDefaultAgentsConfig } from "../../domains/media/src/workers/discovery.js";
-import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
+} from "../../domains/video/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
+import { buildDefaultAgentsConfig } from "../../domains/video/src/workers/discovery.js";
+import { PipelineOrchestrator } from "../../domains/video/src/workers/orchestrator.js";
 import {
   CreationProjectSchema,
   PlanSchema,

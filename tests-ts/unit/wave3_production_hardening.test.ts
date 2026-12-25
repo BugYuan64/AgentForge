@@ -4,38 +4,38 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import "../../domains/media/src/drivers/index.js";
-import { matteCutoutToolDriver } from "../../domains/media/src/drivers/matteCutoutDriver.js";
+import "../../domains/video/src/drivers/index.js";
+import { matteCutoutToolDriver } from "../../domains/video/src/drivers/matteCutoutDriver.js";
 import {
   classifyCodexImageFailure,
   codexArtifact,
-} from "../../domains/media/src/image/codexImage.js";
+} from "../../domains/video/src/image/codexImage.js";
 import {
   collectRoleHealthWarnings,
   compactProjectEnvelope,
-} from "../../domains/media/src/mcp/handlers/context.js";
-import { createMediaHandlers } from "../../domains/media/src/mcp/server.js";
-import { verifyClipFile } from "../../domains/media/src/shared/clipVerify.js";
-import { StoryboardSchema } from "../../domains/media/src/shared/contracts/index.js";
-import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
+} from "../../domains/video/src/mcp/handlers/context.js";
+import { createMediaHandlers } from "../../domains/video/src/mcp/server.js";
+import { verifyClipFile } from "../../domains/video/src/shared/clipVerify.js";
+import { StoryboardSchema } from "../../domains/video/src/shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
 import {
   extractParallaxLayersAsset,
   upscaleImageAsset,
-} from "../../domains/media/src/shared/mediaEdit.js";
-import { buildDefaultPluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace, withProjectDirLock } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/mediaEdit.js";
+import { buildDefaultPluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace, withProjectDirLock } from "../../domains/video/src/shared/workspace.js";
 import {
   writeCustomShotsBatch,
   writeSharedShotModule,
-} from "../../domains/media/src/video-code/customShotSandbox.js";
+} from "../../domains/video/src/video-code/customShotSandbox.js";
 import {
   filterSpikesOutsideCutWindows,
   QcVerifier,
-} from "../../domains/media/src/video-code/qc.js";
-import { resolveEffectiveDiffusionParams } from "../../domains/media/src/video-diffusion/diffusionDefaults.js";
-import { applyVisualBibleToDiffusionPrompt } from "../../domains/media/src/video-diffusion/diffusionService.js";
-import { buildHttpVideoRequestPayload } from "../../domains/media/src/video-diffusion/httpVideoProvider.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-code/qc.js";
+import { resolveEffectiveDiffusionParams } from "../../domains/video/src/video-diffusion/diffusionDefaults.js";
+import { applyVisualBibleToDiffusionPrompt } from "../../domains/video/src/video-diffusion/diffusionService.js";
+import { buildHttpVideoRequestPayload } from "../../domains/video/src/video-diffusion/httpVideoProvider.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   DiffusionDefaultsStore,
   resolveDiffusionDefaultsPath,
@@ -190,7 +190,7 @@ describe("Wave 3 — Real-production hardening across all 13 verified gaps", () 
       const cli = spawnSync(
         tsxBin,
         [
-          path.join(REPO_ROOT, "domains/media/src/cli.ts"),
+          path.join(REPO_ROOT, "domains/video/src/cli.ts"),
           "shot_code",
           "--file",
           badArgsFile,

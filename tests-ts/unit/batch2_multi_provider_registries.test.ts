@@ -14,19 +14,19 @@ import {
   type ModelingProviderModule,
   videoResourceSets,
 } from "../../adapters/index.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   buildDefaultPluginRegistry,
   loadOrCreatePluginRegistry,
   syncActiveToolchain,
-} from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
 import {
   createDefaultTtsProviderRegistry,
   type TtsProviderModule,
-} from "../../domains/media/src/shared/ttsRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/shared/ttsRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
 

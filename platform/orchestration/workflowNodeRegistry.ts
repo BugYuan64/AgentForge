@@ -56,6 +56,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       controlGate: {
         optionSource: "resource_pool",
         poolKey: "imageProviders",
+        tagQuery: { allTags: ["category:image_provider", "capability:t2i"] },
         selectionCardinality: "single",
         autoStrategy: "highest_priority_enabled",
         promptHint: "Select an enabled image generation provider.",
@@ -103,6 +104,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       controlGate: {
         optionSource: "resource_pool",
         poolKey: "videoProviders",
+        tagQuery: { allTags: ["category:video_provider"] },
         selectionCardinality: "single",
         autoStrategy: "highest_priority_enabled",
         promptHint:
@@ -197,6 +199,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
         optionSource: "resource_pool",
         poolKey: "audioTools",
         toolCategory: "tts",
+        tagQuery: { allTags: ["category:audio_tool", "capability:tts"] },
         selectionCardinality: "single",
         autoStrategy: "highest_priority_enabled",
         promptHint: "Select an enabled TTS voiceover provider and voice.",
@@ -262,6 +265,68 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       requiredPools: ["mediaTools", "browserCapture", "engines"],
     },
     {
+      id: "node.image.generate",
+      name: "Generate or import standalone image asset",
+      description:
+        "Generate or import an image asset in the standalone Image Studio workspace via configured imageProviders.",
+      domain: "image",
+      stage: "authoring",
+      kind: "task",
+      capability: "image.generate",
+      resourceSetId: "image.generate",
+      requiredPools: ["imageProviders"],
+      defaultSkills: ["image-generation-pipeline"],
+    },
+    {
+      id: "node.image.edit",
+      name: "Edit or compose image assets",
+      description:
+        "Crop, resize/upscale, compose a contact sheet, extract parallax layers, or compare images in Image Studio.",
+      domain: "image",
+      stage: "authoring",
+      kind: "task",
+      capability: "image.edit",
+      requiredPools: ["mediaTools"],
+      defaultSkills: ["image-precision-render"],
+    },
+    {
+      id: "node.image.render_html",
+      name: "Render HTML/CSS/SVG precision image",
+      description:
+        "Render deterministic HTML/CSS/SVG layouts with exact typography safe-zones via headless Chromium.",
+      domain: "image",
+      stage: "render",
+      kind: "task",
+      capability: "image.render_html",
+      requiredPools: ["browserCapture"],
+      defaultSkills: ["image-precision-render"],
+    },
+    {
+      id: "node.image.inspect",
+      name: "Inspect image visual tokens and QC",
+      description:
+        "Extract dimensions, palette swatches, luminance, contrast, and 3x3 focal composition tokens in Image Studio.",
+      domain: "image",
+      stage: "qc",
+      kind: "task",
+      capability: "image.inspect",
+      requiredPools: ["mediaTools"],
+      defaultSkills: ["image-visual-review-rubric"],
+    },
+    {
+      id: "node.image.verify_qc",
+      name: "Verify image machine QC gate",
+      description:
+        "Run deterministic SHA-256, aspect-ratio, resolution, pixel-health, border, alpha, and series QC checks in Image Studio.",
+      domain: "image",
+      stage: "qc",
+      kind: "task",
+      capability: "image.verify_qc",
+      resourceSetId: "image.verify_qc",
+      requiredPools: ["mediaTools"],
+      defaultSkills: ["image-visual-review-rubric"],
+    },
+    {
       id: "node.image.render_template",
       name: "Render image template",
       domain: "image",
@@ -285,6 +350,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       controlGate: {
         optionSource: "resource_pool",
         poolKey: "modelingTools",
+        tagQuery: { allTags: ["category:modeling_tool"] },
         selectionCardinality: "single",
         autoStrategy: "highest_priority_enabled",
         promptHint:
@@ -410,6 +476,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
         optionSource: "resource_pool",
         poolKey: "gameTools",
         toolCategory: "game_engine",
+        tagQuery: { allTags: ["category:game_tool", "capability:godot4"] },
         selectionCardinality: "single",
         autoStrategy: "highest_priority_enabled",
         promptHint: "Select the single game engine for this workspace from enabled engines.",

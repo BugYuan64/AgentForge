@@ -9,11 +9,11 @@ import {
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
 import { resolveFfmpegBinary } from "../../../../platform/drivers/ffmpegDriver.js";
-import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import {
   buildSafeSpawnInvocation,
   sanitizeWorkerEnv,
-} from "../../../../platform/workers/processUtils.js";
+} from "../../../../platform/executors/processUtils.js";
+import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 
 export const MODELING_PREVIEW_RECEIPT_REL = "renders/stills/latest-verified-preview.json" as const;
 
@@ -24,6 +24,7 @@ export interface ModelingFrameMetrics {
   darkPixelRatio: number;
   brightPixelRatio: number;
   borderEdgeDensity: number;
+  sharpnessScore?: number;
   isNearBlack: boolean;
   isNearWhite: boolean;
   warnings: string[];
@@ -144,11 +145,17 @@ export function analyzeModelingFrame(imagePath: string): {
   let sq = 0;
   let borderGrad = 0;
   let borderCount = 0;
+  let centerLaplacian = 0;
   for (let i = 0; i < pixels; i++) {
     const y = luma[i]!;
     sq += (y - mean) ** 2;
     const x = i % 64;
     const row = Math.floor(i / 64);
+    if (x >= 16 && x < 48 && row >= 16 && row < 48) {
+      centerLaplacian += Math.abs(
+        4 * y - luma[i - 1]! - luma[i + 1]! - luma[i - 64]! - luma[i + 64]!,
+      );
+    }
     if (x < 2 || x >= 62 || row < 2 || row >= 62) {
       const ix = Math.max(2, Math.min(61, x));
       const iy = Math.max(2, Math.min(61, row));
@@ -157,6 +164,7 @@ export function analyzeModelingFrame(imagePath: string): {
     }
   }
   const std = Math.sqrt(sq / pixels);
+  const sharpnessScore = centerLaplacian / (32 * 32);
   const darkRatio = dark / pixels;
   const brightRatio = bright / pixels;
   const borderEdgeDensity = borderCount > 0 ? borderGrad / borderCount : 0;
@@ -165,6 +173,9 @@ export function analyzeModelingFrame(imagePath: string): {
   const warnings: string[] = [];
   if (isNearBlack) warnings.push(`Near-black frame (meanLuma=${mean.toFixed(2)})`);
   if (isNearWhite) warnings.push(`Near-white/blown-out frame (meanLuma=${mean.toFixed(2)})`);
+  if (std >= 8 && sharpnessScore < 2.5) {
+    warnings.push("Low frame sharpness/detail (possible excessive DoF blur or flat shading)");
+  }
   if (borderEdgeDensity > 38) {
     warnings.push(
       `High border edge density (${borderEdgeDensity.toFixed(1)}); subject may be cropped`,
@@ -179,6 +190,7 @@ export function analyzeModelingFrame(imagePath: string): {
       darkPixelRatio: Math.round(darkRatio * 10_000) / 10_000,
       brightPixelRatio: Math.round(brightRatio * 10_000) / 10_000,
       borderEdgeDensity: Math.round(borderEdgeDensity * 100) / 100,
+      sharpnessScore: Math.round(sharpnessScore * 100) / 100,
       isNearBlack,
       isNearWhite,
       warnings,
@@ -249,9 +261,10 @@ export function composeModelingPreviewStrip(options: {
     if (existing.length === 1) {
       args.push("-vf", `scale=${tw}:-2`, "-frames:v", "1", outPath);
     } else {
+      const th = tw;
       const scaled = existing.map(
         (_, i) =>
-          `[${i}:v]scale=${tw}:-2:force_original_aspect_ratio=decrease,pad=${tw}:ceil(ih/2)*2:(ow-iw)/2:0[v${i}]`,
+          `[${i}:v]scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:color=#101412,setsar=1[v${i}]`,
       );
       const inputs = existing.map((_, i) => `[v${i}]`).join("");
       const filter = `${scaled.join(";")};${inputs}concat=n=${existing.length}:v=1:a=0,tile=${cols}x${rows}:padding=6:margin=6[out]`;

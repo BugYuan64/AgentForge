@@ -16,11 +16,11 @@ import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
-import { buildResourceProviderFromMeta } from "../../../platform/plugins/capabilityProvider.js";
 import {
   buildSafeSpawnInvocation,
   sanitizeWorkerEnv,
-} from "../../../platform/workers/processUtils.js";
+} from "../../../platform/executors/processUtils.js";
+import { buildResourceProviderFromMeta } from "../../../platform/plugins/capabilityProvider.js";
 import { verifyBlenderScript } from "./blenderVerify.js";
 import {
   MODELING_PROVIDER_IDS,

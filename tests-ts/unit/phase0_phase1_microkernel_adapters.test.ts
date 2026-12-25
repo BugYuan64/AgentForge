@@ -3,14 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { dispatchBlenderSceneWorker } from "../../domains/modeling/src/blenderWorker.js";
+import { createModelingHandlers } from "../../domains/modeling/src/mcp/server.js";
 import {
   buildDefaultPluginRegistry,
   probePluginRegistry,
-} from "../../domains/media/src/shared/pluginRegistry.js";
-import { ExecutorFactory } from "../../domains/media/src/workers/executors/factory.js";
-import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
-import { dispatchBlenderSceneWorker } from "../../domains/modeling/src/blenderWorker.js";
-import { createModelingHandlers } from "../../domains/modeling/src/mcp/server.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
+import { ExecutorFactory } from "../../domains/video/src/workers/executors/factory.js";
+import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
 import {
   DomainResourceEnableApprovalError,
   loadDomainSliceRegistry,
@@ -345,7 +345,10 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
             text: JSON.stringify(payload),
           };
         }
-        if (req.prompt.includes("PlatformVisualReviewReport") || req.prompt.includes("review")) {
+        if (
+          req.prompt.includes("PlatformVisualReviewReport") ||
+          req.prompt.includes("output/review.json")
+        ) {
           const review = {
             verdict: "approve",
             summary: "Visual craft verified cleanly.",
@@ -682,14 +685,26 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
   });
 
   it("enforces Codex image profile isolation and single-instance slot locking", () => {
-    // codexImage.ts must isolate Codex profile & sanitize worker env.
-    const codexImageSource = fs.readFileSync(
-      path.join(REPO_ROOT, "domains", "media", "src", "image", "codexImage.ts"),
+    // Shared resources/src/imageProviders/codexImage.ts must isolate Codex profile & sanitize worker env,
+    // and both domains/image and domains/video must delegate to it cleanly.
+    const sharedCodexImageSource = fs.readFileSync(
+      path.join(REPO_ROOT, "resources", "src", "imageProviders", "codexImage.ts"),
       "utf8",
     );
-    expect(codexImageSource).toContain("syncCodexWorkerProfile");
-    expect(codexImageSource).toContain("buildCodexProfileExecArgs");
-    expect(codexImageSource).toContain("sanitizeWorkerEnv");
+    expect(sharedCodexImageSource).toContain("syncCodexWorkerProfile");
+    expect(sharedCodexImageSource).toContain("buildCodexProfileExecArgs");
+    expect(sharedCodexImageSource).toContain("sanitizeWorkerEnv");
+
+    const videoCodexSource = fs.readFileSync(
+      path.join(REPO_ROOT, "domains", "video", "src", "image", "codexImage.ts"),
+      "utf8",
+    );
+    const imageGenSource = fs.readFileSync(
+      path.join(REPO_ROOT, "domains", "image", "src", "providers", "imageGen.ts"),
+      "utf8",
+    );
+    expect(videoCodexSource).toContain("runCodexCliImageGeneration");
+    expect(imageGenSource).toContain("runCodexCliImageGeneration");
 
     // SingleInstanceSlotLock rejects concurrent same (projectId, role) and allows independent keys.
     const lock = new SingleInstanceSlotLock();

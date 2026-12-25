@@ -19,6 +19,7 @@
   },
   "include": [
     "platform/**/*.ts",
+    "resources/src/**/*.ts",
     "adapters/**/*.ts",
     "gateway/src/**/*.ts",
     "domains/*/src/**/*.ts",

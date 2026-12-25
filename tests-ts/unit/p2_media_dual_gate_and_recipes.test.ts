@@ -6,19 +6,19 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   StoryboardSchema,
   VisualReviewReportSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { sha256File } from "../../domains/media/src/shared/hash.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { sha256File } from "../../domains/video/src/shared/hash.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   extractTripleReviewSheets,
   measureCrossShotStyleDrift,
   QcVerifier,
-} from "../../domains/media/src/video-code/qc.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+} from "../../domains/video/src/video-code/qc.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

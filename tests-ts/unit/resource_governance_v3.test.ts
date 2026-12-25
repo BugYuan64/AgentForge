@@ -4,12 +4,12 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   collectMcpCapableResources,
   EnableAuditRecordSchema,
   ResourceEnableApprovalError,
-} from "../../domains/media/src/shared/contracts/plugins.js";
+} from "../../domains/video/src/shared/contracts/plugins.js";
 import {
   buildDefaultPluginRegistry,
   detectEnableChanges,
@@ -20,16 +20,16 @@ import {
   resolveRuntimeToolCommand,
   syncActiveToolchain,
   toOptionalAgentsConfig,
-} from "../../domains/media/src/shared/pluginRegistry.js";
-import { resolveActiveDiffusionProvider } from "../../domains/media/src/shared/reference.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
-import { resolveAllWorkerRuntimes } from "../../domains/media/src/video-code/workerRuntime.js";
-import { resolveSkillSourceFile } from "../../domains/media/src/workers/injector.js";
-import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
-import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
+import { resolveActiveDiffusionProvider } from "../../domains/video/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
+import { resolveAllWorkerRuntimes } from "../../domains/video/src/video-code/workerRuntime.js";
+import { resolveSkillSourceFile } from "../../domains/video/src/workers/injector.js";
+import { PipelineOrchestrator } from "../../domains/video/src/workers/orchestrator.js";
+import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
 import {
   PlatformConfigContext,
   ResourceDisabledError,

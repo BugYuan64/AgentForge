@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "domain": "image",
+  "pools": {
+    "imageProviders": [
+      {
+        "id": "external-brain-image-gen",
+        "name": "External Brain Built-in Image Model (Default)",
+        "kind": "external_brain_agent",
+        "enabled": true,
+        "isDefault": true,
+        "timeoutSec": 120,
+        "notes": "Delegates image generation to external Brain and imports via image_generate(action='import')."
+      },
+      {
+        "id": "agy-image",
+        "name": "Antigravity CLI Image Generator",
+        "kind": "agy_cli",
+        "enabled": true,
+        "command": "agy",
+        "args": [],
+        "timeoutSec": 360
+      },
+      {
+        "id": "codex-image",
+        "name": "Codex CLI Built-in Image Generator",
+        "kind": "codex_cli",
+        "enabled": false,
+        "command": "codex",
+        "args": [],
+        "timeoutSec": 600
+      },
+      {
+        "id": "comfyui-mcp",
+        "name": "ComfyUI CLI + MCP Image Generator",
+        "kind": "mcp_tool",
+        "enabled": false,
+        "transport": "stdio",
+        "command": "uvx",
+        "args": ["comfy-mcp"],
+        "env": { "DO_NOT_TRACK": "1" },
+        "mcpToolName": "generate_image",
+        "timeoutSec": 120
+      },
+      {
+        "id": "muse-image",
+        "name": "Muse Image HTTP API (OpenAI-compatible)",
+        "kind": "openai_compatible_image",
+        "enabled": false,
+        "baseUrlEnv": "MUSE_BASE_URL",
+        "apiKeyEnv": "MUSE_API_KEY",
+        "modelEnv": "MUSE_IMAGE_MODEL",
+        "defaultModel": "muse-image",
+        "timeoutSec": 120
+      }
+    ],
+    "browserCapture": [
+      {
+        "id": "chromium",
+        "name": "Chromium / Chrome Browser Runtime",
+        "enabled": true,
+        "args": []
+      }
+    ],
+    "mediaTools": [
+      {
+        "id": "ffmpeg",
+        "name": "FFmpeg",
+        "enabled": true,
+        "command": "ffmpeg"
+      },
+      {
+        "id": "ffprobe",
+        "name": "FFprobe",
+        "enabled": true,
+        "command": "ffprobe"
+      },
+      {
+        "id": "imagemagick",
+        "name": "ImageMagick",
+        "enabled": false,
+        "command": "magick"
+      },
+      {
+        "id": "matte-cutout",
+        "name": "2.5D Matte Cutout & Parallax Layer Extractor",
+        "enabled": false,
+        "command": "python"
+      }
+    ]
+  },
+  "assetPacks": []
+}

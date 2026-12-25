@@ -6,50 +6,50 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   PluginRegistryConfigSchema,
   StoryboardSchema,
   VideoClipPropsSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { sha256File } from "../../domains/media/src/shared/hash.js";
-import { extractVideoFrameAsset } from "../../domains/media/src/shared/mediaEdit.js";
-import { resolveRuntimeToolCommand } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { cleanupProjectBuild } from "../../domains/media/src/video-code/cleanup.js";
-import { validateCustomShotSource } from "../../domains/media/src/video-code/customShotSandbox.js";
-import { probeMedia, QcVerifier } from "../../domains/media/src/video-code/qc.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { sha256File } from "../../domains/video/src/shared/hash.js";
+import { extractVideoFrameAsset } from "../../domains/video/src/shared/mediaEdit.js";
+import { resolveRuntimeToolCommand } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { cleanupProjectBuild } from "../../domains/video/src/video-code/cleanup.js";
+import { validateCustomShotSource } from "../../domains/video/src/video-code/customShotSandbox.js";
+import { probeMedia, QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import {
   assertVerifiedPreviewReceipt,
   buildMuxAudioArgs,
   collectAudioClips,
   VideoRenderer,
   writeVerifiedPreviewReceipt,
-} from "../../domains/media/src/video-code/renderer.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
-import { VideoDomainAdapter } from "../../domains/media/src/video-code/videoAdapter.js";
-import { VideoDomainWorkspaceHandler } from "../../domains/media/src/video-code/videoWorkspace.js";
+} from "../../domains/video/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
+import { VideoDomainAdapter } from "../../domains/video/src/video-code/videoAdapter.js";
+import { VideoDomainWorkspaceHandler } from "../../domains/video/src/video-code/videoWorkspace.js";
 import {
   resolveTargetVideoProvider,
   stageDiffusionReferences,
-} from "../../domains/media/src/video-diffusion/diffusionService.js";
+} from "../../domains/video/src/video-diffusion/diffusionService.js";
 import {
   computeDiffusionCacheKey,
   DiffusionJobLedger,
   hashText,
-} from "../../domains/media/src/video-diffusion/jobLedger.js";
-import { VideoDiffusionDomainAdapter } from "../../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
+} from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { VideoDiffusionDomainAdapter } from "../../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
 import {
   BUILT_IN_VIDEO_PROVIDER_TEMPLATES,
   VIDEO_DIFFUSION_CAPABILITY,
-} from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   buildKlingCliArgs,
   createDefaultVideoGenProviderRegistry,
   parseKlingCliResponse,
   queryKlingTaskStatus,
   VideoGenExecutionError,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { CreationProjectSchema, PlanTaskRecordSchema } from "../../platform/contracts/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -687,7 +687,7 @@ describe("Phase B — Sandbox bans, VideoClipShot, audio ducking, preview receip
     expect(parsed.colorGrade?.contrast).toBe(1.1);
 
     const shotSrc = fs.readFileSync(
-      path.join(repoRoot, "domains/media/src/video-code/remotion/components/VideoClipShot.tsx"),
+      path.join(repoRoot, "domains/video/src/video-code/remotion/components/VideoClipShot.tsx"),
       "utf8",
     );
     for (const hex of ["#0b0d12", "#242935", "#11141b", "#20242c", "#e5e8ef"]) {

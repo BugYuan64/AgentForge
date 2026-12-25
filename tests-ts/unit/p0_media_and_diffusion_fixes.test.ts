@@ -3,20 +3,20 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { compileStaticVisualBlueprint } from "../../domains/media/src/image/staticVisual.js";
-import { PluginRegistryConfigSchema } from "../../domains/media/src/shared/contracts/index.js";
-import { sha256String } from "../../domains/media/src/shared/hash.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { VideoDomainAdapter } from "../../domains/media/src/video-code/videoAdapter.js";
-import { VideoDomainWorkspaceHandler } from "../../domains/media/src/video-code/videoWorkspace.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+import { compileStaticVisualBlueprint } from "../../domains/video/src/image/staticVisual.js";
+import { PluginRegistryConfigSchema } from "../../domains/video/src/shared/contracts/index.js";
+import { sha256String } from "../../domains/video/src/shared/hash.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { VideoDomainAdapter } from "../../domains/video/src/video-code/videoAdapter.js";
+import { VideoDomainWorkspaceHandler } from "../../domains/video/src/video-code/videoWorkspace.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   buildKlingCliArgs,
   createDefaultVideoGenProviderRegistry,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 import { type AdapterTaskContext, PlanTaskRecordSchema } from "../../platform/contracts/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -248,7 +248,7 @@ describe("P0 Fix — kling-cli argument builder", () => {
 });
 
 describe("P0 Fix — injector.ts worker tsconfig & MCP entry paths", () => {
-  it("generates tsconfig.worker.json and mcp-config.json pointing to existing domains/media/src/video-code files", () => {
+  it("generates tsconfig.worker.json and mcp-config.json pointing to existing domains/video/src/video-code files", () => {
     const dataRoot = makeTempDir();
     const bundle = prepareIsolatedWorkerBundle({
       repoRoot,
@@ -267,7 +267,7 @@ describe("P0 Fix — injector.ts worker tsconfig & MCP entry paths", () => {
     };
     const primitivesPath = tsconfig.compilerOptions.paths["videocreator/primitives"]?.[0];
     expect(primitivesPath).toBeDefined();
-    expect(primitivesPath).toContain("domains/media/src/video-code/remotion/primitives/index.tsx");
+    expect(primitivesPath).toContain("domains/video/src/video-code/remotion/primitives/index.tsx");
     expect(fs.existsSync(primitivesPath!)).toBe(true);
 
     const mcpConfig = JSON.parse(fs.readFileSync(bundle.mcpConfigPath, "utf8")) as {
@@ -275,7 +275,7 @@ describe("P0 Fix — injector.ts worker tsconfig & MCP entry paths", () => {
     };
     const mcpEntryPath = mcpConfig.mcpServers.videocreator.args[1];
     expect(mcpEntryPath).toBeDefined();
-    expect(mcpEntryPath!.replaceAll("\\", "/")).toContain("domains/media/src/mcp/cli.ts");
+    expect(mcpEntryPath!.replaceAll("\\", "/")).toContain("domains/video/src/mcp/cli.ts");
     expect(fs.existsSync(mcpEntryPath!)).toBe(true);
   });
 });

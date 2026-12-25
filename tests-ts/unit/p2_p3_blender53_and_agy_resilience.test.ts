@@ -8,15 +8,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  classifyAgyImageFailure,
-  generateAgyImage,
-  ImageProviderError,
-} from "../../domains/media/src/image/agyImage.js";
-import {
-  DiffusionProviderPluginSchema,
-  ReferenceProtocolRequestSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import {
   scanBlenderDeprecatedApis,
   scanBlenderRenderLogs,
   verifyBlenderScript,
@@ -31,6 +22,15 @@ import {
   blenderModelingCommand,
   probeModelingTool,
 } from "../../domains/modeling/src/providerRegistry.js";
+import {
+  classifyAgyImageFailure,
+  generateAgyImage,
+  ImageProviderError,
+} from "../../domains/video/src/image/agyImage.js";
+import {
+  DiffusionProviderPluginSchema,
+  ReferenceProtocolRequestSchema,
+} from "../../domains/video/src/shared/contracts/index.js";
 
 const mockExecFile = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (importOriginal) => {

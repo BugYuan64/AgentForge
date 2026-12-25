@@ -799,14 +799,18 @@ function evaluateNonVideoReferenceIsolation(
   spec: Exclude<PromptSpecInput, VideoPromptSpec>,
   bible: ProjectBible | undefined,
   textCorpus: string,
+  issues = lintPromptSpec(spec, { bible }),
 ): EnrichmentDimensionScore {
-  const issues = lintPromptSpec(spec, { bible });
   const refFindings: string[] = [];
   const refSuggestions: string[] = [];
   let refScore = spec.references.length > 0 ? 100 : 85;
   for (const issue of issues) {
     if (issue.code === "CONFLICTING_REFERENCE_ROLES") {
       refScore -= 40;
+      refFindings.push(issue.message);
+      refSuggestions.push(issue.suggestedFix);
+    } else if (issue.code === "MODELING_MISSING_REFERENCE_ANCHORS") {
+      refScore -= 25;
       refFindings.push(issue.message);
       refSuggestions.push(issue.suggestedFix);
     } else if (issue.code === "BARE_IMAGE_INDEX_SHORTHAND") {
@@ -820,9 +824,11 @@ function evaluateNonVideoReferenceIsolation(
     }
   }
   if (spec.references.length === 0) {
-    refSuggestions.push(
-      "Optionally bind role-isolated references (style_reference, layout_skeleton, prop_sheet, or texture_anchor) when targeting a specific look.",
-    );
+    if (!issues.some((issue) => issue.code === "MODELING_MISSING_REFERENCE_ANCHORS")) {
+      refSuggestions.push(
+        "Optionally bind role-isolated references (style_reference, layout_skeleton, prop_sheet, or texture_anchor) when targeting a specific look.",
+      );
+    }
   } else {
     const hasStyleOrLayoutRef = spec.references.some(
       (ref) => ref.role === "style_reference" || ref.role === "layout_skeleton",
@@ -968,7 +974,11 @@ function evaluateImageDimensions(
       "Specify layoutIntent describing focal anchor, foreground/background balance, and visual flow.",
     );
   }
+  const isNoTextFullBleed = spec.textPolicy === "no_text_in_image" && !spec.seriesQuota;
   if (safeZones.length >= 1) {
+    arrangementScore += 30;
+  } else if (isNoTextFullBleed && layoutIntent && (valueGrouping || opticalLook)) {
+    // Full-bleed text-free illustrations anchor focal hierarchy via layoutIntent + valueGrouping/opticalLook.
     arrangementScore += 30;
   } else {
     arrangementFindings.push("No safeZoneIntents defined for negative space or clean margins.");
@@ -1020,9 +1030,14 @@ function evaluateImageDimensions(
     if (spec.references.length > 0 || safeZones.length > 0) pacingScore += 10;
   } else {
     if (layoutIntent && layoutIntent.length >= 16) pacingScore += 30;
-    if (safeZones.length >= 1) pacingScore += 25;
+    if (safeZones.length >= 1) {
+      pacingScore += 25;
+    } else if (isNoTextFullBleed && (valueGrouping || opticalLook)) {
+      pacingScore += 25;
+    }
     if (subjectLen >= 40) pacingScore += 20;
     if (styleDir || (bible?.colorScript?.length ?? 0) > 0) pacingScore += 15;
+    if (hasAntiDrift || hasNegatives) pacingScore += 10;
     if (pacingScore < DIMENSION_PASS_SCORE) {
       pacingFindings.push(
         "Image spec lacks visual hierarchy, negative-space balance, or seriesQuota cadence.",
@@ -1314,6 +1329,32 @@ function evaluateModelingDimensions(
     );
   }
 
+  const issues = lintPromptSpec(spec, { bible });
+  for (const issue of issues) {
+    switch (issue.code) {
+      case "MODELING_ORGANIC_PROCEDURAL_RISK":
+        sceneScore -= 8;
+        sceneFindings.push(issue.message);
+        sceneSuggestions.push(issue.suggestedFix);
+        break;
+      case "MODELING_DELIVERY_MODALITY_MISMATCH":
+        pacingScore -= 20;
+        pacingFindings.push(issue.message);
+        pacingSuggestions.push(issue.suggestedFix);
+        break;
+      case "MODELING_EXCESSIVE_DOF_BLUR_RISK":
+        angleScore -= 15;
+        angleFindings.push(issue.message);
+        angleSuggestions.push(issue.suggestedFix);
+        break;
+      case "MODELING_REALTIME_BAKE_REQUIRED":
+        colorScore -= 8;
+        colorFindings.push(issue.message);
+        colorSuggestions.push(issue.suggestedFix);
+        break;
+    }
+  }
+
   const refCorpus = [spec.subjectTruth, proportions, lightingMood].filter(Boolean).join(" ");
   return [
     makeDimension("scene_richness", sceneScore, sceneFindings, sceneSuggestions),
@@ -1326,7 +1367,7 @@ function evaluateModelingDimensions(
     ),
     makeDimension("pacing_rhythm", pacingScore, pacingFindings, pacingSuggestions),
     makeDimension("camera_angles", angleScore, angleFindings, angleSuggestions),
-    evaluateNonVideoReferenceIsolation(spec, bible, refCorpus),
+    evaluateNonVideoReferenceIsolation(spec, bible, refCorpus, issues),
   ];
 }
 
@@ -1816,10 +1857,10 @@ function buildDomainExpansionChecklist(
   const optionCountLabel = isMedia ? "3-4" : "3-6";
   const entryRule =
     assessment.recommendedMode === "direct_refine"
-      ? "Direct refinement mode: lock the user's supplied style and specification verbatim; deepen physical micro-surface, lighting architecture, optical/motion or engineering craft, antiDriftNegatives, and engine-routed executionTokens without overriding the user's chosen look."
+      ? "Direct refinement mode (style-neutral default · prompt-driven): no preset style is injected; lock the user's concrete prompt content and aesthetic cues verbatim and execute through this domain's full workflow, deepening physical micro-surface, lighting architecture, optical/motion or engineering craft, antiDriftNegatives, and engine-routed executionTokens without overriding the user's chosen look."
       : assessment.recommendedMode === "guided_ideation"
-        ? `Guided ideation mode (${optionCountLabel} anchored options): preserve ALL locked user constraints verbatim in userIntentAnchor & preservedUserConstraints (${assessment.preservedUserConstraints.slice(0, 4).join(" | ") || "keep every concrete user requirement"}), and enrich ONLY missing dimensions [${assessment.missingDimensions.join(", ")}] across ${optionCountLabel} distinct options${isMedia ? " (each with visualWorld, lookAndCraft, cinematography, audioDirection, and roleModelPlan)" : ""}.`
-        : `Two-phase entry (open ideation -> refine): keep enrichment style-neutral during ideation (${optionCountLabel} distinct options${isMedia ? ", each enriched with userIntentAnchor, visualWorld, lookAndCraft, cinematography, audioDirection, and roleModelPlan" : ""}) until a direction is locked, then deepen all domain craft dimensions and engine tokens.`;
+        ? `Guided ideation mode (${optionCountLabel} anchored options · style-neutral default): preserve ALL locked user prompt constraints verbatim in userIntentAnchor & preservedUserConstraints (${assessment.preservedUserConstraints.slice(0, 4).join(" | ") || "keep every concrete user requirement"}), inject zero unrequested house style, and enrich ONLY missing dimensions [${assessment.missingDimensions.join(", ")}] across ${optionCountLabel} distinct options${isMedia ? " (each with visualWorld, lookAndCraft, cinematography, audioDirection, and roleModelPlan)" : ""}.`
+        : `Two-phase entry (open ideation -> refine · style-neutral default): keep domain defaults strictly style-neutral during ideation (${optionCountLabel} distinct options${isMedia ? ", each enriched with userIntentAnchor, visualWorld, lookAndCraft, cinematography, audioDirection, and roleModelPlan" : ""}) until the user selects a direction, then execute that locked direction end-to-end through this domain's workflow.`;
 
   if (parsedBrief.targetDomain === "image") {
     return {
@@ -1858,11 +1899,15 @@ function buildDomainExpansionChecklist(
         "PBR material & micro-wear depth: populate pbrMaterialSpecs with explicit roughness ranges, metalness, IOR/SSS, noise bump scale, and edge wear instead of bare generic material nouns.",
         "Lookdev lighting & color management: specify lookdevLighting with Blender AgX contrast look, HDRI/three-point key-rim ratio, and grounded contact shadows.",
         "Dimensions, watertight & polycount budgets: specify physical dimensionsMm ([width, depth, height]), proportions, watertight/toleranceMm, and polycountBudget.",
+        "Delivery & asset route: set targetDelivery to the requested medium and choose an assetRoute that supports the required geometry and reference fidelity.",
+        "Motion & export: define animationPlan for animated delivery, clayVsRenderSpec for comparison passes, and bakePolicy for real-time GLB materials that need baked PBR textures.",
         "Turnaround & inspection angles: combine orthographic blueprint views (front/side/top) with a hero three_quarter/exploded angle and antiDriftNegatives (no uniform plastic sheen, inverted normals, or floating shadowless bases).",
         "Reference isolation: isolate blueprint, prop_sheet, texture_anchor, and style_reference roles cleanly with explicit anti-leakage wording.",
       ],
       requiredShotFields: [
         "purposeMode",
+        "targetDelivery",
+        "assetRoute",
         "subjectTruth",
         "structureKind",
         "silhouetteAndCraft",
@@ -1998,7 +2043,11 @@ export function buildMetaPromptExpansionContract(
     recommendedIdeationMode: entryAssessment.recommendedMode,
     proposalCountRange,
     preservedUserConstraints: entryAssessment.preservedUserConstraints,
-    appliedStyleOrigin: userStyleNotes ? "user_style_notes" : "neutral_baseline",
+    appliedStyleOrigin: userStyleNotes
+      ? "user_style_notes"
+      : entryAssessment.recommendedMode === "direct_refine"
+        ? "user_prompt"
+        : "neutral_baseline",
     ...(userStyleNotes ? { userStyleNotes } : {}),
     requiredDimensions: [...EnrichmentDimensionSchema.options],
     systemChecklist,

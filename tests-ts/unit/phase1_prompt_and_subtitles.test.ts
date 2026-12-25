@@ -8,18 +8,18 @@ import {
   generateDeterministicWav,
   syncAudioTimeline,
   type TtsProvider,
-} from "../../domains/media/src/shared/audio.js";
-import { StoryboardSchema } from "../../domains/media/src/shared/contracts/index.js";
-import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
-import { buildDefaultPluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { compilePromptBlueprint } from "../../domains/media/src/shared/promptCompiler/index.js";
+} from "../../domains/video/src/shared/audio.js";
+import { StoryboardSchema } from "../../domains/video/src/shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
+import { buildDefaultPluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { compilePromptBlueprint } from "../../domains/video/src/shared/promptCompiler/index.js";
 import {
   executeReferenceGenerationNode,
   importReference,
-} from "../../domains/media/src/shared/reference.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { collectAudioClips } from "../../domains/media/src/video-code/renderer.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { collectAudioClips } from "../../domains/video/src/video-code/renderer.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());

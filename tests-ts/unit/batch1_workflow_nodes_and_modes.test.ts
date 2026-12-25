@@ -5,11 +5,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createControlMcpServer } from "../../adapters/controlMcp.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   buildDefaultPluginRegistry,
   loadOrCreatePluginRegistry,
-} from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   CREATION_MODE_ADVISORY,

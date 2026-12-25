@@ -96,11 +96,7 @@
       "timeoutSec": 180,
       "maxRetries": 1,
       "skills": [
-        "product-promo",
-        "tech-explainer",
-        "narrative-storytelling",
-        "music-beat-mv",
-        "cinematic-action-prompt"
+        "role-director-core"
       ],
       "mcps": []
     },
@@ -1010,7 +1006,7 @@
       "required": false,
       "command": "python",
       "args": [
-        "domains/media/tools/kokoro_tts.py",
+        "domains/video/tools/kokoro_tts.py",
         "--text",
         "{{text}}",
         "--output",
@@ -1023,7 +1019,7 @@
         "{{captionsOutput}}"
       ],
       "probeArgs": [
-        "domains/media/tools/kokoro_tts.py",
+        "domains/video/tools/kokoro_tts.py",
         "--probe"
       ],
       "defaultVoice": "zh-female-warm",
@@ -1061,10 +1057,10 @@
       "required": false,
       "command": "python",
       "args": [
-        "domains/media/tools/asr_transcribe.py"
+        "domains/video/tools/asr_transcribe.py"
       ],
       "probeArgs": [
-        "domains/media/tools/asr_transcribe.py",
+        "domains/video/tools/asr_transcribe.py",
         "--version"
       ],
       "notes": "Optional adapted Layer-2A driver for local audio-to-subtitle ASR transcription. Disabled by default; enable via Option B approval."
@@ -1271,41 +1267,100 @@
   ],
   "skills": [
     {
+      "id": "3d-animation-clay-vs-render",
+      "name": "3d-animation-clay-vs-render",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/domain/3d-animation-clay-vs-render/SKILL.md",
+      "tags": [
+        "3d",
+        "animation",
+        "clay",
+        "render",
+        "modeling",
+        "domain",
+        "workflow"
+      ],
+      "description": "Author animated 3D Blender scenes, synchronized Clay-vs-Render comparison sequences, gentle camera/wind choreography, and frame-accurate MP4/HTML showcase deliverables."
+    },
+    {
       "id": "3d-blender-modeling",
       "name": "3d-blender-modeling",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/modeling/skills/3d-blender-modeling/SKILL.md",
+      "path": "domains/modeling/skills/domain/3d-blender-modeling/SKILL.md",
       "tags": [
         "3d",
         "blender",
-        "modeling"
+        "modeling",
+        "domain",
+        "workflow"
       ],
-      "description": "Headless Blender 5.x 3D modeling, PBR/HDRI Cycles & EEVEE rendering, format conversion (.blend/.obj/.fbx/.stl -> .glb), and turntable export integrated with VideoCreator."
+      "description": "Headless Blender 5.x modular 3D modeling, PBR/HDRI Cycles & EEVEE rendering, UV/texture preparation, preset reuse, and Write-Render Separation for modeling workers."
+    },
+    {
+      "id": "3d-organic-and-hybrid-assets",
+      "name": "3d-organic-and-hybrid-assets",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/domain/3d-organic-and-hybrid-assets/SKILL.md",
+      "tags": [
+        "3d",
+        "organic",
+        "hybrid",
+        "modeling",
+        "domain",
+        "workflow"
+      ],
+      "description": "Govern asset routing and Blender refinement for complex organic 3D subjects (characters, animals, draped cloth, botanical scenes) so pure bpy code never degrades into crude primitive blockouts."
     },
     {
       "id": "3d-sculta-showcase",
       "name": "3d-sculta-showcase",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/modeling/skills/3d-sculta-showcase/SKILL.md",
+      "path": "domains/modeling/skills/domain/3d-sculta-showcase/SKILL.md",
       "tags": [
         "3d",
         "sculta",
-        "showcase"
+        "showcase",
+        "domain",
+        "workflow",
+        "modeling"
       ],
       "description": "Combine external headless 3D modeling tools (Sculta MCP/CLI & Blender .glb models, .hdr HDRI environments, and .svg blueprints) with VideoCreator's upgraded Remotion Three.js `model_3d_showcase` shot and WebGL camera/animation rig."
+    },
+    {
+      "id": "3d-uv-bake-and-realtime-parity",
+      "name": "3d-uv-bake-and-realtime-parity",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/domain/3d-uv-bake-and-realtime-parity/SKILL.md",
+      "tags": [
+        "3d",
+        "uv",
+        "bake",
+        "glb",
+        "realtime",
+        "modeling",
+        "domain",
+        "workflow"
+      ],
+      "description": "Ensure Blender procedural Cycles materials survive GLB export to Three.js WebGL, HTML 360° showcases, and Godot 4 by enforcing clean TEXCOORD_0 UVs and PBR texture baking."
     },
     {
       "id": "audio-tts-captions",
       "name": "audio-tts-captions",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/audio-tts-captions/SKILL.md",
+      "path": "domains/video/skills/domain/audio-tts-captions/SKILL.md",
       "tags": [
         "audio",
         "tts",
-        "captions"
+        "captions",
+        "domain",
+        "workflow",
+        "video"
       ],
       "description": "Audio workflow for local CC0 presets, neural TTS, faster-whisper captions, synchronized timelines, ducking, and loudness QC."
     },
@@ -1318,7 +1373,10 @@
       "tags": [
         "brain",
         "worker",
-        "orchestration"
+        "orchestration",
+        "role",
+        "role_core",
+        "host"
       ],
       "description": "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, or image work delegated to optional workers. Audit live models and maximum reasoning effort, assign disjoint work with lean built-in skills, and validate the integrated render before deliv"
     },
@@ -1327,11 +1385,14 @@
       "name": "cinematic-action-prompt",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/cinematic-action-prompt/SKILL.md",
+      "path": "domains/video/skills/domain/cinematic-action-prompt/SKILL.md",
       "tags": [
         "cinematic",
         "action",
-        "prompt"
+        "prompt",
+        "domain",
+        "workflow",
+        "video"
       ],
       "description": "Engineer high-tension cinematic action and epic storyboard prompts for AI video, keyframes, and mixed code fallback. Triggers: \"动作分镜提示词\", \"高燃视频提示词\", \"cinematic action storyboard\", \"tension I2V\". Do not use for calm SaaS UI demos, static social cards, or simple data charts."
     },
@@ -1340,11 +1401,14 @@
       "name": "custom-shot-authoring",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/custom-shot-authoring/SKILL.md",
+      "path": "domains/video/skills/domain/custom-shot-authoring/SKILL.md",
       "tags": [
         "custom",
         "shot",
-        "authoring"
+        "authoring",
+        "domain",
+        "workflow",
+        "video"
       ],
       "description": "Sandbox contract, safe-zone layout, physical grounding, and fast still-frame iteration for custom TSX shots."
     },
@@ -1353,10 +1417,13 @@
       "name": "data-viz",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/data-viz/SKILL.md",
+      "path": "domains/video/skills/domain/data-viz/SKILL.md",
       "tags": [
         "data",
-        "viz"
+        "viz",
+        "domain",
+        "workflow",
+        "video"
       ],
       "description": "Build and verify animated charts, metric dashboards, and rankings with source-accurate numbers and readable end frames."
     },
@@ -1365,10 +1432,13 @@
       "name": "diffusion-reference",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/diffusion-reference/SKILL.md",
+      "path": "domains/video/skills/domain/diffusion-reference/SKILL.md",
       "tags": [
         "diffusion",
-        "reference"
+        "reference",
+        "domain",
+        "workflow",
+        "shared"
       ],
       "description": "Route optional visual generation and multi-reference workflows across static visual, poster, and cinematic tracks while preserving exact copy and honest reference accounting."
     },
@@ -1377,165 +1447,670 @@
       "name": "diffusion-video-pipeline",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/diffusion-video-pipeline/SKILL.md",
+      "path": "domains/video/skills/domain/diffusion-video-pipeline/SKILL.md",
       "tags": [
         "diffusion",
         "video",
-        "pipeline"
+        "pipeline",
+        "domain",
+        "workflow"
       ],
       "description": "Route VideoCreator video-diffusion shots through enabled videoProviders such as kling-cli or comfyui-video-mcp. Plan keyframes, review drafts, import verified clips and animate a still plate when video generation is unavailable."
+    },
+    {
+      "id": "game-director-workflow",
+      "name": "game-director-workflow",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/domain/game-director-workflow/SKILL.md",
+      "tags": [
+        "game",
+        "director",
+        "workflow",
+        "domain"
+      ],
+      "description": "Develop three playable Godot concepts and refine the selected loop, presentation, and verification."
+    },
+    {
+      "id": "game-domain-orchestration",
+      "name": "game-domain-orchestration",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/domain/game-domain-orchestration/SKILL.md",
+      "tags": [
+        "game",
+        "domain",
+        "orchestration",
+        "workflow"
+      ],
+      "description": "Position the Godot 4 Game domain and orchestrate Brain, Director, Worker, and Visual Reviewer roles across style-neutral scaffolding, GDScript authoring, headless/visual verification, and export workflows."
     },
     {
       "id": "game-godot-4",
       "name": "game-godot-4",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/game/skills/game-godot-4/SKILL.md",
+      "path": "domains/game/skills/domain/game-godot-4/SKILL.md",
       "tags": [
         "game",
         "godot",
-        "4"
+        "4",
+        "domain",
+        "workflow"
       ],
       "description": "Plan Godot 4.x games in GDScript, import immutable GLB assets, and verify logic, rendering, and optional exports."
+    },
+    {
+      "id": "game-visual-review-rubric",
+      "name": "game-visual-review-rubric",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/domain/game-visual-review-rubric/SKILL.md",
+      "tags": [
+        "game",
+        "visual",
+        "review",
+        "rubric",
+        "domain",
+        "workflow"
+      ],
+      "description": "Verify gameplay readability and visible hitbox alignment using captures from a real graphical session."
+    },
+    {
+      "id": "image-director-workflow",
+      "name": "image-director-workflow",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/domain/image-director-workflow/SKILL.md",
+      "tags": [
+        "image",
+        "director",
+        "workflow",
+        "domain"
+      ],
+      "description": "Direct static image ideation, visual series planning, lighting/composition specification, and reference-role isolation in Image Studio."
+    },
+    {
+      "id": "image-domain-orchestration",
+      "name": "image-domain-orchestration",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/domain/image-domain-orchestration/SKILL.md",
+      "tags": [
+        "image",
+        "domain",
+        "orchestration",
+        "workflow"
+      ],
+      "description": "Position the standalone Image Studio domain and orchestrate Brain, Director, Worker, and Visual Reviewer roles across style-neutral precision and diffusion image workflows."
+    },
+    {
+      "id": "image-generation-pipeline",
+      "name": "image-generation-pipeline",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/domain/image-generation-pipeline/SKILL.md",
+      "tags": [
+        "image",
+        "generation",
+        "pipeline",
+        "domain",
+        "workflow"
+      ],
+      "description": "Execute style-neutral reference-anchored diffusion image generation, import, contact-sheet review, crop/upscale refinement, and verified cross-domain handoff."
+    },
+    {
+      "id": "image-precision-render",
+      "name": "image-precision-render",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/domain/image-precision-render/SKILL.md",
+      "tags": [
+        "image",
+        "precision",
+        "render",
+        "domain",
+        "workflow"
+      ],
+      "description": "Render deterministic, pixel-accurate HTML/CSS/SVG typography posters, UI plates, and structured graphic assets via Chromium in the standalone Image domain."
+    },
+    {
+      "id": "image-visual-review-rubric",
+      "name": "image-visual-review-rubric",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/domain/image-visual-review-rubric/SKILL.md",
+      "tags": [
+        "image",
+        "visual",
+        "review",
+        "rubric",
+        "domain",
+        "workflow"
+      ],
+      "description": "Domain-specific visual review rubric for standalone images, contact sheets, typography safe zones, cutout edges, and series continuity."
     },
     {
       "id": "marketing-batch",
       "name": "marketing-batch",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/marketing-batch/SKILL.md",
+      "path": "domains/video/skills/domain/marketing-batch/SKILL.md",
       "tags": [
         "marketing",
-        "batch"
+        "batch",
+        "domain",
+        "workflow",
+        "video"
       ],
       "description": "Prepare CSV or JSON rows for template-driven marketing videos and matching static covers, then review per-item rendering and QC evidence."
+    },
+    {
+      "id": "modeling-director-workflow",
+      "name": "modeling-director-workflow",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/domain/modeling-director-workflow/SKILL.md",
+      "tags": [
+        "modeling",
+        "director",
+        "workflow",
+        "domain"
+      ],
+      "description": "Plan 3–4 modeling directions with delivery modality, organic feasibility routing, and optical clarity safeguards, then refine the selected option into a production-ready modeling spec."
+    },
+    {
+      "id": "modeling-domain-orchestration",
+      "name": "modeling-domain-orchestration",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/domain/modeling-domain-orchestration/SKILL.md",
+      "tags": [
+        "modeling",
+        "domain",
+        "orchestration",
+        "workflow"
+      ],
+      "description": "Position the 3D Modeling domain and orchestrate Brain, Director, Worker, and Visual Reviewer roles across style-neutral CAD, procedural Blender, hybrid organic/animated 3D, UV-baked GLB, and verified cross-domain handoff workflows."
+    },
+    {
+      "id": "modeling-reference-replication",
+      "name": "modeling-reference-replication",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/domain/modeling-reference-replication/SKILL.md",
+      "tags": [
+        "modeling",
+        "reference",
+        "replication",
+        "domain",
+        "workflow"
+      ],
+      "description": "Replicate a user-supplied reference image or video into a 3D scene by locking keyframe anchors, delivery modality, subject inventory, feasibility route, and side-by-side reference visual review."
+    },
+    {
+      "id": "modeling-visual-review-rubric",
+      "name": "modeling-visual-review-rubric",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/domain/modeling-visual-review-rubric/SKILL.md",
+      "tags": [
+        "modeling",
+        "visual",
+        "review",
+        "rubric",
+        "domain",
+        "workflow"
+      ],
+      "description": "Review 3D modeling renders against staged reference anchors, 6-axis 3D scorecard floors, optical sharpness, geometry silhouette craft, and cross-platform GLB parity."
     },
     {
       "id": "motion-poster",
       "name": "motion-poster",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/motion-poster/SKILL.md",
+      "path": "domains/video/skills/domain/motion-poster/SKILL.md",
       "tags": [
         "motion",
-        "poster"
+        "poster",
+        "domain",
+        "workflow",
+        "shared"
       ],
-      "description": "Select an aspect and 3x3 visual gallery, render a static master, then animate a kinetic poster with controlled typography and imagery."
-    },
-    {
-      "id": "narrative-storytelling",
-      "name": "narrative-storytelling",
-      "enabled": true,
-      "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/narrative-storytelling/SKILL.md",
-      "tags": [
-        "narrative",
-        "storytelling"
-      ],
-      "description": "Plan 60–180s fast-cut micro-narratives, myths, historical shorts and documentaries with a cold open, recurring props, multicolor captions and a silence-before-drop climax."
+      "description": "Select an aspect, render a static master, then animate a kinetic poster with controlled typography and imagery."
     },
     {
       "id": "music-beat-mv",
       "name": "music-beat-mv",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/music-beat-mv/SKILL.md",
+      "path": "domains/video/skills/domain/music-beat-mv/SKILL.md",
       "tags": [
         "music",
+        "beat",
         "mv",
-        "beat-sync"
+        "domain",
+        "workflow",
+        "video"
       ],
-      "description": "Direct audio-first music videos with beat-synced cuts, a 0–3s opening hook, and visual continuity across code or anchored diffusion shots."
+      "description": "Direct audio-first beat-sync music videos (MV) from a supplied audio track and optional lyrics. Analyze BPM, musical sections, and multi-band energy, design per-segment duration pacing in Phase-1 proposals, separate pure-code procedural motion design (zero task reference images) from refer"
+    },
+    {
+      "id": "narrative-storytelling",
+      "name": "narrative-storytelling",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/domain/narrative-storytelling/SKILL.md",
+      "tags": [
+        "narrative",
+        "storytelling",
+        "domain",
+        "workflow",
+        "video"
+      ],
+      "description": "Plan 60–180s fast-cut micro-narratives, myths, historical shorts and documentaries with a cold open, recurring props, multicolor captions and a silence-before-drop climax."
     },
     {
       "id": "product-promo",
       "name": "product-promo",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/product-promo/SKILL.md",
+      "path": "domains/video/skills/domain/product-promo/SKILL.md",
       "tags": [
         "product",
-        "promo"
+        "promo",
+        "domain",
+        "workflow",
+        "video"
       ],
       "description": "Plan and render a three-act product launch promo with product imagery, feature proof, audio, and visual acceptance."
+    },
+    {
+      "id": "role-brain-core",
+      "name": "role-brain-core",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "host/skills/roles/brain/role-brain-core/SKILL.md",
+      "tags": [
+        "role",
+        "brain",
+        "core",
+        "role_core",
+        "host"
+      ],
+      "description": "Coordinate external agent planning, mandatory proposal confirmation, resource governance, cross-domain handoffs, and final deliverable acceptance."
+    },
+    {
+      "id": "role-director-core",
+      "name": "role-director-core",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "host/skills/roles/director/role-director-core/SKILL.md",
+      "tags": [
+        "role",
+        "director",
+        "core",
+        "role_core",
+        "host"
+      ],
+      "description": "Preserve user intent through proposal, refinement, and structured planning in the Director sandbox."
+    },
+    {
+      "id": "role-visual-reviewer-core",
+      "name": "role-visual-reviewer-core",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "host/skills/roles/visual-reviewer/role-visual-reviewer-core/SKILL.md",
+      "tags": [
+        "role",
+        "visual",
+        "reviewer",
+        "core",
+        "role_core",
+        "host"
+      ],
+      "description": "Review staged visual evidence and report actionable findings under the active review schema."
+    },
+    {
+      "id": "role-worker-core",
+      "name": "role-worker-core",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "host/skills/roles/worker/role-worker-core/SKILL.md",
+      "tags": [
+        "role",
+        "worker",
+        "core",
+        "role_core",
+        "host"
+      ],
+      "description": "Deliver one scoped worker task with staged inputs, authorized writes, and bounded verification."
+    },
+    {
+      "id": "style-anime-stylized-3d",
+      "name": "style-anime-stylized-3d",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/styles/style-anime-stylized-3d/SKILL.md",
+      "tags": [
+        "style",
+        "anime",
+        "stylized",
+        "3d",
+        "modeling"
+      ],
+      "description": "Author stylized Japanese anime and collectible-figure 3D scenes with clean expressive silhouettes, sculpted hair locks, crisp pleated cloth shading, and luminous summer film lighting."
+    },
+    {
+      "id": "style-bold-headline",
+      "name": "style-bold-headline",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/styles/style-bold-headline/SKILL.md",
+      "tags": [
+        "style",
+        "bold",
+        "headline",
+        "image"
+      ],
+      "description": "Use hard color fields, oversized headlines, and diagonal cuts for a high-contrast image series."
+    },
+    {
+      "id": "style-clay-vs-cycles-showcase",
+      "name": "style-clay-vs-cycles-showcase",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/styles/style-clay-vs-cycles-showcase/SKILL.md",
+      "tags": [
+        "style",
+        "clay",
+        "cycles",
+        "showcase",
+        "modeling"
+      ],
+      "description": "Stage dramatic White-Model Clay vs Photoreal Cycles transformation showcases with pixel-locked dual passes, neutral AO sculptor clay contrast, and seamless cut/wipe presentation."
+    },
+    {
+      "id": "style-collage-journal",
+      "name": "style-collage-journal",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/styles/style-collage-journal/SKILL.md",
+      "tags": [
+        "style",
+        "collage",
+        "journal",
+        "image"
+      ],
+      "description": "Build a tactile scrapbook series with warm paper, layered photographs, and readable notes."
     },
     {
       "id": "style-craft-stopmotion-hybrid",
       "name": "style-craft-stopmotion-hybrid",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/styles/style-craft-stopmotion-hybrid/SKILL.md",
+      "path": "domains/video/skills/styles/style-craft-stopmotion-hybrid/SKILL.md",
       "tags": [
         "style",
         "craft",
         "stopmotion",
-        "hybrid"
+        "hybrid",
+        "video"
       ],
       "description": "Direct handmade stop motion from static material sheets and deterministic Remotion code. Use 24 fps on twos or threes, plan three layers of movement and review every exposure for registration and texture continuity."
+    },
+    {
+      "id": "style-crisp-2d-arcade",
+      "name": "style-crisp-2d-arcade",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/styles/style-crisp-2d-arcade/SKILL.md",
+      "tags": [
+        "style",
+        "crisp",
+        "2d",
+        "arcade",
+        "game"
+      ],
+      "description": "Use high-contrast 2D silhouettes, responsive hit cues, and a legible arcade HUD."
+    },
+    {
+      "id": "style-editorial-kinetic-typography",
+      "name": "style-editorial-kinetic-typography",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/styles/style-editorial-kinetic-typography/SKILL.md",
+      "tags": [
+        "style",
+        "editorial",
+        "kinetic",
+        "typography",
+        "video"
+      ],
+      "description": "Direct Swiss-editorial kinetic typography motion pieces in Remotion with disciplined grid choreography, split-mask reveals, and high-contrast pacing."
+    },
+    {
+      "id": "style-editorial-minimal",
+      "name": "style-editorial-minimal",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/styles/style-editorial-minimal/SKILL.md",
+      "tags": [
+        "style",
+        "editorial",
+        "minimal",
+        "image"
+      ],
+      "description": "Create a white-ground editorial image series with controlled subject scale, crop, and spacing."
+    },
+    {
+      "id": "style-fisheye-neopop-manga",
+      "name": "style-fisheye-neopop-manga",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/styles/style-fisheye-neopop-manga/SKILL.md",
+      "tags": [
+        "style",
+        "fisheye",
+        "neopop",
+        "manga",
+        "image"
+      ],
+      "description": "Create high-impact Japanese neo-pop manga illustrations with extreme 180-degree fisheye barrel distortion (no black lens border), dramatic foreshortening, crisp hand-inked cross-hatching, flat cel shading, and bold editorial graphic color blocking."
     },
     {
       "id": "style-guofeng-craft-macro",
       "name": "style-guofeng-craft-macro",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/styles/style-guofeng-craft-macro/SKILL.md",
+      "path": "domains/video/skills/styles/style-guofeng-craft-macro/SKILL.md",
       "tags": [
         "style",
         "guofeng",
         "craft",
-        "macro"
+        "macro",
+        "video"
       ],
       "description": "Direct traditional East Asian craft macro shots for video_diffusion. 用宣纸、瓷、绣、漆、木刻和剪纸的受力细节组织微距转场、首尾帧交接、同步拟音与书法后合成。"
+    },
+    {
+      "id": "style-hard-surface-industrial-pbr",
+      "name": "style-hard-surface-industrial-pbr",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/styles/style-hard-surface-industrial-pbr/SKILL.md",
+      "tags": [
+        "style",
+        "hard",
+        "surface",
+        "industrial",
+        "pbr",
+        "modeling"
+      ],
+      "description": "Present precision industrial 3D hardware with physically plausible metallic/anodized PBR shaders, clean edge-bevel highlights, and calibrated darkroom studio sweeps."
+    },
+    {
+      "id": "style-lowpoly-tactile-3d",
+      "name": "style-lowpoly-tactile-3d",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/styles/style-lowpoly-tactile-3d/SKILL.md",
+      "tags": [
+        "style",
+        "lowpoly",
+        "tactile",
+        "3d",
+        "game"
+      ],
+      "description": "Craft stylized low-poly tactile 3D Godot 4 scenes with faceted matte shading, crisp color-coded silhouettes, soft directional sunlight, and uncluttered diegetic feedback."
     },
     {
       "id": "style-papercraft-3d",
       "name": "style-papercraft-3d",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/styles/style-papercraft-3d/SKILL.md",
+      "path": "domains/video/skills/styles/style-papercraft-3d/SKILL.md",
       "tags": [
         "style",
         "papercraft",
-        "3d"
+        "3d",
+        "video"
       ],
       "description": "Build hinged pop-up books, folded cardstock sets and miniature paper mechanisms in VideoCreator video_code with Remotion, @remotion/three and Three.js 0.187. Works entirely from geometry without an image-generation API."
+    },
+    {
+      "id": "style-photoreal-nature-diorama",
+      "name": "style-photoreal-nature-diorama",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/styles/style-photoreal-nature-diorama/SKILL.md",
+      "tags": [
+        "style",
+        "photoreal",
+        "nature",
+        "diorama",
+        "modeling"
+      ],
+      "description": "Craft photorealistic outdoor nature dioramas with sunlit foliage translucency, dappled canopy light, reflective water, tactile fur/dewdrop micro-detail, and natural AgX color grading."
+    },
+    {
+      "id": "style-product-studio-keylight",
+      "name": "style-product-studio-keylight",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/image/skills/styles/style-product-studio-keylight/SKILL.md",
+      "tags": [
+        "style",
+        "product",
+        "studio",
+        "keylight",
+        "image"
+      ],
+      "description": "Stage clean commercial studio packshots with sculptural keylight, controlled rim separation, and crisp material reflections."
+    },
+    {
+      "id": "style-studio-clay-lookdev",
+      "name": "style-studio-clay-lookdev",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/modeling/skills/styles/style-studio-clay-lookdev/SKILL.md",
+      "tags": [
+        "style",
+        "studio",
+        "clay",
+        "lookdev",
+        "modeling"
+      ],
+      "description": "Use matte clay or plaster studio lighting to reveal silhouette, bevels, and surface defects."
     },
     {
       "id": "tech-explainer",
       "name": "tech-explainer",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/tech-explainer/SKILL.md",
+      "path": "domains/video/skills/domain/tech-explainer/SKILL.md",
       "tags": [
         "tech",
-        "explainer"
-      ],
-      "description": "Explain technical systems, algorithms, and natural science/knowledge topics with paced chapters, bespoke visual metaphors, Manim/SVG diagrams, and synchronized narration."
-    },
-    {
-      "id": "video-reference-replication",
-      "name": "video-reference-replication",
-      "enabled": true,
-      "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/video-reference-replication/SKILL.md",
-      "tags": [
-        "reference",
-        "replication",
+        "explainer",
+        "domain",
+        "workflow",
         "video"
       ],
-      "description": "Decompose an imported reference video into scene-cut segments, keyframes, visual tokens, and audio beat/ASR summaries, then guide dual-track replication across Remotion (Video-Code) and Kling/ComfyUI (Video-Diffusion) with sequence fidelity verification."
+      "description": "Explain technical systems, algorithms, and natural science/knowledge topics with paced chapters, bespoke visual metaphors, Manim/SVG diagrams, and synchronized narration."
     },
     {
       "id": "ui-demo",
       "name": "ui-demo",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/ui-demo/SKILL.md",
+      "path": "domains/video/skills/domain/ui-demo/SKILL.md",
       "tags": [
         "ui",
-        "demo"
+        "demo",
+        "domain",
+        "workflow",
+        "video"
       ],
       "description": "Capture real interface states and browser motion, then frame the result as a readable, outcome-driven UI demonstration."
+    },
+    {
+      "id": "video-director-workflow",
+      "name": "video-director-workflow",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/domain/video-director-workflow/SKILL.md",
+      "tags": [
+        "video",
+        "director",
+        "workflow",
+        "domain"
+      ],
+      "description": "Develop distinct video proposals, refine the selected direction, and plan frame-accurate storyboards."
+    },
+    {
+      "id": "video-domain-orchestration",
+      "name": "video-domain-orchestration",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/domain/video-domain-orchestration/SKILL.md",
+      "tags": [
+        "video",
+        "domain",
+        "orchestration",
+        "workflow"
+      ],
+      "description": "Position the Video domain and orchestrate Brain, Director, Worker, and Visual Reviewer roles across style-neutral code motion, diffusion cinema, audio sync, and QC pipelines."
+    },
+    {
+      "id": "video-reference-replication",
+      "name": "video-reference-replication",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/domain/video-reference-replication/SKILL.md",
+      "tags": [
+        "video",
+        "reference",
+        "replication",
+        "domain",
+        "workflow"
+      ],
+      "description": "Decompose an imported reference video into scene-cut segments, visual tokens, keyframes, and audio beat/ASR summaries, then guide dual-track replication across Remotion (Video-Code) and Kling/ComfyUI (Video-Diffusion) with sequence fidelity verification."
+    },
+    {
+      "id": "video-visual-review-rubric",
+      "name": "video-visual-review-rubric",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/domain/video-visual-review-rubric/SKILL.md",
+      "tags": [
+        "video",
+        "visual",
+        "review",
+        "rubric",
+        "domain",
+        "workflow"
+      ],
+      "description": "Inspect video review sheets and score the rendered opening, continuity, and motion craft."
     },
     {
       "id": "videocreator-platform",
@@ -1545,7 +2120,10 @@
       "path": "host/skills/videocreator-platform/SKILL.md",
       "tags": [
         "videocreator",
-        "platform"
+        "platform",
+        "role",
+        "role_core",
+        "host"
       ],
       "description": "Route external-agent creation across 3D, precision and diffusion imaging, programmatic video, and Godot games through direct tools or planned DAGs."
     },
@@ -1558,7 +2136,10 @@
       "tags": [
         "visual",
         "qc",
-        "review"
+        "review",
+        "platform",
+        "workflow",
+        "host"
       ],
       "description": "Evidence-gated visual review for contact sheets, stills, and rendered motion; routes domain checks to on-demand rubrics."
     },
@@ -1567,11 +2148,14 @@
       "name": "visual-series-designer",
       "enabled": true,
       "source": "builtin_preset",
-      "path": "domains/media/skills/builtin/visual-series-designer/SKILL.md",
+      "path": "domains/image/skills/domain/visual-series-designer/SKILL.md",
       "tags": [
         "visual",
         "series",
-        "designer"
+        "designer",
+        "domain",
+        "workflow",
+        "image"
       ],
       "description": "Design coherent static visual series, covers, editorial cards, and social carousels from raw text or photos. Triggers: \"做一套系列海报\", \"九宫格视觉\", \"social carousel\", \"cover series\". Do not use for multi-shot video timelines or high-motion action storyboards; does not publish to social platforms."
     }
@@ -1598,7 +2182,7 @@
       "name": "Built-in Production Presets (Media Categories)",
       "enabled": true,
       "source": "builtin_presets",
-      "rootPath": "domains/media/presets",
+      "rootPath": "domains/video/presets",
       "categories": [
         "*"
       ],
@@ -1611,20 +2195,20 @@
       "name": "Curated Showcase Library (Top 40)",
       "enabled": true,
       "source": "builtin_library",
-      "rootPath": "domains/media/presets/library",
+      "rootPath": "domains/video/presets/library",
       "categories": [
         "library"
       ],
       "priority": 100,
       "licenseNote": "Per-project MIT / Apache-2.0 / Public-Demo-Attribution (see catalog.json)",
-      "notes": "Curated Top 40 cross-platform engineering showcase library. Project directories under domains/media/presets/library/*/ are optional local installs."
+      "notes": "Curated Top 40 cross-platform engineering showcase library. Project directories under domains/video/presets/library/*/ are optional local installs."
     },
     {
       "id": "builtin-methodology-packs",
       "name": "Opt-in Prompt Methodology Packs (Cinematic Motion & Static Visual)",
       "enabled": false,
       "source": "builtin_presets",
-      "rootPath": "domains/media/presets/methodology-packs",
+      "rootPath": "domains/video/presets/methodology-packs",
       "categories": [
         "methodology-packs"
       ],
@@ -1826,11 +2410,7 @@
         "timeoutSec": 180,
         "maxRetries": 1,
         "skills": [
-          "product-promo",
-          "tech-explainer",
-          "narrative-storytelling",
-          "music-beat-mv",
-          "cinematic-action-prompt"
+          "role-director-core"
         ],
         "mcps": []
       },

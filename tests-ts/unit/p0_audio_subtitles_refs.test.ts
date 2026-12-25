@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   analyzeAudioTrack,
   generateDeterministicWav,
@@ -15,28 +15,28 @@ import {
   type TtsProvider,
   type TtsSynthesizeOptions,
   transcodeAudioBufferToWav,
-} from "../../domains/media/src/shared/audio.js";
+} from "../../domains/video/src/shared/audio.js";
 import {
   DEFAULT_EMPHASIS_PALETTE,
   mapMarkupToCaptions,
   parseSubtitleMarkup,
   StoryboardSchema,
   stripSubtitleMarkup,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { buildDefaultPluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { buildDefaultPluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
 import {
   executeReferenceGenerationNode,
   importReference,
   promoteReferenceToAsset,
-} from "../../domains/media/src/shared/reference.js";
-import { compareShotWithReference } from "../../domains/media/src/shared/visualCompare.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/reference.js";
+import { compareShotWithReference } from "../../domains/video/src/shared/visualCompare.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   buildMuxAudioArgs,
   collectAudioClips,
   planRenderSegments,
-} from "../../domains/media/src/video-code/renderer.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/video-code/renderer.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());

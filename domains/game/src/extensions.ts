@@ -4,7 +4,7 @@ import {
   registerProposalRichnessAuditor,
 } from "../../../platform/contracts/proposals.js";
 import { registerDomainIdeationRules } from "../../../platform/orchestration/expertDispatch.js";
-import { defaultWorkerRoleSlotRegistry } from "../../../platform/workers/roleSlots.js";
+import { defaultWorkerRoleSlotRegistry } from "../../../platform/roles/worker/slotRegistry.js";
 
 const GAME_CORE_LOOP_RE =
   /\b(?:loop|control|input|move|jump|attack|aim|interact|score|win|fail|loss|lose|reset|retry|restart|objective|goal|camera|viewport|2d|3d|godot|slice|playable|hud|physics|collision|shader|audio|sfx)\b|循环|操控|操作|控制|输入|移动|跳跃|攻击|交互|得分|胜利|失败|重置|重开|目标|镜头|相机|视口|可玩|切片|界面|物理|碰撞|着色器|音效/i;

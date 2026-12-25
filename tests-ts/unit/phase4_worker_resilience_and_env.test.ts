@@ -1,24 +1,24 @@
-﻿import { type SpawnOptions, spawnSync } from "node:child_process";
+import { type SpawnOptions, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
 import {
   validateAgentsConfig,
   workerProcessEnv,
-} from "../../domains/media/src/workers/discovery.js";
+} from "../../domains/video/src/workers/discovery.js";
 import type {
   IRoleExecutor,
   RoleExecutionResult,
-} from "../../domains/media/src/workers/executors/types.js";
-import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
-import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
+} from "../../domains/video/src/workers/executors/types.js";
+import { PipelineOrchestrator } from "../../domains/video/src/workers/orchestrator.js";
+import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
 import { PlanTaskRecordSchema, TaskAttemptSchema } from "../../platform/contracts/index.js";
 import type { PlatformStore } from "../../platform/core/store.js";
 import { createCliWorkerExecutor } from "../../platform/orchestration/cliWorkerExecutor.js";

@@ -6,24 +6,24 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   buildDefaultPluginRegistry,
   loadOrCreatePluginRegistry,
   validatePluginRegistryConfig,
-} from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
 import {
   compilePromptBlueprint,
   extractImageTemplateSafeZones,
-} from "../../domains/media/src/shared/promptCompiler/index.js";
-import { executeReferenceGenerationNode } from "../../domains/media/src/shared/reference.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/shared/promptCompiler/index.js";
+import { executeReferenceGenerationNode } from "../../domains/video/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import {
   prepareIsolatedWorkerBundle,
   resolveSkillSourceFile,
-} from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/workers/injector.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -44,11 +44,11 @@ afterEach(() => {
 describe("Track A & Track B decoupled Prompt Compiler", () => {
   it("keeps staticVisual.ts and cinematicMotion.ts strictly decoupled with zero cross-imports", () => {
     const staticSrc = fs.readFileSync(
-      path.join(repoRoot, "domains/media/src/image/staticVisual.ts"),
+      path.join(repoRoot, "domains/video/src/image/staticVisual.ts"),
       "utf8",
     );
     const motionSrc = fs.readFileSync(
-      path.join(repoRoot, "domains/media/src/video-diffusion/cinematicMotion.ts"),
+      path.join(repoRoot, "domains/video/src/video-diffusion/cinematicMotion.ts"),
       "utf8",
     );
     expect(staticSrc).not.toMatch(/cinematicMotion|cinematic-motion/);
@@ -392,10 +392,18 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
 describe("Automated Built-in Skill Anti-Bloat & Contract Audit", () => {
   const skillRoots = [
     "host/skills",
-    "domains/modeling/skills",
-    "domains/game/skills",
-    "domains/media/skills/builtin",
-    "domains/media/skills/styles",
+    "host/skills/roles/brain",
+    "host/skills/roles/director",
+    "host/skills/roles/visual-reviewer",
+    "host/skills/roles/worker",
+    "domains/image/skills/domain",
+    "domains/image/skills/styles",
+    "domains/video/skills/domain",
+    "domains/video/skills/styles",
+    "domains/modeling/skills/domain",
+    "domains/modeling/skills/styles",
+    "domains/game/skills/domain",
+    "domains/game/skills/styles",
   ]
     .flatMap((dir) => fs.readdirSync(path.join(repoRoot, dir), { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())

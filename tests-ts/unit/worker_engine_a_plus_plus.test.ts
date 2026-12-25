@@ -5,31 +5,31 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDefaultPlatformRuntime } from "../../adapters/index.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   buildFallbackCaptions,
   parseWebVttToCaptions,
   syncAudioTimeline,
-} from "../../domains/media/src/shared/audio.js";
+} from "../../domains/video/src/shared/audio.js";
 import {
   StoryboardSchema,
   totalStoryboardFrames,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { writeSharedShotModule } from "../../domains/media/src/video-code/customShotSandbox.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { writeSharedShotModule } from "../../domains/video/src/video-code/customShotSandbox.js";
 import {
   computePerShotSampleTimestamps,
   QcVerifier,
-} from "../../domains/media/src/video-code/qc.js";
-import { normalizeCaptionsForPaging } from "../../domains/media/src/video-code/remotion/components/StoryboardComposition.js";
-import { planRenderSegments, VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
-import { resolveExecutorRuntime } from "../../domains/media/src/video-code/workerRuntime.js";
-import { buildDefaultAgentsConfig } from "../../domains/media/src/workers/discovery.js";
-import { CodexCliAdapter } from "../../domains/media/src/workers/executors/cliAdapters.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
-import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
-import { runPreflightCheck } from "../../domains/media/src/workers/preflight.js";
+} from "../../domains/video/src/video-code/qc.js";
+import { normalizeCaptionsForPaging } from "../../domains/video/src/video-code/remotion/components/StoryboardComposition.js";
+import { planRenderSegments, VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
+import { resolveExecutorRuntime } from "../../domains/video/src/video-code/workerRuntime.js";
+import { buildDefaultAgentsConfig } from "../../domains/video/src/workers/discovery.js";
+import { CodexCliAdapter } from "../../domains/video/src/workers/executors/cliAdapters.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
+import { PipelineOrchestrator } from "../../domains/video/src/workers/orchestrator.js";
+import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
 import { buildTaskAttemptBundle } from "../../platform/orchestration/bundleBuilder.js";
 import {

@@ -13,11 +13,11 @@ import {
   probeGodotEnvironment,
 } from "../../adapters/index.js";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import { createGatewayMcpServer } from "../../gateway/src/server.js";
 import {
   type Artifact,

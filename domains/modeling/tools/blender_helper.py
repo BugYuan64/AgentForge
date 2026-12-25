@@ -70,17 +70,27 @@ def configure_cycles_device(scene, device_mode: str = "auto") -> dict:
                 except (TypeError, ValueError, AttributeError):
                     continue
                 try:
-                    prefs.get_devices()
+                    if hasattr(prefs, "refresh_devices"):
+                        prefs.refresh_devices()
+                    else:
+                        prefs.get_devices()
                 except Exception:
                     pass
+                devices_for_backend = (
+                    list(prefs.get_devices_for_type(backend))
+                    if hasattr(prefs, "get_devices_for_type")
+                    else [d for d in getattr(prefs, "devices", []) if getattr(d, "type", "CPU") == backend]
+                )
                 enabled_gpu_names = []
-                for dev in getattr(prefs, "devices", []):
-                    dev_type = getattr(dev, "type", "CPU")
-                    if dev_type != "CPU":
-                        dev.use = True
-                        enabled_gpu_names.append(f"{dev_type}:{getattr(dev, 'name', 'GPU')}")
-                    else:
-                        dev.use = False
+                matching_devs = [d for d in devices_for_backend if getattr(d, "type", "CPU") == backend]
+                if matching_devs:
+                    for dev in getattr(prefs, "devices", []):
+                        dev_type = getattr(dev, "type", "CPU")
+                        if dev_type == backend:
+                            dev.use = True
+                            enabled_gpu_names.append(f"{dev_type}:{getattr(dev, 'name', 'GPU')}")
+                        else:
+                            dev.use = False
                 if enabled_gpu_names:
                     scene.cycles.device = "GPU"
                     return {
@@ -89,6 +99,10 @@ def configure_cycles_device(scene, device_mode: str = "auto") -> dict:
                         "backend": backend,
                         "devices": enabled_gpu_names,
                     }
+            try:
+                prefs.compute_device_type = "NONE"
+            except (TypeError, ValueError, AttributeError):
+                pass
     except Exception as exc:
         if requested == "gpu":
             print(f"Warning: Cycles GPU probing failed ({exc}); falling back to CPU", file=sys.stderr)
@@ -209,6 +223,14 @@ def setup_compositor_glare(
         if chosen_type:
             glare.glare_type = chosen_type
             resolved_glare = chosen_type
+    elif "Type" in glare.inputs:
+        for cand in ("Bloom", "Fog Glow", "BLOOM", "FOG_GLOW"):
+            try:
+                glare.inputs["Type"].default_value = cand
+                resolved_glare = cand
+                break
+            except (TypeError, ValueError):
+                continue
 
     resolved_quality = quality
     if "quality" in glare.bl_rna.properties:
@@ -216,6 +238,14 @@ def setup_compositor_glare(
         if chosen_q:
             glare.quality = chosen_q
             resolved_quality = chosen_q
+    elif "Quality" in glare.inputs:
+        for cand in ("High", "Medium", "HIGH", "MEDIUM"):
+            try:
+                glare.inputs["Quality"].default_value = cand
+                resolved_quality = cand
+                break
+            except (TypeError, ValueError):
+                continue
 
     if hasattr(glare, "threshold"):
         glare.threshold = float(threshold)
@@ -225,10 +255,14 @@ def setup_compositor_glare(
         glare.mix = float(mix)
     elif "Mix" in glare.inputs:
         glare.inputs["Mix"].default_value = float(mix)
+    elif "Strength" in glare.inputs:
+        # Map legacy mix (-1..1) softly into Blender 5.3 Strength (0..1)
+        glare.inputs["Strength"].default_value = max(0.05, min(1.0, (float(mix) + 1.0) * 0.5))
     if hasattr(glare, "size"):
         glare.size = int(size)
     elif "Size" in glare.inputs:
-        glare.inputs["Size"].default_value = float(size)
+        # Blender 5.3 Glare Size socket is normalized 0..1
+        glare.inputs["Size"].default_value = max(0.1, min(1.0, float(size) / 9.0))
 
     src_socket = rlayers.outputs.get("Image") or rlayers.outputs[0]
     glare_in = glare.inputs.get("Image") or glare.inputs[0]
@@ -407,10 +441,15 @@ def setup_world_and_lights(hdri_path: str, center: Vector, radius: float):
 
 
 def _try_enable_cycles_denoising(scene) -> bool:
-    """Enable Cycles denoising only when OpenImageDenoise (or supported denoiser) is available."""
+    """Enable Cycles denoising when OpenImageDenoise (or supported denoiser) is available."""
     try:
         build_opts = getattr(bpy.app, "build_options", None)
-        has_oidn = bool(getattr(build_opts, "openimagedenoise", False)) if build_opts is not None else True
+        if build_opts is not None and hasattr(build_opts, "openimagedenoise"):
+            has_oidn = bool(getattr(build_opts, "openimagedenoise", False))
+        else:
+            denoiser_prop = scene.cycles.bl_rna.properties.get("denoiser")
+            enum_ids = [e.identifier for e in getattr(denoiser_prop, "enum_items", [])] if denoiser_prop else []
+            has_oidn = ("OPENIMAGEDENOISE" in enum_ids) or bool(getattr(scene.cycles, "use_denoising", True))
         if has_oidn and hasattr(scene.cycles, "use_denoising"):
             scene.cycles.use_denoising = True
             return True

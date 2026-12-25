@@ -10,6 +10,8 @@ export {
   readExportPresetsConfig,
   upsertExportPresetConfig,
 } from "./gameWorkspace.js";
+export * from "./resourceSubscription.js";
+export * from "./roleProfiles.js";
 export * from "./shared/assetPipeline.js";
 export * from "./shared/gameAdvisories.js";
 export * from "./shared/gameCapture.js";

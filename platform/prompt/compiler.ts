@@ -19,7 +19,7 @@ import {
   TargetCapabilityDescriptorSchema,
   type VideoPromptSpec,
 } from "../contracts/index.js";
-import { hasAntiLeakageClause, lintPromptSpec } from "./linter.js";
+import { hasAntiLeakageClause, isRealtimeModelingDelivery, lintPromptSpec } from "./linter.js";
 
 const DEFAULT_PROMPT_LIMIT = 8000;
 const DEFAULT_NEGATIVE_LIMIT = 2500;
@@ -498,14 +498,88 @@ function buildVideoBlocks(
   return blocks;
 }
 
+function formatModelingAnimationPlan(
+  plan: NonNullable<ModelingPromptSpec["animationPlan"]>,
+  limit?: number,
+): string {
+  const { durationSec, fps, frameStart, frameEnd } = plan;
+  const timing = [
+    durationSec !== undefined ? `${durationSec}s` : undefined,
+    fps !== undefined ? `${fps} fps` : undefined,
+  ].filter(Boolean);
+  if (frameStart !== undefined && frameEnd !== undefined) {
+    timing.push(`Frames ${frameStart}..${frameEnd}`);
+  } else if (frameStart !== undefined) {
+    timing.push(`Start frame ${frameStart}`);
+  } else if (frameEnd !== undefined) {
+    timing.push(`End frame ${frameEnd}`);
+  }
+
+  const details = [
+    ["Camera", clean(plan.cameraMotion)],
+    ["Subject actions", clean(plan.subjectActions?.join(", "))],
+    ["Wind/physics", clean(plan.windOrPhysics)],
+  ] as const;
+  const format = (detailLimit?: number) =>
+    [
+      ...timing,
+      ...details.flatMap(([label, value]) =>
+        value
+          ? [`${label}: ${detailLimit === undefined ? value : safeTruncate(value, detailLimit)}`]
+          : [],
+      ),
+    ].join("; ");
+  const full = format();
+  if (limit === undefined || full.length <= limit) return full;
+
+  // Keep timing and every populated field, sharing the remaining space across longer details.
+  const detailLengths = details.flatMap(([, value]) => (value ? [value.length] : []));
+  detailLengths.sort((left, right) => left - right);
+  let remaining = limit - format(0).length;
+  let detailLimit = remaining;
+  for (const [index, length] of detailLengths.entries()) {
+    detailLimit = Math.floor(remaining / (detailLengths.length - index));
+    if (length >= detailLimit) break;
+    remaining -= length;
+  }
+  return format(detailLimit);
+}
+
+function formatModelingClayVsRender(
+  spec: NonNullable<ModelingPromptSpec["clayVsRenderSpec"]>,
+): string {
+  return [
+    spec.mode,
+    spec.clayDurationSec !== undefined ? `Clay ${spec.clayDurationSec}s` : undefined,
+    spec.beautyDurationSec !== undefined ? `Beauty ${spec.beautyDurationSec}s` : undefined,
+    spec.flatClayWater !== undefined
+      ? `Flat clay water: ${spec.flatClayWater ? "yes" : "no"}`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
+function formatModelingBakePolicy(policy: NonNullable<ModelingPromptSpec["bakePolicy"]>): string {
+  return [
+    policy.required ? "Required" : "Optional",
+    policy.resolution !== undefined ? `${policy.resolution}px` : undefined,
+    policy.maps?.length ? `Maps: ${policy.maps.join(", ")}` : undefined,
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
 function buildModelingBlocks(
   spec: ModelingPromptSpec,
   target?: TargetCapabilityDescriptor,
 ): PromptBlock[] {
+  const animationPlan = spec.animationPlan && formatModelingAnimationPlan(spec.animationPlan);
   const immutableLines = [
     spec.title ? `Title: ${spec.title}` : undefined,
     spec.purposeMode ? `Purpose mode: ${spec.purposeMode}` : undefined,
     spec.targetDelivery ? `Target delivery: ${spec.targetDelivery}` : undefined,
+    spec.assetRoute ? `Asset route: ${spec.assetRoute}` : undefined,
     `Subject truth: ${spec.subjectTruth}`,
     `Structure kind: ${spec.structureKind}`,
     spec.dimensionsMm ? `Dimensions (mm): ${spec.dimensionsMm.join(" x ")}` : undefined,
@@ -532,6 +606,11 @@ function buildModelingBlocks(
       : undefined,
     spec.lodLevels?.length ? `LOD levels: ${spec.lodLevels.join(", ")}` : undefined,
     clean(spec.rigAndAnimation) ? `Rig & animation: ${clean(spec.rigAndAnimation)}` : undefined,
+    animationPlan ? `Animation plan: ${animationPlan}` : undefined,
+    spec.clayVsRenderSpec
+      ? `Clay vs render: ${formatModelingClayVsRender(spec.clayVsRenderSpec)}`
+      : undefined,
+    spec.bakePolicy ? `Bake policy: ${formatModelingBakePolicy(spec.bakePolicy)}` : undefined,
     spec.collisionShape ? `Collision shape: ${spec.collisionShape}` : undefined,
     spec.outputFormats?.length ? `Output formats: ${spec.outputFormats.join(", ")}` : undefined,
   ].filter(Boolean);
@@ -724,12 +803,13 @@ export function buildExecutionTokens(
   bible: ProjectBible | undefined,
   effectiveGrammar: readonly GenreGrammar[] = [],
 ): ExecutionTokens {
-  const antiDriftNegatives = dedupeStrings([
+  const allAntiDriftNegatives = dedupeStrings([
     ...(spec.antiDriftNegatives ?? []),
     ...(bible?.antiDriftNegatives ?? []),
     ...(bible?.forbiddenPatterns ?? []),
     ...spec.negatives,
-  ])
+  ]);
+  const antiDriftNegatives = allAntiDriftNegatives
     .slice(0, 32)
     .map((entry) => safeTruncate(entry, 160));
 
@@ -821,19 +901,30 @@ export function buildExecutionTokens(
       shotLightingArches[0],
     ]).join("; ") || undefined,
   );
-  const blenderColorManagement = clean(
-    dedupeStrings([
-      spec.domain === "modeling" && spec.lookdevLighting && /agx|filmic/i.test(spec.lookdevLighting)
-        ? clean(spec.lookdevLighting)
-        : undefined,
-      bible?.opticalLook && /agx|filmic/i.test(bible.opticalLook)
-        ? clean(bible.opticalLook)
-        : undefined,
-      spec.domain === "modeling" || bsdfGuidance.length > 0
-        ? "AgX color management (Medium High Contrast look) with calibrated roughness/bump response"
-        : undefined,
-    ])[0],
-  );
+  const colorManagementPattern =
+    /\b(?:AgX|Filmic)\b(?:\s*(?:[-–]\s*)?(?:(?:(?:very|medium)\s+)?(?:high|low)\s+contrast|medium contrast|base contrast|punchy|greyscale)\b)?/i;
+  const blenderColorManagement =
+    clean(
+      (spec.domain === "modeling"
+        ? spec.lookdevLighting?.match(colorManagementPattern)?.[0]
+        : undefined) ?? bible?.opticalLook?.match(colorManagementPattern)?.[0],
+    ) ??
+    (spec.domain === "modeling" || bsdfGuidance.length > 0
+      ? "AgX - Medium High Contrast"
+      : undefined);
+  const modelingBlenderTokens =
+    spec.domain === "modeling"
+      ? {
+          assetRoute: spec.assetRoute,
+          animationPlan:
+            (spec.animationPlan && formatModelingAnimationPlan(spec.animationPlan, 480)) ||
+            clean(spec.rigAndAnimation),
+          clayVsRender: spec.clayVsRenderSpec && formatModelingClayVsRender(spec.clayVsRenderSpec),
+          bakePolicy: spec.bakePolicy
+            ? formatModelingBakePolicy(spec.bakePolicy)
+            : clean(spec.uvPolicy),
+        }
+      : undefined;
   const compositorLook = clean(
     dedupeStrings([
       clean(bible?.opticalLook),
@@ -855,11 +946,6 @@ export function buildExecutionTokens(
       `Preserve declared visual medium (${safeTruncate(clean(bible!.worldMedium)!, 90)}) without drifting into generic SaaS or glossy plastic templates.`,
     );
   }
-  if (antiDriftNegatives.length > 0) {
-    reviewerChecks.push(
-      `Reject anti-drift violations: ${safeTruncate(antiDriftNegatives.slice(0, 6).join(", "), 180)}.`,
-    );
-  }
   if (spec.domain === "modeling") {
     reviewerChecks.push(
       "Verify bevel highlights, PBR roughness/metalness separation, grounded contact shadows, and zero inverted normals or uniform plastic sheen.",
@@ -867,6 +953,21 @@ export function buildExecutionTokens(
     if (spec.purposeMode) {
       reviewerChecks.push(
         `Confirm geometry matches purposeMode='${spec.purposeMode}' scale and tolerances.`,
+      );
+    }
+    if (spec.references.length > 0) {
+      reviewerChecks.push(
+        "Compare rendered candidates directly against staged reference anchor(s) for silhouette, composition, and fidelity.",
+      );
+    }
+    if (spec.bakePolicy?.required || isRealtimeModelingDelivery(spec.targetDelivery)) {
+      reviewerChecks.push(
+        "Verify real-time GLB parity: valid TEXCOORD_0 UVs and baked PBR textures matching Blender lookdev.",
+      );
+    }
+    if (spec.clayVsRenderSpec) {
+      reviewerChecks.push(
+        "Verify clay-vs-render pass alignment (identical framing, flat gray clay water if requested, clean contrast).",
       );
     }
   } else if (spec.domain === "game") {
@@ -888,6 +989,26 @@ export function buildExecutionTokens(
     }
   }
 
+  const antiDriftPrefix = "Reject anti-drift violations: ";
+  const remainingChecks = 20 - reviewerChecks.length;
+  const antiDriftChunks: string[] = [];
+  for (const item of allAntiDriftNegatives) {
+    const lastIndex = antiDriftChunks.length - 1;
+    const previous = antiDriftChunks[lastIndex];
+    if (
+      allAntiDriftNegatives.length > remainingChecks &&
+      previous &&
+      antiDriftPrefix.length + previous.length + 2 + item.length < 300
+    ) {
+      antiDriftChunks[lastIndex] = `${previous}; ${item}`;
+    } else {
+      antiDriftChunks.push(item);
+    }
+  }
+  reviewerChecks.push(
+    ...antiDriftChunks.slice(0, remainingChecks).map((item) => antiDriftPrefix + item),
+  );
+
   return ExecutionTokensSchema.parse({
     forDiffusion: {
       conciseStyleDirectives,
@@ -904,12 +1025,11 @@ export function buildExecutionTokens(
       ...(stepOnFrames !== undefined ? { stepOnFrames } : {}),
     },
     forBlender: {
-      ...(blenderColorManagement
-        ? { colorManagement: safeTruncate(blenderColorManagement, 240) }
-        : {}),
+      ...(blenderColorManagement ? { colorManagement: blenderColorManagement } : {}),
       bsdfGuidance,
-      ...(blenderLighting ? { lightingSetup: safeTruncate(blenderLighting, 360) } : {}),
+      ...(blenderLighting ? { lightingSetup: safeTruncate(blenderLighting, 800) } : {}),
       ...(compositorLook ? { compositorLook: safeTruncate(compositorLook, 260) } : {}),
+      ...modelingBlenderTokens,
     },
     forGodot: {
       ...(spec.domain === "game" && (clean(spec.artDirection) || clean(bible?.opticalLook))
@@ -971,9 +1091,7 @@ export function buildExecutionTokens(
           }
         : {}),
     },
-    forVisualReviewer: dedupeStrings(reviewerChecks)
-      .slice(0, 12)
-      .map((entry) => safeTruncate(entry, 240)),
+    forVisualReviewer: reviewerChecks,
   });
 }
 

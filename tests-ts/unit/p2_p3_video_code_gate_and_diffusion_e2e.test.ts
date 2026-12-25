@@ -7,27 +7,27 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { analyzeTemporalMetrics } from "../../domains/media/src/shared/clipVerify.js";
-import { PluginRegistryConfigSchema } from "../../domains/media/src/shared/contracts/index.js";
-import { resolveRuntimeToolCommand } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { analyzeTemporalMetrics } from "../../domains/video/src/shared/clipVerify.js";
+import { PluginRegistryConfigSchema } from "../../domains/video/src/shared/contracts/index.js";
+import { resolveRuntimeToolCommand } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import {
   assertVerifiedPreviewReceipt,
   writeVerifiedPreviewReceipt,
-} from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/video-code/renderer.js";
 import {
   computeDiffusionCacheKey,
   DiffusionJobLedger,
   hashText,
-} from "../../domains/media/src/video-diffusion/jobLedger.js";
-import { VideoDiffusionDomainAdapter } from "../../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { VideoDiffusionDomainAdapter } from "../../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   resolveKlingPluginCommand,
   VideoGenExecutionError,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

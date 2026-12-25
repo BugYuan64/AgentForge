@@ -9,6 +9,8 @@ export * from "./modelingProviders.js";
 export * from "./modelingWorkspace.js";
 export * from "./modelMaterial.js";
 export * from "./providerRegistry.js";
+export * from "./resourceSubscription.js";
+export * from "./roleProfiles.js";
 export * from "./shared/cleanup.js";
 export * from "./shared/glbInspect.js";
 export * from "./shared/jobLedger.js";

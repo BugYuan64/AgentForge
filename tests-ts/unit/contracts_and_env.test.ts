@@ -5,13 +5,13 @@ import {
   StoryboardSchema,
   TEMPLATE_PRESETS,
   totalStoryboardFrames,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { canonicalJson, sha256Json } from "../../domains/media/src/shared/hash.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { canonicalJson, sha256Json } from "../../domains/video/src/shared/hash.js";
 import {
   assertShotCodePath,
   normalizeSafeRelativePath,
   PathSecurityError,
-} from "../../domains/media/src/shared/paths.js";
+} from "../../domains/video/src/shared/paths.js";
 import { runEnvDoctor } from "../../platform/config/envCheck.js";
 
 describe("V0/V1 contracts, paths, hashing & environment doctor", () => {

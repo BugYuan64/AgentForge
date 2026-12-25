@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agentforge-image": {
+      "command": "npx",
+      "args": ["tsx", "src/mcp/cli.ts"]
+    }
+  }
+}

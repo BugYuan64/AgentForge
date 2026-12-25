@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaHandlers } from "../domains/media/src/mcp/server.js";
+import { createMediaHandlers } from "../domains/video/src/mcp/server.js";
 
 const tempDirs: string[] = [];
 const closers: Array<() => void> = [];

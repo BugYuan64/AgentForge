@@ -5,38 +5,38 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   collectMcpCapableResources,
   PluginRegistryConfigSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
 import {
   buildModelRoutingAdvisory,
   inspectLocalCliDefaults,
   resolveAllWorkerRuntimes,
   resolveExecutorRuntime,
-} from "../../domains/media/src/video-code/workerRuntime.js";
+} from "../../domains/video/src/video-code/workerRuntime.js";
 import {
   AgentsConfigError,
   buildDefaultAgentsConfig,
   detectLocalAgents,
   validateAgentsConfig,
-} from "../../domains/media/src/workers/discovery.js";
-import { DeterministicLocalExecutor } from "../../domains/media/src/workers/executors/apiAdapter.js";
+} from "../../domains/video/src/workers/discovery.js";
+import { DeterministicLocalExecutor } from "../../domains/video/src/workers/executors/apiAdapter.js";
 import {
   buildClaudeCliArgs,
   buildCodexExecArgs,
-} from "../../domains/media/src/workers/executors/cliAdapters.js";
+} from "../../domains/video/src/workers/executors/cliAdapters.js";
 import type {
   IRoleExecutor,
   RoleExecutionRequest,
-} from "../../domains/media/src/workers/executors/types.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/workers/executors/types.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 import {
   PipelineOrchestrator,
   ShotLockError,
   ShotLockManager,
-} from "../../domains/media/src/workers/orchestrator.js";
+} from "../../domains/video/src/workers/orchestrator.js";
 
 const tempDirs: string[] = [];
 
@@ -472,7 +472,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           name: "custom-shot-authoring",
           enabled: true,
           source: "builtin_preset" as const,
-          path: "domains/media/skills/builtin/custom-shot-authoring/SKILL.md",
+          path: "domains/video/skills/domain/custom-shot-authoring/SKILL.md",
           tags: ["custom", "shot"],
           description: "Built-in custom shot authoring",
         },
@@ -481,7 +481,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           name: "product-promo",
           enabled: true,
           source: "builtin_preset" as const,
-          path: "domains/media/skills/builtin/product-promo/SKILL.md",
+          path: "domains/video/skills/domain/product-promo/SKILL.md",
           tags: ["promo"],
           description: "Built-in promo",
         },
@@ -604,7 +604,7 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
             agentsMdPath: path.join(dry.isolatedWorkDir, "AGENTS.md"),
             skillPaths: dry.stagedSkillPaths,
             mcpConfigPath: dry.mcpConfigPath,
-            mcpArgs: ["tsx", "domains/media/src/mcp/cli.ts"],
+            mcpArgs: ["tsx", "domains/video/src/mcp/cli.ts"],
             companionMcpIds: ["sculta-mcp"],
             companionMcps: collectMcpCapableResources(registry, { enabledOnly: true }),
           },

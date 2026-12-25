@@ -1,4 +1,4 @@
-﻿import { spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,16 +10,16 @@ import {
   generateDeterministicWav,
   listAvailableTtsVoices,
   syncAudioTimeline,
-} from "../../domains/media/src/shared/audio.js";
+} from "../../domains/video/src/shared/audio.js";
 import {
   buildDefaultPluginRegistry,
   loadOrCreatePluginRegistry,
   probePluginRegistry,
-} from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const scriptPath = "domains/media/tools/kokoro_tts.py";
+const scriptPath = "domains/video/tools/kokoro_tts.py";
 const atelierModelDir = path.join(repoRoot, ".local", "atelier", "kokoro-multi-lang-v1_1");
 const hasLocalModel = fs.existsSync(path.join(atelierModelDir, "model.onnx"));
 const tempDirs: string[] = [];

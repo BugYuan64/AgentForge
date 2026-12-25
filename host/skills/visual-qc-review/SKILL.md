@@ -1,6 +1,10 @@
 ---
 name: visual-qc-review
 description: Evidence-gated visual review for contact sheets, stills, and rendered motion; routes domain checks to on-demand rubrics.
+domain: host
+kind: workflow
+targetRoles: [visual_reviewer, brain]
+loadPolicy: auto_on_domain_task
 ---
 
 # Visual QC Review

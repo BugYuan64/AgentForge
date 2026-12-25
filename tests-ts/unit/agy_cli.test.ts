@@ -3,21 +3,21 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agyArtifact, generateAgyImage } from "../../domains/media/src/image/agyImage.js";
+import { agyArtifact, generateAgyImage } from "../../domains/video/src/image/agyImage.js";
 import {
   DiffusionProviderPluginSchema,
   ExecutorDefinitionSchema,
   PluginRegistryConfigSchema,
   ReferenceProtocolRequestSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { executeReferenceGenerationNode } from "../../domains/media/src/shared/reference.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { resolveExecutorRuntime } from "../../domains/media/src/video-code/workerRuntime.js";
-import { buildDefaultAgentsConfig } from "../../domains/media/src/workers/discovery.js";
-import { buildAgyCliArgs } from "../../domains/media/src/workers/executors/cliAdapters.js";
-import { ExecutorFactory } from "../../domains/media/src/workers/executors/factory.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { executeReferenceGenerationNode } from "../../domains/video/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { resolveExecutorRuntime } from "../../domains/video/src/video-code/workerRuntime.js";
+import { buildDefaultAgentsConfig } from "../../domains/video/src/workers/discovery.js";
+import { buildAgyCliArgs } from "../../domains/video/src/workers/executors/cliAdapters.js";
+import { ExecutorFactory } from "../../domains/video/src/workers/executors/factory.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 
 const modelProbe = vi.hoisted(() => vi.fn());
 const imageCommand = vi.hoisted(() => vi.fn());

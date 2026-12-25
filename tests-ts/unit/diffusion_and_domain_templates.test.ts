@@ -1,15 +1,22 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { validateTaskDag } from "../../platform/orchestration/planService.js";
 import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
 import { BUILT_IN_WORKFLOW_NODES } from "../../platform/orchestration/workflowNodeRegistry.js";
+import { discoverDomainSkills } from "../../platform/skills/loader.js";
 
+const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const templates = new Map(BUILT_IN_PLAN_TEMPLATES.map((template) => [template.id, template]));
 const nodeIds = new Set(BUILT_IN_WORKFLOW_NODES.map((node) => node.id));
-const styleSkills = new Set([
-  "style-papercraft-3d",
-  "style-guofeng-craft-macro",
-  "style-craft-stopmotion-hybrid",
-]);
+const styleSkills = new Set(
+  discoverDomainSkills([
+    path.join(repoRoot, "domains/image/skills/styles"),
+    path.join(repoRoot, "domains/video/skills/styles"),
+    path.join(repoRoot, "domains/modeling/skills/styles"),
+    path.join(repoRoot, "domains/game/skills/styles"),
+  ]).map((skill) => skill.id),
+);
 
 const videoSetup = [
   {

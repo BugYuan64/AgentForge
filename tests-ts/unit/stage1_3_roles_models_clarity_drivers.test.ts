@@ -7,18 +7,18 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it } from "vitest";
 import "../../domains/game/src/drivers/index.js";
-import "../../domains/media/src/drivers/index.js";
+import "../../domains/video/src/drivers/index.js";
 import "../../domains/modeling/src/drivers/index.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   buildDefaultPluginRegistry,
   probePluginRegistry,
-} from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoDiffusionDomainAdapter } from "../../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoDiffusionDomainAdapter } from "../../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
 import {
   createDefaultVideoGenProviderRegistry,
   type VideoGenProviderModule,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import {
   loadRootPluginRegistry,
   patchRootPluginRegistry,

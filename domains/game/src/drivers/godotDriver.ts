@@ -12,6 +12,7 @@ import {
   ResourceDisabledError,
   resolveRuntimeToolCommand,
 } from "../../../../platform/config/runtimeContext.js";
+import { buildSafeSpawnInvocation } from "../../../../platform/executors/processUtils.js";
 import {
   defaultToolDriverRegistry,
   type StructuredPluginError,
@@ -21,7 +22,6 @@ import {
   type ToolVerifyInput,
   type ToolVerifyResult,
 } from "../../../../platform/plugins/toolDriver.js";
-import { buildSafeSpawnInvocation } from "../../../../platform/workers/processUtils.js";
 
 export interface GodotCompatProfile {
   version?: string;

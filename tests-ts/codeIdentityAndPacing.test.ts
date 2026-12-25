@@ -2,13 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaHandlers } from "../domains/media/src/mcp/server.js";
-import { StoryboardSchema } from "../domains/media/src/shared/contracts/project.js";
-import { analyzeStoryboardDirection } from "../domains/media/src/shared/directorAdvisories.js";
+import { createMediaHandlers } from "../domains/video/src/mcp/server.js";
+import { StoryboardSchema } from "../domains/video/src/shared/contracts/project.js";
+import { analyzeStoryboardDirection } from "../domains/video/src/shared/directorAdvisories.js";
 import {
   evaluateCodeAnimationVitality,
   evaluatePacingDurationVariety,
-} from "../domains/media/src/video-code/qc.js";
+} from "../domains/video/src/video-code/qc.js";
 import { dispatchPlatformDirector } from "../platform/orchestration/index.js";
 import { evaluateMetaPromptEnrichment } from "../platform/prompt/methodology.js";
 

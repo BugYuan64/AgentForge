@@ -10,4 +10,5 @@ export * from "./pluginRegistry.js";
 export * from "./prompt.js";
 export * from "./proposals.js";
 export * from "./resources.js";
+export * from "./roles.js";
 export * from "./workflowNode.js";

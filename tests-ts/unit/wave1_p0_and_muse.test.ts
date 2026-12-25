@@ -3,22 +3,22 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { VideoDomainAdapter } from "../../domains/media/src/video-code/videoAdapter.js";
-import { normalizeCompiledReferenceBindings } from "../../domains/media/src/video-diffusion/diffusionService.js";
+import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { VideoDomainAdapter } from "../../domains/video/src/video-code/videoAdapter.js";
+import { normalizeCompiledReferenceBindings } from "../../domains/video/src/video-diffusion/diffusionService.js";
 import {
   createHttpApiVideoProviderModule,
   normalizeHttpApiBaseUrl,
   resolveHttpApiEndpointUrl,
-} from "../../domains/media/src/video-diffusion/httpVideoProvider.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/httpVideoProvider.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   buildKlingCliArgs,
   expandMcpVideoArgs,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import type { VideoProviderPlugin } from "../../platform/contracts/pluginRegistry.js";
 import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
 import { BUILT_IN_WORKFLOW_NODES } from "../../platform/orchestration/workflowNodeRegistry.js";

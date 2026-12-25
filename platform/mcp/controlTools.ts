@@ -8,7 +8,6 @@ import {
   ArtifactSchema,
   ArtifactStatusSchema,
   CheckResultSchema,
-  CREATION_MODE_ADVISORY,
   CreationModeSchema,
   CreationProjectSchema,
   CreationProjectStatusSchema,
@@ -44,11 +43,12 @@ import {
 import { platformShortId } from "../core/hash.js";
 import { resolveUserProjectDir } from "../core/projectRoots.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
+import type { PlatformRuntime } from "../orchestration/index.js";
 import {
-  dispatchPlatformDirector,
-  dispatchPlatformVisualReview,
-  type PlatformRuntime,
-} from "../orchestration/index.js";
+  defaultBrainGatePort,
+  defaultDirectorRolePort,
+  defaultVisualReviewerRolePort,
+} from "../roles/index.js";
 import {
   collectWorkerSlotIds,
   listRoleModelCatalog,
@@ -459,8 +459,11 @@ export function registerPlatformControlTools(
                 ...(resolvedProjectDir ? { projectDir: resolvedProjectDir } : {}),
               },
             });
-            return input.creationMode === undefined
-              ? { project, creationModeAdvisory: CREATION_MODE_ADVISORY }
+            const modeGate = defaultBrainGatePort.evaluateCreationMode({
+              creationMode: input.creationMode,
+            });
+            return modeGate.advisory
+              ? { project, creationModeAdvisory: modeGate.advisory }
               : { project };
           });
         case "get": {
@@ -601,7 +604,7 @@ export function registerPlatformControlTools(
           });
         case "dispatch_director": {
           const targetProjectId = projectId ?? "control-default";
-          return dispatchPlatformDirector({
+          return defaultDirectorRolePort.dispatch({
             repoRoot: runtime.repoRoot,
             dataRoot: runtime.dataRoot,
             configPath: options?.pluginsConfigPath,
@@ -807,7 +810,7 @@ export function registerPlatformControlTools(
           ...(evidence ?? {}),
           ...(projectId && !evidence?.projectId ? { projectId } : {}),
         });
-        return dispatchPlatformVisualReview({
+        return defaultVisualReviewerRolePort.review({
           repoRoot: runtime.repoRoot,
           dataRoot: runtime.dataRoot,
           configPath: options?.pluginsConfigPath,

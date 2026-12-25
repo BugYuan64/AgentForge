@@ -6,15 +6,15 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { StoryboardSchema } from "../../domains/media/src/shared/contracts/index.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { StoryboardSchema } from "../../domains/video/src/shared/contracts/index.js";
 import {
   inferReferenceArtifactKind,
   resolveTargetVideoProvider,
   stageDiffusionReferences,
-} from "../../domains/media/src/video-diffusion/diffusionService.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
-import { buildKlingCliArgs } from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/diffusionService.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
+import { buildKlingCliArgs } from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import { validateTaskDag } from "../../platform/orchestration/planService.js";
 import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
@@ -149,7 +149,7 @@ describe("Dual-Track Video Reference Breakdown & Replication", () => {
 
     const skillPath = path.join(
       repoRoot,
-      "domains/media/skills/builtin/video-reference-replication/SKILL.md",
+      "domains/video/skills/domain/video-reference-replication/SKILL.md",
     );
     expect(fs.existsSync(skillPath)).toBe(true);
   });

@@ -3,23 +3,23 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { generateAgyImage } from "../../domains/media/src/image/agyImage.js";
-import { listAvailableTtsVoices } from "../../domains/media/src/shared/audio.js";
+import { generateAgyImage } from "../../domains/video/src/image/agyImage.js";
+import { listAvailableTtsVoices } from "../../domains/video/src/shared/audio.js";
 import {
   DiffusionProviderPluginSchema,
   PluginRegistryConfigSchema,
   ReferenceProtocolRequestSchema,
   type Shot,
   StoryboardSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
 import {
   generateReference,
   importReference,
   renderReferenceSheet,
   resolveActiveDiffusionProvider,
-} from "../../domains/media/src/shared/reference.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import { validateTaskDag } from "../../platform/orchestration/planService.js";
 import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";

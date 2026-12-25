@@ -1,17 +1,16 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { WorkerAllocationSlot } from "../../../../platform/contracts/expertSlots.js";
+import type { WorkerBatchTaskInput } from "../../../../platform/contracts/roles.js";
+import { normalizePlatformRelativePath } from "../../../../platform/core/paths.js";
+import type { RoleExecutorRegistry } from "../../../../platform/executors/plugin.js";
 import {
-  atomicWritePlatformFile,
-  normalizePlatformRelativePath,
-} from "../../../../platform/core/paths.js";
-import type { RoleExecutorRegistry } from "../../../../platform/workers/executorPlugin.js";
-import { defaultRoleExecutorRegistry } from "../../../../platform/workers/executors/index.js";
-import { resolveWorkerAllocationSet } from "../../../../platform/workers/roleSlots.js";
-import { runRoleExecutor } from "../../../../platform/workers/runner.js";
+  DefaultWorkerPoolRolePort,
+  defaultWorkerPoolRolePort,
+} from "../../../../platform/roles/index.js";
 import { resolveGamePath } from "../gameWorkspace.js";
+import "../roleProfiles.js";
 import { validateGamePatchFiles } from "./gdscriptSandbox.js";
 
 export const GameWorkerRoleSchema = z.enum(["game_script_coder", "game_scene_coder"]);
@@ -116,201 +115,120 @@ export async function dispatchGameWorkerBatch(input: {
 }): Promise<GameWorkerBatchResult> {
   const role: GameWorkerRole = input.role ?? "game_script_coder";
   const normalizedTasks = validateAndNormalizeTargets(input.projectRoot, input.tasks);
-  const allocation = resolveWorkerAllocationSet({
+  const workerPort = input.registry
+    ? new DefaultWorkerPoolRolePort({ executorRegistry: input.registry })
+    : defaultWorkerPoolRolePort;
+
+  const batchTasks: WorkerBatchTaskInput[] = normalizedTasks.map(({ task, normalizedPath }) => {
+    const outputName = path.posix.basename(normalizedPath);
+    return {
+      id: task.id,
+      agentsMd: [
+        `# Game Worker Charter (${task.role}, Zero-MCP)`,
+        "Read TASK_BRIEF.md, staged context/, and designated skills under skills/.",
+        `Write ONLY to output/${outputName}. Never call MCP servers or read MEMORY.md.`,
+      ].join("\n\n"),
+      brief: buildTaskBrief({
+        task,
+        normalizedPath,
+        outputName,
+        manifestSummary: input.manifestSummary,
+      }),
+      contextFiles: task.contextFiles,
+      designatedSkills: ["game-godot-4"],
+      skillSearchRoots: ["domains/game/skills/domain", "domains/game/skills/styles", "host/skills"],
+      timeoutSec: task.timeoutSec ?? 240,
+      metadata: {
+        role: task.role,
+        normalizedPath,
+        outputName,
+      },
+    };
+  });
+
+  type StagedGameFile = { relativePath: string; content: string; encoding: "utf8" };
+  const outcome = await workerPort.runBatch<StagedGameFile>({
     repoRoot: input.repoRoot,
+    dataRoot: input.dataRoot,
+    domain: "game",
+    slotRole: role,
     configPath: input.configPath,
-    role,
     allocationOverride: input.allocationOverride,
     maxConcurrencyOverride: input.maxConcurrencyOverride,
     requireWorkersEnabled: input.requireWorkersEnabled !== false,
-    registry: input.registry,
-  });
-
-  if (input.dryRun) {
-    const planned: GameWorkerTaskResult[] = normalizedTasks.map(({ task, normalizedPath }, idx) => {
-      const slot = allocation.allocationSet[idx % allocation.allocationSet.length]!;
-      return {
-        taskId: task.id,
-        role: task.role,
-        targetPath: normalizedPath,
-        ok: true,
-        executorId: slot.adapterId,
-        model: slot.model,
-        effort: slot.effort,
-        durationMs: 0,
-      };
-    });
-    return {
-      ok: true,
-      role,
-      total: planned.length,
-      succeeded: planned.length,
-      failed: 0,
-      results: planned,
-      stagedFiles: [],
-      registerScripts: [],
-      registerScenes: [],
-    };
-  }
-
-  const registry = input.registry ?? defaultRoleExecutorRegistry;
-  const results = new Array<GameWorkerTaskResult>(normalizedTasks.length);
-  const stagedByIndex = new Map<
-    number,
-    { relativePath: string; content: string; encoding: "utf8" }
-  >();
-  let cursor = 0;
-
-  const workerCount = Math.max(
-    1,
-    Math.min(allocation.allocationSet.length, normalizedTasks.length),
-  );
-  const runWorker = async (workerIdx: number) => {
-    const slot = allocation.allocationSet[workerIdx % allocation.allocationSet.length]!;
-    while (true) {
-      const taskIdx = cursor;
-      cursor += 1;
-      if (taskIdx >= normalizedTasks.length) break;
-      const { task, normalizedPath } = normalizedTasks[taskIdx]!;
-      const started = Date.now();
-      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "vc-game-worker-"));
-      try {
-        const outputDir = path.join(workDir, "output");
-        const contextDir = path.join(workDir, "context");
-        fs.mkdirSync(outputDir, { recursive: true });
-        fs.mkdirSync(contextDir, { recursive: true });
-        for (const [rawName, body] of Object.entries(task.contextFiles)) {
-          const safeName = normalizePlatformRelativePath(rawName);
-          atomicWritePlatformFile(contextDir, path.join(contextDir, safeName), body);
-        }
-        const outputName = path.posix.basename(normalizedPath);
-        const prompt = buildTaskBrief({
-          task,
-          normalizedPath,
-          outputName,
-          manifestSummary: input.manifestSummary,
-        });
-        atomicWritePlatformFile(workDir, path.join(workDir, "TASK_BRIEF.md"), prompt);
-
-        const run = await runRoleExecutor({
-          registry,
-          request: {
-            executorId: slot.adapterId,
-            def: {
-              id: slot.adapterId,
-              kind: slot.kind,
-              binary: slot.binary,
-              model: slot.model,
-              effort: slot.effort,
-              extraArgs: slot.extraArgs,
-              passEnv: slot.passEnv,
-              apiBaseUrl: slot.apiBaseUrl,
-              apiKeyEnv: slot.apiKeyEnv,
-            },
-            workDir,
-            prompt,
-            sandbox: "workspace-write",
-            model: slot.model,
-            effort: slot.effort,
-            allowedMcps: [],
-          },
-          timeoutSec: task.timeoutSec ?? 240,
-          allowedWritePrefixes: ["output"],
-          useCircuitBreaker: false,
-        });
-
+    allowedWritePrefixes: ["output"],
+    useCircuitBreaker: true,
+    cleanupWorkerDir: true,
+    dryRun: input.dryRun,
+    tasks: batchTasks,
+    validator: {
+      validate({ task, outputDir, rawText }) {
+        const normalizedPath = String(task.metadata?.normalizedPath ?? "");
+        const outputName = String(task.metadata?.outputName ?? path.posix.basename(normalizedPath));
         const outputPath = path.join(outputDir, outputName);
-        const content = fs.existsSync(outputPath)
-          ? fs.readFileSync(outputPath, "utf8")
-          : run.parsed.text;
-        if (!run.ok || typeof content !== "string" || !content.trim()) {
-          results[taskIdx] = {
-            taskId: task.id,
-            role: task.role,
-            targetPath: normalizedPath,
+        const content = fs.existsSync(outputPath) ? fs.readFileSync(outputPath, "utf8") : rawText;
+        if (typeof content !== "string" || !content.trim()) {
+          return {
             ok: false,
-            executorId: slot.adapterId,
-            model: slot.model,
-            effort: slot.effort,
-            error: run.error ?? "Worker produced no output file or text.",
-            durationMs: Date.now() - started,
+            blockingIssues: ["Worker produced no output file or text."],
           };
-          continue;
         }
-
         const validation = validateGamePatchFiles([{ relativePath: normalizedPath, content }]);
         if (!validation.ok) {
-          results[taskIdx] = {
-            taskId: task.id,
-            role: task.role,
-            targetPath: normalizedPath,
+          return {
             ok: false,
-            executorId: slot.adapterId,
-            model: slot.model,
-            effort: slot.effort,
-            error: "Generated game file failed gdscriptSandbox safety checks.",
-            validationIssues: validation.blockingIssues.map(
+            blockingIssues: validation.blockingIssues.map(
               (issue) => `[${issue.code}] ${issue.message}`,
             ),
-            durationMs: Date.now() - started,
           };
-          continue;
         }
-
-        stagedByIndex.set(taskIdx, {
-          relativePath: normalizedPath,
-          content,
-          encoding: "utf8",
-        });
-        results[taskIdx] = {
-          taskId: task.id,
-          role: task.role,
-          targetPath: normalizedPath,
+        return {
           ok: true,
-          executorId: slot.adapterId,
-          model: slot.model,
-          effort: slot.effort,
-          writtenBytes: Buffer.byteLength(content, "utf8"),
-          durationMs: Date.now() - started,
+          artifact: {
+            relativePath: normalizedPath,
+            content,
+            encoding: "utf8",
+          },
+          blockingIssues: [],
         };
-      } catch (err) {
-        results[taskIdx] = {
-          taskId: task.id,
-          role: task.role,
-          targetPath: normalizedPath,
-          ok: false,
-          executorId: slot.adapterId,
-          model: slot.model,
-          effort: slot.effort,
-          error: err instanceof Error ? err.message : String(err),
-          durationMs: Date.now() - started,
-        };
-      } finally {
-        fs.rmSync(workDir, { recursive: true, force: true });
-      }
+      },
+    },
+  });
+
+  const stagedFiles: StagedGameFile[] = [];
+  const results: GameWorkerTaskResult[] = outcome.results.map((item, idx) => {
+    const meta = normalizedTasks[idx]!;
+    if (item.ok && item.artifact) {
+      stagedFiles.push(item.artifact);
     }
-  };
+    return {
+      taskId: item.taskId,
+      role: meta.task.role,
+      targetPath: meta.normalizedPath,
+      ok: item.ok,
+      executorId: item.executorId,
+      model: item.model,
+      effort: item.effort,
+      ...(item.error ? { error: item.error } : {}),
+      ...(item.artifact ? { writtenBytes: Buffer.byteLength(item.artifact.content, "utf8") } : {}),
+      ...(item.validationIssues?.length ? { validationIssues: item.validationIssues } : {}),
+      durationMs: item.durationMs,
+    };
+  });
 
-  await Promise.all(Array.from({ length: workerCount }, (_, idx) => runWorker(idx)));
-
-  const stagedFiles = [...stagedByIndex.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([, file]) => file);
   const registerScripts = stagedFiles
     .map((file) => file.relativePath)
     .filter((rel) => /\.gd$/i.test(rel));
   const registerScenes = stagedFiles
     .map((file) => file.relativePath)
     .filter((rel) => /\.tscn$/i.test(rel));
-  const succeeded = results.filter((r) => r.ok).length;
-  const failed = results.length - succeeded;
 
   return {
-    ok: failed === 0,
+    ok: outcome.ok,
     role,
-    total: results.length,
-    succeeded,
-    failed,
+    total: outcome.total,
+    succeeded: outcome.succeeded,
+    failed: outcome.failed,
     results,
     stagedFiles,
     registerScripts,

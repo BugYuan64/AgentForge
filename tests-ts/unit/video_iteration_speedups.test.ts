@@ -17,28 +17,28 @@ import {
   type CaptionEntry,
   generateDeterministicWav,
   syncAudioTimeline,
-} from "../../domains/media/src/shared/audio.js";
+} from "../../domains/video/src/shared/audio.js";
 import {
   type CustomShot,
   type Storyboard,
   StoryboardSchema,
   SubtitleCueSchema,
   totalStoryboardFrames,
-} from "../../domains/media/src/shared/contracts/project.js";
-import { sha256Json } from "../../domains/media/src/shared/hash.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/contracts/project.js";
+import { sha256Json } from "../../domains/video/src/shared/hash.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   type CustomShotBatchEntry,
   typecheckFilesInProcess,
   writeCustomShotsBatch,
-} from "../../domains/media/src/video-code/customShotSandbox.js";
+} from "../../domains/video/src/video-code/customShotSandbox.js";
 import {
   computeSegmentCachePayload,
   planPreviewSheetTargets,
   planRenderSegments,
   shouldSegment,
   VideoRenderer,
-} from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/video-code/renderer.js";
 
 vi.mock("@remotion/bundler", () => ({ bundle: vi.fn() }));
 vi.mock("@remotion/renderer", () => ({

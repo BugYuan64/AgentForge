@@ -8,17 +8,17 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createControlMcpServer } from "../../adapters/controlMcp.js";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
-import { ResourceEnableApprovalError } from "../../domains/media/src/shared/contracts/index.js";
+import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
+import { ResourceEnableApprovalError } from "../../domains/video/src/shared/contracts/index.js";
 import {
   buildDefaultPluginRegistry,
   patchPluginRegistry,
-} from "../../domains/media/src/shared/pluginRegistry.js";
-import { styleBibleToProjectBible } from "../../domains/media/src/shared/promptBridge.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { buildModelRoutingAdvisory } from "../../domains/media/src/video-code/workerRuntime.js";
-import { DeterministicLocalExecutor } from "../../domains/media/src/workers/executors/apiAdapter.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
-import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
+import { styleBibleToProjectBible } from "../../domains/video/src/shared/promptBridge.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { buildModelRoutingAdvisory } from "../../domains/video/src/video-code/workerRuntime.js";
+import { DeterministicLocalExecutor } from "../../domains/video/src/workers/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   GamePromptSpecSchema,

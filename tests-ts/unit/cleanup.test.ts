@@ -4,14 +4,14 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { sha256String } from "../../domains/media/src/shared/hash.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { sha256String } from "../../domains/video/src/shared/hash.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   type CleanableRenderer,
   cleanupProjectBuild,
   clearCache,
-} from "../../domains/media/src/video-code/cleanup.js";
+} from "../../domains/video/src/video-code/cleanup.js";
 import { PLATFORM_WORKER_TOOLS } from "../../platform/mcp/policy.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());

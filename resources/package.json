@@ -1,0 +1,11 @@
+{
+  "name": "@agentforge/resources",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone pluggable external resource pool adapters and unified v5 registry catalog, decoupled from both platform microkernel and creative domains.",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@agentforge/core": "*"
+  }
+}

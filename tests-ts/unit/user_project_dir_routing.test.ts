@@ -7,9 +7,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import {
   ProjectRootRegistry,

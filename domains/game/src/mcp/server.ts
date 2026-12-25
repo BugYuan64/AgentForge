@@ -38,21 +38,28 @@ import {
 } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
 import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
-import {
-  dispatchPlatformDirector,
-  dispatchPlatformVisualReview,
-} from "../../../../platform/orchestration/index.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   buildMetaPromptExpansionContract,
   evaluateMetaPromptEnrichment,
 } from "../../../../platform/prompt/methodology.js";
-import { discoverDomainSkills, readDomainSkill } from "../../../../platform/skills/loader.js";
 import {
   buildRoleExecutionRoster,
+  defaultBrainGatePort,
+  defaultDirectorRolePort,
+  defaultVisualReviewerRolePort,
   listRoleModelCatalog,
   switchRoleModel,
-} from "../../../../platform/workers/index.js";
+} from "../../../../platform/roles/index.js";
+import {
+  discoverDomainSkills,
+  groupSkillsByTier,
+  readDomainSkill,
+} from "../../../../platform/skills/loader.js";
+import { matchDomainStyleSkills } from "../../../../platform/skills/resolver.js";
+import "../../../../resources/src/index.js";
+import "../resourceSubscription.js";
+import "../roleProfiles.js";
 import { registerGameDomainExtensions } from "../extensions.js";
 import {
   GameDomainAdapter,
@@ -146,7 +153,10 @@ export function createGameHandlers(options: GameServerOptions) {
     // Allow isolated temp-dir tests without any registry file to start cleanly.
   }
 
-  const skillsRoots = [path.join(repoRoot, "domains/game/skills")];
+  const skillsRoots = [
+    path.join(repoRoot, "domains/game/skills/domain"),
+    path.join(repoRoot, "domains/game/skills/styles"),
+  ];
   fs.mkdirSync(dataRoot, { recursive: true });
   const store = new PlatformStore(dataRoot);
   const projectRoots = new ProjectRootRegistry(dataRoot);
@@ -310,9 +320,29 @@ export function createGameHandlers(options: GameServerOptions) {
     game_skills: async (args) => {
       const action = String(args.action ?? "list");
       if (action === "list") {
+        const all = discoverDomainSkills(skillsRoots).filter((s) => !isSkillDisabled(s.id));
+        const grouped = groupSkillsByTier(all);
+        const tier = typeof args.tier === "string" ? args.tier : undefined;
+        const skills = tier ? all.filter((s) => s.tier === tier) : all;
+        const styleMatch =
+          typeof args.matchBrief === "string" && args.matchBrief.trim()
+            ? matchDomainStyleSkills({
+                repoRoot,
+                domain: "game",
+                taskText: args.matchBrief,
+                skillSearchRoots: ["domains/game/skills/styles"],
+              })
+            : undefined;
         return {
           data: {
-            skills: discoverDomainSkills(skillsRoots).filter((s) => !isSkillDisabled(s.id)),
+            skills,
+            skillGroups: {
+              role: grouped.role.map((s) => s.id),
+              domain: grouped.domain.map((s) => s.id),
+              style: grouped.style.map((s) => s.id),
+              platform: grouped.platform.map((s) => s.id),
+            },
+            ...(styleMatch ? { styleMatch } : {}),
           },
         };
       }
@@ -348,7 +378,24 @@ export function createGameHandlers(options: GameServerOptions) {
           repoRoot,
           configPath: explicitCustomConfigPath,
         });
-        return { data: { ...saved, richnessAudit, roleExecutionRoster } };
+        const gate = defaultBrainGatePort.evaluateProposalGate({
+          bundleId: saved.id,
+          availableOptionIds: bundle.proposals.map((p) => p.id),
+        });
+        return {
+          data: {
+            ...saved,
+            richnessAudit,
+            roleExecutionRoster,
+            proposalGate: {
+              status: gate.status,
+              requiresUserConfirmation: gate.status === "awaiting_user_selection",
+              bundleId: saved.id,
+              optionIds: bundle.proposals.map((p) => p.id),
+              message: gate.message,
+            },
+          },
+        };
       }
       if (action === "get") {
         const found = store.getProposalBundle(String(args.bundleId ?? ""));
@@ -366,25 +413,43 @@ export function createGameHandlers(options: GameServerOptions) {
         };
       }
       if (action === "select") {
+        const selected = store.selectProposalOption(
+          String(args.bundleId ?? ""),
+          String(args.selectedProposalId ?? ""),
+          { notes: typeof args.notes === "string" ? args.notes : undefined },
+        );
+        const gate = defaultBrainGatePort.evaluateProposalGate({
+          bundleId: selected.id,
+          selectedOptionId: selected.selectedProposalId,
+          availableOptionIds: selected.bundle.proposals.map((p) => p.id),
+        });
         return {
-          data: store.selectProposalOption(
-            String(args.bundleId ?? ""),
-            String(args.selectedProposalId ?? ""),
-            { notes: typeof args.notes === "string" ? args.notes : undefined },
-          ),
+          data: {
+            ...selected,
+            proposalGate: {
+              status: gate.status,
+              requiresUserConfirmation: false,
+              bundleId: selected.id,
+              selectedProposalId: selected.selectedProposalId,
+              message: gate.message,
+            },
+          },
         };
       }
       if (action === "dispatch_director") {
-        const directorResult = await dispatchPlatformDirector({
+        const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
+        const directorResult = await defaultDirectorRolePort.dispatch({
           repoRoot,
           dataRoot,
           projectId: String(args.projectId ?? "game-default"),
           domain: "game",
-          mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
+          mode: directorMode,
           brief: String(args.brief ?? args.notes ?? ""),
           entryMode:
             typeof args.entryMode === "string"
-              ? (args.entryMode as Parameters<typeof dispatchPlatformDirector>[0]["entryMode"])
+              ? (args.entryMode as Parameters<
+                  typeof defaultDirectorRolePort.dispatch
+                >[0]["entryMode"])
               : undefined,
           userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
           contextFiles:
@@ -400,11 +465,37 @@ export function createGameHandlers(options: GameServerOptions) {
           effort: typeof args.effort === "string" ? args.effort : undefined,
           skills: Array.isArray(args.skills)
             ? args.skills.filter((s): s is string => typeof s === "string")
-            : ["game-godot-4"],
-          skillSearchRoots: ["host/skills", "domains/game/skills"],
+            : undefined,
+          styleSkills: Array.isArray(args.styleSkills)
+            ? args.styleSkills.filter((s): s is string => typeof s === "string")
+            : undefined,
+          skillSearchRoots: [
+            "host/skills",
+            "domains/game/skills/domain",
+            "domains/game/skills/styles",
+          ],
           dryRun: args.dryRun === true,
         });
-        return { data: directorResult };
+        const gate =
+          directorMode === "ideation"
+            ? defaultBrainGatePort.evaluateProposalGate({
+                availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
+              })
+            : undefined;
+        return {
+          data: {
+            ...directorResult,
+            ...(gate
+              ? {
+                  proposalGate: {
+                    status: gate.status,
+                    requiresUserConfirmation: gate.status === "awaiting_user_selection",
+                    message: gate.message,
+                  },
+                }
+              : {}),
+          },
+        };
       }
       throw new Error(`Unknown game_ideation action '${action}'`);
     },
@@ -789,7 +880,7 @@ export function createGameHandlers(options: GameServerOptions) {
         ]
           .filter(Boolean)
           .join("\n");
-        const reviewResult = await dispatchPlatformVisualReview({
+        const reviewResult = await defaultVisualReviewerRolePort.review({
           repoRoot,
           dataRoot,
           evidence,
@@ -797,8 +888,17 @@ export function createGameHandlers(options: GameServerOptions) {
           executorId: typeof args.executorId === "string" ? args.executorId : undefined,
           model: typeof args.model === "string" ? args.model : undefined,
           effort: typeof args.effort === "string" ? args.effort : undefined,
-          skills: ["visual-qc-review", "game-godot-4"],
-          skillSearchRoots: ["host/skills", "domains/game/skills"],
+          skills: Array.isArray(args.skills)
+            ? args.skills.filter((s): s is string => typeof s === "string")
+            : undefined,
+          styleSkills: Array.isArray(args.styleSkills)
+            ? args.styleSkills.filter((s): s is string => typeof s === "string")
+            : undefined,
+          skillSearchRoots: [
+            "host/skills",
+            "domains/game/skills/domain",
+            "domains/game/skills/styles",
+          ],
           dryRun: args.dryRun === true,
         });
         if (resolvedRoot && reviewResult.report && args.dryRun !== true) {
@@ -1167,11 +1267,13 @@ export function createGameMcpServer(options: GameServerOptions) {
   );
   register(
     "game_skills",
-    "List or read Godot 4 SKILL.md and references.",
+    "List, match on-demand style skills, or read Godot 4 SKILL.md and references.",
     z.object({
       action: z.enum(["list", "read"]).default("list"),
       skillId: z.string().optional(),
       subPath: z.string().optional(),
+      tier: z.enum(["role", "domain", "style", "platform"]).optional(),
+      matchBrief: z.string().optional(),
     }),
   );
   register(
@@ -1198,6 +1300,7 @@ export function createGameMcpServer(options: GameServerOptions) {
       model: z.string().optional(),
       effort: z.string().optional(),
       skills: z.array(z.string()).optional(),
+      styleSkills: z.array(z.string()).optional(),
       dryRun: z.boolean().optional(),
     }),
   );

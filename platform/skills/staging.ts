@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PlatformPathError, resolveContainedPlatformPath } from "../core/paths.js";
+import { discoverDomainSkills } from "./loader.js";
 
 export interface SkillCatalogEntryLike {
   id: string;
@@ -116,6 +117,16 @@ export function resolveSafeSkillSource(options: {
       const candidate = resolveContainedPlatformPath(rootDir, `${safeName}/SKILL.md`);
       if (fs.lstatSync(candidate, { throwIfNoEntry: false })?.isFile()) {
         return { source: candidate, origin: "search_root" };
+      }
+      // Also resolve skills nested inside structured subdirs (roles/*, workflows/*, styles/*)
+      const nested = discoverDomainSkills([rootDir]).find(
+        (entry) => entry.id === safeName || entry.name === safeName,
+      );
+      if (nested && fs.lstatSync(nested.skillFile, { throwIfNoEntry: false })?.isFile()) {
+        const nestedRel = path.relative(repoRoot, nested.skillFile);
+        if (!nestedRel.startsWith("..") && !path.isAbsolute(nestedRel)) {
+          return { source: nested.skillFile, origin: "search_root" };
+        }
       }
     } catch {
       // Skip invalid search roots.

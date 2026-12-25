@@ -3,14 +3,14 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaHandlers } from "../../domains/media/src/mcp/server.js";
-import { buildReplicationDraft } from "../../domains/media/src/shared/replicationDraft.js";
+import { createMediaHandlers } from "../../domains/video/src/mcp/server.js";
+import { buildReplicationDraft } from "../../domains/video/src/shared/replicationDraft.js";
 import {
   buildDiffusionProviderRoster,
   resolveEffectiveDiffusionParams,
-} from "../../domains/media/src/video-diffusion/diffusionDefaults.js";
-import { DiffusionJobLedger } from "../../domains/media/src/video-diffusion/jobLedger.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/diffusionDefaults.js";
+import { DiffusionJobLedger } from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   DiffusionDefaultsStore,
   readDiffusionDefaults,

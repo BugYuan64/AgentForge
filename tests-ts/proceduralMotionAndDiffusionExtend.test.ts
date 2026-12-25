@@ -3,17 +3,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaHandlers } from "../domains/media/src/mcp/server.js";
-import { StoryboardSchema } from "../domains/media/src/shared/contracts/project.js";
+import { createMediaHandlers } from "../domains/video/src/mcp/server.js";
+import { StoryboardSchema } from "../domains/video/src/shared/contracts/project.js";
 import {
   concatSeamlessVideoClipsAsset,
   speedRampVideoAsset,
-} from "../domains/media/src/shared/mediaEdit.js";
+} from "../domains/video/src/shared/mediaEdit.js";
 import {
   recommendDiffusionExecutionMode,
   storyboardToVideoPromptSpec,
-} from "../domains/media/src/shared/promptBridge.js";
-import { writeCustomShot } from "../domains/media/src/video-code/customShotSandbox.js";
+} from "../domains/video/src/shared/promptBridge.js";
+import { writeCustomShot } from "../domains/video/src/video-code/customShotSandbox.js";
 
 const REPO_ROOT = path.resolve(".");
 const tempDirs: string[] = [];

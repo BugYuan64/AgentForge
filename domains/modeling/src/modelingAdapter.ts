@@ -25,7 +25,7 @@ import {
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../platform/core/workspaceRegistry.js";
-import { withRenderLock } from "../../../platform/workers/renderLock.js";
+import { withRenderLock } from "../../../platform/roles/shared/renderLock.js";
 import { smokeVerifyBlenderScene } from "./blenderWorker.js";
 import "./drivers/index.js";
 import { findModelingPreset, resolveModelingPresetFile } from "./modelingPresets.js";

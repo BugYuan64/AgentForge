@@ -642,6 +642,9 @@ export const ModelingTargetDeliverySchema = z.enum([
   "godot_game",
   "blender_still",
   "blender_turntable",
+  "blender_animation_video",
+  "clay_vs_render_video",
+  "interactive_html_showcase",
   "cad_print",
 ]);
 export type ModelingTargetDelivery = z.infer<typeof ModelingTargetDeliverySchema>;
@@ -652,14 +655,55 @@ export const ModelingOutputFormatSchema = z.enum([
   "blend",
   "png_still",
   "png_turntable",
+  "mp4_video",
+  "mp4_clay_vs_render",
+  "html_showcase",
 ]);
 export type ModelingOutputFormat = z.infer<typeof ModelingOutputFormatSchema>;
+
+export const ModelingAssetRouteSchema = z.enum([
+  "cad_sculta",
+  "procedural_bpy",
+  "hybrid_gen3d_plus_blender",
+  "imported_asset_kitbash",
+]);
+export type ModelingAssetRoute = z.infer<typeof ModelingAssetRouteSchema>;
+
+export const ModelingAnimationPlanSchema = z.object({
+  durationSec: z.number().positive().max(600).optional(),
+  fps: z.number().int().min(12).max(120).optional(),
+  frameStart: z.number().int().min(0).optional(),
+  frameEnd: z.number().int().min(1).optional(),
+  cameraMotion: z.string().max(320).optional(),
+  subjectActions: z.array(z.string().min(1).max(200)).max(12).optional(),
+  windOrPhysics: z.string().max(240).optional(),
+});
+export type ModelingAnimationPlan = z.infer<typeof ModelingAnimationPlanSchema>;
+
+export const ModelingClayVsRenderSpecSchema = z.object({
+  mode: z.enum(["hard_cut", "wipe", "diagonal", "side_by_side"]).default("hard_cut"),
+  clayDurationSec: z.number().positive().max(300).optional(),
+  beautyDurationSec: z.number().positive().max(300).optional(),
+  flatClayWater: z.boolean().optional(),
+});
+export type ModelingClayVsRenderSpec = z.infer<typeof ModelingClayVsRenderSpecSchema>;
+
+export const ModelingBakePolicySchema = z.object({
+  required: z.boolean().default(false),
+  resolution: z.number().int().positive().max(8192).optional(),
+  maps: z
+    .array(z.enum(["baseColor", "normal", "roughness", "metallic", "ao"]))
+    .max(5)
+    .optional(),
+});
+export type ModelingBakePolicy = z.infer<typeof ModelingBakePolicySchema>;
 
 export const ModelingPromptSpecSchema = z.object({
   domain: z.literal("modeling"),
   title: z.string().max(120).optional(),
   purposeMode: ModelingPurposeModeSchema.optional(),
   targetDelivery: ModelingTargetDeliverySchema.optional(),
+  assetRoute: ModelingAssetRouteSchema.optional(),
   subjectTruth: z.string().min(1).max(1600),
   structureKind: z
     .enum(["hard_surface", "organic", "architectural", "assembly"])
@@ -677,6 +721,7 @@ export const ModelingPromptSpecSchema = z.object({
   materials: z.array(z.string().min(1).max(120)).max(16).default([]),
   pbrMaterialSpecs: z.array(z.string().min(1).max(200)).max(16).optional(),
   uvPolicy: z.string().max(240).optional(),
+  bakePolicy: ModelingBakePolicySchema.optional(),
   textureResolutionBudget: z.number().int().positive().max(8192).optional(),
   views: z
     .array(z.enum(["front", "side", "back", "top", "three_quarter", "exploded"]))
@@ -685,8 +730,10 @@ export const ModelingPromptSpecSchema = z.object({
   polycountBudget: z.number().int().positive().max(10_000_000).optional(),
   lodLevels: z.array(z.number().int().positive().max(10)).max(5).optional(),
   rigAndAnimation: z.string().max(320).optional(),
+  animationPlan: ModelingAnimationPlanSchema.optional(),
+  clayVsRenderSpec: ModelingClayVsRenderSpecSchema.optional(),
   collisionShape: z.enum(["none", "box", "sphere", "capsule", "convex", "trimesh"]).optional(),
-  outputFormats: z.array(ModelingOutputFormatSchema).max(5).optional(),
+  outputFormats: z.array(ModelingOutputFormatSchema).max(8).optional(),
   lightingMood: z.string().max(240).optional(),
   lookdevLighting: z.string().max(400).optional(),
   references: z.array(PromptRefInputSchema).max(12).default([]),
@@ -783,8 +830,12 @@ export const ExecutionTokensSchema = z.object({
   forBlender: z.object({
     colorManagement: z.string().max(240).optional(),
     bsdfGuidance: z.array(z.string().min(1).max(240)).max(16).default([]),
-    lightingSetup: z.string().max(360).optional(),
+    lightingSetup: z.string().max(800).optional(),
     compositorLook: z.string().max(260).optional(),
+    assetRoute: z.string().max(120).optional(),
+    animationPlan: z.string().max(480).optional(),
+    clayVsRender: z.string().max(320).optional(),
+    bakePolicy: z.string().max(320).optional(),
   }),
   forGodot: z.object({
     worldEnvironment: z.string().max(280).optional(),
@@ -800,7 +851,7 @@ export const ExecutionTokensSchema = z.object({
     numericEconomy: z.array(z.string().min(1).max(180)).max(16).optional(),
     semanticColorPairs: z.array(z.string().min(1).max(120)).max(16).optional(),
   }),
-  forVisualReviewer: z.array(z.string().min(1).max(240)).max(12).default([]),
+  forVisualReviewer: z.array(z.string().min(1).max(320)).max(20).default([]),
 });
 export type ExecutionTokens = z.infer<typeof ExecutionTokensSchema>;
 

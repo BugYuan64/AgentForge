@@ -34,7 +34,14 @@ export const PlatformSlotRoleSchema = z
   );
 export type PlatformSlotRole = (typeof BUILTIN_CORE_SLOT_ROLES)[number] | (string & {});
 
-export const PlatformExpertDomainSchema = z.enum(["media", "modeling", "game", "cross_domain"]);
+export const PlatformExpertDomainSchema = z.enum([
+  "image",
+  "video",
+  "media",
+  "modeling",
+  "game",
+  "cross_domain",
+]);
 export type PlatformExpertDomain = z.infer<typeof PlatformExpertDomainSchema>;
 
 export const WorkerRoleSlotDescriptorSchema = z.object({
@@ -291,6 +298,9 @@ export const VisualEvidenceImageSchema = z.object({
       "turnaround",
       "closeup",
       "game_capture",
+      "reference_anchor",
+      "clay_vs_render",
+      "webgl_preview",
       "other",
     ])
     .default("other"),
@@ -303,6 +313,7 @@ export const PlatformVisualEvidenceBundleSchema = z.object({
   round: z.number().int().min(1).default(1),
   contentHash: z.string().min(8).max(64).optional(),
   evidenceImages: z.array(VisualEvidenceImageSchema).max(32).default([]),
+  referenceImagePaths: z.array(z.string().min(1).max(600)).max(12).optional(),
   machineChecksSummary: z.string().max(2400).optional(),
   qcPassed: z.boolean().optional(),
   graphicalSessionAvailable: z.boolean().optional(),
@@ -342,6 +353,16 @@ export const PlatformAestheticScorecardSchema = z.object({
 });
 export type PlatformAestheticScorecard = z.infer<typeof PlatformAestheticScorecardSchema>;
 
+export const PlatformModelingScorecardSchema = z.object({
+  geometryCraft: z.number().min(0).max(10),
+  referenceFidelity: z.number().min(0).max(10),
+  opticalSharpness: z.number().min(0).max(10),
+  materialLighting: z.number().min(0).max(10),
+  groundingCleanEdges: z.number().min(0).max(10),
+  deliveryParity: z.number().min(0).max(10),
+});
+export type PlatformModelingScorecard = z.infer<typeof PlatformModelingScorecardSchema>;
+
 export const PlatformVisualReviewReportSchema = z.object({
   reviewId: z.string().min(1),
   domain: PlatformExpertDomainSchema,
@@ -352,6 +373,7 @@ export const PlatformVisualReviewReportSchema = z.object({
   multimodalVerified: z.boolean(),
   verdict: PlatformVisualReviewVerdictSchema,
   aestheticScorecard: PlatformAestheticScorecardSchema.optional(),
+  modelingScorecard: PlatformModelingScorecardSchema.optional(),
   summary: z.string().min(1).max(800),
   styleFidelityFindings: z.array(z.string().min(1).max(280)).max(16).default([]),
   issues: z.array(PlatformVisualReviewIssueSchema).default([]),

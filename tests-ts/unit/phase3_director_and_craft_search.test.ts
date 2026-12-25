@@ -6,12 +6,12 @@ import {
   type Shot,
   type Storyboard,
   StoryboardSchema,
-} from "../../domains/media/src/shared/contracts/project.js";
-import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
-import { searchResourceLibrary } from "../../domains/media/src/shared/resourceLibrary.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { buildRolePrompt } from "../../domains/media/src/workers/executors/apiAdapter.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/shared/contracts/project.js";
+import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
+import { searchResourceLibrary } from "../../domains/video/src/shared/resourceLibrary.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { buildRolePrompt } from "../../domains/video/src/workers/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 import { CreativeProposalBundleSchema } from "../../platform/contracts/proposals.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -198,7 +198,7 @@ describe("craft-only resource library search", () => {
   it("projects craft fields and preserves search filters, source, and requested previews", () => {
     const root = fixtureRoot();
     const relativeDir = "3d-modeling/02-methalox-engine-tour";
-    const projectDir = path.join(root, "domains/media/presets/library", relativeDir);
+    const projectDir = path.join(root, "domains/video/presets/library", relativeDir);
     const craft = {
       whyItShines: ["Staggered reveals make dense assemblies legible"],
       moduleMap: [{ module: "Camera", role: "Frames the assembly", files: ["source/index.html"] }],
@@ -222,7 +222,7 @@ describe("craft-only resource library search", () => {
     };
     writeFixture(
       root,
-      "domains/media/presets/library/catalog.json",
+      "domains/video/presets/library/catalog.json",
       JSON.stringify({ projects: [project] }),
     );
     const readme = "# Assembly pacing";

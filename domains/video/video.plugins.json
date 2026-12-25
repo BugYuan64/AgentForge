@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "domain": "media",
+  "pools": {
+    "imageProviders": [
+      {
+        "id": "external-brain-image-gen",
+        "name": "External Brain Built-in Image Model (Default)",
+        "kind": "external_brain_agent",
+        "enabled": true,
+        "isDefault": true,
+        "timeoutSec": 120,
+        "notes": "Delegates image generation to external Brain and imports via reference_manage(action='import')."
+      },
+      {
+        "id": "agy-image",
+        "name": "Antigravity CLI Image Generator",
+        "kind": "agy_cli",
+        "enabled": true,
+        "command": "agy",
+        "args": [],
+        "timeoutSec": 360
+      },
+      {
+        "id": "codex-image",
+        "name": "Codex CLI Built-in Image Generator",
+        "kind": "codex_cli",
+        "enabled": false,
+        "command": "codex",
+        "args": [],
+        "timeoutSec": 600
+      },
+      {
+        "id": "comfyui-mcp",
+        "name": "ComfyUI CLI + MCP Image Generator",
+        "kind": "mcp_tool",
+        "enabled": false,
+        "transport": "stdio",
+        "command": "uvx",
+        "args": [
+          "comfy-mcp"
+        ],
+        "env": {
+          "DO_NOT_TRACK": "1"
+        },
+        "mcpToolName": "generate_image",
+        "timeoutSec": 120
+      }
+    ],
+    "videoProviders": [
+      {
+        "id": "kling-cli",
+        "name": "Kling AI Official CLI (kling-plugin)",
+        "kind": "cli_agent",
+        "enabled": false,
+        "modes": [
+          "t2v",
+          "i2v",
+          "first_last",
+          "full_ref"
+        ],
+        "command": "kling-plugin",
+        "args": [],
+        "timeoutSec": 600,
+        "notes": "OAuth login via 'kling-plugin login'. Never read ~/.kling/.credentials."
+      },
+      {
+        "id": "comfyui-video-mcp",
+        "name": "ComfyUI Video Workflow MCP",
+        "kind": "mcp_tool",
+        "enabled": false,
+        "modes": [
+          "t2v",
+          "i2v",
+          "first_last"
+        ],
+        "transport": "stdio",
+        "command": "uvx",
+        "args": [
+          "comfy-mcp"
+        ],
+        "env": {
+          "DO_NOT_TRACK": "1"
+        },
+        "mcpToolName": "run_workflow",
+        "timeoutSec": 600
+      }
+    ],
+    "browserCapture": [
+      {
+        "id": "chromium",
+        "name": "Chromium / Chrome Browser Runtime",
+        "enabled": true,
+        "args": []
+      }
+    ],
+    "audioTools": [
+      {
+        "id": "edge-tts",
+        "name": "Edge-TTS CLI",
+        "enabled": true,
+        "command": "edge-tts"
+      },
+      {
+        "id": "kokoro-local",
+        "name": "Kokoro Local Neural TTS",
+        "enabled": false,
+        "command": "python",
+        "args": [
+          "domains/video/tools/kokoro_tts.py"
+        ]
+      },
+      {
+        "id": "openai-tts",
+        "name": "OpenAI-Compatible Cloud TTS",
+        "enabled": false
+      }
+    ],
+    "mediaTools": [
+      {
+        "id": "ffmpeg",
+        "name": "FFmpeg",
+        "enabled": true,
+        "command": "ffmpeg"
+      },
+      {
+        "id": "ffprobe",
+        "name": "FFprobe",
+        "enabled": true,
+        "command": "ffprobe"
+      },
+      {
+        "id": "manim",
+        "name": "Manim",
+        "enabled": false,
+        "command": "manim"
+      }
+    ],
+    "engines": [
+      {
+        "id": "remotion-core",
+        "name": "Remotion Core",
+        "enabled": true
+      },
+      {
+        "id": "animation-primitives",
+        "name": "Animation Primitives",
+        "enabled": true
+      },
+      {
+        "id": "remotion-motion-ecosystem",
+        "name": "Remotion Motion Ecosystem",
+        "enabled": true
+      },
+      {
+        "id": "lucide-icons",
+        "name": "Lucide Icons",
+        "enabled": true
+      },
+      {
+        "id": "remotion-three-3d",
+        "name": "Remotion Three.js 3D",
+        "enabled": true
+      }
+    ]
+  },
+  "assetPacks": [
+    {
+      "id": "builtin-production-presets",
+      "name": "Built-in Media Production Presets",
+      "enabled": true,
+      "rootPath": "domains/video/presets",
+      "categories": [
+        "*"
+      ],
+      "priority": 100
+    },
+    {
+      "id": "builtin-library-top40",
+      "name": "Curated Showcase Library (Top 40)",
+      "enabled": true,
+      "rootPath": "domains/video/presets/library",
+      "categories": [
+        "library"
+      ],
+      "priority": 100
+    }
+  ]
+}

@@ -100,6 +100,39 @@ def scan_deprecated_apis(source: str, tree: ast.AST):
                             "Guard with hasattr(scene, 'compositing_node_group') or call blender_helper.setup_compositor_glare(scene).",
                         )
 
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            number = None
+            if isinstance(value, ast.Constant) and type(value.value) in (int, float):
+                number = value.value
+            elif (
+                isinstance(value, ast.UnaryOp)
+                and isinstance(value.op, (ast.UAdd, ast.USub))
+                and isinstance(value.operand, ast.Constant)
+                and type(value.operand.value) in (int, float)
+            ):
+                number = -value.operand.value if isinstance(value.op, ast.USub) else value.operand.value
+            for target in targets:
+                if not isinstance(target, ast.Attribute):
+                    continue
+                if target.attr == "parametrization" and isinstance(value, ast.Constant) and value.value == "DIRECT_COLORING":
+                    add_issue(
+                        "BLENDER_53_HAIR_BSDF_DIRECT_COLORING",
+                        "info" if guarded else "error",
+                        node.lineno,
+                        "DIRECT_COLORING is no longer a Hair BSDF parametrization in Blender 5.3+.",
+                        "Use COLOR for direct coloring. The supported values are ABSORPTION, MELANIN, and COLOR.",
+                    )
+                elif target.attr == "aperture_fstop" and number is not None and number < 2.8:
+                    add_issue(
+                        "OPTICS_EXCESSIVE_SHALLOW_DOF",
+                        "info" if guarded else "warning",
+                        node.lineno,
+                        "An aperture below f/2.8 can obscure hero geometry and details with shallow depth of field.",
+                        "Use f/2.8 or higher and check focus across the hero geometry.",
+                    )
+
         if isinstance(node, ast.Attribute):
             if node.attr == "fcurves" and (
                 (isinstance(node.value, ast.Name) and "action" in node.value.id.lower())
@@ -122,6 +155,14 @@ def scan_deprecated_apis(source: str, tree: ast.AST):
                         f"Legacy importer bpy.ops.{parent_attr}.{node.attr} was removed in Blender 4+.",
                         f"Use bpy.ops.wm.{node.attr}_import() instead.",
                     )
+            elif node.attr == "child_nbr":
+                add_issue(
+                    "BLENDER_5_HAIR_PARTICLE_CHILD_NBR",
+                    "info" if guarded else "error",
+                    node.lineno,
+                    "The hair particle child_nbr attribute was renamed in Blender 5.x.",
+                    "Use child_percent or guard the legacy attribute for older Blender versions.",
+                )
 
         for child in ast.iter_child_nodes(node):
             visit(child, guarded)
@@ -376,9 +417,22 @@ def inspect_png_image(image_path: str):
 
     mean_luma = sum(lumas) / len(lumas)
     std_luma = (sum((v - mean_luma) ** 2 for v in lumas) / len(lumas)) ** 0.5
+    grid_width = (width + step_x - 1) // step_x
+    grid_height = len(lumas) // grid_width
+    center_laplacian = 0.0
+    center_samples = 0
+    for y in range(max(1, grid_height // 4), min(grid_height - 1, 3 * grid_height // 4)):
+        for x in range(max(1, grid_width // 4), min(grid_width - 1, 3 * grid_width // 4)):
+            i = y * grid_width + x
+            center_laplacian += abs(
+                4 * lumas[i] - lumas[i - 1] - lumas[i + 1]
+                - lumas[i - grid_width] - lumas[i + grid_width]
+            )
+            center_samples += 1
     trans_ratio = transparent_count / len(lumas)
     result["meanLuma"] = round(mean_luma, 2)
     result["lumaStdDev"] = round(std_luma, 2)
+    result["centerSharpness"] = round(center_laplacian / max(1, center_samples), 2)
     result["transparentRatio"] = round(trans_ratio, 4)
     result["isAllTransparent"] = trans_ratio >= 0.99
     result["isNearBlack"] = not result["isAllTransparent"] and mean_luma < 6.0 and std_luma < 5.0

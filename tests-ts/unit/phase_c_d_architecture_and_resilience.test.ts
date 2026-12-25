@@ -6,8 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { verifyDraftFinalConsistency } from "../../domains/media/src/shared/clipVerify.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { verifyDraftFinalConsistency } from "../../domains/video/src/shared/clipVerify.js";
 import {
   BeatIntentSchema,
   PluginRegistryConfigSchema,
@@ -16,42 +16,42 @@ import {
   StoryboardSchema,
   StyleBibleSchema,
   VisualDriverSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
-import { sha256File } from "../../domains/media/src/shared/hash.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
+import { sha256File } from "../../domains/video/src/shared/hash.js";
 import {
   buildDefaultAssetPacks,
   resolveRuntimeToolCommand,
-} from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
 import {
   compilePromptBlueprint,
   findBareIndexReferences as mediaFindBareIndex,
   hasAntiLeakageClause as mediaHasAntiLeakage,
   registerPromptSubCompilers,
   resetPromptSubCompilers,
-} from "../../domains/media/src/shared/promptCompiler/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { runBatchRender } from "../../domains/media/src/video-code/batch.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import type { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { compileCinematicMotionBlueprint } from "../../domains/media/src/video-diffusion/cinematicMotion.js";
+} from "../../domains/video/src/shared/promptCompiler/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { runBatchRender } from "../../domains/video/src/video-code/batch.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import type { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { compileCinematicMotionBlueprint } from "../../domains/video/src/video-diffusion/cinematicMotion.js";
 import {
   assertDiffusionBudget,
   executeWithDiffusionResilience,
-} from "../../domains/media/src/video-diffusion/diffusionService.js";
-import { DiffusionJobLedger, hashText } from "../../domains/media/src/video-diffusion/jobLedger.js";
-import { VideoDiffusionDomainAdapter } from "../../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
+} from "../../domains/video/src/video-diffusion/diffusionService.js";
+import { DiffusionJobLedger, hashText } from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { VideoDiffusionDomainAdapter } from "../../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
 import {
   BUILT_IN_VIDEO_PROVIDER_TEMPLATES,
   VIDEO_DIFFUSION_CAPABILITY,
-} from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   classifyVideoProviderFailure,
   createDefaultVideoGenProviderRegistry,
   queryKlingTaskStatus,
   queryKlingWhoAmI,
   VideoGenExecutionError,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import {
   CreationProjectSchema,
   PlanTaskRecordSchema,
@@ -252,7 +252,7 @@ describe("Phase C — Schema unification, shared linter, Track B completeness, m
         repoRoot: detachedRoot,
         methodologyPackDir: path.join(
           repoRoot,
-          "domains/media/presets/methodology-packs/cinematic-motion",
+          "domains/video/presets/methodology-packs/cinematic-motion",
         ),
       },
     );
@@ -831,7 +831,7 @@ describe("Phase D — Error classification, who_am_i, poll, breaker, budgets, DA
     fs.writeFileSync(
       workerScript,
       `
-      import { DiffusionJobLedger, hashText } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "domains/media/src/video-diffusion/jobLedger.ts")).href)};
+      import { DiffusionJobLedger, hashText } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "domains/video/src/video-diffusion/jobLedger.ts")).href)};
       const [dir, prefix, countStr] = process.argv.slice(2);
       const ledger = new DiffusionJobLedger(dir);
       const count = Number(countStr);

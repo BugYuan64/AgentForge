@@ -1,32 +1,32 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import type { AssetPackPlugin } from "../../domains/media/src/shared/contracts/index.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import type { AssetPackPlugin } from "../../domains/video/src/shared/contracts/index.js";
 import {
   buildDefaultAssetPacks,
   loadOrCreatePluginRegistry,
   patchPluginRegistry,
   resetActiveAssetPacks,
   savePluginRegistry,
-} from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/pluginRegistry.js";
 import {
   findPreset,
   loadPresets,
   type PresetSource,
   presetInventory,
   searchPresets,
-} from "../../domains/media/src/shared/presetCatalog.js";
+} from "../../domains/video/src/shared/presetCatalog.js";
 import {
   importLibraryAsset,
   resolvePresetPreviewFile,
   searchResourceLibrary,
-} from "../../domains/media/src/shared/resourceLibrary.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/resourceLibrary.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { createStandaloneWorkerMcpServer } from "../../platform/mcp/workerCli.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -139,13 +139,13 @@ describe("local plugin registry overrides", () => {
       {
         id: "builtin-production-presets",
         priority: 175,
-        rootPath: "domains/media/presets",
+        rootPath: "domains/video/presets",
         enabled: true,
       },
       {
         id: "builtin-methodology-packs",
         priority: 50,
-        rootPath: "domains/media/presets/methodology-packs",
+        rootPath: "domains/video/presets/methodology-packs",
         enabled: false,
       },
     ]);
@@ -266,7 +266,7 @@ function assetPackFixture() {
   writeCatalog(path.join(root, "domains", "modeling", "presets", "models"), "models", [
     { id: "builtin-model", relativePath: "builtin.glb" },
   ]);
-  writeJson(path.join(root, "domains", "media", "presets", "library", "catalog.json"), {
+  writeJson(path.join(root, "domains", "video", "presets", "library", "catalog.json"), {
     projects: [{ id: "builtin-project", title: "Built-in fixture project" }],
   });
 
@@ -572,10 +572,18 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       /(?:[A-Za-z]:[/\\]Users[/\\][^/\\\s"']+|\/Users\/[^/\s"']+|\/home\/[^/\s"']+|file:\/\/\/[A-Za-z]:\/|\.local\/media-tools)/;
     const skillRoots = [
       "host/skills",
-      "domains/modeling/skills",
-      "domains/game/skills",
-      "domains/media/skills/builtin",
-      "domains/media/skills/styles",
+      "host/skills/roles/brain",
+      "host/skills/roles/director",
+      "host/skills/roles/visual-reviewer",
+      "host/skills/roles/worker",
+      "domains/image/skills/domain",
+      "domains/image/skills/styles",
+      "domains/video/skills/domain",
+      "domains/video/skills/styles",
+      "domains/modeling/skills/domain",
+      "domains/modeling/skills/styles",
+      "domains/game/skills/domain",
+      "domains/game/skills/styles",
     ];
     const trackedFiles = [
       path.join(repoRoot, "agentforge.plugins.json"),

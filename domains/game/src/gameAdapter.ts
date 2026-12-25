@@ -22,7 +22,7 @@ import type {
 import { sha256Buffer } from "../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../platform/core/workspaceRegistry.js";
-import { dispatchPlatformVisualReview } from "../../../platform/orchestration/index.js";
+import { defaultVisualReviewerRolePort } from "../../../platform/roles/index.js";
 import {
   buildGodotProjectConfig,
   type GodotProjectPatch,
@@ -760,7 +760,7 @@ export class GameDomainAdapter implements DomainAdapter {
 
   private async visualReview(context: AdapterTaskContext, root: string, staging: string) {
     const latest = findLatestPersistedCaptures(root);
-    const review = await dispatchPlatformVisualReview({
+    const review = await defaultVisualReviewerRolePort.review({
       repoRoot: this.deps.repoRoot,
       dataRoot: this.deps.dataRoot,
       evidence: {
@@ -776,8 +776,7 @@ export class GameDomainAdapter implements DomainAdapter {
             )
           : [],
       },
-      skills: ["visual-qc-review", "game-godot-4"],
-      skillSearchRoots: ["host/skills", "domains/game/skills"],
+      skillSearchRoots: ["host/skills", "domains/game/skills/domain", "domains/game/skills/styles"],
       dryRun: context.task.parameters.dryRun === true,
     });
     const rel = "visual-review-report.json";

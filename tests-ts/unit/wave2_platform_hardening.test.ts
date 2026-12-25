@@ -2,35 +2,35 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMediaHandlers } from "../../domains/media/src/mcp/server.js";
+import { createMediaHandlers } from "../../domains/video/src/mcp/server.js";
 import {
   estimateTempoFromSamples,
   importLyricCaptionsAsset,
   parseLrcToCaptions,
   parseSrtToCaptions,
-} from "../../domains/media/src/shared/audio.js";
+} from "../../domains/video/src/shared/audio.js";
 import {
   type PluginRegistryConfig,
   PluginRegistryConfigSchema,
   StoryboardSchema,
   SubtitleCueSchema,
   TransitionTypeSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
+} from "../../domains/video/src/shared/contracts/index.js";
 import {
   executeReferenceGenerationNode,
   listDisabledImageApprovalCandidates,
-} from "../../domains/media/src/shared/reference.js";
-import { createDefaultTtsProviderRegistry } from "../../domains/media/src/shared/ttsRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { cleanupProjectBuild } from "../../domains/media/src/video-code/cleanup.js";
+} from "../../domains/video/src/shared/reference.js";
+import { createDefaultTtsProviderRegistry } from "../../domains/video/src/shared/ttsRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { cleanupProjectBuild } from "../../domains/video/src/video-code/cleanup.js";
 import {
   classifyShotMotionRisk,
   filterSpikesOutsideCutWindows,
-} from "../../domains/media/src/video-code/qc.js";
-import { validateDiffusionParamsForProvider } from "../../domains/media/src/video-diffusion/diffusionDefaults.js";
-import { resolveTargetVideoProvider } from "../../domains/media/src/video-diffusion/diffusionService.js";
-import { buildHttpVideoRequestPayload } from "../../domains/media/src/video-diffusion/httpVideoProvider.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-code/qc.js";
+import { validateDiffusionParamsForProvider } from "../../domains/video/src/video-diffusion/diffusionDefaults.js";
+import { resolveTargetVideoProvider } from "../../domains/video/src/video-diffusion/diffusionService.js";
+import { buildHttpVideoRequestPayload } from "../../domains/video/src/video-diffusion/httpVideoProvider.js";
+import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   buildApprovalRequiredHint,
   ResourceDisabledError,

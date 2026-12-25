@@ -23,6 +23,7 @@ export interface BlenderFramePixelCheck {
   meanLuma?: number;
   lumaStdDev?: number;
   transparentRatio?: number;
+  centerSharpness?: number;
   isNearBlack: boolean;
   isAllTransparent: boolean;
   warnings: string[];

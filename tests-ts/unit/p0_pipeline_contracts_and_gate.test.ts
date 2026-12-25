@@ -5,20 +5,20 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   BeatIntentSchema,
   ShotScaleSchema,
   StoryboardSchema,
   TransitionTypeSchema,
   VideoCategorySchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   containsJsxSyntax,
   writeSharedShotModule,
-} from "../../domains/media/src/video-code/customShotSandbox.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/video-code/customShotSandbox.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 import { formatMcpErrorEnvelope } from "../../platform/mcp/errorEnvelope.js";
 import { evaluateMetaPromptEnrichment, evaluatePromptGate } from "../../platform/prompt/index.js";
 

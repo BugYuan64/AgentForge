@@ -8,8 +8,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import { createGatewayMcpServer, type GatewayDomain } from "../../gateway/src/server.js";
 import {
   loadDomainSliceRegistry,
@@ -107,24 +107,34 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       const approxTokens = Math.round((schemaBytes + instructionsBytes) / 4);
       expect(approxTokens).toBeLessThanOrEqual(800);
 
-      // 1. Discover domains (media, modeling, game, control) without spawning children
+      // 1. Discover domains (image, video, modeling, game, control) without spawning children
       const listDomainsRes = await client.callTool({ name: "domain_discover", arguments: {} });
       const listJson = JSON.parse((listDomainsRes.content as Array<{ text: string }>)[0]!.text);
       expect(listJson.domains.map((d: { domain: string }) => d.domain)).toEqual([
-        "media",
+        "image",
+        "video",
         "modeling",
         "game",
         "control",
       ]);
       expect(spawnCount).toBe(0);
 
-      // 2. Discover tools inside media -> spawns once and caches warm child
+      // 2. Discover tools inside media alias -> canonicalizes to video, spawns once and caches warm child
       const mediaDisc = await client.callTool({
         name: "domain_discover",
         arguments: { domain: "media" },
       });
       const mediaDiscJson = JSON.parse((mediaDisc.content as Array<{ text: string }>)[0]!.text);
       expect(mediaDiscJson.toolCount).toBe(1);
+      expect(spawnCount).toBe(1);
+
+      // 2b. Discover tools inside canonical video -> reuses the exact same warm child without double-spawning!
+      const videoDisc = await client.callTool({
+        name: "domain_discover",
+        arguments: { domain: "video" },
+      });
+      const videoDiscJson = JSON.parse((videoDisc.content as Array<{ text: string }>)[0]!.text);
+      expect(videoDiscJson.toolCount).toBe(1);
       expect(spawnCount).toBe(1);
 
       // 3. Call tool -> reuses warm child AND forwards native inline ImageContent PNG verbatim!
@@ -170,7 +180,7 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       });
       const evictJson = JSON.parse((evictRes.content as Array<{ text: string }>)[0]!.text);
       expect(evictJson.evicted).toEqual(["control"]);
-      expect(gw.getActiveDomains()).toEqual(["media"]);
+      expect(gw.getActiveDomains()).toEqual(["video"]);
 
       // 6. Idle TTL evicts remaining warm child cleanly
       await new Promise((resolve) => setTimeout(resolve, 140));

@@ -1,6 +1,10 @@
 ---
 name: brain-worker-orchestration
 description: "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, or image work delegated to optional workers. Audit live models and maximum reasoning effort, assign disjoint work with lean built-in skills, and validate the integrated render before delivery."
+domain: host
+kind: role_core
+targetRoles: [brain]
+loadPolicy: on_demand
 ---
 
 # VideoCreator Brain and Worker Orchestration
@@ -34,10 +38,10 @@ All built-in executor adapters (`codex_cli`, `agy_cli`, `claude_cli`, `builtin_a
 
 ## 4. Lean built-in skill & asset selection
 
-- **Built-in pool only (1–3 skills per worker)**: Never flood workers with unrelated tracks or external host skill folders.
-  - Video, 3D & Game tracks: `product-promo`, `narrative-storytelling`, `ui-demo`, `tech-explainer`, `data-viz`, `motion-poster`, `marketing-batch`, `custom-shot-authoring`, `audio-tts-captions`, `diffusion-video-pipeline`, `3d-blender-modeling`, `3d-sculta-showcase`, `game-godot-4`, `visual-qc-review`.
-  - On-demand media craft styles (`domains/media/skills/styles/`, tagged `"style"`): `style-papercraft-3d`, `style-guofeng-craft-macro`, `style-craft-stopmotion-hybrid`.
-  - Structured prompt tracks: `diffusion-reference`, `visual-series-designer` (Track A), `cinematic-action-prompt` (Track B).
+- **Built-in 3-layer pool only (1–3 skills per worker)**: Never flood workers with unrelated tracks or external host skill folders.
+  - Role-core positioning (`host/skills/roles/{brain,director,visual-reviewer,worker}/`, always loaded per role): `role-brain-core`, `role-director-core`, `role-visual-reviewer-core`, `role-worker-core`.
+  - Style-neutral domain positioning & workflows (`domains/{image,video,modeling,game}/skills/domain/`): `<domain>-domain-orchestration`, `<domain>-director-workflow`, `<domain>-visual-review-rubric`, plus domain production guides (`image-generation-pipeline`, `image-precision-render`, `visual-series-designer`, `product-promo`, `narrative-storytelling`, `ui-demo`, `tech-explainer`, `data-viz`, `motion-poster`, `marketing-batch`, `music-beat-mv`, `custom-shot-authoring`, `audio-tts-captions`, `diffusion-reference`, `diffusion-video-pipeline`, `cinematic-action-prompt`, `3d-blender-modeling`, `3d-sculta-showcase`, `game-godot-4`).
+  - Expandable on-demand domain style skills (`domains/{image,video,modeling,game}/skills/styles/`, `loadPolicy: on_demand`, matched strictly by job content or explicit `styleSkills`): e.g. Image (`style-bold-headline`, `style-collage-journal`, `style-editorial-minimal`, `style-product-studio-keylight`), Video (`style-papercraft-3d`, `style-guofeng-craft-macro`, `style-craft-stopmotion-hybrid`, `style-editorial-kinetic-typography`), Modeling (`style-studio-clay-lookdev`, `style-hard-surface-industrial-pbr`), Game (`style-crisp-2d-arcade`, `style-lowpoly-tactile-3d`).
 - **Concept-First, Library-Second**: Lock concept before browsing. Discover assets via `videocreator://resource-library`, `videocreator://asset-packs`, and `media_catalog(action="search_library", commercialSafeOnly=true)` / `modeling_catalog(action="search")`. When bespoke worlds go beyond the 5 themes or 20 shot presets, express them via `themeOverrides`, `styleBible`, and custom/hybrid shots.
 
 ## 5. Integrate, verify, and report

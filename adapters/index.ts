@@ -1,7 +1,16 @@
 import "../platform/drivers/index.js";
-import "../domains/media/src/drivers/index.js";
+import "../resources/src/index.js";
+import "../domains/image/src/resourceSubscription.js";
+import "../domains/image/src/roleProfiles.js";
+import "../domains/video/src/drivers/index.js";
+import "../domains/video/src/resourceSubscription.js";
+import "../domains/video/src/roleProfiles.js";
 import "../domains/modeling/src/drivers/index.js";
+import "../domains/modeling/src/resourceSubscription.js";
+import "../domains/modeling/src/roleProfiles.js";
 import "../domains/game/src/drivers/index.js";
+import "../domains/game/src/resourceSubscription.js";
+import "../domains/game/src/roleProfiles.js";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -11,33 +20,11 @@ import {
   registerGameDomainExtensions,
 } from "../domains/game/src/index.js";
 import {
-  defaultImageProviderRegistry,
-  type ImageProviderRegistry,
-} from "../domains/media/src/image/imageProviderRegistry.js";
-import {
-  AUDIO_TTS_RESOURCE_SET_ID,
-  defaultTtsProviderRegistry,
-  type TtsProviderRegistry,
-} from "../domains/media/src/shared/ttsRegistry.js";
-import type { VideoWorkspace } from "../domains/media/src/shared/workspace.js";
-import type { QcVerifier } from "../domains/media/src/video-code/qc.js";
-import type { VideoRenderer } from "../domains/media/src/video-code/renderer.js";
-import { VideoDomainAdapter } from "../domains/media/src/video-code/videoAdapter.js";
-import {
-  IMAGE_REFERENCE_RESOURCE_SET_ID,
-  projectedMultiProviderResourceSets,
-  videoResourceSets,
-} from "../domains/media/src/video-code/videoProviders.js";
-import { VideoDomainWorkspaceHandler } from "../domains/media/src/video-code/videoWorkspace.js";
-import { VideoDiffusionDomainAdapter } from "../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
-import {
-  VIDEO_DIFFUSION_RESOURCE_SET_ID,
-  videoDiffusionResourceSet,
-} from "../domains/media/src/video-diffusion/videoGenProviders.js";
-import {
-  defaultVideoGenProviderRegistry,
-  type VideoGenProviderRegistry,
-} from "../domains/media/src/video-diffusion/videoGenRegistry.js";
+  IMAGE_RESOURCE_SET_IDS,
+  ImageDomainAdapter,
+  ImageDomainWorkspaceHandler,
+  imageResourceSets,
+} from "../domains/image/src/index.js";
 import {
   createDefaultModelingProviderRegistry,
   ModelingDomainAdapter,
@@ -45,6 +32,34 @@ import {
   type ModelingProviderRegistry,
   modelingResourceSets,
 } from "../domains/modeling/src/index.js";
+import {
+  defaultImageProviderRegistry,
+  type ImageProviderRegistry,
+} from "../domains/video/src/image/imageProviderRegistry.js";
+import {
+  AUDIO_TTS_RESOURCE_SET_ID,
+  defaultTtsProviderRegistry,
+  type TtsProviderRegistry,
+} from "../domains/video/src/shared/ttsRegistry.js";
+import type { VideoWorkspace } from "../domains/video/src/shared/workspace.js";
+import type { QcVerifier } from "../domains/video/src/video-code/qc.js";
+import type { VideoRenderer } from "../domains/video/src/video-code/renderer.js";
+import { VideoDomainAdapter } from "../domains/video/src/video-code/videoAdapter.js";
+import {
+  IMAGE_REFERENCE_RESOURCE_SET_ID,
+  projectedMultiProviderResourceSets,
+  videoResourceSets,
+} from "../domains/video/src/video-code/videoProviders.js";
+import { VideoDomainWorkspaceHandler } from "../domains/video/src/video-code/videoWorkspace.js";
+import { VideoDiffusionDomainAdapter } from "../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
+import {
+  VIDEO_DIFFUSION_RESOURCE_SET_ID,
+  videoDiffusionResourceSet,
+} from "../domains/video/src/video-diffusion/videoGenProviders.js";
+import {
+  defaultVideoGenProviderRegistry,
+  type VideoGenProviderRegistry,
+} from "../domains/video/src/video-diffusion/videoGenRegistry.js";
 import {
   loadRootPluginRegistry,
   mergePluginRegistryConfigs,
@@ -60,7 +75,6 @@ import type {
   WorkflowNodeDefinition,
 } from "../platform/contracts/index.js";
 import {
-  allImageProviders,
   DOMAIN_TOOL_POOLS,
   type DomainToolPoolKey,
   type PluginRegistryConfig,
@@ -78,18 +92,24 @@ import {
   type WorkflowNodeRegistry,
 } from "../platform/orchestration/index.js";
 import { seedBuiltInPlanTemplates } from "../platform/orchestration/planTemplates.js";
+import {
+  defaultResourcePluginRegistry,
+  legacyPoolKeyToTagQuery,
+  pluginRegistryToUnifiedResources,
+} from "../platform/resources/index.js";
 
 registerGameDomainExtensions();
 
 export * from "../domains/game/src/index.js";
-export * from "../domains/media/src/image/imageProviderRegistry.js";
-export * from "../domains/media/src/video-code/videoAdapter.js";
-export * from "../domains/media/src/video-code/videoProviders.js";
-export * from "../domains/media/src/video-code/videoWorkspace.js";
-export * from "../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
-export * from "../domains/media/src/video-diffusion/videoGenProviders.js";
-export * from "../domains/media/src/video-diffusion/videoGenRegistry.js";
+export * from "../domains/image/src/index.js";
 export * from "../domains/modeling/src/index.js";
+export * from "../domains/video/src/image/imageProviderRegistry.js";
+export * from "../domains/video/src/video-code/videoAdapter.js";
+export * from "../domains/video/src/video-code/videoProviders.js";
+export * from "../domains/video/src/video-code/videoWorkspace.js";
+export * from "../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
+export * from "../domains/video/src/video-diffusion/videoGenProviders.js";
+export * from "../domains/video/src/video-diffusion/videoGenRegistry.js";
 
 function readPluginConfigReadOnly(repoRoot: string): PluginRegistryConfig {
   const basePath = path.join(repoRoot, "agentforge.plugins.json");
@@ -108,7 +128,7 @@ function readPluginConfigReadOnly(repoRoot: string): PluginRegistryConfig {
   return validatePluginRegistryConfig(base);
 }
 
-function isDomainToolPoolKey(key: string): key is DomainToolPoolKey {
+function _isDomainToolPoolKey(key: string): key is DomainToolPoolKey {
   return (DOMAIN_TOOL_POOLS as readonly string[]).includes(key);
 }
 
@@ -179,6 +199,7 @@ export function createDefaultPlatformRuntime(options: {
     const optionSource = gate?.optionSource ?? node?.controlGate?.optionSource;
     const poolKey = gate?.poolKey ?? node?.controlGate?.poolKey;
     const toolCategory = gate?.toolCategory ?? node?.controlGate?.toolCategory;
+    const tagQuery = gate?.tagQuery ?? node?.controlGate?.tagQuery;
 
     if (optionSource === "proposals_bundle") {
       const bundles = runtimeRef?.store.listProposalBundles({ projectId: plan.projectId }) ?? [];
@@ -200,7 +221,7 @@ export function createDefaultPlatformRuntime(options: {
       return gate?.options.length ? gate.options : (node?.controlGate?.defaultOptions ?? []);
     }
 
-    if (optionSource !== "resource_pool" || !poolKey) {
+    if (optionSource !== "resource_pool" || (!poolKey && !tagQuery)) {
       return gate?.options.length ? gate.options : (node?.controlGate?.defaultOptions ?? []);
     }
 
@@ -225,45 +246,6 @@ export function createDefaultPlatformRuntime(options: {
     }
 
     const config = readConfig();
-    if (poolKey === "imageProviders") {
-      return allImageProviders(config)
-        .filter((provider) => provider.enabled)
-        .map((provider, index) => ({
-          id: provider.id,
-          label: provider.name,
-          description: provider.notes || undefined,
-          poolKey: "imageProviders",
-          resourceId: provider.id,
-          providerId: provider.id,
-          recommended: provider.isDefault || index === 0,
-        }));
-    }
-
-    if (poolKey === "videoProviders") {
-      const enabled = config.videoProviders
-        .filter((provider) => provider.enabled && !isToolDisabled(provider.id))
-        .map((provider, index) => ({
-          id: provider.id,
-          label: provider.name,
-          description: provider.notes || undefined,
-          poolKey: "videoProviders",
-          resourceId: provider.id,
-          providerId: provider.id,
-          recommended: provider.isDefault || index === 0,
-        }));
-      if (enabled.length > 0) return enabled;
-      return [
-        {
-          id: "plate_animated",
-          label: "Fallback to code-animated plates (plate_animated)",
-          description:
-            "All diffusion videoProviders are disabled; route approved scene plates to code animation.",
-          poolKey: "videoProviders",
-          recommended: true,
-        },
-      ];
-    }
-
     if (poolKey === "modelingTools") {
       const modules = modelingProviderRegistry.list();
       const out: ControlGateOption[] = [];
@@ -311,22 +293,41 @@ export function createDefaultPlatformRuntime(options: {
       return out;
     }
 
-    if (isDomainToolPoolKey(poolKey)) {
-      return config[poolKey]
-        .filter(
-          (tool) =>
-            tool.enabled &&
-            !isToolDisabled(tool.id) &&
-            (!toolCategory || tool.category === toolCategory),
-        )
-        .map((tool, index) => ({
-          id: tool.id,
-          label: tool.name,
-          description: tool.notes || undefined,
-          poolKey,
-          resourceId: tool.id,
-          recommended: index === 0,
+    const effectiveQuery =
+      tagQuery ?? (poolKey ? legacyPoolKeyToTagQuery(poolKey, toolCategory) : undefined);
+    if (effectiveQuery) {
+      const unified = pluginRegistryToUnifiedResources(config);
+      const matches = defaultResourcePluginRegistry.queryResources(unified.resources, {
+        ...effectiveQuery,
+        onlyEnabled: true,
+      });
+      if (matches.length > 0) {
+        return matches.map(({ entry, effectiveTags }, index) => ({
+          id: entry.id,
+          label: entry.name,
+          description: entry.notes || undefined,
+          ...(poolKey ? { poolKey } : {}),
+          resourceId: entry.id,
+          ...(poolKey === "imageProviders" || poolKey === "videoProviders"
+            ? { providerId: entry.id }
+            : {}),
+          recommended: entry.isDefault || index === 0,
+          metadata: { tags: effectiveTags, adapterId: entry.adapterId },
         }));
+      }
+      if (poolKey === "videoProviders") {
+        return [
+          {
+            id: "plate_animated",
+            label: "Fallback to code-animated plates (plate_animated)",
+            description:
+              "All diffusion videoProviders are disabled; route approved scene plates to code animation.",
+            poolKey: "videoProviders",
+            recommended: true,
+          },
+        ];
+      }
+      return [];
     }
 
     return gate?.options.length ? gate.options : (node?.controlGate?.defaultOptions ?? []);
@@ -340,6 +341,7 @@ export function createDefaultPlatformRuntime(options: {
     const gate = task.controlGate;
     const optionSource = gate?.optionSource ?? node?.controlGate?.optionSource;
     const poolKey = gate?.poolKey ?? node?.controlGate?.poolKey;
+    const tagQuery = gate?.tagQuery ?? node?.controlGate?.tagQuery;
 
     if (optionSource === "proposals_bundle") {
       const bundles = runtimeRef?.store.listProposalBundles({ projectId: task.projectId }) ?? [];
@@ -357,13 +359,20 @@ export function createDefaultPlatformRuntime(options: {
       return;
     }
 
-    if (optionSource !== "resource_pool" || !poolKey) return;
+    if (optionSource !== "resource_pool" || (!poolKey && !tagQuery)) return;
+
+    const config = readConfig();
+    const unified = pluginRegistryToUnifiedResources(config);
+    const toolCategory = gate?.toolCategory ?? node?.controlGate?.toolCategory;
+    const effectiveQuery =
+      tagQuery ?? (poolKey ? legacyPoolKeyToTagQuery(poolKey, toolCategory) : undefined);
 
     if (poolKey === "gameTools") {
       const engines = listGameEngines();
-      const config = options.getPluginRegistryConfig
-        ? options.getPluginRegistryConfig()
-        : undefined;
+      const rawGameEntries = defaultResourcePluginRegistry.queryResources(unified.resources, {
+        allTags: ["category:game_tool"],
+        onlyEnabled: false,
+      });
       for (const selected of selectedOptionIds) {
         const matchedEngine = engines.find(
           (engine) => engine.engineId === selected || engine.toolId === selected,
@@ -374,132 +383,80 @@ export function createDefaultPlatformRuntime(options: {
           }
           continue;
         }
-        const rawTool = config?.gameTools.find(
-          (tool) => tool.id === selected || tool.engineId === selected,
+        const rawEntry = rawGameEntries.find(
+          (item) => item.entry.id === selected || item.entry.config.engineId === selected,
         );
-        if (rawTool && !rawTool.enabled) {
-          throw new ResourceDisabledError("gameTools", rawTool.id);
+        if (rawEntry && !rawEntry.effectivelyEnabled) {
+          throw new ResourceDisabledError("gameTools", rawEntry.entry.id);
         }
         throw new Error(`Game engine '${selected}' is not registered or enabled in gameTools`);
       }
       return;
     }
 
-    const config = readConfig();
-    if (poolKey === "imageProviders") {
-      const providers = allImageProviders(config);
+    if (effectiveQuery) {
+      const allMatched = defaultResourcePluginRegistry.queryResources(unified.resources, {
+        ...effectiveQuery,
+        onlyEnabled: false,
+      });
+      const modelingModules = poolKey === "modelingTools" ? modelingProviderRegistry.list() : [];
       for (const selected of selectedOptionIds) {
-        const canonical = selected === "openai-compatible-image" ? "codex-image" : selected;
-        const provider = providers.find((item) => item.id === selected || item.id === canonical);
-        if (provider && !provider.enabled) {
-          throw new ResourceDisabledError("imageProviders", provider.id);
+        if (poolKey === "videoProviders" && selected === "plate_animated") continue;
+        if (poolKey === "audioTools" && toolCategory === "tts" && selected === "deterministic") {
+          continue;
         }
-        if (!provider) {
-          throw new Error(`Image provider '${selected}' is not registered in imageProviders`);
+        let targetId = selected;
+        if (poolKey === "imageProviders" && selected === "openai-compatible-image") {
+          targetId = "codex-image";
+        } else if (poolKey === "modelingTools") {
+          const mod = modelingModules.find(
+            (entry) => entry.providerId === selected || entry.toolId === selected,
+          );
+          if (mod && !mod.toolId) continue;
+          if (mod?.toolId) targetId = mod.toolId;
+        } else if (poolKey === "audioTools" && toolCategory === "tts") {
+          const mod = ttsProviderRegistry.get(selected);
+          if (mod?.toolId) targetId = mod.toolId;
         }
-      }
-      return;
-    }
-
-    if (poolKey === "videoProviders") {
-      for (const selected of selectedOptionIds) {
-        if (selected === "plate_animated") continue;
-        const provider = config.videoProviders.find((item) => item.id === selected);
-        if ((provider && !provider.enabled) || isToolDisabled(selected)) {
-          throw new ResourceDisabledError("videoProviders", selected);
-        }
-        if (!provider) {
-          throw new Error(`Video provider '${selected}' is not registered in videoProviders`);
-        }
-      }
-      return;
-    }
-
-    if (poolKey === "modelingTools") {
-      const modules = modelingProviderRegistry.list();
-      for (const selected of selectedOptionIds) {
-        const mod = modules.find(
-          (entry) => entry.providerId === selected || entry.toolId === selected,
+        const found = allMatched.find(
+          (item) => item.entry.id === selected || item.entry.id === targetId,
         );
-        if (mod && !mod.toolId) continue;
-        const toolId = mod?.toolId ?? selected;
-        const tool = config.modelingTools.find((item) => item.id === toolId);
-        if ((tool && !tool.enabled) || isToolDisabled(toolId)) {
-          throw new ResourceDisabledError("modelingTools", toolId);
+        if (!found) {
+          throw new Error(
+            poolKey
+              ? `Resource '${selected}' is not registered in ${poolKey}`
+              : `Resource '${selected}' does not match gate tagQuery`,
+          );
         }
-        if (!tool && !mod) {
-          throw new Error(`Modeling provider '${selected}' is not registered in modelingTools`);
-        }
-      }
-      return;
-    }
-
-    if (
-      poolKey === "audioTools" &&
-      (gate?.toolCategory ?? node?.controlGate?.toolCategory) === "tts"
-    ) {
-      for (const selected of selectedOptionIds) {
-        if (selected === "deterministic") continue;
-        const mod = ttsProviderRegistry.get(selected);
-        const toolId = mod?.toolId ?? selected;
-        const tool = config.audioTools.find((item) => item.id === toolId);
-        if ((tool && !tool.enabled) || isToolDisabled(toolId)) {
-          throw new ResourceDisabledError("audioTools", toolId);
-        }
-        if (!tool && !mod) {
-          throw new Error(`TTS provider '${selected}' is not registered in audioTools`);
+        if (!found.effectivelyEnabled) {
+          throw new ResourceDisabledError(
+            poolKey ?? "resources",
+            found.entry.id,
+            found.disabledReason,
+          );
         }
       }
       return;
-    }
-
-    if (isDomainToolPoolKey(poolKey)) {
-      for (const selected of selectedOptionIds) {
-        const tool = config[poolKey].find((item) => item.id === selected);
-        if ((tool && !tool.enabled) || isToolDisabled(selected)) {
-          throw new ResourceDisabledError(poolKey, selected);
-        }
-        if (!tool) {
-          throw new Error(`Tool '${selected}' is not registered in ${poolKey}`);
-        }
-      }
     }
   };
 
   const initialConfig = readConfig();
-  const isModelingToolEnabled = (toolId: string): boolean => {
-    const slot = initialConfig.modelingTools.find((tool) => tool.id === toolId);
-    return (slot ? slot.enabled : true) && !isToolDisabled(toolId);
-  };
-
-  const isSlotEnabled = (
-    items: ReadonlyArray<{ id: string; enabled: boolean }>,
-    id: string,
+  const initialUnified = pluginRegistryToUnifiedResources(initialConfig);
+  const isUnifiedResourceEnabled = (
+    entries: ReturnType<typeof pluginRegistryToUnifiedResources>["resources"],
+    resourceId: string,
     fallbackEnabled: boolean,
   ): boolean => {
-    const slot = items.find((item) => item.id === id);
-    return (slot ? slot.enabled : fallbackEnabled) && !isToolDisabled(id);
+    const entry = entries.find((item) => item.id === resourceId);
+    if (!entry) return fallbackEnabled && !isToolDisabled(resourceId);
+    return defaultResourcePluginRegistry.evaluateEnabledState(entry, entries).enabled;
   };
+  const isModelingToolEnabled = (toolId: string): boolean =>
+    isUnifiedResourceEnabled(initialUnified.resources, toolId, true);
 
   const resolveProviderEnabled: ProviderEnabledResolver = (provider, set) => {
-    const config = readConfig();
-    if (set.id === IMAGE_REFERENCE_RESOURCE_SET_ID) {
-      return isSlotEnabled(allImageProviders(config), provider.id, provider.enabled);
-    }
-    if (set.id === VIDEO_DIFFUSION_RESOURCE_SET_ID) {
-      return isSlotEnabled(config.videoProviders, provider.id, provider.enabled);
-    }
-    if (set.id === AUDIO_TTS_RESOURCE_SET_ID) {
-      const toolId =
-        ttsProviderRegistry.get(provider.id)?.toolId ?? provider.requiredTools[0] ?? provider.id;
-      return isSlotEnabled(config.audioTools, toolId, provider.enabled);
-    }
-    if (set.workspaceKind === "modeling") {
-      const toolId = modelingProviderRegistry.get(provider.id)?.toolId ?? provider.requiredTools[0];
-      return toolId
-        ? isSlotEnabled(config.modelingTools, toolId, provider.enabled)
-        : provider.enabled;
-    }
+    const unified = pluginRegistryToUnifiedResources(readConfig());
+    const entries = unified.resources;
     if (set.workspaceKind === "game") {
       if (options.godotProbeOptions?.godotCommand && !options.getPluginRegistryConfig) {
         return provider.enabled;
@@ -509,11 +466,26 @@ export function createDefaultPlatformRuntime(options: {
         .find((entry) => entry.adapterId === provider.adapterId);
       const toolIds = new Set<string>(provider.requiredTools);
       if (engine) toolIds.add(engine.toolId);
-      const allToolSlots = DOMAIN_TOOL_POOLS.flatMap((pool) => config[pool]);
       for (const toolId of toolIds) {
-        if (!isSlotEnabled(allToolSlots, toolId, true)) return false;
+        if (!isUnifiedResourceEnabled(entries, toolId, true)) return false;
       }
       return provider.enabled;
+    }
+    const directToolId =
+      set.id === AUDIO_TTS_RESOURCE_SET_ID
+        ? (ttsProviderRegistry.get(provider.id)?.toolId ?? provider.requiredTools[0] ?? provider.id)
+        : set.workspaceKind === "modeling"
+          ? (modelingProviderRegistry.get(provider.id)?.toolId ?? provider.requiredTools[0])
+          : set.id === IMAGE_REFERENCE_RESOURCE_SET_ID ||
+              set.id === IMAGE_RESOURCE_SET_IDS.generate ||
+              set.id === VIDEO_DIFFUSION_RESOURCE_SET_ID
+            ? provider.id
+            : undefined;
+    if (directToolId) {
+      return isUnifiedResourceEnabled(entries, directToolId, provider.enabled);
+    }
+    for (const toolId of provider.requiredTools) {
+      if (!isUnifiedResourceEnabled(entries, toolId, true)) return false;
     }
     return provider.enabled;
   };
@@ -522,6 +494,7 @@ export function createDefaultPlatformRuntime(options: {
     repoRoot,
     dataRoot,
     workspaceHandlers: [
+      new ImageDomainWorkspaceHandler(dataRoot, repoRoot),
       new VideoDomainWorkspaceHandler(videoWorkspace, repoRoot),
       new ModelingDomainWorkspaceHandler(dataRoot),
       gameEngineRegistry.createWorkspaceRouter(dataRoot, {
@@ -529,6 +502,11 @@ export function createDefaultPlatformRuntime(options: {
       }),
     ],
     adapters: [
+      new ImageDomainAdapter({
+        repoRoot,
+        dataRoot,
+        getPluginRegistryConfig: readConfig,
+      }),
       new VideoDomainAdapter({
         repoRoot,
         dataRoot,
@@ -554,6 +532,7 @@ export function createDefaultPlatformRuntime(options: {
     ],
     daemonScriptPath: path.resolve(repoRoot, "adapters/daemon.ts"),
     resourceSets: [
+      ...imageResourceSets(initialConfig),
       ...modelingResourceSets(
         modelingProviderRegistry.toGenerateResourceSet({ isEnabled: isModelingToolEnabled }),
       ),

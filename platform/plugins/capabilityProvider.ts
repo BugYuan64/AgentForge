@@ -6,7 +6,7 @@ export type CapabilityProviderCost = "low" | "medium" | "high";
 
 export interface CapabilityProviderMeta {
   readonly id: string;
-  readonly domain: "media" | "modeling" | "game";
+  readonly domain: "image" | "video" | "media" | "modeling" | "game";
   readonly pool: ResourcePoolKey;
   readonly resourceSetId: string;
   readonly adapterId: string;

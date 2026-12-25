@@ -23,7 +23,7 @@ export type DomainPluginPoolItem = z.infer<typeof DomainPluginPoolItemSchema>;
 
 export const DomainPluginRegistryFileSchema = z.object({
   schemaVersion: z.literal(1).default(1),
-  domain: z.enum(["media", "modeling", "game", "platform"]),
+  domain: z.enum(["image", "video", "media", "modeling", "game", "platform"]),
   pools: z.record(z.string().min(1).max(64), z.array(DomainPluginPoolItemSchema)).default({}),
   assetPacks: z
     .array(

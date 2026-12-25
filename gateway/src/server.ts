@@ -7,9 +7,21 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { loadRootPluginRegistry, ResourceDisabledError } from "../../platform/config/index.js";
 import { buildMcpErrorResult } from "../../platform/mcp/errorEnvelope.js";
-import { discoverDomainSkills, readDomainSkill } from "../../platform/skills/loader.js";
+import {
+  discoverDomainSkills,
+  groupSkillsByTier,
+  readDomainSkill,
+} from "../../platform/skills/loader.js";
+import { matchDomainStyleSkills } from "../../platform/skills/resolver.js";
 
-export const GatewayDomainSchema = z.enum(["media", "modeling", "game", "control"]);
+export const GatewayDomainSchema = z.enum([
+  "image",
+  "video",
+  "media",
+  "modeling",
+  "game",
+  "control",
+]);
 export type GatewayDomain = z.infer<typeof GatewayDomainSchema>;
 
 export interface GatewayDomainDescriptor {
@@ -22,14 +34,32 @@ export interface GatewayDomainDescriptor {
 }
 
 export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
+  image: {
+    domain: "image",
+    title: "Image Studio (Diffusion / HTML Typesetting / Non-Destructive Edit)",
+    description:
+      "Standalone image generation, Safe-Zone HTML typesetting, contact sheets, cutouts, and cross-domain handoff.",
+    cliCommand: "npm run vc:image --",
+    mcpEntryRelativePath: "domains/image/src/mcp/cli.ts",
+    skillDirs: ["domains/image/skills/domain", "domains/image/skills/styles", "host/skills"],
+  },
+  video: {
+    domain: "video",
+    title: "Video Studio (Video-Code + Video-Diffusion + Audio Mastering)",
+    description:
+      "Remotion code video, diffusion video, audio mastering, reference replication, and QC.",
+    cliCommand: "npm run vc:video --",
+    mcpEntryRelativePath: "domains/video/src/mcp/cli.ts",
+    skillDirs: ["domains/video/skills/domain", "domains/video/skills/styles", "host/skills"],
+  },
   media: {
     domain: "media",
-    title: "Media Studio (Image + Video-Code + Video-Diffusion)",
+    title: "Video / Media Studio (Compatibility Alias for video)",
     description:
-      "Image generation/typesetting, Remotion code video, diffusion video, audio mastering, and QC.",
-    cliCommand: "npm run vc:media --",
-    mcpEntryRelativePath: "domains/media/src/mcp/cli.ts",
-    skillDirs: ["domains/media/skills/builtin", "domains/media/skills/styles", "host/skills"],
+      "Compatibility alias for Video Studio (Remotion code video, diffusion video, audio mastering, and QC).",
+    cliCommand: "npm run vc:video --",
+    mcpEntryRelativePath: "domains/video/src/mcp/cli.ts",
+    skillDirs: ["domains/video/skills/domain", "domains/video/skills/styles", "host/skills"],
   },
   modeling: {
     domain: "modeling",
@@ -37,7 +67,7 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
     description: "Watertight GLB modeling, PBR embedding, Blender Cycles stills, and Sculta MCP.",
     cliCommand: "npm run vc:modeling --",
     mcpEntryRelativePath: "domains/modeling/src/mcp/cli.ts",
-    skillDirs: ["domains/modeling/skills"],
+    skillDirs: ["domains/modeling/skills/domain", "domains/modeling/skills/styles", "host/skills"],
   },
   game: {
     domain: "game",
@@ -46,7 +76,7 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
       "Godot 4 project scaffolding, asset import, GDScript/scene patches, and verification.",
     cliCommand: "npm run vc:game --",
     mcpEntryRelativePath: "domains/game/src/mcp/cli.ts",
-    skillDirs: ["domains/game/skills", "host/skills"],
+    skillDirs: ["domains/game/skills/domain", "domains/game/skills/styles", "host/skills"],
   },
   control: {
     domain: "control",
@@ -59,6 +89,17 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
   },
 };
 
+const CANONICAL_LISTED_DOMAINS: readonly GatewayDomain[] = [
+  "image",
+  "video",
+  "modeling",
+  "game",
+  "control",
+];
+
+function canonicalizeGatewayDomain(domain: GatewayDomain): GatewayDomain {
+  return domain === "media" ? "video" : domain;
+}
 export interface DomainChildHandle {
   client: Client;
   close(): Promise<void>;
@@ -82,7 +123,7 @@ interface ManagedChild {
 }
 
 export const GATEWAY_INSTRUCTIONS =
-  "Thin AgentForge router (4 tools) for media, modeling, game, and control. Use domain_discover (list/inspect/evict), domain_call (forwards projectDir & inline PNGs), domain_resource (videocreator://* resources), and domain_skill (in-process SKILL.md). Always pass absolute projectDir on creation/output calls.";
+  "Thin AgentForge router (4 tools) for image, video (alias media), modeling, game, and control. Use domain_discover (list/inspect/evict), domain_call (forwards projectDir & inline PNGs), domain_resource (videocreator://* resources), and domain_skill (in-process SKILL.md). Always pass absolute projectDir on creation/output calls.";
 
 export function createGatewayMcpServer(options: GatewayServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
@@ -115,7 +156,8 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     };
   };
 
-  const evictChild = async (domain: GatewayDomain) => {
+  const evictChild = async (rawDomain: GatewayDomain) => {
+    const domain = canonicalizeGatewayDomain(rawDomain);
     const entry = children.get(domain);
     if (!entry) return false;
     if (entry.idleTimer) clearTimeout(entry.idleTimer);
@@ -135,7 +177,8 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     }
   };
 
-  const getOrSpawnChild = async (domain: GatewayDomain): Promise<ManagedChild> => {
+  const getOrSpawnChild = async (rawDomain: GatewayDomain): Promise<ManagedChild> => {
+    const domain = canonicalizeGatewayDomain(rawDomain);
     const existing = children.get(domain);
     if (existing) {
       touchChild(existing);
@@ -209,7 +252,8 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         }
 
         if (effectiveAction === "list" || !domain) {
-          const summary = (Object.values(GATEWAY_DOMAINS) as GatewayDomainDescriptor[]).map((d) => {
+          const summary = CANONICAL_LISTED_DOMAINS.map((key) => {
+            const d = GATEWAY_DOMAINS[key];
             const active = children.get(d.domain);
             return {
               domain: d.domain,
@@ -349,14 +393,16 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_skill",
     {
       description:
-        "List or read built-in SKILL.md / reference docs in-process without spawning a child server.",
+        "List, match on-demand styles by brief, or read built-in SKILL.md / reference docs in-process without spawning a child server.",
       inputSchema: z.object({
         domain: GatewayDomainSchema,
         skillId: z.string().min(1).max(120).optional(),
         subPath: z.string().min(1).max(240).optional(),
+        tier: z.enum(["role", "domain", "style", "platform"]).optional(),
+        matchBrief: z.string().min(1).max(2000).optional(),
       }),
     },
-    async ({ domain, skillId, subPath }): Promise<CallToolResult> => {
+    async ({ domain, skillId, subPath, tier, matchBrief }): Promise<CallToolResult> => {
       try {
         const disabledSkills = new Set<string>();
         const rootPluginsPath = path.join(repoRoot, "agentforge.plugins.json");
@@ -375,16 +421,50 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         }
         const roots = GATEWAY_DOMAINS[domain].skillDirs.map((rel) => path.join(repoRoot, rel));
         if (!skillId) {
-          const skills = discoverDomainSkills(roots)
-            .filter((s) => !disabledSkills.has(s.id))
-            .map((s) => ({
-              id: s.id,
-              name: s.name,
-              description: s.description,
-              references: s.references,
-            }));
+          const allActive = discoverDomainSkills(roots).filter((s) => !disabledSkills.has(s.id));
+          const grouped = groupSkillsByTier(allActive);
+          const filtered = tier ? allActive.filter((s) => s.tier === tier) : allActive;
+          const skills = filtered.map((s) => ({
+            id: s.id,
+            name: s.name,
+            tier: s.tier,
+            ...(s.domain ? { domain: s.domain } : {}),
+            ...(s.kind ? { kind: s.kind } : {}),
+            ...(s.loadPolicy ? { loadPolicy: s.loadPolicy } : {}),
+            ...(s.styleKeywords?.length ? { styleKeywords: s.styleKeywords } : {}),
+            description: s.description,
+            references: s.references,
+          }));
+          const styleMatch =
+            matchBrief && domain !== "control"
+              ? matchDomainStyleSkills({
+                  repoRoot,
+                  domain: canonicalizeGatewayDomain(domain),
+                  taskText: matchBrief,
+                  skillSearchRoots: GATEWAY_DOMAINS[domain].skillDirs,
+                })
+              : undefined;
           return {
-            content: [{ type: "text", text: JSON.stringify({ domain, skills }, null, 2) }],
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(
+                  {
+                    domain,
+                    skills,
+                    skillGroups: {
+                      role: grouped.role.map((s) => s.id),
+                      domain: grouped.domain.map((s) => s.id),
+                      style: grouped.style.map((s) => s.id),
+                      platform: grouped.platform.map((s) => s.id),
+                    },
+                    ...(styleMatch ? { styleMatch } : {}),
+                  },
+                  null,
+                  2,
+                ),
+              },
+            ],
           };
         }
         if (disabledSkills.has(skillId.trim())) {

@@ -8,6 +8,7 @@ import {
 } from "../../../../platform/core/paths.js";
 import { inspectGlbFile, validateSvgBlueprint } from "./glbInspect.js";
 import { analyzeModelingFrame, composeModelingPreviewStrip } from "./previewInspect.js";
+import { loadCompiledModelingSpec } from "./promptBridge.js";
 
 export const ModelingQcCheckSchema = z.object({
   id: z.string().min(1),
@@ -49,6 +50,7 @@ export function runModelingQc(options: {
   polycountBudget?: number;
   maxTextureDimensionBudget?: number;
   requireUv?: boolean;
+  requireTextures?: boolean;
   requireBlueprintSvg?: boolean;
   composeContactSheet?: boolean;
 }): ModelingQcReport {
@@ -68,11 +70,21 @@ export function runModelingQc(options: {
         summary: `GLB file not found: ${abs}`,
       });
     } else {
+      const spec = loadCompiledModelingSpec(options.projectDir)?.spec;
+      const requiresBake =
+        spec?.targetDelivery === "web_threejs" ||
+        spec?.targetDelivery === "godot_game" ||
+        spec?.targetDelivery === "interactive_html_showcase" ||
+        spec?.bakePolicy?.required === true;
+      const effectiveRequireUv = options.requireUv ?? requiresBake;
+      const effectiveRequireTextures =
+        options.requireTextures ??
+        (requiresBake && effectiveRequireUv && Boolean(spec?.materials.length));
       glbSha256 = sha256FileStream(abs).sha256;
       const report = inspectGlbFile(abs, {
         polycountBudget: options.polycountBudget,
         maxTextureDimensionBudget: options.maxTextureDimensionBudget,
-        requireUv: options.requireUv,
+        requireUv: effectiveRequireUv,
       });
       checks.push({
         id: "glb_structure_and_budget",
@@ -83,6 +95,15 @@ export function runModelingQc(options: {
           : report.errors.join("; "),
         details: { ...report },
       });
+      if (effectiveRequireTextures && report.textureCount === 0) {
+        checks.push({
+          id: "glb_baked_textures_required",
+          verdict: "failed",
+          blocking: true,
+          summary:
+            "Real-time GLB delivery with materials requires baked PBR textures (textureCount > 0). Procedural shaders alone do not export to GLB.",
+        });
+      }
       if (report.warnings?.length) {
         checks.push({
           id: "glb_quality_warnings",

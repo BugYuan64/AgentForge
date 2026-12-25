@@ -9,19 +9,13 @@ export interface ModelingAdvisory {
 }
 
 export const MODELING_IDEATION_RULES = [
-  "## Modeling Phase-1 Proposal Discipline (3–4 Focused 3D Options, Zero Truncation)",
-  "- Produce **3 to 4** distinct 3D options (`CreativeProposalBundleSchema`) differing in geometry track (`cad_precision` / `hero_prop_asset` / `3d_scene_env`), silhouette/craft, and delivery trade-offs.",
-  "- Populate top-level `userIntentAnchor` capturing EVERY concrete dimension (`dimensionsMm`), tolerance, watertight requirement, `targetDelivery`, axis/units, and material cue verbatim; each option MUST list `preservedUserConstraints` and `creativeExpansions`.",
-  "- Include `lookAndCraft` (microSurface, lightingArchitecture, colorArc, antiDriftNegatives), target views (`front`, `top`, `side`, `three_quarter`, `exploded`), and `roleModelPlan` reflecting enabled role adapters from `context/role-roster.json` without inventing priority weights.",
+  "Follow the staged modeling-director-workflow for Phase 1 and preserve the brief's concrete constraints in userIntentAnchor.",
+  "Keep proposals style-neutral unless the brief or a staged style skill specifies a direction. The user's explicit direction takes precedence.",
 ].join("\n");
 
-let ideationRulesRegistered = false;
-
-/** Registers modeling-domain Phase-1 Director ideation rules cleanly without coupling `platform/`. */
+/** Registers the Phase-1 fallback used when no Director profile supplies mode rules. */
 export function ensureModelingIdeationRulesRegistered(): void {
-  if (ideationRulesRegistered) return;
   registerDomainIdeationRules("modeling", () => MODELING_IDEATION_RULES);
-  ideationRulesRegistered = true;
 }
 
 export function evaluateModelingAdvisories(spec: Partial<ModelingPromptSpec>): ModelingAdvisory[] {
@@ -69,6 +63,48 @@ export function evaluateModelingAdvisories(spec: Partial<ModelingPromptSpec>): M
       severity: "warning",
       message: "Watertight asset omits both dimensionsMm and proportions.",
       suggestedAction: "Lock real-world dimensions in millimeters before CAD/Blender generation.",
+    });
+  }
+  if (
+    spec.structureKind === "organic" &&
+    (!spec.assetRoute || spec.assetRoute === "procedural_bpy") &&
+    /\b(?:characters?|animals?|fur|furred|furry|cloth|clothing|fabric|feathers?|wildlife|creatures?)\b|角色|人物|动物|生物|毛发|皮毛|羽毛|布料|服装/iu.test(
+      spec.subjectTruth ?? "",
+    )
+  ) {
+    advisories.push({
+      code: "organic_procedural_feasibility_warning",
+      severity: "warning",
+      message:
+        "The organic subject may need character anatomy, grooming, or cloth detail that is difficult to produce procedurally.",
+      suggestedAction:
+        "Validate procedural feasibility early or consider a staged base mesh for Blender refinement.",
+    });
+  }
+  if (
+    (spec.targetDelivery === "web_threejs" ||
+      spec.targetDelivery === "godot_game" ||
+      spec.targetDelivery === "interactive_html_showcase") &&
+    !spec.bakePolicy?.required
+  ) {
+    advisories.push({
+      code: "realtime_uv_bake_recommended",
+      severity: "warning",
+      message: "The interactive delivery has no required texture bake.",
+      suggestedAction:
+        "Plan UVs and bake the PBR maps needed to preserve the material look in the target runtime.",
+    });
+  }
+  const shallowAperture = /\bf\s*\/\s*(?:1\.(?:\d+|x)|2\.(?:[0-5]\d*|60*))(?![\d\p{L}])/iu;
+  if (
+    [spec.lookdevLighting, spec.lightingMood].some((value) => value && shallowAperture.test(value))
+  ) {
+    advisories.push({
+      code: "shallow_dof_blur_risk",
+      severity: "warning",
+      message: "The specified wide aperture may blur important geometry and reference landmarks.",
+      suggestedAction:
+        "Check sharpness in the rendered review views and use a narrower aperture or a separate detail view as needed.",
     });
   }
   return advisories;

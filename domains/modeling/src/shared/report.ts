@@ -6,6 +6,7 @@ import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { loadModelingReviewHistory, MODELING_REVIEW_HISTORY_REL } from "./modelingService.js";
 
 export const ModelingReportArtifactRefSchema = z.object({
   relativePath: z.string().min(1),
@@ -35,6 +36,9 @@ export const ModelingReportPackageSchema = z.object({
   qcState: z.string().optional(),
   glbInspections: z.array(z.unknown()).default([]),
   visualReviews: z.array(z.unknown()).default([]),
+  latestReviewVerdict: z.string().optional(),
+  latestReviewRound: z.number().int().positive().optional(),
+  visualReviewCount: z.number().int().nonnegative().optional(),
   handoffBundlePaths: z.array(z.string()).default([]),
   notes: z.string().optional(),
   artifacts: z.array(ModelingReportArtifactRefSchema).default([]),
@@ -163,6 +167,22 @@ export function buildModelingReport(options: {
     }
   }
 
+  const reviewHistoryRef = addArtifactIfExists(
+    root,
+    MODELING_REVIEW_HISTORY_REL,
+    "visual_review_history",
+    seen,
+    artifacts,
+  );
+  const visualReviews =
+    options.visualReviews ?? (reviewHistoryRef ? loadModelingReviewHistory(root) : []);
+  const latestReview = z
+    .object({
+      verdict: z.string().optional(),
+      round: z.number().int().positive().optional(),
+    })
+    .safeParse(visualReviews.at(-1));
+
   for (const bundlePath of options.handoffBundlePaths ?? []) {
     addArtifactIfExists(root, bundlePath, "handoff_bundle", seen, artifacts);
   }
@@ -198,7 +218,10 @@ export function buildModelingReport(options: {
     qcReportPath: qcRef?.relativePath,
     qcState,
     glbInspections: options.glbInspections ?? [],
-    visualReviews: options.visualReviews ?? [],
+    visualReviews,
+    latestReviewVerdict: latestReview.data?.verdict,
+    latestReviewRound: latestReview.data?.round,
+    visualReviewCount: visualReviews.length,
     handoffBundlePaths: options.handoffBundlePaths ?? [],
     notes: options.notes,
     artifacts,
@@ -212,6 +235,7 @@ export function buildModelingReport(options: {
     `- **Content Hash**: \`${report.contentHash}\``,
     `- **Jobs**: total=${report.jobCount}, approvedDrafts=${report.approvedDraftCount}, finals=${report.finalJobCount}, failed=${report.failedJobCount}`,
     `- **QC State**: \`${report.qcState ?? "unavailable"}\``,
+    `- **Visual Review**: verdict=\`${escMd(report.latestReviewVerdict ?? "unavailable")}\`, round=${report.latestReviewRound ?? "unavailable"}, total=${report.visualReviewCount ?? 0}`,
     ...(report.notes ? [`- **Notes**: ${escMd(report.notes)}`] : []),
     "",
     "## Verified Artifacts",

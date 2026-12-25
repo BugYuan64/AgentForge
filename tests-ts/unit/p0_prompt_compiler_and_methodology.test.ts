@@ -6,18 +6,18 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   PluginRegistryConfigSchema,
   StoryboardSchema,
   type StyleBible,
-} from "../../domains/media/src/shared/contracts/index.js";
+} from "../../domains/video/src/shared/contracts/index.js";
 import {
   inferGenreGrammar,
   styleBibleToProjectBible,
-} from "../../domains/media/src/shared/promptBridge.js";
-import { importReference } from "../../domains/media/src/shared/reference.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/promptBridge.js";
+import { importReference } from "../../domains/video/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   EnrichmentAuditReportSchema,
   MetaPromptBriefSchema,

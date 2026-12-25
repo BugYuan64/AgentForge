@@ -2,11 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { computeRecommendedMusicVolume } from "../domains/media/src/shared/audio.js";
-import { StoryboardSchema } from "../domains/media/src/shared/contracts/index.js";
-import { VideoWorkspace } from "../domains/media/src/shared/workspace.js";
-import { cleanupProjectBuild } from "../domains/media/src/video-code/cleanup.js";
-import { filterSpikesOutsideCutWindows } from "../domains/media/src/video-code/qc.js";
+import { computeRecommendedMusicVolume } from "../domains/video/src/shared/audio.js";
+import { StoryboardSchema } from "../domains/video/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../domains/video/src/shared/workspace.js";
+import { cleanupProjectBuild } from "../domains/video/src/video-code/cleanup.js";
+import { filterSpikesOutsideCutWindows } from "../domains/video/src/video-code/qc.js";
 import { prepareVisionAttachment } from "../platform/workers/imageAttachmentPrep.js";
 
 const tempDirs: string[] = [];

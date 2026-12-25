@@ -13,22 +13,22 @@ import {
   type DirectorMode,
   ExecutorDefinitionSchema,
   type ProjectState,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
-import { ReportBuilder } from "../../domains/media/src/video-code/report.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { ReportBuilder } from "../../domains/video/src/video-code/report.js";
 import {
   buildRolePrompt,
   parseRoleOutput,
-} from "../../domains/media/src/workers/executors/apiAdapter.js";
-import { ClaudeCodeCliAdapter } from "../../domains/media/src/workers/executors/cliAdapters.js";
+} from "../../domains/video/src/workers/executors/apiAdapter.js";
+import { ClaudeCodeCliAdapter } from "../../domains/video/src/workers/executors/cliAdapters.js";
 import type {
   IRoleExecutor,
   RoleExecutionRequest,
-} from "../../domains/media/src/workers/executors/types.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
-import { PipelineOrchestrator } from "../../domains/media/src/workers/orchestrator.js";
+} from "../../domains/video/src/workers/executors/types.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
+import { PipelineOrchestrator } from "../../domains/video/src/workers/orchestrator.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();

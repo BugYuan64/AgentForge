@@ -1,31 +1,41 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isSkillDisabled, ResourceDisabledError } from "../../../platform/config/runtimeContext.js";
 import type { WorkerAllocationSlot } from "../../../platform/contracts/expertSlots.js";
+import type { WorkerBatchTaskInput } from "../../../platform/contracts/roles.js";
 import { platformShortId } from "../../../platform/core/hash.js";
-import { resolveContainedPlatformPath } from "../../../platform/core/paths.js";
-import { defaultToolDriverRegistry } from "../../../platform/plugins/toolDriver.js";
 import {
-  formatSkillDesignationSection,
-  type StagedSkillRecord,
-  stageDesignatedSkills,
-} from "../../../platform/skills/staging.js";
+  atomicWritePlatformFile,
+  normalizePlatformRelativePath,
+  PlatformPathError,
+  resolveContainedPlatformPath,
+} from "../../../platform/core/paths.js";
 import {
-  assertExpertSlotEnabled,
   buildSafeSpawnInvocation,
   defaultRoleExecutorRegistry,
-  loadPlatformRoleSlotConfig,
-  type ResolvedWorkerAllocationSlot,
   type RoleExecutorRegistry,
-  resolveWorkerAllocationSet,
   runRoleExecutor,
   sanitizeWorkerEnv,
   terminateProcessTree,
   type WorkerAuditSummary,
   type WorkerEffortLevel,
+} from "../../../platform/executors/index.js";
+import {
+  assertExpertSlotEnabled,
+  DefaultWorkerPoolRolePort,
+  defaultWorkerPoolRolePort,
+  loadPlatformRoleSlotConfig,
+  type ResolvedWorkerAllocationSlot,
+  resolveWorkerAllocationSet,
   withRenderLock,
-} from "../../../platform/workers/index.js";
+} from "../../../platform/roles/index.js";
+import { assembleWorkerBundle } from "../../../platform/roles/shared/bundleAssembler.js";
+import {
+  collectSafeSkillSupportFiles,
+  resolveSafeSkillSource,
+  type StagedSkillRecord,
+} from "../../../platform/skills/staging.js";
+import "./roleProfiles.js";
 import { type BlenderScriptVerifyReport, verifyBlenderScript } from "./blenderVerify.js";
 import { blenderModelingCommand, probeModelingTool } from "./providerRegistry.js";
 import { formatBlenderExecutionGuidance, loadCompiledModelingSpec } from "./shared/promptBridge.js";
@@ -88,6 +98,49 @@ except ImportError:
     setup_compositor_glare = None
 `;
 
+const BLENDER_SKILL_SEARCH_ROOTS = [
+  "domains/modeling/skills/domain",
+  "domains/modeling/skills/styles",
+  "host/skills",
+];
+const BLENDER_REQUIRED_SKILLS = ["role-worker-core", "3d-blender-modeling"];
+
+const BLENDER_WORKER_AGENTS_MD = [
+  "# Blender Scene Coder Worker Charter (Zero-MCP Sandbox)",
+  "",
+  "- Follow staged `skills/role-worker-core/SKILL.md` and `skills/3d-blender-modeling/SKILL.md`.",
+  "- Read `BRIEF.md` and the staged context and attachments. Write only under `output/`.",
+  "- Deliver runnable `output/scene.py` and any sibling helper modules under `output/*.py`. The host runs smoke and final renders.",
+  "- Zero-MCP mode: no external MCP servers, browsers, Git commands, or `MEMORY.md` reads.",
+  '- Return concise JSON: `{"summary":"...","outputFile":"output/scene.py"}`.',
+].join("\n");
+
+function stageBlenderSceneContext(
+  contextDir: string,
+  options: { common3dPath?: string; storyboardSnapshotPath?: string },
+): { common3dPath: string; storyboardSnapshotPath?: string } {
+  const sharedDir = path.join(contextDir, "shared");
+  fs.mkdirSync(sharedDir, { recursive: true });
+  const common3dPath = path.join(sharedDir, "common_3d.py");
+  if (
+    options.common3dPath &&
+    fs.statSync(options.common3dPath, { throwIfNoEntry: false })?.isFile()
+  ) {
+    fs.copyFileSync(options.common3dPath, common3dPath);
+  } else {
+    fs.writeFileSync(common3dPath, DEFAULT_COMMON_3D_PY, "utf8");
+  }
+  if (
+    options.storyboardSnapshotPath &&
+    fs.statSync(options.storyboardSnapshotPath, { throwIfNoEntry: false })?.isFile()
+  ) {
+    const storyboardSnapshotPath = path.join(contextDir, "storyboard.snapshot.json");
+    fs.copyFileSync(options.storyboardSnapshotPath, storyboardSnapshotPath);
+    return { common3dPath, storyboardSnapshotPath };
+  }
+  return { common3dPath };
+}
+
 function safeId(value: string, fallback: string): string {
   const cleaned = value.trim().replace(/[^a-zA-Z0-9_-]/g, "_");
   return cleaned.length > 0 ? cleaned.slice(0, 48) : fallback;
@@ -102,6 +155,8 @@ export function prepareBlenderSceneWorkerBundle(options: {
   common3dPath?: string;
   storyboardSnapshotPath?: string;
   skills?: string[];
+  styleSkills?: string[];
+  autoMatchStyles?: boolean;
   attachments?: string[];
   compiledSpecPath?: string;
 }): BlenderSceneWorkerBundle {
@@ -111,122 +166,63 @@ export function prepareBlenderSceneWorkerBundle(options: {
   const sceneId = safeId(options.sceneId, "scene_01");
   const workerId = `${sceneId}-${platformShortId("w")}`;
   const workerDir = resolveContainedPlatformPath(dataRoot, `modeling-runs/${runId}/${workerId}`);
-  const outputDir = path.join(workerDir, "output");
-  const contextSharedDir = path.join(workerDir, "context", "shared");
-  fs.mkdirSync(outputDir, { recursive: true });
-  fs.mkdirSync(contextSharedDir, { recursive: true });
-
-  const driverRefs = defaultToolDriverRegistry.collectWorkerSkillRefs(["blender-3d"]);
-  const requestedSkills = [
-    ...new Set([
-      ...(options.skills?.length ? options.skills : ["3d-blender-modeling"]),
-      ...driverRefs.skillIds,
-    ]),
-  ];
-  for (const skillId of requestedSkills) {
-    if (isSkillDisabled(skillId)) {
-      throw new ResourceDisabledError("skills", skillId);
-    }
-  }
-  const stagedSkills = stageDesignatedSkills({
-    repoRoot,
-    targetDir: workerDir,
-    skills: requestedSkills,
-    skillSearchRoots: ["domains/modeling/skills", "host/skills"],
-  });
-  const skillPaths = stagedSkills.map((s) => s.stagedSkillPath);
-  const driverHintLines = driverRefs.referenceHints.map((hint) =>
-    hint.referencePath
-      ? `- \`${hint.toolId}\`: read \`skills/${hint.skillId}/${hint.referencePath}\``
-      : `- \`${hint.toolId}\`: read \`skills/${hint.skillId}/SKILL.md\``,
-  );
-
-  const common3dPath = path.join(contextSharedDir, "common_3d.py");
-  if (
-    options.common3dPath &&
-    fs.statSync(path.resolve(options.common3dPath), { throwIfNoEntry: false })?.isFile()
-  ) {
-    fs.copyFileSync(path.resolve(options.common3dPath), common3dPath);
-  } else {
-    fs.writeFileSync(common3dPath, DEFAULT_COMMON_3D_PY, "utf8");
-  }
-
-  let storyboardSnapshotPath: string | undefined;
-  if (
-    options.storyboardSnapshotPath &&
-    fs.statSync(path.resolve(options.storyboardSnapshotPath), { throwIfNoEntry: false })?.isFile()
-  ) {
-    storyboardSnapshotPath = path.join(workerDir, "context", "storyboard.snapshot.json");
-    fs.copyFileSync(path.resolve(options.storyboardSnapshotPath), storyboardSnapshotPath);
-  }
-
-  const stagedAttachments: string[] = [];
-  if (options.attachments?.length) {
-    const attachDir = path.join(workerDir, "attachments");
-    fs.mkdirSync(attachDir, { recursive: true });
-    for (const [idx, raw] of options.attachments.entries()) {
-      const abs = path.resolve(raw);
-      if (!fs.statSync(abs, { throwIfNoEntry: false })?.isFile()) continue;
-      const base = path.basename(abs).replace(/[^a-zA-Z0-9._-]/g, "_");
-      const dst = path.join(attachDir, `${String(idx + 1).padStart(2, "0")}-${base}`);
-      fs.copyFileSync(abs, dst);
-      stagedAttachments.push(dst);
-    }
-  }
-
-  const scriptOutputPath = path.join(outputDir, "scene.py");
-  const agentsMdPath = path.join(workerDir, "AGENTS.md");
-  const agentsContent = [
-    "# Blender Scene Coder Worker Charter (Zero-MCP Sandbox)",
-    "",
-    "You are an isolated Blender 5.3+ Python (`bpy`) scene coder operating under Write-Render Separation.",
-    "",
-    "## Hard Rules",
-    "- Write your complete runnable Blender Python scene script ONLY to `output/scene.py`.",
-    "- Do NOT run full 1080p renders yourself; the host runs low-res smoke checks and queues 1080p renders behind the cross-process `gpu_render` lock.",
-    "- Use Blender 5.3+ compatible APIs: NEVER use removed `CompositorNodeComposite`, raw `glare_type = 'FOG_GLOW'`, or unguarded `action.fcurves`.",
-    "- Import helpers from `context/shared/common_3d.py` (or `blender_helper.py` when run by host) for EEVEE shadow-pool safety (`shadow_pool_size='512'`, `shadow_resolution_scale=0.75`), Cycles GPU auto-detection, and compositor glare.",
-    "- Zero-MCP mode: no external MCP servers, browsers, Git commands, or `MEMORY.md` reads.",
-    "",
-    formatSkillDesignationSection(stagedSkills),
-    ...(driverHintLines.length > 0
-      ? ["", "## Tool Driver Compatibility Guides", ...driverHintLines]
-      : []),
-    "",
-    "## Staged Context (Read-Only)",
-    "- `context/shared/common_3d.py` (shared 3D style/material/5.3 compatibility helpers)",
-    ...(storyboardSnapshotPath
-      ? ["- `context/storyboard.snapshot.json` (storyboard and shot continuity context)"]
-      : []),
-    ...stagedAttachments.map(
-      (p) => `- \`${path.relative(workerDir, p).replaceAll("\\", "/")}\` (staged attachment)`,
-    ),
-    "",
-    "## Output Delivery",
-    "- Write `output/scene.py` and optionally verify syntax via `python -m py_compile output/scene.py`.",
-    '- Return concise JSON: `{"summary":"...","outputFile":"output/scene.py"}`.',
-  ].join("\n");
-  fs.writeFileSync(agentsMdPath, `${agentsContent}\n`, "utf8");
-
-  const briefPath = path.join(workerDir, "BRIEF.md");
   const compiledGuidance = formatBlenderExecutionGuidance(
     loadCompiledModelingSpec(options.compiledSpecPath),
   );
-  const fullBrief = [options.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n");
-  fs.writeFileSync(briefPath, `${fullBrief}\n`, "utf8");
+  const bundle = assembleWorkerBundle({
+    repoRoot,
+    workerDir,
+    agentsMd: BLENDER_WORKER_AGENTS_MD,
+    taskBrief: [options.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n"),
+    briefFilename: "BRIEF.md",
+    attachments: options.attachments,
+    role: "worker:blender_scene_coder",
+    domain: "modeling",
+    requiredSkills: BLENDER_REQUIRED_SKILLS,
+    designatedSkills: options.skills,
+    styleSkills: options.styleSkills,
+    autoMatchStyles: options.autoMatchStyles ?? options.styleSkills === undefined,
+    toolDriverIds: ["blender-3d"],
+    skillSearchRoots: BLENDER_SKILL_SEARCH_ROOTS,
+  });
+  const { common3dPath, storyboardSnapshotPath } = stageBlenderSceneContext(
+    bundle.contextDir,
+    options,
+  );
+
+  // Preserve the detailed staging records exposed by the single-scene bundle.
+  const stagedSkills = bundle.stagedSkillPaths.map((stagedSkillPath): StagedSkillRecord => {
+    const stagedSkillDir = path.dirname(stagedSkillPath);
+    const name = path.basename(stagedSkillDir);
+    const relativeSkillFile = `skills/${name}/SKILL.md`;
+    const sourceSkill = resolveSafeSkillSource({
+      repoRoot,
+      skillName: name,
+      skillSearchRoots: BLENDER_SKILL_SEARCH_ROOTS,
+    });
+    return {
+      name,
+      relativeSkillFile,
+      stagedSkillPath,
+      sourceSkillPath: sourceSkill?.source ?? stagedSkillPath,
+      stagedSupportFiles: collectSafeSkillSupportFiles(stagedSkillDir).map(
+        (file) => `skills/${name}/${file}`,
+      ),
+    };
+  });
 
   return {
     workerId,
     sceneId,
-    workerDir,
-    outputDir,
-    scriptOutputPath,
-    agentsMdPath,
+    workerDir: bundle.workerDir,
+    outputDir: bundle.outputDir,
+    scriptOutputPath: path.join(bundle.outputDir, "scene.py"),
+    agentsMdPath: bundle.agentsMdPath,
     common3dPath,
     storyboardSnapshotPath,
     stagedSkills,
-    skillPaths,
-    briefPath,
+    skillPaths: bundle.stagedSkillPaths,
+    briefPath: bundle.briefPath,
   };
 }
 
@@ -486,6 +482,50 @@ export async function renderBlenderSceneFinal(options: {
   };
 }
 
+function hasBlenderSceneScript(scriptPath: string): boolean {
+  return (
+    fs.lstatSync(path.dirname(scriptPath), { throwIfNoEntry: false })?.isDirectory() === true &&
+    fs.lstatSync(scriptPath, { throwIfNoEntry: false })?.isFile() === true
+  );
+}
+
+function deliverBlenderSceneScript(scriptPath: string, outputScriptPath: string): string {
+  const finalScriptPath = path.resolve(outputScriptPath);
+  const requestedDir = path.dirname(finalScriptPath);
+  fs.mkdirSync(requestedDir, { recursive: true });
+  const finalDir = fs.realpathSync(requestedDir);
+  const sourceDir = fs.realpathSync(path.dirname(scriptPath));
+  const finalName = path.basename(finalScriptPath);
+  const finalTarget = resolveContainedPlatformPath(finalDir, finalName);
+
+  // Keep generated imports beside the entrypoint when the caller relocates it.
+  if (sourceDir !== finalDir) {
+    for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".py")) continue;
+      const moduleName = entry.name.toLowerCase();
+      if (moduleName === "scene.py" || moduleName === finalName.toLowerCase()) continue;
+      const source = path.join(sourceDir, entry.name);
+      const sourceStat = fs.lstatSync(source, { throwIfNoEntry: false });
+      if (!sourceStat?.isFile() || sourceStat.nlink !== 1) continue;
+
+      let destination: string;
+      try {
+        if (normalizePlatformRelativePath(entry.name) !== entry.name) continue;
+        destination = resolveContainedPlatformPath(finalDir, entry.name);
+      } catch (error) {
+        if (error instanceof PlatformPathError) continue;
+        throw error;
+      }
+      const existing = fs.lstatSync(destination, { throwIfNoEntry: false });
+      if (existing && !existing.isFile()) continue;
+      atomicWritePlatformFile(finalDir, destination, fs.readFileSync(source));
+    }
+  }
+
+  atomicWritePlatformFile(finalDir, finalTarget, fs.readFileSync(scriptPath));
+  return finalScriptPath;
+}
+
 async function runSingleBlenderWorkerPass(options: {
   registry: RoleExecutorRegistry;
   executorId: string;
@@ -562,6 +602,8 @@ export async function dispatchBlenderSceneWorker(options: {
   common3dPath?: string;
   storyboardSnapshotPath?: string;
   skills?: string[];
+  styleSkills?: string[];
+  autoMatchStyles?: boolean;
   attachments?: string[];
   compiledSpecPath?: string;
   executorId?: string;
@@ -599,6 +641,8 @@ export async function dispatchBlenderSceneWorker(options: {
     common3dPath: options.common3dPath,
     storyboardSnapshotPath: options.storyboardSnapshotPath,
     skills: options.skills ?? (slot.skills.length > 0 ? slot.skills : undefined),
+    styleSkills: options.styleSkills,
+    autoMatchStyles: options.autoMatchStyles,
     attachments: options.attachments,
     compiledSpecPath: options.compiledSpecPath,
   });
@@ -711,7 +755,7 @@ export async function dispatchBlenderSceneWorker(options: {
     lastAudit = pass.audit;
     lastProfile = pass.profileName;
 
-    if (!fs.statSync(bundle.scriptOutputPath, { throwIfNoEntry: false })?.isFile()) {
+    if (!hasBlenderSceneScript(bundle.scriptOutputPath)) {
       if (round < maxRepairs) {
         repairContext =
           "REPAIR REQUIRED: output/scene.py was not created. Write the complete scene script strictly to `output/scene.py`.";
@@ -742,12 +786,9 @@ export async function dispatchBlenderSceneWorker(options: {
       signal: options.signal,
     });
     if (lastSmoke.ok) {
-      let finalScriptPath = bundle.scriptOutputPath;
-      if (options.outputScriptPath) {
-        finalScriptPath = path.resolve(options.outputScriptPath);
-        fs.mkdirSync(path.dirname(finalScriptPath), { recursive: true });
-        fs.copyFileSync(bundle.scriptOutputPath, finalScriptPath);
-      }
+      const finalScriptPath = options.outputScriptPath
+        ? deliverBlenderSceneScript(bundle.scriptOutputPath, options.outputScriptPath)
+        : bundle.scriptOutputPath;
       return {
         ok: true,
         mode: "executed",
@@ -804,6 +845,8 @@ export async function dispatchBlenderSceneWorkers(options: {
     common3dPath?: string;
     storyboardSnapshotPath?: string;
     skills?: string[];
+    styleSkills?: string[];
+    autoMatchStyles?: boolean;
     attachments?: string[];
     compiledSpecPath?: string;
     smokeFrames?: number[];
@@ -828,62 +871,220 @@ export async function dispatchBlenderSceneWorkers(options: {
   results: BlenderSceneWorkerResult[];
 }> {
   const runId = safeId(options.runId ?? platformShortId("blendbatch"), "blendbatch");
+  const registry = options.executorRegistry ?? defaultRoleExecutorRegistry;
+  const slotConfig = loadPlatformRoleSlotConfig({
+    repoRoot: options.repoRoot,
+    role: "blender_scene_coder",
+    configPath: options.configPath,
+    executorOverride: options.executorId,
+    defaultPrimary: "codex-cli",
+    defaultMaxConcurrency: 4,
+    registry,
+  });
+  assertExpertSlotEnabled(slotConfig, options.executorId);
+
   let resolvedSlots: ResolvedWorkerAllocationSlot[] = [];
-  try {
-    const resolved = resolveWorkerAllocationSet({
+  let effectiveAllocationOverride: WorkerAllocationSlot[] | undefined = options.allocationSet;
+  if (options.allocationSet?.length) {
+    resolvedSlots = resolveWorkerAllocationSet({
       repoRoot: options.repoRoot,
       configPath: options.configPath,
       role: "blender_scene_coder",
       allocationOverride: options.allocationSet,
       maxConcurrencyOverride: options.maxConcurrency,
-      registry: options.executorRegistry,
-    });
-    resolvedSlots = resolved.allocationSet;
-  } catch (error) {
-    if (options.allocationSet?.length) throw error;
-    resolvedSlots = [];
+      registry,
+    }).allocationSet;
+  } else if (options.executorId) {
+    const count = Math.max(1, Math.min(8, options.maxConcurrency ?? slotConfig.maxConcurrency));
+    effectiveAllocationOverride = Array.from({ length: count }, (_, idx) => ({
+      slotIndex: idx,
+      adapterId: slotConfig.primary,
+      candidateId: slotConfig.primaryCandidateId,
+      model: options.model ?? slotConfig.effectiveModel ?? null,
+      effort: (options.effort ??
+        slotConfig.effectiveEffort ??
+        null) as WorkerAllocationSlot["effort"],
+    }));
+    resolvedSlots = resolveWorkerAllocationSet({
+      repoRoot: options.repoRoot,
+      configPath: options.configPath,
+      role: "blender_scene_coder",
+      allocationOverride: effectiveAllocationOverride,
+      maxConcurrencyOverride: count,
+      registry,
+    }).allocationSet;
+  } else {
+    try {
+      const resolved = resolveWorkerAllocationSet({
+        repoRoot: options.repoRoot,
+        configPath: options.configPath,
+        role: "blender_scene_coder",
+        maxConcurrencyOverride: options.maxConcurrency,
+        registry,
+      });
+      resolvedSlots = resolved.allocationSet;
+      if (options.model || options.effort) {
+        effectiveAllocationOverride = resolvedSlots.map((slot) => ({
+          slotIndex: slot.slotIndex,
+          adapterId: slot.adapterId,
+          candidateId: slot.candidateId,
+          model: options.model ?? slot.model ?? null,
+          effort: (options.effort ?? slot.effort ?? null) as WorkerAllocationSlot["effort"],
+        }));
+      }
+    } catch {
+      const count = Math.max(1, Math.min(8, options.maxConcurrency ?? slotConfig.maxConcurrency));
+      effectiveAllocationOverride = Array.from({ length: count }, (_, idx) => ({
+        slotIndex: idx,
+        adapterId: slotConfig.primary,
+        candidateId: slotConfig.primaryCandidateId,
+        model: options.model ?? slotConfig.effectiveModel ?? null,
+        effort: (options.effort ??
+          slotConfig.effectiveEffort ??
+          null) as WorkerAllocationSlot["effort"],
+      }));
+      resolvedSlots = [];
+    }
   }
 
   const limit = Math.max(
     1,
     Math.min(8, options.maxConcurrency ?? (resolvedSlots.length > 0 ? resolvedSlots.length : 4)),
   );
-  const results = new Array<BlenderSceneWorkerResult>(options.tasks.length);
-  let cursor = 0;
+  const workerPort = options.executorRegistry
+    ? new DefaultWorkerPoolRolePort({ executorRegistry: options.executorRegistry })
+    : defaultWorkerPoolRolePort;
 
-  const runner = async (slotIdx: number) => {
-    const slot =
-      resolvedSlots.length > 0 ? resolvedSlots[slotIdx % resolvedSlots.length] : undefined;
-    while (cursor < options.tasks.length) {
-      const idx = cursor++;
-      const task = options.tasks[idx]!;
-      results[idx] = await dispatchBlenderSceneWorker({
-        repoRoot: options.repoRoot,
-        dataRoot: options.dataRoot,
-        runId,
-        ...task,
-        compiledSpecPath: task.compiledSpecPath ?? options.compiledSpecPath,
-        executorId: options.executorId ?? slot?.adapterId,
-        configPath: options.configPath,
-        executorRegistry: options.executorRegistry,
-        model: options.model ?? slot?.model,
-        effort: options.effort ?? (slot?.effort as WorkerEffortLevel | undefined),
-        smokeRender: options.smokeRender,
-        dryRun: options.dryRun,
-        signal: options.signal,
-      });
-    }
+  const smokeByIndex = new Map<number, BlenderSmokeResult>();
+  const batchTasks: WorkerBatchTaskInput[] = options.tasks.map((task, idx) => {
+    const compiledGuidance = formatBlenderExecutionGuidance(
+      loadCompiledModelingSpec(task.compiledSpecPath ?? options.compiledSpecPath),
+    );
+    const fullBrief = [task.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n");
+    return {
+      id: safeId(task.sceneId, `scene_${idx + 1}`),
+      briefFilename: "BRIEF.md",
+      brief: fullBrief,
+      agentsMd: BLENDER_WORKER_AGENTS_MD,
+      attachments: task.attachments,
+      designatedSkills: task.skills?.length ? task.skills : slotConfig.skills,
+      styleSkills: task.styleSkills,
+      autoMatchStyles: task.autoMatchStyles,
+      toolDriverIds: ["blender-3d"],
+      skillSearchRoots: BLENDER_SKILL_SEARCH_ROOTS,
+      metadata: {
+        taskIndex: idx,
+        sceneId: safeId(task.sceneId, `scene_${idx + 1}`),
+        outputScriptPath: task.outputScriptPath,
+        common3dPath: task.common3dPath,
+        storyboardSnapshotPath: task.storyboardSnapshotPath,
+        smokeFrames: task.smokeFrames,
+      },
+    };
+  });
+
+  type BlenderValidatedArtifact = {
+    scriptPath: string;
+    smoke: BlenderSmokeResult;
   };
+  const outcome = await workerPort.runBatch<BlenderValidatedArtifact>({
+    repoRoot: options.repoRoot,
+    dataRoot: options.dataRoot,
+    domain: "modeling",
+    slotRole: "blender_scene_coder",
+    runId,
+    configPath: options.configPath,
+    allocationOverride: effectiveAllocationOverride,
+    maxConcurrencyOverride: limit,
+    requireWorkersEnabled: false,
+    maxRepairAttempts: options.dryRun ? 0 : 1,
+    allowedWritePrefixes: ["output"],
+    useCircuitBreaker: true,
+    dryRun: options.dryRun,
+    stageOnDryRun: true,
+    signal: options.signal,
+    tasks: batchTasks,
+    defaultSkills: BLENDER_REQUIRED_SKILLS,
+    prepareTaskWorkspace({ task, contextDir }) {
+      const { common3dPath, storyboardSnapshotPath } = task.metadata ?? {};
+      stageBlenderSceneContext(contextDir, {
+        common3dPath: typeof common3dPath === "string" ? common3dPath : undefined,
+        storyboardSnapshotPath:
+          typeof storyboardSnapshotPath === "string" ? storyboardSnapshotPath : undefined,
+      });
+    },
+    validator: {
+      async validate({ task, attempt, workerDir, outputDir }) {
+        const scriptOutputPath = path.join(outputDir, "scene.py");
+        if (!hasBlenderSceneScript(scriptOutputPath)) {
+          return {
+            ok: false,
+            blockingIssues: ["Blender worker did not produce output/scene.py"],
+            repairPromptHint:
+              "REPAIR REQUIRED: output/scene.py was not created. Write the complete scene script strictly to `output/scene.py`.",
+          };
+        }
+        const taskIndex = Number(task.metadata?.taskIndex ?? 0);
+        const smokeFrames = Array.isArray(task.metadata?.smokeFrames)
+          ? (task.metadata.smokeFrames as number[])
+          : undefined;
+        const smoke = await smokeVerifyBlenderScene({
+          repoRoot: options.repoRoot,
+          scriptPath: scriptOutputPath,
+          smokeOutDir: path.join(workerDir, `smoke-round-${attempt}`),
+          frames: smokeFrames,
+          runSmokeRender: options.smokeRender !== false,
+          signal: options.signal,
+        });
+        smokeByIndex.set(taskIndex, smoke);
+        if (smoke.ok) {
+          const outScript = task.metadata?.outputScriptPath;
+          const finalScriptPath =
+            typeof outScript === "string" && outScript
+              ? deliverBlenderSceneScript(scriptOutputPath, outScript)
+              : scriptOutputPath;
+          return {
+            ok: true,
+            artifact: { scriptPath: finalScriptPath, smoke },
+            blockingIssues: [],
+          };
+        }
+        return {
+          ok: false,
+          blockingIssues: smoke.verify.blockingIssues,
+          repairPromptHint: "Fix output/scene.py and re-verify syntax.",
+          repairAttachments: smoke.renderedFrames.slice(0, 1),
+        };
+      },
+    },
+  });
 
-  await Promise.all(
-    Array.from({ length: Math.min(limit, options.tasks.length) }, (_, slotIdx) => runner(slotIdx)),
-  );
-  const succeeded = results.filter((r) => r.ok).length;
+  const results: BlenderSceneWorkerResult[] = outcome.results.map((item, idx) => {
+    const sceneId = safeId(options.tasks[idx]!.sceneId, `scene_${idx + 1}`);
+    const scriptPath = item.artifact?.scriptPath ?? path.join(item.workerDir, "output", "scene.py");
+    const smoke = item.artifact?.smoke ?? smokeByIndex.get(idx);
+    return {
+      ok: item.ok,
+      mode: item.mode,
+      sceneId,
+      workerId: `${sceneId}-${idx + 1}`,
+      selectedExecutorId: item.executorId,
+      executorKind: item.executorKind,
+      isolatedWorkDir: item.workerDir,
+      scriptPath,
+      skillPaths: item.stagedSkillPaths,
+      attempts: item.attempts,
+      ...(smoke ? { smoke } : {}),
+      ...(item.audit ? { audit: item.audit } : {}),
+      ...(item.error ? { error: item.error } : {}),
+    };
+  });
+
   return {
     runId,
-    total: results.length,
-    succeeded,
-    failed: results.length - succeeded,
+    total: outcome.total,
+    succeeded: outcome.succeeded,
+    failed: outcome.failed,
     ...(resolvedSlots.length > 0
       ? {
           allocationSet: resolvedSlots.map((s) => ({

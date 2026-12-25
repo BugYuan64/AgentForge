@@ -80,3 +80,20 @@ export const ModelRoutingAdvisorySchema = z.object({
   summary: z.string(),
 });
 export type ModelRoutingAdvisory = z.infer<typeof ModelRoutingAdvisorySchema>;
+
+const nonNegativeInt = z.number().int().nonnegative();
+
+export const WorkerAuditSummarySchema = z.object({
+  exitCode: z.number().int().nullable(),
+  durationMs: z.number().finite().nonnegative(),
+  inputTokens: nonNegativeInt,
+  cachedInputTokens: nonNegativeInt,
+  outputTokens: nonNegativeInt,
+  reasoningTokens: nonNegativeInt,
+  commandCount: nonNegativeInt,
+  failedCommandCount: nonNegativeInt,
+  mcpCallCount: nonNegativeInt,
+  suspiciousHits: z.array(z.string()),
+  changedFiles: z.array(z.string()),
+});
+export type WorkerAuditSummary = z.infer<typeof WorkerAuditSummarySchema>;

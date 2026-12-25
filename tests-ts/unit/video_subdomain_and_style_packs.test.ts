@@ -15,13 +15,13 @@ import {
   collectMcpCapableResources,
   PluginRegistryConfigSchema,
   StoryboardSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
-import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { storyboardToVideoPromptSpec } from "../../domains/media/src/shared/promptBridge.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { buildRolePrompt } from "../../domains/media/src/workers/executors/apiAdapter.js";
-import { prepareIsolatedWorkerBundle } from "../../domains/media/src/workers/injector.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
+import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { storyboardToVideoPromptSpec } from "../../domains/video/src/shared/promptBridge.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { buildRolePrompt } from "../../domains/video/src/workers/executors/apiAdapter.js";
+import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
 import {
   defaultPlatformConfigContext,
   ResourceDisabledError,
@@ -208,8 +208,8 @@ describe("Video sub-domain split & videoProviders registry", () => {
   });
 });
 
-describe("split media skills (builtin/ + styles/) and retired promptPacks", () => {
-  it("discovers builtin and style skills cleanly with style tags and no promptPacks field", () => {
+describe("split video skills (domain/ + styles/) and retired promptPacks", () => {
+  it("discovers domain and style skills cleanly with style tags and no promptPacks field", () => {
     const baseFile = path.join(makeTempDir(), "agentforge.plugins.json");
     fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), baseFile);
     const defaults = JSON.parse(fs.readFileSync(baseFile, "utf8"));
@@ -218,7 +218,7 @@ describe("split media skills (builtin/ + styles/) and retired promptPacks", () =
     const { config } = loadOrCreatePluginRegistry(repoRoot, baseFile, { skipProbes: true });
     expect("promptPacks" in config).toBe(false);
     expect(config.skills.filter((s) => s.id === "diffusion-video-pipeline")).toMatchObject([
-      { path: "domains/media/skills/builtin/diffusion-video-pipeline/SKILL.md" },
+      { path: "domains/video/skills/domain/diffusion-video-pipeline/SKILL.md" },
     ]);
     for (const styleId of [
       "style-papercraft-3d",
@@ -227,7 +227,7 @@ describe("split media skills (builtin/ + styles/) and retired promptPacks", () =
     ]) {
       expect(config.skills.filter((s) => s.id === styleId)).toMatchObject([
         {
-          path: `domains/media/skills/styles/${styleId}/SKILL.md`,
+          path: `domains/video/skills/styles/${styleId}/SKILL.md`,
           tags: expect.arrayContaining(["style"]),
         },
       ]);

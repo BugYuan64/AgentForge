@@ -201,9 +201,9 @@ console.log(video.absolutePath, qc.state, frames.contactSheet, report.reportId)
 ### 复用与环境
 
 - **参考图**　用 `reference_manage(action="import", projectId=..., shotId=..., styleAnchorId="ceramic-orbit")` 得到 `id`，然后调用 `reference_manage(action="compare", ...)`。外部生图结果可用 `sourcePath` 导入。可选 ComfyUI 需要匹配的运行环境、模型和节点，30 份前端 JSON 的运行状态均为 `unverified`。
-- **视频片段与非破坏性裁剪**　调用 `media_produce(action="manim"|"shader"|"diffusion_video")` 或 `web_capture(action="record")` 后，将 `asset.id` 绑定至 `video_clip.props.videoAssetId`；用户原始素材可通过 `asset_manage(action="trim_video"|"crop_image"|"slice_audio"|"extract_frame")` 非破坏性派生至 `assets/derived/*`。`source: "library"` 返回的 `recording` 提供录制参数，详见本机 `domains/media/presets/library/CATALOG.md`（第三方工程库为本机可选安装，已写入 `.gitignore`）。
-- **混音**　FFmpeg 按旁白区间压低背景音乐，再用两遍 `loudnorm` 以 −14 LUFS 和 −1.5 dBTP 为目标处理混音；`musicTracks` 支持源区间裁切循环（`sourceTrimStartSec`/`sourceTrimEndSec`）与淡入淡出。音频素材目录位于本机 `domains/media/presets/audio/catalog.json`（重型二进制预设资源已写入 `.gitignore`，仅仓库内保留轻量代码/文本配方）。
-- **本机依赖**　通过本机 `agentforge.plugins.local.json` 指定 Manim、Blender、Godot 等工具的安装位置。`.local/vite-scenes/` 保存网页离线构建和 `recording.json`。该目录与全部重型预设目录（`domains/media/presets/{library,audio,fonts,style-anchors,luts}/`、`domains/modeling/presets/{materials,hdri,models}/`、`examples/style-packs/static-visual/galleries/*.png`）均由 Git 忽略。换机时恢复所需文件，并核对工具路径与可用的录制入口。
+- **视频片段与非破坏性裁剪**　调用 `media_produce(action="manim"|"shader"|"diffusion_video")` 或 `web_capture(action="record")` 后，将 `asset.id` 绑定至 `video_clip.props.videoAssetId`；用户原始素材可通过 `asset_manage(action="trim_video"|"crop_image"|"slice_audio"|"extract_frame")` 非破坏性派生至 `assets/derived/*`。`source: "library"` 返回的 `recording` 提供录制参数，详见本机 `domains/video/presets/library/CATALOG.md`（第三方工程库为本机可选安装，已写入 `.gitignore`）。
+- **混音**　FFmpeg 按旁白区间压低背景音乐，再用两遍 `loudnorm` 以 −14 LUFS 和 −1.5 dBTP 为目标处理混音；`musicTracks` 支持源区间裁切循环（`sourceTrimStartSec`/`sourceTrimEndSec`）与淡入淡出。音频素材目录位于本机 `domains/video/presets/audio/catalog.json`（重型二进制预设资源已写入 `.gitignore`，仅仓库内保留轻量代码/文本配方）。
+- **本机依赖**　通过本机 `agentforge.plugins.local.json` 指定 Manim、Blender、Godot 等工具的安装位置。`.local/vite-scenes/` 保存网页离线构建和 `recording.json`。该目录与全部重型预设目录（`domains/video/presets/{library,audio,fonts,style-anchors,luts}/`、`domains/modeling/presets/{materials,hdri,models}/`、`examples/style-packs/static-visual/galleries/*.png`）均由 Git 忽略。换机时恢复所需文件，并核对工具路径与可用的录制入口。
 
 ## 文档索引
 

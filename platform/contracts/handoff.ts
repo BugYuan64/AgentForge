@@ -3,7 +3,14 @@ import { EntityIdSchema } from "./ids.js";
 
 export const HANDOFF_SCHEMA_VERSION = "agentforge.handoff.v1" as const;
 
-export const HandoffDomainSchema = z.enum(["media", "modeling", "game", "custom"]);
+export const HandoffDomainSchema = z.enum([
+  "image",
+  "video",
+  "media",
+  "modeling",
+  "game",
+  "custom",
+]);
 export type HandoffDomain = z.infer<typeof HandoffDomainSchema>;
 
 export const HandoffAssetKindSchema = z.enum([
@@ -88,3 +95,33 @@ export const ModelingHandoffMetadataSchema = z
   })
   .passthrough();
 export type ModelingHandoffMetadata = z.infer<typeof ModelingHandoffMetadataSchema>;
+
+/**
+ * Optional standardized Image delivery metadata carried inside `HandoffAssetEntry.metadata`
+ * when exporting `image` assets across domains (image -> video / modeling / game).
+ */
+export const ImageHandoffMetadataSchema = z
+  .object({
+    width: z.number().int().positive().optional(),
+    height: z.number().int().positive().optional(),
+    aspectRatio: z.string().min(1).max(24).optional(),
+    dominantColors: z.array(z.string().min(4).max(16)).max(12).optional(),
+    suggestedBackgroundHex: z.string().min(4).max(16).optional(),
+    suggestedAccentHex: z.string().min(4).max(16).optional(),
+    focalRegion: z.string().min(1).max(32).optional(),
+    role: z.string().min(1).max(48).optional(),
+    providerId: z.string().min(1).max(64).optional(),
+    promptHash: z.string().min(8).max(64).optional(),
+    seed: z.number().int().optional(),
+    styleAnchorId: z.string().min(1).max(80).optional(),
+    transparentAlpha: z.boolean().optional(),
+    parallaxLayers: z
+      .object({
+        foreground: z.string().min(1).optional(),
+        midground: z.string().min(1).optional(),
+        background: z.string().min(1).optional(),
+      })
+      .optional(),
+  })
+  .passthrough();
+export type ImageHandoffMetadata = z.infer<typeof ImageHandoffMetadataSchema>;

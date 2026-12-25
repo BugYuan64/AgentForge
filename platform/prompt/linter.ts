@@ -1,4 +1,5 @@
 import type {
+  ModelingPromptSpec,
   ProjectBible,
   PromptLintIssuePlatform,
   PromptRefRole,
@@ -20,6 +21,89 @@ type Report = (
   message: string,
   suggestedFix: string,
 ) => void;
+
+export function isRealtimeModelingDelivery(target: ModelingPromptSpec["targetDelivery"]): boolean {
+  return (
+    target === "web_threejs" || target === "godot_game" || target === "interactive_html_showcase"
+  );
+}
+
+function lintModelingDelivery(spec: ModelingPromptSpec, report: Report): void {
+  const animationCue =
+    /\b(?:video|animation|animated|toss|tossing|mp4|8s|8-second)\b|动画|视频|抛接|短片/i;
+  if (
+    spec.targetDelivery === "blender_still" &&
+    !spec.animationPlan &&
+    !spec.outputFormats?.some(
+      (format) => format === "mp4_video" || format === "mp4_clay_vs_render",
+    ) &&
+    (animationCue.test(spec.subjectTruth) || animationCue.test(spec.rigAndAnimation ?? ""))
+  ) {
+    report(
+      "MODELING_DELIVERY_MODALITY_MISMATCH",
+      "warning",
+      "targetDelivery",
+      "The brief calls for motion or video while targetDelivery specifies a still.",
+      "Select an animated delivery such as blender_animation_video or clay_vs_render_video and specify the animation plan and MP4 output.",
+    );
+  }
+  if (
+    spec.references.length === 0 &&
+    /\b(?:inspired by|reference|replicate|recreate|match the video|douyin)\b|https?:\/\/|参考|复刻|原片|链接|抖音/i.test(
+      spec.subjectTruth,
+    )
+  ) {
+    report(
+      "MODELING_MISSING_REFERENCE_ANCHORS",
+      "warning",
+      "references",
+      "The brief cites a reference work or asks for a recreation without binding a reference anchor.",
+      "Stage the cited reference or representative frames and bind them with roles that identify which visual traits to match.",
+    );
+  }
+  if (
+    spec.structureKind === "organic" &&
+    (spec.assetRoute === "procedural_bpy" || spec.assetRoute === undefined) &&
+    /\b(?:girl|woman|man|human|character|portrait|face|hands|fingers|schoolgirl|cat|dog|fur|pleated skirt|hair strands)\b|少女|人物|角色|人像|黑猫|毛发|百褶裙|布褶/i.test(
+      spec.subjectTruth,
+    )
+  ) {
+    report(
+      "MODELING_ORGANIC_PROCEDURAL_RISK",
+      "warning",
+      "assetRoute",
+      "Complex organic anatomy, hair, or cloth may lose fidelity with a purely procedural route.",
+      "Use hybrid_gen3d_plus_blender or imported_asset_kitbash, or disclose the expected procedural fidelity trade-offs.",
+    );
+  }
+  const shallowAperture = /\bf\/(?:1\.[0-9]|2\.[0-6])\b/i;
+  const hasShallowLookdev = shallowAperture.test(spec.lookdevLighting ?? "");
+  if (hasShallowLookdev || shallowAperture.test(spec.lightingMood ?? "")) {
+    report(
+      "MODELING_EXCESSIVE_DOF_BLUR_RISK",
+      "warning",
+      hasShallowLookdev ? "lookdevLighting" : "lightingMood",
+      "The specified aperture risks blurring geometry and surface details in a hero or inspection render.",
+      "Use f/4.0–f/8.0 for crisp hero subject readability.",
+    );
+  }
+  if (
+    isRealtimeModelingDelivery(spec.targetDelivery) &&
+    spec.materials.length > 0 &&
+    !spec.bakePolicy?.required &&
+    !/bake|baked|uv\s*map|pbr\s*texture/i.test(
+      [spec.uvPolicy, ...(spec.pbrMaterialSpecs ?? [])].join(" "),
+    )
+  ) {
+    report(
+      "MODELING_REALTIME_BAKE_REQUIRED",
+      "warning",
+      "bakePolicy",
+      "The real-time delivery has materials without a bake policy or UV/PBR texture guidance.",
+      "Set bakePolicy: { required: true } so procedural Cycles shaders are represented by baked PBR textures in the GLB export.",
+    );
+  }
+}
 
 export function hasAntiLeakageClause(prompt: string): boolean {
   return /anti[- ]?leakage|(?:do\s+not|don['’]t|never|avoid|without)\s+(?:copy|replicat|reus|reproduc|sampl|trac|import)|no\s+(?:copying|replication|sampling|tracing)|(?:不要|不得|禁止|避免|严禁)(?:照搬|复制|抄|复用|描摹|泄漏|泄露|串用)|防(?:泄漏|泄露|照搬)/iu.test(
@@ -378,6 +462,7 @@ export function lintPromptSpec(
           "Declare units ('m' or 'mm') and upAxis ('Y' for glTF/Godot or 'Z' for Blender).",
         );
       }
+      lintModelingDelivery(spec, report);
       break;
     }
     case "game": {

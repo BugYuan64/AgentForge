@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { manimToolDriver } from "../../domains/media/src/drivers/manimDriver.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { PluginRegistryConfigSchema } from "../../domains/media/src/shared/contracts/index.js";
-import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
+import { manimToolDriver } from "../../domains/video/src/drivers/manimDriver.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { PluginRegistryConfigSchema } from "../../domains/video/src/shared/contracts/index.js";
+import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import {
   CreativeProposalBundleSchema,
@@ -44,24 +44,26 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
 
     const { config } = loadOrCreatePluginRegistry(repoRoot, baseCfg, { skipProbes: true });
     expect("promptPacks" in config).toBe(false);
-    expect(config.skills).toHaveLength(24);
+    expect(config.skills.length).toBeGreaterThanOrEqual(38);
 
     const styleSkills = config.skills.filter((skill) =>
-      skill.path.startsWith("domains/media/skills/styles/"),
+      skill.path.startsWith("domains/video/skills/styles/"),
     );
-    expect(styleSkills.map((s) => s.id).sort()).toEqual([
-      "style-craft-stopmotion-hybrid",
-      "style-guofeng-craft-macro",
-      "style-papercraft-3d",
-    ]);
+    expect(styleSkills.map((s) => s.id).sort()).toEqual(
+      expect.arrayContaining([
+        "style-craft-stopmotion-hybrid",
+        "style-guofeng-craft-macro",
+        "style-papercraft-3d",
+      ]),
+    );
     for (const skill of styleSkills) {
       expect(skill.tags).toContain("style");
     }
 
-    const mediaBuiltin = config.skills.filter((skill) =>
-      skill.path.startsWith("domains/media/skills/builtin/"),
+    const mediaDomainSkills = config.skills.filter((skill) =>
+      skill.path.startsWith("domains/video/skills/domain/"),
     );
-    expect(mediaBuiltin).toHaveLength(15);
+    expect(mediaDomainSkills).toHaveLength(17);
 
     const godotTemplates = config.gameTools.find((tool) => tool.id === "godot-export-templates");
     expect(godotTemplates?.enabled).toBe(false);

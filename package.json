@@ -6,7 +6,9 @@
   "type": "module",
   "workspaces": [
     "platform",
-    "domains/media",
+    "resources",
+    "domains/image",
+    "domains/video",
     "domains/modeling",
     "domains/game",
     "gateway"
@@ -15,22 +17,26 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "doctor": "tsx domains/media/src/video-code/cli.ts doctor",
-    "vc:media": "tsx domains/media/src/cli.ts",
+    "doctor": "tsx domains/video/src/video-code/cli.ts doctor",
+    "vc:image": "tsx domains/image/src/cli.ts",
+    "vc:video": "tsx domains/video/src/cli.ts",
+    "vc:media": "tsx domains/video/src/cli.ts",
     "vc:modeling": "tsx domains/modeling/src/cli.ts",
     "vc:game": "tsx domains/game/src/cli.ts",
     "mcp:gateway": "tsx gateway/src/cli.ts",
     "mcp:control": "tsx adapters/controlCli.ts",
-    "mcp:media": "tsx domains/media/src/mcp/cli.ts",
+    "mcp:image": "tsx domains/image/src/mcp/cli.ts",
+    "mcp:video": "tsx domains/video/src/mcp/cli.ts",
+    "mcp:media": "tsx domains/video/src/mcp/cli.ts",
     "mcp:modeling": "tsx domains/modeling/src/mcp/cli.ts",
     "mcp:game": "tsx domains/game/src/mcp/cli.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check platform adapters gateway/src domains/game/src domains/modeling/src domains/media/src tests-ts",
+    "lint": "biome check platform resources/src adapters gateway/src domains/image/src domains/game/src domains/modeling/src domains/video/src tests-ts",
     "test": "vitest run tests-ts/unit",
     "test:integration": "vitest run tests-ts/integration",
     "test:all": "vitest run",
-    "validate:presets": "tsx domains/media/src/video-code/cli.ts resource-validate",
-    "benchmark": "tsx domains/media/src/video-code/cli.ts benchmark"
+    "validate:presets": "tsx domains/video/src/video-code/cli.ts resource-validate",
+    "benchmark": "tsx domains/video/src/video-code/cli.ts benchmark"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

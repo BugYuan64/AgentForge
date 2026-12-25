@@ -5,29 +5,29 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { validateTtsPitch, validateTtsRate } from "../../domains/media/src/shared/audio.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { validateTtsPitch, validateTtsRate } from "../../domains/video/src/shared/audio.js";
 import {
   computeShotTimeline,
   StoryboardSchema,
   stripOpaqueLightSvgBackgrounds,
   totalStoryboardFrames,
-} from "../../domains/media/src/shared/contracts/index.js";
+} from "../../domains/video/src/shared/contracts/index.js";
 import {
   extractPaletteFromRgb,
   importReference,
-} from "../../domains/media/src/shared/reference.js";
-import { compareShotWithReference } from "../../domains/media/src/shared/visualCompare.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/reference.js";
+import { compareShotWithReference } from "../../domains/video/src/shared/visualCompare.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   validateCustomShotSource,
   writeCustomShot,
   writeSharedShotModule,
-} from "../../domains/media/src/video-code/customShotSandbox.js";
+} from "../../domains/video/src/video-code/customShotSandbox.js";
 import {
   buildMuxAudioArgs,
   collectAudioClips,
-} from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/video-code/renderer.js";
 
 const tempDirs: string[] = [];
 

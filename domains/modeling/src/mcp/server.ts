@@ -43,18 +43,27 @@ import {
 } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
 import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
-import { dispatchPlatformDirector } from "../../../../platform/orchestration/index.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   buildMetaPromptExpansionContract,
   evaluateMetaPromptEnrichment,
 } from "../../../../platform/prompt/methodology.js";
-import { discoverDomainSkills, readDomainSkill } from "../../../../platform/skills/loader.js";
 import {
   buildRoleExecutionRoster,
+  defaultBrainGatePort,
+  defaultDirectorRolePort,
   listRoleModelCatalog,
   switchRoleModel,
-} from "../../../../platform/workers/index.js";
+} from "../../../../platform/roles/index.js";
+import {
+  discoverDomainSkills,
+  groupSkillsByTier,
+  readDomainSkill,
+} from "../../../../platform/skills/loader.js";
+import { matchDomainStyleSkills } from "../../../../platform/skills/resolver.js";
+import "../../../../resources/src/index.js";
+import "../resourceSubscription.js";
+import "../roleProfiles.js";
 import {
   dispatchBlenderSceneWorker,
   dispatchBlenderSceneWorkers,
@@ -92,8 +101,10 @@ import {
   initModelingProject,
   inspectBlenderModelInfoViaDriver,
   invokeScultaViaDriver,
+  loadModelingReviewHistory,
   renderSceneViaDriver,
   renderTurntableViaDriver,
+  updateModelingProjectState,
   verifyBlenderScriptViaDriver,
 } from "../shared/modelingService.js";
 import {
@@ -309,7 +320,10 @@ export function createModelingHandlers(options: ModelingServerOptions) {
     // Allow isolated temp-dir tests without any registry file to still start cleanly.
   }
   bootstrapModelingDomain();
-  const skillsRoots = [path.join(repoRoot, "domains/modeling/skills")];
+  const skillsRoots = [
+    path.join(repoRoot, "domains/modeling/skills/domain"),
+    path.join(repoRoot, "domains/modeling/skills/styles"),
+  ];
   fs.mkdirSync(dataRoot, { recursive: true });
   const store = new PlatformStore(dataRoot);
   const projectRoots = new ProjectRootRegistry(dataRoot);
@@ -515,9 +529,29 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           return { data: { count: items.length, items } };
         }
         if (action === "list_skills") {
+          const all = discoverDomainSkills(skillsRoots).filter((s) => !isSkillDisabled(s.id));
+          const grouped = groupSkillsByTier(all);
+          const tier = typeof args.tier === "string" ? args.tier : undefined;
+          const skills = tier ? all.filter((s) => s.tier === tier) : all;
+          const styleMatch =
+            typeof args.matchBrief === "string" && args.matchBrief.trim()
+              ? matchDomainStyleSkills({
+                  repoRoot,
+                  domain: "modeling",
+                  taskText: args.matchBrief,
+                  skillSearchRoots: ["domains/modeling/skills/styles"],
+                })
+              : undefined;
           return {
             data: {
-              skills: discoverDomainSkills(skillsRoots).filter((s) => !isSkillDisabled(s.id)),
+              skills,
+              skillGroups: {
+                role: grouped.role.map((s) => s.id),
+                domain: grouped.domain.map((s) => s.id),
+                style: grouped.style.map((s) => s.id),
+                platform: grouped.platform.map((s) => s.id),
+              },
+              ...(styleMatch ? { styleMatch } : {}),
             },
           };
         }
@@ -549,7 +583,23 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             repoRoot,
             configPath: explicitCustomConfigPath,
           });
-          return { data: { ...record, roleExecutionRoster } };
+          const gate = defaultBrainGatePort.evaluateProposalGate({
+            bundleId: record.id,
+            availableOptionIds: bundle.proposals.map((p) => p.id),
+          });
+          return {
+            data: {
+              ...record,
+              roleExecutionRoster,
+              proposalGate: {
+                status: gate.status,
+                requiresUserConfirmation: gate.status === "awaiting_user_selection",
+                bundleId: record.id,
+                optionIds: bundle.proposals.map((p) => p.id),
+                message: gate.message,
+              },
+            },
+          };
         }
         if (action === "get") {
           const found = store.getProposalBundle(String(args.bundleId ?? ""));
@@ -567,22 +617,47 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "select") {
+          const selected = store.selectProposalOption(
+            String(args.bundleId ?? ""),
+            String(args.selectedProposalId ?? ""),
+            { notes: typeof args.notes === "string" ? args.notes : undefined },
+          );
+          const optProjectDir = resolveOptionalProjectDir(args);
+          if (optProjectDir) {
+            updateModelingProjectState(optProjectDir, {
+              projectId: selected.projectId,
+              selectedProposalBundleId: selected.id,
+              selectedProposalId: selected.selectedProposalId,
+            });
+          }
+          const gate = defaultBrainGatePort.evaluateProposalGate({
+            bundleId: selected.id,
+            selectedOptionId: selected.selectedProposalId,
+            availableOptionIds: selected.bundle.proposals.map((p) => p.id),
+          });
           return {
-            data: store.selectProposalOption(
-              String(args.bundleId ?? ""),
-              String(args.selectedProposalId ?? ""),
-              { notes: typeof args.notes === "string" ? args.notes : undefined },
-            ),
+            data: {
+              ...selected,
+              proposalGate: {
+                status: gate.status,
+                requiresUserConfirmation: false,
+                bundleId: selected.id,
+                selectedProposalId: selected.selectedProposalId,
+                message: gate.message,
+              },
+            },
           };
         }
         if (action === "dispatch_director") {
           ensureModelingIdeationRulesRegistered();
-          const directorResult = await dispatchPlatformDirector({
+          const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
+          const projectId = String(args.projectId ?? "modeling-default");
+          const directorResult = await defaultDirectorRolePort.dispatch({
             repoRoot,
             dataRoot,
-            projectId: String(args.projectId ?? "modeling-default"),
+            projectId,
             domain: "modeling",
-            mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
+            mode: directorMode,
             brief: String(args.brief ?? args.notes ?? ""),
             entryMode:
               args.entryMode === "ideation_then_refine" || args.entryMode === "direct_refine"
@@ -590,16 +665,66 @@ export function createModelingHandlers(options: ModelingServerOptions) {
                 : undefined,
             userStyleNotes:
               typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+            attachments: Array.isArray(args.attachments)
+              ? args.attachments.filter((p): p is string => typeof p === "string")
+              : undefined,
             executorId: typeof args.executorId === "string" ? args.executorId : undefined,
             model: typeof args.model === "string" ? args.model : undefined,
             effort: typeof args.effort === "string" ? args.effort : undefined,
             skills: Array.isArray(args.skills)
               ? args.skills.filter((s): s is string => typeof s === "string")
-              : ["3d-blender-modeling"],
-            skillSearchRoots: ["host/skills", "domains/modeling/skills"],
+              : undefined,
+            styleSkills: Array.isArray(args.styleSkills)
+              ? args.styleSkills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            autoMatchStyles:
+              typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
+            skillSearchRoots: [
+              "host/skills",
+              "domains/modeling/skills/domain",
+              "domains/modeling/skills/styles",
+            ],
             dryRun: args.dryRun === true,
           });
-          return { data: directorResult };
+          let savedBundle: ReturnType<typeof store.saveProposalBundle> | undefined;
+          if (
+            directorMode === "ideation" &&
+            directorResult.mode === "executed" &&
+            directorResult.proposals
+          ) {
+            savedBundle = store.saveProposalBundle({
+              id: typeof args.bundleId === "string" ? args.bundleId : undefined,
+              projectId,
+              title: typeof args.title === "string" ? args.title : undefined,
+              bundle: directorResult.proposals,
+            });
+          }
+          const gate =
+            directorMode === "ideation"
+              ? defaultBrainGatePort.evaluateProposalGate({
+                  bundleId: savedBundle?.id,
+                  availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
+                })
+              : undefined;
+          return {
+            data: {
+              ...directorResult,
+              ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
+              ...(gate
+                ? {
+                    proposalGate: {
+                      status: gate.status,
+                      requiresUserConfirmation: gate.status === "awaiting_user_selection",
+                      ...(savedBundle ? { bundleId: savedBundle.id } : {}),
+                      ...(directorResult.proposals
+                        ? { optionIds: directorResult.proposals.proposals.map((p) => p.id) }
+                        : {}),
+                      message: gate.message,
+                    },
+                  }
+                : {}),
+            },
+          };
         }
         throw new Error(`Unknown modeling_ideation action '${action}'`);
       },
@@ -833,6 +958,9 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           const rawFramePaths = Array.isArray(args.framePaths)
             ? args.framePaths.filter((p): p is string => typeof p === "string")
             : [];
+          const rawReferenceImagePaths = Array.isArray(args.referenceImagePaths)
+            ? args.referenceImagePaths.filter((p): p is string => typeof p === "string")
+            : undefined;
           const result = await dispatchModelingVisualReview({
             repoRoot,
             dataRoot,
@@ -841,6 +969,34 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             compiledSpecPath:
               typeof args.compiledSpecPath === "string" ? args.compiledSpecPath : undefined,
             framePaths: rawFramePaths,
+            referenceImagePaths: rawReferenceImagePaths,
+            round: typeof args.round === "number" ? args.round : undefined,
+            previousIssues: Array.isArray(args.previousIssues)
+              ? args.previousIssues.filter((s): s is string => typeof s === "string")
+              : undefined,
+            skills: Array.isArray(args.skills)
+              ? args.skills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            styleSkills: Array.isArray(args.styleSkills)
+              ? args.styleSkills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            autoMatchStyles:
+              typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
+            frameKinds:
+              args.frameKinds &&
+              typeof args.frameKinds === "object" &&
+              !Array.isArray(args.frameKinds)
+                ? (args.frameKinds as Record<
+                    string,
+                    | "still"
+                    | "turnaround"
+                    | "closeup"
+                    | "clay_vs_render"
+                    | "webgl_preview"
+                    | "contact_sheet"
+                    | "other"
+                  >)
+                : undefined,
             renderLogs: typeof args.renderLogs === "string" ? args.renderLogs : undefined,
             qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
             requireQcPass: args.requireQcPass !== false,
@@ -909,9 +1065,10 @@ export function createModelingHandlers(options: ModelingServerOptions) {
         }
         if (action === "qc") {
           const projectDir = resolveOptionalProjectDir(args);
+          const projectId = String(args.projectId ?? "modeling-default");
           const report = runModelingQc({
             projectDir,
-            projectId: String(args.projectId ?? "modeling-default"),
+            projectId,
             contentHash: typeof args.contentHash === "string" ? args.contentHash : undefined,
             glbPath: typeof args.glbPath === "string" ? args.glbPath : undefined,
             blueprintSvgPath:
@@ -925,10 +1082,19 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               typeof args.maxTextureDimensionBudget === "number"
                 ? args.maxTextureDimensionBudget
                 : undefined,
-            requireUv: args.requireUv === true,
+            requireUv: typeof args.requireUv === "boolean" ? args.requireUv : undefined,
+            requireTextures:
+              typeof args.requireTextures === "boolean" ? args.requireTextures : undefined,
             requireBlueprintSvg: args.requireBlueprintSvg === true,
             composeContactSheet: args.composeContactSheet !== false,
           });
+          if (projectDir) {
+            updateModelingProjectState(projectDir, {
+              projectId,
+              latestQcId: report.qcId,
+              latestQcState: report.state,
+            });
+          }
           return {
             data: report,
             inlineImages:
@@ -1032,6 +1198,11 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             skills: Array.isArray(args.skills)
               ? args.skills.filter((s): s is string => typeof s === "string")
               : undefined,
+            styleSkills: Array.isArray(args.styleSkills)
+              ? args.styleSkills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            autoMatchStyles:
+              typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
             attachments: Array.isArray(args.attachments)
               ? args.attachments.filter((s): s is string => typeof s === "string")
               : undefined,
@@ -1091,6 +1262,17 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               skills: Array.isArray(t.skills)
                 ? t.skills.filter((s): s is string => typeof s === "string")
                 : undefined,
+              styleSkills: Array.isArray(t.styleSkills)
+                ? t.styleSkills.filter((s): s is string => typeof s === "string")
+                : Array.isArray(args.styleSkills)
+                  ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                  : undefined,
+              autoMatchStyles:
+                typeof t.autoMatchStyles === "boolean"
+                  ? t.autoMatchStyles
+                  : typeof args.autoMatchStyles === "boolean"
+                    ? args.autoMatchStyles
+                    : undefined,
               smokeFrames: Array.isArray(t.frames)
                 ? t.frames.filter((n): n is number => typeof n === "number")
                 : undefined,
@@ -1140,6 +1322,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             : undefined;
           const rendered = await renderSceneViaDriver({
             repoRoot,
+            projectDir: resolveOptionalProjectDir(args),
+            projectId: typeof args.projectId === "string" ? args.projectId : undefined,
             scriptPath: path.resolve(String(args.scriptPath ?? "")),
             outDir,
             frames: Array.isArray(args.frames)
@@ -1195,6 +1379,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           const ttDir = path.join(outDir, platformShortId("turntable"));
           const res = await renderTurntableViaDriver({
             repoRoot,
+            projectDir: resolveOptionalProjectDir(args),
+            projectId: typeof args.projectId === "string" ? args.projectId : undefined,
             inputPath,
             outDir: ttDir,
             frames: typeof args.turntableFrames === "number" ? args.turntableFrames : 12,
@@ -1524,6 +1710,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               jobCounts: counts,
               latestQc,
               latestReport,
+              visualReviews: loadModelingReviewHistory(projectDir),
               previewReceipt: verifyModelingPreviewReceipt(projectDir),
             },
           };
@@ -1714,6 +1901,8 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       query: z.string().optional(),
       skillId: z.string().optional(),
       subPath: z.string().optional(),
+      tier: z.enum(["role", "domain", "style", "platform"]).optional(),
+      matchBrief: z.string().optional(),
     }),
   );
   register(
@@ -1722,6 +1911,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
     z.object({
       action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
+      projectDir: z.string().optional(),
       bundleId: z.string().optional(),
       title: z.string().optional(),
       bundle: z.record(z.string(), z.unknown()).optional(),
@@ -1730,11 +1920,14 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       directorMode: DirectorModeSchema.optional(),
       brief: z.string().optional(),
       userStyleNotes: z.string().optional(),
+      attachments: z.array(z.string()).optional(),
       entryMode: z.enum(["ideation_then_refine", "direct_refine"]).optional(),
       executorId: z.string().optional(),
       model: z.string().optional(),
       effort: z.string().optional(),
       skills: z.array(z.string()).optional(),
+      styleSkills: z.array(z.string()).optional(),
+      autoMatchStyles: z.boolean().optional(),
       dryRun: z.boolean().optional(),
     }),
   );
@@ -1784,10 +1977,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
     "Embed catalog PBR maps into a GLB (defaults to 'Body' material before fallback).",
     z.object({
       inputGlbPath: z.string().optional(),
-      screenImagePath: z
-        .string()
-        .optional()
-        .describe("Optional emissive screen texture image (requires productStudio=true)."),
+      screenImagePath: z.string().optional(),
       presetModelId: z.string().optional(),
       materialId: z.string().min(1),
       bodyMaterialName: z.string().optional(),
@@ -1822,11 +2012,19 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       scriptPath: z.string().optional(),
       scriptCode: z.string().optional(),
       framePaths: z.array(z.string()).optional(),
+      referenceImagePaths: z.array(z.string()).optional(),
+      frameKinds: z.record(z.string(), z.string()).optional(),
+      round: z.number().int().positive().optional(),
+      previousIssues: z.array(z.string()).optional(),
+      skills: z.array(z.string()).optional(),
+      styleSkills: z.array(z.string()).optional(),
+      autoMatchStyles: z.boolean().optional(),
       renderLogs: z.string().optional(),
       contentHash: z.string().optional(),
       polycountBudget: z.number().int().positive().optional(),
       maxTextureDimensionBudget: z.number().int().positive().optional(),
       requireUv: z.boolean().optional(),
+      requireTextures: z.boolean().optional(),
       requireBlueprintSvg: z.boolean().optional(),
       composeContactSheet: z.boolean().optional(),
       compiledSpecPath: z.string().optional(),
@@ -1869,10 +2067,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
         ])
         .optional(),
       inputGlbPath: z.string().optional(),
-      screenImagePath: z
-        .string()
-        .optional()
-        .describe("Optional emissive screen texture image (requires productStudio=true)."),
+      screenImagePath: z.string().optional(),
       presetModelId: z.string().optional(),
       scriptPath: z.string().optional(),
       sceneId: z.string().optional(),
@@ -1882,6 +2077,8 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       storyboardSnapshotPath: z.string().optional(),
       compiledSpecPath: z.string().optional(),
       skills: z.array(z.string()).optional(),
+      styleSkills: z.array(z.string()).optional(),
+      autoMatchStyles: z.boolean().optional(),
       attachments: z.array(z.string()).optional(),
       tasks: z.array(z.record(z.string(), z.unknown())).optional(),
       allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),

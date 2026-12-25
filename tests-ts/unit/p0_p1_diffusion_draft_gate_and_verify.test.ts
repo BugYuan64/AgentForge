@@ -6,33 +6,33 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   verifyClipFile,
   verifyDraftFinalConsistency,
-} from "../../domains/media/src/shared/clipVerify.js";
-import { PluginRegistryConfigSchema } from "../../domains/media/src/shared/contracts/index.js";
-import { resolveRuntimeToolCommand } from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/clipVerify.js";
+import { PluginRegistryConfigSchema } from "../../domains/video/src/shared/contracts/index.js";
+import { resolveRuntimeToolCommand } from "../../domains/video/src/shared/pluginRegistry.js";
 import {
   styleBibleToProjectBible,
   videoPromptSpecToCinematicBlueprint,
-} from "../../domains/media/src/shared/promptBridge.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { cleanupProjectBuild } from "../../domains/media/src/video-code/cleanup.js";
+} from "../../domains/video/src/shared/promptBridge.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { cleanupProjectBuild } from "../../domains/video/src/video-code/cleanup.js";
 import {
   computeDiffusionCacheKey,
   DiffusionJobLedger,
   hashText,
-} from "../../domains/media/src/video-diffusion/jobLedger.js";
-import { VideoDiffusionDomainAdapter } from "../../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
+} from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { VideoDiffusionDomainAdapter } from "../../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
 import {
   BUILT_IN_VIDEO_PROVIDER_TEMPLATES,
   routeShotVisualDriver,
-} from "../../domains/media/src/video-diffusion/videoGenProviders.js";
+} from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   buildKlingCliArgs,
   parseKlingCliResponse,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import {
   TargetCapabilityDescriptorSchema,

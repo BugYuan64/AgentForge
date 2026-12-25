@@ -6,40 +6,40 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
   analyzeAudioTrack,
   estimateTempoFromSamples,
   extractAudioStructureFromSamples,
   importLyricCaptionsAsset,
-} from "../../domains/media/src/shared/audio.js";
+} from "../../domains/video/src/shared/audio.js";
 import {
   type Storyboard,
   StoryboardSchema,
   VideoCategorySchema,
   VideoProviderPluginSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { analyzeStoryboardDirection } from "../../domains/media/src/shared/directorAdvisories.js";
-import { loadOrCreatePluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { storyboardToVideoPromptSpec } from "../../domains/media/src/shared/promptBridge.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
+import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { storyboardToVideoPromptSpec } from "../../domains/video/src/shared/promptBridge.js";
 import {
   chainShotAnchor,
   importReference,
   lockVisualBible,
   prepareReferenceGeneration,
-} from "../../domains/media/src/shared/reference.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/reference.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   evaluateBeatCutAlignment,
   measureOpeningHookActivity,
-} from "../../domains/media/src/video-code/qc.js";
-import { ANIMATION_PRIMITIVES_CATALOG } from "../../domains/media/src/video-code/remotion/primitives/index.js";
-import { buildMuxAudioArgs } from "../../domains/media/src/video-code/renderer.js";
-import { resolveEffectiveDiffusionParams } from "../../domains/media/src/video-diffusion/diffusionDefaults.js";
+} from "../../domains/video/src/video-code/qc.js";
+import { ANIMATION_PRIMITIVES_CATALOG } from "../../domains/video/src/video-code/remotion/primitives/index.js";
+import { buildMuxAudioArgs } from "../../domains/video/src/video-code/renderer.js";
+import { resolveEffectiveDiffusionParams } from "../../domains/video/src/video-diffusion/diffusionDefaults.js";
 import {
   AnchorRequiredError,
   assertNoSilentT2vDowngrade,
-} from "../../domains/media/src/video-diffusion/diffusionService.js";
+} from "../../domains/video/src/video-diffusion/diffusionService.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import { formatMcpErrorEnvelope } from "../../platform/mcp/errorEnvelope.js";
 import { compilePromptSpec } from "../../platform/prompt/compiler.js";
@@ -209,7 +209,7 @@ describe("P0 Media Creative Quality Gates, Audio-First MV Engine & Strict Visual
     const mvSkill = config.skills.find((s) => s.id === "music-beat-mv");
     expect(mvSkill).toMatchObject({
       enabled: true,
-      path: "domains/media/skills/builtin/music-beat-mv/SKILL.md",
+      path: "domains/video/skills/domain/music-beat-mv/SKILL.md",
     });
     const skillText = fs.readFileSync(path.join(repoRoot, mvSkill!.path), "utf8");
     expect(skillText).toMatch(/2\.5D/);

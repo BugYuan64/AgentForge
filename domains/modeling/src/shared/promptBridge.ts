@@ -54,22 +54,33 @@ export function formatBlenderExecutionGuidance(
   loaded: LoadedModelingCompiledSpec | undefined,
 ): string {
   if (!loaded) return "";
+  const { spec } = loaded;
   const tokens = loaded.executionTokens?.forBlender;
   const lines: string[] = [];
-  if (loaded.spec) {
-    if (loaded.spec.purposeMode) lines.push(`- Purpose mode: \`${loaded.spec.purposeMode}\``);
-    if (loaded.spec.targetDelivery)
-      lines.push(`- Target delivery: \`${loaded.spec.targetDelivery}\``);
-    if (loaded.spec.dimensionsMm)
-      lines.push(`- Dimensions (mm): ${loaded.spec.dimensionsMm.join(" x ")}`);
-    if (loaded.spec.units) lines.push(`- Units: \`${loaded.spec.units}\``);
-    if (loaded.spec.upAxis) lines.push(`- Up axis: \`${loaded.spec.upAxis}-up\``);
-    if (loaded.spec.polycountBudget !== undefined) {
-      lines.push(`- Polycount budget: ${loaded.spec.polycountBudget} triangles`);
+  if (spec) {
+    if (spec.purposeMode) lines.push(`- Purpose mode: \`${spec.purposeMode}\``);
+    if (spec.targetDelivery) lines.push(`- Target delivery: \`${spec.targetDelivery}\``);
+    if (spec.dimensionsMm) lines.push(`- Dimensions (mm): ${spec.dimensionsMm.join(" x ")}`);
+    if (spec.units) lines.push(`- Units: \`${spec.units}\``);
+    if (spec.upAxis) lines.push(`- Up axis: \`${spec.upAxis}-up\``);
+    if (spec.polycountBudget !== undefined) {
+      lines.push(`- Polycount budget: ${spec.polycountBudget} triangles`);
     }
-    if (loaded.spec.uvPolicy) lines.push(`- UV policy: ${loaded.spec.uvPolicy}`);
+    if (spec.uvPolicy) lines.push(`- UV policy: ${spec.uvPolicy}`);
+    if (spec.assetRoute) lines.push(`- Asset route: ${spec.assetRoute}`);
+    if (spec.animationPlan) {
+      lines.push(`- Animation plan: ${JSON.stringify(spec.animationPlan)}`);
+    }
+    if (spec.clayVsRenderSpec) {
+      lines.push(`- Clay vs. render spec: ${JSON.stringify(spec.clayVsRenderSpec)}`);
+    }
+    if (spec.bakePolicy) lines.push(`- Bake policy: ${JSON.stringify(spec.bakePolicy)}`);
   }
   if (tokens) {
+    if (tokens.assetRoute) lines.push(`- Asset route guidance: ${tokens.assetRoute}`);
+    if (tokens.animationPlan) lines.push(`- Animation guidance: ${tokens.animationPlan}`);
+    if (tokens.clayVsRender) lines.push(`- Clay vs. render guidance: ${tokens.clayVsRender}`);
+    if (tokens.bakePolicy) lines.push(`- Bake guidance: ${tokens.bakePolicy}`);
     if (tokens.colorManagement) lines.push(`- Color management: ${tokens.colorManagement}`);
     if (tokens.lightingSetup) lines.push(`- Lighting setup: ${tokens.lightingSetup}`);
     if (tokens.compositorLook) lines.push(`- Compositor look: ${tokens.compositorLook}`);

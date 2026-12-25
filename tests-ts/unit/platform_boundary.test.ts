@@ -64,9 +64,22 @@ it("prohibits hardlink APIs throughout the platform", () => {
 });
 
 it.each([
-  { domain: "modeling", forbidden: /(?:^|\/)(?:domains\/(?:media|game)|video)(?:\/|$)/ },
-  { domain: "game", forbidden: /(?:^|\/)(?:domains\/(?:media|modeling)|video)(?:\/|$)/ },
-  { domain: "media", forbidden: /(?:^|\/)(?:domains\/(?:modeling|game)|video)(?:\/|$)/ },
+  {
+    domain: "image",
+    forbidden: /(?:^domains\/(?:video|media|modeling|game)(?:\/|$)|^video(?:\/|$))/,
+  },
+  {
+    domain: "modeling",
+    forbidden: /(?:^domains\/(?:video|media|image|game)(?:\/|$)|^video(?:\/|$))/,
+  },
+  {
+    domain: "game",
+    forbidden: /(?:^domains\/(?:video|media|image|modeling)(?:\/|$)|^video(?:\/|$))/,
+  },
+  {
+    domain: "video",
+    forbidden: /(?:^domains\/(?:modeling|game|image|media)(?:\/|$)|^video(?:\/|$))/,
+  },
 ])(
   "keeps $domain imports independent of other domains and legacy video",
   ({ domain, forbidden }) => {
@@ -89,7 +102,7 @@ it.each([
 it("keeps gateway thin and decoupled from domain, host, and adapter implementations", () => {
   const gatewayFiles = sourceFiles(path.join(repoRoot, "gateway", "src"));
   expect(gatewayFiles.length).toBeGreaterThan(0);
-  const forbidden = /(?:^|\/)(?:domains|host|adapters|video)(?:\/|$)/;
+  const forbidden = /(?:^|\/)(?:domains|host|adapters)(?:\/|$)|^video(?:\/|$)/;
   for (const filename of gatewayFiles) {
     const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
     const violations = importedFiles.filter(({ fileName }) => {
@@ -103,12 +116,22 @@ it("keeps gateway thin and decoupled from domain, host, and adapter implementati
   }
 });
 
-it("forbids cross-domain string tool paths in domains/media (e.g. domains/modeling/tools/*)", () => {
-  const mediaFiles = sourceFiles(path.join(repoRoot, "domains", "media", "src"));
-  const forbidden = /\bdomains[/\\](?:modeling|game)[/\\]tools[/\\]/;
-  for (const filename of mediaFiles) {
+it("forbids cross-domain string tool paths across image and video domains", () => {
+  const videoFiles = sourceFiles(path.join(repoRoot, "domains", "video", "src"));
+  const forbiddenVideo = /\bdomains[/\\](?:modeling|game|image)[/\\]tools[/\\]/;
+  for (const filename of videoFiles) {
     const code = withoutComments(fs.readFileSync(filename, "utf8"));
-    const match = forbidden.exec(code);
+    const match = forbiddenVideo.exec(code);
+    expect(
+      match,
+      `${path.relative(repoRoot, filename)} must not hardcode cross-domain tool paths`,
+    ).toBeNull();
+  }
+  const imageFiles = sourceFiles(path.join(repoRoot, "domains", "image", "src"));
+  const forbiddenImage = /\bdomains[/\\](?:modeling|game|video|media)[/\\]tools[/\\]/;
+  for (const filename of imageFiles) {
+    const code = withoutComments(fs.readFileSync(filename, "utf8"));
+    const match = forbiddenImage.exec(code);
     expect(
       match,
       `${path.relative(repoRoot, filename)} must not hardcode cross-domain tool paths`,
@@ -124,6 +147,7 @@ it("keeps legacy monolith MCP directories permanently removed", () => {
   expect(
     fs.existsSync(path.join(repoRoot, "domains", "media", "src", "video-code", "orchestration")),
   ).toBe(false);
+  expect(fs.existsSync(path.join(repoRoot, "domains", "video", "presets", "roles"))).toBe(false);
   // Built-in host skills remain intact.
   expect(
     fs.existsSync(path.join(repoRoot, "host", "skills", "videocreator-platform", "SKILL.md")),
@@ -143,7 +167,7 @@ it("keeps adapters decoupled from media pluginRegistry, contracts/plugins, prefl
   const adapterFiles = sourceFiles(path.join(repoRoot, "adapters"));
   expect(adapterFiles.length).toBeGreaterThan(0);
   const forbidden =
-    /domains\/media\/src\/(?:shared\/(?:pluginRegistry|contracts\/plugins)|workers\/preflight|video-code\/workerRuntime)(?:\.[jt]s)?$/;
+    /domains\/(?:video|media)\/src\/(?:shared\/(?:pluginRegistry|contracts\/plugins)|workers\/preflight|video-code\/workerRuntime)(?:\.[jt]s)?$/;
   for (const filename of adapterFiles) {
     const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
     const violations = importedFiles.filter(({ fileName }) => {
@@ -155,4 +179,81 @@ it("keeps adapters decoupled from media pluginRegistry, contracts/plugins, prefl
     });
     expect(violations, path.relative(repoRoot, filename)).toEqual([]);
   }
+});
+
+it("enforces acyclic layering between platform/executors, platform/roles, and platform/orchestration", () => {
+  const checkForbiddenTargets = (dirRel: string, forbidden: RegExp) => {
+    const files = sourceFiles(path.join(repoRoot, dirRel));
+    expect(files.length).toBeGreaterThan(0);
+    for (const filename of files) {
+      const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
+      const violations = importedFiles.filter(({ fileName }) => {
+        const specifier = fileName.replaceAll("\\", "/");
+        if (!specifier.startsWith(".")) return false;
+        const target = path
+          .relative(repoRoot, path.resolve(path.dirname(filename), specifier))
+          .replaceAll("\\", "/");
+        return forbidden.test(target);
+      });
+      expect(violations, path.relative(repoRoot, filename)).toEqual([]);
+    }
+  };
+  checkForbiddenTargets("platform/executors", /^platform\/(?:roles|orchestration|workers)\//);
+  checkForbiddenTargets("platform/roles", /^platform\/(?:orchestration|workers)\//);
+});
+
+it("keeps top-level resources/ workspace decoupled from domains, adapters, and gateway, and platform decoupled from resources/", () => {
+  const resourceFiles = sourceFiles(path.join(repoRoot, "resources", "src"));
+  expect(resourceFiles.length).toBeGreaterThan(0);
+  const forbiddenInResources = /(?:^|\/)(?:domains|adapters|gateway|host)(?:\/|$)|^video(?:\/|$)/;
+  for (const filename of resourceFiles) {
+    const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
+    const violations = importedFiles.filter(({ fileName }) => {
+      const specifier = fileName.replaceAll("\\", "/");
+      const target = specifier.startsWith(".")
+        ? path.relative(repoRoot, path.resolve(path.dirname(filename), specifier))
+        : specifier;
+      return forbiddenInResources.test(target.replaceAll("\\", "/"));
+    });
+    expect(violations, path.relative(repoRoot, filename)).toEqual([]);
+  }
+
+  const forbiddenInPlatform = /^resources(?:\/|$)/;
+  for (const filename of platformFiles) {
+    const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
+    const violations = importedFiles.filter(({ fileName }) => {
+      const specifier = fileName.replaceAll("\\", "/");
+      const target = specifier.startsWith(".")
+        ? path.relative(repoRoot, path.resolve(path.dirname(filename), specifier))
+        : specifier;
+      return forbiddenInPlatform.test(target.replaceAll("\\", "/"));
+    });
+    expect(violations, path.relative(repoRoot, filename)).toEqual([]);
+  }
+});
+
+it("forbids domain-specific proposal themes, video pacing/scorecards, and domain worker slot literals inside platform/roles/", () => {
+  const roleFiles = sourceFiles(path.join(repoRoot, "platform", "roles"));
+  expect(roleFiles.length).toBeGreaterThan(0);
+  const forbiddenRoleLeaks = [
+    /\bVALID_PROPOSAL_THEMES\b/,
+    /obsidian-editorial/,
+    /\bmotionDesignBible\b/,
+    /\bpacingBlueprint\b/,
+    /\baestheticScorecard\b/,
+    /\bblender_scene_coder\b/,
+    /\bshot_coder\b/,
+    /\btemplate_filler\b/,
+  ];
+  const violations = roleFiles.flatMap((filename) => {
+    const relativePath = path.relative(repoRoot, filename).replaceAll("\\", "/");
+    const source = withoutComments(fs.readFileSync(filename, "utf8"));
+    return forbiddenRoleLeaks.flatMap((pattern) => {
+      const match = pattern.exec(source);
+      if (!match) return [];
+      const lineNumber = source.slice(0, match.index).split(/\r?\n/).length;
+      return [`${relativePath}:${lineNumber}: ${match[0]}`];
+    });
+  });
+  expect(violations).toEqual([]);
 });

@@ -9,37 +9,6 @@ import {
   VIDEO_DIFFUSION_RESOURCE_SET_ID,
 } from "../../adapters/index.js";
 import { godotTemplatesToolDriver, godotToolDriver } from "../../domains/game/src/drivers/index.js";
-import {
-  asrWhisperToolDriver,
-  imagemagickToolDriver,
-  soxToolDriver,
-} from "../../domains/media/src/drivers/index.js";
-import {
-  createDefaultImageProviderRegistry,
-  IMAGE_REFERENCE_CAPABILITY,
-  type ImageProviderModule,
-} from "../../domains/media/src/image/imageProviderRegistry.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import {
-  MusicTrackSchema,
-  StoryboardSchema,
-  VideoClipPropsSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import {
-  cropImageAsset,
-  extractVideoFrameAsset,
-  sliceAudioAsset,
-  transcribeAudioAssetAsr,
-  trimVideoAsset,
-} from "../../domains/media/src/shared/mediaEdit.js";
-import { buildDefaultPluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { probeMedia, QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import {
-  buildMuxAudioArgs,
-  collectAudioClips,
-  VideoRenderer,
-} from "../../domains/media/src/video-code/renderer.js";
 import { verifyBlenderScript } from "../../domains/modeling/src/blenderVerify.js";
 import {
   blenderToolDriver,
@@ -52,6 +21,37 @@ import {
   listModelingPresets,
   resolveModelingPresetFile,
 } from "../../domains/modeling/src/modelingPresets.js";
+import {
+  asrWhisperToolDriver,
+  imagemagickToolDriver,
+  soxToolDriver,
+} from "../../domains/video/src/drivers/index.js";
+import {
+  createDefaultImageProviderRegistry,
+  IMAGE_REFERENCE_CAPABILITY,
+  type ImageProviderModule,
+} from "../../domains/video/src/image/imageProviderRegistry.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import {
+  MusicTrackSchema,
+  StoryboardSchema,
+  VideoClipPropsSchema,
+} from "../../domains/video/src/shared/contracts/index.js";
+import {
+  cropImageAsset,
+  extractVideoFrameAsset,
+  sliceAudioAsset,
+  transcribeAudioAssetAsr,
+  trimVideoAsset,
+} from "../../domains/video/src/shared/mediaEdit.js";
+import { buildDefaultPluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { probeMedia, QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import {
+  buildMuxAudioArgs,
+  collectAudioClips,
+  VideoRenderer,
+} from "../../domains/video/src/video-code/renderer.js";
 import { normalizeGodotVersion } from "../../platform/config/envCheck.js";
 import {
   defaultPlatformConfigContext,
@@ -326,7 +326,7 @@ describe("Phase 3: Layer 2B ImageProviderRegistry, VideoGen Safety & Scoped Reso
 
     // Verify videoGenRegistry.ts uses buildSafeSpawnInvocation and has zero `shell:` usage
     const videoGenSrc = fs.readFileSync(
-      path.join(REPO_ROOT, "domains/media/src/video-diffusion/videoGenRegistry.ts"),
+      path.join(REPO_ROOT, "domains/video/src/video-diffusion/videoGenRegistry.ts"),
       "utf8",
     );
     expect(videoGenSrc).toContain("buildSafeSpawnInvocation");

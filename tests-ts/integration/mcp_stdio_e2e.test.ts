@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe("Real Stdio Media MCP Server E2E", () => {
-  it("connects via StdioClientTransport to domains/media MCP and drives projects, governance, and worker batches", async () => {
+  it("connects via StdioClientTransport to domains/video MCP and drives projects, governance, and worker batches", async () => {
     const dataRoot = makeTempRoot();
     const pluginsPath = path.join(dataRoot, "plugins.test.json");
     const tsxCli = path.resolve(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");

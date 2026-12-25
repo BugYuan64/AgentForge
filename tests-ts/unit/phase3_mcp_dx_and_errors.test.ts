@@ -9,9 +9,9 @@ import { z } from "zod";
 import type {
   RenderArtifactRecord,
   RenderJob,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../../platform/core/store.js";
 import {
   buildMcpErrorResult,

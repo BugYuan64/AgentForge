@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { gameResourceSets } from "../../domains/game/src/gameProviders.js";
-import { videoResourceSets } from "../../domains/media/src/video-code/videoProviders.js";
 import {
   modelingGenerateProviderFromParameters,
   modelingGenerateResourceSet,
   modelingResourceSets,
 } from "../../domains/modeling/src/modelingProviders.js";
+import { videoResourceSets } from "../../domains/video/src/video-code/videoProviders.js";
 
 describe("domain capability resource sets", () => {
   it("publishes interchangeable providers for video, modeling, and game capabilities", () => {

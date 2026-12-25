@@ -8,21 +8,21 @@ import {
   analyzeAudioTrack,
   estimateTempoFromSamples,
   planAutoSfxCues,
-} from "../../domains/media/src/shared/audio.js";
+} from "../../domains/video/src/shared/audio.js";
 import {
   StoryboardSchema,
   VideoClipPropsSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import { colorMatchAsset, speedRampVideoAsset } from "../../domains/media/src/shared/mediaEdit.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import { colorMatchAsset, speedRampVideoAsset } from "../../domains/video/src/shared/mediaEdit.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import {
   typecheckFilesInProcess,
   validateCustomShotSource,
-} from "../../domains/media/src/video-code/customShotSandbox.js";
+} from "../../domains/video/src/video-code/customShotSandbox.js";
 import {
   ANIMATION_PRIMITIVES_CATALOG,
   MV_BUILTIN_SHADERS,
-} from "../../domains/media/src/video-code/remotion/primitives/index.js";
+} from "../../domains/video/src/video-code/remotion/primitives/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -114,7 +114,7 @@ afterEach(() => {
 describe("P1 Media Cinematic Motion Engine, Speed-Ramp, Color Match, Auto-SFX & Shaders", () => {
   it("registers all 6 new MV shaders in catalog.json with valid SHA-256 and exposes 5 new Remotion MV primitives", () => {
     const catalog = JSON.parse(
-      fs.readFileSync(path.join(repoRoot, "domains/media/presets/shaders/catalog.json"), "utf8"),
+      fs.readFileSync(path.join(repoRoot, "domains/video/presets/shaders/catalog.json"), "utf8"),
     ) as { assets: Array<{ id: string; relativePath: string; sha256: string }> };
     const ids = new Set(catalog.assets.map((a) => a.id));
     for (const id of [

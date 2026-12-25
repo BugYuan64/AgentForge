@@ -9,12 +9,12 @@ import {
   GodotWorkspaceDriver,
   validateGodotWorkspace,
 } from "../../domains/game/src/gameWorkspace.js";
-import { buildDefaultPluginRegistry } from "../../domains/media/src/shared/pluginRegistry.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import { VideoRenderer } from "../../domains/media/src/video-code/renderer.js";
 import { findModelingPreset } from "../../domains/modeling/src/modelingPresets.js";
 import { embedMaterialBuffer } from "../../domains/modeling/src/modelMaterial.js";
+import { buildDefaultPluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import {
   CreationProjectSchema,
   CreativeProposalBundleSchema,

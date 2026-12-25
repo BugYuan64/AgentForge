@@ -6,8 +6,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   AssetPackPluginSchema,
   ToolchainPluginSchema,
-} from "../../domains/media/src/shared/contracts/index.js";
-import * as pluginRegistry from "../../domains/media/src/shared/pluginRegistry.js";
+} from "../../domains/video/src/shared/contracts/index.js";
+import * as pluginRegistry from "../../domains/video/src/shared/pluginRegistry.js";
 import * as config from "../../platform/config/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

@@ -6,23 +6,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
-import { createMediaMcpServer } from "../../domains/media/src/mcp/server.js";
-import { VideoProviderPluginSchema } from "../../domains/media/src/shared/contracts/plugins.js";
-import { VideoWorkspace } from "../../domains/media/src/shared/workspace.js";
-import { runBatchRender } from "../../domains/media/src/video-code/batch.js";
-import { cleanupProjectBuild } from "../../domains/media/src/video-code/cleanup.js";
-import { QcVerifier } from "../../domains/media/src/video-code/qc.js";
-import {
-  assertVerifiedPreviewReceipt,
-  VideoRenderer,
-  writeVerifiedPreviewReceipt,
-} from "../../domains/media/src/video-code/renderer.js";
-import { DiffusionJobLedger, hashText } from "../../domains/media/src/video-diffusion/jobLedger.js";
-import { VideoDiffusionDomainAdapter } from "../../domains/media/src/video-diffusion/videoDiffusionAdapter.js";
-import {
-  createDefaultVideoGenProviderRegistry,
-  resolveKlingPluginCommand,
-} from "../../domains/media/src/video-diffusion/videoGenRegistry.js";
 import { runModelingBatch } from "../../domains/modeling/src/modeling-code/batch.js";
 import { ModelingDomainAdapter } from "../../domains/modeling/src/modelingAdapter.js";
 import { modelingResourceSets } from "../../domains/modeling/src/modelingProviders.js";
@@ -32,6 +15,23 @@ import {
   buildModelingReport,
   showModelingReport,
 } from "../../domains/modeling/src/shared/report.js";
+import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
+import { VideoProviderPluginSchema } from "../../domains/video/src/shared/contracts/plugins.js";
+import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { runBatchRender } from "../../domains/video/src/video-code/batch.js";
+import { cleanupProjectBuild } from "../../domains/video/src/video-code/cleanup.js";
+import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
+import {
+  assertVerifiedPreviewReceipt,
+  VideoRenderer,
+  writeVerifiedPreviewReceipt,
+} from "../../domains/video/src/video-code/renderer.js";
+import { DiffusionJobLedger, hashText } from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { VideoDiffusionDomainAdapter } from "../../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
+import {
+  createDefaultVideoGenProviderRegistry,
+  resolveKlingPluginCommand,
+} from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { sha256FileStream } from "../../platform/core/hash.js";
 
 const tempDirs: string[] = [];

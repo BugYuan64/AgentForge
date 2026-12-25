@@ -10,6 +10,10 @@ import {
 } from "../../../../platform/config/runtimeContext.js";
 import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import {
+  buildSafeSpawnInvocation,
+  sanitizeWorkerEnv,
+} from "../../../../platform/executors/processUtils.js";
+import {
   defaultToolDriverRegistry,
   type ToolDriverPlugin,
   type ToolDriverSlotConfig,
@@ -18,11 +22,7 @@ import {
   type ToolVerifyInput,
   type ToolVerifyResult,
 } from "../../../../platform/plugins/toolDriver.js";
-import {
-  buildSafeSpawnInvocation,
-  sanitizeWorkerEnv,
-} from "../../../../platform/workers/processUtils.js";
-import { withRenderLock } from "../../../../platform/workers/renderLock.js";
+import { withRenderLock } from "../../../../platform/roles/shared/renderLock.js";
 import { verifyBlenderScript } from "../blenderVerify.js";
 import { blenderModelingCommand, findModelingToolCommand } from "../providerRegistry.js";
 

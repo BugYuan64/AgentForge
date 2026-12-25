@@ -415,10 +415,19 @@ export const RESOURCE_POOLS = [
 ] as const;
 export type ResourcePoolKey = (typeof RESOURCE_POOLS)[number];
 
-export type PluginDomainId = "media" | "modeling" | "game";
+export type PluginDomainId = "image" | "video" | "media" | "modeling" | "game";
 
 /** Logical domain slices projected from the single-source root registry (Plan A). */
 export const DOMAIN_POOL_SLICES: Record<PluginDomainId, readonly string[]> = {
+  image: ["imageProviders", "browserCapture", "mediaTools"],
+  video: [
+    "imageProviders",
+    "videoProviders",
+    "browserCapture",
+    "audioTools",
+    "mediaTools",
+    "engines",
+  ],
   media: [
     "imageProviders",
     "videoProviders",

@@ -1,0 +1,17 @@
+{
+  "name": "@agentforge/image",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone Image Studio domain for diffusion/API image generation, precision HTML Safe-Zone typesetting, non-destructive image editing, contact sheets, and cross-domain handoff.",
+  "type": "module",
+  "scripts": {
+    "mcp": "tsx src/mcp/cli.ts",
+    "cli": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@agentforge/core": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "playwright-core": "^1.66.0",
+    "zod": "3.25.76"
+  }
+}
