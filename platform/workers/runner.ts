@@ -119,12 +119,12 @@ export async function runRoleExecutor(
   }
 
   const started = performance.now();
-  const beforeFiles = fs.existsSync(request.workDir)
-    ? snapshotWorkDirFiles(request.workDir)
-    : new Map();
 
   // Direct (non-CLI) plugin execution path (e.g. builtin_api, deterministic_local, custom in-process plugins)
   if (plugin.executeDirect && !plugin.prepareCliLaunch) {
+    const beforeFiles = fs.existsSync(request.workDir)
+      ? snapshotWorkDirFiles(request.workDir)
+      : new Map();
     const direct = await plugin.executeDirect({
       executorId: request.executorId,
       def: request.def,
@@ -209,6 +209,10 @@ export async function runRoleExecutor(
   }
 
   const prepared = await plugin.prepareCliLaunch(request);
+  // Snapshot workDir AFTER prepareCliLaunch so platform-generated isolation files (e.g. claude-mcp-config.json) are not misattributed to worker writes.
+  const beforeFiles = fs.existsSync(request.workDir)
+    ? snapshotWorkDirFiles(request.workDir)
+    : new Map();
   const timeoutMs = Math.max(1_000, Math.round((options.timeoutSec ?? 300) * 1_000));
   const idleTimeoutSec = options.idleTimeoutSec ?? DEFAULT_IDLE_TIMEOUT_SEC;
   const idleTimeoutMs = idleTimeoutSec > 0 ? Math.round(idleTimeoutSec * 1_000) : 0;

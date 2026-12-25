@@ -153,37 +153,21 @@ function inspectAgyModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginProbe
   return { catalog, resolvedPath };
 }
 
-function imageMimeType(filePath: string): string | undefined {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === ".png") return "image/png";
-  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
-  if (ext === ".webp") return "image/webp";
-  return undefined;
-}
-
 function buildAgyStdinPayload(prompt: string, attachments?: string[]): string {
   const validImages = (attachments ?? [])
-    .map((p) => {
-      const resolved = path.resolve(p);
-      const mime = imageMimeType(resolved);
-      if (!mime || !fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) return undefined;
-      return { resolved, mime };
-    })
-    .filter((entry): entry is { resolved: string; mime: string } => Boolean(entry));
-
-  if (validImages.length === 0) {
-    return `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`;
-  }
-
-  const content: Array<Record<string, unknown>> = [{ type: "text", text: prompt }];
-  for (const img of validImages) {
-    const data = fs.readFileSync(img.resolved).toString("base64");
-    content.push({
-      type: "image",
-      source: { type: "base64", media_type: img.mime, data },
-    });
-  }
-  return `${JSON.stringify({ event: "user", message: { content } })}\n`;
+    .map((file) => path.resolve(file))
+    .filter(
+      (file) =>
+        /^\.(?:png|jpe?g|webp)$/i.test(path.extname(file)) &&
+        fs.statSync(file, { throwIfNoEntry: false })?.isFile(),
+    );
+  const attachmentBlock = validImages.length
+    ? `\n\n## Attached Evidence Images (Inspect EVERY file via read_file before deciding)\n${validImages.map((file) => `- ${file}`).join("\n")}`
+    : "";
+  const sandboxNote =
+    "\nNote: If file writes (write_file) are disabled in this sandbox, return ONLY the complete requested JSON object directly in your final response.";
+  const combinedPrompt = prompt + attachmentBlock + sandboxNote;
+  return `${JSON.stringify({ event: "user", message: { content: combinedPrompt } })}\n`;
 }
 
 export function extractAgyOutputText(stdout: string): {

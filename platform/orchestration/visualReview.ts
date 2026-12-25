@@ -18,6 +18,7 @@ import {
   executorSupportsMultimodal,
   extractJsonObject,
   loadPlatformExpertSlotConfig,
+  prepareVisionAttachment,
   type RoleExecutorRegistry,
   runRoleExecutor,
   type SingleInstanceSlotLock,
@@ -255,9 +256,16 @@ export async function dispatchPlatformVisualReview(
       const resolved = path.resolve(img.path);
       if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) continue;
       evidenceImagePaths.push(resolved);
-      const dest = resolveContainedPlatformPath(attachDir, sanitizeImageName(resolved, idx));
-      fs.copyFileSync(resolved, dest);
-      stagedImagePaths.push(dest);
+      const rawName = sanitizeImageName(resolved, idx);
+      const stem = rawName.replace(/\.[^.]+$/, "");
+      const prepared = prepareVisionAttachment(resolved, {
+        stagingDir: attachDir,
+        maxEdge: 1600,
+        quality: 85,
+        maxBytesWithoutReencode: 400 * 1024,
+        outputStem: stem,
+      });
+      stagedImagePaths.push(prepared.preparedPath);
     }
 
     const evidenceManifestPath = resolveContainedPlatformPath(contextDir, "evidence.manifest.json");
@@ -292,9 +300,10 @@ export async function dispatchPlatformVisualReview(
         : []),
       "## Visual Evidence",
       "- Inspect all attached evidence images and review sheets, including opening-strip-0-3s.png, continuity-sheet.png, drop-climax-strip.png, and contact-sheet.png when present.",
+      "- For programmatic code videos (`code_motion`), verify genuine animation design (multi-phase motion, typography/geometry/shader/3D choreography, and pacing contrast)—flag `revise` if the video degenerates into a static-image Ken Burns slideshow.",
       "## Output Contract",
-      "- Write a PlatformVisualReviewReport JSON object to `output/review.json`.",
-      "- Include an `aestheticScorecard` object with a numeric score from 0 to 10 for each axis. Score `openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, and `lightingFinish`.",
+      "- Write a PlatformVisualReviewReport JSON object to `output/review.json` (or, if file writes are disabled in your sandbox, return ONLY that raw JSON object in your final response).",
+      '- Required top-level keys: `verdict` (`"approve"` | `"revise"` | `"needs_brain_visual_review"`), `summary` (<= 750 chars), `aestheticScorecard` (`openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish` each 0..10), `issues` (each `{ "targetId", "severity": "blocking"|"suggestion", "category": "style_fidelity"|"layout"|"legibility"|"lighting_material"|"geometry_topology"|"continuity"|"timing"|"readability_hud"|"graphics_unavailable"|"other", "message", "suggestedFix" }`), `styleFidelityFindings` (string[]), `affectedTargetIds` (string[]).',
       '- NEVER return `verdict: "approve"` if `qcPassed === false`, any `blocking` issue exists, or any aesthetic score is below 6/10.',
       formatSkillDesignationSection(stagedSkills),
     ]
@@ -574,6 +583,104 @@ export async function dispatchPlatformVisualReview(
         ? (parsedObj.review as Record<string, unknown>)
         : parsedObj;
 
+    const VALID_ISSUE_CATEGORIES = new Set([
+      "style_fidelity",
+      "layout",
+      "legibility",
+      "lighting_material",
+      "geometry_topology",
+      "continuity",
+      "timing",
+      "readability_hud",
+      "graphics_unavailable",
+      "other",
+    ]);
+    const normalizeIssueCategory = (raw: unknown): string => {
+      const s = String(raw ?? "other")
+        .trim()
+        .toLowerCase();
+      if (VALID_ISSUE_CATEGORIES.has(s)) return s;
+      if (/typo|text|font|title|caption|lyric|legib|readab/.test(s)) return "legibility";
+      if (/hud|ui|safe/.test(s)) return "readability_hud";
+      if (/layout|compos|fram|crop|align|margin/.test(s)) return "layout";
+      if (/light|color|grade|vfx|shader|mater|bloom|haze|contrast/.test(s)) {
+        return "lighting_material";
+      }
+      if (/geom|mesh|topol|3d/.test(s)) return "geometry_topology";
+      if (/contin|ident|consist|drift|varia|anchor/.test(s)) return "continuity";
+      if (/time|timin|beat|sync|freez|jitter|motion|pac|cut|flash/.test(s)) return "timing";
+      if (/style|craft|art|aesth/.test(s)) return "style_fidelity";
+      if (/graphic|headless|display/.test(s)) return "graphics_unavailable";
+      return "other";
+    };
+    const normalizeIssue = (rawItem: unknown) => {
+      if (!rawItem || typeof rawItem !== "object") return undefined;
+      const item = rawItem as Record<string, unknown>;
+      const targetId = String(item.targetId ?? item.shotId ?? item.target ?? evidence.projectId)
+        .trim()
+        .slice(0, 80);
+      const rawSev = String(item.severity ?? "suggestion")
+        .trim()
+        .toLowerCase();
+      const severity =
+        rawSev === "blocking" || rawSev === "error" || rawSev === "critical"
+          ? "blocking"
+          : "suggestion";
+      const message = String(
+        item.message ?? item.description ?? item.detail ?? item.issue ?? "Visual review finding",
+      )
+        .trim()
+        .slice(0, 320);
+      const suggestedFix = String(
+        item.suggestedFix ?? item.fix ?? item.recommendation ?? (message || "Refine shot visuals"),
+      )
+        .trim()
+        .slice(0, 320);
+      return {
+        targetId: targetId || evidence.projectId,
+        severity,
+        category: normalizeIssueCategory(item.category),
+        message: message || "Visual review finding",
+        suggestedFix: suggestedFix || "Refine shot visuals",
+      };
+    };
+    const normalizedIssues = Array.isArray(body.issues)
+      ? body.issues.map(normalizeIssue).filter((x): x is NonNullable<typeof x> => Boolean(x))
+      : [];
+    const rawVerdict = String(body.verdict ?? "revise")
+      .trim()
+      .toLowerCase();
+    const normalizedVerdict =
+      rawVerdict === "approve" || rawVerdict === "approved"
+        ? "approve"
+        : rawVerdict === "needs_brain_visual_review"
+          ? "needs_brain_visual_review"
+          : "revise";
+    const normalizedSummary = String(
+      body.summary ??
+        (normalizedVerdict === "approve"
+          ? "Visual review approved."
+          : "Visual review requested revisions."),
+    )
+      .trim()
+      .slice(0, 800);
+    const normalizedFindings = Array.isArray(body.styleFidelityFindings)
+      ? body.styleFidelityFindings
+          .map((item) =>
+            typeof item === "string"
+              ? item.trim().slice(0, 280)
+              : JSON.stringify(item).slice(0, 280),
+          )
+          .filter(Boolean)
+          .slice(0, 16)
+      : [];
+    const normalizedAffected = Array.isArray(body.affectedTargetIds)
+      ? body.affectedTargetIds
+          .map((id) => String(id).trim().slice(0, 120))
+          .filter(Boolean)
+          .slice(0, 64)
+      : [...new Set(normalizedIssues.map((i) => i.targetId))];
+
     const report = PlatformVisualReviewReportSchema.parse({
       reviewId: typeof body.reviewId === "string" ? body.reviewId : platformShortId("review"),
       domain: evidence.domain,
@@ -582,16 +689,14 @@ export async function dispatchPlatformVisualReview(
       reviewerExecutor: selectedExecutorId,
       ...(fallbackFrom ? { fallbackFrom } : {}),
       multimodalVerified: true,
-      verdict: body.verdict,
+      verdict: normalizedVerdict,
       ...(body.aestheticScorecard !== undefined
         ? { aestheticScorecard: body.aestheticScorecard }
         : {}),
-      summary: body.summary,
-      styleFidelityFindings: Array.isArray(body.styleFidelityFindings)
-        ? body.styleFidelityFindings
-        : [],
-      issues: Array.isArray(body.issues) ? body.issues : [],
-      affectedTargetIds: Array.isArray(body.affectedTargetIds) ? body.affectedTargetIds : [],
+      summary: normalizedSummary,
+      styleFidelityFindings: normalizedFindings,
+      issues: normalizedIssues,
+      affectedTargetIds: normalizedAffected,
       evidenceImagePaths,
       createdAt: typeof body.createdAt === "string" ? body.createdAt : now,
     });

@@ -122,6 +122,18 @@ export function classifyVideoProviderFailure(input: {
   const resetMatch = /\bresets?\s+in\s+([^\r\n.,;]{1,48})/i.exec(text);
   const fallbackHint =
     "Use an already-enabled video provider or fall back to plate_animated. Never auto-enable disabled providers (enabled: false) without explicit user approval.";
+  if (/upstream_queue_stalled|queue\s+stalled|stuck\s+in\s+queued/i.test(text)) {
+    return {
+      code: "TIMEOUT",
+      retryable: false,
+      retryableOnSubmit: false,
+      retryableOnPoll: false,
+      needsReconcile: true,
+      summary: "Upstream video provider queue stalled (job remained queued with no progress).",
+      fallbackHint:
+        "Check diffusion_status(poll=true) to reconcile the existing job before resubmitting.",
+    };
+  }
   if (input.timedOut || VIDEO_TIMEOUT_RE.test(text)) {
     const retryable = opKind !== "submit";
     return {
@@ -348,6 +360,9 @@ export interface VideoGenJobResult {
   seed?: number;
   timedOut?: boolean;
   needsReconcile?: boolean;
+  warnings?: string[];
+  serverIgnoredFirstFrame?: boolean;
+  queueElapsedSec?: number;
   logs?: string;
 }
 
@@ -375,7 +390,13 @@ export interface VideoGenProviderModule {
     jobId: string,
     env?: NodeJS.ProcessEnv,
     outputPath?: string,
-    options?: { noWatermark?: boolean; timeoutMs?: number; signal?: AbortSignal },
+    options?: {
+      noWatermark?: boolean;
+      timeoutMs?: number;
+      signal?: AbortSignal;
+      mode?: VideoGenMode;
+      hasFirstFrame?: boolean;
+    },
   ): Promise<VideoGenJobResult>;
   pollBatchStatus?(
     provider: VideoProviderPlugin,

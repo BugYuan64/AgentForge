@@ -30,6 +30,24 @@ const MODEL_ENV_KEYS = [
 
 const CLAUDE_SUPPORTED_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
+type ClaudeOutputEvent = {
+  type?: string;
+  result?: unknown;
+  structured_output?: unknown;
+  message?: { content?: Array<{ type?: string; text?: unknown } | null> | string };
+};
+
+function parseClaudeOutputEvent(raw: string): ClaudeOutputEvent | undefined {
+  const line = raw.trim();
+  if (!line.startsWith("{")) return undefined;
+  try {
+    return JSON.parse(line) as ClaudeOutputEvent;
+  } catch {
+    // Ignore diagnostics and incomplete events.
+    return undefined;
+  }
+}
+
 function readClaudeSettings(configDir: string) {
   try {
     const content = fs.readFileSync(path.join(configDir, "settings.json"), "utf8");
@@ -163,11 +181,43 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
               ]),
             ],
           }
-        : {
-            disableBuiltins: req.claudeEmptyTools === true,
-            allowedTools: req.allowedTools,
-            disallowedTools: req.disallowedTools,
-          },
+        : req.claudeEmptyTools === true
+          ? {
+              disableBuiltins: true,
+              allowedTools: req.allowedTools,
+              disallowedTools: req.disallowedTools,
+            }
+          : req.sandbox === "read-only"
+            ? {
+                disableBuiltins: false,
+                allowedTools: [...new Set(["Read", "Glob", "Grep", ...(req.allowedTools ?? [])])],
+                disallowedTools: [
+                  ...new Set([
+                    "Bash",
+                    "Edit",
+                    "Write",
+                    "WebFetch",
+                    "WebSearch",
+                    "NotebookEdit",
+                    ...(req.disallowedTools ?? []),
+                  ]),
+                ],
+              }
+            : {
+                // Under `--permission-mode dontAsk`, Claude denies Write/Edit unless explicitly allowlisted.
+                disableBuiltins: false,
+                allowedTools: req.allowedTools?.length
+                  ? [...new Set(["Read", ...req.allowedTools])]
+                  : ["Read", "Write", "Edit", "Glob", "Grep"],
+                disallowedTools: [
+                  ...new Set([
+                    "WebFetch",
+                    "WebSearch",
+                    "NotebookEdit",
+                    ...(req.disallowedTools ?? []),
+                  ]),
+                ],
+              },
     );
     const attachmentBlock = hasAttachments
       ? `\n\n## Attached Evidence Images (Inspect via Read tool before deciding)\n${validAttachments.map((file) => `- ${file}`).join("\n")}\n`
@@ -183,21 +233,34 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
 
   parseOutput({ stdout }) {
     const trimmed = stdout.trim();
-    try {
-      const envelope = JSON.parse(trimmed) as { result?: unknown };
-      if (envelope && typeof envelope === "object" && envelope.result !== undefined) {
-        const text =
-          typeof envelope.result === "string" ? envelope.result : JSON.stringify(envelope.result);
-        return {
-          text,
-          json: typeof envelope.result === "object" ? envelope.result : extractJsonObject(text),
-          rawStdout: stdout,
-        };
+    const envelope = parseClaudeOutputEvent(trimmed);
+    let result = envelope?.result;
+    let assistantText: string | undefined;
+    for (const line of envelope ? [trimmed] : trimmed.split(/\r?\n/)) {
+      const event = envelope ?? parseClaudeOutputEvent(line);
+      if (event?.type === "result") {
+        result = event.structured_output ?? event.result;
+        continue;
       }
-    } catch {
-      // Fall through to raw text parsing.
+      const content = event?.type === "assistant" ? event.message?.content : undefined;
+      if (typeof content === "string" && content) {
+        assistantText = content;
+        continue;
+      }
+      if (!Array.isArray(content)) continue;
+      for (const block of content) {
+        if (block?.type === "text" && typeof block.text === "string") {
+          assistantText = block.text;
+        }
+      }
     }
-    return { text: trimmed, json: extractJsonObject(trimmed), rawStdout: stdout };
+    const output = result === undefined ? (assistantText ?? trimmed) : result;
+    const text = typeof output === "string" ? output : JSON.stringify(output);
+    return {
+      text,
+      json: typeof output === "object" ? output : extractJsonObject(text),
+      rawStdout: stdout,
+    };
   },
 
   classifyError({ stdout, stderr, exitCode }) {

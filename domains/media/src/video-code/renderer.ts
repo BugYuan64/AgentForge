@@ -707,7 +707,9 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
       assetId: storyboard.backgroundAudioAssetId,
       startFrame: 0,
       durationInFrames: totalFrames,
-      volume: storyboard.backgroundAudioVolume ?? 0.22,
+      volume:
+        storyboard.backgroundAudioVolume ??
+        (storyboard.category === "music_video" && bgmDuckWindows.length === 0 ? 0.65 : 0.22),
       loop: storyboard.backgroundAudioLoop ?? true,
       duckUnderWindowsSec: bgmDuckWindows,
       duckFactor,

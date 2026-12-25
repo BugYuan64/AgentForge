@@ -20,6 +20,10 @@ import {
 } from "../../../../../../platform/contracts/index.js";
 import { platformShortId, sha256FileStream } from "../../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../../platform/core/projectRoots.js";
+import {
+  concatSeamlessVideoClipsAsset,
+  extractVideoFrameAsset,
+} from "../../../shared/mediaEdit.js";
 import { probeMedia } from "../../../shared/mediaProbe.js";
 import { resolveContainedPath } from "../../../shared/paths.js";
 import { styleBibleToProjectBible } from "../../../shared/promptBridge.js";
@@ -870,6 +874,10 @@ export function createProduceDiffusionRunHandlers(
               ? { fallbackFrom: fallbackFromProviderId, attempts: attemptedEnabledProviders }
               : {}),
             ...(registeredAsset ? { asset: registeredAsset, linkedMode } : {}),
+            ...(Array.isArray(outMeta.warnings) && outMeta.warnings.length > 0
+              ? { warnings: outMeta.warnings }
+              : {}),
+            ...(outMeta.serverIgnoredFirstFrame === true ? { serverIgnoredFirstFrame: true } : {}),
             paramSources: resolvedParams.paramSources,
             ...(resolvedParams.modeFallbackReason
               ? { modeFallbackReason: resolvedParams.modeFallbackReason }
@@ -896,10 +904,23 @@ export function createProduceDiffusionRunHandlers(
       if (shotItems.length === 0) {
         throw new Error("media_produce(diffusion_batch) requires a non-empty 'shots' array.");
       }
-      const concurrency = Math.max(
+      const requestedConcurrency = Math.max(
         1,
         Math.min(8, typeof args.concurrency === "number" ? Math.floor(args.concurrency) : 5),
       );
+      const configuredProviders = readLegacyConfig().videoProviders;
+      const targetProviderId =
+        typeof args.providerId === "string" && args.providerId.trim()
+          ? args.providerId.trim()
+          : readDiffusionDefaults(dataRoot).activeVideoProviderId;
+      const targetProvider = targetProviderId
+        ? configuredProviders.find((entry) => entry.id === targetProviderId)
+        : configuredProviders.find((entry) => entry.enabled && !isToolDisabled(entry.id));
+      const providerConcurrencyCap =
+        targetProvider?.maxConcurrency ?? (targetProvider?.kind === "http_api" ? 2 : 8);
+      const concurrency = Math.max(1, Math.min(requestedConcurrency, providerConcurrencyCap));
+      const concurrencyCappedFrom =
+        requestedConcurrency > concurrency ? requestedConcurrency : undefined;
       const maxRetries = Math.max(
         0,
         Math.min(3, typeof args.maxRetries === "number" ? Math.floor(args.maxRetries) : 2),
@@ -1012,6 +1033,10 @@ export function createProduceDiffusionRunHandlers(
           ok: failed === 0,
           projectId,
           concurrency,
+          effectiveConcurrency: concurrency,
+          ...(concurrencyCappedFrom !== undefined
+            ? { concurrencyCappedFrom, providerConcurrencyCap }
+            : {}),
           total: results.length,
           succeeded,
           failed,
@@ -1019,6 +1044,133 @@ export function createProduceDiffusionRunHandlers(
             ? { approvalRequired: true, pendingApprovals: approvalRequests }
             : {}),
           results,
+        },
+      };
+    },
+
+    extend_clip: async (projectId, args) => {
+      if (!projectId || !workspace.projectExists(projectId)) {
+        throw new Error(`extend_clip requires an existing projectId (got '${projectId}').`);
+      }
+      const { projectDir } = workspace.getProjectPaths(projectId);
+      let sourceAssetId =
+        typeof args.sourceAssetId === "string" && args.sourceAssetId.trim()
+          ? args.sourceAssetId.trim()
+          : typeof args.assetId === "string" && args.assetId.trim()
+            ? args.assetId.trim()
+            : undefined;
+      if (!sourceAssetId) {
+        let sourceClipPath: string | undefined;
+        if (typeof args.jobId === "string" && args.jobId.trim()) {
+          const ledger = new DiffusionJobLedger(projectDir);
+          const rec = ledger.get(args.jobId.trim());
+          if (!rec?.outputPath) {
+            throw new Error(
+              `extend_clip could not find a completed clip for jobId '${args.jobId.trim()}'.`,
+            );
+          }
+          sourceClipPath = path.isAbsolute(rec.outputPath)
+            ? rec.outputPath
+            : resolveContainedPath(projectDir, rec.outputPath);
+        } else if (typeof args.clipPath === "string" && args.clipPath.trim()) {
+          sourceClipPath = path.resolve(args.clipPath.trim());
+        }
+        if (!sourceClipPath || !fs.statSync(sourceClipPath, { throwIfNoEntry: false })?.isFile()) {
+          throw new Error(
+            "extend_clip requires sourceAssetId, assetId, completed jobId, or existing clipPath.",
+          );
+        }
+        const registeredSrc = registerAndBindDiffusionClip(
+          projectId,
+          projectDir,
+          sourceClipPath,
+          platformShortId("extsrc"),
+          undefined,
+          { registerAsAsset: true },
+        );
+        if (!registeredSrc.asset) {
+          throw new Error("extend_clip failed to register source clip into project workspace.");
+        }
+        sourceAssetId = registeredSrc.asset.id;
+      }
+
+      const extStem = platformShortId("ext");
+      const tailFrame = await extractVideoFrameAsset(workspace, projectId, {
+        sourceAssetId,
+        fromEndSec: 0.04,
+        assetId: `${sourceAssetId}_tail_${extStem}`.slice(0, 64),
+      });
+      const extensionAssetId = `${sourceAssetId}_cont_${extStem}`.slice(0, 64);
+      const continuationArgs: Record<string, unknown> = {
+        ...args,
+        mode: "i2v",
+        firstFrameRefPath: tailFrame.absolutePath,
+        registerAsAsset: true,
+        assetId: extensionAssetId,
+        bindToShotProp: undefined,
+      };
+      const extensionOutcome = await runHandlers.diffusion_video!(projectId, continuationArgs);
+      const extData = (extensionOutcome.data ?? {}) as Record<string, unknown>;
+      if (extData.queued === true) {
+        return {
+          data: {
+            ok: true,
+            extended: false,
+            queued: true,
+            sourceAssetId,
+            tailFrameAssetId: tailFrame.asset.id,
+            extensionAssetId,
+            extensionResult: extData,
+            note: "Continuation segment queued asynchronously; poll via diffusion_status(poll=true) and then run asset_manage(action='concat_clips') to stitch into a long-hold asset.",
+          },
+        };
+      }
+      const extAssetObj = extData.asset as { id?: string } | undefined;
+      const resolvedExtAssetId = extAssetObj?.id ?? extensionAssetId;
+      const crossfadeSec = typeof args.crossfadeSec === "number" ? args.crossfadeSec : 0.08;
+      const outputAssetId =
+        typeof args.outputAssetId === "string" && args.outputAssetId.trim()
+          ? args.outputAssetId.trim()
+          : `${sourceAssetId}_extended_${extStem}`.slice(0, 64);
+      const stitched = concatSeamlessVideoClipsAsset(workspace, projectId, {
+        sourceAssetIds: [sourceAssetId, resolvedExtAssetId],
+        outputAssetId,
+        crossfadeSec,
+      });
+
+      if (
+        typeof args.shotId === "string" &&
+        args.shotId.trim() &&
+        typeof args.bindToShotProp === "string" &&
+        args.bindToShotProp.trim()
+      ) {
+        const currentProj = workspace.loadProject(projectId);
+        const targetShot = currentProj.storyboard.shots.find((s) => s.id === args.shotId);
+        if (targetShot) {
+          workspace.upsertShot(projectId, {
+            ...targetShot,
+            props: {
+              ...targetShot.props,
+              [args.bindToShotProp.trim()]: stitched.asset.id,
+            },
+          });
+        }
+      }
+
+      return {
+        data: {
+          ok: true,
+          extended: true,
+          sourceAssetId,
+          tailFrameAssetId: tailFrame.asset.id,
+          extensionAssetId: resolvedExtAssetId,
+          stitchedAsset: stitched.asset,
+          durationSec: stitched.durationSec,
+          width: stitched.width,
+          height: stitched.height,
+          fps: stitched.fps,
+          crossfadeSec: stitched.crossfadeSec,
+          extensionJobId: extData.jobId,
         },
       };
     },

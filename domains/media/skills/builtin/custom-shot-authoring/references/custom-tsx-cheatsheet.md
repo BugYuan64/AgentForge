@@ -126,3 +126,61 @@ export const CustomShot: React.FC<CustomShotProps> = ({ shot, theme, assetDataUr
 - For global kinetic lyrics synced to the storyboard timeline, call `audio_manage(action="import_lyrics")` (auto-binds `storyboard.lyricsAssetId`) and `audio_manage(action="apply_lyrics")` after any storyboard replacement.
 - A scoped worker stages `output/shot.tsx` and typechecks with `npx tsc --noEmit -p tsconfig.worker.json`. The Brain owns batch integration.
 - View opening, focal and settled frames from `render_media(action="still")`. Play a preview when contact, timing or a seam requires motion evidence.
+
+## Pure-Code Procedural Motion Primitives 2.0 (Zero Reference Images)
+
+Default `video-code` (`productionTrack: "code_motion"`, `visualDriver: "code_motion"` / `"code_only"`) uses procedural motion design without raster reference PNGs:
+
+```tsx
+import {
+  BeatChoreographyStage,
+  EditorialKineticStage,
+  GenerativeWorldShader,
+  MorphingVectorStage,
+  Procedural3DStage,
+  ProceduralCanvasStage,
+  useShotPhases,
+} from "videocreator/primitives";
+
+// Multi-phase 6.5s long shot (enter -> develop -> climax -> exit)
+const phases = [
+  { id: "enter", startFraction: 0, endFraction: 0.22, easing: "ease_out" },
+  { id: "develop", startFraction: 0.22, endFraction: 0.62, easing: "ease_in_out" },
+  { id: "climax", startFraction: 0.62, endFraction: 0.86, easing: "back_out" },
+  { id: "exit", startFraction: 0.86, endFraction: 1, easing: "ease_in" },
+] as const;
+
+export const CustomShot: React.FC<CustomShotProps> = () => (
+  <BeatChoreographyStage phases={phases}>
+    {(s) => (
+      <>
+        <GenerativeWorldShader
+          preset="aurora-silk-flow"
+          palette={["#0A1022", "#E8B949", "#4CC9F0"]}
+        />
+        <ProceduralCanvasStage
+          preset="audio_spectrum_ring"
+          palette={["#0A1022", "#E8B949", "#4CC9F0"]}
+          opacity={0.78}
+        />
+        <MorphingVectorStage
+          shapes={["circle", "hexagon", "star", "prism_frame"]}
+          strokeColor="#F4C95D"
+        />
+        <EditorialKineticStage
+          mode="split_mask"
+          eyebrow={s.activeId.toUpperCase()}
+          headline="DESIGNED TO MOVE"
+          subline="Multi-phase procedural choreography"
+          accentColor="#F4C95D"
+        />
+      </>
+    )}
+  </BeatChoreographyStage>
+);
+```
+
+- `GenerativeWorldShader`: 6 opaque full-frame WebGL worlds (`aurora-silk-flow`, `raymarch-prism-tunnel`, `audio-ripple-moire`, `liquid-gold-marble`, `starfield-nebula-warp`, `editorial-halftone-wave`).
+- `Procedural3DStage`: 4 zero-asset Three.js 3D stages (`prism_monoliths`, `orbital_rings`, `audio_wave_grid`, `corridor_flythrough`).
+- `ProceduralCanvasStage`: 4 deterministic Canvas 2D presets (`flow_ribbons`, `audio_spectrum_ring`, `constellation_network`, `kinetic_particles`) or custom `draw(ctx, state)`.
+- `EditorialKineticStage`: 4 hero typography modes (`split_mask`, `stagger_physics`, `kinetic_wall`, `grid_callout`).

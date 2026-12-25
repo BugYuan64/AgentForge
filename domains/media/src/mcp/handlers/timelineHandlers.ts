@@ -18,6 +18,7 @@ import {
 import { analyzeStoryboardDirection } from "../../shared/directorAdvisories.js";
 import {
   colorMatchAsset,
+  concatSeamlessVideoClipsAsset,
   cropImageAsset,
   extractAudioFromVideoAsset,
   extractParallaxLayersAsset,
@@ -296,7 +297,7 @@ export function createTimelineHandlers(
         if (typeof src.tsxCode === "string") return src.tsxCode;
         return "";
       };
-      if (action === "write_shot") {
+      if (action === "write_shot" || action === "write") {
         const code = resolveInlineOrFileCode(args);
         const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
         return {
@@ -576,6 +577,7 @@ export function createTimelineHandlers(
             args.speedPreset === "drop_slam" ||
             args.speedPreset === "beat_whip_out" ||
             args.speedPreset === "pulse_ramp" ||
+            args.speedPreset === "ambient_slowmo" ||
             args.speedPreset === "custom"
               ? args.speedPreset
               : undefined,
@@ -584,6 +586,27 @@ export function createTimelineHandlers(
           smoothOpticalFlow: args.smoothOpticalFlow === true,
           mute: typeof args.mute === "boolean" ? args.mute : undefined,
           assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+        });
+        return {
+          data: {
+            ...result,
+            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
+          },
+        };
+      }
+      if (action === "concat_clips") {
+        const sourceAssetIds = Array.isArray(args.sourceAssetIds)
+          ? args.sourceAssetIds.filter(
+              (id): id is string => typeof id === "string" && id.trim().length > 0,
+            )
+          : [];
+        const result = concatSeamlessVideoClipsAsset(workspace, projectId, {
+          sourceAssetIds,
+          outputAssetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
+          crossfadeSec: typeof args.crossfadeSec === "number" ? args.crossfadeSec : undefined,
+          targetWidth: typeof args.width === "number" ? args.width : undefined,
+          targetHeight: typeof args.height === "number" ? args.height : undefined,
+          targetFps: typeof args.fps === "number" ? args.fps : undefined,
         });
         return {
           data: {
@@ -684,6 +707,9 @@ export function createTimelineHandlers(
           const project = workspace.loadProject(projectId);
           const sb = project.storyboard;
           const isMusicDriven = sb.category === "music_video" || sb.timingMode === "music_beats";
+          const hasNarration = sb.shots.some(
+            (shot) => Boolean(shot.audioAssetId) || Boolean(shot.narrationText?.trim()),
+          );
           const saved = workspace.updateStoryboard(projectId, {
             ...sb,
             ...(analysis.estimatedBpm > 0 ? { beatBpm: analysis.estimatedBpm } : {}),
@@ -697,6 +723,12 @@ export function createTimelineHandlers(
               : {}),
             ...(!sb.audioMasteringMode && isMusicDriven && analysis.audioMasteringRecommendation
               ? { audioMasteringMode: analysis.audioMasteringRecommendation }
+              : {}),
+            ...(sb.backgroundAudioVolume === undefined &&
+            isMusicDriven &&
+            !hasNarration &&
+            analysis.recommendedBackgroundVolume !== undefined
+              ? { backgroundAudioVolume: analysis.recommendedBackgroundVolume }
               : {}),
           });
           return {

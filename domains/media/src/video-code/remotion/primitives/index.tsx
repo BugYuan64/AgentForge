@@ -265,6 +265,70 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
     propsHint: "preset?, intensity?",
     example: '<UnifiedLookLayer preset="film_warm" intensity={0.65} />',
   },
+  {
+    name: "useShotPhases",
+    kind: "hook",
+    summary:
+      "Multi-phase internal shot state machine (enter -> develop -> climax -> exit) for 5-10s pure-code motion shots without static holds.",
+    propsHint: "phases: ShotPhaseSpec[]",
+    example:
+      'const state = useShotPhases([{ id: "enter", startFraction: 0, endFraction: 0.25 }, { id: "climax", startFraction: 0.55, endFraction: 0.85 }]);',
+  },
+  {
+    name: "BeatChoreographyStage",
+    kind: "component",
+    summary:
+      "Render-prop wrapper around useShotPhases for clean multi-stage procedural shot choreography.",
+    propsHint: "phases, children: (state) => ReactNode",
+    example: "<BeatChoreographyStage phases={phases}>{(s) => ...}</BeatChoreographyStage>",
+  },
+  {
+    name: "GenerativeWorldShader",
+    kind: "component",
+    summary:
+      "Full-frame opaque procedural WebGL 1.00 worlds (aurora-silk-flow, raymarch-prism-tunnel, audio-ripple-moire, liquid-gold-marble, starfield-nebula-warp, editorial-halftone-wave) with 3-color palette & audio reactivity. Zero reference images required.",
+    propsHint:
+      "preset?, fragmentSource?, palette?: [hex, hex, hex], speed?, beatReactive?, scaleFactor?",
+    example:
+      '<GenerativeWorldShader preset="raymarch-prism-tunnel" palette={["#0B1020", "#F4C95D", "#4EE2EC"]} />',
+  },
+  {
+    name: "ProceduralCanvasStage",
+    kind: "component",
+    summary:
+      "Deterministic frame-driven Canvas 2D generative stage (flow_ribbons, audio_spectrum_ring, constellation_network, kinetic_particles, or custom draw).",
+    propsHint: "preset?, palette?, density?, seed?, speed?, backgroundColor?, draw?, opacity?",
+    example:
+      '<ProceduralCanvasStage preset="audio_spectrum_ring" palette={["#0D111A", "#F4C95D", "#4EE2EC"]} />',
+  },
+  {
+    name: "MorphingVectorStage",
+    kind: "component",
+    summary:
+      "Smooth equal-vertex SVG geometric shape morphing (circle, triangle, diamond, hexagon, star, wave_ring, prism_frame) with concentric echo rings and staggered strokePaths.",
+    propsHint:
+      "shapes?, strokePaths?, strokeColor?, fillColor?, glowColor?, strokeWidth?, echoRings?",
+    example: '<MorphingVectorStage shapes={["circle", "hexagon", "star"]} strokeColor="#F4C95D" />',
+  },
+  {
+    name: "Procedural3DStage",
+    kind: "component",
+    summary:
+      "Zero-asset declarative Three.js 3D motion stage (prism_monoliths, orbital_rings, audio_wave_grid, corridor_flythrough) with animated camera and 3-point studio lighting.",
+    propsHint: "preset?, palette?, speed?, beatReactive?, cameraFov?, backgroundAlpha?",
+    example:
+      '<Procedural3DStage preset="prism_monoliths" palette={["#0B1020", "#E8B949", "#4CC9F0"]} />',
+  },
+  {
+    name: "EditorialKineticStage",
+    kind: "component",
+    summary:
+      "Hero-grade Swiss/editorial kinetic typography stage (split_mask, stagger_physics, kinetic_wall, grid_callout) where typography and grid rules are the visual centerpiece.",
+    propsHint:
+      "headline, subline?, eyebrow?, metrics?, mode?, accentColor?, inkColor?, enterFrame?",
+    example:
+      '<EditorialKineticStage mode="split_mask" eyebrow="ACT 01" headline="PURE MOTION" accentColor="#F4C95D" />',
+  },
 ];
 
 function clamp01(value: number): number {
@@ -1829,3 +1893,29 @@ export {
   WebGLShaderLayer,
   type WebGLShaderLayerProps,
 } from "./mvPrimitives.js";
+export {
+  BeatChoreographyStage,
+  type BeatChoreographyStageProps,
+  type EditorialKineticMode,
+  EditorialKineticStage,
+  type EditorialKineticStageProps,
+  GENERATIVE_WORLD_SHADERS,
+  GenerativeWorldShader,
+  type GenerativeWorldShaderId,
+  type GenerativeWorldShaderProps,
+  MorphingVectorStage,
+  type MorphingVectorStageProps,
+  type MorphShapeKind,
+  type Procedural3DPreset,
+  Procedural3DStage,
+  type Procedural3DStageProps,
+  type ProceduralCanvasDrawState,
+  type ProceduralCanvasPreset,
+  ProceduralCanvasStage,
+  type ProceduralCanvasStageProps,
+  type ShotPhaseEasing,
+  type ShotPhaseItemState,
+  type ShotPhaseSpec,
+  type ShotPhaseState,
+  useShotPhases,
+} from "./proceduralMotion.js";

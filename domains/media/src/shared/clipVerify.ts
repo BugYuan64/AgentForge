@@ -60,6 +60,7 @@ export const ClipVerifyReportSchema = z.object({
   temporal: ClipTemporalMetricsSchema,
   anchorAlignment: z.array(ClipAnchorAlignmentSchema),
   firstFrameFidelityScore: z.number().min(0).max(1).optional(),
+  anchorDropped: z.boolean().optional(),
   stripPath: z.string().optional(),
   stripReport: z.record(z.string(), z.unknown()).optional(),
   checkedAt: z.string(),
@@ -102,6 +103,8 @@ export interface VerifyClipInput {
   minAnchorSimilarity?: number;
   maxAnchorRgbDiff?: number;
   maxDiffSpikeThreshold?: number;
+  /** When true, treat severe first-frame structural anchor drops (e.g. silent server T2V fallback) as blocking. */
+  strictFirstFrameAnchor?: boolean;
 }
 
 function parseFrameRate(raw: string | undefined): number {
@@ -456,12 +459,14 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
     lumaCorrelation: number;
     meanRgbDiff: number;
   }): number => {
-    const corrPart = Math.max(0, Math.min(1, (m.lumaCorrelation + 1) / 2));
+    // Weight structural luminance correlation highest so unrelated T2V compositions with similar color palettes cannot pass silently.
+    const clampedLuma = Math.max(0, Math.min(1, m.lumaCorrelation));
     const rgbPart = Math.max(0, Math.min(1, 1 - m.meanRgbDiff / 128));
-    return Number((0.55 * m.histogramSimilarity + 0.3 * corrPart + 0.15 * rgbPart).toFixed(4));
+    return Number((0.55 * clampedLuma + 0.3 * m.histogramSimilarity + 0.15 * rgbPart).toFixed(4));
   };
 
   let firstFrameFidelityScore: number | undefined;
+  let anchorDropped = false;
   try {
     if (input.firstFrameRefPath) {
       const refPath = path.resolve(input.firstFrameRefPath);
@@ -470,13 +475,19 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
       const metrics = compareImages(refPath, firstPng);
       const fidelityScore = computeFidelityScore(metrics);
       firstFrameFidelityScore = fidelityScore;
-      const aligned =
+      const colorAligned =
         metrics.histogramSimilarity >= minAnchor && metrics.meanRgbDiff <= maxAnchorRgbDiff;
-      const warning = aligned
-        ? fidelityScore < 0.65
-          ? `First frame fidelity below ideal threshold (firstFrameFidelityScore=${fidelityScore} < 0.65).`
-          : undefined
-        : `First frame drifted from anchor (histogramSimilarity=${metrics.histogramSimilarity}, meanRgbDiff=${metrics.meanRgbDiff}, fidelityScore=${fidelityScore}).`;
+      const structuralDropped = metrics.lumaCorrelation < 0.35 || fidelityScore < 0.58;
+      anchorDropped = !colorAligned || structuralDropped;
+      const aligned = colorAligned && (!input.strictFirstFrameAnchor || !structuralDropped);
+      let warning: string | undefined;
+      if (!colorAligned) {
+        warning = `First frame drifted from anchor (histogramSimilarity=${metrics.histogramSimilarity}, lumaCorrelation=${metrics.lumaCorrelation}, meanRgbDiff=${metrics.meanRgbDiff}, fidelityScore=${fidelityScore}).`;
+      } else if (structuralDropped) {
+        warning = `First-frame structural anchor dropped (lumaCorrelation=${metrics.lumaCorrelation}, fidelityScore=${fidelityScore}): provider may have silently downgraded i2v to t2v.`;
+      } else if (fidelityScore < 0.65) {
+        warning = `First frame fidelity below ideal threshold (firstFrameFidelityScore=${fidelityScore} < 0.65).`;
+      }
       if (!aligned && warning) blockingIssues.push(warning);
       else if (warning) warnings.push(warning);
       anchorAlignment.push({
@@ -553,7 +564,7 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
     probe,
     temporal,
     anchorAlignment,
-    ...(firstFrameFidelityScore !== undefined ? { firstFrameFidelityScore } : {}),
+    ...(firstFrameFidelityScore !== undefined ? { firstFrameFidelityScore, anchorDropped } : {}),
     ...(stripPath ? { stripPath } : {}),
     ...(stripReport ? { stripReport: stripReport as unknown as Record<string, unknown> } : {}),
     checkedAt: new Date().toISOString(),

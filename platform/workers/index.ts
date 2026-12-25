@@ -5,6 +5,7 @@ export * from "./bundleAssembler.js";
 export * from "./circuitBreaker.js";
 export * from "./executorPlugin.js";
 export * from "./executors/index.js";
+export * from "./imageAttachmentPrep.js";
 export * from "./isolation.js";
 export * from "./processUtils.js";
 export * from "./renderLock.js";

@@ -118,6 +118,7 @@ export function createProduceClipGateAndBindHandlers(
         expectedHeight: typeof args.expectedHeight === "number" ? args.expectedHeight : undefined,
         expectedFps,
         requireAudio: args.requireAudio === true,
+        strictFirstFrameAnchor: args.strictFirstFrameAnchor === true,
         firstFrameRefPath: resolveOptionalRef(args.firstFrameRefPath, "first_frame"),
         lastFrameRefPath: resolveOptionalRef(args.lastFrameRefPath, "last_frame"),
         outputDir: path.join(outDir, "verify-strips"),
@@ -151,7 +152,22 @@ export function createProduceClipGateAndBindHandlers(
         });
       }
       return {
-        data: { report, ...(targetJob ? { jobId: targetJob.jobId } : {}) },
+        data: {
+          passed: report.passed,
+          width: report.probe.width,
+          height: report.probe.height,
+          durationSec: report.probe.durationSec,
+          ...(report.firstFrameFidelityScore !== undefined
+            ? {
+                firstFrameFidelityScore: report.firstFrameFidelityScore,
+                anchorDropped: report.anchorDropped ?? false,
+              }
+            : {}),
+          warnings: report.warnings,
+          blockingIssues: report.blockingIssues,
+          report,
+          ...(targetJob ? { jobId: targetJob.jobId } : {}),
+        },
         ...(args.returnImage !== false && report.stripPath
           ? { inlineImages: [{ path: report.stripPath }] }
           : {}),

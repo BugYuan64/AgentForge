@@ -2413,6 +2413,27 @@ function measureTrackIntegratedLufs(audioPath: string): number | undefined {
  * silence ranges. `beatFrames` are derived purely from the decoded waveform (mono 16kHz
  * PCM) with no hardcoded codec/AAC priming offset, so snapping stays objective.
  */
+/**
+ * Computes a recommended `backgroundAudioVolume` gain from measured integrated LUFS
+ * so music-only MVs using `music_preserve` land cleanly inside strict EBU R128 bounds
+ * (-16.5 to -11.5 LUFS, targeting -13.8 LUFS) instead of narration-ducked 0.22 (-20+ LUFS).
+ */
+export function computeRecommendedMusicVolume(
+  integratedLufs: number | undefined,
+  targetLufs = -13.8,
+): number {
+  if (integratedLufs === undefined || !Number.isFinite(integratedLufs)) {
+    return 0.65;
+  }
+  const linear = 10 ** ((targetLufs - integratedLufs) / 20);
+  const clamped = Math.max(0.35, Math.min(1, linear));
+  return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * Analyzes an audio asset in a project to detect BPM, beat timestamps, energy
+ * peaks/drops, musical sections, and silence ranges.
+ */
 export function analyzeAudioTrack(
   workspace: IVideoWorkspace,
   projectId: string,
@@ -2439,6 +2460,7 @@ export function analyzeAudioTrack(
     integratedLufs !== undefined && integratedLufs >= -12.5 && integratedLufs <= -6.0
       ? "music_preserve"
       : "broadcast_lufs14";
+  const recommendedBackgroundVolume = computeRecommendedMusicVolume(integratedLufs);
 
   const safeAssetId = sanitizeAssetFileStem(assetId);
   const analysisRelativePath = `audio-analysis/${safeAssetId}.json`;
@@ -2460,6 +2482,7 @@ export function analyzeAudioTrack(
       : {}),
     ...(integratedLufs !== undefined ? { integratedLufs } : {}),
     audioMasteringRecommendation,
+    recommendedBackgroundVolume,
     silenceRanges,
     analysisRelativePath,
   });

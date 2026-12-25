@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -5,7 +6,11 @@ import {
   isToolDisabled,
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
-import { runFfmpeg, runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
+import {
+  resolveFfmpegBinary,
+  runFfmpeg,
+  runFfmpegSync,
+} from "../../../../platform/drivers/ffmpegDriver.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import "../drivers/index.js";
 import {
@@ -254,7 +259,12 @@ export async function trimVideoAsset(
   }
 }
 
-export type SpeedRampPreset = "drop_slam" | "beat_whip_out" | "pulse_ramp" | "custom";
+export type SpeedRampPreset =
+  | "drop_slam"
+  | "beat_whip_out"
+  | "pulse_ramp"
+  | "ambient_slowmo"
+  | "custom";
 
 export interface SpeedRampSegment {
   startSec: number;
@@ -295,6 +305,7 @@ function resolveSpeedRampSegments(
     drop_slam: { boundaries: [0, 0.25, 1], rates: [3, 0.5] },
     beat_whip_out: { boundaries: [0, 0.72, 1], rates: [1, 3.5] },
     pulse_ramp: { boundaries: [0, 0.25, 0.5, 0.75, 1], rates: [1.8, 0.65, 1.8, 0.65] },
+    ambient_slowmo: { boundaries: [0, 0.15, 0.85, 1], rates: [0.85, 0.68, 0.85] },
   };
   const { boundaries, rates } = presets[preset];
   return rates.map((rate, index) => ({
@@ -424,6 +435,157 @@ export async function speedRampVideoAsset(
       preset,
       segments,
     };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+export interface ConcatVideoClipsOptions {
+  sourceAssetIds: string[];
+  outputAssetId?: string;
+  /** Defaults to 0.08 seconds. Use 0 for hard cuts. */
+  crossfadeSec?: number;
+  targetWidth?: number;
+  targetHeight?: number;
+  targetFps?: number;
+}
+
+export interface ConcatVideoClipsResult {
+  asset: AssetRecord;
+  sourceAssetIds: string[];
+  crossfadeSec: number;
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: number;
+  project: ProjectState;
+}
+
+/** Joins video assets in playback order into a silent derived MP4. */
+export function concatSeamlessVideoClipsAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  options: ConcatVideoClipsOptions,
+): ConcatVideoClipsResult {
+  const sourceAssetIds = [...options.sourceAssetIds];
+  if (sourceAssetIds.length < 2) {
+    throw new Error("concat_clips requires at least two source video assets.");
+  }
+  if (options.outputAssetId !== undefined && sourceAssetIds.includes(options.outputAssetId)) {
+    throw new Error("concat_clips requires an output asset ID distinct from its source asset IDs.");
+  }
+  const requestedCrossfadeSec = options.crossfadeSec ?? 0.08;
+  if (!Number.isFinite(requestedCrossfadeSec) || requestedCrossfadeSec < 0) {
+    throw new Error("concat_clips requires a finite, non-negative crossfadeSec.");
+  }
+
+  const clips = sourceAssetIds.map((sourceAssetId) => {
+    const { asset, sourcePath } = resolveSourceAsset(workspace, projectId, sourceAssetId, [
+      "video",
+    ]);
+    const probe = probeMedia(sourcePath);
+    if (
+      requestedCrossfadeSec > 0 &&
+      (!Number.isFinite(probe.durationSec) || probe.durationSec < 0)
+    ) {
+      throw new Error(
+        `concat_clips requires a valid duration for source video '${sourceAssetId}'.`,
+      );
+    }
+    return { sourcePath, sourceSha: asset.sha256, probe };
+  });
+  const firstProbe = clips[0]!.probe;
+  const width = options.targetWidth ?? firstProbe.width ?? 1920;
+  const height = options.targetHeight ?? firstProbe.height ?? 1080;
+  const fps = options.targetFps ?? Math.round(firstProbe.fps || 30);
+  if (width <= 0 || height <= 0 || width % 2 !== 0 || height % 2 !== 0) {
+    throw new Error("concat_clips requires positive, even dimensions for yuv420p output.");
+  }
+  if (!Number.isFinite(fps) || fps <= 0) {
+    throw new Error("concat_clips requires a positive, finite fps.");
+  }
+
+  const minClipDuration = Math.min(...clips.map(({ probe }) => probe.durationSec));
+  const crossfadeSec =
+    requestedCrossfadeSec === 0 ? 0 : Math.min(requestedCrossfadeSec, minClipDuration * 0.25);
+  const filters = clips.map(
+    (_, index) =>
+      `[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+      `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps},format=yuv420p,setpts=PTS-STARTPTS[v${index}]`,
+  );
+  if (crossfadeSec === 0) {
+    const videoInputs = clips.map((_, index) => `[v${index}]`).join("");
+    filters.push(`${videoInputs}concat=n=${clips.length}:v=1:a=0[vout]`);
+  } else {
+    const fadeDuration = crossfadeSec.toFixed(6);
+    let offsetSec = 0;
+    let previous = "[v0]";
+    for (const [index, { probe }] of clips.slice(0, -1).entries()) {
+      offsetSec += probe.durationSec - crossfadeSec;
+      const nextIndex = index + 1;
+      const output = nextIndex === clips.length - 1 ? "[vout]" : `[xf${nextIndex}]`;
+      filters.push(
+        `${previous}[v${nextIndex}]xfade=transition=fade:duration=${fadeDuration}:offset=${offsetSec.toFixed(6)}${output}`,
+      );
+      previous = output;
+    }
+  }
+
+  const editParams = { sourceAssetIds, crossfadeSec };
+  const filename = deterministicDerivedFilename("concat", ".mp4", {
+    sourceShas: clips.map(({ sourceSha }) => sourceSha),
+    editParams,
+    width,
+    height,
+    fps,
+  });
+  const tmpDir = makeTempEditDir(workspace, projectId, "edit-concat-");
+  try {
+    const tmpOut = path.join(tmpDir, "concat.mp4");
+    const encoded = runFfmpegSync([
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error",
+      "-y",
+      ...clips.flatMap(({ sourcePath }) => ["-i", sourcePath]),
+      "-filter_complex_threads",
+      "1",
+      "-filter_complex",
+      filters.join(";"),
+      "-map",
+      "[vout]",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-crf",
+      "16",
+      "-preset",
+      "veryfast",
+      "-movflags",
+      "+faststart",
+      "-an",
+      tmpOut,
+    ]);
+    if (encoded.error) throw encoded.error;
+    if (encoded.status !== 0) {
+      throw new Error(`FFmpeg concat_clips failed: ${encoded.stderr.toString().trim()}`);
+    }
+
+    const { durationSec } = probeMedia(tmpOut);
+    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+      id: options.outputAssetId,
+      kind: "video",
+      filename,
+      durationSec,
+      width,
+      height,
+      derivedFromAssetId: sourceAssetIds[0]!,
+      editOperation: "concat_clips",
+      editParams,
+    });
+    return { ...result, sourceAssetIds, crossfadeSec, durationSec, width, height, fps };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -1338,11 +1500,69 @@ export interface ExtractParallaxLayersOutcome {
   width: number;
   height: number;
   engineUsed: "matte-cutout";
+  suitableForCharacters: boolean;
+  alphaStats?: {
+    opaqueRatio: number;
+    edgeTouchRatio: number;
+  };
+  qualityWarnings: string[];
   layers: {
     fg: { asset: AssetRecord; absolutePath: string };
     mg: { asset: AssetRecord; absolutePath: string };
     bg: { asset: AssetRecord; absolutePath: string };
   };
+}
+
+function probeForegroundAlphaStats(
+  fgPath: string,
+): { opaqueRatio: number; edgeTouchRatio: number } | undefined {
+  try {
+    const w = 64;
+    const h = 36;
+    const result = spawnSync(
+      resolveFfmpegBinary(),
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-i",
+        fgPath,
+        "-frames:v",
+        "1",
+        "-vf",
+        `scale=${w}:${h}`,
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgba",
+        "-",
+      ],
+      { windowsHide: true, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 },
+    );
+    const buf = result.stdout;
+    if (!Buffer.isBuffer(buf) || buf.length < w * h * 4) return undefined;
+    let opaqueCount = 0;
+    let edgePixels = 0;
+    let edgeOpaque = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const a = buf[(y * w + x) * 4 + 3]!;
+        const isOpaque = a >= 128;
+        if (isOpaque) opaqueCount++;
+        if (y === 0 || x === 0 || x === w - 1) {
+          edgePixels++;
+          if (isOpaque) edgeOpaque++;
+        }
+      }
+    }
+    return {
+      opaqueRatio: Number((opaqueCount / (w * h)).toFixed(4)),
+      edgeTouchRatio: edgePixels > 0 ? Number((edgeOpaque / edgePixels).toFixed(4)) : 0,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -1437,6 +1657,31 @@ export async function extractParallaxLayersAsset(
     const fgReg = registerLayer("fg", fgTmp);
     const mgReg = registerLayer("mg", mgTmp);
     const bgReg = registerLayer("bg", bgTmp);
+    const alphaStats = probeForegroundAlphaStats(fgTmp);
+    const isHeuristicFallback = /saliency/i.test(backend);
+    const suitableForCharacters = !isHeuristicFallback;
+    const qualityWarnings: string[] = [];
+    if (isHeuristicFallback) {
+      qualityWarnings.push(
+        `matte-cutout used heuristic fallback backend '${backend}'; dark hair, overlapping limbs, or bright sky/clouds may bleed across fg/bg masks. Inspect fg.png before binding to character shots, or install 'rembg' for neural matting.`,
+      );
+    }
+    if (alphaStats) {
+      if (alphaStats.opaqueRatio < 0.05) {
+        qualityWarnings.push(
+          `Foreground matte coverage is very low (${Math.round(alphaStats.opaqueRatio * 100)}%); subject may have been clipped.`,
+        );
+      } else if (alphaStats.opaqueRatio > 0.82) {
+        qualityWarnings.push(
+          `Foreground matte coverage is very high (${Math.round(alphaStats.opaqueRatio * 100)}%); background likely bled into foreground layer.`,
+        );
+      }
+      if (alphaStats.edgeTouchRatio > 0.6) {
+        qualityWarnings.push(
+          `Foreground matte touches ${Math.round(alphaStats.edgeTouchRatio * 100)}% of upper/side frame edges; parallax shift may reveal hard cutout borders.`,
+        );
+      }
+    }
     return {
       project: bgReg.project,
       sourceAssetId: sourceAsset.id,
@@ -1444,6 +1689,9 @@ export async function extractParallaxLayersAsset(
       width,
       height,
       engineUsed: "matte-cutout",
+      suitableForCharacters,
+      ...(alphaStats ? { alphaStats } : {}),
+      qualityWarnings,
       layers: {
         fg: { asset: fgReg.asset, absolutePath: fgReg.absolutePath },
         mg: { asset: mgReg.asset, absolutePath: mgReg.absolutePath },

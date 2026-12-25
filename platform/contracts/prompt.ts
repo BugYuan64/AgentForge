@@ -74,6 +74,45 @@ export const ColorScriptActSchema = z.object({
 });
 export type ColorScriptAct = z.infer<typeof ColorScriptActSchema>;
 
+export const MotionDesignBibleSchema = z.object({
+  designLanguage: z
+    .enum([
+      "kinetic_typography",
+      "geometric_bauhaus",
+      "generative_shader_world",
+      "procedural_3d_stage",
+      "particle_flow_audio",
+      "editorial_swiss_grid",
+      "liquid_ink_vector",
+    ])
+    .optional(),
+  colorRoles: z.record(z.string().min(1).max(40), z.string().min(1).max(48)).optional(),
+  typographySystem: z
+    .object({
+      displayFont: z.string().max(160).optional(),
+      bodyFont: z.string().max(160).optional(),
+      monoFont: z.string().max(160).optional(),
+      scaleRatio: z.number().min(1.1).max(4).optional(),
+      motionBehavior: z
+        .enum(["mask_reveal", "spring_stagger", "kinetic_stretch", "orbital_type"])
+        .optional(),
+    })
+    .optional(),
+  motionPhysics: z
+    .object({
+      personality: z
+        .enum(["snappy_editorial", "fluid_organic", "elastic_pop", "monolithic_cinema"])
+        .optional(),
+      defaultDamping: z.number().min(4).max(80).optional(),
+      defaultStiffness: z.number().min(20).max(500).optional(),
+      stepOnFrames: z.number().int().min(1).max(4).optional(),
+    })
+    .optional(),
+  signatureMotifs: z.array(z.string().min(1).max(120)).max(10).optional(),
+  transitionGrammar: z.array(z.string().min(1).max(120)).max(8).optional(),
+});
+export type MotionDesignBible = z.infer<typeof MotionDesignBibleSchema>;
+
 export const ProjectBibleSchema = z.object({
   worldMedium: z.string().max(600).optional(),
   thematicLens: z.string().max(240).optional(),
@@ -93,6 +132,7 @@ export const ProjectBibleSchema = z.object({
   opticalLook: z.string().max(400).optional(),
   motionTexture: z.string().max(400).optional(),
   stepOnFrames: z.number().int().min(1).max(4).optional(),
+  motionDesignBible: MotionDesignBibleSchema.optional(),
   antiDriftNegatives: z.array(z.string().min(1).max(160)).max(32).optional(),
   genreGrammar: z.array(GenreGrammarSchema).max(6).default([]),
   colorScript: z.array(ColorScriptActSchema).max(12).optional(),
@@ -173,6 +213,39 @@ export const VideoCameraMoveSchema = z.enum([
 ]);
 export type VideoCameraMove = z.infer<typeof VideoCameraMoveSchema>;
 
+export const VideoProductionTrackSchema = z.enum([
+  "code_motion",
+  "diffusion_cinema",
+  "hybrid_plate",
+]);
+export type VideoProductionTrack = z.infer<typeof VideoProductionTrackSchema>;
+
+export const SegmentRhythmIntentSchema = z.enum([
+  "stinger",
+  "impact_burst",
+  "escalation",
+  "narrative_flow",
+  "breath_hold",
+  "resolution",
+]);
+export type SegmentRhythmIntent = z.infer<typeof SegmentRhythmIntentSchema>;
+
+export const DiffusionExecutionModeSchema = z.enum([
+  "native_single",
+  "subclip_burst",
+  "chained_extension",
+  "speed_ramp_stretch",
+]);
+export type DiffusionExecutionMode = z.infer<typeof DiffusionExecutionModeSchema>;
+
+export const ShotInternalPhaseSchema = z.object({
+  label: z.string().trim().min(1).max(80),
+  startFraction: z.number().min(0).max(1),
+  endFraction: z.number().min(0).max(1),
+  visualAction: z.string().trim().min(1).max(240),
+});
+export type ShotInternalPhase = z.infer<typeof ShotInternalPhaseSchema>;
+
 export const VideoVisualDriverSchema = z.enum([
   "auto",
   "diffusion_i2v",
@@ -181,6 +254,7 @@ export const VideoVisualDriverSchema = z.enum([
   "diffusion_t2v",
   "plate_animated",
   "reference_guided_code",
+  "code_motion",
   "code_only",
 ]);
 export type VideoVisualDriver = z.infer<typeof VideoVisualDriverSchema>;
@@ -520,6 +594,9 @@ export const ShotPromptSpecSchema = z.object({
   irreversibleDamageNote: z.string().max(260).optional(),
   audioIntent: z.string().max(300).optional(),
   beatIntent: PromptBeatIntentSchema.optional(),
+  rhythmIntent: SegmentRhythmIntentSchema.optional(),
+  internalPhases: z.array(ShotInternalPhaseSchema).max(8).optional(),
+  diffusionExecutionMode: DiffusionExecutionModeSchema.optional(),
   energy: z.number().int().min(1).max(5).default(3),
   subtitlePolicy: z.enum(["inherit", "hidden", "minimal", "hero_quote"]).default("inherit"),
   subtitleText: z.string().max(360).optional(),
@@ -533,6 +610,7 @@ export type ShotPromptSpec = z.infer<typeof ShotPromptSpecSchema>;
 export const VideoPromptSpecSchema = z.object({
   domain: z.literal("video"),
   category: z.string().min(1).max(64).optional(),
+  productionTrack: VideoProductionTrackSchema.optional(),
   title: z.string().max(120).optional(),
   totalDurationSec: z.number().positive().max(600).optional(),
   aspectRatio: z.string().max(24).optional(),

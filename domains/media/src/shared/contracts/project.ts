@@ -5,6 +5,10 @@ import {
   BeatSyncEventSchema,
   CameraDirectionSchema,
   ColorDirectionSchema,
+  type DiffusionExecutionMode,
+  DiffusionExecutionModeSchema,
+  type MotionDesignBible,
+  MotionDesignBibleSchema,
   type MusicSection,
   type MusicSectionRole,
   MusicSectionRoleSchema,
@@ -14,19 +18,41 @@ import {
   PromptBeatIntentSchema,
   PromptShotScaleSchema,
   SceneDetailEnrichmentSchema,
+  type SegmentRhythmIntent,
+  SegmentRhythmIntentSchema,
+  type ShotInternalPhase,
+  ShotInternalPhaseSchema,
   VideoCameraMoveSchema,
+  type VideoProductionTrack,
+  VideoProductionTrackSchema,
   VideoVisualDriverSchema,
 } from "../../../../../platform/contracts/prompt.js";
+import {
+  type ProposalPacingBlueprint,
+  ProposalPacingBlueprintSchema,
+} from "../../../../../platform/contracts/proposals.js";
 
 export {
   type BeatSyncEvent,
   BeatSyncEventSchema,
+  type DiffusionExecutionMode,
+  DiffusionExecutionModeSchema,
+  type MotionDesignBible,
+  MotionDesignBibleSchema,
   type MusicSection,
   type MusicSectionRole,
   MusicSectionRoleSchema,
   MusicSectionSchema,
   type OpeningPlan,
   OpeningPlanSchema,
+  type ProposalPacingBlueprint,
+  ProposalPacingBlueprintSchema,
+  type SegmentRhythmIntent,
+  SegmentRhythmIntentSchema,
+  type ShotInternalPhase,
+  ShotInternalPhaseSchema,
+  type VideoProductionTrack,
+  VideoProductionTrackSchema,
 };
 
 import { ProjectIdSchema, ShotIdSchema } from "./ids.js";
@@ -213,6 +239,8 @@ export const AudioAnalysisSchema = z.object({
   frameEnergyEnvelope: AudioFrameEnergyEnvelopeSchema.optional(),
   integratedLufs: z.number().optional(),
   audioMasteringRecommendation: z.enum(["broadcast_lufs14", "music_preserve"]).optional(),
+  /** Recommended `backgroundAudioVolume` calibrated from measured `integratedLufs` to hit ~-13.8 LUFS cleanly. */
+  recommendedBackgroundVolume: z.number().min(0.1).max(2).optional(),
   silenceRanges: z.array(AudioSilenceRangeSchema),
   analysisRelativePath: z.string().min(1),
 });
@@ -327,6 +355,8 @@ export const ShotImpactProfileSchema = z.object({
   cameraPreset: ShotImpactCameraPresetSchema.optional(),
   atmospherePreset: ShotImpactAtmospherePresetSchema.optional(),
   peakFrame: z.number().int().nonnegative().optional(),
+  /** Intentional local flash / freeze-accent frames (e.g. SpotlightFreeze trigger) excluded from temporal_jitter warnings. */
+  flashFrames: z.array(z.number().int().nonnegative()).max(32).optional(),
   letterbox: z.boolean().optional(),
   vignetteStrength: z.number().min(0).max(0.85).optional(),
 });
@@ -393,6 +423,9 @@ const ShotBaseSchema = z.object({
   cameraMove: VideoCameraMoveSchema.optional(),
   cameraDirection: CameraDirectionSchema.optional(),
   beatIntent: BeatIntentSchema.optional(),
+  rhythmIntent: SegmentRhythmIntentSchema.optional(),
+  internalPhases: z.array(ShotInternalPhaseSchema).max(8).optional(),
+  diffusionExecutionMode: DiffusionExecutionModeSchema.optional(),
   impactProfile: ShotImpactProfileSchema.optional(),
   visualDriver: VisualDriverSchema.optional(),
   diffusionParams: DiffusionReusableParamsSchema.optional(),
@@ -434,6 +467,7 @@ export const StoryboardSchema = z
     schemaVersion: z.literal(1).default(1),
     title: z.string().min(1).max(120),
     category: VideoCategorySchema,
+    productionTrack: VideoProductionTrackSchema.optional(),
     theme: ThemeIdSchema.default("obsidian-editorial"),
     themeOverrides: ThemeOverridesSchema.optional(),
     fps: z.number().int().min(15).max(60).default(30),
@@ -468,7 +502,11 @@ export const StoryboardSchema = z
     showProgressBar: z.boolean().optional(),
     subtitleStyle: SubtitleStyleSchema.optional(),
     styleBible: StyleBibleSchema.optional(),
+    motionDesignBible: MotionDesignBibleSchema.optional(),
+    pacingBlueprint: ProposalPacingBlueprintSchema.optional(),
     diffusionDefaults: DiffusionReusableParamsSchema.optional(),
+    proposalBundleId: z.string().min(1).max(80).optional(),
+    proposalOptionId: z.string().min(1).max(80).optional(),
     antiDriftNegatives: z.array(z.string().min(1).max(160)).max(32).optional(),
     shots: z.array(ShotSchema).min(1).max(120),
   })

@@ -1,10 +1,12 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   isToolDisabled,
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
+import { prepareVisionAttachment } from "../../../../platform/workers/imageAttachmentPrep.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
 import {
   classifyVideoProviderFailure,
@@ -22,6 +24,9 @@ const IMAGE_MIME_BY_EXT: Record<string, string> = {
   ".webp": "image/webp",
   ".gif": "image/gif",
 };
+const MAX_FRAME_BYTES_WITHOUT_REENCODE = 400 * 1024;
+const FIRST_FRAME_ROLES = ["first_frame", "subject_image"];
+const LAST_FRAME_ROLES = ["last_frame"];
 
 const TERMINAL_FAILED_STATUSES = new Set([
   "failed",
@@ -33,14 +38,9 @@ const TERMINAL_FAILED_STATUSES = new Set([
   "rejected",
 ]);
 const TERMINAL_SUCCEEDED_STATUSES = new Set(["succeeded", "completed", "done", "success"]);
-const ACTIVE_STATUSES = new Set([
-  "queued",
-  "pending",
-  "submitted",
-  "running",
-  "in_progress",
-  "processing",
-]);
+const QUEUED_STATUSES = new Set(["queued", "pending", "submitted"]);
+const RUNNING_STATUSES = new Set(["running", "in_progress", "processing"]);
+const ACTIVE_STATUSES = new Set([...QUEUED_STATUSES, ...RUNNING_STATUSES]);
 
 export function hasMp4OrVideoHeader(filePath: string): boolean {
   let fd: number | undefined;
@@ -154,6 +154,10 @@ export function extractHttpVideoEnvelope(payload: unknown): {
   b64Video?: string;
   errorMessage?: string;
   seed?: number;
+  apiPrompt?: string;
+  queueElapsed?: number;
+  updatedAt?: string | number;
+  progress?: number;
 } {
   const root = asRecord(payload);
   if (!root) return {};
@@ -190,6 +194,48 @@ export function extractHttpVideoEnvelope(payload: unknown): {
   const seedRaw = root.seed ?? dataObj?.seed;
   const seed = typeof seedRaw === "number" && Number.isFinite(seedRaw) ? seedRaw : undefined;
 
+  const apiPrompt =
+    pickString(root, ["api_prompt", "revised_prompt"]) ??
+    pickString(dataObj, ["api_prompt", "revised_prompt"]) ??
+    pickString(firstDataItem, ["api_prompt", "revised_prompt"]) ??
+    pickString(outputObj, ["api_prompt", "revised_prompt"]);
+  const queueElapsedRaw =
+    root.queue_elapsed ??
+    root.queueElapsed ??
+    dataObj?.queue_elapsed ??
+    dataObj?.queueElapsed ??
+    firstDataItem?.queue_elapsed ??
+    firstDataItem?.queueElapsed ??
+    outputObj?.queue_elapsed ??
+    outputObj?.queueElapsed;
+  const queueElapsed =
+    typeof queueElapsedRaw === "number" && Number.isFinite(queueElapsedRaw)
+      ? queueElapsedRaw
+      : typeof queueElapsedRaw === "string" &&
+          queueElapsedRaw.trim() &&
+          Number.isFinite(Number(queueElapsedRaw))
+        ? Number(queueElapsedRaw)
+        : undefined;
+  const updatedAt =
+    root.updated_at ??
+    root.updatedAt ??
+    dataObj?.updated_at ??
+    dataObj?.updatedAt ??
+    firstDataItem?.updated_at ??
+    firstDataItem?.updatedAt ??
+    outputObj?.updated_at ??
+    outputObj?.updatedAt;
+  const progressRaw =
+    root.progress ?? dataObj?.progress ?? firstDataItem?.progress ?? outputObj?.progress;
+  const progress =
+    typeof progressRaw === "number" && Number.isFinite(progressRaw)
+      ? progressRaw
+      : typeof progressRaw === "string" &&
+          progressRaw.trim() &&
+          Number.isFinite(Number(progressRaw))
+        ? Number(progressRaw)
+        : undefined;
+
   return {
     jobId,
     status: rawStatus?.toLowerCase(),
@@ -197,14 +243,70 @@ export function extractHttpVideoEnvelope(payload: unknown): {
     b64Video,
     errorMessage,
     seed,
+    apiPrompt,
+    queueElapsed,
+    updatedAt:
+      typeof updatedAt === "string" || typeof updatedAt === "number" ? updatedAt : undefined,
+    progress,
   };
 }
 
-function encodeLocalImageAsDataUrl(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
+export function detectServerIgnoredFirstFrame(
+  mode: VideoGenJobInput["mode"],
+  hasFirstFrame: boolean,
+  apiPrompt?: string,
+): boolean {
+  return (
+    (mode === "i2v" || mode === "first_last") &&
+    hasFirstFrame &&
+    Boolean(apiPrompt) &&
+    /全新文生视频|纯文本全新生成|严禁参考任何历史图片|text[- ]to[- ]video\s+only/i.test(apiPrompt!)
+  );
+}
+
+function buildFirstFrameWarning(): string {
+  return "Upstream video provider ignored the supplied first frame and reported a text-to-video-only prompt.";
+}
+
+function createFrameStagingDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "agentforge-video-frame-"));
+}
+
+function cleanupFrameStagingDir(stagingDir: string | undefined): void {
+  if (stagingDir) fs.rmSync(stagingDir, { recursive: true, force: true });
+}
+
+function prepareLocalFramePath(filePath: string, stagingDir: string): string {
+  const resolved = path.resolve(filePath);
+  const stat = fs.statSync(resolved, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.size <= MAX_FRAME_BYTES_WITHOUT_REENCODE) return resolved;
+  return prepareVisionAttachment(resolved, {
+    stagingDir,
+    maxEdge: 1920,
+    quality: 90,
+    maxBytesWithoutReencode: MAX_FRAME_BYTES_WITHOUT_REENCODE,
+  }).preparedPath;
+}
+
+function encodeLocalImageAsDataUrl(filePath: string, stagingDir: string): string {
+  const preparedPath = prepareLocalFramePath(filePath, stagingDir);
+  const ext = path.extname(preparedPath).toLowerCase();
   const mime = IMAGE_MIME_BY_EXT[ext] ?? "image/png";
-  const bytes = fs.readFileSync(filePath);
+  const bytes = fs.readFileSync(preparedPath);
   return `data:${mime};base64,${bytes.toString("base64")}`;
+}
+
+function findReference(
+  input: VideoGenJobInput,
+  roles: readonly string[],
+): { url?: string; path?: string } | undefined {
+  const urlHit = input.referenceUrls?.find((r) => roles.includes(r.role.toLowerCase()));
+  if (urlHit?.url) return { url: urlHit.url };
+  const pathHit = input.referencePaths?.find((r) => roles.includes(r.role.toLowerCase()));
+  if (pathHit?.path && fs.statSync(pathHit.path, { throwIfNoEntry: false })?.isFile()) {
+    return { path: pathHit.path };
+  }
+  return undefined;
 }
 
 export function buildHttpVideoRequestPayload(
@@ -212,76 +314,161 @@ export function buildHttpVideoRequestPayload(
   input: VideoGenJobInput,
   model: string,
 ): Record<string, unknown> {
-  const body: Record<string, unknown> = {
-    model,
-    prompt: input.prompt,
-  };
-  if (input.negativePrompt?.trim() && provider.negativeCharLimit !== 0) {
-    body.negative_prompt = input.negativePrompt.trim();
-  }
-  if (input.durationSec !== undefined && Number.isFinite(input.durationSec)) {
-    const minDuration = provider.minDurationSec ?? provider.durationRangeSec?.[0];
-    if (minDuration !== undefined && input.durationSec < minDuration) {
-      throw new VideoGenExecutionError(
-        `HTTP video provider '${provider.id}' requires durationSec >= ${minDuration}s (got ${input.durationSec}s).`,
-        { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
-      );
+  const stagingDir = createFrameStagingDir();
+  try {
+    const body: Record<string, unknown> = {
+      model,
+      prompt: input.prompt,
+    };
+    if (input.negativePrompt?.trim() && provider.negativeCharLimit !== 0) {
+      body.negative_prompt = input.negativePrompt.trim();
+    }
+    if (input.durationSec !== undefined && Number.isFinite(input.durationSec)) {
+      const minDuration = provider.minDurationSec ?? provider.durationRangeSec?.[0];
+      if (minDuration !== undefined && input.durationSec < minDuration) {
+        throw new VideoGenExecutionError(
+          `HTTP video provider '${provider.id}' requires durationSec >= ${minDuration}s (got ${input.durationSec}s).`,
+          { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
+        );
+      }
+      if (
+        provider.supportedDurations?.length &&
+        !provider.supportedDurations.some(
+          (allowed) => Math.abs(allowed - input.durationSec!) <= 0.01,
+        )
+      ) {
+        throw new VideoGenExecutionError(
+          `HTTP video provider '${provider.id}' supports only durations [${provider.supportedDurations.join(", ")}]s (got ${input.durationSec}s).`,
+          { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
+        );
+      }
+      body.seconds = Math.max(1, Math.round(input.durationSec));
+    }
+    if (input.aspectRatio?.trim()) {
+      body.aspect_ratio = input.aspectRatio.trim();
+    }
+    const effectiveResolution =
+      input.resolution ??
+      (input.draftOnly
+        ? (provider.defaultDraftResolution ?? "480p")
+        : (provider.defaultFinalResolution ?? undefined));
+    if (effectiveResolution) {
+      body.resolution = effectiveResolution;
     }
     if (
-      provider.supportedDurations?.length &&
-      !provider.supportedDurations.some((allowed) => Math.abs(allowed - input.durationSec!) <= 0.01)
+      input.seed !== undefined &&
+      Number.isFinite(input.seed) &&
+      provider.supportsSeed !== false
     ) {
-      throw new VideoGenExecutionError(
-        `HTTP video provider '${provider.id}' supports only durations [${provider.supportedDurations.join(", ")}]s (got ${input.durationSec}s).`,
-        { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
-      );
+      body.seed = input.seed;
     }
-    body.seconds = Math.max(1, Math.round(input.durationSec));
-  }
-  if (input.aspectRatio?.trim()) {
-    body.aspect_ratio = input.aspectRatio.trim();
-  }
-  const effectiveResolution =
-    input.resolution ??
-    (input.draftOnly
-      ? (provider.defaultDraftResolution ?? "480p")
-      : (provider.defaultFinalResolution ?? undefined));
-  if (effectiveResolution) {
-    body.resolution = effectiveResolution;
-  }
-  if (input.seed !== undefined && Number.isFinite(input.seed) && provider.supportsSeed !== false) {
-    body.seed = input.seed;
-  }
-  if (input.generateAudio !== undefined || input.enableAudio !== undefined) {
-    body.enable_audio = input.enableAudio ?? input.generateAudio;
-  }
-
-  const pickRef = (roles: readonly string[]) => {
-    const urlHit = input.referenceUrls?.find((r) => roles.includes(r.role.toLowerCase()));
-    if (urlHit?.url) return urlHit.url;
-    const pathHit = input.referencePaths?.find((r) => roles.includes(r.role.toLowerCase()));
-    if (pathHit?.path && fs.statSync(pathHit.path, { throwIfNoEntry: false })?.isFile()) {
-      return encodeLocalImageAsDataUrl(pathHit.path);
+    if (input.generateAudio !== undefined || input.enableAudio !== undefined) {
+      body.enable_audio = input.enableAudio ?? input.generateAudio;
     }
-    return undefined;
-  };
 
-  const firstFrame = pickRef(["first_frame", "subject_image"]);
-  const lastFrame = pickRef(["last_frame"]);
-  if (firstFrame) {
-    body.input_reference = firstFrame;
-    body.first_frame_image = firstFrame;
+    const firstRef = findReference(input, FIRST_FRAME_ROLES);
+    const lastRef = findReference(input, LAST_FRAME_ROLES);
+    const firstFrame =
+      firstRef?.url ??
+      (firstRef?.path ? encodeLocalImageAsDataUrl(firstRef.path, stagingDir) : undefined);
+    const lastFrame =
+      lastRef?.url ??
+      (lastRef?.path ? encodeLocalImageAsDataUrl(lastRef.path, stagingDir) : undefined);
+    if (firstFrame) {
+      const firstFrameField = provider.firstFrameField ?? "input_reference";
+      if (firstFrameField === "input_reference" || firstFrameField === "both") {
+        body.input_reference = firstFrame;
+      }
+      if (firstFrameField === "first_frame_image" || firstFrameField === "both") {
+        body.first_frame_image = firstFrame;
+      }
+    }
+    if (lastFrame) {
+      body.last_frame_image = lastFrame;
+    }
+    const videoUrlRef = input.referenceUrls?.find((r) =>
+      ["pacing_video", "motion_video", "video"].includes(r.role.toLowerCase()),
+    );
+    if (videoUrlRef?.url) {
+      body.reference_video_url = videoUrlRef.url;
+    }
+    return body;
+  } finally {
+    cleanupFrameStagingDir(stagingDir);
   }
-  if (lastFrame) {
-    body.last_frame_image = lastFrame;
+}
+
+export function buildHttpVideoMultipartFormData(
+  provider: VideoProviderPlugin,
+  input: VideoGenJobInput,
+  model: string,
+): { formData: FormData; cleanup: () => void } {
+  const stagingDir = createFrameStagingDir();
+  try {
+    const formData = new FormData();
+    formData.append("model", model);
+    formData.append("prompt", input.prompt);
+    if (input.negativePrompt?.trim() && provider.negativeCharLimit !== 0) {
+      formData.append("negative_prompt", input.negativePrompt.trim());
+    }
+    if (input.durationSec !== undefined && Number.isFinite(input.durationSec)) {
+      const minDuration = provider.minDurationSec ?? provider.durationRangeSec?.[0];
+      if (minDuration !== undefined && input.durationSec < minDuration) {
+        throw new VideoGenExecutionError(
+          `HTTP video provider '${provider.id}' requires durationSec >= ${minDuration}s (got ${input.durationSec}s).`,
+          { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
+        );
+      }
+      if (
+        provider.supportedDurations?.length &&
+        !provider.supportedDurations.some(
+          (allowed) => Math.abs(allowed - input.durationSec!) <= 0.01,
+        )
+      ) {
+        throw new VideoGenExecutionError(
+          `HTTP video provider '${provider.id}' supports only durations [${provider.supportedDurations.join(", ")}]s (got ${input.durationSec}s).`,
+          { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
+        );
+      }
+      formData.append("seconds", String(Math.max(1, Math.round(input.durationSec))));
+    }
+    if (input.aspectRatio?.trim()) formData.append("aspect_ratio", input.aspectRatio.trim());
+    const effectiveResolution =
+      input.resolution ??
+      (input.draftOnly
+        ? (provider.defaultDraftResolution ?? "480p")
+        : (provider.defaultFinalResolution ?? undefined));
+    if (effectiveResolution) formData.append("resolution", effectiveResolution);
+    if (
+      input.seed !== undefined &&
+      Number.isFinite(input.seed) &&
+      provider.supportsSeed !== false
+    ) {
+      formData.append("seed", String(input.seed));
+    }
+    if (input.generateAudio !== undefined || input.enableAudio !== undefined) {
+      formData.append("enable_audio", String(input.enableAudio ?? input.generateAudio));
+    }
+
+    const attachRef = (fieldName: string, ref: { url?: string; path?: string } | undefined) => {
+      if (!ref) return;
+      if (ref.path) {
+        const preparedPath = prepareLocalFramePath(ref.path, stagingDir);
+        const ext = path.extname(preparedPath).toLowerCase() || ".png";
+        const mime = IMAGE_MIME_BY_EXT[ext] ?? "image/png";
+        const bytes = fs.readFileSync(preparedPath);
+        formData.append(fieldName, new Blob([bytes], { type: mime }), `${fieldName}${ext}`);
+      } else if (ref.url) {
+        formData.append(fieldName, ref.url);
+      }
+    };
+    attachRef("input_reference", findReference(input, FIRST_FRAME_ROLES));
+    attachRef("last_frame_image", findReference(input, LAST_FRAME_ROLES));
+    return { formData, cleanup: () => cleanupFrameStagingDir(stagingDir) };
+  } catch (err) {
+    cleanupFrameStagingDir(stagingDir);
+    throw err;
   }
-  const videoUrlRef = input.referenceUrls?.find((r) =>
-    ["pacing_video", "motion_video", "video"].includes(r.role.toLowerCase()),
-  );
-  if (videoUrlRef?.url) {
-    body.reference_video_url = videoUrlRef.url;
-  }
-  return body;
 }
 
 async function readSafeErrorText(response: Response): Promise<string> {
@@ -504,6 +691,11 @@ export function createHttpApiVideoProviderModule(
 
       const done =
         TERMINAL_SUCCEEDED_STATUSES.has(rawStatus) || Boolean(envMeta.videoUrl || envMeta.b64Video);
+      const ignoredOnPoll =
+        Boolean(envMeta.apiPrompt) &&
+        /全新文生视频|纯文本全新生成|严禁参考任何历史图片|text[- ]to[- ]video\s+only/i.test(
+          envMeta.apiPrompt!,
+        );
       if (done && outputPath) {
         if (envMeta.b64Video) {
           await saveBinaryAndVerifyVideo(
@@ -541,11 +733,15 @@ export function createHttpApiVideoProviderModule(
           outputPath,
           ...(envMeta.videoUrl ? { videoUrl: envMeta.videoUrl } : {}),
           ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
+          ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
+          ...(ignoredOnPoll
+            ? { serverIgnoredFirstFrame: true, warnings: [buildFirstFrameWarning()] }
+            : {}),
         };
       }
 
       const status: VideoGenJobResult["status"] = ACTIVE_STATUSES.has(rawStatus)
-        ? rawStatus === "queued" || rawStatus === "pending" || rawStatus === "submitted"
+        ? QUEUED_STATUSES.has(rawStatus)
           ? "queued"
           : "running"
         : done
@@ -557,6 +753,10 @@ export function createHttpApiVideoProviderModule(
         status,
         ...(envMeta.videoUrl ? { videoUrl: envMeta.videoUrl } : {}),
         ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
+        ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
+        ...(ignoredOnPoll
+          ? { serverIgnoredFirstFrame: true, warnings: [buildFirstFrameWarning()] }
+          : {}),
       };
     },
 
@@ -564,21 +764,34 @@ export function createHttpApiVideoProviderModule(
       const { baseUrl, apiKey, model } = assertProviderReady(provider, env, input.model);
       const endpointPath = provider.endpointPath?.trim() || "/videos";
       const submitUrl = resolveHttpApiEndpointUrl(baseUrl, endpointPath);
-      const body = buildHttpVideoRequestPayload(provider, input, model);
+      const hasFirstFrame = Boolean(findReference(input, FIRST_FRAME_ROLES));
       const timeoutMs = (input.pollTimeoutSec ?? provider.timeoutSec) * 1000;
       const submitSignal = combineSignals(Math.min(timeoutMs, 120_000), input.signal);
 
       let response: Response;
+      let multipartCleanup: (() => void) | undefined;
       try {
-        response = await fetch(submitUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...buildAuthHeaders(provider, apiKey),
-          },
-          body: JSON.stringify(body),
-          signal: submitSignal,
-        });
+        if (provider.requestFormat === "multipart") {
+          const mp = buildHttpVideoMultipartFormData(provider, input, model);
+          multipartCleanup = mp.cleanup;
+          response = await fetch(submitUrl, {
+            method: "POST",
+            headers: buildAuthHeaders(provider, apiKey),
+            body: mp.formData,
+            signal: submitSignal,
+          });
+        } else {
+          const body = buildHttpVideoRequestPayload(provider, input, model);
+          response = await fetch(submitUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...buildAuthHeaders(provider, apiKey),
+            },
+            body: JSON.stringify(body),
+            signal: submitSignal,
+          });
+        }
       } catch (err) {
         const timedOut =
           (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) ||
@@ -600,6 +813,8 @@ export function createHttpApiVideoProviderModule(
             retryAfterSec: classified.retryAfterSec,
           },
         );
+      } finally {
+        multipartCleanup?.();
       }
 
       if (!response.ok) {
@@ -698,6 +913,11 @@ export function createHttpApiVideoProviderModule(
         );
       }
 
+      const serverIgnoredFirstFrameInitial = detectServerIgnoredFirstFrame(
+        input.mode,
+        hasFirstFrame,
+        envMeta.apiPrompt,
+      );
       if (input.poll === false) {
         return {
           providerId: provider.id,
@@ -707,16 +927,39 @@ export function createHttpApiVideoProviderModule(
             envMeta.status === "running" || envMeta.status === "in_progress" ? "running" : "queued",
           outputPath: input.outputPath,
           ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
+          ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
+          ...(serverIgnoredFirstFrameInitial
+            ? { serverIgnoredFirstFrame: true, warnings: [buildFirstFrameWarning()] }
+            : {}),
         };
       }
 
       const deadline = Date.now() + timeoutMs;
+      const stallLimitMs = Math.min(
+        Math.max(1_000, (provider.queueStallTimeoutSec ?? 480) * 1000),
+        Math.max(1_000, timeoutMs - 1_000),
+      );
+      let queuedStallStartMs: number | undefined =
+        envMeta.status === "running" || envMeta.status === "in_progress" ? undefined : Date.now();
+      let lastQueueElapsed = envMeta.queueElapsed;
+      let sawIgnoredFirstFrame = serverIgnoredFirstFrameInitial;
       while (Date.now() < deadline) {
         await delay(pollIntervalMs, undefined, { signal: downloadSignal });
         const polled = await this.pollStatus!(provider, envMeta.jobId, env, input.outputPath, {
           signal: downloadSignal,
         });
-        if (polled.status === "succeeded") return { ...polled, model: polled.model ?? model };
+        if (polled.serverIgnoredFirstFrame) sawIgnoredFirstFrame = true;
+        if (polled.status === "succeeded") {
+          const warnings = sawIgnoredFirstFrame
+            ? [...new Set([...(polled.warnings ?? []), buildFirstFrameWarning()])]
+            : polled.warnings;
+          return {
+            ...polled,
+            model: polled.model ?? model,
+            ...(sawIgnoredFirstFrame ? { serverIgnoredFirstFrame: true } : {}),
+            ...(warnings?.length ? { warnings } : {}),
+          };
+        }
         if (polled.status === "failed") {
           throw new VideoGenExecutionError(
             `HTTP video provider '${provider.id}' job '${envMeta.jobId}' failed: ${polled.logs ?? "remote failure"}`,
@@ -727,6 +970,36 @@ export function createHttpApiVideoProviderModule(
               retryable: false,
             },
           );
+        }
+        if (polled.status === "queued") {
+          const progressed =
+            (polled.queueElapsedSec !== undefined && polled.queueElapsedSec > 0) ||
+            (polled.queueElapsedSec !== undefined &&
+              lastQueueElapsed !== undefined &&
+              polled.queueElapsedSec !== lastQueueElapsed);
+          if (progressed) {
+            queuedStallStartMs = Date.now();
+            lastQueueElapsed = polled.queueElapsedSec;
+          } else {
+            queuedStallStartMs ??= Date.now();
+            const stalledMs = Date.now() - queuedStallStartMs;
+            if (stalledMs >= stallLimitMs) {
+              throw new VideoGenExecutionError(
+                `[UPSTREAM_QUEUE_STALLED] HTTP video provider '${provider.id}' job '${envMeta.jobId}' remained queued with no progress for ${Math.round(stalledMs / 1000)}s.`,
+                {
+                  providerId: provider.id,
+                  jobId: envMeta.jobId,
+                  errorCode: "TIMEOUT",
+                  providerStatus: "queued",
+                  needsReconcile: true,
+                  retryable: false,
+                  retryableOnPoll: false,
+                },
+              );
+            }
+          }
+        } else {
+          queuedStallStartMs = undefined;
         }
       }
 

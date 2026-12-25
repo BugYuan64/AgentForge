@@ -216,6 +216,14 @@ export const VideoProviderPluginSchema = z.object({
   supportsMotionControl: z.boolean().optional(),
   supportsWatermarkFree: z.boolean().optional(),
   supportsBatchPoll: z.boolean().optional(),
+  /** Wire format for HTTP video submission: standard OpenAI `/v1/videos` multipart or JSON body. */
+  requestFormat: z.enum(["json", "multipart"]).optional(),
+  /** JSON key(s) used when embedding `first_frame` as a data URL in `json` mode (default: `input_reference`). */
+  firstFrameField: z.enum(["input_reference", "first_frame_image", "both"]).optional(),
+  /** Maximum concurrent remote jobs allowed for this provider in `diffusion_batch`. */
+  maxConcurrency: z.number().int().min(1).max(16).optional(),
+  /** Abort polling with UPSTREAM_QUEUE_STALLED if a job remains queued with zero progress past this threshold (seconds). */
+  queueStallTimeoutSec: z.number().int().min(60).max(3600).optional(),
   timeoutSec: z.number().int().min(10).max(1800).default(300),
   purpose: z.string().max(240).optional(),
   recommendedFor: z.array(z.string().min(1)).optional(),

@@ -234,13 +234,16 @@ export function routeShotVisualDriver(
   if (
     requestedDriver === "plate_animated" ||
     requestedDriver === "reference_guided_code" ||
+    requestedDriver === "code_motion" ||
     requestedDriver === "code_only"
   ) {
     return {
       shotId,
       requestedDriver,
       resolvedDriver: requestedDriver,
-      requireAnchorStill: shot.requireAnchorStill ?? requestedDriver !== "code_only",
+      requireAnchorStill:
+        shot.requireAnchorStill ??
+        (requestedDriver !== "code_only" && requestedDriver !== "code_motion"),
       reason: `Requested deterministic driver '${requestedDriver}'.`,
     };
   }

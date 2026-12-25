@@ -202,6 +202,30 @@ function evaluateVideoDimensions(
 ): EnrichmentDimensionScore[] {
   const shots = spec.shots;
   const total = Math.max(1, shots.length);
+  const isCodeMotion = spec.productionTrack === "code_motion";
+  const motionDesignBible = bible?.motionDesignBible;
+  const hasDesignLanguage = motionDesignBible?.designLanguage !== undefined;
+  const hasSignatureMotifs = motionDesignBible?.signatureMotifs?.some(nonEmpty) ?? false;
+  const hasMotionPhysics = Object.values(motionDesignBible?.motionPhysics ?? {}).some(
+    (value) => value !== undefined,
+  );
+  const hasColorRoles = Object.values(motionDesignBible?.colorRoles ?? {}).some(nonEmpty);
+  const hasTypography = Object.values(motionDesignBible?.typographySystem ?? {}).some((value) =>
+    typeof value === "string" ? Boolean(nonEmpty(value)) : value !== undefined,
+  );
+  const hasTransitionGrammar = motionDesignBible?.transitionGrammar?.some(nonEmpty) ?? false;
+  const hasMotionDesignBible =
+    hasDesignLanguage ||
+    hasSignatureMotifs ||
+    hasMotionPhysics ||
+    hasColorRoles ||
+    hasTypography ||
+    hasTransitionGrammar;
+  const hasProceduralComposition =
+    isCodeMotion && (hasDesignLanguage || hasSignatureMotifs || hasTypography);
+  const hasProceduralMotion =
+    isCodeMotion && (hasMotionPhysics || hasSignatureMotifs || hasTransitionGrammar);
+  const hasProceduralColor = isCodeMotion && hasColorRoles;
 
   // 1. Scene richness
   const sceneFindings: string[] = [];
@@ -221,13 +245,14 @@ function evaluateVideoDimensions(
       bible?.stepOnFrames !== undefined ||
       bible?.palette?.length ||
       bible?.colorScript?.length ||
+      (isCodeMotion && hasMotionDesignBible) ||
       spec.sceneLock?.match(CONCRETE_STYLE_CUE_RE) ||
       spec.references.some((ref) => ref.role === "style_reference"),
   );
   for (const shot of shots) {
     let shotPoints = 0;
     const hasFullDepth = hasDepthLayers(shot);
-    if (hasFullDepth) {
+    if (hasFullDepth || hasProceduralComposition) {
       shotPoints += 40;
     } else if (hasPartialDepthLayers(shot)) {
       shotPoints += 20;
@@ -248,7 +273,14 @@ function evaluateVideoDimensions(
     const hasSurfaceOrLife = Boolean(
       materials.length || hasSceneCraft || nonEmpty(shot.environmentFeedback),
     );
-    if (materials.length === 1 && !/\s/.test(materials[0]!) && !hasDeepMaterial && !hasSceneCraft) {
+    if (hasProceduralMotion) {
+      shotPoints += 30;
+    } else if (
+      materials.length === 1 &&
+      !/\s/.test(materials[0]!) &&
+      !hasDeepMaterial &&
+      !hasSceneCraft
+    ) {
       shotPoints += 10;
       shallowSurfaceCount += 1;
     } else if (hasSurfaceOrLife) {
@@ -263,7 +295,7 @@ function evaluateVideoDimensions(
         nonEmpty(bible?.lightingArchitecture) ||
         detail?.lightContrast,
     );
-    if (hasLight) {
+    if (hasLight || hasProceduralColor) {
       shotPoints += 20;
     } else {
       missingLightCount += 1;
@@ -284,13 +316,23 @@ function evaluateVideoDimensions(
         shot.references.some((ref) => ref.role === "style_reference"),
     );
   }
-  if (missingLayersCount > 0) {
+  if (missingLayersCount > 0 && isCodeMotion) {
+    sceneFindings.push(`${missingLayersCount}/${total} shots lack full composition guidance.`);
+    sceneSuggestions.push(
+      "Describe the procedural composition with designLanguage, signatureMotifs, or layerPlan.",
+    );
+  } else if (missingLayersCount > 0) {
     sceneFindings.push(`${missingLayersCount}/${total} shots lack full fg/mg/bg depth layers.`);
     sceneSuggestions.push(
       "Populate sceneDetail.foreground, midground, and background (or layerPlan) for each scene.",
     );
   }
-  if (missingMaterialCount > 0) {
+  if (missingMaterialCount > 0 && isCodeMotion) {
+    sceneFindings.push(`${missingMaterialCount}/${total} shots lack motion or surface detail.`);
+    sceneSuggestions.push(
+      "Describe how procedural elements move or evolve using motionPhysics or sceneDetail.motionTexture.",
+    );
+  } else if (missingMaterialCount > 0) {
     sceneFindings.push(
       `${missingMaterialCount}/${total} shots lack materials, environmentLife, or atmosphere cues.`,
     );
@@ -308,7 +350,10 @@ function evaluateVideoDimensions(
       "Specify motionTexture for held poses with stepOnFrames or for spring physics with defined damping.",
     );
   }
-  if (missingLightCount > 0) {
+  if (missingLightCount > 0 && isCodeMotion) {
+    sceneFindings.push(`${missingLightCount}/${total} shots lack lighting or color role guidance.`);
+    sceneSuggestions.push("Define colorRoles or shot lighting cues to guide focal contrast.");
+  } else if (missingLightCount > 0) {
     sceneFindings.push(
       `${missingLightCount}/${total} shots lack keyLightDirection, lightContrast, or lightingMood.`,
     );
@@ -682,8 +727,20 @@ function evaluateVideoDimensions(
       "Include explicit anti-leakage instructions when borrowing from style_reference or layout_skeleton.",
     );
   }
+  let hasExemptCodeMotion = false;
   for (const shot of shots) {
-    if (shot.visualDriver === "code_only" && options.allowCodeOnlyExemption) {
+    const isCodeMotionShot =
+      shot.visualDriver === "code_only" ||
+      shot.visualDriver === "code_motion" ||
+      (spec.productionTrack === "code_motion" &&
+        !shot.visualDriver.startsWith("diffusion_") &&
+        shot.visualDriver !== "plate_animated" &&
+        shot.visualDriver !== "reference_guided_code");
+    if (
+      isCodeMotionShot &&
+      (options.allowCodeOnlyExemption || spec.productionTrack === "code_motion")
+    ) {
+      hasExemptCodeMotion = true;
       continue;
     }
     const roles = new Set(shot.references.map((ref) => ref.role));
@@ -712,9 +769,14 @@ function evaluateVideoDimensions(
       refScore -= 40 / total;
       refFindings.push(`Shot '${shot.id}' has no scene reference image bound.`);
       refSuggestions.push(
-        `Attach a scene reference image to shot '${shot.id}', or set visualDriver='code_only' when exempt.`,
+        `Attach a scene reference image to shot '${shot.id}', or set productionTrack='code_motion' / visualDriver='code_motion' for pure procedural motion.`,
       );
     }
+  }
+  if (hasExemptCodeMotion && !bible?.motionDesignBible) {
+    refSuggestions.push(
+      "Define bible.motionDesignBible (designLanguage, colorRoles, typographySystem, motionPhysics, signatureMotifs) to lock cohesive pure-code motion design without raster task references.",
+    );
   }
   const referenceIsolation = makeDimension(
     "reference_isolation",

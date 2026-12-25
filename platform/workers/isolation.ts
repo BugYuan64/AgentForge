@@ -395,7 +395,9 @@ export function buildClaudeIsolationBundle(
     args: [
       "-p",
       "--output-format",
-      "json",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
       "--no-session-persistence",
       "--disable-slash-commands",
       "--mcp-config",

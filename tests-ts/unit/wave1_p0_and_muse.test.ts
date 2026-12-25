@@ -186,7 +186,7 @@ describe("Wave 1 — Muse http_api video provider & P0 hardening", () => {
     expect(receivedAuth).toBe("Bearer test-key-abc");
     expect(receivedBody.model).toBe("muse-video2");
     expect(receivedBody.seconds).toBe(5);
-    expect(String(receivedBody.first_frame_image)).toMatch(/^data:image\/png;base64,/);
+    expect(String(receivedBody.input_reference)).toMatch(/^data:image\/png;base64,/);
     expect(result.status).toBe("succeeded");
     expect(result.jobId).toBe("job_muse_1");
     expect(fs.readFileSync(outPath).equals(fakeMp4)).toBe(true);

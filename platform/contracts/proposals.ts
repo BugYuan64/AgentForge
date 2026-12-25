@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { DiffusionParamSourceSchema, DiffusionReusableParamsSchema } from "./diffusionDefaults.js";
+import {
+  DiffusionExecutionModeSchema,
+  MotionDesignBibleSchema,
+  SegmentRhythmIntentSchema,
+  VideoProductionTrackSchema,
+} from "./prompt.js";
 
 export const CreativeDomainSchema = z.enum(["video", "image", "modeling", "game"]);
 export type CreativeDomain = z.infer<typeof CreativeDomainSchema>;
@@ -145,6 +151,31 @@ export const CreativeProposalVisualWorldSchema = z.object({
 });
 export type CreativeProposalVisualWorld = z.infer<typeof CreativeProposalVisualWorldSchema>;
 
+export const ProposalSegmentDurationItemSchema = z.object({
+  segmentId: z.string().trim().min(1).max(40),
+  label: z.string().trim().min(1).max(120),
+  musicalSectionRole: z.string().trim().min(1).max(32).optional(),
+  targetDurationSec: z.number().positive().max(30),
+  durationRangeSec: z.tuple([z.number().positive(), z.number().positive()]).optional(),
+  shotCount: z.number().int().min(1).max(12).default(1),
+  perShotDurationsSec: z.array(z.number().positive().max(20)).max(12).optional(),
+  rhythmIntent: SegmentRhythmIntentSchema,
+  internalMotionBeats: z.array(z.string().trim().min(1).max(160)).min(1).max(6),
+  cutRationale: z.string().trim().min(4).max(240),
+  diffusionExecutionMode: DiffusionExecutionModeSchema.optional(),
+});
+export type ProposalSegmentDurationItem = z.infer<typeof ProposalSegmentDurationItemSchema>;
+
+export const ProposalPacingBlueprintSchema = z.object({
+  totalTargetDurationSec: z.number().positive().max(600),
+  rhythmArchetype: z.string().trim().min(2).max(160),
+  minShotSec: z.number().positive().max(30),
+  maxShotSec: z.number().positive().max(60),
+  contrastRatio: z.number().positive().max(40),
+  segments: z.array(ProposalSegmentDurationItemSchema).min(2).max(32),
+});
+export type ProposalPacingBlueprint = z.infer<typeof ProposalPacingBlueprintSchema>;
+
 export const CreativeProposalOptionSchema = z.object({
   id: z
     .string()
@@ -154,7 +185,10 @@ export const CreativeProposalOptionSchema = z.object({
     .regex(/^[a-z0-9][a-z0-9_-]*$/i, "Proposal id must be alphanumeric/hyphen/underscore"),
   title: z.string().trim().min(1).max(120),
   thematicLens: z.string().trim().min(2).max(240).optional(),
+  productionTrack: VideoProductionTrackSchema.optional(),
   visualWorld: CreativeProposalVisualWorldSchema.optional(),
+  motionDesignBible: MotionDesignBibleSchema.optional(),
+  pacingBlueprint: ProposalPacingBlueprintSchema.optional(),
   lookAndCraft: ProposalLookAndCraftSchema.optional(),
   cinematography: ProposalCinematographySchema.optional(),
   audioDirection: ProposalAudioDirectionSchema.optional(),
@@ -366,6 +400,25 @@ export function evaluateProposalBundleRichness(
         warnings.push(
           `Proposal '${option.id}' omits recommendedTheme; explicitly pick a fitting theme (ivory-press / amber-studio / cobalt-tech / emerald-pulse / obsidian-editorial) instead of blindly defaulting to obsidian-editorial.`,
         );
+      }
+      if (!option.pacingBlueprint) {
+        warnings.push(
+          `Proposal '${option.id}' omits pacingBlueprint; design per-segment durations and rhythmIntent contrast (e.g. 0.9–2s bursts vs 5–9s holds) during Phase-1 ideation.`,
+        );
+      } else {
+        if (option.pacingBlueprint.contrastRatio < 2.0) {
+          warnings.push(
+            `Proposal '${option.id}' has low duration contrastRatio (${option.pacingBlueprint.contrastRatio.toFixed(2)}x < 2.0x); vary short impact bursts and longer narrative/breathing holds.`,
+          );
+        }
+        const longWithoutBeats = option.pacingBlueprint.segments.filter(
+          (seg) => seg.targetDurationSec >= 4.5 && seg.internalMotionBeats.length < 2,
+        );
+        if (longWithoutBeats.length > 0) {
+          warnings.push(
+            `Proposal '${option.id}' has ${longWithoutBeats.length} long segment(s) (>=4.5s) with fewer than 2 internalMotionBeats.`,
+          );
+        }
       }
     }
 

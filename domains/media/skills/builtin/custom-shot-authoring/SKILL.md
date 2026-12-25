@@ -9,20 +9,20 @@ Use for a `shot_coder` worker or a direct `custom` shot (`kind: "custom"`, `shot
 
 ## Start from the contract
 
-Start with the concept, storyboard `styleBible` (the `StyleBible`), `themeOverrides`, and any locked scene reference (`shot.referenceId` / `context/references.manifest.json`). Match `shot.visualDriver`:
-- `"plate_animated"`: promote the locked scene reference plate (`promote_reference_to_asset`) and animate camera motion, parallax layers (`ParallaxLayerStage`), volumetric lighting (`VolumetricLightBeam`), particles (`AmbientParticleField`), `MicroBreath`, and typography over the plate.
-- `"reference_guided_code"`: treat the scene reference as visual truth for palette, proportions, silhouette, and lighting while authoring bespoke animated SVG/Canvas/Three.js/Remotion code, then verify alignment with `compare_with_reference`.
-- `"code_only"`: pure programmatic graphics for UI demos, charts, math/code explainers, or typographic cards where no pictorial scene reference is needed.
+Start with the concept, storyboard `motionDesignBible` (for pure-code motion design), `styleBible`, `themeOverrides`, and `pacingBlueprint` / `shot.internalPhases`. Match `shot.visualDriver`:
+- `"code_motion"` / `"code_only"` (**default for `video-code` — ZERO task reference images required**): pure procedural animation, generative WebGL worlds (`GenerativeWorldShader`), deterministic Canvas 2D fields (`ProceduralCanvasStage`), SVG shape morphing & path drawing (`MorphingVectorStage`), declarative Three.js 3D stages (`Procedural3DStage`), agency-grade kinetic typography (`EditorialKineticStage`), and multi-phase internal shot choreography (`useShotPhases` / `BeatChoreographyStage`).
+- `"plate_animated"` (**opt-in `hybrid_plate` or diffusion fallback ONLY**): ONLY when the user explicitly requests photographic/illustrated plates or mixed media; promote a locked reference plate and animate parallax/lighting over it—never use this as a default slideshow substitute for code animation.
+- `"reference_guided_code"` (**opt-in**): when an explicit visual mockup/diagram reference is supplied to match layout proportions, verified with `compare_with_reference`.
 Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
 
-## Visual Craft Redline & Dual-Recipe Code-MV Guidance
+## Visual Craft Redline & Pure-Code Motion Design First
 
-Never hand-draw complex narrative characters, scenes, or smoke by stacking crude, flat SVG `<rect>` and `<circle>` primitives. Choose one Code-MV route.
+Never degrade `video-code` into a static-image Ken Burns slideshow (`<Img>` + gentle zoom/pan), and never hand-draw crude flat SVG stick figures to imitate realistic illustration. Play to code's native strengths:
 
-- **2.5D layered plates or cutouts.** Load foreground, midground, and background plates through `assetDataUris` and animate their depth, lighting, and camera motion with `LayeredParallaxScene`, `UnifiedLookLayer`, and `WebGLShaderLayer`.
-- **Pure-code kinetic typography, geometric motion graphics, and shaders.** Build an intentional abstract composition for lyrics and rhythmic motion with `KineticLyricStage`, `BeatImpactStack`, and `WebGLShaderLayer` (`light-leak-warm`, `chromatic-hit`, `film-halation`, `bokeh-drift`, `radial-zoom-blur`).
+- **Multi-phase choreography on long shots (4.5–10s).** Use `useShotPhases` / `BeatChoreographyStage` so every long hold evolves cleanly through 3–4 continuous stages (enter → morph/develop → climax → morph-out) rather than repeating one static motion.
+- **Full-frame procedural visual worlds.** Combine `GenerativeWorldShader` (`aurora-silk-flow`, `raymarch-prism-tunnel`, `audio-ripple-moire`, `liquid-gold-marble`, `starfield-nebula-warp`, `editorial-halftone-wave`), `ProceduralCanvasStage`, `MorphingVectorStage`, `Procedural3DStage`, `EditorialKineticStage`, `KineticLyricStage`, `BeatImpactStack`, and `useAudioEnergy()`.
 
-For audio-driven MVs, use `useAudioEnergy()` to time visual accents to the analyzed track and read the `music-beat-mv` skill for cut cadence, `subclips`, `speed_ramp_video`, `auto_sfx_plan`, and acceptance.
+For audio-driven MVs, read `music-beat-mv` for Phase-1 `pacingBlueprint` duration design (mixing 0.8–2.2s bursts with 5–10s multi-phase holds), `auto_sfx_plan`, and `code_animation_vitality` / `pacing_duration_variety` acceptance.
 
 ## Sandbox contract
 

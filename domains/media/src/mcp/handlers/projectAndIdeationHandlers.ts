@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { readDiffusionDefaults } from "../../../../../platform/config/diffusionDefaultsStore.js";
 import { isToolDisabled } from "../../../../../platform/config/runtimeContext.js";
@@ -14,7 +15,11 @@ import { platformShortId } from "../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
 import { dispatchPlatformDirector } from "../../../../../platform/orchestration/index.js";
 import { buildRoleExecutionRoster } from "../../../../../platform/workers/index.js";
-import { StoryboardSchema, type VideoCategory } from "../../shared/contracts/index.js";
+import {
+  type ProjectState,
+  StoryboardSchema,
+  type VideoCategory,
+} from "../../shared/contracts/index.js";
 import { cleanupProjectBuild, clearCache } from "../../video-code/cleanup.js";
 import {
   buildDiffusionProviderRoster,
@@ -32,6 +37,117 @@ import {
   type MediaToolOutcome,
 } from "./context.js";
 
+export function buildCompactMediaProjectContext(
+  workspace: MediaHandlerContext["workspace"],
+  projectId: string,
+  options?: { forIdeation?: boolean },
+) {
+  if (!workspace.projectExists(projectId)) return {};
+
+  const { projectDir } = workspace.getProjectPaths(projectId);
+  const storyboardPath = path.join(projectDir, "storyboard.json");
+  const storyboard = fs.statSync(storyboardPath, { throwIfNoEntry: false })?.isFile()
+    ? loadJsonArg<ProjectState["storyboard"]>(undefined, storyboardPath, "storyboard")
+    : undefined;
+  const { audioEnergyEnvelope, ...storyboardFields } = storyboard ?? {};
+  const compactStoryboardJson = storyboard
+    ? options?.forIdeation
+      ? {
+          title: storyboard.title,
+          category: storyboard.category,
+          theme: storyboard.theme,
+          width: storyboard.width,
+          height: storyboard.height,
+          fps: storyboard.fps,
+          backgroundAudioAssetId: storyboard.backgroundAudioAssetId,
+          lyricsAssetId: storyboard.lyricsAssetId,
+          shotCount: storyboard.shots.length,
+          shotsPreview: storyboard.shots.slice(0, 24).map((shot) => ({
+            id: shot.id,
+            title: shot.title,
+            kind: shot.kind,
+            durationInFrames: shot.durationInFrames,
+          })),
+          omittedShotPropsForIdeation: true,
+        }
+      : { ...storyboardFields, audioEnergyEnvelopeFrames: audioEnergyEnvelope?.rms?.length ?? 0 }
+    : undefined;
+
+  const audioDir = path.join(projectDir, "audio-analysis");
+  const latestAudio = fs.statSync(audioDir, { throwIfNoEntry: false })?.isDirectory()
+    ? fs
+        .readdirSync(audioDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+        .map((entry) => {
+          const file = path.join(audioDir, entry.name);
+          return { file, modifiedAt: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0 };
+        })
+        .sort((a, b) => b.modifiedAt - a.modifiedAt || b.file.localeCompare(a.file))[0]
+    : undefined;
+  const audio = latestAudio
+    ? loadJsonArg<Record<string, unknown>>(undefined, latestAudio.file, "audio analysis")
+    : undefined;
+  const compactAudioJson = audio
+    ? {
+        assetId: audio.assetId,
+        durationSec: audio.durationSec,
+        fps: audio.fps,
+        estimatedBpm: audio.estimatedBpm,
+        bpmConfidence: audio.bpmConfidence,
+        beatPhaseSec: audio.beatPhaseSec,
+        dropFrames: audio.dropFrames,
+        sections: audio.sections,
+        integratedLufs: audio.integratedLufs,
+        audioMasteringRecommendation: audio.audioMasteringRecommendation,
+        recommendedBackgroundVolume: audio.recommendedBackgroundVolume,
+        beatGridCount:
+          typeof audio.beatGridCount === "number"
+            ? audio.beatGridCount
+            : Array.isArray(audio.beatGridFrames)
+              ? audio.beatGridFrames.length
+              : Array.isArray(audio.beatGrid)
+                ? audio.beatGrid.length
+                : Array.isArray(audio.beatFrames)
+                  ? audio.beatFrames.length
+                  : 0,
+        envelopeOmitted: true,
+      }
+    : undefined;
+
+  let compactLyricsJson: { totalCues: number; previewLines: unknown[] } | undefined;
+  if (storyboard?.lyricsAssetId) {
+    try {
+      const lyricPath = workspace.resolveAssetAbsolutePath(projectId, storyboard.lyricsAssetId);
+      if (fs.statSync(lyricPath, { throwIfNoEntry: false })?.isFile()) {
+        const lyrics = loadJsonArg<unknown[] | { cues?: unknown[] }>(
+          undefined,
+          lyricPath,
+          "lyrics",
+        );
+        const cues = Array.isArray(lyrics) ? lyrics : lyrics?.cues;
+        if (Array.isArray(cues)) {
+          compactLyricsJson = { totalCues: cues.length, previewLines: cues.slice(0, 30) };
+        }
+      }
+    } catch {
+      // The lyrics asset is optional and may no longer be available.
+    }
+  }
+
+  const audioBriefSummary = compactAudioJson && {
+    assetId: compactAudioJson.assetId,
+    durationSec: compactAudioJson.durationSec,
+    estimatedBpm: compactAudioJson.estimatedBpm,
+    bpmConfidence: compactAudioJson.bpmConfidence,
+    beatGridCount: compactAudioJson.beatGridCount,
+    dropFrames: compactAudioJson.dropFrames,
+    sectionCount: Array.isArray(compactAudioJson.sections) ? compactAudioJson.sections.length : 0,
+    integratedLufs: compactAudioJson.integratedLufs,
+    ...(compactLyricsJson ? { lyricsCueCount: compactLyricsJson.totalCues } : {}),
+  };
+  return { audioBriefSummary, compactAudioJson, compactStoryboardJson, compactLyricsJson };
+}
+
 export function createProjectAndIdeationHandlers(
   ctx: MediaHandlerContext,
 ): Record<string, (args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
@@ -46,6 +162,20 @@ export function createProjectAndIdeationHandlers(
       const action = String(args.action ?? "list");
       if (action === "create") {
         const projectKind = args.projectKind === "image" ? "image" : "video";
+        const proposalApprovalMode =
+          args.proposalApprovalMode === "waived_by_user" ? "waived_by_user" : "required";
+        const strictProposalGate = args.strictProposalGate === true;
+        const proposalBundleId =
+          typeof args.proposalBundleId === "string" && args.proposalBundleId.trim()
+            ? args.proposalBundleId.trim()
+            : undefined;
+        const requiresProposalSelection =
+          projectKind === "video" && !proposalBundleId && proposalApprovalMode !== "waived_by_user";
+        if (requiresProposalSelection && strictProposalGate) {
+          throw new Error(
+            'Run media_ideation(dispatch_director|save), present 3–4 proposals to the user, and lock their choice with media_ideation(select). Then pass proposalBundleId and proposalOptionId, or pass proposalApprovalMode: "waived_by_user" if the user explicitly waived selection.',
+          );
+        }
         const requestedProjectId =
           typeof args.projectId === "string" && args.projectId.trim()
             ? args.projectId.trim()
@@ -67,10 +197,6 @@ export function createProjectAndIdeationHandlers(
             ? args.creationMode
             : undefined;
         const blankCustom = args.blankCustom === true;
-        const proposalBundleId =
-          typeof args.proposalBundleId === "string" && args.proposalBundleId.trim()
-            ? args.proposalBundleId.trim()
-            : undefined;
         const proposalOptionId =
           typeof args.proposalOptionId === "string" && args.proposalOptionId.trim()
             ? args.proposalOptionId.trim()
@@ -93,6 +219,15 @@ export function createProjectAndIdeationHandlers(
         }
         const inheritedTheme = selectedOption?.recommendedTheme;
         const inheritedThemeOverrides = selectedOption?.themeOverrides;
+        const inheritedProductionTrack =
+          typeof args.productionTrack === "string" &&
+          (args.productionTrack === "code_motion" ||
+            args.productionTrack === "diffusion_cinema" ||
+            args.productionTrack === "hybrid_plate")
+            ? args.productionTrack
+            : selectedOption?.productionTrack;
+        const inheritedMotionDesignBible = selectedOption?.motionDesignBible;
+        const inheritedPacingBlueprint = selectedOption?.pacingBlueprint;
         const inheritedDiffusionDefaults =
           selectedOption?.diffusionConfig ?? savedBundle?.bundle.diffusionConfig;
         const explicitDiffusionDefaults =
@@ -156,16 +291,30 @@ export function createProjectAndIdeationHandlers(
           customWidth !== undefined ||
           customHeight !== undefined ||
           hasThemeOverrides ||
-          effectiveDiffusionDefaults !== undefined
+          effectiveDiffusionDefaults !== undefined ||
+          inheritedProductionTrack !== undefined ||
+          inheritedMotionDesignBible !== undefined ||
+          inheritedPacingBlueprint !== undefined ||
+          selectedOption
         ) {
           workspace.updateStoryboard(created.id, {
             ...created.storyboard,
             ...(customWidth !== undefined ? { width: customWidth } : {}),
             ...(customHeight !== undefined ? { height: customHeight } : {}),
+            ...(inheritedProductionTrack !== undefined
+              ? { productionTrack: inheritedProductionTrack }
+              : {}),
+            ...(inheritedMotionDesignBible !== undefined
+              ? { motionDesignBible: inheritedMotionDesignBible }
+              : {}),
+            ...(inheritedPacingBlueprint !== undefined
+              ? { pacingBlueprint: inheritedPacingBlueprint }
+              : {}),
             ...(hasThemeOverrides ? { themeOverrides: effectiveThemeOverrides as any } : {}),
             ...(effectiveDiffusionDefaults !== undefined
               ? { diffusionDefaults: effectiveDiffusionDefaults }
               : {}),
+            ...(selectedOption ? { proposalBundleId, proposalOptionId: selectedOption.id } : {}),
           });
         }
         const reloaded = workspace.loadProject(created.id);
@@ -196,10 +345,34 @@ export function createProjectAndIdeationHandlers(
           }
         }
         const roleHealthWarnings = collectRoleHealthWarnings(readLegacyConfig());
+        const workflowGate =
+          proposalApprovalMode === "waived_by_user"
+            ? { status: "waived_by_user", requiresUserProposalConfirmation: false }
+            : selectedOption
+              ? {
+                  status: "proposal_approved",
+                  bundleId: proposalBundleId,
+                  optionId: selectedOption.id,
+                  requiresUserProposalConfirmation: false,
+                }
+              : requiresProposalSelection
+                ? {
+                    status: "proposal_not_selected",
+                    requiresUserProposalConfirmation: true,
+                    reason:
+                      "New video project created without a user-selected Phase-1 proposal bundle.",
+                    recommendedNextSteps: [
+                      "Analyze audio via audio_manage(analyze) and import lyrics if supplied.",
+                      "Generate 3-4 proposals via media_ideation(dispatch_director|save) with roleExecutionRoster and diffusionRoster.",
+                      "Present proposals to the user and lock selection via media_ideation(select) before generating visual assets (unless explicitly waived).",
+                    ],
+                  }
+                : undefined;
         return {
           data: {
             projectKind,
             project: compactProjectEnvelope(reloaded, args.includeEnvelope === true),
+            ...(workflowGate ? { workflowGate } : {}),
             ...(providerWarnings.length > 0 ? { providerWarnings } : {}),
             ...(roleHealthWarnings.length > 0 ? { roleHealthWarnings } : {}),
             ...(selectedOption
@@ -207,8 +380,17 @@ export function createProjectAndIdeationHandlers(
                   inheritedFromProposal: {
                     bundleId: proposalBundleId,
                     optionId: selectedOption.id,
+                    ...(inheritedProductionTrack
+                      ? { productionTrack: inheritedProductionTrack }
+                      : {}),
                     ...(inheritedTheme ? { recommendedTheme: inheritedTheme } : {}),
                     ...(inheritedThemeOverrides ? { themeOverrides: inheritedThemeOverrides } : {}),
+                    ...(inheritedMotionDesignBible
+                      ? { motionDesignBible: inheritedMotionDesignBible }
+                      : {}),
+                    ...(inheritedPacingBlueprint
+                      ? { pacingBlueprint: inheritedPacingBlueprint }
+                      : {}),
                     ...(inheritedDiffusionDefaults
                       ? { diffusionDefaults: inheritedDiffusionDefaults }
                       : {}),
@@ -361,9 +543,11 @@ export function createProjectAndIdeationHandlers(
             `Media proposal bundle failed Phase-1 richness gate (score=${richnessAudit.score}/100): ${richnessAudit.warnings.join("; ")}`,
           );
         }
+        const projectId = String(args.projectId ?? "media-default");
+        const { audioBriefSummary } = buildCompactMediaProjectContext(workspace, projectId);
         const saved = store.saveProposalBundle({
           id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-          projectId: String(args.projectId ?? "media-default"),
+          projectId,
           title: typeof args.title === "string" ? args.title : undefined,
           bundle,
         });
@@ -372,8 +556,37 @@ export function createProjectAndIdeationHandlers(
           configPath: options.legacyPluginsConfigPath,
         });
         const diffusionRoster = getDiffusionRoster();
+        const pacingOverview = bundle.proposals.map((opt) => ({
+          id: opt.id,
+          title: opt.title,
+          ...(opt.productionTrack ? { productionTrack: opt.productionTrack } : {}),
+          ...(opt.pacingBlueprint
+            ? {
+                rhythmArchetype: opt.pacingBlueprint.rhythmArchetype,
+                minShotSec: opt.pacingBlueprint.minShotSec,
+                maxShotSec: opt.pacingBlueprint.maxShotSec,
+                contrastRatio: opt.pacingBlueprint.contrastRatio,
+                segmentCount: opt.pacingBlueprint.segments.length,
+              }
+            : { pacingBlueprintMissing: true }),
+        }));
         return {
-          data: { ...saved, richnessAudit, roleExecutionRoster, diffusionRoster },
+          data: {
+            ...saved,
+            richnessAudit,
+            pacingOverview,
+            roleExecutionRoster,
+            diffusionRoster,
+            ...(audioBriefSummary ? { audioBriefSummary } : {}),
+            proposalGate: {
+              status: "awaiting_user_selection",
+              requiresUserConfirmation: true,
+              bundleId: saved.id,
+              optionIds: bundle.proposals.map((p) => p.id),
+              nextStep:
+                "Present all 3-4 proposals (including each option's per-segment duration table from pacingBlueprint) + roleExecutionRoster + diffusionRoster to the user and wait for explicit media_ideation(action='select') confirmation before generating visual assets.",
+            },
+          },
         };
       }
       if (action === "update") {
@@ -496,73 +709,110 @@ export function createProjectAndIdeationHandlers(
         };
       }
       if (action === "select") {
+        const selected = store.selectProposalOption(
+          String(args.bundleId ?? ""),
+          String(args.selectedProposalId ?? ""),
+          { notes: typeof args.notes === "string" ? args.notes : undefined },
+        );
         return {
-          data: store.selectProposalOption(
-            String(args.bundleId ?? ""),
-            String(args.selectedProposalId ?? ""),
-            { notes: typeof args.notes === "string" ? args.notes : undefined },
-          ),
+          data: {
+            ...selected,
+            proposalGate: {
+              status: "approved",
+              requiresUserConfirmation: false,
+              bundleId: selected.id,
+              selectedProposalId: selected.selectedProposalId,
+              readyForProduction: true,
+            },
+          },
         };
       }
       if (action === "dispatch_director") {
         const targetProjectId = String(args.projectId ?? "media-default");
+        const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
+        const { audioBriefSummary, compactAudioJson, compactStoryboardJson, compactLyricsJson } =
+          buildCompactMediaProjectContext(workspace, targetProjectId, {
+            forIdeation: directorMode === "ideation",
+          });
+        const contextEntries = [
+          ["storyboard-compact.json", compactStoryboardJson],
+          ["audio-analysis-compact.json", compactAudioJson],
+          ["lyrics-compact.json", compactLyricsJson],
+        ] as const;
         const autoContextFiles: Record<string, string> = {};
-        if (targetProjectId && workspace.projectExists(targetProjectId)) {
-          const { projectDir } = workspace.getProjectPaths(targetProjectId);
-          const sbPath = path.join(projectDir, "storyboard.json");
-          if (fs.statSync(sbPath, { throwIfNoEntry: false })?.isFile()) {
-            autoContextFiles["storyboard.json"] = sbPath;
+        let contextDir: string | undefined;
+        try {
+          for (const [fileName, content] of contextEntries) {
+            if (!content) continue;
+            contextDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "agentforge-director-context-"));
+            const file = path.join(contextDir, fileName);
+            autoContextFiles[fileName] = file;
+            fs.writeFileSync(file, JSON.stringify(content), "utf8");
           }
-          const audioDir = path.join(projectDir, "audio-analysis");
-          if (fs.statSync(audioDir, { throwIfNoEntry: false })?.isDirectory()) {
-            const audioFiles = fs
-              .readdirSync(audioDir)
-              .filter((f) => f.endsWith(".json"))
-              .sort();
-            const latestAudio = audioFiles.at(-1);
-            if (latestAudio) {
-              autoContextFiles["audio-analysis.json"] = path.join(audioDir, latestAudio);
+          const directorResult = await dispatchPlatformDirector({
+            repoRoot,
+            dataRoot,
+            projectId: targetProjectId,
+            domain: "media",
+            mode: directorMode,
+            brief: String(args.brief ?? args.notes ?? ""),
+            userStyleNotes:
+              typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+            candidateId: typeof args.candidateId === "string" ? args.candidateId : undefined,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? args.effort : undefined,
+            timeoutSec: typeof args.timeoutSec === "number" ? args.timeoutSec : undefined,
+            skills: Array.isArray(args.skills)
+              ? args.skills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            contextFiles: contextDir ? autoContextFiles : undefined,
+            skillSearchRoots: [
+              "host/skills",
+              "domains/media/skills/builtin",
+              "domains/media/skills/styles",
+            ],
+            dryRun: args.dryRun === true,
+          });
+          const directorPacingOverview = directorResult.proposals?.proposals.map((opt) => ({
+            id: opt.id,
+            title: opt.title,
+            ...(opt.productionTrack ? { productionTrack: opt.productionTrack } : {}),
+            ...(opt.pacingBlueprint
+              ? {
+                  rhythmArchetype: opt.pacingBlueprint.rhythmArchetype,
+                  minShotSec: opt.pacingBlueprint.minShotSec,
+                  maxShotSec: opt.pacingBlueprint.maxShotSec,
+                  contrastRatio: opt.pacingBlueprint.contrastRatio,
+                  segmentCount: opt.pacingBlueprint.segments.length,
+                }
+              : { pacingBlueprintMissing: true }),
+          }));
+          return {
+            data: {
+              ...directorResult,
+              ...(directorPacingOverview ? { pacingOverview: directorPacingOverview } : {}),
+              ...(audioBriefSummary ? { audioBriefSummary } : {}),
+              ...(directorMode === "ideation"
+                ? {
+                    proposalGate: {
+                      status: "awaiting_user_selection",
+                      requiresUserConfirmation: true,
+                      nextStep:
+                        "Save/present the 3-4 proposals (with per-segment duration tables from pacingBlueprint) + roleExecutionRoster + diffusionRoster to the user and wait for explicit media_ideation(select) confirmation.",
+                    },
+                  }
+                : {}),
+            },
+          };
+        } finally {
+          if (contextDir) {
+            for (const file of Object.values(autoContextFiles)) {
+              fs.rmSync(file, { force: true });
             }
-          }
-          const proj = workspace.loadProject(targetProjectId);
-          if (proj.storyboard.lyricsAssetId) {
-            try {
-              const lyricPath = workspace.resolveAssetAbsolutePath(
-                targetProjectId,
-                proj.storyboard.lyricsAssetId,
-              );
-              if (fs.statSync(lyricPath, { throwIfNoEntry: false })?.isFile()) {
-                autoContextFiles["lyrics.json"] = lyricPath;
-              }
-            } catch {
-              // Optional lyrics asset.
-            }
+            fs.rmdirSync(contextDir);
           }
         }
-        const directorResult = await dispatchPlatformDirector({
-          repoRoot,
-          dataRoot,
-          projectId: targetProjectId,
-          domain: "media",
-          mode: DirectorModeSchema.parse(args.directorMode ?? "ideation"),
-          brief: String(args.brief ?? args.notes ?? ""),
-          userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
-          candidateId: typeof args.candidateId === "string" ? args.candidateId : undefined,
-          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-          model: typeof args.model === "string" ? args.model : undefined,
-          effort: typeof args.effort === "string" ? args.effort : undefined,
-          skills: Array.isArray(args.skills)
-            ? args.skills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          contextFiles: Object.keys(autoContextFiles).length > 0 ? autoContextFiles : undefined,
-          skillSearchRoots: [
-            "host/skills",
-            "domains/media/skills/builtin",
-            "domains/media/skills/styles",
-          ],
-          dryRun: args.dryRun === true,
-        });
-        return { data: directorResult };
       }
       throw new Error(`Unknown media_ideation action '${action}'`);
     },

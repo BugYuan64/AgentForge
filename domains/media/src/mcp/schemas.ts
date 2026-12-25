@@ -14,7 +14,7 @@ export type MediaToolRegistrar = <S extends z.ZodRawShape>(
 export function registerMediaTools(register: MediaToolRegistrar): void {
   register(
     "media_env",
-    "Inspect, switch models, configure plugins.",
+    "Env, models, plugins.",
     z.object({
       action: z
         .enum(["info", "registry", "preflight", "configure", "list_models", "switch_model"])
@@ -32,6 +32,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       detail: z.enum(["summary", "full"]).optional(),
       targets: z.array(z.string()).optional(),
       probeMode: z.enum(["fast", "live"]).optional(),
+      checkAccounts: z.boolean().optional(),
       category: z.string().optional(),
       patch: z.record(z.string(), z.unknown()).optional(),
       config: z.record(z.string(), z.unknown()).optional(),
@@ -53,7 +54,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "media_catalog",
-    "Templates, primitives, library, skills.",
+    "Templates, library, skills.",
     z.object({
       action: z
         .enum([
@@ -97,15 +98,18 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       templateId: z.string().optional(),
       blankCustom: z.boolean().optional(),
       category: z.string().optional(),
+      productionTrack: z.string().optional(),
       theme: z.string().optional(),
       themeOverrides: z.record(z.string(), z.unknown()).optional(),
       diffusionDefaults: z.record(z.string(), z.unknown()).optional(),
       proposalBundleId: z.string().optional(),
       proposalOptionId: z.string().optional(),
+      proposalApprovalMode: z.enum(["required", "waived_by_user"]).optional(),
+      strictProposalGate: z.boolean().optional(),
       aspect: z.string().optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      fps: z.number().int().positive().optional(),
+      width: z.number().optional(),
+      height: z.number().optional(),
+      fps: z.number().optional(),
       creationMode: z.enum(["direct_generate", "guided_debug"]).optional(),
       storyboard: z.record(z.string(), z.unknown()).optional(),
       storyboardFilePath: z.string().optional(),
@@ -154,6 +158,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       executorId: z.string().optional(),
       model: z.string().optional(),
       effort: z.string().optional(),
+      timeoutSec: z.number().optional(),
       skills: z.array(z.string()).optional(),
       dryRun: z.boolean().optional(),
     }),
@@ -235,14 +240,14 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
     "Write TSX shots, modules, presets.",
     z.object({
       action: z
-        .enum(["write_shot", "write_shared", "write_batch", "apply_preset"])
+        .enum(["write", "write_shot", "write_shared", "write_batch", "apply_preset"])
         .default("write_shot"),
       projectId: z.string().min(1),
       shotId: z.string().optional(),
       moduleName: z.string().optional(),
       presetId: z.string().optional(),
       title: z.string().optional(),
-      durationInFrames: z.number().int().positive().optional(),
+      durationInFrames: z.number().optional(),
       code: z.string().optional(),
       tsxCode: z.string().optional(),
       codeFilePath: z.string().optional(),
@@ -252,7 +257,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "asset_manage",
-    "Import, derive, delete, prune.",
+    "Import, derive, concat, prune.",
     z.object({
       action: z
         .enum([
@@ -266,6 +271,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
           "extract_audio",
           "extract_frame",
           "speed_ramp_video",
+          "concat_clips",
           "color_match",
           "upscale_image",
           "extract_parallax_layers",
@@ -278,6 +284,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       itemId: z.string().optional(),
       assetId: z.string().optional(),
       sourceAssetId: z.string().optional(),
+      sourceAssetIds: z.array(z.string()).optional(),
       outputAssetId: z.string().optional(),
       kind: z.string().optional(),
       filename: z.string().optional(),
@@ -286,6 +293,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       durationSec: z.number().optional(),
       timestampSec: z.number().optional(),
       fromEndSec: z.number().optional(),
+      crossfadeSec: z.number().optional(),
       frame: z.number().optional(),
       fps: z.number().optional(),
       cropRect: z.record(z.string(), z.number()).optional(),
@@ -301,7 +309,9 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       sampleRate: z.number().optional(),
       channels: z.number().optional(),
       engine: z.enum(["auto", "ffmpeg", "imagemagick", "sox"]).optional(),
-      speedPreset: z.enum(["drop_slam", "beat_whip_out", "pulse_ramp", "custom"]).optional(),
+      speedPreset: z
+        .enum(["drop_slam", "beat_whip_out", "pulse_ramp", "ambient_slowmo", "custom"])
+        .optional(),
       speedSegments: z.array(z.record(z.string(), z.unknown())).optional(),
       smoothOpticalFlow: z.boolean().optional(),
       referenceAssetId: z.string().optional(),
@@ -492,7 +502,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "media_produce",
-    "Templates, shaders, Manim, diffusion.",
+    "Images, shaders, Manim, diffusion.",
     z.object({
       action: z
         .enum([
@@ -501,6 +511,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
           "manim",
           "diffusion_video",
           "diffusion_batch",
+          "extend_clip",
           "provider_capabilities",
           "provider_assets",
           "verify_clip",
@@ -518,10 +529,10 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       fontId: z.string().optional(),
       assetId: z.string().optional(),
       output: z.enum(["image", "video"]).optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      fps: z.number().int().positive().optional(),
-      timeSec: z.number().nonnegative().optional(),
+      width: z.number().optional(),
+      height: z.number().optional(),
+      fps: z.number().optional(),
+      timeSec: z.number().optional(),
       fromAssetId: z.string().optional(),
       toAssetId: z.string().optional(),
       quality: z.enum(["preview", "high"]).optional(),
@@ -536,7 +547,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       registerAsAsset: z.boolean().optional(),
       bindToShotProp: z.string().optional(),
       model: z.string().optional(),
-      seed: z.number().int().optional(),
+      seed: z.number().optional(),
       draftOnly: z.boolean().optional(),
       resolution: VideoResolutionSchema.optional(),
       stage: z.enum(["draft", "final"]).optional(),
@@ -557,7 +568,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       allowUnverified: z.boolean().optional(),
       normalizeStream: z.boolean().optional(),
       skipStrictProbe: z.boolean().optional(),
-      maxRetries: z.number().int().optional(),
+      maxRetries: z.number().optional(),
       budget: z.record(z.string(), z.number()).optional(),
       firstFrameRefPath: z.string().optional(),
       lastFrameRefPath: z.string().optional(),
@@ -566,6 +577,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       expectedHeight: z.number().optional(),
       expectedFps: z.number().optional(),
       requireAudio: z.boolean().optional(),
+      strictFirstFrameAnchor: z.boolean().optional(),
       sourceWorkRef: z.string().optional(),
       workflowId: z.string().optional(),
       referenceUrls: z.unknown().optional(),
@@ -583,6 +595,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       concurrency: z.number().optional(),
       referencePaths: z.record(z.string(), z.string()).optional(),
       clipPath: z.string().optional(),
+      crossfadeSec: z.number().optional(),
       shotId: z.string().optional(),
       title: z.string().optional(),
       durationInFrames: z.number().int().positive().optional(),
@@ -594,7 +607,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "render_media",
-    "Stills, sheets, shots, final, batch.",
+    "Stills, shots, final, batch.",
     z.object({
       action: z
         .enum(["still", "preview_sheet", "shot", "final", "status", "cancel", "batch"])
@@ -722,8 +735,8 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       jobIds: z.array(z.string()).optional(),
       batchId: z.string().optional(),
       statusFilter: z.string().optional(),
-      limit: z.number().int().positive().optional(),
-      timeoutMs: z.number().int().positive().optional(),
+      limit: z.number().optional(),
+      timeoutMs: z.number().optional(),
       targets: z.array(z.string()).optional(),
       probeMode: z.enum(["fast", "live"]).optional(),
       bundlePath: z.string().optional(),

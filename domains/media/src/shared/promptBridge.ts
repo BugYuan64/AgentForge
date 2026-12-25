@@ -1,5 +1,6 @@
 import {
   type CompiledPromptPackage,
+  type DiffusionExecutionMode,
   type GenreGrammar,
   type ProjectBible,
   ProjectBibleSchema,
@@ -54,6 +55,26 @@ const cameraMoves: Record<ShotImpactCameraPreset, VideoCameraMove> = {
 
 export function inferGenreGrammar(category: VideoCategory): GenreGrammar[] {
   return [...genreByCategory[category]];
+}
+
+export function recommendDiffusionExecutionMode(
+  shot: Pick<Shot, "durationInFrames" | "visualDriver" | "rhythmIntent">,
+  fps: number,
+  providerMaxSec = 6,
+): DiffusionExecutionMode | undefined {
+  if (!shot.visualDriver?.startsWith("diffusion_")) return undefined;
+  const durationSec = shot.durationInFrames / Math.max(1, fps);
+  if (durationSec < 2.5) return "subclip_burst";
+  if (
+    shot.rhythmIntent === "breath_hold" &&
+    durationSec > 5.5 &&
+    durationSec <= 8.0 &&
+    providerMaxSec <= 5.5
+  ) {
+    return "speed_ramp_stretch";
+  }
+  if (durationSec > Math.max(6.2, providerMaxSec)) return "chained_extension";
+  return "native_single";
 }
 
 type PromptStyleBible = StyleBible & Partial<ProjectBible>;
@@ -197,10 +218,15 @@ export function storyboardToVideoPromptSpec(
   storyboard: PromptStoryboard,
   options: StoryboardPromptOptions = {},
 ): { bible: ProjectBible; spec: VideoPromptSpec } {
-  const bible = styleBibleToProjectBible(storyboard.styleBible, {
-    category: storyboard.category,
-    genreGrammar: options.genreGrammar,
-  });
+  const bible = styleBibleToProjectBible(
+    storyboard.motionDesignBible
+      ? { ...storyboard.styleBible, motionDesignBible: storyboard.motionDesignBible }
+      : storyboard.styleBible,
+    {
+      category: storyboard.category,
+      genreGrammar: options.genreGrammar,
+    },
+  );
   const references = options.references ?? [];
   const musicSync =
     storyboard.category === "music_video" || storyboard.timingMode === "music_beats";
@@ -257,6 +283,13 @@ export function storyboardToVideoPromptSpec(
       lightingMood: shot.lightingMood,
       visualMetaphor: shot.visualMetaphor,
       beatIntent: shot.beatIntent,
+      ...(shot.rhythmIntent ? { rhythmIntent: shot.rhythmIntent } : {}),
+      ...(shot.internalPhases?.length ? { internalPhases: shot.internalPhases } : {}),
+      ...(() => {
+        const execMode =
+          shot.diffusionExecutionMode ?? recommendDiffusionExecutionMode(shot, storyboard.fps);
+        return execMode ? { diffusionExecutionMode: execMode } : {};
+      })(),
       cameraMove:
         shot.cameraDirection?.cameraMove ??
         shot.cameraMove ??
@@ -273,7 +306,10 @@ export function storyboardToVideoPromptSpec(
           : musicSync
             ? `music_beats sync (${shot.sectionRole ?? shot.beatIntent ?? "beat"}${musicTempo})`
             : undefined,
-      visualDriver: shot.visualDriver ?? options.defaultVisualDriver ?? "auto",
+      visualDriver:
+        shot.visualDriver ??
+        options.defaultVisualDriver ??
+        (storyboard.productionTrack === "code_motion" ? "code_motion" : "auto"),
       handoff: {
         outgoingTransition: shot.transition,
         exitStateNote: exitNote ? truncate(exitNote, 240) : undefined,
@@ -284,6 +320,7 @@ export function storyboardToVideoPromptSpec(
   const spec = VideoPromptSpecSchema.parse({
     domain: "video",
     category: storyboard.category,
+    ...(storyboard.productionTrack ? { productionTrack: storyboard.productionTrack } : {}),
     title: storyboard.title,
     totalDurationSec: seconds(totalStoryboardFrames(storyboard)),
     aspectRatio: aspectRatio(storyboard),

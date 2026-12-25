@@ -57,6 +57,8 @@ export interface CleanupReport {
   clearedMemoryBundleEntries: number;
   removedAssetIds?: string[];
   orphanCustomShots?: string[];
+  alreadyHardlinkedDiffusionClips?: number;
+  notes?: string[];
   stateUpdated?: boolean;
 }
 
@@ -515,6 +517,7 @@ export function cleanupProjectBuild(
       (options.rejectedDraftClips && rejectedFiles.size > 0) ||
       (options.failedDiffusionClips && failedFiles.size > 0) ||
       options.orphanDiffusionClips;
+    let alreadyHardlinkedDiffusionClips = 0;
     if (shouldInspectDiffusion) {
       cleanEntry(
         projectDir,
@@ -547,6 +550,13 @@ export function cleanupProjectBuild(
               (aStat) => stat.ino === 0 || aStat.dev !== stat.dev || aStat.ino !== stat.ino,
             );
             if (hasSeparateCopy) return "remove";
+            const sharesHardlink = matchingAssets?.some(
+              (aStat) => stat.ino !== 0 && aStat.dev === stat.dev && aStat.ino === stat.ino,
+            );
+            if (sharesHardlink) {
+              alreadyHardlinkedDiffusionClips += 1;
+              return "skip";
+            }
           }
           if (protectedBasenames.has(name)) {
             return "skip";
@@ -565,6 +575,13 @@ export function cleanupProjectBuild(
         },
         buildProtectedPaths,
       );
+      if (alreadyHardlinkedDiffusionClips > 0) {
+        report.alreadyHardlinkedDiffusionClips = alreadyHardlinkedDiffusionClips;
+        report.notes = [
+          ...(report.notes ?? []),
+          `${alreadyHardlinkedDiffusionClips} diffusion clip(s) already share zero-byte hardlinks with assets/ (no duplicate bytes on disk).`,
+        ];
+      }
     }
   }
   const shotsDir = path.join(projectDir, "shots");

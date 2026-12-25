@@ -15,6 +15,7 @@ export interface DirectorAdvisory {
     | "missing_opening_hook"
     | "weak_opening_plan"
     | "robotic_uniform_durations"
+    | "code_video_plate_overuse"
     | "beat_cut_misaligned"
     | "transition_overlap_shifts_beat_cuts"
     | "missing_visual_world_bible"
@@ -59,6 +60,13 @@ const latinWord = /\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*/gu;
 const closeScales = new Set(["closeup", "extreme_closeup"]);
 const wideScales = new Set(["wide", "extreme_wide"]);
 const isDiffusionShot = (shot: Shot) => Boolean(shot.visualDriver?.startsWith("diffusion_"));
+const isCodeMotionShot = (shot: Shot, storyboard: Storyboard) =>
+  shot.visualDriver === "code_only" ||
+  shot.visualDriver === "code_motion" ||
+  (storyboard.productionTrack === "code_motion" &&
+    !isDiffusionShot(shot) &&
+    shot.visualDriver !== "plate_animated" &&
+    shot.visualDriver !== "reference_guided_code");
 const openingTitleMetadata = /\b\d{2,3}\s*bpm\b|扩散版|代码版|diffusion\s*v\d|render\s*test/i;
 const diffusionTextInFrame =
   /(?:画面内文字|画面里写|生成文字|render text|exact text|baked[- ]in (?:text|caption|title)|in[- ]frame text)/i;
@@ -274,11 +282,22 @@ export function analyzeStoryboardDirection(
         ? "hidden"
         : (shot.subtitleStyleOverride?.mode ?? storyboard.subtitleStyle?.mode);
     const diffusionShot = isDiffusionShot(shot);
-    const hasDiffusionMotion =
-      diffusionShot && shot.cameraMove !== undefined && shot.cameraMove !== "static";
+    const codeMotionShot = isCodeMotionShot(shot, storyboard);
+    const hasInternalPhases = (shot.internalPhases?.length ?? 0) >= 2;
+    const deliberateLongRhythm =
+      shot.rhythmIntent === "breath_hold" ||
+      shot.rhythmIntent === "narrative_flow" ||
+      shot.rhythmIntent === "resolution";
+    const hasMotivatedMove =
+      (shot.cameraMove !== undefined && shot.cameraMove !== "static") ||
+      (shot.cameraDirection?.cameraMove !== undefined &&
+        shot.cameraDirection.cameraMove !== "static");
+    const hasDiffusionMotion = diffusionShot && hasMotivatedMove;
     if (
       shot.durationInFrames > fps * 6 &&
       !isSilentBreathing &&
+      !hasInternalPhases &&
+      !(deliberateLongRhythm && (codeMotionShot || hasMotivatedMove)) &&
       !hasSubtitleProgression(shot.subtitleCues, shot.durationInFrames) &&
       (!hasDiffusionMotion ||
         (effectiveMode !== "hidden" && hasSubtitleContent(shot)) ||
@@ -288,9 +307,10 @@ export function analyzeStoryboardDirection(
         code: "long_static_hold",
         severity: "suggestion",
         shotIds: [shot.id],
-        message: "This shot holds for over six seconds without changing subtitle copy.",
+        message:
+          "This shot holds for over six seconds without declared internalPhases, motivated camera motion, or subtitle progression.",
         suggestedFix:
-          "Add an internal visual beat, ramp the camera motion, split the shot into two cuts, or mark it as subtitlePolicy='hidden' / beatIntent='breathe' for an intentional silent hold.",
+          "Add >=2 internalPhases (enter -> develop -> climax -> exit), declare rhythmIntent='breath_hold'|'narrative_flow' with active motion, or mark subtitlePolicy='hidden' for an intentional silent hold.",
       });
     }
     if (effectiveMode === "cinema_clean") {
@@ -379,12 +399,18 @@ export function analyzeStoryboardDirection(
         return durationSec < min || durationSec > max;
       })
     ) {
+      const allTooShort = compatibleProviders.every(
+        ({ durationRangeSec }) =>
+          durationRangeSec !== undefined && durationSec < durationRangeSec[0],
+      );
       advisories.push({
         code: "diffusion_duration_out_of_provider_range",
         severity: "warning",
         shotIds: [shot.id],
-        message: `The ${durationSec.toFixed(2)}s shot falls outside the duration ranges of all enabled ${mode} providers.`,
-        suggestedFix: "Adjust the shot duration or enable a compatible provider that accepts it.",
+        message: `The ${durationSec.toFixed(2)}s shot falls outside the single-clip duration range of enabled ${mode} providers.`,
+        suggestedFix: allTooShort
+          ? "Set diffusionExecutionMode='subclip_burst': generate one 5-6s dynamic clip and carve multiple 1-2s bursts via asset_manage(trim_video) + speed_ramp_video."
+          : "Set diffusionExecutionMode='chained_extension' via media_produce(action='extend_clip') to stitch a seamless 8-12s long hold, or use asset_manage(speed_ramp_video, speedPreset='ambient_slowmo').",
       });
     }
 
@@ -457,17 +483,45 @@ export function analyzeStoryboardDirection(
     const isUniform = new Set(durations).size === 1;
     const mean = averageShotDuration(shots);
     const variance = durations.reduce((sum, duration) => sum + (duration - mean) ** 2, 0);
-    const cv = Math.sqrt(variance / shots.length) / mean;
-    if (isUniform || (cv < 0.08 && !shots.some((shot) => shot.beatEvents?.length))) {
+    const cv = mean > 0 ? Math.sqrt(variance / shots.length) / mean : 0;
+    const minDur = Math.min(...durations);
+    const maxDur = Math.max(...durations);
+    const contrastRatio = minDur > 0 ? maxDur / minDur : 1;
+    let longestNarrowRun = 0;
+    let curRun = 0;
+    for (const dur of durations) {
+      if (mean > 0 && Math.abs(dur - mean) / mean <= 0.15) {
+        curRun += 1;
+        if (curRun > longestNarrowRun) longestNarrowRun = curRun;
+      } else {
+        curRun = 0;
+      }
+    }
+    if (isUniform || cv < 0.22 || contrastRatio < 1.8 || longestNarrowRun >= 5) {
+      const severe = isUniform || cv < 0.16 || longestNarrowRun >= 6;
       advisories.push({
         code: "robotic_uniform_durations",
-        severity: "suggestion",
+        severity: severe ? "warning" : "suggestion",
         shotIds,
         message: isUniform
-          ? "Every shot has exactly the same duration."
-          : `Shot durations are near-uniform (pacing CV ${(cv * 100).toFixed(1)}%).`,
+          ? `Every shot has the identical duration (${(mean / fps).toFixed(2)}s).`
+          : `Shot durations lack rhythmic contrast (CV ${(cv * 100).toFixed(1)}%, max/min ${contrastRatio.toFixed(2)}x, longest ±15% narrow run=${longestNarrowRun} shots).`,
         suggestedFix:
-          "Use fast cuts for movement or escalation and hold on beats that need emphasis.",
+          "Design intentional duration contrast in Phase-1 pacingBlueprint: pair 0.8-2.2s impact bursts with 4.5-9.5s multi-phase narrative/breathing holds (target contrastRatio >= 2.2x).",
+      });
+    }
+  }
+
+  if (storyboard.productionTrack === "code_motion" && shots.length >= 3) {
+    const plateShots = shots.filter((shot) => shot.visualDriver === "plate_animated");
+    if (plateShots.length / shots.length > 0.3) {
+      advisories.push({
+        code: "code_video_plate_overuse",
+        severity: "warning",
+        shotIds: plateShots.map(({ id }) => id),
+        message: `${plateShots.length}/${shots.length} shots in a 'code_motion' project use plate_animated instead of pure procedural animation.`,
+        suggestedFix:
+          "Switch code-video shots to visualDriver='code_motion' using GenerativeWorldShader, ProceduralCanvasStage, MorphingVectorStage, Procedural3DStage, EditorialKineticStage, and useShotPhases (or explicitly set productionTrack='hybrid_plate' only if the user requested raster plates).",
       });
     }
   }
@@ -628,7 +682,7 @@ export function analyzeStoryboardDirection(
     const missingIds = shots
       .filter(
         (shot) =>
-          shot.visualDriver !== "code_only" &&
+          !isCodeMotionShot(shot, storyboard) &&
           shot.visualDriver !== "diffusion_t2v" &&
           (!shot.referenceId || !knownIds.has(shot.referenceId)) &&
           !shotsWithImages.has(shot.id),
@@ -639,9 +693,9 @@ export function analyzeStoryboardDirection(
         code: "missing_scene_reference",
         severity: "suggestion",
         shotIds: missingIds,
-        message: "Some shots need scene reference images before animation.",
+        message: "Some reference-driven shots need scene reference images before animation.",
         suggestedFix:
-          "Generate or import per-scene reference images using enabled imageProviders, review them together via render_reference_sheet, then animate via plate_animated or reference_guided_code (or set visualDriver='code_only' for pure procedural shots).",
+          "For diffusion/hybrid shots, generate or import per-scene reference images using enabled imageProviders; for pure programmatic animation, set productionTrack='code_motion' or visualDriver='code_motion' (zero task reference images required).",
       });
     }
   }
@@ -649,7 +703,7 @@ export function analyzeStoryboardDirection(
   // Style-neutral five-dimension enrichment advisories (do not impose any preset aesthetic).
   const thinSceneIds = shots
     .filter((shot) => {
-      if (shot.visualDriver === "code_only") return false;
+      if (isCodeMotionShot(shot, storyboard)) return false;
       const fg = shot.sceneDetail?.foreground ?? shot.layerPlan?.foreground;
       const mg = shot.sceneDetail?.midground ?? shot.layerPlan?.midground;
       const bg = shot.sceneDetail?.background ?? shot.layerPlan?.background;

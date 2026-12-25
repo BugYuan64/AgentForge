@@ -112,6 +112,44 @@ function auditCodexEvent(
   }
 }
 
+function auditClaudeOutput(
+  stdout: string,
+  summary: WorkerAuditSummary,
+  allowedMcpIds: Set<string>,
+  hits: Set<string>,
+): void {
+  const trimmed = stdout.trim();
+  const envelope = parseEvent(trimmed);
+  const legacyResult = asObject(envelope?.result);
+  let resultUsage =
+    envelope?.type === "assistant"
+      ? undefined
+      : (asObject(envelope?.usage) ?? asObject(legacyResult?.usage));
+  const assistantUsages: JsonObject[] = [];
+  for (const line of envelope ? [trimmed] : trimmed.split(/\r?\n/)) {
+    const event = envelope ?? parseEvent(line.trim());
+    if (event?.type === "result") {
+      resultUsage = asObject(event.usage);
+      continue;
+    }
+    if (event?.type !== "assistant") continue;
+    const message = asObject(event.message);
+    const usage = asObject(message?.usage);
+    if (usage) assistantUsages.push(usage);
+    const content = message?.content;
+    if (!Array.isArray(content)) continue;
+    for (const item of content) {
+      const block = asObject(item);
+      if (block?.type !== "tool_use" || typeof block.name !== "string") continue;
+      const [, serverId, tool] = /^mcp__(.+?)__(.+)$/.exec(block.name) ?? [];
+      if (!serverId || !tool) continue;
+      summary.mcpCallCount++;
+      if (!allowedMcpIds.has(serverId)) hits.add(`unexpected_mcp:${serverId}/${tool}`);
+    }
+  }
+  for (const usage of resultUsage ? [resultUsage] : assistantUsages) addUsage(summary, usage);
+}
+
 function relativePath(raw: string): string | undefined {
   if (!raw || raw.split(/[\\/]/).includes("..")) return undefined;
   const normalized = path.posix.normalize(raw.replaceAll("\\", "/")).replace(/\/$/, "");
@@ -144,7 +182,7 @@ export function auditWorkerRun(input: {
   };
   const hits = new Set<string>();
   if (input.kind === "claude_cli") {
-    addUsage(summary, asObject(parseEvent(input.stdout.trim())?.usage));
+    auditClaudeOutput(input.stdout, summary, new Set(input.allowedMcpIds), hits);
   } else if (input.kind === "codex_cli" || input.kind === "agy_cli") {
     const allowed = new Set(input.allowedMcpIds);
     for (const line of input.stdout.split(/\r?\n/)) {

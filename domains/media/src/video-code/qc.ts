@@ -225,6 +225,174 @@ const explicitComplexMotionCue = /3d|\b(?:physics|cloth|fluid)\b|物理|布料|�
 const complexMotionCue =
   /\b(?:blender|flight|flythrough|particle|bezier|spline|trajectory)\b|飞行|粒子|轨迹|曲线/i;
 
+export interface PacingDurationVarietyReport {
+  shotCount: number;
+  minSec: number;
+  maxSec: number;
+  meanSec: number;
+  cv: number;
+  maxMinRatio: number;
+  longestUniformRun: number;
+  blueprintContrastRatio?: number;
+  passed: boolean;
+  summary: string;
+}
+
+export function evaluatePacingDurationVariety(storyboard: Storyboard): PacingDurationVarietyReport {
+  const fps = Math.max(1, storyboard.fps);
+  const durs = storyboard.shots.map((shot) => shot.durationInFrames / fps);
+  const shotCount = durs.length;
+  if (shotCount === 0) {
+    return {
+      shotCount: 0,
+      minSec: 0,
+      maxSec: 0,
+      meanSec: 0,
+      cv: 0,
+      maxMinRatio: 1,
+      longestUniformRun: 0,
+      passed: true,
+      summary: "No shots to evaluate",
+    };
+  }
+  const minSec = Number(Math.min(...durs).toFixed(2));
+  const maxSec = Number(Math.max(...durs).toFixed(2));
+  const meanSec = Number((durs.reduce((sum, d) => sum + d, 0) / shotCount).toFixed(2));
+  const variance = durs.reduce((sum, d) => sum + (d - meanSec) ** 2, 0) / shotCount;
+  const cv = meanSec > 0 ? Number((Math.sqrt(variance) / meanSec).toFixed(3)) : 0;
+  const maxMinRatio = minSec > 0 ? Number((maxSec / minSec).toFixed(2)) : 1;
+  let longestUniformRun = 0;
+  let curRun = 0;
+  for (const d of durs) {
+    if (meanSec > 0 && Math.abs(d - meanSec) / meanSec <= 0.15) {
+      curRun += 1;
+      if (curRun > longestUniformRun) longestUniformRun = curRun;
+    } else {
+      curRun = 0;
+    }
+  }
+  const passed = shotCount < 5 || (cv >= 0.2 && maxMinRatio >= 1.75 && longestUniformRun < 6);
+  const blueprintContrastRatio = storyboard.pacingBlueprint?.contrastRatio;
+  const summary = `min=${minSec}s, max=${maxSec}s, mean=${meanSec}s, CV=${(cv * 100).toFixed(1)}%, max/min=${maxMinRatio}x, longest±15%Run=${longestUniformRun}${
+    blueprintContrastRatio ? ` (blueprint target ${blueprintContrastRatio.toFixed(2)}x)` : ""
+  }`;
+  return {
+    shotCount,
+    minSec,
+    maxSec,
+    meanSec,
+    cv,
+    maxMinRatio,
+    longestUniformRun,
+    ...(blueprintContrastRatio ? { blueprintContrastRatio } : {}),
+    passed,
+    summary,
+  };
+}
+
+export interface CodeAnimationVitalityReport {
+  totalShots: number;
+  proceduralAnimatedShots: number;
+  plateSlideshowShots: number;
+  slideshowRatio: number;
+  flaggedShotIds: string[];
+  passed: boolean;
+  summary: string;
+}
+
+const SLIDESHOW_PATTERN = /\b(?:PlateMotionStage|CodeMvPlateStage|LayeredParallaxScene)\b|<Img\b/;
+const PROCEDURAL_SIGNAL_PATTERN =
+  /\b(?:useShotPhases|BeatChoreographyStage|GenerativeWorldShader|ProceduralCanvasStage|MorphingVectorStage|Procedural3DStage|EditorialKineticStage|WebGLShaderLayer|ThreeCanvas|SvgPathDraw|KineticLyricStage|KineticText|OrbitDiagram|MetricCompareBar|TimelineTrack|RuleMatrixCard|useAudioEnergy)\b|<canvas\b/;
+
+export function evaluateCodeAnimationVitality(
+  projectDir: string,
+  storyboard: Storyboard,
+): CodeAnimationVitalityReport | undefined {
+  const shots = storyboard.shots;
+  if (shots.length === 0) return undefined;
+  const diffusionCount = shots.filter((s) => s.visualDriver?.startsWith("diffusion_")).length;
+  if (
+    storyboard.productionTrack === "diffusion_cinema" ||
+    storyboard.productionTrack === "hybrid_plate"
+  ) {
+    return undefined;
+  }
+  const codeCount = shots.filter(
+    (s) => s.visualDriver === "code_only" || s.visualDriver === "code_motion",
+  ).length;
+  const isCodeProject =
+    storyboard.productionTrack === "code_motion" ||
+    (diffusionCount === 0 && codeCount >= Math.ceil(shots.length * 0.5));
+  if (!isCodeProject) return undefined;
+
+  let sharedBundle = "";
+  const sharedDir = resolveContainedPath(projectDir, "shots/_shared");
+  if (fs.statSync(sharedDir, { throwIfNoEntry: false })?.isDirectory()) {
+    for (const entry of fs.readdirSync(sharedDir)) {
+      if (!/\.(?:tsx?|jsx?)$/.test(entry)) continue;
+      try {
+        sharedBundle += `\n${fs.readFileSync(path.join(sharedDir, entry), "utf8")}`;
+      } catch {
+        // Ignore unreadable shared files.
+      }
+    }
+  }
+
+  let proceduralAnimatedShots = 0;
+  let plateSlideshowShots = 0;
+  const flaggedShotIds: string[] = [];
+
+  for (const shot of shots) {
+    if (shot.visualDriver === "plate_animated") {
+      plateSlideshowShots += 1;
+      flaggedShotIds.push(shot.id);
+      continue;
+    }
+    if (shot.kind === "template") {
+      if (shot.componentId === "video_clip") continue;
+      proceduralAnimatedShots += 1;
+      continue;
+    }
+    const shotPath = resolveContainedPath(projectDir, shot.customFile);
+    let source = "";
+    try {
+      source = fs.readFileSync(shotPath, "utf8");
+    } catch {
+      continue;
+    }
+    const usesShared = /from\s+["']\.\/_shared\//.test(source);
+    const combined = usesShared ? `${source}\n${sharedBundle}` : source;
+    const hasProcedural =
+      PROCEDURAL_SIGNAL_PATTERN.test(source) ||
+      (/\binterpolate\(/.test(source) && /<svg\b/.test(source)) ||
+      (usesShared &&
+        /\b(?:GenerativeWorldShader|ProceduralCanvasStage|MorphingVectorStage|Procedural3DStage|EditorialKineticStage|useShotPhases)\b/.test(
+          combined,
+        ));
+    const looksSlideshow = SLIDESHOW_PATTERN.test(source) && !hasProcedural;
+    if (looksSlideshow) {
+      plateSlideshowShots += 1;
+      flaggedShotIds.push(shot.id);
+    } else if (hasProcedural || /\b(?:interpolate|spring|useSpringMotion)\b/.test(source)) {
+      proceduralAnimatedShots += 1;
+    }
+  }
+
+  const totalShots = shots.length;
+  const slideshowRatio = Number((plateSlideshowShots / Math.max(1, totalShots)).toFixed(3));
+  const passed = slideshowRatio <= 0.3;
+  const summary = `${proceduralAnimatedShots}/${totalShots} procedural animated shots, ${plateSlideshowShots}/${totalShots} plate-slideshow shots (${(slideshowRatio * 100).toFixed(0)}%)`;
+  return {
+    totalShots,
+    proceduralAnimatedShots,
+    plateSlideshowShots,
+    slideshowRatio,
+    flaggedShotIds,
+    passed,
+    summary,
+  };
+}
+
 export function classifyShotMotionRisk(shot: Shot): {
   level: "high" | "standard";
   reasons: string[];
@@ -270,7 +438,12 @@ export function filterSpikesOutsideCutWindows(
   spikeTimestampsSec: readonly number[],
   storyboard: Storyboard,
   fps: number,
-): { unexpected: number[]; masked: number[]; maskedBeatImpacts: number[] } {
+): {
+  unexpected: number[];
+  masked: number[];
+  maskedBeatImpacts: number[];
+  maskedIntentionalFlashes: number[];
+} {
   const timeline = computeShotTimeline(storyboard);
   const cutWindows = timeline.slice(1).map(({ shot, startFrame, overlapWithPrev }) => {
     const hasFlashOrWhipEdge = shot.transition === "flash_cut" || shot.transition === "whip_pan";
@@ -288,9 +461,52 @@ export function filterSpikesOutsideCutWindows(
           endSec: (startFrame + shot.durationInFrames) / fps,
         }))
     : [];
+  const flashWindows: Array<{ startSec: number; endSec: number }> = [];
+  for (const { shot, startFrame } of timeline) {
+    let hasExplicitFlash = false;
+    const rawFreeze =
+      shot.props && typeof shot.props === "object"
+        ? (shot.props as Record<string, unknown>).freezeAtFrame
+        : undefined;
+    if (typeof rawFreeze === "number" && Number.isFinite(rawFreeze) && rawFreeze >= 0) {
+      hasExplicitFlash = true;
+      flashWindows.push({
+        startSec: (startFrame + rawFreeze - 1) / fps,
+        endSec: (startFrame + rawFreeze + 5) / fps,
+      });
+    }
+    for (const localFrame of shot.impactProfile?.flashFrames ?? []) {
+      hasExplicitFlash = true;
+      flashWindows.push({
+        startSec: (startFrame + localFrame - 1) / fps,
+        endSec: (startFrame + localFrame + 4) / fps,
+      });
+    }
+    if (shot.beatIntent === "freeze") {
+      if (shot.impactProfile?.peakFrame !== undefined) {
+        hasExplicitFlash = true;
+        flashWindows.push({
+          startSec: (startFrame + shot.impactProfile.peakFrame - 1) / fps,
+          endSec: (startFrame + shot.impactProfile.peakFrame + 5) / fps,
+        });
+      }
+      if (!hasExplicitFlash && beatFrames?.length) {
+        const shotEnd = startFrame + shot.durationInFrames;
+        for (const bf of beatFrames) {
+          if (bf >= startFrame && bf < shotEnd) {
+            flashWindows.push({
+              startSec: (bf - 1.5) / fps,
+              endSec: (bf + 5.5) / fps,
+            });
+          }
+        }
+      }
+    }
+  }
   const unexpected: number[] = [];
   const masked: number[] = [];
   const maskedBeatImpacts: number[] = [];
+  const maskedIntentionalFlashes: number[] = [];
   for (const timestamp of spikeTimestampsSec) {
     const isCutSpike = cutWindows.some(
       ({ startSec, endSec }) => timestamp >= startSec && timestamp <= endSec,
@@ -300,11 +516,15 @@ export function filterSpikesOutsideCutWindows(
       beatFrames?.some(
         (frame) => timestamp >= (frame - 1.5) / fps && timestamp <= (frame + 1.5) / fps,
       );
+    const isIntentionalFlash = flashWindows.some(
+      ({ startSec, endSec }) => timestamp >= startSec && timestamp <= endSec,
+    );
     if (isCutSpike) masked.push(timestamp);
     if (isBeatImpact) maskedBeatImpacts.push(timestamp);
-    if (!isCutSpike && !isBeatImpact) unexpected.push(timestamp);
+    if (isIntentionalFlash) maskedIntentionalFlashes.push(timestamp);
+    if (!isCutSpike && !isBeatImpact && !isIntentionalFlash) unexpected.push(timestamp);
   }
-  return { unexpected, masked, maskedBeatImpacts };
+  return { unexpected, masked, maskedBeatImpacts, maskedIntentionalFlashes };
 }
 
 function computeEvenSampleTimestamps(durationSec: number, fps: number, count: number): number[] {
@@ -1106,6 +1326,36 @@ export class QcVerifier {
       );
     }
 
+    if (storyboard.shots.length >= 5) {
+      const pacingVariety = evaluatePacingDurationVariety(storyboard);
+      addCheck(
+        "pacing_duration_variety",
+        "Pacing duration variety",
+        pacingVariety.passed,
+        "CV ≥ 20%, max/min ≥ 1.75x, longest ±15% narrow run < 6 shots",
+        pacingVariety.summary,
+        pacingVariety.passed
+          ? "Shot durations exhibit intentional rhythmic contrast"
+          : "Shots are overly uniform/short; vary segment durations (0.8-2.2s bursts vs 4.5-9.5s multi-phase holds)",
+        "warning",
+      );
+    }
+
+    const codeVitality = evaluateCodeAnimationVitality(projectDir, storyboard);
+    if (codeVitality) {
+      addCheck(
+        "code_animation_vitality",
+        "Code animation vitality",
+        codeVitality.passed,
+        "≤ 30% plate-slideshow shots in code_motion project",
+        codeVitality.summary,
+        codeVitality.passed
+          ? "Code shots use genuine procedural animation craft"
+          : `Potential slideshow degeneration on shots [${codeVitality.flaggedShotIds.join(", ")}]; author genuine procedural motion via GenerativeWorldShader / ProceduralCanvasStage / MorphingVectorStage / Procedural3DStage / EditorialKineticStage / useShotPhases`,
+        "warning",
+      );
+    }
+
     if (!probeError && probe.durationSec > 0) {
       try {
         const temporal = analyzeTemporalMetricsSync(
@@ -1126,18 +1376,27 @@ export class QcVerifier {
         );
         // The temporal analyzer reports timestamps rounded to milliseconds.
         const spikeFps = probe.fps || expectedFps;
-        const { unexpected, masked, maskedBeatImpacts } = filterSpikesOutsideCutWindows(
-          temporal.diffSpikeTimestamps.map((time) => Math.round(time * spikeFps) / spikeFps),
-          storyboard,
-          spikeFps,
-        );
+        const { unexpected, masked, maskedBeatImpacts, maskedIntentionalFlashes } =
+          filterSpikesOutsideCutWindows(
+            temporal.diffSpikeTimestamps.map((time) => Math.round(time * spikeFps) / spikeFps),
+            storyboard,
+            spikeFps,
+          );
         const jitterTriggered = unexpected.length >= 2;
         const spikeTimes = `, unexpectedSpikes=${unexpected.length} [${unexpected.map((time) => time.toFixed(3)).join(", ")}]s, maskedCutSpikes=${masked.length} [${masked.map((time) => time.toFixed(3)).join(", ")}]s`;
         const beatImpactStats =
           maskedBeatImpacts.length > 0 ? `, maskedBeatImpacts=${maskedBeatImpacts.length}` : "";
+        const flashStats =
+          maskedIntentionalFlashes.length > 0
+            ? `, maskedIntentionalFlashes=${maskedIntentionalFlashes.length}`
+            : "";
         const beatImpactMessage =
           maskedBeatImpacts.length > 0
             ? ` Masked ${maskedBeatImpacts.length} beat-impact spike(s).`
+            : "";
+        const flashMessage =
+          maskedIntentionalFlashes.length > 0
+            ? ` Masked ${maskedIntentionalFlashes.length} intentional flash/freeze spike(s).`
             : "";
         const jitterMessage = jitterTriggered
           ? "Detected possible frame-jump jitter or Z-fighting spikes"
@@ -1147,8 +1406,8 @@ export class QcVerifier {
           "Temporal jitter",
           !jitterTriggered,
           "fewer than 2 unexpected intra-shot spikes",
-          `maxDiff=${temporal.maxFrameDiff}, spikes=${temporal.diffSpikeCount}, sceneChanges=${temporal.sceneChangeCount}${spikeTimes}${beatImpactStats}`,
-          `${jitterMessage}. Found ${unexpected.length} unexpected intra-shot spike(s) and masked ${masked.length} cut/transition spike(s).${beatImpactMessage}`,
+          `maxDiff=${temporal.maxFrameDiff}, spikes=${temporal.diffSpikeCount}, sceneChanges=${temporal.sceneChangeCount}${spikeTimes}${beatImpactStats}${flashStats}`,
+          `${jitterMessage}. Found ${unexpected.length} unexpected intra-shot spike(s) and masked ${masked.length} cut/transition spike(s).${beatImpactMessage}${flashMessage}`,
           "warning",
         );
         addCheck(

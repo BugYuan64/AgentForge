@@ -6,25 +6,70 @@ import {
   loadDomainSliceRegistry,
   saveDomainSliceRegistry,
 } from "../../../../../platform/config/registryKernel.js";
-import { ResourceDisabledError } from "../../../../../platform/config/runtimeContext.js";
+import {
+  isToolDisabled,
+  ResourceDisabledError,
+} from "../../../../../platform/config/runtimeContext.js";
 import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
 import { readDomainSkill } from "../../../../../platform/skills/loader.js";
-import { listRoleModelCatalog, switchRoleModel } from "../../../../../platform/workers/index.js";
-import { COMPONENT_CATALOG, TEMPLATE_PRESETS } from "../../shared/contracts/index.js";
+import {
+  buildRoleExecutionRoster,
+  listRoleModelCatalog,
+  switchRoleModel,
+} from "../../../../../platform/workers/index.js";
+import {
+  allImageProviders,
+  COMPONENT_CATALOG,
+  TEMPLATE_PRESETS,
+} from "../../shared/contracts/index.js";
 import { resolveContainedPath } from "../../shared/paths.js";
 import { patchPluginRegistry } from "../../shared/pluginRegistry.js";
 import { presetInventory, searchPresets } from "../../shared/presetCatalog.js";
 import { listPresetCatalogs, searchResourceLibrary } from "../../shared/resourceLibrary.js";
 import { ANIMATION_PRIMITIVES_CATALOG } from "../../video-code/remotion/primitives/index.js";
+import { defaultVideoGenProviderRegistry } from "../../video-diffusion/videoGenRegistry.js";
 import { runPreflightCheck } from "../../workers/preflight.js";
 import {
   ALLOWED_SKILL_SUPPORT_DIRS,
   collectRoleHealthWarnings,
+  type LegacyPluginSnapshot,
   listBuiltInSkillSupportFiles,
   MAX_SKILL_BYTES,
   type MediaHandlerContext,
   type MediaToolOutcome,
 } from "./context.js";
+
+async function checkVideoProviderAccount(
+  provider: LegacyPluginSnapshot["config"]["videoProviders"][number],
+): Promise<{ credits?: number; warning?: string }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const plugin = defaultVideoGenProviderRegistry.resolveForProvider(provider);
+    if (!plugin.discoverCapabilities) return {};
+
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 4_000);
+    });
+    const capabilities = await Promise.race([
+      plugin.discoverCapabilities(provider, process.env, { includeAccount: true }),
+      timeout,
+    ]);
+    if (capabilities === null) return { warning: "Account check timed out after 4 seconds." };
+
+    const credits = capabilities?.credits;
+    if (typeof credits !== "number") return {};
+    return {
+      credits,
+      ...(credits <= 0
+        ? { warning: `Enabled video provider reports ${credits} remaining credits.` }
+        : {}),
+    };
+  } catch {
+    return { warning: "Account status could not be verified." };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export function createEnvAndCatalogHandlers(
   ctx: MediaHandlerContext,
@@ -91,14 +136,86 @@ export function createEnvAndCatalogHandlers(
         return { data: args.scope === "domain" ? { domain: "media", ...summary } : summary };
       }
       if (action === "preflight") {
-        return {
-          data: await runPreflightCheck({
-            repoRoot,
-            pluginsConfigPath: options.legacyPluginsConfigPath,
-            targets: Array.isArray(args.targets) ? (args.targets as string[]) : undefined,
-            probeMode:
-              args.probeMode === "live" || args.probeMode === "fast" ? args.probeMode : undefined,
+        const preflight = await runPreflightCheck({
+          repoRoot,
+          pluginsConfigPath: options.legacyPluginsConfigPath,
+          targets: Array.isArray(args.targets) ? (args.targets as string[]) : undefined,
+          probeMode:
+            args.probeMode === "live" || args.probeMode === "fast" ? args.probeMode : undefined,
+        });
+        const { config, probes } = readLegacySnapshot(false);
+        const imageProviders = allImageProviders(config);
+        const videoProviders = config.videoProviders;
+        const imageProbes = new Map(
+          probes
+            .filter((probe) => probe.category === "imageProviders")
+            .map((probe) => [probe.id, probe]),
+        );
+        const videoProbes = new Map(
+          probes
+            .filter((probe) => probe.category === "videoProviders")
+            .map((probe) => [probe.id, probe]),
+        );
+        const enabledImageProviders = imageProviders
+          .filter((provider) => provider.enabled === true)
+          .map(({ id, kind }) => {
+            const probe = imageProbes.get(id);
+            return {
+              id,
+              kind,
+              status: probe?.status ?? "unprobed",
+              detail: probe?.detail ?? "No availability probe result.",
+            };
+          });
+        const checkAccounts = args.checkAccounts === true && !process.env.VITEST;
+        const enabledVideoProviders = await Promise.all(
+          videoProviders
+            .filter((provider) => provider.enabled === true)
+            .map(async (provider) => ({
+              id: provider.id,
+              kind: provider.kind,
+              status: videoProbes.get(provider.id)?.status ?? "unprobed",
+              maxConcurrency: provider.maxConcurrency ?? null,
+              defaultFinalResolution: provider.defaultFinalResolution ?? null,
+              supportsDraftToFinal: provider.supportsDraftToFinal ?? false,
+              ...(checkAccounts && !isToolDisabled(provider.id)
+                ? await checkVideoProviderAccount(provider)
+                : {}),
+            })),
+        );
+        const roleExecutionRoster = buildRoleExecutionRoster({
+          repoRoot,
+          configPath: options.legacyPluginsConfigPath,
+        });
+        const roleHealthWarnings = collectRoleHealthWarnings(config);
+        const roles = Object.fromEntries(
+          (["director", "visualReviewer", "workers"] as const).map((role) => {
+            const entry = roleExecutionRoster[role];
+            const warnings = roleHealthWarnings.filter((warning) =>
+              warning.startsWith(`Role '${role}' `),
+            );
+            const status = !entry?.enabled
+              ? "disabled"
+              : warnings.length > 0
+                ? "warning"
+                : entry.registeredAdapters.some((adapter) => adapter.enabled)
+                  ? "ready"
+                  : "unconfigured";
+            return [role, { status, ...(warnings.length > 0 ? { warnings } : {}) }];
           }),
+        );
+        return {
+          data: {
+            ...preflight,
+            readinessSummary: {
+              enabledImageProviders,
+              enabledVideoProviders,
+              roles,
+              disabledOptionalCount:
+                imageProviders.filter((provider) => provider.enabled === false).length +
+                videoProviders.filter((provider) => provider.enabled === false).length,
+            },
+          },
         };
       }
       if (action === "list_models") {

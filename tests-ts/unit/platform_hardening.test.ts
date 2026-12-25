@@ -1388,10 +1388,11 @@ describe("platform audit closure", () => {
           "--no-session-persistence",
           "--disable-slash-commands",
           "--strict-mcp-config",
+          "--verbose",
         ]),
       );
       for (const [flag, value] of Object.entries({
-        "--output-format": "json",
+        "--output-format": "stream-json",
         "--mcp-config": path.join(bundle.workDir, "claude-mcp-config.json"),
         "--tools": "",
         "--permission-mode": "dontAsk",

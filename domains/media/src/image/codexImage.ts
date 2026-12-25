@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { prepareVisionAttachment } from "../../../../platform/workers/imageAttachmentPrep.js";
 import {
   buildCodexProfileExecArgs,
   DEFAULT_CODEX_WORKER_PROFILE_BASE,
@@ -233,13 +234,28 @@ export async function generateCodexImage(
     allowedMcps: [],
   });
   let stdout: string;
+  let attachTempDir: string | undefined;
   try {
+    let effectiveAttachments = imagePaths;
+    if (imagePaths.length > 0) {
+      attachTempDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-codex-img-refs-"));
+      effectiveAttachments = imagePaths.map(
+        (imgPath, idx) =>
+          prepareVisionAttachment(imgPath, {
+            stagingDir: attachTempDir!,
+            maxEdge: 1280,
+            quality: 85,
+            maxBytesWithoutReencode: 350 * 1024,
+            outputStem: `ref-${idx + 1}`,
+          }).preparedPath,
+      );
+    }
     const args = buildCodexProfileExecArgs({
       workDir: directory,
       profileName: profile.profileName,
       sandbox: "read-only",
       model: request.model,
-      attachments: imagePaths,
+      attachments: effectiveAttachments,
       extraArgs: [
         "-c",
         'approval_policy="never"',
@@ -300,6 +316,7 @@ export async function generateCodexImage(
       child.stdin?.end(prompt);
     });
   } finally {
+    if (attachTempDir) fs.rmSync(attachTempDir, { recursive: true, force: true });
     profile.cleanup();
   }
   const threadId = parseThreadId(stdout);
