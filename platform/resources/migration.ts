@@ -28,6 +28,8 @@ import {
 } from "./contracts.js";
 import { defaultResourcePluginRegistry, type ResourcePluginRegistry } from "./registry.js";
 
+const LEGACY_ROLE_EXECUTOR_TAG = "category:role_executor" as const;
+
 function dedupeTags(tags: readonly ResourceTag[]): ResourceTag[] {
   return [...new Set(tags)];
 }
@@ -489,23 +491,6 @@ function domainTagsForAssetPack(pack: AssetPackPlugin): ResourceTag[] {
   return dedupeTags(tags);
 }
 
-function adapterIdForExecutor(kind: string): string {
-  switch (kind) {
-    case "codex_cli":
-      return "role_executor_codex_cli";
-    case "agy_cli":
-      return "role_executor_agy_cli";
-    case "claude_cli":
-      return "role_executor_claude_cli";
-    case "builtin_api":
-      return "role_executor_builtin_api";
-    case "deterministic_local":
-      return "role_executor_deterministic_local";
-    default:
-      return `role_executor_${kind}`;
-  }
-}
-
 function stripDuplicateRoleCandidates(
   roles: PluginRegistryConfig["roles"],
 ): PluginRegistryConfig["roles"] {
@@ -545,8 +530,8 @@ function stripDuplicateRoleCandidates(
 }
 
 /**
- * Losslessly converts a v3/v4 `PluginRegistryConfig` (9 separate pools + `executors`)
- * into a compact, canonical `schemaVersion: 5` `resources[]` single pool (zero `config.raw` bloat).
+ * Converts a v3/v4 `PluginRegistryConfig` to schema v5 with a unified Layer-2
+ * `resources[]` pool and a top-level Layer-1 `executors` pool.
  *
  * Isolation invariant: every resource keeps its own unique `id` and independent `enabled`
  * state (e.g. `comfyui-mcp` and `comfyui-video-mcp` are NEVER merged).
@@ -750,58 +735,7 @@ export function pluginRegistryToUnifiedResources(
     );
   }
 
-  // 10. Layer-1 Role Executors (folded into resources[] with category:role_executor)
   const executorSource = config.executors ?? config.workers?.executors ?? {};
-  for (const [execId, def] of Object.entries(executorSource)) {
-    const binding: ResourceBinding =
-      def.kind === "builtin_api"
-        ? {
-            kind: "http_api",
-            endpointUrl: def.apiBaseUrl,
-            apiKeyEnv: def.apiKeyEnv,
-            env: {},
-            passEnv: def.passEnv,
-          }
-        : {
-            kind: "cli_agent",
-            command: def.binary,
-            args: def.extraArgs ?? [],
-            env: {},
-            passEnv: def.passEnv,
-          };
-    const tags: ResourceTag[] = [
-      RESOURCE_CATEGORY_TAGS.role_executor,
-      "domain:shared",
-      `transport:${binding.kind}` as ResourceTag,
-    ];
-    if (def.capabilities.includes("vision") || def.capabilities.includes("multimodal")) {
-      tags.push("capability:multimodal");
-    }
-    if (def.capabilities.includes("code") || def.capabilities.includes("tsx")) {
-      tags.push("capability:code_worker");
-    }
-    if (!def.enabled) tags.push("governance:opt_in_disabled");
-    resources.push(
-      ResourcePoolEntrySchema.parse({
-        id: execId,
-        name: `${execId} (${def.kind})`,
-        adapterId: adapterIdForExecutor(def.kind),
-        enabled: def.enabled,
-        tags: dedupeTags(tags),
-        binding,
-        config: compactConfig(def as unknown as Record<string, unknown>, [
-          "enabled",
-          "notes",
-          "binary",
-          "extraArgs",
-          "apiBaseUrl",
-          "apiKeyEnv",
-          "passEnv",
-        ]),
-        notes: def.notes ?? "",
-      }),
-    );
-  }
 
   const disabledSkills = config.skills.filter((s) => !s.enabled).map((s) => s.id);
   const baseRoles = config.roles
@@ -817,6 +751,7 @@ export function pluginRegistryToUnifiedResources(
   return UnifiedResourceRegistryFileSchema.parse({
     schemaVersion: 5,
     mode: config.mode,
+    ...(Object.keys(executorSource).length > 0 ? { executors: executorSource } : {}),
     resources,
     roles,
     skills: options.compact
@@ -1094,6 +1029,10 @@ function projectExecutor(entry: ResourcePoolEntry): RegistryExecutorDefinition {
   });
 }
 
+function isLegacyExecutorEntry(entry: ResourcePoolEntry): boolean {
+  return entry.tags.includes(LEGACY_ROLE_EXECUTOR_TAG);
+}
+
 /**
  * Computes the 9 legacy resource category pools + `executors` directly from the unified
  * `resources[]` pool using authoritative `category:*` tags.
@@ -1116,6 +1055,10 @@ export function projectLegacyResourcePools(
   };
 
   for (const entry of entries) {
+    if (isLegacyExecutorEntry(entry)) {
+      projection.executors[entry.id] = projectExecutor(entry);
+      continue;
+    }
     const tags = new Set(registry.resolveEffectiveTags(entry));
     if (tags.has(RESOURCE_CATEGORY_TAGS.image_provider)) {
       projection.imageProviders.push(projectImageProvider(entry));
@@ -1137,8 +1080,6 @@ export function projectLegacyResourcePools(
       projection.engines.push(projectEngine(entry));
     } else if (tags.has(RESOURCE_CATEGORY_TAGS.asset_pack)) {
       projection.assetPacks.push(projectAssetPack(entry));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.role_executor)) {
-      projection.executors[entry.id] = projectExecutor(entry);
     }
   }
 
@@ -1154,6 +1095,7 @@ export function unifiedResourcesToPluginRegistryConfig(
 ): PluginRegistryConfig {
   const parsed = UnifiedResourceRegistryFileSchema.parse(unified);
   const pools = projectLegacyResourcePools(parsed.resources, options.registry);
+  const executors = { ...pools.executors, ...parsed.executors };
   let skills: SkillPlugin[] = [];
   if (Array.isArray(parsed.skills)) {
     skills = parsed.skills;
@@ -1179,7 +1121,7 @@ export function unifiedResourcesToPluginRegistryConfig(
     schemaVersion: 3,
     mode: parsed.mode,
     brains,
-    executors: pools.executors,
+    executors,
     roles: parsed.roles,
     imageProviders: pools.imageProviders,
     videoProviders: pools.videoProviders,
@@ -1193,18 +1135,35 @@ export function unifiedResourcesToPluginRegistryConfig(
     skills,
     workers: {
       enabled: parsed.roles?.workers?.enabled ?? false,
-      executors: pools.executors,
+      executors,
       slots: workersSlots,
       ...(parsed.roles?.workers?.notes ? { notes: parsed.roles.workers.notes } : {}),
     },
   });
 }
 
+type UnifiedResourceRegistryOverride = Partial<
+  Omit<UnifiedResourceRegistryFile, "resources" | "executors">
+> & {
+  resources?: Array<Record<string, unknown>>;
+  executors?: Record<string, Record<string, unknown>>;
+};
+
+export function isUnifiedResourceRegistryOverride(
+  value: unknown,
+): value is UnifiedResourceRegistryOverride {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { schemaVersion, resources, executors } = value as Record<string, unknown>;
+  return (
+    schemaVersion === 5 ||
+    Array.isArray(resources) ||
+    (typeof executors === "object" && executors !== null && !Array.isArray(executors))
+  );
+}
+
 export function mergeUnifiedResourceRegistries(
   base: UnifiedResourceRegistryFile,
-  override: Partial<UnifiedResourceRegistryFile> & {
-    resources?: Array<Record<string, unknown>>;
-  },
+  override: UnifiedResourceRegistryOverride,
 ): UnifiedResourceRegistryFile {
   const merged = base.resources.map((entry) => ({ ...entry }));
   const indexById = new Map(merged.map((entry, idx) => [entry.id, idx]));
@@ -1244,9 +1203,23 @@ export function mergeUnifiedResourceRegistries(
       indexById.set(id, merged.length - 1);
     }
   }
+  const executors = new Map(Object.entries(base.executors ?? {}));
+  for (const [id, raw] of Object.entries(override.executors ?? {})) {
+    const { $remove, ...definition } = raw;
+    if ($remove === true) {
+      executors.delete(id);
+    } else {
+      executors.set(
+        id,
+        RegistryExecutorDefinitionSchema.parse({ ...executors.get(id), ...definition }),
+      );
+    }
+  }
+
   return UnifiedResourceRegistryFileSchema.parse({
     schemaVersion: 5,
     mode: override.mode ?? base.mode,
+    ...(base.executors || override.executors ? { executors: Object.fromEntries(executors) } : {}),
     resources: merged,
     roles: override.roles ? { ...base.roles, ...override.roles } : base.roles,
     skills: override.skills ?? base.skills,
@@ -1258,23 +1231,20 @@ function categoryNameOfEntry(entry: ResourcePoolEntry, registry: ResourcePluginR
   return tag ? tag.slice("category:".length) : "resources";
 }
 
-export function detectUnifiedResourceEnableChanges(
-  previous: UnifiedResourceRegistryFile,
-  next: UnifiedResourceRegistryFile,
-  registry: ResourcePluginRegistry = defaultResourcePluginRegistry,
+function detectPoolEnableChanges<T extends { enabled: boolean }>(
+  previous: ReadonlyMap<string, T>,
+  next: ReadonlyMap<string, T>,
+  categoryOf: (entry: T) => string,
 ): PendingEnableApproval[] {
   const changes: PendingEnableApproval[] = [];
-  const prevById = new Map(previous.resources.map((entry) => [entry.id, entry]));
-  const nextById = new Map(next.resources.map((entry) => [entry.id, entry]));
 
-  for (const entry of next.resources) {
-    const prev = prevById.get(entry.id);
-    const category = categoryNameOfEntry(entry, registry);
+  for (const [id, entry] of next) {
+    const prev = previous.get(id);
     if (!prev) {
       if (entry.enabled) {
         changes.push({
-          category,
-          id: entry.id,
+          category: categoryOf(entry),
+          id,
           action: "added_enabled",
           previousEnabled: null,
           requestedEnabled: true,
@@ -1284,8 +1254,8 @@ export function detectUnifiedResourceEnableChanges(
     }
     if (prev.enabled !== entry.enabled) {
       changes.push({
-        category,
-        id: entry.id,
+        category: categoryOf(entry),
+        id,
         action: "toggled",
         previousEnabled: prev.enabled,
         requestedEnabled: entry.enabled,
@@ -1293,17 +1263,49 @@ export function detectUnifiedResourceEnableChanges(
     }
   }
 
-  for (const prev of previous.resources) {
-    if (!nextById.has(prev.id) && prev.enabled) {
+  for (const [id, prev] of previous) {
+    if (!next.has(id) && prev.enabled) {
       changes.push({
-        category: categoryNameOfEntry(prev, registry),
-        id: prev.id,
+        category: categoryOf(prev),
+        id,
         action: "removed",
         previousEnabled: true,
         requestedEnabled: null,
       });
     }
   }
+
+  return changes;
+}
+
+function effectiveExecutorsMap(doc: UnifiedResourceRegistryFile) {
+  return new Map([
+    ...doc.resources
+      .filter(isLegacyExecutorEntry)
+      .map((entry) => [entry.id, projectExecutor(entry)] as const),
+    ...Object.entries(doc.executors ?? {}),
+  ]);
+}
+
+export function detectUnifiedResourceEnableChanges(
+  previous: UnifiedResourceRegistryFile,
+  next: UnifiedResourceRegistryFile,
+  registry: ResourcePluginRegistry = defaultResourcePluginRegistry,
+): PendingEnableApproval[] {
+  const prevResources = previous.resources.filter((entry) => !isLegacyExecutorEntry(entry));
+  const nextResources = next.resources.filter((entry) => !isLegacyExecutorEntry(entry));
+  const changes = [
+    ...detectPoolEnableChanges(
+      new Map(prevResources.map((entry) => [entry.id, entry])),
+      new Map(nextResources.map((entry) => [entry.id, entry])),
+      (entry) => categoryNameOfEntry(entry, registry),
+    ),
+    ...detectPoolEnableChanges(
+      effectiveExecutorsMap(previous),
+      effectiveExecutorsMap(next),
+      () => "executors",
+    ),
+  ];
 
   const prevDisabledSkills = new Set(
     Array.isArray(previous.skills)

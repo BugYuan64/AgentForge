@@ -8,7 +8,7 @@
 
 | 资产类型 | 归属目录 | 是否属于资源库 |
 | --- | --- | --- |
-| 内置技能池（Skills） | `host/skills/`、`domains/{image,video,modeling,game}/skills/{domain,styles}/` | **否**（独立 3 层技能池，共 63 个内置 Skill，受 Built-in 治理边界管控） |
+| 内置技能池（Skills） | `host/skills/`、`domains/{image,video,modeling,game}/skills/{domain,styles}/`（`.agents/skills/` 仅作宿主自动发现镜像） | **否**（独立 3 层技能池，磁盘共 **65** 个内置 `SKILL.md`，v3/v5 JSON 已登记 63 条，受 Built-in 治理边界管控） |
 | 角色章程（Role Charters） | `host/roles/`（`director.AGENTS.md`、`visual_reviewer.AGENTS.md`、`worker.AGENTS.md`） | **否**（平台角色契约） |
 | 提示词规范包 | `examples/style-packs/`（可选示例） | 只读提示词规则/画廊参考，不走二进制素材导入 |
 | 原子生产预设（Tier 1） | `domains/{video,modeling}/presets/<category>/` | **是** |

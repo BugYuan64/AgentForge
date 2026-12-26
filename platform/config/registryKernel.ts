@@ -30,6 +30,7 @@ import {
   UnifiedResourceRegistryFileSchema,
 } from "../resources/contracts.js";
 import {
+  isUnifiedResourceRegistryOverride,
   mergeUnifiedResourceRegistries,
   pluginRegistryToUnifiedResources,
   projectLegacyResourcePools,
@@ -1348,17 +1349,8 @@ export function loadRootPluginRegistry(
       ) {
         assertNoPlaintextSecrets(localRaw, "unifiedResources.local");
         const baseUnified = UnifiedResourceRegistryFileSchema.parse(raw);
-        if (
-          typeof localRaw === "object" &&
-          localRaw !== null &&
-          !Array.isArray(localRaw) &&
-          ((localRaw as Record<string, unknown>).schemaVersion === 5 ||
-            Array.isArray((localRaw as Record<string, unknown>).resources))
-        ) {
-          const mergedUnified = mergeUnifiedResourceRegistries(
-            baseUnified,
-            localRaw as Record<string, unknown>,
-          );
+        if (isUnifiedResourceRegistryOverride(localRaw)) {
+          const mergedUnified = mergeUnifiedResourceRegistries(baseUnified, localRaw);
           config = validatePluginRegistryConfig(
             unifiedResourcesToPluginRegistryConfig(mergedUnified),
             options,

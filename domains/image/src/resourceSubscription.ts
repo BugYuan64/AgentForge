@@ -17,7 +17,6 @@ export const IMAGE_DOMAIN_RESOURCES: DomainResourceSubscription = {
       ],
     },
     { allTags: [RESOURCE_CATEGORY_TAGS.asset_pack], anyTags: ["domain:image", "domain:shared"] },
-    { allTags: [RESOURCE_CATEGORY_TAGS.role_executor] },
   ],
 };
 

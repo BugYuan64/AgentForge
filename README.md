@@ -18,10 +18,10 @@
      - **Modeling**：`modeling_lead` → `blender_scene_coder`（Blender 5.3 AST + 冒烟图有界自修） / `modeling_sculta_coder`（`sculta_session(action="author_batch")`）→ `modeling_lookdev_critic`（**6 轴 `modelingScorecard`**）。
      - **Game**：`game_designer` → `game_script_coder`（`game-gdscript-logic`） / `game_scene_coder`（`game-scene-shader`）→ `game_playability_critic`（**5 轴 `gameScorecard`**，无头与图形会话严格分离）。
    - 四域评分卡拒绝 `null`/`""`/`false` 静默转 0，统一实行 `< 6/10` 硬底线阻断（任意一轴低于 6 分自动将 `approve` 降级为 `revise` 并标记 `deliveryGateStatus: "visual_review_failed"`），与统一交付门禁状态机（`delivery_approved` / `visual_review_failed` / `pending_visual_review` / `tech_qc_failed` / `stale`）全部写入交付报告。
-3. **统一单源资源池（v3 ↔ v5 互通）+ Option B 审批锁 + 63 个三层内置技能 + 45 个工作流节点**
-   - 独立顶层工作区 `resources/`（`@agentforge/resources`，`resources/registry/agentforge.resources.json` `schemaVersion: 5` 统一目录，共 **37 项资源 / 10 大类别**含 `category:role_executor`）与根 `agentforge.plugins.json`（叠加 gitignored 的 `agentforge.plugins.local.json`）通过 `platform/config/registryKernel.ts` 无损互通；各域通过 `resourceSubscription.ts` 声明式订阅，仓库默认配置保持跨平台干净无密钥。
-   - **三层内置技能池（63 个 `SKILL.md`）**：角色定位与平台指南层（`host/skills/` 7 个）、风格中立域级编排与工种层（`domains/{image,video,modeling,game}/skills/domain/` 40 个，默认严格风格中立 `styleMode: "neutral_prompt_driven"`）、以及零代码可扩展的按需风格层（`domains/{image,video,modeling,game}/skills/styles/` 16 个，`loadPolicy: on_demand`）。
-   - **Layer-1 角色执行器 + Layer-2A 14 个工具驱动 + Layer-2B 五大能力提供者 + 45 工作流节点 / 15 套 DAG 模板**：内建 5 个标准执行器插件（`codex-cli`、`claude-cli`、`agy-cli`、`builtin-api`、`deterministic-local`），以 `lastUsed`（及 Worker 并发 `allocationSet`）驱动模型与思考强度切换；14 个已适配工具驱动全部受 `enabled: boolean` + Option B 审批锁与 `registry-audit.jsonl` 审计保护；控制面提供 9 阶段 45 个工作流节点与 15 套 DAG 模板，支持 `direct_generate` / `guided_debug` 双创作模式。
+3. **统一单源资源池（v3 ↔ v5 互通）+ Option B 审批锁 + 65 个三层内置技能 + 45 个工作流节点**
+   - 独立顶层工作区 `resources/`（`@agentforge/resources`，`resources/registry/agentforge.resources.json` `schemaVersion: 5` 统一目录）与根 `agentforge.plugins.json`（叠加 gitignored 的 `agentforge.plugins.local.json`）通过 `platform/config/registryKernel.ts` 无损互通，保持 **4 个语义纯粹的顶层池**：`executors`（**单层 Layer-1 执行器池**，5 个认知算力插件）、`resources[]`（**Layer-2 资源池**，**32 项资源 / 9 大类别**，含 2A 工具驱动与 2B 能力选型，不再混放 CLI 算力）、`roles` 与 `skills`；各域通过 `resourceSubscription.ts` 声明式订阅 Layer-2 资源，仓库默认配置保持跨平台干净无密钥。
+   - **三层内置技能池（磁盘 65 个 `SKILL.md` / JSON 已登记 63 条）**：角色定位与平台指南层（`host/skills/` 7 个，其中 `videocreator-platform` 与 `brain-worker-orchestration` 逐字节镜像于 `.agents/skills/` 供宿主自动发现）、风格中立域级编排与工种层（`domains/{image,video,modeling,game}/skills/domain/` **41** 个，默认严格风格中立 `styleMode: "neutral_prompt_driven"`）、以及零代码可扩展的按需风格层（`domains/{image,video,modeling,game}/skills/styles/` **17** 个，`loadPolicy: on_demand`）。新增的 `style-pixel-cinema-hd2d` 与 `3d-webgl-html-showcase` 已落盘，待补录双 JSON 目录。
+   - **Layer-1 角色执行器 + Layer-2A 15 个工具驱动 + Layer-2B 五大能力提供者 + 45 工作流节点 / 15 套 DAG 模板**：内建 5 个标准执行器插件（`codex-cli`、`claude-cli`、`agy-cli`、`builtin-api`、`deterministic-local`），以 `lastUsed`（及 Worker 并发 `allocationSet`）驱动模型与思考强度切换；15 个已适配工具驱动（含 `matte-cutout`）全部受 `enabled: boolean` + Option B 审批锁与 `registry-audit.jsonl` 审计保护；控制面提供 9 阶段 45 个工作流节点与 15 套 DAG 模板，支持 `direct_generate` / `guided_debug` 双创作模式。
 4. **纯代码 Procedural Theater 3.0（0% 2.5D 容忍）与双轨视频/图像/3D/游戏闭环**
    - **代码视频（`code_motion`，默认轨）**：彻底物理删除旧 2.5D 静图幻灯片路径（`hybrid_plate`、`plate_animated`、`ken_burns_drift`、`LayeredParallaxScene`、`ParallaxStage` 及 Video 域重复的 `extract_parallax_layers`），全面采用 `storyBlueprint` + `worldEngineSpec` + 共享程序化世界模块 `shots/_shared/<world>.tsx` + Procedural Theater 3.0 原语（`LayeredDepthCanvas`、`ProceduralCamera2D`、`MorphPath2D`、`createProceduralTexturePattern`、`sampleGlyphParticles`、`drawParticleGlyphs`、`drawProceduralTransitionMask`、`GenerativeWorldShader`、`Procedural3DStage` 等），在 Worker 校验器与机器 QC（`code_animation_vitality` + `procedural_craft_density`）双重 0% 阻断。
    - **扩散视频（`diffusion_cinema`）**：锁定 `VisualBibleLock` → 启用图像提供者生成/导入首尾帧锚点 → 480p 草稿 → `verify_clip` → `approve_draft` → 1080p 终片晋级（`<projectDir>/diffusion/jobs.json` 跨进程原子台账）。
@@ -39,6 +39,7 @@ AgentForge/
 ├─ resources/          解耦外部资源池工作区（@agentforge/resources：ResourceAdapterPlugin 实现 + schemaVersion 5 统一资源目录 agentforge.resources.json）
 ├─ adapters/           跨领域适配器、DAG 守护进程（daemon.ts）与独立控制面 MCP（npm run mcp:control，8 工具）
 ├─ host/               跨领域平台资产（host/roles/{director,visual_reviewer,worker}.AGENTS.md + host/skills/ 4 角色核心与总控/审片技能）
+├─ .agents/            工作区级外部 Agent 自动发现目录（.agents/skills/ 为 host/skills/{videocreator-platform,brain-worker-orchestration} 的逐字节跟踪镜像）
 ├─ domains/
 │  ├─ image/           独立图像工作室（@agentforge/image：扩散/精排/非破坏编辑/多页系列/5 轴审片，8 工具，mcp:image / vc:image）
 │  ├─ video/           独立视频工作室（@agentforge/video：Procedural Theater 3.0 代码视频 + 扩散视频 + 音频母带 + 7 轴审片，15 工具，mcp:video / vc:video）
@@ -146,6 +147,6 @@ npm run test
 
 ## 文档索引
 
-- **核心架构规范（中文权威详单）**：7 个 Workspace、统一四角色闭环微内核与三要素动态特化、37 项统一资源池、63 个三层技能、60 工具 MCP 拓扑、四域闭环实现、统一交付门禁状态机与架构扩展指南见 [核心架构与系统实现规范](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
+- **核心架构规范（中文权威详单）**：7 个 Workspace、统一四角色闭环微内核与三要素动态特化、**5 项单层 L1 执行器 + 32 项 L2 资源池（9 类）**、65 个三层内置技能（JSON 已登记 63 条）、60 工具注册 MCP 拓扑、四域闭环实现、统一交付门禁状态机、过渡态技术债快照与架构扩展指南见 [核心架构与系统实现规范](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
 - **Core Platform Architecture (English Spec)**：模块边界、四角色微内核、交付门禁状态机与工程不变量见 [Core Platform Architecture](docs/platform-architecture.md)。
 - **资源入库规范**：外部资源分类、L1/L2 工艺元数据与 6 道自动化门禁见 [资源入库指南](docs/RESOURCE_INGESTION_GUIDE.md)。

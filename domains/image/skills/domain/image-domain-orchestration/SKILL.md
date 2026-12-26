@@ -26,4 +26,4 @@ The Image domain owns standalone single-image, multi-page series, precision HTML
 
 ## Subscribed resource categories
 
-- `category:image_provider`, `category:browser_capture`, `category:media_tool`, `category:role_executor`.
+- `category:image_provider`, `category:browser_capture`, `category:media_tool` (plus shared Layer-1 `executors` pool).

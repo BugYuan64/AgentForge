@@ -26,4 +26,4 @@ The Game domain owns Godot 4.x / GDScript playable vertical slices, scene archit
 
 ## Subscribed resource categories
 
-- `category:game_tool`, `category:media_tool`, `category:role_executor`.
+- `category:game_tool`, `category:media_tool` (plus shared Layer-1 `executors` pool).

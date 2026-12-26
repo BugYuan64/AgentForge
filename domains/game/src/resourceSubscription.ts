@@ -9,7 +9,6 @@ export const GAME_DOMAIN_RESOURCES: DomainResourceSubscription = {
   selectors: [
     { allTags: [RESOURCE_CATEGORY_TAGS.game_tool] },
     { allTags: [RESOURCE_CATEGORY_TAGS.asset_pack], anyTags: ["domain:game", "domain:shared"] },
-    { allTags: [RESOURCE_CATEGORY_TAGS.role_executor] },
   ],
 };
 

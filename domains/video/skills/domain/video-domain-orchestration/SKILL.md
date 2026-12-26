@@ -27,4 +27,4 @@ The Video domain owns timeline-authored code motion (`video-code`), anchor-locke
 
 ## Subscribed resource categories
 
-- `category:video_provider`, `category:image_provider`, `category:audio_tool`, `category:media_tool`, `category:browser_capture`, `category:engine_library`, `category:asset_pack`, `category:role_executor`.
+- `category:video_provider`, `category:image_provider`, `category:audio_tool`, `category:media_tool`, `category:browser_capture`, `category:code_engine`, `category:asset_pack` (plus shared Layer-1 `executors` pool).

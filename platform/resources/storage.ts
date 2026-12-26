@@ -21,6 +21,7 @@ import {
 } from "./contracts.js";
 import {
   detectUnifiedResourceEnableChanges,
+  isUnifiedResourceRegistryOverride,
   mergeUnifiedResourceRegistries,
   pluginRegistryToUnifiedResources,
   unifiedResourcesToPluginRegistryConfig,
@@ -36,7 +37,7 @@ export interface LoadedUnifiedResourceRegistry {
 }
 
 /**
- * Loads a resource registry as a canonical `schemaVersion: 5` unified `resources[]` view.
+ * Loads a resource registry as a `schemaVersion: 5` document with resource and executor pools.
  * Transparently accepts BOTH native v5 files (e.g. `resources/registry/agentforge.resources.json`)
  * and existing v2/v3/v4 `agentforge.plugins.json` files (converting losslessly in memory).
  */
@@ -65,11 +66,11 @@ export function loadUnifiedResourceRegistry(
     assertNoPlaintextSecrets(raw, "unifiedResources");
     let unified = UnifiedResourceRegistryFileSchema.parse(raw);
     if (hasLocalOverride) {
-      const localRaw = JSON.parse(
+      const localRaw: unknown = JSON.parse(
         fs.readFileSync(localOverridePath, "utf8").replace(/^\uFEFF/, ""),
-      ) as Record<string, unknown>;
+      );
       assertNoPlaintextSecrets(localRaw, "unifiedResources.local");
-      if (localRaw.schemaVersion === 5 || Array.isArray(localRaw.resources)) {
+      if (isUnifiedResourceRegistryOverride(localRaw)) {
         unified = mergeUnifiedResourceRegistries(unified, localRaw);
       }
     }

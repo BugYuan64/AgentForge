@@ -1,6 +1,100 @@
 {
   "schemaVersion": 5,
   "mode": "headless_pluggable",
+  "executors": {
+    "codex-cli": {
+      "enabled": true,
+      "kind": "codex_cli",
+      "binary": "codex",
+      "extraArgs": [],
+      "currentModel": null,
+      "currentEffort": "max",
+      "effort": "max",
+      "tier": "high",
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer",
+        "remotion_tsx",
+        "complex_3d"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer",
+        "worker"
+      ],
+      "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
+    },
+    "claude-cli": {
+      "enabled": true,
+      "kind": "claude_cli",
+      "binary": "claude",
+      "extraArgs": [],
+      "currentModel": null,
+      "currentEffort": "max",
+      "effort": "max",
+      "tier": "high",
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer",
+        "remotion_tsx"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer",
+        "worker"
+      ],
+      "notes": "Claude Code CLI adapter (per-session --model / --effort; strict Zero-MCP)."
+    },
+    "agy-cli": {
+      "enabled": true,
+      "kind": "agy_cli",
+      "binary": "agy",
+      "extraArgs": [],
+      "currentModel": null,
+      "currentEffort": "xhigh",
+      "effort": "xhigh",
+      "tier": "high",
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer",
+        "remotion_tsx"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer",
+        "worker"
+      ],
+      "notes": "Antigravity CLI multimodal adapter (per-session --model / inline Zero-MCP settings)."
+    },
+    "builtin-api": {
+      "enabled": false,
+      "kind": "builtin_api",
+      "currentModel": null,
+      "tier": "balanced",
+      "capabilities": [
+        "multimodal",
+        "director",
+        "visual_reviewer"
+      ],
+      "recommendedRoles": [
+        "director",
+        "visual_reviewer"
+      ],
+      "notes": "Optional OpenAI-compatible / Anthropic Messages HTTP API executor. Store secrets in .env and enable via Option B approval."
+    },
+    "deterministic-local": {
+      "enabled": true,
+      "kind": "deterministic_local",
+      "currentModel": "deterministic-local",
+      "model": "deterministic-local",
+      "modelFamily": "deterministic",
+      "tier": "balanced",
+      "notes": ""
+    }
+  },
   "resources": [
     {
       "id": "external-brain-image-gen",
@@ -1038,174 +1132,6 @@
         "licenseNote": "MIT (repository-authored methodology reference JSONs)"
       },
       "notes": "Optional methodology catalogs (impact-macros, camera-and-physics, safety-protocols, tension-i2v-patterns, anti-collapse, layout-skeletons, series-quotas) kept off by default so baseline prompts stay style-neutral."
-    },
-    {
-      "id": "codex-cli",
-      "name": "codex-cli (codex_cli)",
-      "adapterId": "role_executor_codex_cli",
-      "enabled": true,
-      "tags": [
-        "category:role_executor",
-        "domain:shared",
-        "transport:cli_agent",
-        "capability:multimodal"
-      ],
-      "binding": {
-        "kind": "cli_agent",
-        "command": "codex",
-        "args": [],
-        "env": {}
-      },
-      "config": {
-        "kind": "codex_cli",
-        "currentModel": null,
-        "currentEffort": "max",
-        "effort": "max",
-        "tier": "high",
-        "capabilities": [
-          "multimodal",
-          "director",
-          "visual_reviewer",
-          "remotion_tsx",
-          "complex_3d"
-        ],
-        "recommendedRoles": [
-          "director",
-          "visual_reviewer",
-          "worker"
-        ]
-      },
-      "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
-    },
-    {
-      "id": "claude-cli",
-      "name": "claude-cli (claude_cli)",
-      "adapterId": "role_executor_claude_cli",
-      "enabled": true,
-      "tags": [
-        "category:role_executor",
-        "domain:shared",
-        "transport:cli_agent",
-        "capability:multimodal"
-      ],
-      "binding": {
-        "kind": "cli_agent",
-        "command": "claude",
-        "args": [],
-        "env": {}
-      },
-      "config": {
-        "kind": "claude_cli",
-        "currentModel": null,
-        "currentEffort": "max",
-        "effort": "max",
-        "tier": "high",
-        "capabilities": [
-          "multimodal",
-          "director",
-          "visual_reviewer",
-          "remotion_tsx"
-        ],
-        "recommendedRoles": [
-          "director",
-          "visual_reviewer",
-          "worker"
-        ]
-      },
-      "notes": "Claude Code CLI adapter (per-session --model / --effort; strict Zero-MCP)."
-    },
-    {
-      "id": "agy-cli",
-      "name": "agy-cli (agy_cli)",
-      "adapterId": "role_executor_agy_cli",
-      "enabled": true,
-      "tags": [
-        "category:role_executor",
-        "domain:shared",
-        "transport:cli_agent",
-        "capability:multimodal"
-      ],
-      "binding": {
-        "kind": "cli_agent",
-        "command": "agy",
-        "args": [],
-        "env": {}
-      },
-      "config": {
-        "kind": "agy_cli",
-        "currentModel": null,
-        "currentEffort": "xhigh",
-        "effort": "xhigh",
-        "tier": "high",
-        "capabilities": [
-          "multimodal",
-          "director",
-          "visual_reviewer",
-          "remotion_tsx"
-        ],
-        "recommendedRoles": [
-          "director",
-          "visual_reviewer",
-          "worker"
-        ]
-      },
-      "notes": "Antigravity CLI multimodal adapter (per-session --model / inline Zero-MCP settings)."
-    },
-    {
-      "id": "builtin-api",
-      "name": "builtin-api (builtin_api)",
-      "adapterId": "role_executor_builtin_api",
-      "enabled": false,
-      "tags": [
-        "category:role_executor",
-        "domain:shared",
-        "transport:http_api",
-        "capability:multimodal",
-        "governance:opt_in_disabled"
-      ],
-      "binding": {
-        "kind": "http_api",
-        "env": {}
-      },
-      "config": {
-        "kind": "builtin_api",
-        "currentModel": null,
-        "tier": "balanced",
-        "capabilities": [
-          "multimodal",
-          "director",
-          "visual_reviewer"
-        ],
-        "recommendedRoles": [
-          "director",
-          "visual_reviewer"
-        ]
-      },
-      "notes": "Optional OpenAI-compatible / Anthropic Messages HTTP API executor. Store secrets in .env and enable via Option B approval."
-    },
-    {
-      "id": "deterministic-local",
-      "name": "deterministic-local (deterministic_local)",
-      "adapterId": "role_executor_deterministic_local",
-      "enabled": true,
-      "tags": [
-        "category:role_executor",
-        "domain:shared",
-        "transport:cli_agent"
-      ],
-      "binding": {
-        "kind": "cli_agent",
-        "args": [],
-        "env": {}
-      },
-      "config": {
-        "kind": "deterministic_local",
-        "currentModel": "deterministic-local",
-        "model": "deterministic-local",
-        "modelFamily": "deterministic",
-        "tier": "balanced"
-      },
-      "notes": ""
     }
   ],
   "roles": {

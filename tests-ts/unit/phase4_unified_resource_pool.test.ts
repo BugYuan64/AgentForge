@@ -54,20 +54,31 @@ afterEach(() => {
 });
 
 describe("Phase 4: Unified Single Resource Pool, Adapter Tags & Dedicated resources/ Workspace", () => {
-  it("converts v3 registry into unified v5 resources[] including role_executor, preserves independent dual ComfyUI instances, and round-trips losslessly", () => {
+  it("separates Layer-1 executors pool from Layer-2 resources[] (9 categories), preserves independent dual ComfyUI instances, and round-trips losslessly", () => {
     const loaded = loadRootPluginRegistry(repoRoot, { hydrateContext: false });
     const unified = pluginRegistryToUnifiedResources(loaded.config);
 
     expect(unified.schemaVersion).toBe(5);
     expect(unified.resources.length).toBeGreaterThanOrEqual(25);
 
-    // Layer-1 role executors folded into unified resources[] with category:role_executor
-    const executors = defaultResourcePluginRegistry.queryResources(unified.resources, {
-      allTags: [RESOURCE_CATEGORY_TAGS.role_executor],
-    });
-    expect(executors.map((e) => e.entry.id)).toEqual(
-      expect.arrayContaining(["codex-cli", "agy-cli", "claude-cli"]),
+    // Layer-1 executors live in the top-level `executors` pool (NOT folded into Layer-2 resources[])
+    expect(Object.keys(unified.executors ?? {})).toEqual(
+      expect.arrayContaining([
+        "codex-cli",
+        "agy-cli",
+        "claude-cli",
+        "builtin-api",
+        "deterministic-local",
+      ]),
     );
+    expect(unified.resources.some((r) => r.tags.includes("category:role_executor" as never))).toBe(
+      false,
+    );
+    expect(defaultResourcePluginRegistry.has("role_executor_codex_cli")).toBe(false);
+    expect(defaultResourcePluginRegistry.has("role_executor_claude_cli")).toBe(false);
+    expect(defaultResourcePluginRegistry.has("role_executor_agy_cli")).toBe(false);
+    expect(defaultResourcePluginRegistry.has("role_executor_builtin_api")).toBe(false);
+    expect(defaultResourcePluginRegistry.has("role_executor_deterministic_local")).toBe(false);
 
     // Dual ComfyUI isolation: comfyui-mcp (image) and comfyui-video-mcp (video) remain separate IDs & approvals
     const comfyImage = unified.resources.find((r) => r.id === "comfyui-mcp");
@@ -161,9 +172,9 @@ describe("Phase 4: Unified Single Resource Pool, Adapter Tags & Dedicated resour
         "chromium",
         "ffmpeg",
         "ffprobe",
-        "codex-cli",
       ]),
     );
+    expect(imageIds).not.toContain("codex-cli");
     expect(imageIds).not.toContain("blender-3d");
     expect(imageIds).not.toContain("godot");
 
@@ -385,5 +396,75 @@ describe("Phase 4: Unified Single Resource Pool, Adapter Tags & Dedicated resour
       targets: ["remotion-core"],
     });
     expect(preflight.results.find((r) => r.target === "remotion-core")?.status).not.toBe("unknown");
+
+    // 7. Top-level `executors` pool enforces Option B approval lock & local override merging
+    const execToggle = structuredClone(baseUnified);
+    execToggle.executors!["builtin-api"]!.enabled = true;
+    expect(() =>
+      saveUnifiedResourceRegistry({
+        repoRoot: tmp,
+        configPath: v5Path,
+        nextUnified: execToggle,
+        auditDir: tmp,
+      }),
+    ).toThrow(ResourceEnableApprovalError);
+    const execChanges = detectUnifiedResourceEnableChanges(baseUnified, execToggle);
+    expect(execChanges).toEqual([
+      {
+        category: "executors",
+        id: "builtin-api",
+        action: "toggled",
+        previousEnabled: false,
+        requestedEnabled: true,
+      },
+    ]);
+    const execOnlyLocalPath = path.join(tmp, "agentforge.plugins.local.json");
+    fs.writeFileSync(
+      execOnlyLocalPath,
+      JSON.stringify({ executors: { "builtin-api": { enabled: true } } }, null, 2),
+      "utf8",
+    );
+    const mergedExec = loadUnifiedResourceRegistry(tmp, {
+      configPath: v5Path,
+      hydrateContext: false,
+    }).unified;
+    expect(mergedExec.executors?.["builtin-api"]?.enabled).toBe(true);
+    const mergedRootExec = loadRootPluginRegistry(tmp, {
+      configPath: v5Path,
+      hydrateContext: false,
+    }).config;
+    expect(mergedRootExec.executors?.["builtin-api"]?.enabled).toBe(true);
+
+    // 8. Legacy v5 file with folded `category:role_executor` in resources[] auto-lifts cleanly with 0 spurious approval diff
+    const legacyV5 = {
+      schemaVersion: 5,
+      mode: "headless_pluggable",
+      roles: baseUnified.roles,
+      resources: [
+        {
+          id: "codex-cli",
+          name: "Legacy Codex",
+          adapterId: "role_executor_codex_cli",
+          enabled: true,
+          tags: ["category:role_executor", "domain:shared", "transport:cli_agent"],
+          binding: { kind: "cli_agent", command: "codex", args: [], env: {} },
+          config: { kind: "codex_cli", tier: "high" },
+          notes: "",
+        },
+      ],
+    };
+    const liftedConfig = unifiedResourcesToPluginRegistryConfig(legacyV5 as never);
+    expect(liftedConfig.executors?.["codex-cli"]?.kind).toBe("codex_cli");
+    expect(liftedConfig.executors?.["codex-cli"]?.enabled).toBe(true);
+    const hoistedNext = {
+      schemaVersion: 5,
+      mode: "headless_pluggable",
+      roles: baseUnified.roles,
+      executors: {
+        "codex-cli": { kind: "codex_cli", enabled: true, binary: "codex", tier: "high" },
+      },
+      resources: [],
+    };
+    expect(detectUnifiedResourceEnableChanges(legacyV5 as never, hoistedNext as never)).toEqual([]);
   });
 });

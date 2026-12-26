@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { RolesPluginSectionSchema, SkillPluginSchema } from "../contracts/pluginRegistry.js";
+import {
+  RegistryExecutorDefinitionSchema,
+  RolesPluginSectionSchema,
+  SkillPluginSchema,
+} from "../contracts/pluginRegistry.js";
 import type {
   ToolDriverSkillRef,
   ToolInvokeRequest,
@@ -12,7 +16,7 @@ import type {
 
 /**
  * Structured namespaced resource tag (`<namespace>:<value>`):
- * - `category:*`   (maps the 9 legacy resource categories + `role_executor`)
+ * - `category:*`   (covers the 9 Layer-2 resource categories. Layer-1 executors live in the top-level `executors` pool.)
  * - `capability:*` (fine-grained capability matched by ResourceSetRegistry / WorkflowNodes)
  * - `domain:*`     (owner or applicable domain: image | video | modeling | game | shared)
  * - `transport:*`  (carrier kind: binary | script_runtime | companion_mcp | cli_agent | http_api | external_brain | npm_package | fs_pack)
@@ -37,7 +41,6 @@ export const RESOURCE_CATEGORY_TAGS = {
   game_tool: "category:game_tool",
   code_engine: "category:code_engine",
   asset_pack: "category:asset_pack",
-  role_executor: "category:role_executor",
 } as const satisfies Record<string, ResourceTag>;
 
 export type ResourceCategoryName = keyof typeof RESOURCE_CATEGORY_TAGS;
@@ -146,6 +149,7 @@ export type UnifiedSkillsSection = z.infer<typeof UnifiedSkillsSectionSchema>;
 export const UnifiedResourceRegistryFileSchema = z.object({
   schemaVersion: z.literal(5),
   mode: z.literal("headless_pluggable").default("headless_pluggable"),
+  executors: z.record(z.string().min(1).max(80), RegistryExecutorDefinitionSchema).optional(),
   resources: z.array(ResourcePoolEntrySchema).default([]),
   roles: RolesPluginSectionSchema.optional(),
   skills: UnifiedSkillsSectionSchema.optional(),

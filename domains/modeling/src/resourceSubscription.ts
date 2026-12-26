@@ -13,7 +13,6 @@ export const MODELING_DOMAIN_RESOURCES: DomainResourceSubscription = {
       allTags: [RESOURCE_CATEGORY_TAGS.asset_pack],
       anyTags: ["domain:modeling", "domain:shared"],
     },
-    { allTags: [RESOURCE_CATEGORY_TAGS.role_executor] },
   ],
 };
 

@@ -33,4 +33,4 @@ The Modeling domain owns parametric CAD, sculptural and organic 3D scene authori
 
 ## Subscribed Resource Categories
 
-- `category:modeling_tool`, `category:media_tool`, `category:asset_pack`, `category:role_executor`.
+- `category:modeling_tool`, `category:media_tool`, `category:asset_pack` (plus shared Layer-1 `executors` pool).

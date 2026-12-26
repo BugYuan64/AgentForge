@@ -247,7 +247,6 @@ export function legacyPoolKeyToTagQuery(
     gameTools: RESOURCE_CATEGORY_TAGS.game_tool,
     engines: RESOURCE_CATEGORY_TAGS.code_engine,
     assetPacks: RESOURCE_CATEGORY_TAGS.asset_pack,
-    executors: RESOURCE_CATEGORY_TAGS.role_executor,
   };
   const categoryTag = categoryMap[poolKey];
   if (!categoryTag) return undefined;

@@ -228,42 +228,6 @@ export const PROVIDER_AND_EXECUTOR_ADAPTERS: readonly ResourceAdapterPlugin[] = 
     canonicalTags: [RESOURCE_CATEGORY_TAGS.video_provider, "transport:cli_agent"],
   }),
 
-  // Layer-1 Role Executors folded into unified resources[] pool
-  makeSimpleAdapter({
-    adapterId: "role_executor_codex_cli",
-    name: "Codex CLI Role Executor Adapter",
-    bindingKind: "cli_agent",
-    defaultCommand: "codex",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.role_executor, "capability:multimodal", "capability:code_worker", "transport:cli_agent"],
-  }),
-  makeSimpleAdapter({
-    adapterId: "role_executor_agy_cli",
-    name: "Antigravity CLI Role Executor Adapter",
-    bindingKind: "cli_agent",
-    defaultCommand: "agy",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.role_executor, "capability:multimodal", "capability:code_worker", "transport:cli_agent"],
-  }),
-  makeSimpleAdapter({
-    adapterId: "role_executor_claude_cli",
-    name: "Claude Code CLI Role Executor Adapter",
-    bindingKind: "cli_agent",
-    defaultCommand: "claude",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.role_executor, "capability:multimodal", "capability:code_worker", "transport:cli_agent"],
-  }),
-  makeSimpleAdapter({
-    adapterId: "role_executor_builtin_api",
-    name: "Built-in OpenAI-Compatible API Role Executor Adapter",
-    bindingKind: "http_api",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.role_executor, "capability:code_worker", "transport:http_api"],
-  }),
-  makeSimpleAdapter({
-    adapterId: "role_executor_deterministic_local",
-    name: "Deterministic Local Role Executor Adapter",
-    bindingKind: "cli_agent",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.role_executor, "capability:code_worker", "transport:cli_agent"],
-    alwaysReadyDetail: "In-process deterministic local role executor (zero external dependencies).",
-  }),
-
   // Code engines & filesystem asset packs
   makeSimpleAdapter({
     adapterId: "code_engine_pkg",
