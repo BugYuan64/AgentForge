@@ -1,70 +1,71 @@
-# AgentForge / VideoCreator 项目当前架构与功能实现文档
+# AgentForge / VideoCreator 核心架构与系统实现规范
 
-> 本文档基于仓库当前源码实况完整同步，记录 **AgentForge（VideoCreator）** 的系统定位、7 个 NPM Workspaces 分层边界、7 个 MCP Server（60 工具 / 13 资源）与 4 套 0-Token CLI、平台微内核与统一四角色闭环架构（`Brain` / `Director` / `Visual Reviewer` / `Worker`）、解耦统一资源池（`resources/` v5）、四大独立创作域实现（`image` / `video` / `modeling` / `game`）、四域统一评分卡与双轨验收门禁，以及 63 个三层内置技能体系。
+> 本文档为 **AgentForge（VideoCreator）** 项目的**核心架构权威规范**，完整定义系统的分层依赖边界（7 个 NPM Workspaces）、入口接入拓扑（7 个 MCP Server / 60 工具 / 13 资源 / 4 套 0-Token CLI）、**统一四角色闭环微内核与三要素动态特化模型**、正交 Layer-1 执行器层、统一资源池（v3 ↔ v5）与三层技能体系（63 个内置 Skill）、控制面与数据一致性机制、四大独立创作域闭环实现（`image` / `video` / `modeling` / `game`）、四域统一评分卡与交付门禁状态机，以及标准架构扩展规范。
 >
 > **技术栈基线**：Node.js `>= 22.0.0`（内置 `node:sqlite`）、TypeScript 5.9、Biome 2.6、Vitest 5.1、MCP SDK 1.32、Zod 3.25、Remotion 4.0.549、React 19、Three.js 0.187、Playwright-core 1.66。
 
 ---
 
-## 1. 定位与核心设计原则
+## 1. 系统定位与六条核心架构公理
 
-**AgentForge / VideoCreator** 是一个**面向外部 AI Agent 的无头多领域创意编排平台（Headless Multi-Domain External-Agent Creative Orchestration Platform）**，覆盖四大完全独立的创作域：
-1. **图像域（`domains/image`）**：扩散生图、HTML/CSS/SVG 精排、非破坏性编辑（含视差分层/抠图/拼图）、多页系列与 5 轴视觉审片。
-2. **视频域（`domains/video`）**：纯代码 Procedural Theater 3.0 叙事与音乐视频（`code_motion`，0% 2.5D 容忍）、锚点锁定扩散视频（`diffusion_cinema`）、音频母带/歌词同步与 7 轴视觉审片（含 `narrativeArc`）。
-3. **3D 建模域（`domains/modeling`）**：程序化 GLB、Blender 5.3+ 写渲分离并行、外部进程隔离 GPL `sculta-mcp`、PBR 贴图嵌入与 6 轴视觉审片。
-4. **游戏域（`domains/game`）**：Godot 4.x / GDScript 非破坏脚手架、GDScript/场景着色器并行编码、无头与图形双轨验证、5 轴视觉审片与版本匹配发布导出。
+**AgentForge / VideoCreator** 是一个**面向外部 AI Agent 的无头多领域创意编排平台（Headless Multi-Domain External-Agent Creative Orchestration Platform）**，面向四个完全独立解耦的创作域：
 
-系统遵循六条核心工程原则：
+1. **图像域（`domains/image`）**：多源生图台账、HTML/CSS/SVG 精排与并行编码、9 种非破坏性图像编辑（含独立视差分层/抠图/拼图）、多页系列管理与 5 轴视觉审片。
+2. **视频域（`domains/video`）**：纯代码 **Procedural Theater 3.0** 叙事与音乐视频（`code_motion`，0% 2.5D 静态幻灯片容忍）、锚点锁定扩散视频（`diffusion_cinema`）、音频母带/歌词同步、非破坏性剪辑与 7 轴视觉审片（含 `narrativeArc`）。
+3. **3D 建模域（`domains/modeling`）**：程序化 GLB、Blender 5.3+ 写渲分离并行编码、外部进程隔离 GPL `sculta-mcp` 参数化建模与脚本并行编码、PBR 贴图嵌入与 6 轴视觉审片。
+4. **游戏域（`domains/game`）**：Godot 4.x / GDScript 非破坏脚手架、GDScript 逻辑与 TSCN/Shader 场景双工种并行编码、无头与图形双轨验证、5 轴视觉审片与版本匹配发布导出。
 
-1. **无内置大脑（External-Brain Only）**：平台不包含内置 LLM 对话大脑，全部用户交互、Option B 审批、方案确认门禁与最终验收由外部主脑 Agent（Antigravity / Claude Code / Codex / Cursor 等）经极薄 Gateway MCP、独立域 MCP、控制面 MCP 或 0-Token CLI 驱动。
-2. **四域独立 + 零依赖内核 + 解耦资源池**：`platform/`（`@agentforge/core`）不依赖 `domains/*` 或 `resources/*`；`resources/`（`@agentforge/resources`）与 `gateway/`（`@agentforge/gateway`）不依赖 `domains/*`；`domains/{image,video,modeling,game}` 相互零源码依赖，跨领域资产流转只通过不可变 CAS 产物或 SHA-256 校验的 `agentforge.handoff.v1` 交接包完成。
-3. **三大内置角色统一闭环微内核 + 薄适配器 + 实例级 Skill 注入**：`Director`、`Visual Reviewer`、`Worker` 均收敛到同一套零领域逻辑闭环内核（`platform/roles/shared/roleKernel.ts` + `bundleAssembler.ts`），彻底取消全局静态 `roles.workers.slots` 硬编码；各域通过**薄适配器 + `<baseRole>:<instance>` Skill 路由 + 只读 Context 载荷 + 硬产物校验器**动态切换不同专业角色实例。
-4. **默认风格中立 + 6 维清晰度入口门禁 + 一阶段强制确认**：默认 `styleMode: "neutral_prompt_driven"` 不注入任何预设审美皮肤；风格技能按需挂在 `domains/{image,video,modeling,game}/skills/styles/`（`loadPolicy: on_demand`），支持零代码扩展；任何新创意启动均经一阶段 3–4 差异化方案与 `roleExecutionRoster` 展示并等待用户显式选稿（除非用户明确豁免）。
-5. **统一单源资源治理与 Option B 审批锁**：所有外部工具、扩散模型、伴生 MCP、技能与执行器均受 `enabled: boolean` 门控；未经用户显式确认（`userApprovedEnableToggle: true` + `approvalNote`）禁止开启或变更启用状态，每次获批变更落盘至 `registry-audit.jsonl`。
-6. **仓外用户目录强隔离（`projectDir`）+ 0% 2.5D 纯代码门禁 + 双闭环交付门**：所有项目、构建缓存（含 Remotion `.cache/bundles` / `.cache/segments`）与成品强制隔离在仓库之外的用户绝对目录；代码视频物理删除一切 2.5D 静图幻灯片路径；四域均实行“确定性机器 QC + 独立异构多模态评分卡（任一轴 `< 6/10` 阻断 `approve`）”双闭环交付。
+全仓遵守六条不可打破的核心架构公理：
+
+1. **无内置大脑（External-Brain Only）**：平台不内置 LLM 对话大脑；用户交互、一阶段方案选稿门禁、Option B 资源启用审批与最终交付验收全部由外部主脑 Agent（Antigravity / Claude Code / Codex / Cursor 等）驱动。
+2. **四域零耦合 + 零依赖微内核 + 解耦资源池**：`platform/`（`@agentforge/core`）对 `domains/*`、`resources/*`、`adapters/` 零依赖；`resources/`（`@agentforge/resources`）与 `gateway/`（`@agentforge/gateway`）对 `domains/*` 零依赖；四大创作域之间零源码交叉导入，跨领域资产流转只经不可变 CAS 产物库或 SHA-256 校验的 `agentforge.handoff.v1` 交接包。
+3. **统一四角色闭环微内核 + 三要素动态实例特化**：`Director`、`Visual Reviewer`、`Worker` 全部收敛到零领域逻辑的单一闭环执行内核（[roleKernel.ts](../platform/roles/shared/roleKernel.ts)）与唯一隔离装配器（[bundleAssembler.ts](../platform/roles/shared/bundleAssembler.ts)），配合外部大脑门禁端口 `BrainGatePort` 构成四角色体系。各域不再维护重型重复调度器或全局静态 `roles.workers.slots`，而是通过**薄适配器 + ① Skill（软约束）+ ② Context 载荷（视野）+ ③ 产物契约与硬校验器（硬约束 + 有界自修）**动态特化不同专业实例。
+4. **默认风格中立 + 6 维入口清晰度门禁 + 一阶段强制确认**：默认 `styleMode: "neutral_prompt_driven"` 不注入任何预设审美模板；风格皮肤全部作为按需技能存放在 `domains/{image,video,modeling,game}/skills/styles/`（`loadPolicy: on_demand`），支持零代码扩展；新创意启动须产出 3–4 差异化方案与 `roleExecutionRoster` 并经用户显式选稿确认（除非用户明确豁免）。
+5. **统一单源资源治理与 Option B 审批锁**：全部外部工具、生图/生视频提供者、伴生 MCP、技能与执行器均受 `enabled: boolean` 门控；启用或变更必须显式传入 `userApprovedEnableToggle: true` 与 `approvalNote`，并写入 `registry-audit.jsonl` 审计日志，运行时对禁用资源严格抛出 `ResourceDisabledError`、绝不静默降级。
+6. **仓外用户目录强隔离（`projectDir`）+ 0% 2.5D 纯代码门禁 + 双闭环交付门**：一切项目状态、构建缓存（含 Remotion `.cache/bundles` / `.cache/segments`）与成品严禁写入平台仓库，强制落入用户绝对路径 `projectDir`；视频域纯代码轨物理清零一切 2.5D 静图幻灯片路径；四域统一执行“机器确定性 QC + 独立异构多模态评分卡（任一轴 `< 6/10` 强制阻断 `approve`）”双闭环交付。
 
 ---
 
-## 2. 总体分层架构与模块依赖边界
+## 2. 系统总体分层架构与强依赖边界（7 Workspaces）
 
-### 2.1 分层架构总览
+### 2.1 分层拓扑总图
 
 ```mermaid
 flowchart TB
     Brain["External AI Brain (Antigravity / Claude Code / Codex / Cursor)"]
 
     subgraph Entry["接入与路由层 (7 MCP Servers · 60 Tools · 13 Resources · 4 CLIs)"]
-        GW["gateway/ · @agentforge/gateway<br/>极薄 4 工具 MCP 路由 (<=800 tok)"]
+        GW["gateway/ · @agentforge/gateway<br/>极薄 4 工具 MCP 路由 (<=800 tok · 10min TTL)"]
         CTRL["adapters/controlMcp.ts<br/>跨领域控制面 MCP (8 工具 / 3 资源)"]
         DCLI["4 套独立 0-Token Domain CLIs<br/>vc:image / vc:video(media) / vc:modeling / vc:game"]
     end
 
-    subgraph Kernel["平台零依赖微内核 (platform/ · @agentforge/core)"]
-        KCORE["core/<br/>PlatformStore (17 SQLite 表) · CAS 产物库<br/>handoff.v1 · WorkspaceRegistry · projectRoots"]
-        KROLES["roles/ (统一四角色微内核)<br/>BrainGatePort · DirectorRolePort · VisualReviewerRolePort · WorkerPoolRolePort<br/>roleKernel.ts (executePlatformRoleTask) · bundleAssembler.ts"]
-        KEXEC["executors/ (正交 Layer-1 执行器)<br/>codex_cli · agy_cli · claude_cli · builtin_api · deterministic_local<br/>Zero-MCP 隔离 · 熔断器 · 进程树清理 · 目录 diff 审计"]
-        KORCH["orchestration/ & prompt/ & skills/ & resources/<br/>DagScheduler · ResourceSetRegistry · 22 WorkflowNodes · 6 维提示词方法论<br/>SkillResolver (&lt;baseRole&gt;:&lt;instance&gt;) · 统一资源池引擎 (v3↔v5)"]
+    subgraph Kernel["零领域依赖平台微内核 (platform/ · @agentforge/core)"]
+        KCORE["core/<br/>PlatformStore (17 SQLite 表) · CAS (8 状态)<br/>handoff.v1 · WorkspaceRegistry · projectRoots"]
+        KROLES["roles/ (统一四角色闭环微内核)<br/>BrainGatePort · DirectorRolePort · VisualReviewerRolePort · WorkerPoolRolePort<br/>roleKernel.ts (executePlatformRoleTask) · bundleAssembler.ts"]
+        KEXEC["executors/ (正交 Layer-1 执行器层)<br/>codex_cli · agy_cli · claude_cli · builtin_api · deterministic_local<br/>Zero-MCP 隔离 · 熔断器 · 进程树清理 · 目录 diff 写审计"]
+        KORCH["orchestration/ · prompt/ · skills/ · resources/<br/>DagScheduler · ResourceSetRegistry · 45 WorkflowNodes · 15 DAG Templates<br/>6 维提示词方法论 · SkillResolver (&lt;baseRole&gt;:&lt;instance&gt;) · 统一资源池 (v3↔v5)"]
     end
 
     subgraph ResPool["解耦外部资源池 (resources/ · @agentforge/resources)"]
-        RCAT["agentforge.resources.json (schemaVersion 5 · 37 资源)<br/>ResourceAdapterPlugin + 权威 canonicalTags"]
+        RCAT["agentforge.resources.json (schemaVersion 5 · 37 资源 / 10 类)<br/>ResourceAdapterPlugin + 权威 canonicalTags"]
     end
 
-    subgraph Domains["四大独立领域子项目 (相互零源码依赖)"]
-        IMG["domains/image/ (@agentforge/image)<br/>Image MCP (8 工具 / 2 资源)<br/>imageWorkers · imageEdit(含视差分层) · 5 轴 imageScorecard"]
-        VID["domains/video/ (@agentforge/video)<br/>Video MCP (15 工具 / 4 资源)<br/>Procedural Theater 3.0 (0% 2.5D) · Diffusion · videoWorkers · 7 轴 aestheticScorecard"]
-        MOD["domains/modeling/ (@agentforge/modeling)<br/>Modeling MCP (11 工具 / 2 资源)<br/>Blender 5.3 · Sculta(隔离进程) · blenderWorker/scultaWorker · 6 轴 modelingScorecard"]
-        GAME["domains/game/ (@agentforge/game)<br/>Game MCP (10 工具 / 2 资源)<br/>Godot 4.x · gameWorkers · 双轨验证 · 5 轴 gameScorecard"]
+    subgraph Domains["四大独立创作域 (相互零源码依赖)"]
+        IMG["domains/image/ (@agentforge/image)<br/>Image MCP (8 工具 / 2 资源) · 11 Skills<br/>imageWorkers · imageEdit(含视差分层) · 5 轴 imageScorecard"]
+        VID["domains/video/ (@agentforge/video)<br/>Video MCP (15 工具 / 4 资源) · 23 Skills<br/>Procedural Theater 3.0 (0% 2.5D) · Diffusion · videoWorkers · 7 轴 aestheticScorecard"]
+        MOD["domains/modeling/ (@agentforge/modeling)<br/>Modeling MCP (11 工具 / 2 资源) · 14 Skills<br/>Blender 5.3 · Sculta(进程隔离) · blenderWorker/scultaWorker · 6 轴 modelingScorecard"]
+        GAME["domains/game/ (@agentforge/game)<br/>Game MCP (10 工具 / 2 资源) · 8 Skills<br/>Godot 4.x · gameWorkers · 双轨验证 · 5 轴 gameScorecard"]
     end
 
     Brain --> GW
     Brain --> CTRL
     Brain --> DCLI
-    GW -.懒加载/热复用子进程.-> IMG
-    GW -.懒加载/热复用子进程.-> VID
-    GW -.懒加载/热复用子进程.-> MOD
-    GW -.懒加载/热复用子进程.-> GAME
-    GW -.懒加载/热复用子进程.-> CTRL
+    GW -.懒启动/热保活子进程.-> IMG
+    GW -.懒启动/热保活子进程.-> VID
+    GW -.懒启动/热保活子进程.-> MOD
+    GW -.懒启动/热保活子进程.-> GAME
+    GW -.懒启动/热保活子进程.-> CTRL
     CTRL --> Kernel
     IMG --> Kernel
     VID --> Kernel
@@ -81,156 +82,220 @@ flowchart TB
     IMG -.handoff.v1 / CAS.-> GAME
 ```
 
-### 2.2 7 个 NPM Workspaces 与目录职责
+### 2.2 7 个 NPM Workspaces 与配套目录职责
 
-仓库根 [package.json](../package.json) 声明 7 个 npm workspace，配合 `adapters/`、`host/`、`examples/` 组成完整工程：
+仓库根 [package.json](../package.json) 声明 7 个 Workspace，与 `adapters/`、`host/`、`examples/` 构成完整工程布局：
 
-| 目录 / 包名 | 职责定位 | 关键依赖与边界约束 |
+| 目录 / 包名 | 职责定位 | 强制依赖边界 |
 | --- | --- | --- |
-| `platform/` (`@agentforge/core`) | 零领域依赖微内核：SQLite `PlatformStore`、CAS、`handoff.v1`、DAG 调度、工作区原子提交、**统一四角色微内核 (`platform/roles/`)**、**Layer-1 执行器 (`platform/executors/`)**、**统一资源池引擎 (`platform/resources/`)**、单源注册表内核 (`registryKernel.ts`)、Layer-2A/2B 插件契约、核心驱动（`ffmpeg` / `ffprobe` / `chromium`）、`SkillResolver`、提示词方法论与控制面/Worker MCP 原语 | 严禁引用 `domains/*`、`resources/*`、`adapters/`、`presets/`、`video/`、`studio/` 或 `StoryboardSchema` |
-| `resources/` (`@agentforge/resources`) | 解耦外部资源池工作区：具体 `ResourceAdapterPlugin` 实现（托管传输/二进制探针与权威 `canonicalTags`）以及规范 `schemaVersion: 5` 统一目录（[agentforge.resources.json](../resources/registry/agentforge.resources.json)，共 37 项资源，折叠 9 大功能池 + `category:role_executor`） | 零导入 `domains/*`、`adapters/`、`gateway/` |
+| `platform/` (`@agentforge/core`) | 平台零领域依赖微内核：SQLite `PlatformStore`、CAS、`handoff.v1`、DAG 调度、候选工作区原子提交、**统一四角色微内核 (`platform/roles/`)**、**Layer-1 执行器 (`platform/executors/`)**、**统一资源池引擎 (`platform/resources/`)**、单源注册表内核 (`registryKernel.ts`)、Layer-2A/2B 插件契约、核心驱动（`ffmpeg`/`ffprobe`/`chromium`）、`SkillResolver`、提示词方法论与 Scoped Worker MCP | 严禁导入 `domains/*`、`resources/*`、`adapters/`、`presets/`、`video/`、`studio/` 或 `StoryboardSchema`；严禁 `fs.linkSync`/`fs.promises.link` |
+| `resources/` (`@agentforge/resources`) | 解耦外部资源池工作区：具体 `ResourceAdapterPlugin`（托管二进制/传输探针与权威 `canonicalTags`）与规范 `schemaVersion: 5` 统一目录（[agentforge.resources.json](../resources/registry/agentforge.resources.json)，37 项资源） | 零导入 `domains/*`、`adapters/`、`gateway/` |
 | `gateway/` (`@agentforge/gateway`) | 极薄 4 工具 MCP 路由器；懒启动并热保活 `image`/`video`(`media`)/`modeling`/`game`/`control`，10 分钟空闲 TTL 自动回收，原生透传内联 PNG `ImageContent`，进程内直读受禁用门控保护的 `SKILL.md` | 零导入 `domains/*`、`host/`、`adapters/` |
-| `adapters/` | 跨领域组装层：`createDefaultPlatformRuntime`、独立控制面 MCP（`controlMcp.ts`）与后台脱离式协调守护进程（`daemon.ts`） | 装配四域适配器与五大提供者注册表，不反向泄漏域内部注册表 |
-| `domains/image/` (`@agentforge/image`) | 独立图像工作室：多源生图台账与幂等缓存、HTML/CSS/SVG 与模板精排（`imageWorkers.ts` / `image_template_coder`）、非破坏性图像编辑（含独立保留的 `extract_parallax_layers`、抠图、裁剪、拼图、对比）、多页系列、机器 QC、5 轴 `imageScorecard` 审片、交付报告与 `handoff.v1` | 零依赖 `video`/`modeling`/`game`；11 个域内 Skill（`domain/` + `styles/`） |
-| `domains/video/` (`@agentforge/video`) | 独立视频工作室：`video-code/`（Remotion + Procedural Theater 3.0 + 0% 2.5D 门禁）、`video-diffusion/`（480p 草稿→核验→1080p 终片）、`videoWorkers.ts`（`video_world_architect`/`video_shot_coder`/`video_template_filler`）、非破坏性剪辑、音频母带与歌词同步、7 轴 `aestheticScorecard`（含 `narrativeArc`）与 23 个域内 Skill | 零依赖 `image`/`modeling`/`game`；物理清除 2.5D 与重复 `extract_parallax_layers` |
-| `domains/modeling/` (`@agentforge/modeling`) | 独立 3D 建模工作室：程序化 GLB、Blender 5.3+ 统一 AST/冒烟校验与并行编码（`blenderWorker.ts`）、外部进程隔离 GPL `sculta-mcp` 与 `scultaWorker.ts`（`modeling_sculta_coder`）、PBR 贴图、`assetPacks` 预设、6 轴 `modelingScorecard` 审片与 14 个域内 Skill | 零依赖 `image`/`video`/`game`；GPL `sculta-mcp` 严格外部 OS 进程隔离 |
-| `domains/game/` (`@agentforge/game`) | 独立游戏工作室：`GameEngineRegistry`、Godot 4.x 工作区驱动、`gameWorkers.ts`（`game_script_coder` / `game_scene_coder`）、GDScript 沙箱、无头与图形双轨验证、5 轴 `gameScorecard` 审片、切片门禁、发布导出与 8 个域内 Skill | 零依赖 `image`/`video`/`modeling`；单工作区单引擎锁定 |
-| `host/` | 平台级资产：`host/roles/{director,visual_reviewer,worker}.AGENTS.md` 章程 + `host/skills/`（4 角色定位核心 Skill + 3 份跨领域平台/审片/编排指南，共 7 个） | 纳入内置技能发现 |
-| `examples/style-packs/` | 可选方法论参考目录（`cinematic-motion/` 与 `static-visual/`） | **默认不自动加载**；风格技能均位于各域 `skills/styles/` |
+| `adapters/` | 跨领域组装层：`createDefaultPlatformRuntime`（[adapters/index.ts](../adapters/index.ts)）、独立控制面 MCP（[controlMcp.ts](../adapters/controlMcp.ts)）与后台脱离式协调守护进程（[daemon.ts](../adapters/daemon.ts)） | 装配四域适配器与五大能力提供者注册表 |
+| `domains/image/` (`@agentforge/image`) | 独立图像工作室：多源生图台账与幂等缓存、HTML/CSS/SVG 精排与 `imageWorkers.ts` 并行编码、9 种非破坏性编辑（含独立保留的 `extract_parallax_layers`）、多页系列、机器 QC、5 轴 `imageScorecard` 审片、交付报告与 `handoff.v1` | 零依赖 `video`/`modeling`/`game`；11 个域内 Skill（6 `domain/` + 5 `styles/`） |
+| `domains/video/` (`@agentforge/video`) | 独立视频工作室：`video-code/`（Remotion + Procedural Theater 3.0 + 0% 2.5D 硬门禁）、`video-diffusion/`（480p 草稿→核验→1080p 终片）、`videoWorkers.ts`、非破坏性剪辑、音频母带与歌词同步、7 轴 `aestheticScorecard`（含 `narrativeArc`）与交付报告 | 零依赖 `image`/`modeling`/`game`；23 个域内 Skill（19 `domain/` + 4 `styles/`）；已物理清除 2.5D 及重复 `extract_parallax_layers` |
+| `domains/modeling/` (`@agentforge/modeling`) | 独立 3D 建模工作室：程序化 GLB、Blender 5.3+ 写渲分离并行（`blenderWorker.ts`）、外部进程隔离 GPL `sculta-mcp` 与 `scultaWorker.ts`、PBR 贴图、`assetPacks` 预设、6 轴 `modelingScorecard` 审片与交付报告 | 零依赖 `image`/`video`/`game`；14 个域内 Skill（9 `domain/` + 5 `styles/`）；GPL `sculta-mcp` 严格进程隔离 |
+| `domains/game/` (`@agentforge/game`) | 独立游戏工作室：`GameEngineRegistry`、Godot 4.x 工作区驱动、`gameWorkers.ts`、GDScript/TSCN/Shader 沙箱、无头与图形双轨验证、5 轴 `gameScorecard` 审片、切片门禁与发布导出 | 零依赖 `image`/`video`/`modeling`；8 个域内 Skill（6 `domain/` + 2 `styles/`）；单工作区单引擎锁定 |
+| `host/` | 平台通用资产：`host/roles/{director,visual_reviewer,worker}.AGENTS.md` 三角色默认章程 + `host/skills/`（4 角色定位核心 + 3 跨领域指南，共 7 个） | 纳入平台内置技能发现 |
+| `examples/style-packs/` | 可选方法论参考目录（`cinematic-motion/` 与 `static-visual/`） | 默认不加载；所有风格皮肤统一位于各域 `skills/styles/` |
 
-### 2.3 自动化依赖边界守卫
-
-[platform_boundary.test.ts](../tests-ts/unit/platform_boundary.test.ts) 在单测中自动强制守卫：
-- `platform/` 严禁引用 `domains/*`、`resources/*`、`adapters/`、`presets/`、`video/`、`studio/` 或 `StoryboardSchema`，严禁 `fs.linkSync`/`fs.promises.link`。
-- `resources/` 与 `gateway/` 严禁静态导入 `domains/*`、`adapters/`（`gateway/` 亦严禁导入 `host/`）。
-- 四大域 `domains/{image,video,modeling,game}/src` 相互零源码依赖，且严禁硬编码跨领域工具路径（跨领域调用统一经 `ToolDriverRegistry`、`CAS` 或 `agentforge.handoff.v1`）。
-- 历史单体入口（`host/mcp`、`domains/video/src/video-code/mcp` 等）保持物理清除状态。
+> **自动化依赖边界守卫**：[tests-ts/unit/platform_boundary.test.ts](../tests-ts/unit/platform_boundary.test.ts) 在每次测试运行时静态扫描全仓导入图，强制验证 `platform/`、`resources/`、`gateway/` 与四大域之间的单向零循环依赖边界，并确保历史单体入口（`host/mcp`、`domains/video/src/video-code/mcp` 等）永久清零。
 
 ---
 
-## 3. 入口接入面：7 个 MCP Server、60 工具、13 资源与 4 套独立 CLI
+## 3. 统一四角色闭环微内核（核心架构支柱）
 
-### 3.1 7 个 MCP Server 拓扑总表
+Platform 将创意生产中的所有智能体活动抽象为 **4 个职责正交的角色端口**（[platform/contracts/roles.ts](../platform/contracts/roles.ts)），其中 3 个内置执行角色（`Director`、`Visual Reviewer`、`Worker`）共享**同一套闭环执行内核与隔离包装配器**，彻底消除域逻辑泄漏与重复调度代码。
 
-| MCP Server | 启动命令 / 入口 | 工具数 | 资源数 | 职责与特性 |
-| --- | --- | ---: | ---: | --- |
-| **`agentforge-gateway`** | `npm run mcp:gateway` ([gateway/src/server.ts](../gateway/src/server.ts)) | **4** | 代理全部 | 推荐唯一全局挂载（<=800 tok）；懒启动并热复用 `image`/`video`(`media`)/`modeling`/`game`/`control`，10 分钟空闲 TTL 回收，支持内联 PNG 直出与进程内直读 Skill |
-| **`agentforge-control`** | `npm run mcp:control` ([adapters/controlMcp.ts](../adapters/controlMcp.ts)) | **8** | **3** | 跨领域 DAG 计划、创作项目、脱离式守护运行、CAS 产物验收、工作区乐观锁补丁、Director/Visual Reviewer 调度、源码指纹漂移检测与预检 |
-| **`agentforge-worker`** | [platform/mcp/workerCli.ts](../platform/mcp/workerCli.ts) | **4** | **0** | 任务级受限 Worker MCP，启动时硬绑定 `{project, plan, task, attempt, stagingDir, allowedInputs}`，杜绝越权读写 |
-| **`agentforge-image`** | `npm run mcp:image` ([domains/image/src/mcp/server.ts](../domains/image/src/mcp/server.ts)) | **8** | **2** | 独立图像生图/批生图/导入、HTML/模板精排与 `image_template_coder` 并行编码、9 种非破坏性编辑（含 `extract_parallax_layers`）、多页系列、机器 QC、5 轴视觉审片与 `handoff.v1` |
-| **`agentforge-video`** | `npm run mcp:video` / `mcp:media` ([domains/video/src/mcp/server.ts](../domains/video/src/mcp/server.ts)) | **15** | **4** | Procedural Theater 3.0 代码视频（0% 2.5D）、扩散视频、音频母带/歌词、非破坏性剪辑、参考图对照、预览/终渲（保活 Remotion Bundle）、严格 QC、7 轴视觉审片与视频 Worker |
-| **`agentforge-modeling`** | `npm run mcp:modeling` ([domains/modeling/src/mcp/server.ts](../domains/modeling/src/mcp/server.ts)) | **11** | **2** | 程序化/Blender 5.3/Sculta 建模、PBR 嵌入、Blender/Sculta 并行编码、棚拍/转台/批渲、6 轴视觉审片、`modeling_project` 生命周期与 `handoff.v1` |
-| **`agentforge-game`** | `npm run mcp:game` ([domains/game/src/mcp/server.ts](../domains/game/src/mcp/server.ts)) | **10** | **2** | Godot 4.x 脚手架、GDScript 沙箱补丁与并行编码、多资产导入、无头/图形双轨验证、5 轴视觉审片、切片门禁、导出、交付报告与安全清理 |
+### 3.1 四角色强类型端口总览
 
-**合计**：**7 个 MCP Server · 60 个唯一工具 · 13 个 `videocreator://*` 资源**。
+| 角色端口 | 核心源码 | 并发约束 | 核心职责与安全边界 |
+| --- | --- | --- | --- |
+| **`BrainGatePort`** | [platform/roles/brain/gatePort.ts](../platform/roles/brain/gatePort.ts) | 外部主脑驱动 | 统一裁决 4 类治理门禁：Phase 1 提案选稿确认（`evaluateProposalGate`）、双创作模式停审门禁（`evaluateCreationMode`）、Option B 资源启用审批（`evaluateEnableApproval`）与最终成品验收（`evaluateDeliverableAcceptance`） |
+| **`DirectorRolePort`** | [platform/roles/director/dispatcher.ts](../platform/roles/director/dispatcher.ts) + [profileRegistry.ts](../platform/roles/director/profileRegistry.ts) | `maxConcurrency: 1`（`singleInstanceLock.ts` 串行互斥） | Zero-MCP 单实例策划/细化/规划/分镜，经 `DomainDirectorProfile` 路由域级实例、产出规范化、结构化硬校验与有界自修；输出 `proposals.json` / `refined-spec.json` / `plan-draft.json` / `storyboard.json` |
+| **`WorkerPoolRolePort`** | [platform/roles/worker/poolDispatcher.ts](../platform/roles/worker/poolDispatcher.ts) + [slotRegistry.ts](../platform/roles/worker/slotRegistry.ts) | 按实例动态并发（1 ~ N，由 `lastUsed.allocationSet` 分配槽位） | Zero-MCP 并行生产池；彻底取消全局静态 `roles.workers.slots` 硬编码，由各域动态注册实例槽位并通过薄适配器传入 `contextFiles`、`designatedSkills`、`toolDriverIds`、`RoleTaskValidator` |
+| **`VisualReviewerRolePort`** | [platform/roles/visual-reviewer/dispatcher.ts](../platform/roles/visual-reviewer/dispatcher.ts) + [profileRegistry.ts](../platform/roles/visual-reviewer/profileRegistry.ts) | `maxConcurrency: 1`（多模态硬门禁 + 异构模型家族提示） | Zero-MCP 独立多模态审片；通过 `DomainReviewProfile` 挂载域级上下文与 `REF_*`/`CAND_*` 视觉证据，强校验各域结构化评分卡、执行 `< 6/10` 阻断降级；非多模态执行器（`deterministic-local`）严禁签发 `approve` |
 
-### 3.2 各 Server 工具与资源清单
+### 3.2 单一闭环执行内核与三要素动态实例特化模型
 
-- **Gateway（4 工具）**：`domain_discover`（`list|inspect|evict`）、`domain_call`（路由 `image|video|media|modeling|game|control`）、`domain_resource`、`domain_skill`（支持 `tier` 与 `matchBrief`）。
-- **Control Plane（8 工具 + 3 资源）**：`platform_capabilities`、`creation_project`、`plan_manage`（含 `resolve_gate`/`list_workflow_nodes`/`configure_workflow_nodes`/`dispatch_director`/`import_plan_draft`）、`run_control`（含 `dispatch_visual_review`）、`artifact_manage`、`patch_submit`、`get_server_info`、`preflight_check`；资源：`videocreator://platform-capabilities`、`videocreator://workflow-nodes`、`videocreator://plan-templates`。
-- **Scoped Worker（4 工具）**：`worker_get_task_contract`、`worker_read_input_artifact`、`worker_stage_output`、`worker_submit_result`。
-- **Image Studio（8 工具 + 2 资源）**：`image_env`、`image_catalog`、`image_project`、`image_ideation`、`image_prompt`、`image_generate`（`generate|batch_generate|import|render_html|render_template|author_batch`）、`image_edit`（`crop|upscale|fit_aspect|trim_border|remove_background|composite|extract_parallax_layers|contact_sheet|compare`）、`image_qc_and_handoff`（`inspect_tokens|verify_qc|visual_review|submit_review|approve_asset|export_handoff|import_handoff`）；资源：`videocreator://skills`、`videocreator://image-capabilities`。
-- **Video Studio（15 工具 + 4 资源）**：`media_env`、`media_catalog`、`media_project`、`media_ideation`、`prompt_manage`、`storyboard_manage`、`shot_code`、`asset_manage`、`audio_manage`、`reference_manage`、`web_capture`、`media_produce`、`render_media`、`qc_and_report`、`worker_and_handoff`；资源：`videocreator://skills`、`videocreator://asset-packs`、`videocreator://resource-library`、`videocreator://tts-voices`。
-- **Modeling Studio（11 工具 + 2 资源）**：`modeling_env`、`modeling_catalog`、`modeling_ideation`、`modeling_prompt`、`generate_glb`、`sculta_session`（`list_tools|eval|inspect|export|tx|author_batch`）、`apply_material`、`inspect_glb`（`glb|info|mesh_budget|sculta_verify|verify_blender_script|preview_sheet|verify_preview_receipt|qc|show_qc|visual_review`）、`render_studio_still`（`still|author_scene|author_batch|render_scene|turntable|convert|render_batch`）、`modeling_project`、`handoff_bundle`；资源：`videocreator://skills`、`videocreator://modeling-presets`。
-- **Game Studio（10 工具 + 2 资源）**：`game_env`、`game_skills`、`game_ideation`、`game_prompt`、`godot_scaffold`、`godot_author`（`patch|author_batch`）、`godot_import_asset`、`godot_verify`（`workspace_lint|headless_check|visual_capture|capture_sheet|batch_check|export_readiness|visual_review|approve_slice|list_jobs|job_status|cancel_job`）、`godot_export`（`export_preset_upsert|export_release|export_debug|build_report|show_report|cleanup`）、`handoff_bundle`；资源：`videocreator://skills`、`videocreator://game-capabilities`。
-
-### 3.3 独立 CLI 工具面
-
-| 命令 | 入口文件 | 功能说明 |
-| --- | --- | --- |
-| `npm run vc:image --` | [domains/image/src/cli.ts](../domains/image/src/cli.ts) | 与 Image MCP 8 工具 1:1 JSON 对等（0 全局 MCP Token） |
-| `npm run vc:video --` (`vc:media`) | [domains/video/src/cli.ts](../domains/video/src/cli.ts) | 与 Video MCP 15 工具 1:1 JSON 对等 |
-| `npm run vc:modeling --` | [domains/modeling/src/cli.ts](../domains/modeling/src/cli.ts) | 与 Modeling MCP 11 工具 1:1 JSON 对等 |
-| `npm run vc:game --` | [domains/game/src/cli.ts](../domains/game/src/cli.ts) | 与 Game MCP 10 工具 1:1 JSON 对等 |
-| `npm run doctor` | [domains/video/src/video-code/cli.ts](../domains/video/src/video-code/cli.ts) | 环境依赖体检（Node >=22、FFmpeg、FFprobe、Chromium、SQLite 及可选工具） |
-| `npm run validate:presets` | [domains/video/src/shared/resourceValidator.ts](../domains/video/src/shared/resourceValidator.ts) | 6 道资源入库门禁校验 |
-| `npm run benchmark` | [domains/video/src/video-code/eval/runner.ts](../domains/video/src/video-code/eval/runner.ts) | 多类场景基准回归评估 |
-
----
-
-## 4. 平台微内核（`platform/`）与统一四角色闭环实现
-
-### 4.1 统一四角色微内核（`platform/roles/`）与三要素动态特化
-
-平台将三大内置执行角色（`Director`、`Visual Reviewer`、`Worker`）全部收敛到零领域逻辑微内核，并与外部大脑门禁端口 `BrainGatePort` 共同构成四角色体系：
-
-- **单一闭环执行内核**：[platform/roles/shared/roleKernel.ts](../platform/roles/shared/roleKernel.ts) 提供 `executePlatformRoleTask<TTask, TArtifact>`，统一执行：
-  1. `1 + maxRepairAttempts` 有界尝试循环；
-  2. 每轮执行成功后自动调用硬产物校验器（`validator.validate`）；
-  3. 校验不通过时将阻断问题列表、修复提示（`repairPromptHint`）及可选视觉证据附件（`repairAttachments`）回流到下一轮 prompt；
-  4. 零域内硬编码分支。
-- **单一隔离包装配器**：[platform/roles/shared/bundleAssembler.ts](../platform/roles/shared/bundleAssembler.ts) 统一为 `Director`、`Visual Reviewer`、`Worker` 组装 `AGENTS.md`（默认对应 `host/roles/{director,visual_reviewer,worker}.AGENTS.md`）、`TASK_BRIEF.md`、`context/*`（支持 `inline` 与只读 `copy`）、经视觉优化预处理的 `attachments/*`（`REF_*` / `CAND_*`）、`skills/*` 与空 `mcp-config.json`。
-- **全角色 `<baseRole>:<instance>` Skill 路由**：[platform/skills/resolver.ts](../platform/skills/resolver.ts) 支持对四类角色按 `baseRole:instance`（如 `director:video_story_ideator`、`worker:video_world_architect`、`visual_reviewer:video_story_critic`）精确匹配 `SKILL.md` 的 `targetRoles`（并自动兼容通用基角色 `director` / `worker` / `visual_reviewer`）。
-- **四角色 × 四域完整映射矩阵**：
-
-| 域 | Director 实例（`roles.director`） | Worker 实例（薄适配器 + 硬校验器） | Visual Reviewer 实例（`roles.visualReviewer`） | 结构化评分卡（任一轴 `< 6` 阻断） |
-| --- | --- | --- | --- | --- |
-| **Video** | `video_story_ideator`（ideation）<br/>`video_storyboard_architect`（refine/plan/storyboard） | `video_world_architect`（并发 1，`shots/_shared/<world>.tsx`）<br/>`video_shot_coder`（并行，0% 2.5D + 工艺密度 + `tsc`）<br/>`video_template_filler`（模板 props JSON） | `video_story_critic`（code_motion）<br/>`video_diffusion_critic`（diffusion） | **7 轴 `aestheticScorecard`**<br/>`openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, **`narrativeArc`** |
-| **Image** | `image_art_director` | `image_template_coder`（自包含 HTML/CSS/SVG，禁外网脚本/样式） | `image_critic` | **5 轴 `imageScorecard`**<br/>`framingAspect`, `typographyAccuracy`, `materialLighting`, `seriesContinuity`, `cutoutCleanliness` |
-| **Modeling** | `modeling_lead` | `blender_scene_coder`（Blender 5.3 AST + 640×360 冒烟自修）<br/>`modeling_sculta_coder`（Sculta 参数化脚本，经 `sculta_session(author_batch)`） | `modeling_lookdev_critic` | **6 轴 `modelingScorecard`**<br/>`geometryCraft`, `referenceFidelity`, `opticalSharpness`, `materialLighting`, `groundingCleanEdges`, `deliveryParity` |
-| **Game** | `game_designer` | `game_script_coder`（`game-gdscript-logic` + GDScript 沙箱）<br/>`game_scene_coder`（`game-scene-shader` + TSCN/Shader 沙箱） | `game_playability_critic` | **5 轴 `gameScorecard`**<br/>`figureGroundReadability`, `hudSafeZones`, `hitboxAlignment`, `stateClarity`, `visualCohesion` |
-
-### 4.2 正交 Layer-1 角色执行器层（`platform/executors/`）
-
-- 5 个内置执行器适配器（`codex_cli`、`agy_cli`、`claude_cli`、`builtin_api`、`deterministic_local`）+ 可扩展 `RoleExecutorRegistry`，统一走 [runner.ts](../platform/executors/runner.ts) `runRoleExecutor`：
-  - 单次会话 CLI 参数传递模型与思考强度（绝不篡改宿主机默认配置）；统一实现 `listModels()` + `validateModel()`（含 `supportedEfforts`）；
-  - 通过 `{image,media,modeling,game}_env` 或 `platform_capabilities` 的 `list_models` / `switch_model`（4 种作用域：`executor` / `role_candidate` / `role_last_used` / `worker_allocation_set`）先实测探针、通过后立即原子落盘至 `agentforge.plugins.local.json`；
-  - 全局配置彻底移除静态 `roles.workers.slots` 硬编码，保留读取历史 `.local.json` 向后兼容；`roles.director` 与 `roles.visualReviewer` 记录单元素 `lastUsed`，`roles.workers` 记录并发 `lastUsed.allocationSet` 驱动槽位池；
-  - Zero-MCP 隔离（Codex 自动同步 `$CODEX_HOME/agentforge-worker.config.toml`，Claude 使用 `--strict-mcp-config --no-session-persistence --permission-mode dontAsk`，Agy 使用 `--sandbox` + 只读拒绝列表）、`sanitizeWorkerEnv` 凭据脱敏、`buildSafeSpawnInvocation` Windows `.cmd` 安全封装、`terminateProcessTree` 进程树清理、`WorkerCircuitBreaker` 熔断器与目录 diff 写边界审计。
-
-### 4.3 存储、CAS、DAG、提示词方法论与统一资源池
-
-- **`PlatformStore` & `ArtifactRegistry` & `WorkspaceRegistry`（`platform/core/`）**：17 张 SQLite 表（`control-plane.sqlite`，WAL 模式）、不可变 CAS 产物库（8 种状态）、`agentforge.handoff.v1` SHA-256 跨领域交接包、候选工作区原子提交与崩溃恢复、`projectRoots.ts` 仓外路径强守卫。
-- **DAG 调度与工作流节点（`platform/orchestration/`）**：脱离式守护进程 `adapters/daemon.ts`、`ResourceSetRegistry`（五大 Layer-2B 提供者注册表对称投影真实 `requiredTools` 与 `enabled` 状态）、22 个工作流节点（支持 `direct_generate` 与 `guided_debug` 双创作模式）与跨领域 DAG 模板。
-- **风格中立提示词工程（`platform/prompt/`）**：6 维清晰度入口评估（`direct_refine` / `guided_ideation` / `open_ideation`）、零截断 `userIntentAnchor` + `immutable` 编译保护、跨引擎 `executionTokens` 与 15 类静态 Linter 规则。
-- **统一资源池与 63 个三层内置技能（`platform/resources/` + `resources/` + `platform/skills/`）**：
-  - `resources/registry/agentforge.resources.json`（`schemaVersion: 5`，37 项资源，适配器权威 `canonicalTags`）与根 `agentforge.plugins.json`（`schemaVersion: 3`）无损互通，四域经 `resourceSubscription.ts` 声明式订阅；
-  - **14 个 Layer-2A 5 要素 `ToolDriverPlugin`**（`ffmpeg`, `ffprobe`, `chromium`, `blender-3d`, `sculta-mcp`, `godot`, `godot-export-templates`, `manim`, `edge-tts`, `kokoro-local`, `openai-tts`, `asr-whisper`, `imagemagick`, `sox`）与 3 个已剔除默认池的诚实未适配 L0 空壳（`playwright-mcp`, `yt-dlp`, `python-audio`）；
-  - **63 个内置 3 层技能**：`host/skills/`（7 个：4 角色核心 + 3 跨领域指南）、`domains/image/skills/`（11 个）、`domains/video/skills/`（23 个，含 `video-story-architecture`、`procedural-world-craft`）、`domains/modeling/skills/`（14 个）、`domains/game/skills/`（8 个，含 `game-gdscript-logic`、`game-scene-shader`）。
-
----
-
-## 5. 四大独立领域子项目闭环实现详情
-
-### 5.1 图像域（`domains/image/`）
-- **生成与精排闭环**：支持 `external-brain-image-gen`、`agy-image`、`codex-image`、`comfyui-mcp` 等多源生图，内置 `ImageJobLedger`（`jobs/image-jobs.json`）、幂等缓存、失败切换、角色隔离 `references[]` 与 `fitMode` 尺寸对齐；精排支持 `render_html`、`render_template` 与 `author_batch`（薄适配器 `imageWorkers.ts` 驱动 `image_template_coder` 输出自包含 HTML/CSS/SVG 并有界自修）。
-- **非破坏性编辑与多页系列**：保留独立完整的 9 种图像编辑动作（含 `extract_parallax_layers`、`remove_background`、`trim_border`、`fit_aspect`、`composite`、`contact_sheet`、`compare`），全部带 `derivedFromAssetId` / `editOperation` 血缘；内置 `series_upsert` / `series_bind_page` 多页一致管理。
-- **验收与交付闭环**：`verify_qc` 确定性检查像素/尺寸/黑边/Alpha/哈希；`visual_review` 挂载 `context/image-review-brief.json` 经 `image_critic` 评 5 轴 `imageScorecard`；`submit_review` 同步执行 `< 6` 底线降级；`build_report` 输出带 `latestImageScorecard` 与 `deliveryGateStatus`（`delivery_approved` / `visual_review_failed` / `pending_visual_review` / `tech_qc_failed`）的 JSON + Markdown 报告。
-
-### 5.2 视频域（`domains/video/`）
-- **纯代码叙事轨道（`code_motion` · Procedural Theater 3.0 · 0% 2.5D 容忍）**：
-  - 物理清除所有旧 2.5D 静图幻灯片路径（`hybrid_plate`、`plate_animated`、`ken_burns_drift`、`LayeredParallaxScene`、`ParallaxStage`、旧 2.5D 配方与 Video 域重复的 `extract_parallax_layers`）。
-  - 新增故事与世界契约（`StoryBlueprintSchema`、`WorldEngineSpecSchema`、`ShotNarrativeSpecSchema`）与 Procedural Theater 3.0 原语（[proceduralTheater.tsx](../domains/video/src/video-code/remotion/primitives/proceduralTheater.tsx)：`createProceduralTexturePattern`、`sampleGlyphParticles`、`drawParticleGlyphs`、`LayeredDepthCanvas`、`drawProceduralTransitionMask`、`MorphPath2D`、`ProceduralCamera2D`），修复 WebGL/Three.js 逐帧重建、分段缓存键缺漏（升级 `version: 3`）与转场方向/接缝中点抽帧三项引擎缺陷。
-  - 薄适配器 [videoWorkers.ts](../domains/video/src/videoWorkers.ts) 经 `worker_and_handoff` 驱动 `video_world_architect`（并发 1，写 `shots/_shared/<world>.tsx`）→ `video_shot_coder`（并行写 `shots/<id>.tsx`，挂载 `context/storyboard.snapshot.json` + `context/shared/*`，硬校验 0% 2.5D、程序化工艺密度、AST 沙箱与进程内 `tsc`，最多 2 轮有界自修）→ `video_template_filler`。
-- **扩散视频轨道（`diffusion_cinema`）**：`VisualBibleLock` → 首尾帧锚点 → 480p 草稿 → `verify_clip`（冻帧/突变/频闪/锚点偏移检测）→ `approve_draft` → 1080p 终片晋级与 `diffusion/jobs.json` 跨进程台账。
-- **渲染、严苛 QC 与 7 轴审片闭环**：支持分段缓存、禁用 Webpack 持久化缓存防磁盘膨胀、非破坏性素材剪辑（`trim_video` / `crop_image` / `slice_audio` / `extract_frame` / `speed_ramp_video` / `concat_clips` / `color_match`）、双遍 EBU R128 响度母带与歌词同步；`verify_qc(includeTripleSheets=true, strictDelivery=true)` 强制检验精确帧数、`code_animation_vitality`（0% 2.5D 阻断）、`procedural_craft_density`（程序化工艺密度阻断）与 4 张审片拼图；`visual_review` 挂载 `context/story-review-brief.json` 经 `video_story_critic` 评 **7 轴 `aestheticScorecard`（含 `narrativeArc`）**，全 7 轴共同参与 `minAxisScore`、`meanScore`、`passedFloor` 与 `ReportBuilder` 的 `deliveryGateStatus` 裁决。
-
-### 5.3 3D 建模域（`domains/modeling/`）
-- **多引擎建模与双工种 Worker**：支持 `builtin-procedural`、`blender-bpy`（Blender 5.3+ 合成器/EEVEE/Cycles 兼容层）与 `sculta-parametric`（外部进程隔离 GPL `sculta-mcp`）；单镜与批量 `blenderWorker.ts` 均已收口到统一 `executePlatformRoleTask` / `DefaultWorkerPoolRolePort` 闭环内核（AST + 640×360 冒烟帧自修），并新增 [scultaWorker.ts](../domains/modeling/src/scultaWorker.ts) 通过 `sculta_session(action="author_batch")` 落地 `modeling_sculta_coder` 工种闭环。
-- **验收与交付闭环**：`inspect_glb` 覆盖二进制 GLB 2.0 校验、网格预算、Blender Python AST 检验、`qc` 与 `visual_review`（挂载 `compiled-modeling-spec.json` + `modeling-review-context.json`，经 `modeling_lookdev_critic` 评 **6 轴 `modelingScorecard`** 并阻断 `< 6` 分）；`buildModelingReport` 汇总 `modelingScorecard`、`deliveryGateStatus` 与全量 SHA-256 证据清单。
-
-### 5.4 游戏域（`domains/game/`）
-- **引擎隔离与双工种 Worker**：`GameEngineRegistry` 锁定单工作区单一引擎并级联阻断禁用引擎及其导出模板；[gameWorkers.ts](../domains/game/src/shared/gameWorkers.ts) 经 `godot_author(action="author_batch")` 驱动 `game_script_coder`（`game-gdscript-logic` + `game-godot-4`）与 `game_scene_coder`（`game-scene-shader` + `game-godot-4`），配合 `toolDriverIds: ["godot"]`、GDScript/TSCN/Shader 沙箱硬校验与原子回滚。
-- **双轨验证、5 轴审片与发布门禁**：`workspace_lint`、`headless_check`（Dummy 渲染器）与真实图形会话 `visual_capture`/`capture_sheet` 严格分离（无图形会话诚实返回 `unavailable`，绝不伪报 `passed`）；`godot_verify(check="visual_review")` 自动挂载 `prompts/game-design-manifest.json` + `game-review-context.json`，经 `game_playability_critic` 评 **5 轴 `gameScorecard`** 并落盘至 `reviews.json`；`buildGameReport` 汇总 `gameScorecard`、`deliveryGateStatus` 与 SHA-256 防篡改验证。
-
----
-
-## 6. 端到端闭环工作流
+平台所有内置角色任务（无论 `Director`、`Visual Reviewer` 还是任意域的 `Worker`）均通过同一条 **“隔离装配 → 执行 → 硬校验 → 有界自修”** 闭环流水线运行：
 
 ```mermaid
 flowchart LR
-    U["用户需求与素材<br/>(强制仓外 projectDir)"] --> P1["1. 策划与一阶段确认<br/>Director (&lt;domain&gt; 实例)<br/>3–4 差异化方案 + roleExecutionRoster -> Brain 停审选稿"]
-    P1 --> P2["2. 提示词深化与共享底座<br/>expand_contract -> evaluate>=60 -> compile<br/>storyBlueprint/worldEngineSpec / visualBible / game-design-manifest"]
-    P2 --> P3["3. 薄适配器并行编码 + 有界自修<br/>Unified WorkerPoolRolePort + roleKernel.ts<br/>实例 Skill + 只读 Context + 硬校验器 (0% 2.5D/HTML/AST/GDScript)"]
-    P3 --> P4["4. 串行终渲 / 实机采图 + 机器 QC<br/>gpu_render 互斥锁 · 严格帧数/工艺密度/GLB/Headless+Capture"]
-    P4 --> P5["5. 独立异构多模态终审与交付<br/>Visual Reviewer (&lt;domain&gt; 实例)<br/>四域 7/6/5/5 轴评分卡 (>=6) -> delivery_approved 报告 & cleanup"]
+    Adapter["域内薄适配器 / RoleProfile<br/>(domains/*/src/roleProfiles.ts & *Workers.ts)"] --> Inputs
+
+    subgraph Inputs["三要素动态特化输入"]
+        S1["① Skill 软约束<br/>&lt;baseRole&gt;:&lt;instance&gt; 路由<br/>角色核心 + 域工种 + 按需风格"]
+        S2["② Context 视野载荷<br/>只读 context/* (inline/copy)<br/>+ 预处理 attachments/REF_* & CAND_*"]
+        S3["③ 产物契约与硬校验器<br/>RoleTaskValidator&lt;TTask, TArtifact&gt;<br/>+ 产物 Schema / AST / 冒烟 / 评分卡"]
+    end
+
+    Inputs --> ASM["assembleWorkerBundle<br/>(platform/roles/shared/bundleAssembler.ts)<br/>AGENTS.md · TASK_BRIEF.md · context/ · skills/ · 空 mcp-config.json"]
+    ASM --> KERNEL["executePlatformRoleTask&lt;TTask, TArtifact&gt;<br/>(platform/roles/shared/roleKernel.ts · 1 + maxRepairAttempts)"]
+    KERNEL --> EXEC["Layer-1 Executor (Zero-MCP)<br/>codex_cli / agy_cli / claude_cli / builtin_api / deterministic_local<br/>+ 进程树清理 + 写边界目录 diff 审计"]
+    EXEC --> VAL{"RoleTaskValidator<br/>硬产物校验"}
+    VAL -- "通过 (ok: true)" --> OUT["返回强类型 Artifact<br/>由域薄适配器原子回写项目/持久化"]
+    VAL -- "拒绝 (ok: false, attempt &lt; max)" --> FB["自动拼装 Repair Prompt<br/>blockingIssues + repairPromptHint + repairAttachments"]
+    FB --> KERNEL
+    VAL -- "拒绝 (attempt == max)" --> FAIL["返回结构化失败与全量 blockingIssues<br/>零脏写入项目目录"]
 ```
+
+**三要素职责清晰解耦**：
+1. **① Skill（软约束 · 怎么做才好）**：由 [platform/skills/resolver.ts](../platform/skills/resolver.ts) 按 `<baseRole>:<instance>` 精准解析 3 层内置技能（角色核心 `always_for_role` + 域级工种 `auto_on_domain_task` + 按需风格 `on_demand`），写入沙箱 `skills/` 目录并在 `TASK_BRIEF.md` 中声明优先级（用户显式指令 > 域约束 > 风格皮肤）。
+2. **② Context 载荷（视野边界 · 能看到什么）**：由 [bundleAssembler.ts](../platform/roles/shared/bundleAssembler.ts) 经 `RoleContextFileValue`（`inline` 文本或只读 `copy` 文件）与 [imageAttachmentPrep.ts](../platform/roles/shared/imageAttachmentPrep.ts) 投喂，配合默认角色章程（[host/roles/director.AGENTS.md](../host/roles/director.AGENTS.md)、[host/roles/visual_reviewer.AGENTS.md](../host/roles/visual_reviewer.AGENTS.md)、[host/roles/worker.AGENTS.md](../host/roles/worker.AGENTS.md)）与空 `mcp-config.json`，实现只读上下文、授权路径写隔离（`allowedWritePrefixes: ["output"]`）和零宿主机记忆/凭据泄漏。
+3. **③ 产物契约 + Validator（硬约束 · 交什么、错了打回）**：由 [roleKernel.ts](../platform/roles/shared/roleKernel.ts) 的 `executePlatformRoleTask` 在每轮执行后同步调用 `validator.validate`。未达标时把精确 `blockingIssues`、可操作 `repairPromptHint` 与新增视觉证物（如 Blender 冒烟渲染图 `repairAttachments`）回流到下一轮自修；全程校验通过后才由域薄适配器原子落盘至用户项目目录。
+
+### 3.3 四角色 × 四域动态实例与统一评分卡全景矩阵
+
+| 域 | Director 实例（5 个） | Worker 实例（8 个，薄适配器 + 硬校验器） | Visual Reviewer 实例（5 个） | 结构化评分卡（任一轴 `< 6/10` 阻断 `approve`） |
+| --- | --- | --- | --- | --- |
+| **Video** | `video_story_ideator`（ideation）<br/>`video_storyboard_architect`（refine / plan / storyboard） | `video_world_architect`（并发 1 → `shots/_shared/<world>.tsx`）<br/>`video_shot_coder`（并行 → `shots/<id>.tsx`，0% 2.5D + 工艺密度 + AST + `tsc`）<br/>`video_template_filler`（`props-patch.json`） | `video_story_critic`（code_motion）<br/>`video_diffusion_critic`（diffusion） | **7 轴 `aestheticScorecard`**<br/>`openingHook` · `compositionDepth` · `identityCohesion` · `motionBeatEnergy` · `typographyIntegration` · `lightingFinish` · **`narrativeArc`** |
+| **Image** | `image_art_director` | `image_template_coder`（自包含 HTML/CSS/SVG → `output/template.html`，禁止外网 `<script>`/`<link>`） | `image_critic` | **5 轴 `imageScorecard`**<br/>`framingAspect` · `typographyAccuracy` · `materialLighting` · `seriesContinuity` · `cutoutCleanliness` |
+| **Modeling** | `modeling_lead` | `blender_scene_coder`（`output/scene.py`，Blender 5.3 AST + 可选 640×360 冒烟帧自修）<br/>`modeling_sculta_coder`（`output/<model>.sculta`，Sculta 静态语法与防注入校验） | `modeling_lookdev_critic` | **6 轴 `modelingScorecard`**<br/>`geometryCraft` · `referenceFidelity` · `opticalSharpness` · `materialLighting` · `groundingCleanEdges` · `deliveryParity` |
+| **Game** | `game_designer` | `game_script_coder`（`game-gdscript-logic` + `game-godot-4`，GDScript 2.0 沙箱校验）<br/>`game_scene_coder`（`game-scene-shader` + `game-godot-4`，TSCN/Shader 沙箱校验） | `game_playability_critic` | **5 轴 `gameScorecard`**<br/>`figureGroundReadability` · `hudSafeZones` · `hitboxAlignment` · `stateClarity` · `visualCohesion` |
+
+> **评分卡数值强校验铁律**：四域 `normalize*Scorecard` 均拒绝 `null`、`""`、`false`、`NaN` 等伪数值静默转为 `0`，缺轴或类型非法直接触发 `roleKernel.ts` 有界自修；评分合法但任意一轴 `< 6/10` 时，`evaluateDomainVerdict` 自动将 `"approve"` 降级为 `"revise"`、注入 `blocking` 缺陷并回写 `affectedTargetIds`。
+
+### 3.4 正交 Layer-1 角色执行器层（`platform/executors/`）
+
+- **5 个内置标准执行器插件**：`codex-cli`（`codex_cli`）、`claude-cli`（`claude_cli`）、`agy-cli`（`agy_cli`）、`builtin-api`（`builtin_api`，默认 `enabled: false`）、`deterministic-local`（`deterministic_local`），统一注册于 `RoleExecutorRegistry` 并折叠进统一资源池 `category:role_executor`。
+- **统一运行底座（[runner.ts](../platform/executors/runner.ts) `runRoleExecutor`）**：
+  - 按次会话 CLI 参数透传模型与思考强度（`supportedEfforts`；Codex 通过 `--effort` 传入，多模态附件经 `-i` 直挂并禁用重复 `view_image`），绝不污染宿主机全局 CLI 配置；
+  - **按沙箱模式分级的 Zero-MCP 隔离（`read-only` vs `workspace-write`，[isolation.ts](../platform/executors/isolation.ts)）**：
+    - `codex_cli` 自动同步 `$CODEX_HOME/agentforge-worker.config.toml`（禁用全部用户 MCP/插件与记忆，按 `read-only` / `workspace-write` 隔离执行）；
+    - `claude_cli` 使用 `--strict-mcp-config --no-session-persistence --disable-slash-commands --permission-mode dontAsk`，多模态模式下保留 `Read`，仅在 `workspace-write` 时按需开放 `Write`/`Edit` 并全程禁用 `Bash`/`WebFetch`/`WebSearch`；
+    - `agy_cli` 使用 `--sandbox --disable-slash-commands` + `allowNonWorkspaceAccess: false`，全程拒绝 `command(*)`/`read_url(*)`/`execute_url(*)`/`mcp(*)`，在 `workspace-write` 下启用 `--mode accept-edits` 放开工作区写文件，在 `read-only` 下连同 `write_file(*)` 一并拒绝；
+  - **自适应静默看门狗、结构化尝试轨迹与进度透出（[runner.ts](../platform/executors/runner.ts) + [roleProgress.ts](../platform/roles/shared/roleProgress.ts) + `RoleAttemptTraceEntry`）**：`resolveEffectiveIdleTimeoutSec` 对非流式深思 CLI（`codex_cli`/`agy_cli` 在 `high`/`xhigh`/`max`/`ultra` 强度下）自动按墙钟超时比例扩展空闲预算、防止深思阶段误杀，同时对流式 CLI（`claude_cli`）保持快速卡死检测；支持按次尝试落盘 JSONL 流式日志（`logs/attempt-<n>-<executor>.jsonl`，记录 `agentforge.runner.start` / `idle_timeout` / `wall_timeout`）并通过 `stderr` 输出不污染 `stdout` JSON 协议的紧凑进度事件；配合 `buildSafeSpawnInvocation` Windows `.cmd` 安全封装、`sanitizeWorkerEnv` 凭据脱敏、`terminateProcessTree` 跨平台进程树清理、`WorkerCircuitBreaker` 熔断器与目录 diff 写边界审计（[audit.ts](../platform/executors/audit.ts)）。
+- **无权重偏好模型切换与并发槽位（[modelSwitch.ts](../platform/roles/shared/modelSwitch.ts) + [slotConfig.ts](../platform/roles/shared/slotConfig.ts)）**：
+  - `roles.director` 与 `roles.visualReviewer` 记录单元素 `lastUsed`；`roles.workers` 记录并发 `lastUsed.allocationSet` 直接驱动槽位池（无任何平台拍脑袋权重）；
+  - 经 `platform_capabilities` 或 `{image,media,modeling,game}_env` 执行 `list_models` / `switch_model`（4 种作用域：`executor` / `role_candidate` / `role_last_used` / `worker_allocation_set`），先实测探针验证模型可用性，通过后原子落盘至 `agentforge.plugins.local.json`。
+  - 审片阶段自动检测主脑/Worker 与 Visual Reviewer 的模型家族，当同源时发出异构审查建议（Heterogeneous Review Advisory）。
 
 ---
 
-## 7. 架构演进里程碑（已完成）
+## 4. 统一资源池（v3 ↔ v5）、双层插件体系与三层技能架构
 
-1. **单源注册表内核与安全治理（Registry v3 → 统一资源池 v5）**：`platform/resources/` + 独立 `resources/` 工作区实现 `schemaVersion: 5` 统一目录（37 资源 + 权威 `canonicalTags`）与 `agentforge.plugins.json` v3 双向无损互通；全面落实 Option B 启用审批锁与 `registry-audit.jsonl` 审计。
-2. **四域独立拆解（新增独立 `domains/image/`，原 `domains/media/` 规范为 `domains/video/`）**：确立 7 个 NPM Workspaces、7 个 MCP Server（60 工具 / 13 资源）与 4 套 0-Token CLI，由自动化依赖守卫锁死零交叉导入边界。
-3. **三大内置平台角色统一微内核与 63 个三层 Skill 闭环**：统一 `executePlatformRoleTask` + `assembleWorkerBundle` + `<baseRole>:<instance>` 路由，消除 `platform/` 内域泄漏与全局静态 `roles.workers.slots` 耦合；补齐四域薄适配器、4 个新工种 Skill（`video-story-architecture`、`procedural-world-craft`、`game-gdscript-logic`、`game-scene-shader`）、`host/roles/worker.AGENTS.md` 章程以及四域结构化评分卡（7/6/5/5 轴）与交付报告全链路闭环。
-4. **Video 纯代码 Procedural Theater 3.0 升级与 2.5D 物理清零**：物理移除 `hybrid_plate`/`plate_animated`/`ken_burns_drift`/`LayeredParallaxScene`/`ParallaxStage` 及 Video 重复的 `extract_parallax_layers`；修复 WebGL/Three.js 逐帧重建、分段缓存键与转场接缝三项引擎缺陷，并通过真实端到端纯代码叙事 MV 回归验证（`Director` → `video_world_architect` → 4 并发 `video_shot_coder` → 1080p 渲染 → 19/19 严格 QC 0% 2.5D → 异构 `agy-cli` 7 轴审片 `approve`）。
+### 4.1 解耦统一资源池与单源注册表内核
+
+- **双版本无损互通**：独立顶层工作区 `resources/` 维护规范 `schemaVersion: 5` 统一目录（[resources/registry/agentforge.resources.json](../resources/registry/agentforge.resources.json)，共 **37 项资源**，每项由对应 `ResourceAdapterPlugin` 拥有权威 `canonicalTags`），与根目录 `agentforge.plugins.json`（叠加 gitignored 的 `agentforge.plugins.local.json`，`schemaVersion: 3`）经 [platform/config/registryKernel.ts](../platform/config/registryKernel.ts) 无损双向投影。
+- **37 项统一资源分布（10 大类别）**：
+  - `category:image_provider`（5）、`category:video_provider`（3）、`category:modeling_tool`（2）、`category:browser_capture`（1）、`category:audio_tool`（5）、`category:media_tool`（5）、`category:game_tool`（2）、`category:code_engine`（5）、`category:asset_pack`（4）、`category:role_executor`（5）。
+- **声明式域订阅**：四大域各自维护 `domains/{image,video,modeling,game}/src/resourceSubscription.ts`，只订阅所属域所需标签集合，按需拉取探针与配置切片。
+- **Option B 审批锁与审计**：新增或开启任意 `enabled: true` 资源必须附带用户确认标记（`userApprovedEnableToggle: true` + `approvalNote`），获批记录追加写入 `<dataRoot>/registry-audit.jsonl`；未启用资源在运行时一律抛出 `ResourceDisabledError`。
+
+### 4.2 Layer-2A 工具驱动与 Layer-2B 能力提供者
+
+- **Layer-2A `ToolDriverPlugin`（14 个完整 5 要素适配驱动）**：`ffmpeg`、`ffprobe`、`chromium`、`blender-3d`、`sculta-mcp`、`godot`、`godot-export-templates`、`manim`、`edge-tts`、`kokoro-local`、`openai-tts`、`asr-whisper`（默认禁用）、`imagemagick`（默认禁用）、`sox`（默认禁用），全部实现 `probe`、`invoke`、`verifyArtifact`、`getCompatProfile`、`workerSkillRefs`。3 个尚未适配的 L0 空壳（`playwright-mcp`、`yt-dlp`、`python-audio`）保持移出默认池，若被手动添加则诚实上报 `status: "unimplemented_slot"` / `"blocked"`。
+- **Layer-2B `CapabilityProviderPlugin`（五大能力注册表）**：`ImageProviderRegistry`、`VideoGenProviderRegistry`、`TtsProviderRegistry`、`ModelingProviderRegistry`、`GameEngineRegistry`，对称投影真实 `requiredTools` 与 `enabled` 状态至 `ResourceSetRegistry`，并支持按 `gpu_render` 等资源锁防冲突调度。
+
+### 4.3 三层内置技能体系（63 个 `SKILL.md`）
+
+全仓内置技能在磁盘、根 `agentforge.plugins.json` 与 `resources/registry/agentforge.resources.json` 三端保持 **63/63 100% 一致**，严格分为三个正交层级：
+
+| 归属 | 角色定位 / 指南 | 风格中立域级编排与工种（`domain/`） | 按需风格皮肤（`styles/`） | 小计 |
+| --- | ---: | ---: | ---: | ---: |
+| **`host/skills/`** | 4（`role-{brain,director,visual-reviewer,worker}-core`）+ 3（`videocreator-platform`、`brain-worker-orchestration`、`visual-qc-review`） | — | — | **7** |
+| **`domains/image/skills/`** | — | 6 | 5 | **11** |
+| **`domains/video/skills/`** | — | 19（含 `video-story-architecture`、`procedural-world-craft`） | 4 | **23** |
+| **`domains/modeling/skills/`** | — | 9 | 5 | **14** |
+| **`domains/game/skills/`** | — | 6（含 `game-gdscript-logic`、`game-scene-shader`） | 2 | **8** |
+| **合计** | **7** | **40** | **16** | **63** |
+
+每个域的 `skills/` 下**严格仅允许两个子目录**（`domain/` 与 `styles/`）；所有 `SKILL.md` 具备结构化 YAML Frontmatter（`domain`、`kind`、`targetRoles`、`taskModes`、`loadPolicy`、`styleKeywords`）。未命中风格词且用户未指定 `styleSkills` 时，系统严格处于 `styleMode: "neutral_prompt_driven"`，完全遵循用户原始提示词执行。
+
+---
+
+## 5. 接入层、控制面微内核与数据一致性机制
+
+### 5.1 7 个 MCP Server（60 工具 / 13 资源）与 4 套 0-Token CLI
+
+| MCP Server | 启动命令 / 入口 | 工具数 | 资源数 | 职责定位 |
+| --- | --- | ---: | ---: | --- |
+| **`agentforge-gateway`** | `npm run mcp:gateway`（[gateway/src/server.ts](../gateway/src/server.ts)） | **4** | 代理全部 | **推荐唯一全局挂载**（<=800 tok）：`domain_discover`（`list\|inspect\|evict`）、`domain_call`、`domain_resource`、`domain_skill`；懒启动并热保活 4 域 + `control`（10min TTL），原生透传内联 PNG |
+| **`agentforge-control`** | `npm run mcp:control`（[adapters/controlMcp.ts](../adapters/controlMcp.ts)） | **8** | **3** | 跨领域 DAG 控制面：`platform_capabilities`、`creation_project`、`plan_manage`、`run_control`、`artifact_manage`、`patch_submit`、`get_server_info`、`preflight_check`；资源：`platform-capabilities` / `workflow-nodes` / `plan-templates` |
+| **`agentforge-worker`** | [platform/mcp/workerCli.ts](../platform/mcp/workerCli.ts) | **4** | **0** | 单次任务尝试受限 MCP：`worker_get_task_contract`、`worker_read_input_artifact`、`worker_stage_output`、`worker_submit_result` |
+| **`agentforge-image`** | `npm run mcp:image`（[domains/image/src/mcp/server.ts](../domains/image/src/mcp/server.ts)） | **8** | **2** | `image_env`、`image_catalog`、`image_project`、`image_ideation`、`image_prompt`、`image_generate`、`image_edit`、`image_qc_and_handoff`；资源：`skills` / `image-capabilities` |
+| **`agentforge-video`** | `npm run mcp:video` / `mcp:media`（[domains/video/src/mcp/server.ts](../domains/video/src/mcp/server.ts)） | **15** | **4** | `media_env`、`media_catalog`、`media_project`、`media_ideation`、`prompt_manage`、`storyboard_manage`、`shot_code`、`asset_manage`、`audio_manage`、`reference_manage`、`web_capture`、`media_produce`、`render_media`、`qc_and_report`、`worker_and_handoff`；资源：`skills` / `asset-packs` / `resource-library` / `tts-voices` |
+| **`agentforge-modeling`** | `npm run mcp:modeling`（[domains/modeling/src/mcp/server.ts](../domains/modeling/src/mcp/server.ts)） | **11** | **2** | `modeling_env`、`modeling_catalog`、`modeling_ideation`、`modeling_prompt`、`generate_glb`、`sculta_session`、`apply_material`、`inspect_glb`、`render_studio_still`、`modeling_project`、`handoff_bundle`；资源：`skills` / `modeling-presets` |
+| **`agentforge-game`** | `npm run mcp:game`（[domains/game/src/mcp/server.ts](../domains/game/src/mcp/server.ts)） | **10** | **2** | `game_env`、`game_skills`、`game_ideation`、`game_prompt`、`godot_scaffold`、`godot_author`、`godot_import_asset`、`godot_verify`、`godot_export`、`handoff_bundle`；资源：`skills` / `game-capabilities` |
+
+对应 4 套与域 MCP 100% JSON 对等的 **0-Token 独立 CLI**：`npm run vc:image --`、`npm run vc:video --`（别名 `vc:media`）、`npm run vc:modeling --`、`npm run vc:game --`；辅以 `npm run doctor`、`npm run validate:presets`、`npm run benchmark`。
+
+### 5.2 控制面状态机、原子提交与提示词编排基础设施
+
+1. **SQLite 事务与协调租约（[platform/core/store.ts](../platform/core/store.ts)）**：`control-plane.sqlite`（WAL 模式，**17 张核心表**）为跨领域控制面唯一真值；`adapters/daemon.ts` 持有单例 `coordinator_leases` 心跳租约；资源写锁（`workspace:<kind>:<projectId>:<workspaceId>`）与执行器配额经 `BEGIN IMMEDIATE` 原子获取。
+2. **不可变 CAS 产物库与 `agentforge.handoff.v1`**：产物按 `artifacts/cas/<aa>/<sha256>` 存储，贯穿 8 种显式生命周期状态（`staged` → `candidate` → `verified` / `recorded` / `conflict` → `accepted` / `rejected` / `superseded`）；跨领域交接通过含 `ImageHandoffMetadataSchema` / `ModelingHandoffMetadataSchema` 与逐文件 SHA-256 校验的 `agentforge.handoff.v1` 包完成。
+3. **候选目录验证与原子交换**：所有适配器与 Worker 只写暂存区；协调器在 `workspace-candidates/<commitId>/` 应用补丁、执行工作区校验并通过 SQLite Fencing 后才原子交换，崩溃重启由 `recoverPendingWorkspaceCommits` 自动恢复。
+4. **45 个内置工作流节点、15 套 DAG 模板与双创作模式**：[workflowNodeRegistry.ts](../platform/orchestration/workflowNodeRegistry.ts) 定义跨 9 个阶段（`ideation` / `setup` / `reference` / `authoring` / `audio` / `preview` / `render` / `qc` / `delivery`）的 **45 个工作流节点**，配合 [planTemplates.ts](../platform/orchestration/planTemplates.ts) 的 **15 套 DAG 模板**，支持 `direct_generate`（全自动）与 `guided_debug`（在每个可控门禁暂停并由 `plan_manage(action="resolve_gate")` 放行）双创作模式。
+5. **风格中立 6 维提示词方法论（[platform/prompt/methodology.ts](../platform/prompt/methodology.ts)）**：6 维双语清晰度门禁区分 `direct_refine` / `guided_ideation` / `open_ideation`，通过 `userIntentAnchor` + `preservedUserConstraints` + `immutable` 编译保护防止截断用户意图，并按引擎分流简洁 `executionTokens`（`forDiffusion` / `forRemotion` / `forBlender` / `forGodot` / `forVisualReviewer`）与 `antiDriftNegatives`。
+
+---
+
+## 6. 四大独立创作域闭环架构实现
+
+### 6.1 图像域（`domains/image/`）
+- **生成与精排闭环**：支持 `external-brain-image-gen`、`agy-image`、`codex-image`、`comfyui-mcp`、`muse-image` 多源生图，配备持久化作业台账（`jobs/image-jobs.json`）、幂等缓存、熔断切换、角色隔离 `references[]` 与 `fitMode` 尺寸对齐；精排支持 `render_html`、`render_template` 与 `author_batch`（薄适配器 [imageWorkers.ts](../domains/image/src/imageWorkers.ts) 驱动 `image_template_coder`，强制零外网脚本/样式并支持 `stageOnDryRun` 与有界自修）。
+- **非破坏性编辑与多页系列**：独立保留完整的 9 种图像编辑动作（含 `extract_parallax_layers`、`remove_background`、`trim_border`、`fit_aspect`、`composite`、`contact_sheet`、`compare`），所有衍生资产带 `derivedFromAssetId` / `editOperation` 血缘；内置 `series_upsert` / `series_bind_page` 保障多页套图一致。
+- **双闭环验收**：`verify_qc` 检验分辨率、画幅、黑边、Alpha 与哈希；`visual_review` 挂载 `context/image-review-brief.json` 经 `image_critic` 评 5 轴 `imageScorecard`；`submit_review` 同样强制 `< 6` 底线降级；[imageWorkspace.ts](../domains/image/src/imageWorkspace.ts) `buildProjectReport` 输出含 `latestImageScorecard` 与 `deliveryGateStatus` 的 JSON/Markdown 交付报告。
+
+### 6.2 视频域（`domains/video/`）
+- **纯代码叙事轨（`code_motion` · Procedural Theater 3.0 · 0% 2.5D 容忍）**：
+  - 彻底物理移除一切 2.5D 静态图幻灯片路径（`hybrid_plate`、`plate_animated`、`ken_burns_drift`、`LayeredParallaxScene`、`ParallaxStage`、旧 2.5D 配方与 Video 域重复的 `extract_parallax_layers`）。
+  - 叙事与共享世界契约（`StoryBlueprintSchema`、`WorldEngineSpecSchema`、`ShotNarrativeSpecSchema`）配合 **Procedural Theater 3.0 原语**（[proceduralTheater.tsx](../domains/video/src/video-code/remotion/primitives/proceduralTheater.tsx)：`createProceduralTexturePattern`、`sampleGlyphParticles`、`drawParticleGlyphs`、`LayeredDepthCanvas`、`drawProceduralTransitionMask`、`MorphPath2D`、`ProceduralCamera2D`、`GenerativeWorldShader`、`Procedural3DStage`），确保 WebGL/Three.js GPU 资源跨帧复用、分段缓存键（`version: 3`）纳入 `themeOverrides`/`lookPreset`/`beatBpm`、转场方向（`outgoingTransition`）与接缝中点（`seam`）抽帧严格准确。
+  - 薄适配器 [videoWorkers.ts](../domains/video/src/videoWorkers.ts) 经 `worker_and_handoff` 驱动三工种流水线：`video_world_architect`（并发 1，写 `shots/_shared/<world>.tsx`）→ `video_shot_coder`（并行写 `shots/<id>.tsx`，挂载 `context/storyboard.snapshot.json` + `context/shared/*`，硬检验 0% 2.5D、程序化工艺密度、AST 沙箱与进程内 `tsc`，最多 2 轮自修）→ `video_template_filler`。
+- **扩散视频轨（`diffusion_cinema`）**：`VisualBibleLock` → 首尾帧锚点 → 480p 草稿 → `verify_clip`（冻帧/频闪/突变/锚点偏移检测）→ `approve_draft` → 1080p 终片晋级，由 `<projectDir>/diffusion/jobs.json` 跨进程原子追踪。
+- **渲染、严苛 QC 与 7 轴审片闭环**：支持分段缓存、禁用 Webpack 持久化缓存防磁盘膨胀、非破坏性媒体剪辑（`trim_video` / `crop_image` / `slice_audio` / `extract_frame` / `speed_ramp_video` / `concat_clips` / `color_match` / `upscale_image`）、双遍 EBU R128 响度母带与歌词同步；`verify_qc(includeTripleSheets=true, strictDelivery=true)` 强制校验精确帧数、`code_animation_vitality`（0% 2.5D 阻断）、`procedural_craft_density` 与 4 张审片图；`visual_review` 挂载 `context/story-review-brief.json` 经 `video_story_critic` 评 **7 轴 `aestheticScorecard`（含 `narrativeArc`）**，全 7 轴参与 [report.ts](../domains/video/src/video-code/report.ts) 的 `minAxisScore`、`meanScore`、`passedFloor`、Markdown 表与 `deliveryGateStatus` 裁决。
+
+### 6.3 3D 建模域（`domains/modeling/`）
+- **多引擎建模与双工种闭环**：覆盖 `builtin-procedural`、`blender-bpy`（Blender 5.3+ 合成器/EEVEE/Cycles 兼容层）与 `sculta-parametric`（外部 OS 进程隔离 GPL `sculta-mcp`）；单镜与批量 [blenderWorker.ts](../domains/modeling/src/blenderWorker.ts) 全部收口到统一 `executePlatformRoleTask` / `DefaultWorkerPoolRolePort` 内核（AST + 640×360 冒烟帧自修），[scultaWorker.ts](../domains/modeling/src/scultaWorker.ts) 通过 `sculta_session(action="author_batch")` 完成 `modeling_sculta_coder` 参数化脚本编码、静态防注入校验与有界自修（保持 Modeling MCP 11 工具与 `< 3500` tok 预算）。
+- **渲染互斥、质检与 6 轴审片闭环**：并行编码与串行渲染彻底分离（跨进程 `gpu_render` 锁防显存 OOM）；`inspect_glb` 覆盖 GLB 2.0 结构/网格预算、Blender 脚本校验、`qc` 与 `visual_review`（挂载 `compiled-modeling-spec.json` + `modeling-review-context.json`，经 `modeling_lookdev_critic` 评 **6 轴 `modelingScorecard`**）；[report.ts](../domains/modeling/src/shared/report.ts) 输出 `modelingScorecard`、`deliveryGateStatus` 与全量 SHA-256 证据清单。
+
+### 6.4 游戏域（`domains/game/`）
+- **单工作区单引擎与双工种闭环**：`GameEngineRegistry` 锁定单工作区单一引擎并级联禁用依赖模板；[gameWorkers.ts](../domains/game/src/shared/gameWorkers.ts) 经 `godot_author(action="author_batch")` 驱动 `game_script_coder`（`game-gdscript-logic` + `game-godot-4`）与 `game_scene_coder`（`game-scene-shader` + `game-godot-4`），挂载 `toolDriverIds: ["godot"]`、GDScript/TSCN/Shader 沙箱硬校验与提交前失败回滚。
+- **诚实双轨验证、5 轴审片与发布门禁**：`workspace_lint`、`headless_check`（Dummy 渲染器）与真实图形会话 `visual_capture`/`capture_sheet` 严格分离（无图形会话诚实返回 `unavailable`，绝不伪报 `passed`）；`godot_verify(check="visual_review")` 优先挂载 `prompts/game-design-manifest.json` + `game-review-context.json`，经 `game_playability_critic` 评 **5 轴 `gameScorecard`** 并落盘至 `reviews.json`；[gameReport.ts](../domains/game/src/shared/gameReport.ts) 输出 `gameScorecard`、`deliveryGateStatus` 与 SHA-256 防篡改验证；发布导出前强制校验 `export_presets.cfg`、版本精确匹配的导出模板及最新切片验收回执。
+
+---
+
+## 7. 端到端闭环工作流与统一交付门禁状态机
+
+### 7.1 四角色端到端协作主干
+
+```mermaid
+flowchart LR
+    U["用户需求与素材<br/>(强制仓外 projectDir)"] --> P1["1. 一阶段策划与确认<br/>Director (&lt;domain&gt; 实例)<br/>3–4 差异化方案 + roleExecutionRoster -> Brain 停审选稿"]
+    P1 --> P2["2. 提示词深化与共享底座<br/>expand_contract -> evaluate>=60 -> compile<br/>storyBlueprint/worldEngineSpec / visualBible / game-design-manifest"]
+    P2 --> P3["3. 薄适配器并行生产 + 有界自修<br/>WorkerPoolRolePort + roleKernel.ts<br/>实例 Skill + 只读 Context + 硬校验器 (0% 2.5D/HTML/AST/Sculta/GDScript)"]
+    P3 --> P4["4. 串行终渲 / 实机采图 + 机器 QC<br/>gpu_render 互斥锁 · 精确帧数/工艺密度/GLB/Headless+Capture"]
+    P4 --> P5["5. 独立异构多模态终审与交付<br/>Visual Reviewer (&lt;domain&gt; 实例)<br/>四域 7/6/5/5 轴评分卡 (>=6) -> delivery_approved 报告 & cleanup"]
+```
+
+### 7.2 四域统一交付门禁状态机（`deliveryGateStatus`）
+
+四大创作域的交付报告（`domains/video/src/video-code/report.ts`、`domains/image/src/imageWorkspace.ts`、`domains/modeling/src/shared/report.ts`、`domains/game/src/shared/gameReport.ts`）统一遵循同一交付门禁语义：
+
+| `deliveryGateStatus` | 触发条件 | 是否可交付 |
+| --- | --- | --- |
+| **`stale`**（视频篡改/过期检测） | 工作区实时 `contentHash` 与报告记录不一致，或证据文件被篡改/缺失 | **阻断** |
+| **`tech_qc_failed`** | 机器确定性 QC（精确帧数、0% 2.5D、工艺密度、像素/Alpha、GLB、无头验证）未通过 | **阻断** |
+| **`pending_visual_review`** | 机器 QC 通过，但尚无绑定当前内容哈希的有效视觉审片，或审片返回 `needs_brain_visual_review` | **阻断**（仅机器通过不等于交付通过） |
+| **`visual_review_failed`** | 视觉审片 verdict 为 `revise`、存在 `blocking` 缺陷、或对应域评分卡任一轴 `< 6/10`（`passedFloor === false`） | **阻断** |
+| **`delivery_approved`** | 机器 QC 通过 **且** 最新绑定当前内容的独立多模态审片为 `approve`、零阻断缺陷、且全轴评分 `>= 6/10` | **允许最终交付** |
+
+---
+
+## 8. 核心架构扩展规范（Extension Blueprints）
+
+本架构以**“微内核稳定、域插件开放、风格零代码扩展”**为长期演进准则，新增能力均按以下标准路径接入，**无需在 `platform/` 内引入任何领域特判**：
+
+1. **新增一个按需风格皮肤（零代码修改）**
+   - 在 `domains/<domain>/skills/styles/<style-id>/SKILL.md` 新增技能文档，声明 `kind: style`、`loadPolicy: on_demand`、`domain: <domain>` 与双语 `styleKeywords`，并同步登记至 `agentforge.plugins.json` 与 `resources/registry/agentforge.resources.json`；`SkillResolver` 将在命中关键词或显式 `styleSkills` 时自动注入，零影响默认中立链路。
+2. **在现有域内新增一个角色实例（如新 Worker 工种）**
+   - ① 在 `domains/<domain>/skills/domain/<skill-id>/SKILL.md` 添加实例定位技能（`kind: workflow`、`loadPolicy: auto_on_domain_task`、`targetRoles: [worker:<instance_id>]`）；
+   - ② 在 `domains/<domain>/src/roleProfiles.ts` 注册该 `WorkerRoleSlotDescriptor`；
+   - ③ 编写薄适配器函数，构造 `contextFiles`、`designatedSkills`、`toolDriverIds` 与 `RoleTaskValidator`，直接调用 `defaultWorkerPoolRolePort.runBatch(...)` 复用统一闭环与有界自修；
+   - ④ 挂载到域内现有高语义 MCP 工具的新 `action`（避免膨胀全局工具数与 token 预算）。
+3. **新增一个 Layer-1 角色执行器或 Layer-2A/2B 外部资源插件**
+   - Layer-1 执行器实现 `RoleExecutorPlugin` 并注册至 `RoleExecutorRegistry`、在 `resources/registry/agentforge.resources.json` 以 `category:role_executor` 建档；
+   - Layer-2A/2B 外部工具或能力提供者实现 5 要素 `ToolDriverPlugin` / `CapabilityProviderPlugin` 与 `ResourceAdapterPlugin`（声明权威 `canonicalTags`），默认设为 `enabled: false`，经 Option B 审批锁与域 `resourceSubscription.ts` 受控启用。
+4. **新增第 N 个独立创作域**
+   - 在 `domains/<new-domain>/` 创建独立 npm workspace，提供 `resourceSubscription.ts`、`roleProfiles.ts`（实现 `DomainDirectorProfile`、`DomainReviewProfile` 与动态 Worker 槽位注册）、域级 `skills/{domain,styles}/`、独立 MCP/CLI、`DomainAdapter` 与 `DomainWorkspaceHandler`，并在 `gateway/` 与 `adapters/index.ts` 注册路由与跨领域交接 Schema；跨领域依赖边界由 `tests-ts/unit/platform_boundary.test.ts` 自动守卫。

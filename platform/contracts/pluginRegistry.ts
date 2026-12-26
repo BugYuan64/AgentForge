@@ -70,7 +70,8 @@ export const RegistryExecutorDefinitionSchema = z.object({
   extraArgs: z.array(z.string()).default([]),
   effort: RegistryExecutorEffortSchema.optional(),
   tier: RegistryExecutorTierSchema.default("balanced"),
-  maxConcurrency: z.number().int().min(1).max(16).default(2),
+  /** @deprecated Concurrency belongs to roles (`roles.*`), not underlying executor resources (unlimited when omitted). */
+  maxConcurrency: z.number().int().min(1).max(64).optional(),
   capabilities: z.array(z.string().min(1)).default([]),
   recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().max(240).default(""),
@@ -88,7 +89,7 @@ export const RegistryRoleBindingSchema = z.object({
   candidates: z.array(PlatformExpertSlotCandidateSchema).optional(),
   /** Last-used adapter selection recorded on the role interface (default for next run). */
   lastUsed: RoleAdapterSelectionSchema.optional(),
-  maxConcurrency: z.number().int().min(1).max(16).optional(),
+  maxConcurrency: z.number().int().min(1).max(64).optional(),
   requiresMultimodal: z.boolean().optional(),
   heterogeneousPolicy: z.enum(["warn_same_family", "strict_heterogeneous"]).optional(),
   timeoutSec: z.number().int().min(10).max(900).default(180),

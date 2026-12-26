@@ -144,23 +144,30 @@ function isRoleExecutorAvailable(byId: Map<string, RoleExecutorEntryShape>, id: 
 }
 
 /**
- * Returns enabled multimodal visual-reviewer executor IDs whose local binaries are ready on this host.
+ * Returns enabled status and ready executor IDs for a platform role slot (`director`, `visualReviewer`, or `workers`).
  */
-export function getReadyVisualReviewerExecutors(config: LegacyPluginSnapshot["config"]): string[] {
+export function getReadyRoleExecutors(
+  config: LegacyPluginSnapshot["config"],
+  roleKey: "director" | "visualReviewer" | "workers",
+): { enabled: boolean; readyExecutorIds: string[] } {
   const rawConfig = config as unknown as {
     roles?: Record<
       string,
       {
         enabled?: boolean;
         primary?: string;
-        lastUsed?: { adapterId?: string };
+        lastUsed?: {
+          adapterId?: string;
+          allocationSet?: Array<{ adapterId?: string; executorId?: string; enabled?: boolean }>;
+        };
         adapters?: Array<{ executorId?: string; enabled?: boolean }>;
         candidates?: Array<{ executorId?: string; enabled?: boolean }>;
+        allocationSet?: Array<{ adapterId?: string; executorId?: string; enabled?: boolean }>;
       }
     >;
   };
-  const slot = rawConfig.roles?.visualReviewer;
-  if (!slot || slot.enabled === false) return [];
+  const slot = rawConfig.roles?.[roleKey];
+  if (!slot || slot.enabled === false) return { enabled: false, readyExecutorIds: [] };
   const byId = collectExecutorMap(config);
   const candidates = new Set<string>();
   if (slot.lastUsed?.adapterId) candidates.add(slot.lastUsed.adapterId);
@@ -168,7 +175,20 @@ export function getReadyVisualReviewerExecutors(config: LegacyPluginSnapshot["co
   for (const item of [...(slot.adapters ?? []), ...(slot.candidates ?? [])]) {
     if (item.enabled !== false && item.executorId) candidates.add(item.executorId);
   }
-  return [...candidates].filter((id) => isRoleExecutorAvailable(byId, id));
+  for (const alloc of [...(slot.allocationSet ?? []), ...(slot.lastUsed?.allocationSet ?? [])]) {
+    if (alloc.enabled === false) continue;
+    const id = alloc.adapterId ?? alloc.executorId;
+    if (id) candidates.add(id);
+  }
+  const readyExecutorIds = [...candidates].filter((id) => isRoleExecutorAvailable(byId, id));
+  return { enabled: true, readyExecutorIds };
+}
+
+/**
+ * Returns enabled multimodal visual-reviewer executor IDs whose local binaries are ready on this host.
+ */
+export function getReadyVisualReviewerExecutors(config: LegacyPluginSnapshot["config"]): string[] {
+  return getReadyRoleExecutors(config, "visualReviewer").readyExecutorIds;
 }
 
 /**

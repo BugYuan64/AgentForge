@@ -6,20 +6,24 @@ const DEFAULT_LEASE_TTL_SEC = 60;
 export class ResourceClaimManager {
   private readonly executorLimits = new Map<string, number>();
 
+  /**
+   * Underlying executors are pure resources with no theoretical concurrency cap by default.
+   * Concurrency limits are enforced only when explicitly configured (e.g. role-level or caller-specified quotas).
+   */
   constructor(
     private readonly store: PlatformStore,
-    private readonly defaultExecutorLimits: Record<string, number> = { local: 4, worker: 2 },
+    private readonly defaultExecutorLimits: Record<string, number> = {},
   ) {}
 
   setExecutorLimit(executorId: string, maxConcurrency: number): void {
     this.executorLimits.set(executorId, maxConcurrency);
   }
 
-  getExecutorLimit(executorId: string): number {
+  getExecutorLimit(executorId: string): number | undefined {
     const defaultLimit = Object.hasOwn(this.defaultExecutorLimits, executorId)
       ? this.defaultExecutorLimits[executorId]
       : undefined;
-    return this.executorLimits.get(executorId) ?? defaultLimit ?? 4;
+    return this.executorLimits.get(executorId) ?? defaultLimit;
   }
 
   tryAcquireForAttempt(input: {

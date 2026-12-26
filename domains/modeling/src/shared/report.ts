@@ -7,6 +7,7 @@ import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { inspectGlbFile } from "./glbInspect.js";
 import { loadModelingReviewHistory, MODELING_REVIEW_HISTORY_REL } from "./modelingService.js";
 
 export const ModelingReportArtifactRefSchema = z.object({
@@ -81,6 +82,18 @@ function escMd(value: string | number): string {
     .replace(/\r?\n|\r/g, " ");
 }
 
+function artifactRelativePath(projectDir: string, relOrAbs: string): string {
+  return path.relative(projectDir, path.resolve(projectDir, relOrAbs)).replaceAll("\\", "/");
+}
+
+function isArtifactDirectory(directory: string): boolean {
+  return fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+function readArtifactDirectory(directory: string): string[] {
+  return isArtifactDirectory(directory) ? fs.readdirSync(directory).sort() : [];
+}
+
 function addArtifactIfExists(
   projectDir: string,
   relOrAbs: string,
@@ -88,7 +101,7 @@ function addArtifactIfExists(
   seen: Set<string>,
   artifacts: ModelingReportArtifactRef[],
 ): ModelingReportArtifactRef | undefined {
-  const rel = path.relative(projectDir, path.resolve(projectDir, relOrAbs)).replaceAll("\\", "/");
+  const rel = artifactRelativePath(projectDir, relOrAbs);
   let abs: string;
   try {
     abs = resolveContainedPlatformPath(projectDir, rel);
@@ -135,6 +148,64 @@ export function buildModelingReport(options: {
     seen,
     artifacts,
   );
+  const discoveredGlbs: ModelingReportArtifactRef[] = [];
+  const outputKinds = new Map([
+    [".glb", "model_glb"],
+    [".blend", "blender_scene"],
+    [".html", "interactive_html_showcase"],
+  ]);
+  for (const name of readArtifactDirectory(path.join(root, "outputs"))) {
+    const kind = outputKinds.get(path.extname(name).toLowerCase());
+    if (!kind) continue;
+    const artifact = addArtifactIfExists(root, path.join("outputs", name), kind, seen, artifacts);
+    if (artifact?.relativePath.toLowerCase().endsWith(".glb")) discoveredGlbs.push(artifact);
+  }
+  if (isArtifactDirectory(path.join(root, "renders"))) {
+    for (const directory of ["renders/final", "renders/stills"]) {
+      for (const name of readArtifactDirectory(path.join(root, directory))) {
+        if (path.extname(name).toLowerCase() === ".png") {
+          addArtifactIfExists(root, path.join(directory, name), "render_image", seen, artifacts);
+        }
+      }
+    }
+  }
+
+  const handoffBundlePaths: string[] = [];
+  const seenHandoffPaths = new Set<string>();
+  for (const bundlePath of options.handoffBundlePaths ?? []) {
+    const relativePath = artifactRelativePath(root, bundlePath);
+    if (seenHandoffPaths.has(relativePath)) continue;
+    seenHandoffPaths.add(relativePath);
+    handoffBundlePaths.push(bundlePath);
+    addArtifactIfExists(root, bundlePath, "handoff_bundle", seen, artifacts);
+  }
+  for (const name of readArtifactDirectory(path.join(root, "handoffs"))) {
+    const directory = path.join("handoffs", name);
+    if (!isArtifactDirectory(path.join(root, directory))) continue;
+    const artifact = addArtifactIfExists(
+      root,
+      path.join(directory, "handoff.manifest.json"),
+      "handoff_bundle",
+      seen,
+      artifacts,
+    );
+    if (artifact && !seenHandoffPaths.has(artifact.relativePath)) {
+      handoffBundlePaths.push(artifact.relativePath);
+    }
+  }
+
+  const glbInspections: unknown[] = options.glbInspections?.length ? options.glbInspections : [];
+  if (!glbInspections.length) {
+    for (const { relativePath } of discoveredGlbs) {
+      try {
+        const inspection = inspectGlbFile(path.join(root, relativePath));
+        glbInspections.push({ relativePath, ...inspection });
+      } catch {
+        // Keep the artifact in the report if inspection fails.
+      }
+    }
+  }
+
   const ledgerRef = addArtifactIfExists(root, "modeling/jobs.json", "job_ledger", seen, artifacts);
   let jobCount = 0;
   let approvedDraftCount = 0;
@@ -233,9 +304,6 @@ export function buildModelingReport(options: {
     }
   }
 
-  for (const bundlePath of options.handoffBundlePaths ?? []) {
-    addArtifactIfExists(root, bundlePath, "handoff_bundle", seen, artifacts);
-  }
   for (const extra of options.extraArtifactPaths ?? []) {
     addArtifactIfExists(root, extra, "artifact", seen, artifacts);
   }
@@ -267,14 +335,14 @@ export function buildModelingReport(options: {
     failedJobCount,
     qcReportPath: qcRef?.relativePath,
     qcState,
-    glbInspections: options.glbInspections ?? [],
+    glbInspections,
     visualReviews,
     ...(modelingScorecard ? { modelingScorecard } : {}),
     deliveryGateStatus,
     latestReviewVerdict,
     latestReviewRound: latestRaw?.round ?? latestRaw?.report?.round,
     visualReviewCount: visualReviews.length,
-    handoffBundlePaths: options.handoffBundlePaths ?? [],
+    handoffBundlePaths,
     notes: options.notes,
     artifacts,
   });

@@ -153,7 +153,11 @@ function inspectAgyModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginProbe
   return { catalog, resolvedPath };
 }
 
-function buildAgyStdinPayload(prompt: string, attachments?: string[]): string {
+function buildAgyStdinPayload(
+  prompt: string,
+  attachments?: string[],
+  sandbox?: "read-only" | "workspace-write",
+): string {
   const validImages = (attachments ?? [])
     .map((file) => path.resolve(file))
     .filter(
@@ -165,7 +169,9 @@ function buildAgyStdinPayload(prompt: string, attachments?: string[]): string {
     ? `\n\n## Attached Evidence Images (Inspect EVERY file via read_file before deciding)\n${validImages.map((file) => `- ${file}`).join("\n")}`
     : "";
   const sandboxNote =
-    "\nNote: If file writes (write_file) are disabled in this sandbox, return ONLY the complete requested JSON object directly in your final response.";
+    sandbox === "workspace-write"
+      ? "\nNote: Workspace file writes are enabled inside this isolated directory via write_file. If a file write fails, return ONLY the complete requested JSON object directly in your final response."
+      : "\nNote: If file writes (write_file) are disabled in this sandbox, return ONLY the complete requested JSON object directly in your final response.";
   const combinedPrompt = prompt + attachmentBlock + sandboxNote;
   return `${JSON.stringify({ event: "user", message: { content: combinedPrompt } })}\n`;
 }
@@ -287,13 +293,13 @@ export const agyCliExecutorPlugin: RoleExecutorPlugin = {
     const effort =
       normalizeExecutorEffort(req.effort ?? req.def.currentEffort ?? req.def.effort) ?? "max";
     const iso = buildAgyIsolationSettings(
-      { model, effort, extraArgs: req.def.extraArgs },
+      { model, effort, sandbox: req.sandbox, extraArgs: req.def.extraArgs },
       { modelHasEmbeddedEffort: agyModelHasEmbeddedEffort(model) },
     );
     return {
       binary,
       args: iso.args,
-      stdin: buildAgyStdinPayload(req.prompt, req.attachments),
+      stdin: buildAgyStdinPayload(req.prompt, req.attachments, req.sandbox),
       env: { VIDEOCREATOR_AGY_CHILD: "1" },
       passEnv: req.def.passEnv,
       allowedMcpIds: [],

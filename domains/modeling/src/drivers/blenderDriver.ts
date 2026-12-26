@@ -165,6 +165,10 @@ const blenderRenderSceneOptionsSchema = z.object({
   hdriPath: z.string().optional(),
   transparent: z.boolean().optional(),
   bloom: z.boolean().optional(),
+  cameras: z.union([z.literal("all"), z.array(z.string().min(1))]).optional(),
+  clayPass: z.boolean().optional(),
+  exportGlbPath: z.string().trim().min(1).optional(),
+  saveBlendPath: z.string().trim().min(1).optional(),
   rigsDir: z.string().optional(),
 });
 
@@ -498,6 +502,12 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
           ...(opts.hdriPath ? ["--hdri", path.resolve(opts.hdriPath)] : []),
           ...(opts.transparent ? ["--transparent"] : []),
           ...(opts.bloom ? ["--bloom"] : []),
+          ...(opts.cameras
+            ? ["--cameras", Array.isArray(opts.cameras) ? opts.cameras.join(",") : opts.cameras]
+            : []),
+          ...(opts.clayPass ? ["--clay-pass"] : []),
+          ...(opts.exportGlbPath ? ["--export-glb", path.resolve(opts.exportGlbPath)] : []),
+          ...(opts.saveBlendPath ? ["--save-blend", path.resolve(opts.saveBlendPath)] : []),
           ...(opts.rigsDir ? ["--rigs-dir", path.resolve(opts.rigsDir)] : []),
         ];
         lockName =

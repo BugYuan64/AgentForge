@@ -2,10 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { getActiveToolConfig } from "../../../../platform/config/runtimeContext.js";
 import {
+  PlatformModelingScorecardSchema,
   PlatformVisualEvidenceBundleSchema,
   type PlatformVisualReviewReport,
+  PlatformVisualReviewReportSchema,
   type VisualEvidenceImage,
 } from "../../../../platform/contracts/index.js";
+import { platformShortId } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
@@ -355,6 +358,10 @@ export async function renderSceneViaDriver(options: {
   hdriPath?: string;
   transparent?: boolean;
   bloom?: boolean;
+  cameras?: "all" | string[];
+  clayPass?: boolean;
+  exportGlbPath?: string;
+  saveBlendPath?: string;
   signal?: AbortSignal;
 }) {
   return trackBlenderJob(
@@ -388,12 +395,22 @@ export async function renderSceneViaDriver(options: {
           hdriPath: options.hdriPath,
           transparent: options.transparent,
           bloom: options.bloom,
+          cameras: options.cameras,
+          clayPass: options.clayPass,
+          exportGlbPath: options.exportGlbPath,
+          saveBlendPath: options.saveBlendPath,
           rigsDir,
         },
       });
       const dataFrames = Array.isArray(res.data?.renderedFiles)
         ? (res.data!.renderedFiles as string[])
         : [];
+      const clayFrames = Array.isArray(res.data?.clayFiles)
+        ? (res.data!.clayFiles as string[])
+        : [];
+      const exportedGlb =
+        typeof res.data?.exportedGlb === "string" ? res.data.exportedGlb : undefined;
+      const savedBlend = typeof res.data?.savedBlend === "string" ? res.data.savedBlend : undefined;
       const renderedFrames =
         dataFrames.length > 0
           ? dataFrames
@@ -402,9 +419,22 @@ export async function renderSceneViaDriver(options: {
               .filter((f) => /^frame-\d+\.png$/i.test(f))
               .sort()
               .map((f) => path.join(path.resolve(options.outDir), f));
-      return { ...res, renderedFrames, verify: preCheck };
+      return {
+        ...res,
+        renderedFrames,
+        ...(clayFrames.length > 0 ? { clayFrames } : {}),
+        ...(exportedGlb ? { exportedGlb } : {}),
+        ...(savedBlend ? { savedBlend } : {}),
+        verify: preCheck,
+      };
     },
-    (result) => result.renderedFrames.filter(isNonemptyFile),
+    (result) =>
+      [
+        ...result.renderedFrames,
+        ...(result.clayFrames ?? []),
+        ...(result.exportedGlb ? [result.exportedGlb] : []),
+        ...(result.savedBlend ? [result.savedBlend] : []),
+      ].filter(isNonemptyFile),
   );
 }
 
@@ -574,6 +604,127 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
     });
   }
   return result;
+}
+
+/**
+ * Records a structured visual review submitted explicitly by an External Brain
+ * (strictly after disclosing external visual-reviewer fallback or user authorization),
+ * enforcing the exact same 6-axis modelingScorecard floor (>= 6) and QC approval invariants.
+ */
+export function submitModelingReview(options: {
+  projectDir: string;
+  projectId: string;
+  verdict: "approve" | "revise" | "needs_brain_visual_review";
+  summary: string;
+  modelingScorecard: Record<string, number>;
+  evidenceImagePaths: string[];
+  issues?: PlatformVisualReviewReport["issues"];
+  styleFidelityFindings?: string[];
+  affectedTargetIds?: string[];
+  round?: number;
+  reviewerExecutor?: string;
+  fallbackReason?: string;
+}): {
+  reviewId: string;
+  round: number;
+  verdict: PlatformVisualReviewReport["verdict"];
+  report: PlatformVisualReviewReport;
+  historyPath: string;
+} {
+  const root = path.resolve(options.projectDir);
+  const existingEvidence = options.evidenceImagePaths
+    .map((p) => path.resolve(p))
+    .filter((p) => isNonemptyFile(p));
+  if (options.verdict === "approve" && existingEvidence.length === 0) {
+    throw new Error(
+      "Cannot submit visual review verdict='approve' without at least one existing rendered evidence image.",
+    );
+  }
+  const qcPath = path.join(root, "qc", "latest.json");
+  let persistedQcState: string | undefined;
+  if (fs.statSync(qcPath, { throwIfNoEntry: false })?.isFile()) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(qcPath, "utf8")) as { state?: string };
+      persistedQcState = parsed.state;
+    } catch {
+      persistedQcState = undefined;
+    }
+  }
+  if (options.verdict === "approve" && persistedQcState === "failed") {
+    throw new Error("Cannot submit verdict='approve' while persisted modeling QC state is failed.");
+  }
+
+  const scorecard = PlatformModelingScorecardSchema.parse(options.modelingScorecard);
+  const failingAxes = Object.entries(scorecard)
+    .filter(([, score]) => score < 6)
+    .map(([axis]) => axis);
+  const normalizedIssues = [...(options.issues ?? [])];
+  let effectiveVerdict = options.verdict;
+  if (
+    effectiveVerdict === "approve" &&
+    (failingAxes.length > 0 || normalizedIssues.some((i) => i.severity === "blocking"))
+  ) {
+    effectiveVerdict = "revise";
+    if (failingAxes.length > 0) {
+      normalizedIssues.push({
+        targetId: options.projectId,
+        severity: "blocking",
+        category: "style_fidelity",
+        message: `Scores below 6/10 include ${failingAxes.join(", ")}.`,
+        suggestedFix: "Revise the visuals on each listed axis and submit updated render evidence.",
+      });
+    }
+  }
+
+  const history = loadModelingReviewHistory(root);
+  const round = options.round ?? history.length + 1;
+  const now = new Date().toISOString();
+  const report = PlatformVisualReviewReportSchema.parse({
+    reviewId: platformShortId("review"),
+    domain: "modeling",
+    projectId: options.projectId,
+    round,
+    reviewerExecutor: options.reviewerExecutor?.trim() || "external-brain-fallback",
+    multimodalVerified: existingEvidence.length > 0,
+    verdict: effectiveVerdict,
+    summary: options.fallbackReason
+      ? `${options.summary.trim()} [fallback: ${options.fallbackReason.trim()}]`.slice(0, 800)
+      : options.summary.trim().slice(0, 800),
+    modelingScorecard: scorecard,
+    styleFidelityFindings: options.styleFidelityFindings ?? [],
+    issues: normalizedIssues,
+    affectedTargetIds: options.affectedTargetIds ?? [],
+    evidenceImagePaths: existingEvidence,
+    createdAt: now,
+  });
+
+  const entry = {
+    reviewId: report.reviewId,
+    round: report.round,
+    verdict: report.verdict,
+    summary: report.summary,
+    createdAt: report.createdAt,
+    report,
+  };
+  writeModelingProjectJson(root, MODELING_REVIEW_HISTORY_REL, {
+    schemaVersion: 1,
+    reviews: [...history.filter((r) => r.reviewId !== report.reviewId), entry],
+  });
+  writeModelingProjectJson(root, "qc/reviews/latest.json", entry);
+  updateModelingProjectState(root, {
+    projectId: options.projectId,
+    latestReviewId: report.reviewId,
+    latestReviewRound: report.round,
+    latestReviewVerdict: report.verdict,
+  });
+
+  return {
+    reviewId: report.reviewId,
+    round: report.round,
+    verdict: report.verdict,
+    report,
+    historyPath: resolveContainedPlatformPath(root, MODELING_REVIEW_HISTORY_REL),
+  };
 }
 
 export function initModelingProject(projectDir: string, projectId: string) {

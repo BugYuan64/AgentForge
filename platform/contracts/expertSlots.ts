@@ -43,7 +43,7 @@ export const WorkerRoleSlotDescriptorSchema = z.object({
   domain: PlatformExpertDomainSchema,
   description: z.string().min(1).max(300),
   defaultSkills: z.array(z.string().min(1).max(80)).default([]),
-  defaultMaxConcurrency: z.number().int().min(1).max(16).default(4),
+  defaultMaxConcurrency: z.number().int().min(1).max(64).default(4),
   defaultTimeoutSec: z.number().int().min(10).max(900).default(180),
 });
 export type WorkerRoleSlotDescriptor = z.infer<typeof WorkerRoleSlotDescriptorSchema>;
@@ -174,7 +174,7 @@ export const RoleAdapterSelectionSchema = z.object({
 export type RoleAdapterSelection = z.infer<typeof RoleAdapterSelectionSchema>;
 
 export const WorkerAllocationSlotSchema = z.object({
-  slotIndex: z.number().int().min(0).max(15),
+  slotIndex: z.number().int().min(0).max(63),
   adapterId: z.string().min(1).max(64),
   candidateId: z.string().min(1).max(96).optional(),
   model: z.string().min(1).max(160).nullable().optional(),
@@ -183,8 +183,8 @@ export const WorkerAllocationSlotSchema = z.object({
 export type WorkerAllocationSlot = z.infer<typeof WorkerAllocationSlotSchema>;
 
 export const WorkerLastUsedSelectionSchema = z.object({
-  concurrency: z.number().int().min(1).max(16).default(4),
-  allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16),
+  concurrency: z.number().int().min(1).max(64).default(4),
+  allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(64),
   updatedAt: z.string().optional(),
 });
 export type WorkerLastUsedSelection = z.infer<typeof WorkerLastUsedSelectionSchema>;
@@ -206,7 +206,7 @@ export const RoleModelSwitchRequestSchema = z
     model: z.string().trim().min(1).max(160).optional(),
     effort: PlatformExecutorEffortSchema.optional(),
     setAsLastUsed: z.boolean().optional(),
-    allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+    allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(64).optional(),
     note: z.string().max(400).optional(),
   })
   .superRefine((data, ctx) => {

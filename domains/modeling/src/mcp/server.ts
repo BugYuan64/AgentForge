@@ -70,6 +70,10 @@ import {
   smokeVerifyBlenderScene,
 } from "../blenderWorker.js";
 import { scultaToolDriver } from "../drivers/scultaDriver.js";
+import {
+  dispatchHtmlShowcaseWorkerBatch,
+  HtmlShowcaseWorkerTaskInputSchema,
+} from "../htmlShowcaseWorker.js";
 import { allocateRevisionedOutputPath, runModelingBatch } from "../modeling-code/batch.js";
 import { ModelingDomainAdapter } from "../modelingAdapter.js";
 import {
@@ -83,7 +87,9 @@ import { embedMaterialBuffer } from "../modelMaterial.js";
 import { dispatchScultaWorkerBatch, ScultaWorkerTaskInputSchema } from "../scultaWorker.js";
 import { cleanupModelingProjectBuild, clearModelingCache } from "../shared/cleanup.js";
 import { inspectGlbFile, validateSvgBlueprint } from "../shared/glbInspect.js";
+import { buildHtmlShowcase, verifyHtmlShowcaseWebgl } from "../shared/htmlShowcase.js";
 import {
+  computeModelingCacheKey,
   ModelingDraftVerdictSchema,
   ModelingJobLedger,
   ModelingJobStageSchema,
@@ -105,6 +111,7 @@ import {
   loadModelingReviewHistory,
   renderSceneViaDriver,
   renderTurntableViaDriver,
+  submitModelingReview,
   updateModelingProjectState,
   verifyBlenderScriptViaDriver,
 } from "../shared/modelingService.js";
@@ -114,6 +121,182 @@ import {
 } from "../shared/previewInspect.js";
 import { runModelingQc, showModelingQc } from "../shared/qc.js";
 import { buildModelingReport, showModelingReport } from "../shared/report.js";
+
+export interface ModelingToolHelpEntry {
+  description: string;
+  actions?: string[];
+  keyParameters: string[];
+}
+
+export const MODELING_TOOL_HELP: Record<string, ModelingToolHelpEntry> = {
+  modeling_env: {
+    description: "Inspect modeling environment, registry, preflight, and role model bindings.",
+    actions: ["info", "preflight", "registry", "configure", "list_models", "switch_model"],
+    keyParameters: ["action", "role", "executorId", "model", "effort", "allocationSet", "patch"],
+  },
+  modeling_catalog: {
+    description: "Search built-in 3D models, PBR materials, HDRIs, rigs, or modeling skills.",
+    actions: ["search", "list_skills", "read_skill"],
+    keyParameters: ["action", "category", "query", "skillId", "tier", "matchBrief"],
+  },
+  modeling_ideation: {
+    description: "Dispatch Director ideation/refine, save/select/list/get proposals.",
+    actions: ["dispatch_director", "save", "select", "get", "list"],
+    keyParameters: [
+      "action",
+      "projectId",
+      "directorMode",
+      "brief",
+      "attachments",
+      "bundleId",
+      "optionId",
+      "executorId",
+      "model",
+      "effort",
+      "dryRun",
+    ],
+  },
+  modeling_prompt: {
+    description: "Expand, evaluate, compile, save, get, or list ModelingPromptSpec contracts.",
+    actions: ["expand_contract", "evaluate", "compile", "save", "get", "list"],
+    keyParameters: [
+      "action",
+      "projectId",
+      "projectDir",
+      "specId",
+      "title",
+      "spec",
+      "brief",
+      "bible",
+    ],
+  },
+  generate_glb: {
+    description: "Generate and verify a GLB 2.0 model via preset, Blender bpy, or Sculta.",
+    keyParameters: [
+      "projectDir",
+      "presetModelId",
+      "materialId",
+      "bpyScript",
+      "scultaScript",
+      "outputFilename",
+    ],
+  },
+  sculta_session: {
+    description: "Invoke sculta-mcp or dispatch parallel modeling_sculta_coder workers.",
+    actions: ["list_tools", "eval", "inspect", "export", "tx", "author_batch"],
+    keyParameters: [
+      "action",
+      "projectDir",
+      "arguments",
+      "tasks",
+      "allocationSet",
+      "maxConcurrency",
+    ],
+  },
+  apply_material: {
+    description: "Embed catalog PBR maps into a GLB material slot cleanly.",
+    keyParameters: [
+      "projectDir",
+      "inputGlbPath",
+      "presetModelId",
+      "materialId",
+      "bodyMaterialName",
+      "preserveSource",
+      "outputFilename",
+    ],
+  },
+  inspect_glb: {
+    description:
+      "Inspect GLB, verify Blender scripts, verify HTML/WebGL2 showcases, run QC, or run/submit visual review.",
+    actions: [
+      "glb",
+      "info",
+      "mesh_budget",
+      "sculta_verify",
+      "verify_blender_script",
+      "verify_html_webgl",
+      "preview_sheet",
+      "verify_preview_receipt",
+      "qc",
+      "show_qc",
+      "visual_review",
+      "submit_review",
+    ],
+    keyParameters: [
+      "action",
+      "projectId",
+      "projectDir",
+      "glbPath",
+      "scriptPath",
+      "htmlPath",
+      "htmlOptions",
+      "framePaths",
+      "referenceImagePaths",
+      "review",
+    ],
+  },
+  render_studio_still: {
+    description:
+      "Dispatch Blender or HTML showcase workers, build offline HTML showcases, render stills/scenes/turntables, or convert GLB.",
+    actions: [
+      "still",
+      "author_scene",
+      "author_batch",
+      "author_html_showcase",
+      "build_html_showcase",
+      "render_scene",
+      "turntable",
+      "convert",
+      "render_batch",
+    ],
+    keyParameters: [
+      "action",
+      "projectId",
+      "projectDir",
+      "sceneId",
+      "brief",
+      "scriptPath",
+      "inputGlbPath",
+      "showcaseOptions",
+      "renderOptions",
+      "tasks",
+      "allocationSet",
+      "engine",
+      "width",
+      "height",
+      "samples",
+    ],
+  },
+  handoff_bundle: {
+    description: "Export or import SHA-256 verified agentforge.handoff.v1 3D bundles.",
+    actions: ["export", "import"],
+    keyParameters: [
+      "action",
+      "projectId",
+      "projectDir",
+      "glbPath",
+      "previewImagePath",
+      "bundlePath",
+    ],
+  },
+  modeling_project: {
+    description:
+      "Initialize project, inspect status/jobs, approve drafts, build/show reports, and cleanup.",
+    actions: [
+      "init",
+      "status",
+      "job_list",
+      "job_status",
+      "job_cancel",
+      "approve_draft",
+      "build_report",
+      "show_report",
+      "cleanup",
+      "clear_cache",
+    ],
+    keyParameters: ["action", "projectId", "projectDir", "jobId", "reportId", "verdict", "notes"],
+  },
+};
 
 export interface ModelingServerOptions {
   repoRoot: string;
@@ -1043,6 +1226,100 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           });
           return { data: result };
         }
+        if (action === "submit_review") {
+          const { projectDir, projectId } = resolveProjectDir("inspect_glb(submit_review)", args);
+          const rev =
+            args.review && typeof args.review === "object" && !Array.isArray(args.review)
+              ? (args.review as Record<string, unknown>)
+              : {};
+          const rawVerdict = String(rev.verdict ?? args.verdict ?? "revise");
+          if (
+            rawVerdict !== "approve" &&
+            rawVerdict !== "revise" &&
+            rawVerdict !== "needs_brain_visual_review"
+          ) {
+            throw new Error(
+              `Invalid review verdict '${rawVerdict}'. Expected approve, revise, or needs_brain_visual_review.`,
+            );
+          }
+          const rawScorecard = rev.modelingScorecard ?? args.modelingScorecard;
+          const scorecard =
+            rawScorecard && typeof rawScorecard === "object" && !Array.isArray(rawScorecard)
+              ? (rawScorecard as Record<string, number>)
+              : {};
+          const rawEvidenceSrc =
+            rev.evidenceImagePaths ?? args.evidenceImagePaths ?? args.framePaths;
+          const rawEvidence = Array.isArray(rawEvidenceSrc)
+            ? rawEvidenceSrc.filter((p): p is string => typeof p === "string")
+            : [];
+          const rawIssues = rev.issues ?? args.issues;
+          const rawStyleFindings = rev.styleFidelityFindings ?? args.styleFidelityFindings;
+          const rawAffected = rev.affectedTargetIds ?? args.affectedTargetIds;
+          const rawRound = rev.round ?? args.round;
+          const rawExec = rev.reviewerExecutor ?? args.reviewerExecutor;
+          const rawFallback = rev.fallbackReason ?? args.fallbackReason;
+          const submitted = submitModelingReview({
+            projectDir,
+            projectId,
+            verdict: rawVerdict,
+            summary: String(
+              rev.summary ?? args.summary ?? "External Brain visual review submission",
+            ),
+            modelingScorecard: scorecard,
+            evidenceImagePaths: rawEvidence,
+            issues: Array.isArray(rawIssues) ? (rawIssues as any) : undefined,
+            styleFidelityFindings: Array.isArray(rawStyleFindings)
+              ? rawStyleFindings.filter((s): s is string => typeof s === "string")
+              : undefined,
+            affectedTargetIds: Array.isArray(rawAffected)
+              ? rawAffected.filter((s): s is string => typeof s === "string")
+              : undefined,
+            round: typeof rawRound === "number" ? rawRound : undefined,
+            reviewerExecutor: typeof rawExec === "string" ? rawExec : undefined,
+            fallbackReason: typeof rawFallback === "string" ? rawFallback : undefined,
+          });
+          return { data: submitted };
+        }
+        if (action === "verify_html_webgl") {
+          const opts =
+            args.htmlOptions &&
+            typeof args.htmlOptions === "object" &&
+            !Array.isArray(args.htmlOptions)
+              ? (args.htmlOptions as Record<string, unknown>)
+              : {};
+          const htmlPath = path.resolve(String(args.htmlPath ?? opts.htmlPath ?? ""));
+          const outDir = resolveModelingOutputDir(
+            "inspect_glb(verify_html_webgl)",
+            args,
+            "renders",
+          );
+          const rawDelays = opts.sampleDelaysMs ?? args.sampleDelaysMs;
+          const rawWidth = opts.width ?? args.width;
+          const rawHeight = opts.height ?? args.height;
+          const rawMinDelta = opts.minMotionDelta ?? args.minMotionDelta;
+          const rawTimeout = opts.timeoutMs ?? args.timeoutMs;
+          const verified = await verifyHtmlShowcaseWebgl({
+            repoRoot,
+            projectDir: resolveOptionalProjectDir(args),
+            htmlPath,
+            outputDir: path.join(outDir, platformShortId("webgl")),
+            width: typeof rawWidth === "number" ? rawWidth : undefined,
+            height: typeof rawHeight === "number" ? rawHeight : undefined,
+            sampleDelaysMs: Array.isArray(rawDelays)
+              ? rawDelays.filter((n): n is number => typeof n === "number")
+              : undefined,
+            requireMotionDelta: (opts.requireMotionDelta ?? args.requireMotionDelta) === true,
+            minMotionDelta: typeof rawMinDelta === "number" ? rawMinDelta : undefined,
+            timeoutMs: typeof rawTimeout === "number" ? rawTimeout : undefined,
+          });
+          return {
+            data: verified,
+            inlineImages:
+              args.returnImage !== false && verified.screenshotPaths[0]
+                ? [{ path: verified.screenshotPaths[0], mimeType: "image/png" }]
+                : undefined,
+          };
+        }
         if (action === "info") {
           const inputPath = path.resolve(String(args.glbPath ?? args.inputGlbPath ?? ""));
           return {
@@ -1246,6 +1523,33 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               : undefined,
             dryRun: args.dryRun === true,
           });
+          const optProjectDir = resolveOptionalProjectDir(args);
+          if (optProjectDir && args.dryRun !== true) {
+            const ledger = new ModelingJobLedger(optProjectDir);
+            const job = ledger.createJob({
+              track: "3d_scene_env",
+              providerId: `worker:${result.selectedExecutorId ?? "blender_scene_coder"}`,
+              stage: "draft",
+              status: "running",
+              sceneId,
+              cacheKey: computeModelingCacheKey({
+                action: "author_scene",
+                sceneId,
+                brief: String(args.brief ?? args.taskBrief ?? ""),
+              }),
+              metadata: {
+                action: "author_scene",
+                projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+                workerId: result.workerId,
+                executorId: result.selectedExecutorId,
+              },
+            });
+            ledger.updateJob(job.jobId, {
+              status: result.ok ? "completed" : "failed",
+              outputPaths: result.deliveredFiles ?? (result.scriptPath ? [result.scriptPath] : []),
+              ...(result.error ? { error: result.error } : {}),
+            });
+          }
           return {
             data: result,
             inlineImages:
@@ -1327,6 +1631,35 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             smokeRender: args.smokeRender !== false,
             dryRun: args.dryRun === true,
           });
+          const optBatchProjectDir = resolveOptionalProjectDir(args);
+          if (optBatchProjectDir && args.dryRun !== true) {
+            const ledger = new ModelingJobLedger(optBatchProjectDir);
+            for (const item of batch.results) {
+              const job = ledger.createJob({
+                track: "3d_scene_env",
+                providerId: `worker:${item.selectedExecutorId ?? "blender_scene_coder"}`,
+                stage: "draft",
+                status: "running",
+                sceneId: item.sceneId,
+                cacheKey: computeModelingCacheKey({
+                  action: "author_batch",
+                  runId: batch.runId,
+                  sceneId: item.sceneId,
+                }),
+                metadata: {
+                  action: "author_batch",
+                  runId: batch.runId,
+                  workerId: item.workerId,
+                  executorId: item.selectedExecutorId,
+                },
+              });
+              ledger.updateJob(job.jobId, {
+                status: item.ok ? "completed" : "failed",
+                outputPaths: item.deliveredFiles ?? (item.scriptPath ? [item.scriptPath] : []),
+                ...(item.error ? { error: item.error } : {}),
+              });
+            }
+          }
           const firstSmokeFrame = batch.results.find((r) => r.smoke?.renderedFrames?.[0])?.smoke
             ?.renderedFrames?.[0];
           return {
@@ -1337,12 +1670,111 @@ export function createModelingHandlers(options: ModelingServerOptions) {
                 : undefined,
           };
         }
+        if (action === "author_html_showcase") {
+          const outDir = resolveModelingOutputDir(
+            "render_studio_still(author_html_showcase)",
+            args,
+            "outputs",
+          );
+          const scOpts =
+            args.showcaseOptions &&
+            typeof args.showcaseOptions === "object" &&
+            !Array.isArray(args.showcaseOptions)
+              ? (args.showcaseOptions as Record<string, unknown>)
+              : {};
+          const resolvedGlb = scOpts.glbPath ?? args.glbPath ?? args.inputGlbPath;
+          const rawTasks = Array.isArray(args.tasks)
+            ? args.tasks
+            : [
+                {
+                  id: typeof args.sceneId === "string" ? args.sceneId : "showcase_01",
+                  objective: String(args.brief ?? args.taskBrief ?? ""),
+                  ...(typeof resolvedGlb === "string" ? { glbPath: resolvedGlb } : {}),
+                  ...(typeof args.compiledSpecPath === "string"
+                    ? { compiledSpecPath: args.compiledSpecPath }
+                    : resolveOptionalProjectDir(args)
+                      ? { compiledSpecPath: resolveOptionalProjectDir(args) }
+                      : {}),
+                  ...(Array.isArray(args.attachments)
+                    ? {
+                        attachments: args.attachments.filter(
+                          (s): s is string => typeof s === "string",
+                        ),
+                      }
+                    : {}),
+                },
+              ];
+          const tasks = z.array(HtmlShowcaseWorkerTaskInputSchema).min(1).parse(rawTasks);
+          const allocationOverride = Array.isArray(args.allocationSet)
+            ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+            : undefined;
+          const batch = await dispatchHtmlShowcaseWorkerBatch({
+            repoRoot,
+            dataRoot,
+            tasks,
+            outputDir: path.join(outDir, "showcase"),
+            configPath: workerConfigPath,
+            allocationOverride,
+            maxConcurrency:
+              typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+            styleSkills: Array.isArray(args.styleSkills)
+              ? args.styleSkills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            dryRun: args.dryRun === true,
+            stageOnDryRun: (scOpts.stageOnDryRun ?? args.stageOnDryRun) === true,
+          });
+          return { data: batch };
+        }
+        if (action === "build_html_showcase") {
+          const outDir = resolveModelingOutputDir(
+            "render_studio_still(build_html_showcase)",
+            args,
+            "outputs",
+          );
+          const scOpts =
+            args.showcaseOptions &&
+            typeof args.showcaseOptions === "object" &&
+            !Array.isArray(args.showcaseOptions)
+              ? (args.showcaseOptions as Record<string, unknown>)
+              : {};
+          const outFilename =
+            typeof args.outputFilename === "string" && args.outputFilename.trim()
+              ? args.outputFilename.trim()
+              : "showcase.html";
+          const outputHtmlPath = resolveContainedPlatformPath(outDir, outFilename);
+          const resolvedEntry = scOpts.entryScriptPath ?? args.entryScriptPath ?? args.scriptPath;
+          const resolvedGlb = scOpts.glbPath ?? args.glbPath ?? args.inputGlbPath;
+          const resolvedTitle = scOpts.title ?? args.title;
+          const resolvedTemplate = scOpts.htmlTemplatePath ?? args.htmlTemplatePath;
+          const built = await buildHtmlShowcase({
+            repoRoot,
+            projectDir: resolveOptionalProjectDir(args),
+            projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+            entryScriptPath: path.resolve(String(resolvedEntry ?? "")),
+            outputHtmlPath,
+            glbPath: typeof resolvedGlb === "string" ? resolvedGlb : undefined,
+            title: typeof resolvedTitle === "string" ? resolvedTitle : undefined,
+            htmlTemplatePath: typeof resolvedTemplate === "string" ? resolvedTemplate : undefined,
+            minify: (scOpts.minify ?? args.minify) === true,
+          });
+          return { data: built };
+        }
         if (action === "render_scene") {
           const outDir = resolveModelingOutputDir(
             "render_studio_still(render_scene)",
             args,
             "renders",
           );
+          const rOpts =
+            args.renderOptions &&
+            typeof args.renderOptions === "object" &&
+            !Array.isArray(args.renderOptions)
+              ? (args.renderOptions as Record<string, unknown>)
+              : {};
+          const rawCameras = rOpts.cameras ?? args.cameras;
+          const rawClayPass = rOpts.clayPass ?? args.clayPass;
+          const rawExportGlb = rOpts.exportGlbPath ?? args.exportGlbPath;
+          const rawSaveBlend = rOpts.saveBlendPath ?? args.saveBlendPath;
           const hdriId = typeof args.hdriId === "string" ? args.hdriId : undefined;
           const hdriPath = hdriId
             ? resolveModelingPresetFile(
@@ -1371,6 +1803,21 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             hdriPath,
             transparent: args.transparent === true,
             bloom: args.bloom === true,
+            cameras:
+              rawCameras === "all"
+                ? "all"
+                : Array.isArray(rawCameras)
+                  ? rawCameras.filter((c): c is string => typeof c === "string")
+                  : undefined,
+            clayPass: rawClayPass === true,
+            exportGlbPath:
+              typeof rawExportGlb === "string" && rawExportGlb.trim()
+                ? path.resolve(rawExportGlb)
+                : undefined,
+            saveBlendPath:
+              typeof rawSaveBlend === "string" && rawSaveBlend.trim()
+                ? path.resolve(rawSaveBlend)
+                : undefined,
           });
           return {
             data: rendered,
@@ -2041,11 +2488,13 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
           "mesh_budget",
           "sculta_verify",
           "verify_blender_script",
+          "verify_html_webgl",
           "preview_sheet",
           "verify_preview_receipt",
           "qc",
           "show_qc",
           "visual_review",
+          "submit_review",
         ])
         .optional(),
       glbPath: z.string().optional(),
@@ -2053,6 +2502,9 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       blueprintSvgPath: z.string().optional(),
       scriptPath: z.string().optional(),
       scriptCode: z.string().optional(),
+      htmlPath: z.string().optional(),
+      htmlOptions: z.record(z.string(), z.unknown()).optional(),
+      review: z.record(z.string(), z.unknown()).optional(),
       framePaths: z.array(z.string()).optional(),
       referenceImagePaths: z.array(z.string()).optional(),
       frameKinds: z.record(z.string(), z.string()).optional(),
@@ -2102,6 +2554,8 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
           "still",
           "author_scene",
           "author_batch",
+          "author_html_showcase",
+          "build_html_showcase",
           "render_scene",
           "turntable",
           "convert",
@@ -2109,6 +2563,8 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
         ])
         .optional(),
       inputGlbPath: z.string().optional(),
+      showcaseOptions: z.record(z.string(), z.unknown()).optional(),
+      renderOptions: z.record(z.string(), z.unknown()).optional(),
       screenImagePath: z.string().optional(),
       presetModelId: z.string().optional(),
       scriptPath: z.string().optional(),

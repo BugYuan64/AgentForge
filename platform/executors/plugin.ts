@@ -192,6 +192,7 @@ export interface UnifiedWorkerRunResult {
   audit: WorkerAuditSummary;
   durationMs: number;
   profileName?: string;
+  streamLogPath?: string;
   failureClassification?: UpstreamFailureClassification | null;
   error?: string;
 }

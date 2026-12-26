@@ -10,6 +10,7 @@ import {
 } from "../../contracts/expertSlots.js";
 import type {
   DomainReviewProfile,
+  RoleAttemptTraceEntry,
   RoleContextFileValue,
   RoleTaskValidator,
   RoleValidationOutcome,
@@ -28,6 +29,7 @@ import {
 import type { SkillStyleMode } from "../../skills/resolver.js";
 import { assembleWorkerBundle, type BundleAttachmentSpec } from "../shared/bundleAssembler.js";
 import { executePlatformRoleTask, type RoleAttemptExecutionResult } from "../shared/roleKernel.js";
+import { buildRoleStreamLogPath, emitRoleProgress } from "../shared/roleProgress.js";
 import {
   defaultExpertSlotLock,
   type SingleInstanceSlotLock,
@@ -93,6 +95,9 @@ export interface DispatchPlatformVisualReviewOptions {
   model?: string;
   effort?: string;
   timeoutSec?: number;
+  idleTimeoutSec?: number;
+  failoverBudgetSec?: number;
+  maxFallbackHops?: number;
   dryRun?: boolean;
   requireQcPass?: boolean;
   executorOverride?: PlatformVisualReviewerExecutor;
@@ -126,6 +131,8 @@ export interface DispatchPlatformVisualReviewResult {
   availableStyleSkillIds?: string[];
   mcpConfigPath: string;
   evidenceImagePaths: string[];
+  streamLogPaths?: string[];
+  attemptTrace?: RoleAttemptTraceEntry[];
   attempts?: number;
   audit?: WorkerAuditSummary;
   report?: PlatformVisualReviewReport;
@@ -254,9 +261,17 @@ async function runMultimodalReviewerViaPlugin(options: {
   prompt: string;
   imagePaths: string[];
   timeoutSec: number;
+  idleTimeoutSec?: number;
+  streamLogPath?: string;
   model?: string;
   effort?: string;
-}): Promise<RoleAttemptExecutionResult> {
+}): Promise<
+  RoleAttemptExecutionResult & {
+    timedOut?: boolean;
+    idleTimedOut?: boolean;
+    streamLogPath?: string;
+  }
+> {
   const run = await runRoleExecutor({
     registry: options.registry,
     request: {
@@ -278,9 +293,13 @@ async function runMultimodalReviewerViaPlugin(options: {
       model: options.model,
       effort: options.effort,
       attachments: options.imagePaths,
+      allowedTools: ["Read", "Write"],
+      disallowedTools: ["Bash", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit"],
       allowedMcps: [],
     },
     timeoutSec: options.timeoutSec,
+    idleTimeoutSec: options.idleTimeoutSec,
+    streamLogPath: options.streamLogPath,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
   });
@@ -291,6 +310,9 @@ async function runMultimodalReviewerViaPlugin(options: {
     error: run.error,
     audit: run.audit,
     durationMs: run.durationMs,
+    timedOut: run.timedOut,
+    idleTimedOut: run.idleTimedOut,
+    streamLogPath: run.streamLogPath,
   };
 }
 
@@ -733,6 +755,15 @@ export async function dispatchPlatformVisualReview(
     const primaryExecutorId = attemptTargets[0]?.executorId;
     let fallbackFrom: string | undefined;
     let stickyTarget: AttemptTarget | undefined;
+    const attemptTrace: RoleAttemptTraceEntry[] = [];
+    const streamLogPaths: string[] = [];
+    const maxFallbackHops = Math.max(0, Math.floor(options.maxFallbackHops ?? 1));
+    const failoverBudgetMs =
+      Math.max(
+        slot.timeoutSec,
+        options.failoverBudgetSec ?? Math.min(Math.round(slot.timeoutSec * 1.5), 480),
+      ) * 1_000;
+    const dispatchStartedMs = performance.now();
 
     const kernelOutcome = await executePlatformRoleTask<
       DispatchPlatformVisualReviewOptions,
@@ -759,6 +790,15 @@ export async function dispatchPlatformVisualReview(
             model: effectiveModel,
             effort: effectiveEffort,
           });
+          attemptTrace.push({
+            attempt,
+            executorId: options.executorOverride.id,
+            model: effectiveModel,
+            effort: effectiveEffort,
+            ok: overridden.ok,
+            durationMs: overridden.durationMs ?? 0,
+            error: overridden.error,
+          });
           return {
             ok: overridden.ok,
             parsedJson: overridden.output,
@@ -769,15 +809,26 @@ export async function dispatchPlatformVisualReview(
           };
         }
 
-        const targetsForAttempt = stickyTarget
+        const orderedTargets = stickyTarget
           ? [stickyTarget, ...attemptTargets.filter((t) => t !== stickyTarget)]
           : attemptTargets;
+        const targetsForAttempt = orderedTargets.slice(0, 1 + maxFallbackHops);
         let lastExec: RoleAttemptExecutionResult = {
           ok: false,
           error: "No multimodal visual reviewer executor available.",
         };
         const attemptErrors: string[] = [];
-        for (const target of targetsForAttempt) {
+        for (let targetIndex = 0; targetIndex < targetsForAttempt.length; targetIndex++) {
+          const target = targetsForAttempt[targetIndex]!;
+          const remainingBudgetSec = Math.floor(
+            (failoverBudgetMs - (performance.now() - dispatchStartedMs)) / 1_000,
+          );
+          if (targetIndex > 0 && remainingBudgetSec < 15) {
+            attemptErrors.push(
+              `skipped fallback '${target.executorId}' (failover budget exhausted: ${Math.round(failoverBudgetMs / 1000)}s)`,
+            );
+            break;
+          }
           const candidateSlot = target.isPrimary
             ? slot
             : loadPlatformExpertSlotConfig({
@@ -807,7 +858,27 @@ export async function dispatchPlatformVisualReview(
           resolvedEffectiveModel = attemptModel;
           resolvedEffectiveEffort = attemptEffort;
           resolvedModelFamily = candidateSlot.modelFamily;
-          lastExec = await runMultimodalReviewerViaPlugin({
+          const attemptTimeoutSec =
+            targetIndex === 0
+              ? slot.timeoutSec
+              : Math.max(15, Math.min(slot.timeoutSec, remainingBudgetSec));
+          const streamLogPath = buildRoleStreamLogPath(
+            bundle.workerDir,
+            attempt,
+            `${target.executorId}${targetIndex > 0 ? `-fb${targetIndex}` : ""}`,
+          );
+          streamLogPaths.push(streamLogPath);
+          emitRoleProgress("visual_reviewer", targetIndex === 0 ? "start" : "fallback", {
+            domain: evidence.domain,
+            round: evidence.round,
+            attempt,
+            executor: target.executorId,
+            model: attemptModel,
+            effort: attemptEffort,
+            timeoutSec: attemptTimeoutSec,
+            log: streamLogPath,
+          });
+          const execRes = await runMultimodalReviewerViaPlugin({
             registry,
             executorId: target.executorId,
             kind: candidateSlot.primaryKind,
@@ -819,17 +890,50 @@ export async function dispatchPlatformVisualReview(
             workerDir: bundle.workerDir,
             prompt,
             imagePaths: attachments,
-            timeoutSec: slot.timeoutSec,
+            timeoutSec: attemptTimeoutSec,
+            idleTimeoutSec: options.idleTimeoutSec,
+            streamLogPath,
             model: attemptModel,
             effort: attemptEffort,
           });
-          if (lastExec.ok) {
+          lastExec = execRes;
+          attemptTrace.push({
+            attempt,
+            executorId: target.executorId,
+            candidateId: selectedCandidateId,
+            model: attemptModel,
+            effort: attemptEffort,
+            ok: execRes.ok,
+            durationMs: execRes.durationMs ?? 0,
+            timedOut: execRes.timedOut,
+            idleTimedOut: execRes.idleTimedOut,
+            streamLogPath: execRes.streamLogPath ?? streamLogPath,
+            error: execRes.error,
+          });
+          if (execRes.ok) {
+            emitRoleProgress("visual_reviewer", "done", {
+              domain: evidence.domain,
+              round: evidence.round,
+              attempt,
+              executor: target.executorId,
+              durationMs: execRes.durationMs,
+              log: streamLogPath,
+            });
             stickyTarget = target;
             fallbackFrom = selectedExecutorId !== primaryExecutorId ? primaryExecutorId : undefined;
-            return lastExec;
+            return execRes;
           }
+          emitRoleProgress("visual_reviewer", "failed", {
+            domain: evidence.domain,
+            round: evidence.round,
+            attempt,
+            executor: target.executorId,
+            durationMs: execRes.durationMs,
+            error: execRes.error,
+            log: streamLogPath,
+          });
           attemptErrors.push(
-            `${target.candidateId ?? target.executorId}: ${lastExec.error ?? "failed"}`,
+            `${target.candidateId ?? target.executorId}: ${execRes.error ?? "failed"} (log: ${streamLogPath})`,
           );
         }
         if (attemptErrors.length > 0) {
@@ -1055,6 +1159,8 @@ export async function dispatchPlatformVisualReview(
       availableStyleSkillIds: bundle.availableStyleSkillIds,
       mcpConfigPath: bundle.mcpConfigPath,
       evidenceImagePaths,
+      ...(streamLogPaths.length > 0 ? { streamLogPaths } : {}),
+      ...(attemptTrace.length > 0 ? { attemptTrace } : {}),
       attempts: kernelOutcome.attempts,
       audit: kernelOutcome.audit,
       report: kernelOutcome.artifact,

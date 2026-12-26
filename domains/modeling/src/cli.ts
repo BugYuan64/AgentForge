@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadProjectEnv } from "../../../platform/config/envLoader.js";
-import { createModelingHandlers } from "./mcp/server.js";
+import { createModelingHandlers, MODELING_TOOL_HELP } from "./mcp/server.js";
 
 function parseFlag(argv: string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
@@ -24,14 +24,45 @@ async function main() {
   });
 
   try {
-    if (!command || command === "help" || command === "--help") {
+    const wantsToolHelp =
+      (command === "help" && Boolean(argv[1])) ||
+      (Boolean(command) &&
+        command !== "help" &&
+        command !== "--help" &&
+        (argv.includes("--help") || argv.includes("-h")));
+    if (wantsToolHelp) {
+      const targetTool = command === "help" ? argv[1]! : command!;
+      if (!ctx.handlers[targetTool]) {
+        throw new Error(
+          `Unknown modeling command '${targetTool}'. Available: ${Object.keys(ctx.handlers).join(", ")}`,
+        );
+      }
+      const meta = MODELING_TOOL_HELP[targetTool];
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            domain: "modeling",
+            tool: targetTool,
+            usage: `vc-modeling ${targetTool} [--json '{...}' | --file args.json] [--project-dir <user-dir>]`,
+            description: meta?.description ?? "",
+            ...(meta?.actions ? { actions: meta.actions } : {}),
+            keyParameters: meta?.keyParameters ?? [],
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return;
+    }
+    if (!command || command === "help" || command === "--help" || command === "-h") {
       process.stdout.write(
         `${JSON.stringify(
           {
             domain: "modeling",
             usage:
-              "vc-modeling <tool> [--json '{...}' | --file args.json] [--project-dir <user-dir>] [--data-root <dir>]",
+              "vc-modeling <tool> [--help | --json '{...}' | --file args.json] [--project-dir <user-dir>] [--data-root <dir>]",
             tools: Object.keys(ctx.handlers),
+            hint: "Run `vc-modeling <tool> --help` to inspect actions and key parameters.",
           },
           null,
           2,

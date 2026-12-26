@@ -2654,6 +2654,23 @@ export class VideoRenderer {
     );
   }
 
+  private validateRenderAsset(projectId: string, assetId: string, kind: "audio" | "lyrics"): void {
+    let resolvedPath: string;
+    try {
+      resolvedPath = this.workspace.resolveAssetAbsolutePath(projectId, assetId);
+    } catch (cause) {
+      throw new Error(
+        `Render preflight failed: referenced ${kind} asset '${assetId}' is not registered in project '${projectId}'.`,
+        { cause },
+      );
+    }
+    if (!fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(
+        `Render preflight failed: ${kind} asset '${assetId}' file is missing on disk (${resolvedPath}).`,
+      );
+    }
+  }
+
   private async renderUnlocked(
     project: ProjectState,
     options?: RenderOptions,
@@ -2668,9 +2685,27 @@ export class VideoRenderer {
     const { storyboard } = project;
     const { fps } = storyboard;
     const { projectDir } = this.workspace.getProjectPaths(project.id);
+    const clips = collectAudioClips(project, shot);
+    const { codec, transparent, normalizeLoudness, lutId: optionLutId } = renderFormat(options);
+    const lutId = optionLutId ?? (codec === "h264" ? storyboard.lutId : undefined);
+    const repoRoot = this.resolveRepoRoot(options);
+    const lutPath = lutId
+      ? resolvePresetFile(repoRoot, "luts", findPreset(repoRoot, "luts", lutId))
+      : undefined;
+    if (clips.length > 0) {
+      for (const assetId of new Set(clips.map((clip) => clip.assetId))) {
+        this.validateRenderAsset(project.id, assetId, "audio");
+      }
+    }
+    if (!shot && storyboard.lyricsAssetId) {
+      this.validateRenderAsset(project.id, storyboard.lyricsAssetId, "lyrics");
+    }
+    if (lutPath && !fs.statSync(lutPath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Render preflight failed: LUT file missing (${lutPath}).`);
+    }
+
     const sources = this.getCustomSources(project, shot ? [shot] : storyboard.shots);
     const sharedModulesHash = computeSharedModulesHash(projectDir);
-    const clips = collectAudioClips(project, shot);
     const contentHash = this.workspace.computeLiveContentHash(project.id);
     if (!shot) {
       const livePreviewKey = sha256Json({ storyboard, contentHash });
@@ -2687,12 +2722,6 @@ export class VideoRenderer {
       }
     }
     const totalFrames = shot ? shot.durationInFrames : totalStoryboardFrames(storyboard);
-    const { codec, transparent, normalizeLoudness, lutId: optionLutId } = renderFormat(options);
-    const lutId = optionLutId ?? (codec === "h264" ? storyboard.lutId : undefined);
-    const repoRoot = this.resolveRepoRoot(options);
-    const lutPath = lutId
-      ? resolvePresetFile(repoRoot, "luts", findPreset(repoRoot, "luts", lutId))
-      : undefined;
     const renderConfig = {
       lut: lutPath ? sha256File(lutPath).sha256 : undefined,
       codec: codec === "h264" ? undefined : codec,

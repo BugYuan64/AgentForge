@@ -355,7 +355,7 @@ export function buildCodexProfileExecArgs(options: {
     options.sandbox ?? "workspace-write",
     "--json",
     ...(options.model ? ["--model", options.model] : []),
-    ...(options.effort ? ["-c", `model_reasoning_effort=${JSON.stringify(options.effort)}`] : []),
+    ...(options.effort ? ["--effort", options.effort] : []),
     ...(options.outputLastMessagePath ? ["-o", options.outputLastMessagePath] : []),
     ...(options.attachments ?? []).flatMap((file) => ["-i", file]),
     ...extraArgs,
@@ -417,13 +417,15 @@ export function buildAgyIsolationSettings(
   spec: WorkerIsolationSpec,
   options: { modelHasEmbeddedEffort?: boolean } = {},
 ): AgyIsolationSpec {
-  const settings = {
-    toolPermission: "request-review",
+  const allowWorkspaceWrite = spec.sandbox === "workspace-write";
+  const deny = allowWorkspaceWrite
+    ? ["command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
+    : ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"];
+  const settings: Record<string, unknown> = {
+    ...(allowWorkspaceWrite ? {} : { toolPermission: "request-review" }),
     allowNonWorkspaceAccess: false,
     useG1Credits: false,
-    permissions: {
-      deny: ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"],
-    },
+    permissions: { deny },
   };
   return {
     settings,
@@ -433,6 +435,7 @@ export function buildAgyIsolationSettings(
       "--output-format",
       "stream-json",
       "--sandbox",
+      ...(allowWorkspaceWrite ? ["--mode", "accept-edits"] : []),
       "--disable-slash-commands",
       "--settings",
       JSON.stringify(settings),

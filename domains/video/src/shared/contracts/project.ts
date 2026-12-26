@@ -37,6 +37,7 @@ import {
   type ProposalPacingBlueprint,
   ProposalPacingBlueprintSchema,
 } from "../../../../../platform/contracts/proposals.js";
+import { RoleProvenanceEntrySchema } from "../../../../../platform/contracts/roles.js";
 
 export {
   type BeatSyncEvent,
@@ -247,7 +248,7 @@ export const AudioAnalysisSchema = z.object({
   analysisMethod: z.string().min(1).max(64).optional(),
   beatFrames: z.array(z.number().int().nonnegative()),
   dropFrames: z.array(z.number().int().nonnegative()),
-  sections: z.array(MusicSectionSchema).max(32).optional(),
+  sections: z.array(MusicSectionSchema).max(64).optional(),
   frameEnergyEnvelope: AudioFrameEnergyEnvelopeSchema.optional(),
   integratedLufs: z.number().optional(),
   audioMasteringRecommendation: z.enum(["broadcast_lufs14", "music_preserve"]).optional(),
@@ -504,7 +505,7 @@ export const StoryboardSchema = z
     beatBpm: z.number().positive().max(400).optional(),
     beatPhaseSec: z.number().min(0).max(60).optional(),
     beatFrames: z.array(z.number().int().nonnegative()).max(4000).optional(),
-    musicSections: z.array(MusicSectionSchema).max(32).optional(),
+    musicSections: z.array(MusicSectionSchema).max(64).optional(),
     audioEnergyEnvelope: AudioFrameEnergyEnvelopeSchema.optional(),
     visualBibleLock: VisualBibleLockSchema.optional(),
     musicTracks: z.array(MusicTrackSchema).max(16).optional(),
@@ -716,6 +717,7 @@ export const ProjectStateSchema = z.object({
   visualBibleLock: VisualBibleLockSchema.optional(),
   references: z.array(ReferenceArtifactSchema).default([]),
   comparisons: z.array(VisualComparisonReportSchema).default([]),
+  roleProvenance: z.array(RoleProvenanceEntrySchema).default([]),
   latestQcId: z.string().optional(),
   latestReportId: z.string().optional(),
 });

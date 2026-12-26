@@ -14,7 +14,6 @@ import {
   buildSafeSpawnInvocation,
   defaultRoleExecutorRegistry,
   type RoleExecutorRegistry,
-  runRoleExecutor,
   sanitizeWorkerEnv,
   terminateProcessTree,
   type WorkerAuditSummary,
@@ -30,7 +29,6 @@ import {
   withRenderLock,
 } from "../../../platform/roles/index.js";
 import { assembleWorkerBundle } from "../../../platform/roles/shared/bundleAssembler.js";
-import { executePlatformRoleTask } from "../../../platform/roles/shared/roleKernel.js";
 import {
   collectSafeSkillSupportFiles,
   resolveSafeSkillSource,
@@ -71,6 +69,8 @@ export interface BlenderSceneWorkerResult {
   executorKind?: string;
   isolatedWorkDir: string;
   scriptPath?: string;
+  deliveredFiles?: string[];
+  streamLogPaths?: string[];
   skillPaths: string[];
   profileName?: string;
   attempts: number;
@@ -490,7 +490,23 @@ function hasBlenderSceneScript(scriptPath: string): boolean {
   );
 }
 
-function deliverBlenderSceneScript(scriptPath: string, outputScriptPath: string): string {
+const DELIVERABLE_COMPANION_EXTS = new Set([
+  ".py",
+  ".glb",
+  ".gltf",
+  ".blend",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".exr",
+  ".hdr",
+]);
+
+function deliverBlenderSceneArtifacts(
+  scriptPath: string,
+  outputScriptPath: string,
+): { scriptPath: string; deliveredFiles: string[] } {
   const finalScriptPath = path.resolve(outputScriptPath);
   const requestedDir = path.dirname(finalScriptPath);
   fs.mkdirSync(requestedDir, { recursive: true });
@@ -498,101 +514,67 @@ function deliverBlenderSceneScript(scriptPath: string, outputScriptPath: string)
   const sourceDir = fs.realpathSync(path.dirname(scriptPath));
   const finalName = path.basename(finalScriptPath);
   const finalTarget = resolveContainedPlatformPath(finalDir, finalName);
+  const deliveredFiles: string[] = [];
 
-  // Keep generated imports beside the entrypoint when the caller relocates it.
+  // Deliver modular Python siblings, textures/, and exported 3D artifacts safely.
   if (sourceDir !== finalDir) {
-    for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".py")) continue;
-      const moduleName = entry.name.toLowerCase();
-      if (moduleName === "scene.py" || moduleName === finalName.toLowerCase()) continue;
-      const source = path.join(sourceDir, entry.name);
-      const sourceStat = fs.lstatSync(source, { throwIfNoEntry: false });
-      if (!sourceStat?.isFile() || sourceStat.nlink !== 1) continue;
+    const walkAndCopy = (relDir: string, depth: number): void => {
+      if (depth > 4) return;
+      const absDir = relDir ? path.join(sourceDir, relDir) : sourceDir;
+      for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || entry.name.startsWith(".") || entry.name === "__pycache__") {
+          continue;
+        }
+        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+        const source = path.join(sourceDir, relPath);
+        const sourceStat = fs.lstatSync(source, { throwIfNoEntry: false });
+        if (!sourceStat || sourceStat.isSymbolicLink()) continue;
 
-      let destination: string;
-      try {
-        if (normalizePlatformRelativePath(entry.name) !== entry.name) continue;
-        destination = resolveContainedPlatformPath(finalDir, entry.name);
-      } catch (error) {
-        if (error instanceof PlatformPathError) continue;
-        throw error;
+        if (sourceStat.isDirectory()) {
+          if (relDir === "" && entry.name.toLowerCase() === "logs") continue;
+          walkAndCopy(relPath, depth + 1);
+          continue;
+        }
+        if (!sourceStat.isFile() || sourceStat.nlink !== 1) continue;
+
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!DELIVERABLE_COMPANION_EXTS.has(ext)) continue;
+        if (
+          relDir === "" &&
+          (entry.name.toLowerCase() === "scene.py" ||
+            entry.name.toLowerCase() === finalName.toLowerCase())
+        ) {
+          continue;
+        }
+
+        let destination: string;
+        try {
+          const normalized = normalizePlatformRelativePath(relPath);
+          if (normalized !== relPath) continue;
+          destination = resolveContainedPlatformPath(finalDir, normalized);
+        } catch (error) {
+          if (error instanceof PlatformPathError) continue;
+          throw error;
+        }
+        const existing = fs.lstatSync(destination, { throwIfNoEntry: false });
+        if (existing && !existing.isFile()) continue;
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        atomicWritePlatformFile(finalDir, destination, fs.readFileSync(source));
+        deliveredFiles.push(destination);
       }
-      const existing = fs.lstatSync(destination, { throwIfNoEntry: false });
-      if (existing && !existing.isFile()) continue;
-      atomicWritePlatformFile(finalDir, destination, fs.readFileSync(source));
-    }
+    };
+    walkAndCopy("", 0);
   }
 
   atomicWritePlatformFile(finalDir, finalTarget, fs.readFileSync(scriptPath));
-  return finalScriptPath;
+  deliveredFiles.unshift(finalTarget);
+  return { scriptPath: finalScriptPath, deliveredFiles };
 }
 
-async function runSingleBlenderWorkerPass(options: {
-  registry: RoleExecutorRegistry;
-  executorId: string;
-  kind: string;
-  binary?: string;
-  extraArgs?: string[];
-  passEnv?: string[];
-  apiBaseUrl?: string;
-  apiKeyEnv?: string;
-  bundle: BlenderSceneWorkerBundle;
-  prompt: string;
-  model?: string;
-  effort?: string;
-  attachments?: string[];
-  timeoutSec?: number;
-  signal?: AbortSignal;
-}): Promise<{
-  ok: boolean;
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-  profileName?: string;
-  audit: WorkerAuditSummary;
-  error?: string;
-}> {
-  const lastMsgPath = path.join(options.bundle.outputDir, "last-message.txt");
-  const run = await runRoleExecutor({
-    registry: options.registry,
-    request: {
-      executorId: options.executorId,
-      def: {
-        id: options.executorId,
-        kind: options.kind,
-        binary: options.binary,
-        model: options.model,
-        effort: options.effort,
-        extraArgs: options.extraArgs,
-        passEnv: options.passEnv,
-        apiBaseUrl: options.apiBaseUrl,
-        apiKeyEnv: options.apiKeyEnv,
-      },
-      workDir: options.bundle.workerDir,
-      prompt: options.prompt,
-      sandbox: "workspace-write",
-      model: options.model,
-      effort: options.effort,
-      attachments: options.attachments,
-      outputLastMessagePath: lastMsgPath,
-      allowedMcps: [],
-    },
-    timeoutSec: options.timeoutSec ?? 300,
-    allowedWritePrefixes: ["output"],
-    signal: options.signal,
-    useCircuitBreaker: true,
-  });
-  return {
-    ok: run.ok,
-    exitCode: run.exitCode ?? 1,
-    stdout: run.stdout,
-    stderr: run.stderr,
-    profileName: run.profileName,
-    audit: run.audit,
-    error: run.error,
-  };
-}
-
+/**
+ * Thin single-scene adapter over `dispatchBlenderSceneWorkers` (`WorkerPoolRolePort`),
+ * preserving primary -> bounded fallback failover when `executorId` is not pinned.
+ */
 export async function dispatchBlenderSceneWorker(options: {
   repoRoot: string;
   dataRoot: string;
@@ -633,171 +615,87 @@ export async function dispatchBlenderSceneWorker(options: {
   });
   assertExpertSlotEnabled(slot, options.executorId);
 
-  const bundle = prepareBlenderSceneWorkerBundle({
-    repoRoot: options.repoRoot,
-    dataRoot: options.dataRoot,
-    runId: options.runId,
+  const fallbackIds = options.executorId
+    ? []
+    : [...new Set([slot.fallback, ...slot.availableExecutorIds])]
+        .filter((id): id is string => Boolean(id && id !== slot.primary))
+        .slice(0, 1);
+  const candidateIds = [slot.primary, ...fallbackIds];
+  const singleTask = {
     sceneId: options.sceneId,
     brief: options.brief,
+    outputScriptPath: options.outputScriptPath,
     common3dPath: options.common3dPath,
     storyboardSnapshotPath: options.storyboardSnapshotPath,
-    skills: options.skills ?? (slot.skills.length > 0 ? slot.skills : undefined),
+    skills: options.skills,
     styleSkills: options.styleSkills,
     autoMatchStyles: options.autoMatchStyles,
     attachments: options.attachments,
     compiledSpecPath: options.compiledSpecPath,
-  });
+    smokeFrames: options.smokeFrames,
+  };
 
-  if (options.dryRun) {
-    return {
-      ok: true,
-      mode: "dry_run",
-      sceneId: bundle.sceneId,
-      workerId: bundle.workerId,
+  let lastResult: BlenderSceneWorkerResult | undefined;
+  const allLogs: string[] = [];
+  for (let i = 0; i < candidateIds.length; i++) {
+    const execId = candidateIds[i]!;
+    if (i > 0) {
+      const fbSlot = loadPlatformRoleSlotConfig({
+        repoRoot: options.repoRoot,
+        role: "blender_scene_coder",
+        configPath: options.configPath,
+        executorOverride: execId,
+        defaultPrimary: "codex-cli",
+        defaultMaxConcurrency: 4,
+        registry,
+      });
+      if (!fbSlot.primaryEnabled) continue;
+    }
+    const batch = await dispatchBlenderSceneWorkers({
+      repoRoot: options.repoRoot,
+      dataRoot: options.dataRoot,
+      runId: options.runId ? (i === 0 ? options.runId : `${options.runId}-fb${i}`) : undefined,
+      tasks: [singleTask],
+      compiledSpecPath: options.compiledSpecPath,
+      executorId: execId,
+      configPath: options.configPath,
+      executorRegistry: registry,
+      model: i === 0 ? options.model : undefined,
+      effort: i === 0 ? options.effort : undefined,
+      timeoutSec: options.timeoutSec ?? slot.timeoutSec,
+      maxConcurrency: 1,
+      smokeRender: options.smokeRender,
+      maxSelfRepairs: options.maxSelfRepairs,
+      dryRun: options.dryRun,
+      signal: options.signal,
+    });
+    const item = batch.results[0];
+    if (!item) continue;
+    if (item.streamLogPaths?.length) allLogs.push(...item.streamLogPaths);
+    lastResult = {
+      ...item,
+      ...(allLogs.length > 0 ? { streamLogPaths: [...allLogs] } : {}),
+    };
+    // Stop failover if succeeded, dryRun, or the worker actually produced a script that reached smoke verification.
+    if (item.ok || options.dryRun || item.smoke !== undefined) {
+      return lastResult;
+    }
+  }
+
+  return (
+    lastResult ?? {
+      ok: false,
+      mode: options.dryRun ? "dry_run" : "executed",
+      sceneId: safeId(options.sceneId, "scene"),
+      workerId: `${safeId(options.sceneId, "scene")}-1`,
       selectedExecutorId: slot.primary,
       executorKind: slot.primaryKind,
-      isolatedWorkDir: bundle.workerDir,
-      scriptPath: bundle.scriptOutputPath,
-      skillPaths: bundle.skillPaths,
+      isolatedWorkDir: options.dataRoot,
+      skillPaths: [],
       attempts: 0,
-    };
-  }
-
-  const maxRepairs = Math.max(0, Math.min(1, options.maxSelfRepairs ?? 1));
-  let lastProfile: string | undefined;
-  let lastSmoke: BlenderSmokeResult | undefined;
-  let passError: string | undefined;
-
-  let activeExecutorId = slot.primary;
-  let activeExecutorKind = slot.primaryKind;
-  let activeBinary = slot.primaryBinary;
-  let activeExtraArgs = slot.primaryExtraArgs;
-  let activePassEnv = slot.primaryPassEnv;
-  let activeApiBaseUrl = slot.primaryApiBaseUrl;
-  let activeApiKeyEnv = slot.primaryApiKeyEnv;
-  let activeModel = options.model ?? slot.effectiveModel;
-  let activeEffort = options.effort ?? slot.effectiveEffort;
-  const fallbackIds = options.executorId
-    ? []
-    : [...new Set([slot.fallback, ...slot.availableExecutorIds])].filter((id): id is string =>
-        Boolean(id && id !== slot.primary),
-      );
-  let fallbackCursor = 0;
-
-  const outcome = await executePlatformRoleTask({
-    task: bundle,
-    workerDir: bundle.workerDir,
-    outputDir: bundle.outputDir,
-    initialAttachments: options.attachments ?? [],
-    maxRepairAttempts: maxRepairs,
-    basePrompt: [
-      "Read AGENTS.md, designated files under skills/, context/shared/common_3d.py, and BRIEF.md.",
-      "Author the complete Blender 5.3+ Python scene script at `output/scene.py`.",
-    ].join("\n\n"),
-    async executeAttempt({ prompt, attachments }) {
-      const runPass = () =>
-        runSingleBlenderWorkerPass({
-          registry,
-          executorId: activeExecutorId,
-          kind: activeExecutorKind,
-          binary: activeBinary,
-          extraArgs: activeExtraArgs,
-          passEnv: activePassEnv,
-          apiBaseUrl: activeApiBaseUrl,
-          apiKeyEnv: activeApiKeyEnv,
-          bundle,
-          prompt,
-          model: activeModel,
-          effort: activeEffort,
-          attachments,
-          timeoutSec: options.timeoutSec ?? slot.timeoutSec,
-          signal: options.signal,
-        });
-      let pass = await runPass();
-      while (!pass.ok && fallbackCursor < fallbackIds.length) {
-        const nextId = fallbackIds[fallbackCursor++]!;
-        const fbSlot = loadPlatformRoleSlotConfig({
-          repoRoot: options.repoRoot,
-          role: "blender_scene_coder",
-          configPath: options.configPath,
-          executorOverride: nextId,
-          defaultPrimary: "codex-cli",
-          defaultMaxConcurrency: 4,
-          registry,
-        });
-        if (!fbSlot.primaryEnabled) continue;
-        activeExecutorId = nextId;
-        activeExecutorKind = fbSlot.primaryKind;
-        activeBinary = fbSlot.primaryBinary;
-        activeExtraArgs = fbSlot.primaryExtraArgs;
-        activePassEnv = fbSlot.primaryPassEnv;
-        activeApiBaseUrl = fbSlot.primaryApiBaseUrl;
-        activeApiKeyEnv = fbSlot.primaryApiKeyEnv;
-        activeModel = options.model ?? fbSlot.effectiveModel;
-        activeEffort = options.effort ?? fbSlot.effectiveEffort;
-        pass = await runPass();
-      }
-      lastProfile = pass.profileName;
-      passError = pass.error;
-      // A failed CLI pass can still leave a complete script. Validate it after failover.
-      return { ok: true, audit: pass.audit };
-    },
-    validator: {
-      async validate({ attempt }) {
-        lastSmoke = undefined;
-        if (!hasBlenderSceneScript(bundle.scriptOutputPath)) {
-          return {
-            ok: false,
-            blockingIssues: [passError || "Blender worker did not produce output/scene.py"],
-            repairPromptHint:
-              "REPAIR REQUIRED: output/scene.py was not created. Write the complete scene script strictly to `output/scene.py`.",
-          };
-        }
-        const smoke = await smokeVerifyBlenderScene({
-          repoRoot: options.repoRoot,
-          scriptPath: bundle.scriptOutputPath,
-          smokeOutDir: path.join(bundle.workerDir, `smoke-round-${attempt}`),
-          frames: options.smokeFrames,
-          runSmokeRender: options.smokeRender !== false,
-          signal: options.signal,
-        });
-        lastSmoke = smoke;
-        if (smoke.ok) return { ok: true, blockingIssues: [] };
-        return {
-          ok: false,
-          blockingIssues: smoke.verify.blockingIssues.length
-            ? smoke.verify.blockingIssues
-            : ["Blender scene smoke verification failed"],
-          repairPromptHint:
-            "HOST SMOKE CHECK FAILED — BOUNDED SELF-REPAIR (1/1): Fix output/scene.py and re-verify syntax.",
-          repairAttachments: smoke.renderedFrames.slice(0, 1),
-        };
-      },
-    },
-  });
-
-  const result: BlenderSceneWorkerResult = {
-    ok: outcome.ok,
-    mode: "executed",
-    sceneId: bundle.sceneId,
-    workerId: bundle.workerId,
-    selectedExecutorId: activeExecutorId,
-    executorKind: activeExecutorKind,
-    isolatedWorkDir: bundle.workerDir,
-    skillPaths: bundle.skillPaths,
-    profileName: lastProfile,
-    attempts: outcome.attempts,
-    audit: outcome.audit,
-  };
-  if (lastSmoke) {
-    result.smoke = lastSmoke;
-    result.scriptPath =
-      outcome.ok && options.outputScriptPath
-        ? deliverBlenderSceneScript(bundle.scriptOutputPath, options.outputScriptPath)
-        : bundle.scriptOutputPath;
-  }
-  if (!outcome.ok) result.error = outcome.error;
-  return result;
+      error: "No runnable blender_scene_coder executor available.",
+    }
+  );
 }
 
 export async function dispatchBlenderSceneWorkers(options: {
@@ -824,8 +722,10 @@ export async function dispatchBlenderSceneWorkers(options: {
   executorRegistry?: RoleExecutorRegistry;
   model?: string;
   effort?: WorkerEffortLevel;
+  timeoutSec?: number;
   maxConcurrency?: number;
   smokeRender?: boolean;
+  maxSelfRepairs?: number;
   dryRun?: boolean;
   signal?: AbortSignal;
 }): Promise<{
@@ -861,7 +761,7 @@ export async function dispatchBlenderSceneWorkers(options: {
       registry,
     }).allocationSet;
   } else if (options.executorId) {
-    const count = Math.max(1, Math.min(8, options.maxConcurrency ?? slotConfig.maxConcurrency));
+    const count = Math.max(1, Math.min(64, options.maxConcurrency ?? slotConfig.maxConcurrency));
     effectiveAllocationOverride = Array.from({ length: count }, (_, idx) => ({
       slotIndex: idx,
       adapterId: slotConfig.primary,
@@ -899,7 +799,7 @@ export async function dispatchBlenderSceneWorkers(options: {
         }));
       }
     } catch {
-      const count = Math.max(1, Math.min(8, options.maxConcurrency ?? slotConfig.maxConcurrency));
+      const count = Math.max(1, Math.min(64, options.maxConcurrency ?? slotConfig.maxConcurrency));
       effectiveAllocationOverride = Array.from({ length: count }, (_, idx) => ({
         slotIndex: idx,
         adapterId: slotConfig.primary,
@@ -915,13 +815,14 @@ export async function dispatchBlenderSceneWorkers(options: {
 
   const limit = Math.max(
     1,
-    Math.min(8, options.maxConcurrency ?? (resolvedSlots.length > 0 ? resolvedSlots.length : 4)),
+    Math.min(64, options.maxConcurrency ?? (resolvedSlots.length > 0 ? resolvedSlots.length : 4)),
   );
   const workerPort = options.executorRegistry
     ? new DefaultWorkerPoolRolePort({ executorRegistry: options.executorRegistry })
     : defaultWorkerPoolRolePort;
 
   const smokeByIndex = new Map<number, BlenderSmokeResult>();
+  const deliveredByIndex = new Map<number, string[]>();
   const batchTasks: WorkerBatchTaskInput[] = options.tasks.map((task, idx) => {
     const compiledGuidance = formatBlenderExecutionGuidance(
       loadCompiledModelingSpec(task.compiledSpecPath ?? options.compiledSpecPath),
@@ -938,6 +839,7 @@ export async function dispatchBlenderSceneWorkers(options: {
       autoMatchStyles: task.autoMatchStyles,
       toolDriverIds: ["blender-3d"],
       skillSearchRoots: BLENDER_SKILL_SEARCH_ROOTS,
+      timeoutSec: options.timeoutSec,
       metadata: {
         taskIndex: idx,
         sceneId: safeId(task.sceneId, `scene_${idx + 1}`),
@@ -951,8 +853,10 @@ export async function dispatchBlenderSceneWorkers(options: {
 
   type BlenderValidatedArtifact = {
     scriptPath: string;
+    deliveredFiles: string[];
     smoke: BlenderSmokeResult;
   };
+  const maxRepairs = options.dryRun ? 0 : Math.max(0, Math.min(1, options.maxSelfRepairs ?? 1));
   const outcome = await workerPort.runBatch<BlenderValidatedArtifact>({
     repoRoot: options.repoRoot,
     dataRoot: options.dataRoot,
@@ -963,7 +867,7 @@ export async function dispatchBlenderSceneWorkers(options: {
     allocationOverride: effectiveAllocationOverride,
     maxConcurrencyOverride: limit,
     requireWorkersEnabled: false,
-    maxRepairAttempts: options.dryRun ? 0 : 1,
+    maxRepairAttempts: maxRepairs,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
     dryRun: options.dryRun,
@@ -1005,13 +909,18 @@ export async function dispatchBlenderSceneWorkers(options: {
         smokeByIndex.set(taskIndex, smoke);
         if (smoke.ok) {
           const outScript = task.metadata?.outputScriptPath;
-          const finalScriptPath =
+          const delivered =
             typeof outScript === "string" && outScript
-              ? deliverBlenderSceneScript(scriptOutputPath, outScript)
-              : scriptOutputPath;
+              ? deliverBlenderSceneArtifacts(scriptOutputPath, outScript)
+              : { scriptPath: scriptOutputPath, deliveredFiles: [scriptOutputPath] };
+          deliveredByIndex.set(taskIndex, delivered.deliveredFiles);
           return {
             ok: true,
-            artifact: { scriptPath: finalScriptPath, smoke },
+            artifact: {
+              scriptPath: delivered.scriptPath,
+              deliveredFiles: delivered.deliveredFiles,
+              smoke,
+            },
             blockingIssues: [],
           };
         }
@@ -1028,6 +937,7 @@ export async function dispatchBlenderSceneWorkers(options: {
   const results: BlenderSceneWorkerResult[] = outcome.results.map((item, idx) => {
     const sceneId = safeId(options.tasks[idx]!.sceneId, `scene_${idx + 1}`);
     const scriptPath = item.artifact?.scriptPath ?? path.join(item.workerDir, "output", "scene.py");
+    const deliveredFiles = item.artifact?.deliveredFiles ?? deliveredByIndex.get(idx);
     const smoke = item.artifact?.smoke ?? smokeByIndex.get(idx);
     return {
       ok: item.ok,
@@ -1038,6 +948,8 @@ export async function dispatchBlenderSceneWorkers(options: {
       executorKind: item.executorKind,
       isolatedWorkDir: item.workerDir,
       scriptPath,
+      ...(deliveredFiles?.length ? { deliveredFiles } : {}),
+      ...(item.streamLogPaths?.length ? { streamLogPaths: item.streamLogPaths } : {}),
       skillPaths: item.stagedSkillPaths,
       attempts: item.attempts,
       ...(smoke ? { smoke } : {}),

@@ -34,6 +34,7 @@ import {
   ProposalBundleRecordSchema,
   type ResourceClaim,
   ResourceClaimSchema,
+  type RoleProvenanceEntry,
   type TaskAttempt,
   TaskAttemptSchema,
   type WorkspaceCommitRecord,
@@ -849,7 +850,8 @@ export class PlatformStore {
     ownerId: string;
     claimKeys: string[];
     executorId: string;
-    maxConcurrency: number;
+    /** Optional concurrency ceiling. Omitted/undefined means unlimited executor resource concurrency. */
+    maxConcurrency?: number;
     ttlSec: number;
     nowMs?: number;
   }):
@@ -873,12 +875,18 @@ export class PlatformStore {
         return { acquired: false, reason: "claim_busy", conflictingClaims };
       }
 
-      const count = this.db
-        .prepare("SELECT COUNT(*) AS active_count FROM executor_leases WHERE executor_id = ?")
-        .get(input.executorId);
-      const activeExecutorCount = Number(count?.active_count);
-      if (activeExecutorCount >= Math.max(1, input.maxConcurrency)) {
-        return { acquired: false, reason: "executor_saturated", activeExecutorCount };
+      if (
+        typeof input.maxConcurrency === "number" &&
+        Number.isFinite(input.maxConcurrency) &&
+        input.maxConcurrency > 0
+      ) {
+        const count = this.db
+          .prepare("SELECT COUNT(*) AS active_count FROM executor_leases WHERE executor_id = ?")
+          .get(input.executorId);
+        const activeExecutorCount = Number(count?.active_count);
+        if (activeExecutorCount >= Math.max(1, input.maxConcurrency)) {
+          return { acquired: false, reason: "executor_saturated", activeExecutorCount };
+        }
       }
 
       const leaseFields = {
@@ -1393,6 +1401,8 @@ export class PlatformStore {
     projectId: string;
     title?: string;
     bundle: CreativeProposalBundle;
+    directorRunId?: string;
+    roleProvenance?: RoleProvenanceEntry;
     selectedProposalId?: string;
     selectionNotes?: string;
     selectedBy?: string;
@@ -1411,6 +1421,8 @@ export class PlatformStore {
         throw new Error(`Unknown proposal option '${input.selectedProposalId}' in bundle '${id}'`);
       }
       const selectedProposalId = input.selectedProposalId ?? existing?.selectedProposalId;
+      const directorRunId = input.directorRunId ?? existing?.directorRunId;
+      const roleProvenance = input.roleProvenance ?? existing?.roleProvenance;
       const record = ProposalBundleRecordSchema.parse({
         schemaVersion: 1,
         id,
@@ -1418,6 +1430,8 @@ export class PlatformStore {
         domain: parsedBundle.domain,
         title: input.title ?? existing?.title ?? parsedBundle.briefSummary.slice(0, 120),
         bundle: parsedBundle,
+        ...(directorRunId ? { directorRunId } : {}),
+        ...(roleProvenance ? { roleProvenance } : {}),
         ...(selectedProposalId ? { selectedProposalId } : {}),
         ...(input.selectionNotes !== undefined
           ? { selectionNotes: input.selectionNotes }

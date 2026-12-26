@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PlatformVisualEvidenceBundleSchema } from "../../../../../platform/contracts/index.js";
-import { defaultVisualReviewerRolePort } from "../../../../../platform/roles/index.js";
+import {
+  defaultBrainGatePort,
+  defaultVisualReviewerRolePort,
+} from "../../../../../platform/roles/index.js";
 import { VisualReviewReportSchema } from "../../shared/contracts/index.js";
 import { shortId } from "../../shared/hash.js";
 import { resolveContainedPath } from "../../shared/paths.js";
@@ -9,7 +12,7 @@ import { runBatchRender } from "../../video-code/batch.js";
 import { cleanupProjectBuild } from "../../video-code/cleanup.js";
 import { DiffusionJobLedger } from "../../video-diffusion/jobLedger.js";
 import {
-  getReadyVisualReviewerExecutors,
+  getReadyRoleExecutors,
   type MediaHandlerContext,
   type MediaToolOutcome,
 } from "./context.js";
@@ -302,26 +305,48 @@ export function createRenderAndQcHandlers(
               : new Date().toISOString(),
         };
         const review = VisualReviewReportSchema.parse(reviewInput);
-        const readyReviewers =
-          review.reviewerExecutor === "external_brain"
-            ? getReadyVisualReviewerExecutors(readLegacyConfig())
-            : [];
+        const externalBrain = review.reviewerExecutor === "external_brain";
+        const reviewerState = externalBrain
+          ? getReadyRoleExecutors(readLegacyConfig(), "visualReviewer")
+          : { enabled: true, readyExecutorIds: [review.reviewerExecutor] };
+        const readyReviewers = externalBrain ? reviewerState.readyExecutorIds : [];
         const selfReviewReason =
           typeof raw.selfReviewReason === "string" && raw.selfReviewReason.trim()
             ? raw.selfReviewReason.trim()
             : typeof args.selfReviewReason === "string" && args.selfReviewReason.trim()
               ? args.selfReviewReason.trim()
               : undefined;
+        const bypassReason =
+          selfReviewReason ??
+          (typeof args.bypassRoleReason === "string" && args.bypassRoleReason.trim()
+            ? args.bypassRoleReason.trim()
+            : undefined);
+        const failedRunId =
+          typeof raw.failedRunId === "string" && raw.failedRunId.trim()
+            ? raw.failedRunId.trim()
+            : typeof args.failedRunId === "string" && args.failedRunId.trim()
+              ? args.failedRunId.trim()
+              : undefined;
+        const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+          role: "visual_reviewer",
+          action: "qc_and_report(submit_review)",
+          roleEnabled: reviewerState.enabled,
+          readyExecutorIds: reviewerState.readyExecutorIds,
+          usedPlatformRole: !externalBrain,
+          executorId: review.reviewerExecutor,
+          ...(externalBrain ? { bypassReason, failedRunId } : { runId: review.reviewId }),
+        });
         const visualReviewerAdvisory =
           readyReviewers.length > 0 && !selfReviewReason
             ? `An independent multimodal visualReviewer executor (${readyReviewers.join(", ")}) is enabled and ready on this host. Prefer qc_and_report(action="visual_review") for heterogeneous review, or pass selfReviewReason when submitting an external_brain self-review.`
             : undefined;
+        let reviewToSave = review;
         if (review.aestheticScorecard) {
           const lowAxes = Object.entries(review.aestheticScorecard)
             .filter(([, score]) => score < 6)
             .map(([axis, score]) => `${axis}=${score}`);
           if (lowAxes.length > 0) {
-            const enforced = VisualReviewReportSchema.parse({
+            reviewToSave = VisualReviewReportSchema.parse({
               ...review,
               verdict: review.verdict === "approve" ? "revise" : review.verdict,
               issues: [
@@ -335,19 +360,19 @@ export function createRenderAndQcHandlers(
                 },
               ],
             });
-            const saved = workspace.saveVisualReview(projectId, enforced);
-            return {
-              data: visualReviewerAdvisory
-                ? { ...saved, visualReviewerAdvisory, readyVisualReviewers: readyReviewers }
-                : saved,
-            };
           }
         }
-        const saved = workspace.saveVisualReview(projectId, review);
+        const saved = workspace.saveVisualReview(projectId, reviewToSave);
+        workspace.recordRoleProvenance?.(projectId, gateRes.provenance);
         return {
-          data: visualReviewerAdvisory
-            ? { ...saved, visualReviewerAdvisory, readyVisualReviewers: readyReviewers }
-            : saved,
+          data: {
+            ...saved,
+            roleProvenance: gateRes.provenance,
+            ...(gateRes.advisory ? { roleDispatchAdvisory: gateRes.advisory } : {}),
+            ...(visualReviewerAdvisory
+              ? { visualReviewerAdvisory, readyVisualReviewers: readyReviewers }
+              : {}),
+          },
         };
       }
       if (action === "build_report") {
@@ -525,13 +550,25 @@ export function createRenderAndQcHandlers(
             : undefined,
           dryRun: args.dryRun === true,
         });
+        const report = reviewResult.mode === "executed" ? reviewResult.report : undefined;
+        const roleProvenance = report
+          ? defaultBrainGatePort.evaluateRoleDispatchGate({
+              role: "visual_reviewer",
+              roleInstance: reviewResult.roleInstance,
+              action: "qc_and_report(visual_review)",
+              roleEnabled: true,
+              readyExecutorIds: reviewResult.selectedExecutorId
+                ? [reviewResult.selectedExecutorId]
+                : [],
+              usedPlatformRole: true,
+              executorId: reviewResult.selectedExecutorId,
+              model: reviewResult.effectiveModel,
+              runId: report.reviewId,
+            }).provenance
+          : undefined;
         let savedVisualReview: ReturnType<typeof workspace.saveVisualReview> | undefined;
-        if (
-          args.autoSubmit !== false &&
-          reviewResult.mode === "executed" &&
-          reviewResult.report?.multimodalVerified
-        ) {
-          const rpt = reviewResult.report;
+        if (args.autoSubmit !== false && report?.multimodalVerified) {
+          const rpt = report;
           const mappedCategory = (cat: string) =>
             cat === "layout" ||
             cat === "legibility" ||
@@ -564,8 +601,15 @@ export function createRenderAndQcHandlers(
           });
           savedVisualReview = workspace.saveVisualReview(projectId, mediaReview);
         }
+        if (roleProvenance) {
+          workspace.recordRoleProvenance?.(projectId, roleProvenance);
+        }
         return {
-          data: savedVisualReview ? { ...reviewResult, savedVisualReview } : reviewResult,
+          data: {
+            ...reviewResult,
+            ...(savedVisualReview ? { savedVisualReview } : {}),
+            ...(roleProvenance ? { roleProvenance } : {}),
+          },
         };
       }
       throw new Error(`Unknown qc_and_report action '${action}'`);

@@ -188,7 +188,7 @@
     },
     "workers": {
       "enabled": false,
-      "notes": "Optional pluggable worker orchestration. Keep disabled when external MCP brains author shots directly.",
+      "notes": "Pluggable worker role pool. Concurrency is configured strictly on role allocationSet/slots (underlying executors are uncapped resources). When enabled, External Brain dispatches platform workers instead of silently bypassing them.",
       "adapters": [
         {
           "candidateId": "codex-cli",
@@ -1857,7 +1857,7 @@
   ],
   "workers": {
     "enabled": false,
-    "notes": "Optional pluggable worker orchestration. Keep disabled when external MCP brains author shots directly.",
+    "notes": "Pluggable worker role pool. Concurrency is configured strictly on role allocationSet/slots (underlying executors are uncapped resources). When enabled, External Brain dispatches platform workers instead of silently bypassing them.",
     "executors": {
       "codex-cli": {
         "kind": "codex_cli",
@@ -1868,7 +1868,6 @@
         "extraArgs": [],
         "effort": "max",
         "tier": "high",
-        "maxConcurrency": 6,
         "capabilities": [
           "multimodal",
           "director",
@@ -1881,7 +1880,7 @@
           "visual_reviewer",
           "worker"
         ],
-        "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
+        "notes": "Codex CLI adapter (per-session --model / --effort; isolated agentforge-worker profile)."
       },
       "claude-cli": {
         "kind": "claude_cli",
@@ -1892,7 +1891,6 @@
         "extraArgs": [],
         "effort": "max",
         "tier": "high",
-        "maxConcurrency": 4,
         "capabilities": [
           "multimodal",
           "director",
@@ -1915,7 +1913,6 @@
         "extraArgs": [],
         "effort": "xhigh",
         "tier": "high",
-        "maxConcurrency": 2,
         "capabilities": [
           "multimodal",
           "director",
@@ -1935,7 +1932,6 @@
         "currentModel": null,
         "extraArgs": [],
         "tier": "balanced",
-        "maxConcurrency": 2,
         "capabilities": [
           "multimodal",
           "director",
@@ -1954,7 +1950,6 @@
         "modelFamily": "deterministic",
         "extraArgs": [],
         "tier": "balanced",
-        "maxConcurrency": 2,
         "capabilities": [],
         "recommendedRoles": [],
         "notes": "",
@@ -2144,7 +2139,6 @@
       "extraArgs": [],
       "effort": "max",
       "tier": "high",
-      "maxConcurrency": 6,
       "capabilities": [
         "multimodal",
         "director",
@@ -2157,7 +2151,7 @@
         "visual_reviewer",
         "worker"
       ],
-      "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
+      "notes": "Codex CLI adapter (per-session --model / --effort; isolated agentforge-worker profile)."
     },
     "claude-cli": {
       "kind": "claude_cli",
@@ -2168,7 +2162,6 @@
       "extraArgs": [],
       "effort": "max",
       "tier": "high",
-      "maxConcurrency": 4,
       "capabilities": [
         "multimodal",
         "director",
@@ -2191,7 +2184,6 @@
       "extraArgs": [],
       "effort": "xhigh",
       "tier": "high",
-      "maxConcurrency": 2,
       "capabilities": [
         "multimodal",
         "director",
@@ -2211,7 +2203,6 @@
       "currentModel": null,
       "extraArgs": [],
       "tier": "balanced",
-      "maxConcurrency": 2,
       "capabilities": [
         "multimodal",
         "director",
@@ -2230,7 +2221,6 @@
       "modelFamily": "deterministic",
       "extraArgs": [],
       "tier": "balanced",
-      "maxConcurrency": 2,
       "capabilities": [],
       "recommendedRoles": [],
       "notes": "",

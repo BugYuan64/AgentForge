@@ -16,8 +16,14 @@ import { resolveContainedPlatformPath } from "../../core/paths.js";
 import { defaultRoleExecutorRegistry } from "../../executors/builtin/index.js";
 import type { RoleExecutorRegistry } from "../../executors/plugin.js";
 import { runRoleExecutor } from "../../executors/runner.js";
+import {
+  PersistedWorkerJobManager,
+  type WorkerJobRecord,
+  type WorkerJobStatus,
+} from "../shared/asyncJobs.js";
 import { assembleWorkerBundle } from "../shared/bundleAssembler.js";
 import { executePlatformRoleTask } from "../shared/roleKernel.js";
+import { buildRoleStreamLogPath, emitRoleProgress } from "../shared/roleProgress.js";
 import {
   type ResolvedWorkerAllocationSlot,
   resolveWorkerAllocationSet,
@@ -33,6 +39,63 @@ const DEFAULT_WORKER_AGENTS_MD = [
 interface WorkerPoolDependencies {
   executorRegistry?: RoleExecutorRegistry;
   slotRegistry?: WorkerRoleSlotRegistry;
+}
+
+export interface WorkerAsyncBatchRequest<TArtifact = unknown>
+  extends WorkerBatchRunRequest<TArtifact> {
+  projectId: string;
+  batchId?: string;
+  jobManager?: PersistedWorkerJobManager;
+  onTaskComplete?(ctx: {
+    task: WorkerBatchTaskInput;
+    result: WorkerBatchItemResult<TArtifact>;
+    job: WorkerJobRecord;
+  }): Promise<Partial<WorkerJobRecord> | undefined> | Partial<WorkerJobRecord> | undefined;
+  onBatchComplete?(outcome: WorkerBatchRunOutcome<TArtifact>): Promise<void> | void;
+}
+
+export interface WorkerAsyncBatchStartResult<TArtifact = unknown> {
+  async: true;
+  batchId: string;
+  domain: PlatformExpertDomain;
+  slotRole: string;
+  concurrency: number;
+  total: number;
+  jobIds: string[];
+  jobs: WorkerJobRecord[];
+  waitForCompletion(): Promise<WorkerBatchRunOutcome<TArtifact>>;
+}
+
+interface ExecuteTaskRuntimeHooks {
+  signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
+}
+
+function mergeAbortSignals(
+  a?: AbortSignal,
+  b?: AbortSignal,
+): { signal?: AbortSignal; cleanup: () => void } {
+  if (!a && !b) return { signal: undefined, cleanup: () => {} };
+  if (!a) return { signal: b, cleanup: () => {} };
+  if (!b) return { signal: a, cleanup: () => {} };
+  const controller = new AbortController();
+  const abort = () => {
+    if (!controller.signal.aborted) controller.abort();
+  };
+  if (a.aborted || b.aborted) {
+    controller.abort();
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  a.addEventListener("abort", abort, { once: true });
+  b.addEventListener("abort", abort, { once: true });
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      a.removeEventListener("abort", abort);
+      b.removeEventListener("abort", abort);
+    },
+  };
 }
 
 function describeTask<TArtifact>(
@@ -204,9 +267,14 @@ async function executeTask<TArtifact>(
   slot: ResolvedWorkerAllocationSlot,
   registry: RoleExecutorRegistry,
   defaultTimeoutSec?: number,
+  hooks: ExecuteTaskRuntimeHooks = {},
 ): Promise<WorkerBatchItemResult<TArtifact>> {
   const started = performance.now();
   const result = describeTask<TArtifact>(task, workerDir, slot, "executed");
+  const { signal: effectiveSignal, cleanup: cleanupSignal } = mergeAbortSignals(
+    request.signal,
+    hooks.signal,
+  );
 
   try {
     const effectiveStyleSkills =
@@ -265,6 +333,7 @@ async function executeTask<TArtifact>(
       .filter(Boolean)
       .join("\n\n");
 
+    const streamLogPaths: string[] = [];
     const kernelOutcome = await executePlatformRoleTask<WorkerBatchTaskInput, TArtifact>({
       task,
       workerDir: bundle.workerDir,
@@ -272,7 +341,19 @@ async function executeTask<TArtifact>(
       basePrompt,
       initialAttachments: bundle.stagedAttachmentPaths,
       maxRepairAttempts: request.maxRepairAttempts,
-      async executeAttempt({ prompt, attachments }) {
+      async executeAttempt({ attempt, prompt, attachments }) {
+        const streamLogPath = buildRoleStreamLogPath(bundle.workerDir, attempt, slot.adapterId);
+        streamLogPaths.push(streamLogPath);
+        emitRoleProgress("worker", "start", {
+          domain: request.domain,
+          slot: request.slotRole,
+          taskId: task.id,
+          attempt,
+          executor: slot.adapterId,
+          model: slot.model,
+          effort: slot.effort,
+          log: streamLogPath,
+        });
         const run = await runRoleExecutor({
           registry,
           request: {
@@ -287,16 +368,31 @@ async function executeTask<TArtifact>(
             allowedMcps: [],
           },
           timeoutSec: task.timeoutSec ?? defaultTimeoutSec,
+          streamLogPath,
           allowedWritePrefixes,
-          signal: request.signal,
+          signal: effectiveSignal,
+          onSpawn: hooks.onSpawn,
+          onActivity: hooks.onActivity,
           useCircuitBreaker: request.useCircuitBreaker ?? true,
           directMetadata: task.metadata,
+        });
+        emitRoleProgress("worker", run.ok ? "done" : "failed", {
+          domain: request.domain,
+          slot: request.slotRole,
+          taskId: task.id,
+          attempt,
+          executor: slot.adapterId,
+          durationMs: run.durationMs,
+          error: run.error,
+          log: streamLogPath,
         });
         return {
           ok: run.ok,
           rawText: run.parsed.text ?? run.parsed.rawStdout,
           parsedJson: run.parsed.json,
-          error: run.error ?? (run.ok ? undefined : `Executor '${slot.adapterId}' failed.`),
+          error:
+            run.error ??
+            (run.ok ? undefined : `Executor '${slot.adapterId}' failed (log: ${streamLogPath}).`),
           audit: run.audit,
           durationMs: run.durationMs,
         };
@@ -306,6 +402,9 @@ async function executeTask<TArtifact>(
 
     result.attempts = kernelOutcome.attempts;
     result.audit = kernelOutcome.audit;
+    if (streamLogPaths.length > 0) {
+      result.streamLogPaths = streamLogPaths;
+    }
     if (kernelOutcome.validationIssues.length > 0) {
       result.validationIssues = kernelOutcome.validationIssues;
     }
@@ -318,6 +417,7 @@ async function executeTask<TArtifact>(
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
   } finally {
+    cleanupSignal();
     if (request.cleanupWorkerDir === true) {
       fs.rmSync(workerDir, { recursive: true, force: true });
     }
@@ -325,6 +425,194 @@ async function executeTask<TArtifact>(
 
   result.durationMs = Math.round(performance.now() - started);
   return result;
+}
+
+/**
+ * Starts a domain-agnostic parallel worker batch in the background backed by
+ * `PersistedWorkerJobManager`, returning persisted job IDs immediately so
+ * `worker_status` / `worker_wait` / `worker_cancel` observe every slot cleanly.
+ */
+export function startWorkerPoolBatchAsync<TArtifact = unknown>(
+  request: WorkerAsyncBatchRequest<TArtifact>,
+  deps: WorkerPoolDependencies = {},
+): WorkerAsyncBatchStartResult<TArtifact> {
+  const registry = deps.executorRegistry ?? defaultRoleExecutorRegistry;
+  const slotRegistry = deps.slotRegistry ?? defaultWorkerRoleSlotRegistry;
+  const { allocationSet } = resolveWorkerAllocationSet({
+    repoRoot: request.repoRoot,
+    configPath: request.configPath,
+    role: request.slotRole,
+    allocationOverride: request.allocationOverride,
+    maxConcurrencyOverride: request.maxConcurrencyOverride,
+    requireWorkersEnabled: request.requireWorkersEnabled,
+    registry,
+  });
+  const concurrency = Math.min(allocationSet.length, request.tasks.length);
+  if (request.tasks.length && concurrency === 0) {
+    throw new Error("A worker batch with tasks requires at least one allocation slot.");
+  }
+
+  const jobManager = request.jobManager ?? new PersistedWorkerJobManager(request.dataRoot);
+  const rawRunId = (request.batchId ?? request.runId)
+    ?.trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "_")
+    .slice(0, 48);
+  const batchId = rawRunId || platformShortId("wbatch");
+  const defaultTimeoutSec = slotRegistry.get(request.slotRole)?.defaultTimeoutSec;
+
+  const planned = request.tasks.map((task, index) => {
+    const taskIdSegment = task.id
+      .trim()
+      .replace(/[^A-Za-z0-9_-]+/g, "_")
+      .slice(0, 64);
+    const safeTaskId = `${index + 1}-${taskIdSegment || "task"}`;
+    const workerDir = resolveContainedPlatformPath(
+      request.dataRoot,
+      `worker-runs/${request.domain}/${batchId}/${safeTaskId}`,
+    );
+    const plannedSlot = allocationSet[index % allocationSet.length]!;
+    const shotId =
+      typeof task.metadata?.shotId === "string" && task.metadata.shotId.trim()
+        ? task.metadata.shotId.trim()
+        : undefined;
+    const job = jobManager.createJob({
+      batchId,
+      projectId: request.projectId,
+      domain: request.domain,
+      role: task.roleInstance ?? request.slotRole,
+      taskId: task.id,
+      ...(shotId ? { shotId } : {}),
+      executorId: plannedSlot.adapterId,
+      effectiveModel: plannedSlot.model,
+      effectiveEffort: plannedSlot.effort,
+      isolatedWorkDir: workerDir,
+    });
+    return { index, task, workerDir, job };
+  });
+
+  const results: WorkerBatchItemResult<TArtifact>[] = new Array(planned.length);
+  let cursor = 0;
+
+  const poolPromise = Promise.all(
+    allocationSet.slice(0, concurrency).map(async (slot) => {
+      while (cursor < planned.length) {
+        const currentIndex = cursor++;
+        const entry = planned[currentIndex]!;
+        const latest = jobManager.getJob(entry.job.jobId);
+        if (latest?.status !== "queued") {
+          const cancelled = describeTask<TArtifact>(entry.task, entry.workerDir, slot, "executed");
+          cancelled.ok = false;
+          cancelled.error =
+            latest?.status === "cancelled"
+              ? "Worker job was cancelled before starting."
+              : `Worker job '${entry.job.jobId}' was no longer queued (status: ${latest?.status ?? "missing"}).`;
+          results[currentIndex] = cancelled;
+          continue;
+        }
+
+        if (latest.executorId !== slot.adapterId || latest.effectiveModel !== slot.model) {
+          jobManager.updateJob(entry.job.jobId, {
+            executorId: slot.adapterId,
+            effectiveModel: slot.model,
+            effectiveEffort: slot.effort,
+          });
+        }
+
+        await new Promise<void>((resolveJobDone) => {
+          jobManager.startJob(entry.job, async (signal, updatePid, touchActivity) => {
+            try {
+              const itemResult = await executeTask(
+                request,
+                entry.task,
+                entry.workerDir,
+                slot,
+                registry,
+                defaultTimeoutSec,
+                {
+                  signal,
+                  onSpawn: updatePid,
+                  onActivity: touchActivity,
+                },
+              );
+              results[currentIndex] = itemResult;
+
+              const currentJob = jobManager.getJob(entry.job.jobId) ?? entry.job;
+              const extraPatch = request.onTaskComplete
+                ? await request.onTaskComplete({
+                    task: entry.task,
+                    result: itemResult,
+                    job: currentJob,
+                  })
+                : undefined;
+
+              const timedOut =
+                !itemResult.ok &&
+                typeof itemResult.error === "string" &&
+                /timed out/i.test(itemResult.error);
+              const derivedStatus: WorkerJobStatus = signal.aborted
+                ? "cancelled"
+                : itemResult.ok
+                  ? "succeeded"
+                  : timedOut
+                    ? "timed_out"
+                    : "failed";
+              const logPath = itemResult.streamLogPaths?.at(-1);
+
+              return {
+                executorId: itemResult.executorId,
+                effectiveModel: itemResult.model,
+                effectiveEffort: itemResult.effort,
+                durationMs: itemResult.durationMs,
+                audit: itemResult.audit,
+                ...(logPath ? { logPath } : {}),
+                ...(itemResult.error ? { error: itemResult.error } : {}),
+                ...(extraPatch ?? {}),
+                status: extraPatch?.status ?? derivedStatus,
+              };
+            } finally {
+              resolveJobDone();
+            }
+          });
+        });
+      }
+    }),
+  ).then(async () => {
+    const jobIds = planned.map((entry) => entry.job.jobId);
+    if (jobIds.length > 0) {
+      await jobManager.waitForJobs(jobIds);
+    }
+    const succeeded = results.filter((item) => item?.ok).length;
+    const failed = results.length - succeeded;
+    const outcome: WorkerBatchRunOutcome<TArtifact> = {
+      ok: failed === 0,
+      domain: request.domain,
+      slotRole: request.slotRole,
+      mode: "executed",
+      concurrency,
+      total: results.length,
+      succeeded,
+      failed,
+      results,
+    };
+    await request.onBatchComplete?.(outcome);
+    return outcome;
+  });
+
+  // Prevent unhandled rejection crashes when callers only poll via worker_status/worker_wait.
+  void poolPromise.catch(() => {});
+
+  const initialJobs = planned.map((entry) => jobManager.getJob(entry.job.jobId) ?? entry.job);
+  return {
+    async: true,
+    batchId,
+    domain: request.domain,
+    slotRole: request.slotRole,
+    concurrency,
+    total: planned.length,
+    jobIds: planned.map((entry) => entry.job.jobId),
+    jobs: initialJobs,
+    waitForCompletion: () => poolPromise,
+  };
 }
 
 export class DefaultWorkerPoolRolePort implements WorkerPoolRolePort {
@@ -351,6 +639,12 @@ export class DefaultWorkerPoolRolePort implements WorkerPoolRolePort {
     request: WorkerBatchRunRequest<TArtifact>,
   ): Promise<WorkerBatchRunOutcome<TArtifact>> {
     return dispatchWorkerPoolBatch(request, this.deps);
+  }
+
+  startBatchAsync<TArtifact = unknown>(
+    request: WorkerAsyncBatchRequest<TArtifact>,
+  ): WorkerAsyncBatchStartResult<TArtifact> {
+    return startWorkerPoolBatchAsync(request, this.deps);
   }
 }
 

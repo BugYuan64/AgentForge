@@ -167,13 +167,23 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
       hasAttachments
         ? {
             // Multimodal attachment inspection requires Read access inside the isolated workDir.
-            // Preserve caller-allowlisted Write/Edit tools when operating in workspace-write mode.
+            // In workspace-write mode, preserve Write/Edit unless explicitly disallowed by caller.
             disableBuiltins: false,
-            allowedTools: [...new Set(["Read", ...(req.allowedTools ?? [])])],
+            allowedTools: [
+              ...new Set([
+                "Read",
+                ...(req.sandbox === "workspace-write" &&
+                !req.disallowedTools?.includes("Write") &&
+                !req.allowedTools?.length
+                  ? ["Write", "Edit"]
+                  : []),
+                ...(req.allowedTools ?? []),
+              ]),
+            ],
             disallowedTools: [
               ...new Set([
                 "Bash",
-                ...(req.sandbox === "workspace-write" && req.allowedTools?.includes("Write")
+                ...(req.sandbox === "workspace-write" && !req.disallowedTools?.includes("Write")
                   ? []
                   : ["Edit", "Write"]),
                 "WebFetch",

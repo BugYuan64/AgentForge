@@ -249,7 +249,6 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           currentEffort: "max",
           effort: "max",
           tier: "high",
-          maxConcurrency: 6,
           capabilities: ["multimodal", "director", "visual_reviewer", "remotion_tsx", "complex_3d"],
           recommendedRoles: [
             "director",
@@ -259,7 +258,7 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
             "blender_scene_coder",
           ],
           notes:
-            "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile).",
+            "Codex CLI adapter (per-session --model / --effort; isolated agentforge-worker profile).",
           extraArgs: [],
         },
         "claude-cli": {
@@ -270,7 +269,6 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           currentEffort: "max",
           effort: "max",
           tier: "high",
-          maxConcurrency: 4,
           capabilities: ["multimodal", "director", "visual_reviewer", "remotion_tsx"],
           recommendedRoles: [
             "director",
@@ -290,7 +288,6 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           currentEffort: "xhigh",
           effort: "xhigh",
           tier: "high",
-          maxConcurrency: 2,
           capabilities: ["multimodal", "director", "visual_reviewer", "remotion_tsx"],
           recommendedRoles: [
             "director",
@@ -308,7 +305,6 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           enabled: false,
           currentModel: null,
           tier: "balanced",
-          maxConcurrency: 2,
           capabilities: ["multimodal", "director", "visual_reviewer"],
           recommendedRoles: ["director", "visual_reviewer"],
           notes:
@@ -1370,7 +1366,7 @@ export function probePluginRegistry(
       available: runtime.available,
       status: runtime.available ? "ready" : "optional_unconfigured",
       detail: runtime.available
-        ? `tier=${runtime.tier}, model=${runtime.effectiveModel} (${runtime.effectiveModelSource}), effort=${runtime.effectiveEffort}, maxConcurrency=${runtime.maxConcurrency}`
+        ? `tier=${runtime.tier}, model=${runtime.effectiveModel} (${runtime.effectiveModelSource}), effort=${runtime.effectiveEffort}, maxConcurrency=${runtime.maxConcurrency ?? "unlimited"}`
         : `Optional executor unavailable (${exec.binary ?? exec.kind}), model=${runtime.effectiveModel}`,
     });
   }

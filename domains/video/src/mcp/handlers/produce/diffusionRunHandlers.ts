@@ -178,11 +178,25 @@ export function createProduceDiffusionRunHandlers(
       try {
         const explicitRefPaths =
           args.referencePaths && typeof args.referencePaths === "object"
-            ? (args.referencePaths as Record<string, string>)
-            : undefined;
-        const { inputArtifacts, refHashes } = explicitRefPaths
-          ? stageDiffusionReferences(explicitRefPaths, inputsDir, () => platformShortId("art"))
-          : { inputArtifacts: {}, refHashes: {} };
+            ? { ...(args.referencePaths as Record<string, string>) }
+            : {};
+        const frameRefPaths = {
+          first_frame: args.firstFrameRefPath,
+          last_frame: args.lastFrameRefPath,
+        };
+        for (const [role, refPath] of Object.entries(frameRefPaths)) {
+          if (
+            !Object.hasOwn(explicitRefPaths, role) &&
+            typeof refPath === "string" &&
+            refPath.trim()
+          ) {
+            explicitRefPaths[role] = refPath.trim();
+          }
+        }
+        const { inputArtifacts, refHashes } =
+          Object.keys(explicitRefPaths).length > 0
+            ? stageDiffusionReferences(explicitRefPaths, inputsDir, () => platformShortId("art"))
+            : { inputArtifacts: {}, refHashes: {} };
         const normalizedRefUrls = normalizeReferenceUrls(args.referenceUrls);
         const now = new Date().toISOString();
         const project = CreationProjectSchema.parse({
@@ -1062,16 +1076,23 @@ export function createProduceDiffusionRunHandlers(
       if (!sourceAssetId) {
         let sourceClipPath: string | undefined;
         if (typeof args.jobId === "string" && args.jobId.trim()) {
-          const ledger = new DiffusionJobLedger(projectDir);
-          const rec = ledger.get(args.jobId.trim());
-          if (!rec?.outputPath) {
-            throw new Error(
-              `extend_clip could not find a completed clip for jobId '${args.jobId.trim()}'.`,
-            );
+          const jobId = args.jobId.trim();
+          const diffusionDir = path.join(projectDir, "diffusion");
+          const ledger = new DiffusionJobLedger(diffusionDir);
+          let rec = ledger.get(jobId);
+          if (!rec && fs.existsSync(path.join(projectDir, "jobs.json"))) {
+            rec = new DiffusionJobLedger(projectDir).get(jobId);
           }
-          sourceClipPath = path.isAbsolute(rec.outputPath)
-            ? rec.outputPath
-            : resolveContainedPath(projectDir, rec.outputPath);
+          if (!rec?.outputPath) {
+            throw new Error(`extend_clip could not find a completed clip for jobId '${jobId}'.`);
+          }
+          sourceClipPath = rec.outputPath;
+          if (!path.isAbsolute(sourceClipPath)) {
+            sourceClipPath = resolveContainedPath(projectDir, rec.outputPath);
+            if (!fs.statSync(sourceClipPath, { throwIfNoEntry: false })?.isFile()) {
+              sourceClipPath = resolveContainedPath(diffusionDir, rec.outputPath);
+            }
+          }
         } else if (typeof args.clipPath === "string" && args.clipPath.trim()) {
           sourceClipPath = path.resolve(args.clipPath.trim());
         }
@@ -1101,10 +1122,18 @@ export function createProduceDiffusionRunHandlers(
         assetId: `${sourceAssetId}_tail_${extStem}`.slice(0, 64),
       });
       const extensionAssetId = `${sourceAssetId}_cont_${extStem}`.slice(0, 64);
+      const existingRefPaths =
+        args.referencePaths && typeof args.referencePaths === "object"
+          ? (args.referencePaths as Record<string, string>)
+          : {};
       const continuationArgs: Record<string, unknown> = {
         ...args,
         mode: "i2v",
         firstFrameRefPath: tailFrame.absolutePath,
+        referencePaths: {
+          ...existingRefPaths,
+          first_frame: tailFrame.absolutePath,
+        },
         registerAsAsset: true,
         assetId: extensionAssetId,
         bindToShotProp: undefined,

@@ -41,7 +41,8 @@ export const ExecutorDefinitionSchema = z.object({
   extraArgs: z.array(z.string()).default([]),
   effort: ExecutorEffortSchema.optional(),
   tier: ExecutorTierSchema.default("balanced"),
-  maxConcurrency: z.number().int().min(1).max(16).default(2),
+  /** @deprecated Concurrency belongs to roles (`roles.*`), not underlying executor resources (unlimited when omitted). */
+  maxConcurrency: z.number().int().min(1).max(64).optional(),
   capabilities: z.array(z.string().min(1)).default([]),
   recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().max(240).default(""),
@@ -62,7 +63,8 @@ export const ResolvedWorkerRuntimeSchema = z.object({
   effectiveEffort: z.string().min(1),
   effectiveEffortSource: EffectiveValueSourceSchema,
   availableModels: z.array(z.string().min(1)).default([]),
-  maxConcurrency: z.number().int().min(1).max(16),
+  /** Optional legacy resource cap; omitted means concurrency is governed solely by role configuration. */
+  maxConcurrency: z.number().int().min(1).max(64).optional(),
   capabilities: z.array(z.string().min(1)).default([]),
   recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().default(""),

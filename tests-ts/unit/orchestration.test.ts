@@ -154,7 +154,9 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
       expect(codexArgs).toContain("exec");
       expect(codexArgs).toContain("--ephemeral");
       expect(codexArgs).toContain("--json");
-      expect(codexArgs).toContain('model_reasoning_effort="xhigh"');
+      expect(
+        codexArgs.slice(codexArgs.indexOf("--effort"), codexArgs.indexOf("--effort") + 2),
+      ).toEqual(["--effort", "xhigh"]);
 
       codexMaxArgs = buildCodexExecArgs(
         { ...dummyReq, modelOverride: "flagship-model", effortOverride: "max" },
@@ -170,7 +172,9 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           notes: "",
         },
       );
-      expect(codexMaxArgs).toContain('model_reasoning_effort="max"');
+      expect(
+        codexMaxArgs.slice(codexMaxArgs.indexOf("--effort"), codexMaxArgs.indexOf("--effort") + 2),
+      ).toEqual(["--effort", "max"]);
       expect(codexMaxArgs).toContain("flagship-model");
 
       codexUltraArgs = buildCodexExecArgs(
@@ -187,7 +191,12 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           notes: "",
         },
       );
-      expect(codexUltraArgs).toContain('model_reasoning_effort="ultra"');
+      expect(
+        codexUltraArgs.slice(
+          codexUltraArgs.indexOf("--effort"),
+          codexUltraArgs.indexOf("--effort") + 2,
+        ),
+      ).toEqual(["--effort", "ultra"]);
 
       // Per-call low override still works if explicitly requested, while max passes through directly
       codexFastArgs = buildCodexExecArgs(
@@ -204,7 +213,12 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
           notes: "",
         },
       );
-      expect(codexFastArgs).toContain('model_reasoning_effort="max"');
+      expect(
+        codexFastArgs.slice(
+          codexFastArgs.indexOf("--effort"),
+          codexFastArgs.indexOf("--effort") + 2,
+        ),
+      ).toEqual(["--effort", "max"]);
       expect(codexFastArgs).toContain("fast-mini-model");
     } finally {
       if (prevCodexHome === undefined) delete process.env.CODEX_HOME;

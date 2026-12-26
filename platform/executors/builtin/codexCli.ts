@@ -248,10 +248,14 @@ export const codexCliExecutorPlugin: RoleExecutorPlugin = {
       outputLastMessagePath: req.outputLastMessagePath,
       extraArgs: req.def.extraArgs,
     });
+    const attachmentNote =
+      imagePaths.length > 0
+        ? `\n\n## Attached Images (Already Provided via -i)\nThe ${imagePaths.length} attachment image(s) are already attached directly via -i. Inspect them from the attached multimodal input; do NOT re-open them via view_image.\n`
+        : "";
     return {
       binary,
       args,
-      stdin: req.prompt,
+      stdin: `${req.prompt}${attachmentNote}`,
       profileName: profile.profileName,
       allowedMcpIds: Object.values(profile.effectiveMcpIds),
       passEnv: req.def.passEnv,

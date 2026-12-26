@@ -41,6 +41,35 @@ export interface RunRoleExecutorOptions {
 }
 
 const DEFAULT_IDLE_TIMEOUT_SEC = 240;
+const NON_STREAMING_REASONING_KINDS = new Set(["codex_cli", "agy_cli"]);
+const HEAVY_EFFORT_LEVELS = new Set(["high", "xhigh", "max", "ultra"]);
+
+/**
+ * Computes the effective idle-stall watchdog timeout.
+ * Non-token-streaming CLIs (`codex_cli`, `agy_cli`) emit zero stdout bytes during long
+ * high/xhigh/max reasoning turns, so scaling idle budget with wall timeout prevents
+ * premature kills while keeping fast detection for streaming CLIs (`claude_cli`).
+ */
+export function resolveEffectiveIdleTimeoutSec(options: {
+  kind: string;
+  effort?: string;
+  timeoutSec: number;
+  idleTimeoutSec?: number;
+}): number {
+  if (options.idleTimeoutSec !== undefined) return options.idleTimeoutSec;
+  const normalizedEffort = options.effort?.trim().toLowerCase();
+  if (
+    NON_STREAMING_REASONING_KINDS.has(options.kind) &&
+    normalizedEffort &&
+    HEAVY_EFFORT_LEVELS.has(normalizedEffort)
+  ) {
+    return Math.min(
+      options.timeoutSec,
+      Math.max(DEFAULT_IDLE_TIMEOUT_SEC, Math.round(options.timeoutSec * 0.75)),
+    );
+  }
+  return DEFAULT_IDLE_TIMEOUT_SEC;
+}
 
 function mergeEventAudit(
   base: WorkerAuditSummary,
@@ -227,13 +256,34 @@ export async function runRoleExecutor(
   const beforeFiles = fs.existsSync(request.workDir)
     ? snapshotWorkDirFiles(request.workDir)
     : new Map();
-  const timeoutMs = Math.max(50, Math.round((options.timeoutSec ?? 300) * 1_000));
-  const idleTimeoutSec = options.idleTimeoutSec ?? DEFAULT_IDLE_TIMEOUT_SEC;
+  const effectiveTimeoutSec = options.timeoutSec ?? 300;
+  const timeoutMs = Math.max(50, Math.round(effectiveTimeoutSec * 1_000));
+  const idleTimeoutSec = resolveEffectiveIdleTimeoutSec({
+    kind: plugin.kind,
+    effort: request.effort ?? request.def.currentEffort ?? request.def.effort ?? undefined,
+    timeoutSec: effectiveTimeoutSec,
+    idleTimeoutSec: options.idleTimeoutSec,
+  });
   const idleTimeoutMs = idleTimeoutSec > 0 ? Math.max(50, Math.round(idleTimeoutSec * 1_000)) : 0;
   let streamLog: fs.WriteStream | undefined;
-  if (options.streamLogPath) {
-    fs.mkdirSync(path.dirname(options.streamLogPath), { recursive: true });
-    streamLog = fs.createWriteStream(options.streamLogPath, { flags: "w", encoding: "utf8" });
+  const resolvedStreamLogPath = options.streamLogPath
+    ? path.resolve(options.streamLogPath)
+    : undefined;
+  if (resolvedStreamLogPath) {
+    fs.mkdirSync(path.dirname(resolvedStreamLogPath), { recursive: true });
+    streamLog = fs.createWriteStream(resolvedStreamLogPath, { flags: "w", encoding: "utf8" });
+    streamLog.write(
+      `${JSON.stringify({
+        event: "agentforge.runner.start",
+        ts: new Date().toISOString(),
+        executorId: request.executorId,
+        kind: plugin.kind,
+        model: request.model ?? request.def.currentModel ?? request.def.model,
+        effort: request.effort ?? request.def.currentEffort ?? request.def.effort,
+        timeoutSec: effectiveTimeoutSec,
+        idleTimeoutSec,
+      })}\n`,
+    );
   }
 
   try {
@@ -294,6 +344,13 @@ export async function runRoleExecutor(
         if (idleTimeoutMs <= 0 || settled) return;
         idleTimer = setTimeout(() => {
           idleTimedOut = true;
+          streamLog?.write(
+            `${JSON.stringify({
+              event: "agentforge.runner.idle_timeout",
+              ts: new Date().toISOString(),
+              idleTimeoutSec,
+            })}\n`,
+          );
           killChild();
         }, idleTimeoutMs);
         idleTimer.unref?.();
@@ -301,6 +358,13 @@ export async function runRoleExecutor(
 
       const wallTimer = setTimeout(() => {
         timedOut = true;
+        streamLog?.write(
+          `${JSON.stringify({
+            event: "agentforge.runner.wall_timeout",
+            ts: new Date().toISOString(),
+            timeoutSec: effectiveTimeoutSec,
+          })}\n`,
+        );
         killChild();
       }, timeoutMs);
       wallTimer.unref?.();
@@ -430,6 +494,7 @@ export async function runRoleExecutor(
       audit,
       durationMs,
       profileName: prepared.profileName,
+      ...(resolvedStreamLogPath ? { streamLogPath: resolvedStreamLogPath } : {}),
       failureClassification,
       error,
     };

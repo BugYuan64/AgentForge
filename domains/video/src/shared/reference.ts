@@ -66,6 +66,13 @@ import { compilePromptBlueprint } from "./promptCompiler/registry.js";
 const SIDE = 64;
 const PIXELS = SIDE * SIDE;
 const round1 = (value: number) => Math.round(value * 10) / 10;
+const INHERITABLE_PROJECT_ANCHOR_ROLES = new Set<ReferenceImageRole>([
+  "identity_truth",
+  "style_reference",
+  "prop_sheet",
+  "texture_anchor",
+]);
+const MAX_MERGED_REFERENCES = 8;
 
 function ffmpeg(args: string[]): Buffer {
   const result = runFfmpegSync(["-hide_banner", "-nostdin", "-v", "error", ...args], {
@@ -724,7 +731,7 @@ export function prepareReferenceGeneration(
       if ((ref.scope ?? (ref.shotId ? "shot" : "project")) !== "project") continue;
       if (ref.mediaKind !== "image") continue;
       const role = canonicalPromptRole(ref.role);
-      if (!role) continue;
+      if (!role || !INHERITABLE_PROJECT_ANCHOR_ROLES.has(role)) continue;
       let resolved: string;
       try {
         resolved = resolveContainedPath(
@@ -744,23 +751,23 @@ export function prepareReferenceGeneration(
       });
     }
     const merged = [...referenceImages, ...inherited];
-    if (input.blueprint && merged.length > 8) {
-      referenceImages = merged.slice(0, 8);
-      for (const extra of merged.slice(8)) {
+    if (merged.length > MAX_MERGED_REFERENCES) {
+      referenceImages = merged.slice(0, MAX_MERGED_REFERENCES);
+      for (const extra of merged.slice(MAX_MERGED_REFERENCES)) {
         overflowDropped.push({
           role: extra.role,
           ...((extra.label ?? extra.referenceId)
             ? { label: extra.label ?? extra.referenceId }
             : {}),
-          reason: "exceeded blueprint max of 8 referenceImages after inheriting project references",
+          reason: `exceeded the limit of ${MAX_MERGED_REFERENCES} references after project inheritance`,
         });
       }
       lintIssues.push({
         code: "PROJECT_REFERENCES_OVER_LIMIT",
         severity: "warning",
         field: "referenceImages",
-        message: `Merged reference count (${merged.length}) exceeded the blueprint cap of 8; ${overflowDropped.length} inherited project reference(s) were dropped.`,
-        suggestedFix: "Keep at most 8 active references per generation call.",
+        message: `Project inheritance produced ${merged.length} merged references. The limit is ${MAX_MERGED_REFERENCES}, so ${overflowDropped.length} reference(s) were dropped.`,
+        suggestedFix: `Keep at most ${MAX_MERGED_REFERENCES} active references per generation call.`,
       });
     } else {
       referenceImages = merged;

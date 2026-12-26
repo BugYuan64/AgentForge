@@ -107,7 +107,10 @@ class ExecutorConcurrencyGate {
   private readonly active = new Map<string, number>();
   private readonly queues = new Map<string, Array<() => void>>();
 
-  async acquire(executorId: string, limit: number): Promise<() => void> {
+  async acquire(executorId: string, limit?: number): Promise<() => void> {
+    if (limit === undefined || !Number.isFinite(limit) || limit <= 0) {
+      return () => {};
+    }
     const cap = Math.max(1, limit);
     const running = this.active.get(executorId) ?? 0;
     if (running >= cap) {
@@ -563,7 +566,7 @@ export class PipelineOrchestrator {
     effectiveModelSource: string;
     effectiveEffort: string;
     effectiveEffortSource: string;
-    maxConcurrency: number;
+    maxConcurrency?: number;
     fallbackExecutorId?: string;
     selectedSkills: string[];
     selectedMcps: string[];
@@ -1724,7 +1727,7 @@ export class PipelineOrchestrator {
     primaryTier: ExecutorTier;
     primaryModel?: string;
     primaryEffort?: ExecutorEffort;
-    primaryMaxConcurrency: number;
+    primaryMaxConcurrency?: number;
     fallback?: IRoleExecutor;
     fallbackMaxConcurrency?: number;
     fallbackModelOverride?: string;
@@ -1992,7 +1995,7 @@ export class PipelineOrchestrator {
         plan.timeoutSec,
         plan.skills,
         plan.companionMcps,
-        plan.fallbackMaxConcurrency ?? 2,
+        plan.fallbackMaxConcurrency,
         plan.fallbackModelOverride,
         plan.fallbackEffortOverride,
         plan.idleTimeoutSec,
@@ -2025,7 +2028,7 @@ export class PipelineOrchestrator {
     timeoutSec: number,
     skills: string[],
     companionMcps: ExternalMcpPlugin[] = [],
-    maxConcurrency = 2,
+    maxConcurrency?: number,
     modelOverride?: string,
     effortOverride?: ExecutorEffort,
     idleTimeoutSec?: number,

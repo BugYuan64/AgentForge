@@ -401,7 +401,7 @@ function loadPlatformRoleSlotConfigFromPair(
   const maxConcurrency = isSingleInstance
     ? 1
     : typeof binding.maxConcurrency === "number" && Number.isFinite(binding.maxConcurrency)
-      ? Math.max(1, Math.min(16, Math.round(binding.maxConcurrency)))
+      ? Math.max(1, Math.min(64, Math.round(binding.maxConcurrency)))
       : (options.defaultMaxConcurrency ?? registeredDesc?.defaultMaxConcurrency ?? 4);
 
   if (isSingleInstance) {
@@ -794,7 +794,7 @@ export function resolveWorkerAllocationSet(options: {
     source = "role_last_used";
     rawSet = workersLastUsed.allocationSet;
   } else {
-    const count = Math.max(1, Math.min(16, options.maxConcurrencyOverride ?? slot.maxConcurrency));
+    const count = Math.max(1, Math.min(64, options.maxConcurrencyOverride ?? slot.maxConcurrency));
     rawSet = Array.from({ length: count }, (_, idx) => ({
       slotIndex: idx,
       adapterId: slot.primary,
@@ -806,7 +806,7 @@ export function resolveWorkerAllocationSet(options: {
 
   const effectiveLimit =
     options.maxConcurrencyOverride !== undefined
-      ? Math.max(1, Math.min(16, Math.round(options.maxConcurrencyOverride)))
+      ? Math.max(1, Math.min(64, Math.round(options.maxConcurrencyOverride)))
       : rawSet.length;
   const sliced = rawSet.slice(0, effectiveLimit);
 

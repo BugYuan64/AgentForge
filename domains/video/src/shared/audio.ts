@@ -923,7 +923,6 @@ export function parseLrcToCaptions(lrcText: string, totalDurationSec?: number): 
     }
     if (timestamps.length === 0) continue;
     const lyricText = line.replace(timeTagRe, "").trim();
-    if (!lyricText) continue;
     for (const startMs of timestamps) {
       timedLines.push({ startMs, text: lyricText });
     }
@@ -938,6 +937,7 @@ export function parseLrcToCaptions(lrcText: string, totalDurationSec?: number): 
   const captions: CaptionEntry[] = [];
   for (let i = 0; i < timedLines.length; i++) {
     const current = timedLines[i]!;
+    if (!current.text) continue;
     const nextStart = timedLines[i + 1]?.startMs;
     const fallbackEnd =
       nextStart !== undefined && nextStart > current.startMs
@@ -947,7 +947,7 @@ export function parseLrcToCaptions(lrcText: string, totalDurationSec?: number): 
           : current.startMs + 3500;
     const endMs = Math.max(current.startMs + 100, fallbackEnd);
     captions.push({
-      text: i > 0 ? ` ${current.text}` : current.text,
+      text: captions.length > 0 ? ` ${current.text}` : current.text,
       startMs: current.startMs,
       endMs,
       timestampMs: Math.round((current.startMs + endMs) / 2),
@@ -2339,7 +2339,7 @@ export function extractAudioStructureFromSamples(
   }
 
   // Merge adjacent segments that share the same role (except distinct cold_open/drop hits).
-  const merged: MusicSection[] = [];
+  const merged: Required<MusicSection>[] = [];
   for (const seg of segs) {
     const prev = merged.at(-1);
     if (prev && prev.role === seg.role && seg.role !== "drop") {
@@ -2364,6 +2364,66 @@ export function extractAudioStructureFromSamples(
         meanRmsDb: seg.meanDb,
         lowBandMean: seg.kickMean,
       });
+    }
+  }
+
+  const MAX_ADAPTIVE_SECTIONS = 24;
+  if (merged.length > MAX_ADAPTIVE_SECTIONS) {
+    const isBookend = (role: MusicSectionRole) => role === "cold_open" || role === "outro";
+    while (merged.length > MAX_ADAPTIVE_SECTIONS) {
+      let bestIndex = -1;
+      let bestPriority = Infinity;
+      let bestScore = Infinity;
+      for (let i = 0; i < merged.length - 1; i++) {
+        const a = merged[i]!;
+        const b = merged[i + 1]!;
+        // Preserve bookends first, then drop boundaries, before comparing duration and energy.
+        const priority =
+          (isBookend(a.role) || isBookend(b.role) ? 2 : 0) +
+          (a.role === "drop" || b.role === "drop" ? 1 : 0);
+        const score = b.endFrame - a.startFrame + Math.abs(a.targetEnergy - b.targetEnergy) * 600;
+        if (priority < bestPriority || (priority === bestPriority && score < bestScore)) {
+          bestIndex = i;
+          bestPriority = priority;
+          bestScore = score;
+        }
+      }
+      if (bestIndex < 0) break;
+
+      const a = merged[bestIndex]!;
+      const b = merged[bestIndex + 1]!;
+      const aDuration = a.endFrame - a.startFrame;
+      const bDuration = b.endFrame - b.startFrame;
+      const totalDuration = aDuration + bDuration;
+      const includesDrop = a.role === "drop" || b.role === "drop";
+      const longer = aDuration >= bDuration ? a : b;
+      const dominant =
+        includesDrop && a.targetEnergy !== b.targetEnergy
+          ? a.targetEnergy > b.targetEnergy
+            ? a
+            : b
+          : longer;
+      const meanRmsDb = (a.meanRmsDb * aDuration + b.meanRmsDb * bDuration) / totalDuration;
+      const lowBandMean = (a.lowBandMean * aDuration + b.lowBandMean * bDuration) / totalDuration;
+      merged.splice(bestIndex, 2, {
+        id: dominant.id,
+        role: dominant.role,
+        startFrame: a.startFrame,
+        endFrame: b.endFrame,
+        targetEnergy: Math.max(a.targetEnergy, b.targetEnergy),
+        meanRmsDb: Math.round(meanRmsDb * 100) / 100,
+        lowBandMean: round3(lowBandMean),
+        recommendedBeatsPerCut: includesDrop
+          ? [
+              Math.min(a.recommendedBeatsPerCut[0], b.recommendedBeatsPerCut[0]),
+              Math.min(a.recommendedBeatsPerCut[1], b.recommendedBeatsPerCut[1]),
+            ]
+          : longer.recommendedBeatsPerCut,
+      });
+    }
+
+    for (const [index, section] of merged.entries()) {
+      section.id = `sec-${index + 1}-${section.role}`;
     }
   }
 

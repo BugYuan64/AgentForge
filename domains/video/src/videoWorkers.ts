@@ -2,19 +2,35 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { WorkerAllocationSlot } from "../../../platform/contracts/expertSlots.js";
-import type { WorkerBatchTaskInput } from "../../../platform/contracts/roles.js";
+import type {
+  WorkerBatchItemResult,
+  WorkerBatchRunRequest,
+  WorkerBatchTaskInput,
+} from "../../../platform/contracts/roles.js";
+import { platformShortId } from "../../../platform/core/hash.js";
 import type { RoleExecutorRegistry } from "../../../platform/executors/plugin.js";
 import {
   DefaultWorkerPoolRolePort,
+  defaultBrainGatePort,
   defaultWorkerPoolRolePort,
+  PersistedWorkerJobManager,
+  type WorkerAsyncBatchStartResult,
+  type WorkerJobRecord,
 } from "../../../platform/roles/index.js";
 import "./roleProfiles.js";
-import { type ProjectState, type Shot, validateComponentProps } from "./shared/contracts/index.js";
-import type { IVideoWorkspace } from "./shared/interfaces.js";
 import {
+  type ProjectState,
+  type Shot,
+  ShotIdSchema,
+  validateComponentProps,
+} from "./shared/contracts/index.js";
+import type { IVideoWorkspace } from "./shared/interfaces.js";
+import { assertSharedShotCodePath, resolveContainedPath } from "./shared/paths.js";
+import {
+  containsJsxSyntax,
   typecheckFilesInProcess,
   validateCustomShotSource,
-  writeCustomShot,
+  writeCustomShotsBatch,
   writeSharedShotModule,
 } from "./video-code/customShotSandbox.js";
 
@@ -42,6 +58,7 @@ export const VideoWorkerTaskInputSchema = z.object({
     .default("video_shot_coder"),
   objective: z.string().min(1),
   shotId: z.string().min(1).optional(),
+  shotIds: z.array(z.string().min(1)).max(16).optional(),
   moduleName: z.string().min(1).max(64).optional(),
   contextFiles: z.record(z.string(), z.string()).default({}),
   attachments: z.array(z.string().min(1)).max(8).optional(),
@@ -56,10 +73,12 @@ export interface VideoWorkerItemResult {
   taskId: string;
   roleInstance: VideoWorkerInstanceId;
   shotId?: string;
+  shotIds?: string[];
   moduleName?: string;
   ok: boolean;
   applied: boolean;
   relativePath?: string;
+  relativePaths?: string[];
   executorId: string;
   model?: string;
   effort?: string;
@@ -102,12 +121,19 @@ function listSharedModules(projectDir: string): Array<{ name: string; content: s
   return entries;
 }
 
-function buildStoryboardSnapshot(project: ProjectState, targetShotId?: string): string {
+function resolveTargetShotIds(task: VideoWorkerTaskInput): string[] {
+  if (task.shotIds?.length) return [...new Set(task.shotIds)];
+  return task.shotId ? [task.shotId] : [];
+}
+
+function buildStoryboardSnapshot(project: ProjectState, targetShotIds: string[]): string {
   const shots = project.storyboard.shots;
-  const idx = targetShotId ? shots.findIndex((s) => s.id === targetShotId) : -1;
-  const prevShot = idx > 0 ? shots[idx - 1] : undefined;
-  const targetShot = idx >= 0 ? shots[idx] : undefined;
-  const nextShot = idx >= 0 && idx < shots.length - 1 ? shots[idx + 1] : undefined;
+  const targets = new Set(targetShotIds);
+  const targetShots = shots.filter((shot) => targets.has(shot.id));
+  const first = shots.findIndex((shot) => targets.has(shot.id));
+  const last = shots.findLastIndex((shot) => targets.has(shot.id));
+  const prevShot = first > 0 ? shots[first - 1] : undefined;
+  const nextShot = last >= 0 ? shots[last + 1] : undefined;
 
   const compactShot = (s: Shot | undefined) =>
     s
@@ -150,7 +176,8 @@ function buildStoryboardSnapshot(project: ProjectState, targetShotId?: string): 
       storyBlueprint: project.storyboard.storyBlueprint,
       worldEngineSpec: project.storyboard.worldEngineSpec,
       pacingBlueprint: project.storyboard.pacingBlueprint,
-      ...(targetShot ? { targetShot: compactShot(targetShot) } : {}),
+      ...(targetShotIds.length ? { targetShots: targetShots.map(compactShot) } : {}),
+      ...(targetShotIds.length === 1 ? { targetShot: compactShot(targetShots[0]) } : {}),
       ...(prevShot || nextShot
         ? {
             neighborShots: {
@@ -189,7 +216,7 @@ function categoryTaskSkills(category: ProjectState["category"]): string[] {
   }
 }
 
-export async function dispatchVideoWorkerBatch(input: {
+interface VideoWorkerBatchInput {
   repoRoot: string;
   dataRoot: string;
   workspace: IVideoWorkspace;
@@ -206,12 +233,37 @@ export async function dispatchVideoWorkerBatch(input: {
   stageOnDryRun?: boolean;
   registry?: RoleExecutorRegistry;
   signal?: AbortSignal;
-}): Promise<VideoWorkerBatchResult> {
+}
+
+type StagedVideoArtifact =
+  | { kind: "shared_module"; code: string; moduleName: string; preTypechecked: boolean }
+  | { kind: "custom_shot"; code: string; shotId?: string; preTypechecked: boolean }
+  | {
+      kind: "custom_shots_batch";
+      shots: Array<{ shotId: string; code: string }>;
+      preTypechecked: boolean;
+    }
+  | { kind: "template_props"; propsPatch: Record<string, unknown>; shotId?: string };
+
+interface VideoWorkerTaskMetadata {
+  roleInstance: VideoWorkerInstanceId;
+  shotId?: string;
+  shotIds: string[];
+  sharded: boolean;
+  moduleName: string;
+  targetFile: string;
+}
+
+function readWorkerOutput(outputDir: string, filename: string): string | undefined {
+  const file = resolveContainedPath(outputDir, filename);
+  return fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+    ? fs.readFileSync(file, "utf8")
+    : undefined;
+}
+
+function prepareVideoWorkerBatch(input: VideoWorkerBatchInput) {
   const project = input.workspace.loadProject(input.projectId);
   const { projectDir } = input.workspace.getProjectPaths(input.projectId);
-  const parsedTasks = input.tasks.map((raw) =>
-    VideoWorkerTaskInputSchema.parse({ roleInstance: input.roleInstance, ...raw }),
-  );
   const sharedModules = listSharedModules(projectDir);
   const workerPort = input.registry
     ? new DefaultWorkerPoolRolePort({ executorRegistry: input.registry })
@@ -224,15 +276,26 @@ export async function dispatchVideoWorkerBatch(input: {
     ? ["marketing-batch", "motion-poster"]
     : categoryTaskSkills(project.category);
 
-  const batchTasks: WorkerBatchTaskInput[] = parsedTasks.map((task) => {
+  const tasks = input.tasks.map((raw) => {
+    const task = VideoWorkerTaskInputSchema.parse({ roleInstance: input.roleInstance, ...raw });
+    const shotIds = isShotCoder
+      ? resolveTargetShotIds(task).map((shotId) => ShotIdSchema.parse(shotId))
+      : task.shotId
+        ? [task.shotId]
+        : [];
+    const sharded = isShotCoder && Boolean(task.shotIds?.length);
+    const moduleName =
+      task.moduleName ?? project.storyboard.worldEngineSpec?.sharedModuleName ?? "world";
     const targetFile = isWorldArchitect
-      ? `${task.moduleName ?? project.storyboard.worldEngineSpec?.sharedModuleName ?? "world"}.tsx`
+      ? path.posix.basename(assertSharedShotCodePath(moduleName, { preferTsx: true }))
       : isShotCoder
         ? "shot.tsx"
         : "props-patch.json";
+    const outputFiles = sharded ? shotIds.map((id) => `${id}.tsx`) : [targetFile];
+    const outputPaths = outputFiles.map((file) => `output/${file}`);
 
     const contextFiles: Record<string, string> = {
-      "storyboard.snapshot.json": buildStoryboardSnapshot(project, task.shotId),
+      "storyboard.snapshot.json": buildStoryboardSnapshot(project, shotIds),
       ...task.contextFiles,
     };
     for (const shared of sharedModules) {
@@ -244,8 +307,9 @@ export async function dispatchVideoWorkerBatch(input: {
       `- **Project**: ${project.name} (${project.id})`,
       `- **Canvas**: ${project.storyboard.width}x${project.storyboard.height} @ ${project.storyboard.fps}fps`,
       `- **Production Track**: ${project.storyboard.productionTrack ?? "code_motion"}`,
-      `- **Write Output To**: \`output/${targetFile}\``,
-      ...(task.shotId ? [`- **Target Shot ID**: \`${task.shotId}\``] : []),
+      ...outputPaths.map((file) => `- **Write Output To**: \`${file}\``),
+      ...(sharded ? ["Write one complete TSX component per target shot."] : []),
+      ...(shotIds.length ? [`- **Target Shot IDs**: ${shotIds.join(", ")}`] : []),
       ...(task.moduleName
         ? [`- **Shared World Module**: \`shots/_shared/${task.moduleName}.tsx\``]
         : []),
@@ -263,14 +327,14 @@ export async function dispatchVideoWorkerBatch(input: {
         : []),
     ];
 
-    return {
+    const workerTask = {
       id: task.id,
       roleInstance: input.roleInstance,
       userStyleNotes: task.userStyleNotes,
       agentsMd: [
         `# Video Worker Charter (${input.roleInstance}, Zero-MCP)`,
         "Read TASK_BRIEF.md, context/storyboard.snapshot.json, and all staged skills under skills/.",
-        `Write ONLY to output/${targetFile}. Never use 2.5D static-image slideshows (<Img>, LayeredParallaxScene, ParallaxStage), never call MCP servers, and never read MEMORY.md.`,
+        `Write ONLY to ${outputPaths.join(", ")}. Never use 2.5D static-image slideshows (<Img>, LayeredParallaxScene, ParallaxStage), never call MCP servers, and never read MEMORY.md.`,
       ].join("\n\n"),
       brief: `${briefLines.join("\n")}\n`,
       contextFiles,
@@ -279,26 +343,20 @@ export async function dispatchVideoWorkerBatch(input: {
       styleSkills: task.styleSkills,
       autoMatchStyles: task.styleSkills === undefined,
       skillSearchRoots: [...VIDEO_SKILL_SEARCH_ROOTS],
-      timeoutSec: task.timeoutSec ?? (isWorldArchitect ? 240 : 180),
+      timeoutSec: task.timeoutSec ?? (isWorldArchitect ? 420 : 300),
       metadata: {
         roleInstance: input.roleInstance,
-        shotId: task.shotId,
-        moduleName:
-          task.moduleName ?? project.storyboard.worldEngineSpec?.sharedModuleName ?? "world",
+        shotId: shotIds.length === 1 ? shotIds[0] : undefined,
+        shotIds,
+        sharded,
+        moduleName,
         targetFile,
-      },
-    };
+      } satisfies VideoWorkerTaskMetadata,
+    } satisfies WorkerBatchTaskInput;
+    return { task, workerTask };
   });
 
-  type StagedVideoArtifact = {
-    kind: "shared_module" | "custom_shot" | "template_props";
-    code?: string;
-    propsPatch?: Record<string, unknown>;
-    shotId?: string;
-    moduleName?: string;
-  };
-
-  const outcome = await workerPort.runBatch<StagedVideoArtifact>({
+  const batchRequest: WorkerBatchRunRequest<StagedVideoArtifact> = {
     repoRoot: input.repoRoot,
     dataRoot: input.dataRoot,
     domain: "video",
@@ -314,14 +372,14 @@ export async function dispatchVideoWorkerBatch(input: {
     dryRun: input.dryRun,
     stageOnDryRun: input.stageOnDryRun,
     signal: input.signal,
-    tasks: batchTasks,
+    tasks: tasks.map(({ workerTask }) => workerTask),
     validator: {
       validate({ task, outputDir, rawText }) {
-        const targetFile = String(task.metadata?.targetFile ?? "shot.tsx");
-        const outPath = path.join(outputDir, targetFile);
-        const raw = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : (rawText ?? "");
+        const { shotIds, shotId, sharded, moduleName, targetFile } =
+          task.metadata as unknown as VideoWorkerTaskMetadata;
 
         if (isTemplateFiller) {
+          const raw = readWorkerOutput(outputDir, targetFile) ?? rawText ?? "";
           let parsed: unknown;
           try {
             const jsonText = extractFencedCode(raw, ["json"]);
@@ -340,8 +398,6 @@ export async function dispatchVideoWorkerBatch(input: {
               repairPromptHint: `Write a JSON object to output/${targetFile}.`,
             };
           }
-          const shotId =
-            typeof task.metadata?.shotId === "string" ? task.metadata.shotId : undefined;
           const targetShot = shotId
             ? project.storyboard.shots.find((s) => s.id === shotId)
             : undefined;
@@ -367,50 +423,66 @@ export async function dispatchVideoWorkerBatch(input: {
           };
         }
 
-        const code = extractFencedCode(raw, ["tsx", "ts", "typescript", "jsx"]);
-        if (!code.trim()) {
+        const sources = sharded
+          ? shotIds.map((id) => ({ filename: `${id}.tsx`, shotId: id }))
+          : [{ filename: targetFile, shotId }];
+        const outputs = sources.map(({ filename, shotId: id }) => {
+          const namedFallback = !sharded && isShotCoder && id ? `${id}.tsx` : undefined;
+          const raw =
+            readWorkerOutput(outputDir, filename) ??
+            (namedFallback ? readWorkerOutput(outputDir, namedFallback) : undefined) ??
+            (sharded ? "" : (rawText ?? ""));
           return {
-            ok: false,
-            blockingIssues: [`Worker produced empty output for output/${targetFile}.`],
-            repairPromptHint: `Write complete TypeScript/TSX source to output/${targetFile}.`,
+            filename,
+            shotId: id,
+            code: extractFencedCode(raw, ["tsx", "ts", "typescript", "jsx"]),
           };
-        }
+        });
 
         const blockingIssues: string[] = [];
-        const sandboxDiags = validateCustomShotSource(code, {
-          requireComponentExport: isShotCoder,
-          allowSiblingSharedImports: isWorldArchitect,
-        });
-        blockingIssues.push(...sandboxDiags);
-
-        if (
-          project.storyboard.productionTrack !== "diffusion_cinema" &&
-          FORBIDDEN_25D_PATTERN.test(code)
-        ) {
-          blockingIssues.push(
-            "2.5D static-image slideshows (<Img>, LayeredParallaxScene, ParallaxStage, PlateMotionStage) are strictly forbidden in pure-code video.",
-          );
-        }
-        if (isShotCoder && !PROCEDURAL_CRAFT_PATTERN.test(code)) {
-          blockingIssues.push(
-            "Shot lacks substantive procedural rendering craft (import from ./_shared/* or render via Canvas 2D / WebGL / Three.js / SVG / Procedural Theater 3.0 primitives).",
-          );
+        for (const { filename, code } of outputs) {
+          const label = `output/${filename}`;
+          if (!code) {
+            blockingIssues.push(`Worker produced empty output for ${label}.`);
+            continue;
+          }
+          const sandboxDiags = validateCustomShotSource(code, {
+            requireComponentExport: isShotCoder,
+            allowSiblingSharedImports: isWorldArchitect,
+          });
+          blockingIssues.push(...sandboxDiags.map((issue) => `${label}: ${issue}`));
+          if (
+            project.storyboard.productionTrack !== "diffusion_cinema" &&
+            FORBIDDEN_25D_PATTERN.test(code)
+          ) {
+            blockingIssues.push(
+              `${label}: 2.5D static-image slideshows (<Img>, LayeredParallaxScene, ParallaxStage, PlateMotionStage) are strictly forbidden in pure-code video.`,
+            );
+          }
+          if (isShotCoder && !PROCEDURAL_CRAFT_PATTERN.test(code)) {
+            blockingIssues.push(
+              `${label}: Shot lacks substantive procedural rendering craft (import from ./_shared/* or render via Canvas 2D / WebGL / Three.js / SVG / Procedural Theater 3.0 primitives).`,
+            );
+          }
         }
 
         if (blockingIssues.length === 0 && !input.skipTypecheck) {
-          const checkDir = path.join(outputDir, "__typecheck_staging");
-          const checkShotsDir = path.join(checkDir, "shots");
-          const checkSharedDir = path.join(checkShotsDir, "_shared");
-          fs.mkdirSync(checkSharedDir, { recursive: true });
-          for (const shared of sharedModules) {
-            fs.writeFileSync(path.join(checkSharedDir, shared.name), shared.content, "utf8");
-          }
-          const checkFile = isWorldArchitect
-            ? path.join(checkSharedDir, targetFile)
-            : path.join(checkShotsDir, `${String(task.metadata?.shotId ?? task.id)}.tsx`);
-          fs.writeFileSync(checkFile, code, "utf8");
+          const checkDir = fs.mkdtempSync(path.join(outputDir, "__typecheck_staging-"));
           try {
-            const diags = typecheckFilesInProcess(checkDir, [checkFile], input.repoRoot);
+            const checkSharedDir = path.join(checkDir, "shots", "_shared");
+            fs.mkdirSync(checkSharedDir, { recursive: true });
+            for (const shared of listSharedModules(projectDir)) {
+              fs.writeFileSync(path.join(checkSharedDir, shared.name), shared.content, "utf8");
+            }
+            const checkFiles = outputs.map(({ shotId: id, code }) => {
+              const relativePath = isWorldArchitect
+                ? assertSharedShotCodePath(moduleName, { preferTsx: containsJsxSyntax(code) })
+                : `shots/${id ?? "shot"}.tsx`;
+              const file = resolveContainedPath(checkDir, relativePath);
+              fs.writeFileSync(file, code, "utf8");
+              return file;
+            });
+            const diags = typecheckFilesInProcess(checkDir, checkFiles, input.repoRoot);
             for (const list of diags.values()) {
               blockingIssues.push(...list);
             }
@@ -423,96 +495,167 @@ export async function dispatchVideoWorkerBatch(input: {
           return {
             ok: false,
             blockingIssues,
-            repairPromptHint: `Fix every TypeScript, sandbox, and procedural craft issue above and rewrite output/${targetFile}.`,
+            repairPromptHint: `Fix every TypeScript, sandbox, and procedural craft issue above. Write the complete source files to ${sources.map(({ filename }) => `output/${filename}`).join(", ")}.`,
           };
         }
 
-        return {
-          ok: true,
-          artifact: isWorldArchitect
-            ? {
-                kind: "shared_module",
-                code,
-                moduleName: String(task.metadata?.moduleName ?? "world"),
-              }
-            : {
-                kind: "custom_shot",
-                code,
-                shotId:
-                  typeof task.metadata?.shotId === "string" ? task.metadata.shotId : undefined,
-              },
-          blockingIssues: [],
-        };
+        const preTypechecked = !input.skipTypecheck;
+        if (sharded) {
+          return {
+            ok: true,
+            artifact: {
+              kind: "custom_shots_batch",
+              shots: outputs.map(({ shotId, code }) => ({ shotId: shotId!, code })),
+              preTypechecked,
+            },
+            blockingIssues: [],
+          };
+        }
+
+        const { code } = outputs[0]!;
+        const artifact: StagedVideoArtifact = isWorldArchitect
+          ? { kind: "shared_module", code, moduleName, preTypechecked }
+          : { kind: "custom_shot", code, shotId, preTypechecked };
+        return { ok: true, artifact, blockingIssues: [] };
       },
     },
-  });
+  };
+  return { workerPort, batchRequest, tasks, projectDir };
+}
 
-  const results: VideoWorkerItemResult[] = [];
-  for (let idx = 0; idx < outcome.results.length; idx++) {
-    const item = outcome.results[idx]!;
-    const task = parsedTasks[idx]!;
-    let applied = false;
-    let relativePath: string | undefined;
-    let applyError: string | undefined;
+interface AppliedVideoArtifact {
+  applied: boolean;
+  relativePath?: string;
+  relativePaths?: string[];
+  applyError?: string;
+}
 
-    if (item.ok && item.artifact && !input.dryRun && input.autoApply !== false) {
-      if (
-        item.artifact.kind === "shared_module" &&
-        item.artifact.code &&
-        item.artifact.moduleName
-      ) {
-        const res = await writeSharedShotModule(
-          input.workspace,
-          input.projectId,
-          item.artifact.moduleName,
-          item.artifact.code,
-          { repoRoot: input.repoRoot, skipTypecheck: input.skipTypecheck },
-        );
-        applied = res.ok;
-        relativePath = res.relativePath;
-        if (!res.ok) applyError = res.diagnostics.join("; ");
-      } else if (
-        item.artifact.kind === "custom_shot" &&
-        item.artifact.code &&
-        item.artifact.shotId
-      ) {
-        const res = await writeCustomShot(
-          input.workspace,
-          input.projectId,
-          item.artifact.shotId,
-          item.artifact.code,
-          { repoRoot: input.repoRoot, skipTypecheck: input.skipTypecheck },
-        );
-        applied = res.ok;
-        relativePath = res.relativePath;
-        if (!res.ok) applyError = res.diagnostics.join("; ");
-      } else if (
-        item.artifact.kind === "template_props" &&
-        item.artifact.propsPatch &&
-        item.artifact.shotId
-      ) {
-        const latest = input.workspace.loadProject(input.projectId);
-        const updatedShots = latest.storyboard.shots.map((shot) =>
-          shot.id === item.artifact!.shotId && shot.kind === "template"
-            ? { ...shot, props: { ...shot.props, ...item.artifact!.propsPatch } }
-            : shot,
-        );
-        input.workspace.updateStoryboard(input.projectId, {
-          ...latest.storyboard,
-          shots: updatedShots,
-        });
-        applied = true;
-      }
+async function applyArtifact(
+  input: VideoWorkerBatchInput,
+  artifact: StagedVideoArtifact,
+): Promise<AppliedVideoArtifact> {
+  if (artifact.kind === "template_props") {
+    const { shotId, propsPatch } = artifact;
+    if (!shotId) return { applied: false };
+    const latest = input.workspace.loadProject(input.projectId);
+    const shots = latest.storyboard.shots.map((shot) =>
+      shot.id === shotId && shot.kind === "template"
+        ? { ...shot, props: { ...shot.props, ...propsPatch } }
+        : shot,
+    );
+    input.workspace.updateStoryboard(input.projectId, { ...latest.storyboard, shots });
+    return { applied: true };
+  }
+
+  const options = {
+    repoRoot: input.repoRoot,
+    skipTypecheck: input.skipTypecheck || artifact.preTypechecked,
+  };
+  if (artifact.kind === "shared_module") {
+    const res = await writeSharedShotModule(
+      input.workspace,
+      input.projectId,
+      artifact.moduleName,
+      artifact.code,
+      options,
+    );
+    return res.ok
+      ? { applied: true, relativePath: res.relativePath }
+      : {
+          applied: false,
+          applyError: res.diagnostics.join("; ") || "Could not apply shared shot module.",
+        };
+  }
+
+  const shots =
+    artifact.kind === "custom_shots_batch"
+      ? artifact.shots
+      : artifact.shotId
+        ? [{ shotId: artifact.shotId, code: artifact.code }]
+        : [];
+  if (shots.length === 0) return { applied: false };
+  const res = await writeCustomShotsBatch(
+    input.workspace,
+    input.projectId,
+    shots.map(({ shotId, code }) => ({ shotId, tsxCode: code })),
+    options,
+  );
+  if (!res.ok) {
+    return {
+      applied: false,
+      applyError: res.diagnostics.join("; ") || "Could not apply custom shots.",
+    };
+  }
+  const relativePaths = res.results.flatMap(({ relativePath }) =>
+    relativePath ? [relativePath] : [],
+  );
+  return {
+    applied: true,
+    ...(shots.length === 1 ? { relativePath: relativePaths[0] } : {}),
+    ...(artifact.kind === "custom_shots_batch" ? { relativePaths } : {}),
+  };
+}
+
+async function completeVideoWorkerItem(
+  input: VideoWorkerBatchInput,
+  item: WorkerBatchItemResult<StagedVideoArtifact>,
+  batchRunId: string,
+): Promise<AppliedVideoArtifact> {
+  let result: AppliedVideoArtifact = { applied: false };
+  if (input.dryRun || !item.ok) return result;
+  try {
+    if (input.autoApply !== false && item.artifact) {
+      result = await applyArtifact(input, item.artifact);
     }
+    if (!result.applyError) {
+      input.workspace.recordRoleProvenance?.(
+        input.projectId,
+        defaultBrainGatePort.evaluateRoleDispatchGate({
+          role: "worker",
+          roleInstance: input.roleInstance,
+          action: "worker_batch",
+          roleEnabled: true,
+          readyExecutorIds: [item.executorId],
+          usedPlatformRole: true,
+          executorId: item.executorId,
+          model: item.model,
+          runId: batchRunId,
+        }).provenance,
+      );
+    }
+  } catch (error) {
+    result.applyError = error instanceof Error ? error.message : String(error);
+  }
+  return result;
+}
 
+export async function dispatchVideoWorkerBatch(
+  input: VideoWorkerBatchInput,
+): Promise<VideoWorkerBatchResult> {
+  const { workerPort, batchRequest, tasks } = prepareVideoWorkerBatch(input);
+  const runId = platformShortId("batch");
+  const outcome = await workerPort.runBatch({ ...batchRequest, runId });
+  const results: VideoWorkerItemResult[] = [];
+  for (const [idx, item] of outcome.results.entries()) {
+    const {
+      task,
+      workerTask: { metadata },
+    } = tasks[idx]!;
+    const { applied, relativePath, relativePaths, applyError } = await completeVideoWorkerItem(
+      input,
+      item,
+      runId,
+    );
     results.push({
       taskId: item.taskId,
       roleInstance: input.roleInstance,
-      ...(task.shotId ? { shotId: task.shotId } : {}),
+      ...(metadata.shotId ? { shotId: metadata.shotId } : {}),
+      ...(metadata.sharded ? { shotIds: metadata.shotIds } : {}),
       ...(task.moduleName ? { moduleName: task.moduleName } : {}),
       ok: item.ok && !applyError,
       applied,
       ...(relativePath ? { relativePath } : {}),
+      ...(relativePaths ? { relativePaths } : {}),
       executorId: item.executorId,
       model: item.model,
       effort: item.effort,
@@ -535,5 +678,66 @@ export async function dispatchVideoWorkerBatch(input: {
     succeeded,
     failed: results.length - succeeded,
     results,
+  };
+}
+
+export function startVideoWorkerBatchAsync(
+  input: VideoWorkerBatchInput & { jobManager?: PersistedWorkerJobManager; batchId?: string },
+): Omit<WorkerAsyncBatchStartResult<StagedVideoArtifact>, "domain" | "slotRole"> & {
+  roleInstance: VideoWorkerInstanceId;
+} {
+  if (input.dryRun) throw new Error("Use dispatchVideoWorkerBatch for a dry run.");
+  const { workerPort, batchRequest, projectDir } = prepareVideoWorkerBatch(input);
+  const batchId = input.batchId ?? platformShortId("wbatch");
+  const started = workerPort.startBatchAsync<StagedVideoArtifact>({
+    ...batchRequest,
+    // Role groups under one batch ID can contain identical task IDs and indices.
+    dataRoot: input.batchId
+      ? path.join(input.dataRoot, "worker-batch-roles", input.roleInstance)
+      : input.dataRoot,
+    projectId: input.projectId,
+    batchId,
+    jobManager: input.jobManager ?? new PersistedWorkerJobManager(input.dataRoot),
+    async onTaskComplete({ task, result, job }): Promise<Partial<WorkerJobRecord>> {
+      if (job.status === "cancelled" || input.signal?.aborted) {
+        result.ok = false;
+        result.error ??= "Worker job was cancelled.";
+        return { applied: false, error: result.error, status: "cancelled" };
+      }
+      const { applied, relativePath, relativePaths, applyError } = await completeVideoWorkerItem(
+        input,
+        result,
+        job.batchId ?? batchId,
+      );
+      if (applyError) {
+        result.ok = false;
+        result.error = applyError;
+      }
+      const { shotId, shotIds, sharded } = task.metadata as unknown as VideoWorkerTaskMetadata;
+      const firstPath = relativePath ?? relativePaths?.[0];
+      return {
+        applied,
+        outputFilePath: firstPath ? path.join(projectDir, firstPath) : undefined,
+        outputMeta: {
+          ...(shotId ? { shotId } : {}),
+          ...(sharded ? { shotIds } : {}),
+          ...(relativePath ? { relativePath } : {}),
+          ...(relativePaths ? { relativePaths } : {}),
+          ...(result.validationIssues?.length ? { validationIssues: result.validationIssues } : {}),
+        },
+        error: result.error,
+        status: applyError ? "failed" : undefined,
+      };
+    },
+  });
+  return {
+    async: true,
+    batchId: started.batchId,
+    roleInstance: input.roleInstance,
+    concurrency: started.concurrency,
+    total: started.total,
+    jobIds: started.jobIds,
+    jobs: started.jobs,
+    waitForCompletion: started.waitForCompletion,
   };
 }

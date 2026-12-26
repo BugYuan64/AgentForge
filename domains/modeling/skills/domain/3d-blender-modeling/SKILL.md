@@ -3,7 +3,7 @@ name: 3d-blender-modeling
 description: Headless Blender 5.x modular 3D modeling, PBR/HDRI Cycles & EEVEE rendering, UV/texture preparation, preset reuse, and Write-Render Separation for modeling workers.
 domain: modeling
 kind: workflow
-targetRoles: [worker:blender_scene_coder, director]
+targetRoles: [worker:blender_scene_coder]
 loadPolicy: auto_on_domain_task
 ---
 

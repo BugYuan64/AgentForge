@@ -1,6 +1,6 @@
 ---
 name: brain-worker-orchestration
-description: "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, or image work delegated to optional workers. Audit live models and maximum reasoning effort, assign disjoint work with lean built-in skills, and validate the integrated render before delivery."
+description: "Use when an external VideoCreator Brain plans, configures, dispatches, reviews, or accepts video, 3D, image, or game work across enabled platform roles (director, workers, visual_reviewer). Audit live models, dispatch sharded parallel batches with lean built-in skills, and validate integrated deliverables before delivery."
 domain: host
 kind: role_core
 targetRoles: [brain]
@@ -9,7 +9,7 @@ loadPolicy: on_demand
 
 # VideoCreator Brain and Worker Orchestration
 
-An external MCP Brain drives VideoCreator, owns the project contract, and decides when worker delegation helps. VideoCreator can render and verify a project with the Brain driving it directly.
+An external MCP Brain drives VideoCreator, owns user dialogue and acceptance gates, and **MUST dispatch enabled platform roles (`director`, `workers`, `visual_reviewer`) by default** whenever ready executors exist (`role-brain-core`). Brain-direct authoring (`media_ideation(save)` without `directorRunId`, direct `shot_code` writes, or `submit_review(external_brain)`) is reserved for disabled roles, unavailable executors, or recorded failed-run fallbacks (`failedRunId` + `bypassRoleReason`); unjustified bypasses are soft-gated and downgrade the delivery report to `approved_with_role_bypass_warning`.
 
 ## 1. Capability scoping, preflight, and routing
 
@@ -32,7 +32,7 @@ All built-in executor adapters (`codex_cli`, `agy_cli`, `claude_cli`, `builtin_a
 
 ## 3. Isolated bundles, Zero-MCP default, and GPU serialization
 
-- **Preferred entries**: Video uses `worker_and_handoff(action="worker_probe"|"worker_start"|"worker_batch"|"worker_wait"|"worker_status"|"worker_cancel")` (with `role="video_world_architect"|"video_shot_coder"|"video_template_filler"`); Image uses `image_generate(action="author_batch")`; Modeling uses `render_studio_still(action="author_scene"|"author_batch"|"render_scene")` and `sculta_session(action="author_batch")`; Game uses `godot_author(action="author_batch")`. Jobs persist under `<dataRoot>/worker-jobs/`.
+- **Preferred entries**: Video uses `worker_and_handoff(action="worker_probe"|"worker_start"|"worker_batch"|"worker_wait"|"worker_status"|"worker_cancel")` (with `role="video_world_architect"|"video_shot_coder"|"video_template_filler"`, defaulting to `async=true` persisted jobs and supporting multi-shot sharding via `shotIds: ["s01", "s02", ...]`); Image uses `image_generate(action="author_batch")`; Modeling uses `render_studio_still(action="author_scene"|"author_batch"|"render_scene")` and `sculta_session(action="author_batch")`; Game uses `godot_author(action="author_batch")`. Jobs persist under `<dataRoot>/worker-jobs/`.
 - **Controlled snapshot + Layer-2A `workerSkillRefs`**: Each worker receives an isolated `workerDir` assembled by `assembleWorkerBundle` containing `AGENTS.md`, `TASK_BRIEF.md`, staged built-in `skills/<id>/{SKILL.md, references/, styles/}` (plus automatic Layer-2A tool-driver compat guides such as `blender-5.3-eevee-compat.md`), read-only domain `context/` snapshots (e.g. `context/storyboard.snapshot.json`, `context/shared/*`, `context/compiled-spec.json`, `context/game-design-manifest.json`), `attachments/*`, and `output/`.
 - **Zero-MCP default & secret stripping**: Attach companion MCPs (`sculta-mcp`, task-scoped `videocreator_worker`) only when strictly required. `sanitizeWorkerEnv` strips sensitive host env vars (`*_API_KEY`, `*_TOKEN`, `*_SECRET`) unless explicitly listed in `passEnv`. Heavy 1080p Blender/Remotion renders serialize behind the cross-process `gpu_render` lock while coding workers run in parallel.
 
@@ -47,5 +47,5 @@ All built-in executor adapters (`codex_cli`, `agy_cli`, `claude_cli`, `builtin_a
 ## 5. Integrate, verify, and report
 
 1. Wait for jobs (`worker_and_handoff(action="worker_wait", jobIds)`), confirm `audit.suspiciousHits` is empty, and inspect changed shots via `render_media(action="still"|"shot"|"preview_sheet", sampleMode="seam")`.
-2. Run `render_media(action="final", segmented="auto", async=true)`, then `qc_and_report(action="verify_qc", sampleMode="per_shot")`, inspect `qc_and_report(action="keyframes")`, and optionally run `qc_and_report(action="visual_review")` before `submit_review`.
+2. Run `render_media(action="final", segmented="auto", async=true)`, then `qc_and_report(action="verify_qc", sampleMode="per_shot")`, inspect `qc_and_report(action="keyframes")`, and dispatch `qc_and_report(action="visual_review", autoSubmit=true)` whenever `visualReviewer` is enabled (only fall back to `submit_review(external_brain)` with `failedRunId` + `selfReviewReason` if the platform reviewer fails or is disabled).
 3. Finalize with `qc_and_report(action="build_report", cleanupBuild=true)` and confirm hashes via `qc_and_report(action="show_report")`.

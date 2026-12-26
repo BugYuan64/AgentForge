@@ -123,7 +123,7 @@ interface ManagedChild {
 }
 
 export const GATEWAY_INSTRUCTIONS =
-  "Thin AgentForge router (4 tools) for image, video (alias media), modeling, game, and control. Use domain_discover (list/inspect/evict), domain_call (forwards projectDir & inline PNGs), domain_resource (videocreator://* resources), and domain_skill (in-process SKILL.md). Always pass absolute projectDir on creation/output calls.";
+  "Thin AgentForge router (4 tools) for image, video (alias media), modeling, game, and control. At session start, load role-brain-core plus the target domain orchestration skill via domain_skill. Dispatch enabled platform roles (director, worker, visual_reviewer) by default—bypassing enabled roles without a recorded failed run triggers soft-gate warnings and downgrades delivery reports. Use domain_discover (list/inspect/evict), domain_call (forwards projectDir & inline PNGs), domain_resource (videocreator://* resources), and domain_skill (in-process SKILL.md). Always pass absolute projectDir on creation/output calls.";
 
 export function createGatewayMcpServer(options: GatewayServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);

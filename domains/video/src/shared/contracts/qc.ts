@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RoleProvenanceSummarySchema } from "../../../../../platform/contracts/index.js";
 
 export const QcStateSchema = z.enum(["passed", "failed", "stale", "error"]);
 export type QcState = z.infer<typeof QcStateSchema>;
@@ -54,6 +55,7 @@ export type TripleReviewSheets = z.infer<typeof TripleReviewSheetsSchema>;
 
 export const DeliveryGateStatusSchema = z.enum([
   "delivery_approved",
+  "approved_with_role_bypass_warning",
   "pending_visual_review",
   "visual_review_failed",
   "tech_qc_failed",
@@ -186,6 +188,7 @@ export const ReviewReportPackageSchema = z.object({
       failedOrCancelled: z.number().int().nonnegative(),
     })
     .optional(),
+  roleProvenance: RoleProvenanceSummarySchema.optional(),
   artifacts: z.array(ReportArtifactRefSchema),
   unverifiedItems: z.array(z.string()),
   reportDirRelativePath: z.string().min(1),

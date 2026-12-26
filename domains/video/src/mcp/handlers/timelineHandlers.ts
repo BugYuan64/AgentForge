@@ -3,6 +3,7 @@ import path from "node:path";
 import { readDiffusionDefaults } from "../../../../../platform/config/diffusionDefaultsStore.js";
 import { DiffusionReusableParamsPatchSchema } from "../../../../../platform/contracts/diffusionDefaults.js";
 import { defaultToolDriverRegistry } from "../../../../../platform/plugins/toolDriver.js";
+import { defaultBrainGatePort } from "../../../../../platform/roles/index.js";
 import {
   analyzeAudioTrack,
   importLyricCaptionsAsset,
@@ -29,6 +30,7 @@ import {
   upscaleImageAsset,
 } from "../../shared/mediaEdit.js";
 import { probeMedia } from "../../shared/mediaProbe.js";
+import { resolveContainedPath } from "../../shared/paths.js";
 import { getAllowedCustomShotImports } from "../../shared/pluginRegistry.js";
 import { applyShotPreset } from "../../shared/productionPresets.js";
 import { importLibraryAsset } from "../../shared/resourceLibrary.js";
@@ -45,6 +47,7 @@ import {
 } from "../../video-diffusion/diffusionDefaults.js";
 import {
   compactProjectEnvelope,
+  getReadyRoleExecutors,
   loadJsonArg,
   type MediaHandlerContext,
   type MediaToolOutcome,
@@ -264,6 +267,65 @@ export function createTimelineHandlers(
             ? loadJsonArg(args.storyboard, args.storyboardFilePath, "storyboard")
             : project?.storyboard;
         const parsed = StoryboardSchema.safeParse(candidate);
+        if (parsed.success && project) {
+          const storyboard = parsed.data;
+          const assetsById = new Map(project.assets.map((asset) => [asset.id, asset]));
+          const { projectDir } = workspace.getProjectPaths(projectId);
+          const missingAssets: Array<{ field: string; assetId: string; message: string }> = [];
+          const checkAsset = (field: string, assetId: string | undefined) => {
+            if (assetId === undefined) return;
+            const asset = assetsById.get(assetId);
+            if (!asset) {
+              missingAssets.push({
+                field,
+                assetId,
+                message: `Asset '${assetId}' is not registered in project '${projectId}'.`,
+              });
+              return;
+            }
+            try {
+              const assetPath = resolveContainedPath(projectDir, asset.relativePath);
+              if (fs.statSync(assetPath, { throwIfNoEntry: false })?.isFile()) return;
+            } catch {
+              // An unresolvable asset path cannot be used for rendering.
+            }
+            missingAssets.push({
+              field,
+              assetId,
+              message: `Asset '${assetId}' has no accessible backing file in project '${projectId}'.`,
+            });
+          };
+          checkAsset("backgroundAudioAssetId", storyboard.backgroundAudioAssetId);
+          checkAsset("lyricsAssetId", storyboard.lyricsAssetId);
+          checkAsset("fontAssetId", storyboard.fontAssetId);
+          checkAsset("sansFontAssetId", storyboard.sansFontAssetId);
+          checkAsset("monoFontAssetId", storyboard.monoFontAssetId);
+          storyboard.musicTracks?.forEach((track, i) => {
+            checkAsset(`musicTracks[${i}].assetId`, track.assetId);
+          });
+          storyboard.sfxCues?.forEach((cue, i) => {
+            checkAsset(`sfxCues[${i}].assetId`, cue.assetId);
+          });
+          storyboard.shots.forEach((shot, i) => {
+            checkAsset(`shots[${i}].audioAssetId`, shot.audioAssetId);
+            checkAsset(`shots[${i}].captionAssetId`, shot.captionAssetId);
+            checkAsset(
+              `shots[${i}].voiceConfig.referenceAudioAssetId`,
+              shot.voiceConfig?.referenceAudioAssetId,
+            );
+          });
+          if (missingAssets.length > 0) {
+            return {
+              data: {
+                ok: false,
+                issues: missingAssets.map(({ field, message }) => ({ path: [field], message })),
+                missingAssets,
+                shotCount: storyboard.shots.length,
+                storyboard,
+              },
+            };
+          }
+        }
         return {
           data: parsed.success
             ? {
@@ -296,31 +358,56 @@ export function createTimelineHandlers(
         if (typeof src.tsxCode === "string") return src.tsxCode;
         return "";
       };
+      const recordWriteProvenance = <T extends { ok: boolean }>(result: T) => {
+        if (result.ok !== true) return result;
+        const workerState = getReadyRoleExecutors(readLegacyConfig(), "workers");
+        const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+          role: "worker",
+          roleInstance: action === "write_shared" ? "video_world_architect" : "video_shot_coder",
+          action: `shot_code(${action})`,
+          roleEnabled: workerState.enabled,
+          readyExecutorIds: workerState.readyExecutorIds,
+          usedPlatformRole: false,
+          bypassReason:
+            typeof args.bypassRoleReason === "string" ? args.bypassRoleReason : undefined,
+          failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
+        });
+        workspace.recordRoleProvenance?.(projectId, gateRes.provenance);
+        return {
+          ...result,
+          roleProvenance: gateRes.provenance,
+          ...(gateRes.advisory ? { roleDispatchAdvisory: gateRes.advisory } : {}),
+        };
+      };
       if (action === "write_shot" || action === "write") {
         const code = resolveInlineOrFileCode(args);
         const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
-        return {
-          data: await writeCustomShot(workspace, projectId, String(args.shotId ?? ""), code, {
+        const result = await writeCustomShot(
+          workspace,
+          projectId,
+          String(args.shotId ?? ""),
+          code,
+          {
             repoRoot,
             allowedImports,
-          }),
-        };
+          },
+        );
+        return { data: recordWriteProvenance(result) };
       }
       if (action === "write_shared") {
         const code = resolveInlineOrFileCode(args);
         const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
-        return {
-          data: await writeSharedShotModule(
-            workspace,
-            projectId,
-            String(args.moduleName ?? ""),
-            code,
-            {
-              repoRoot,
-              allowedImports,
-            },
-          ),
-        };
+        const result = await writeSharedShotModule(
+          workspace,
+          projectId,
+          String(args.moduleName ?? ""),
+          code,
+          {
+            repoRoot,
+            allowedImports,
+          },
+        );
+        return { data: recordWriteProvenance(result) };
       }
       if (action === "write_batch") {
         const allowedImports = getAllowedCustomShotImports(readLegacyConfig());
@@ -340,13 +427,14 @@ export function createTimelineHandlers(
             allowedImports,
           },
         );
+        const result = recordWriteProvenance(batchOut);
         return {
-          data: batchOut.project
+          data: result.project
             ? {
-                ...batchOut,
-                project: compactProjectEnvelope(batchOut.project, args.includeEnvelope === true),
+                ...result,
+                project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
               }
-            : batchOut,
+            : result,
         };
       }
       if (action === "apply_preset") {
@@ -388,6 +476,12 @@ export function createTimelineHandlers(
       if (action === "import") {
         const resolvedSource = path.resolve(String(args.sourcePath ?? ""));
         const kind = (args.kind as any) ?? "image";
+        const requestedId =
+          typeof args.assetId === "string" && args.assetId.trim()
+            ? args.assetId.trim()
+            : typeof args.id === "string" && args.id.trim()
+              ? args.id.trim()
+              : undefined;
         let width: number | undefined;
         let height: number | undefined;
         let durationSec: number | undefined;
@@ -403,7 +497,7 @@ export function createTimelineHandlers(
         }
         const imported = workspace.registerAssetFromFile(projectId, resolvedSource, {
           kind,
-          id: typeof args.assetId === "string" ? args.assetId : undefined,
+          id: requestedId,
           filename: typeof args.filename === "string" ? args.filename : undefined,
           ...(width !== undefined ? { width } : {}),
           ...(height !== undefined ? { height } : {}),
@@ -412,6 +506,7 @@ export function createTimelineHandlers(
         return {
           data: {
             ...imported,
+            assetId: imported.asset.id,
             project: compactProjectEnvelope(imported.project, args.includeEnvelope === true),
           },
         };

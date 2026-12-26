@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  type RoleProvenanceEntry,
+  RoleProvenanceEntrySchema,
+} from "../../../../platform/contracts/roles.js";
+import {
   isPathInsideDir,
   ProjectRootRegistry,
   resolveUserProjectDir,
@@ -1041,6 +1045,21 @@ export class VideoWorkspace implements IVideoWorkspace {
   listComparisons(projectId: string, shotId?: string): VisualComparisonReport[] {
     const items = this.loadProject(projectId).comparisons;
     return shotId ? items.filter((item) => item.shotId === shotId) : items;
+  }
+
+  recordRoleProvenance(projectId: string, rawEntry: RoleProvenanceEntry): ProjectState {
+    const entry = RoleProvenanceEntrySchema.parse(rawEntry);
+    const { projectDir } = this.getProjectPaths(projectId);
+    return withProjectDirLock(projectDir, () => {
+      const project = this.loadProject(projectId);
+      const next = [...(project.roleProvenance ?? []), entry];
+      project.roleProvenance = next;
+      return this.writeRenderMetadata(project);
+    });
+  }
+
+  listRoleProvenance(projectId: string): RoleProvenanceEntry[] {
+    return this.loadProject(projectId).roleProvenance ?? [];
   }
 
   private writeRenderMetadata(project: ProjectState): ProjectState {

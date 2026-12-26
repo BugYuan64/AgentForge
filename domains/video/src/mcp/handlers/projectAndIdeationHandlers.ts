@@ -34,6 +34,7 @@ import { defaultVideoGenProviderRegistry } from "../../video-diffusion/videoGenR
 import {
   collectRoleHealthWarnings,
   compactProjectEnvelope,
+  getReadyRoleExecutors,
   loadJsonArg,
   type MediaHandlerContext,
   type MediaToolOutcome,
@@ -325,6 +326,9 @@ export function createProjectAndIdeationHandlers(
             ...(selectedOption ? { proposalBundleId, proposalOptionId: selectedOption.id } : {}),
           });
         }
+        if (savedBundle?.roleProvenance) {
+          workspace.recordRoleProvenance?.(created.id, savedBundle.roleProvenance);
+        }
         const reloaded = workspace.loadProject(created.id);
         const providerWarnings: string[] = [];
         if (args.checkAccounts !== false && !process.env.VITEST) {
@@ -510,7 +514,8 @@ export function createProjectAndIdeationHandlers(
         );
         const domain = raw.domain === "image" ? "image" : "video";
         let bundle = CreativeProposalBundleSchema.parse({ ...raw, domain });
-        const videoProviders = readLegacyConfig().videoProviders;
+        const config = readLegacyConfig();
+        const videoProviders = config.videoProviders;
         const defaultsData = readDiffusionDefaults(dataRoot);
         if (domain === "video") {
           const hydrateConfig = (
@@ -566,12 +571,33 @@ export function createProjectAndIdeationHandlers(
         }
         const projectId = String(args.projectId ?? "media-default");
         const { audioBriefSummary } = buildCompactMediaProjectContext(workspace, projectId);
+        const directorState = getReadyRoleExecutors(config, "director");
+        const directorRunId =
+          typeof args.directorRunId === "string" && args.directorRunId.trim()
+            ? args.directorRunId.trim()
+            : undefined;
+        const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+          role: "director",
+          action: "media_ideation(save)",
+          roleEnabled: directorState.enabled,
+          readyExecutorIds: directorState.readyExecutorIds,
+          usedPlatformRole: Boolean(directorRunId),
+          runId: directorRunId,
+          bypassReason:
+            typeof args.bypassRoleReason === "string" ? args.bypassRoleReason : undefined,
+          failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
+        });
         const saved = store.saveProposalBundle({
           id: typeof args.bundleId === "string" ? args.bundleId : undefined,
           projectId,
           title: typeof args.title === "string" ? args.title : undefined,
           bundle,
+          directorRunId,
+          roleProvenance: gateRes.provenance,
         });
+        if (workspace.projectExists(projectId)) {
+          workspace.recordRoleProvenance?.(projectId, gateRes.provenance);
+        }
         const roleExecutionRoster = buildRoleExecutionRoster({
           repoRoot,
           configPath: options.legacyPluginsConfigPath,
@@ -598,6 +624,8 @@ export function createProjectAndIdeationHandlers(
         return {
           data: {
             ...saved,
+            roleProvenance: gateRes.provenance,
+            ...(gateRes.advisory ? { roleDispatchAdvisory: gateRes.advisory } : {}),
             richnessAudit,
             pacingOverview,
             roleExecutionRoster,
@@ -807,6 +835,39 @@ export function createProjectAndIdeationHandlers(
             ],
             dryRun: args.dryRun === true,
           });
+          const roleProvenance =
+            directorResult.mode === "executed"
+              ? defaultBrainGatePort.evaluateRoleDispatchGate({
+                  role: "director",
+                  roleInstance: directorResult.roleInstance,
+                  action: `media_ideation(dispatch_director:${directorMode})`,
+                  roleEnabled: true,
+                  readyExecutorIds: directorResult.selectedExecutorId
+                    ? [directorResult.selectedExecutorId]
+                    : [],
+                  usedPlatformRole: true,
+                  executorId: directorResult.selectedExecutorId,
+                  model: directorResult.effectiveModel,
+                  runId: path.basename(directorResult.isolatedWorkDir),
+                }).provenance
+              : undefined;
+          if (roleProvenance && workspace.projectExists(targetProjectId)) {
+            workspace.recordRoleProvenance?.(targetProjectId, roleProvenance);
+          }
+          const savedBundle =
+            roleProvenance &&
+            directorMode === "ideation" &&
+            directorResult.proposals &&
+            args.autoSave !== false
+              ? store.saveProposalBundle({
+                  id: typeof args.bundleId === "string" ? args.bundleId : undefined,
+                  projectId: targetProjectId,
+                  title: typeof args.title === "string" ? args.title : undefined,
+                  bundle: directorResult.proposals,
+                  directorRunId: roleProvenance.runId,
+                  roleProvenance,
+                })
+              : undefined;
           const directorPacingOverview = directorResult.proposals?.proposals.map((opt) => ({
             id: opt.id,
             title: opt.title,
@@ -824,12 +885,15 @@ export function createProjectAndIdeationHandlers(
           const ideationGate =
             directorMode === "ideation"
               ? defaultBrainGatePort.evaluateProposalGate({
+                  bundleId: savedBundle?.id,
                   availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
                 })
               : undefined;
           return {
             data: {
               ...directorResult,
+              ...(roleProvenance ? { roleProvenance } : {}),
+              ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
               ...(directorPacingOverview ? { pacingOverview: directorPacingOverview } : {}),
               ...(audioBriefSummary ? { audioBriefSummary } : {}),
               ...(ideationGate
@@ -837,8 +901,8 @@ export function createProjectAndIdeationHandlers(
                     proposalGate: {
                       status: ideationGate.status,
                       requiresUserConfirmation: ideationGate.status === "awaiting_user_selection",
-                      nextStep:
-                        "Save/present the 3-4 proposals (with per-segment duration tables from pacingBlueprint) + roleExecutionRoster + diffusionRoster to the user and wait for explicit media_ideation(select) confirmation.",
+                      ...(savedBundle ? { bundleId: savedBundle.id } : {}),
+                      nextStep: `${savedBundle ? "Present" : "Save and present"} the 3-4 proposals (with per-segment duration tables from pacingBlueprint) + roleExecutionRoster + diffusionRoster to the user and wait for explicit media_ideation(select) confirmation.`,
                     },
                   }
                 : {}),

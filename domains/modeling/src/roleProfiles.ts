@@ -197,6 +197,18 @@ export function registerModelingRoleProfiles(): void {
     },
     { replace: true },
   );
+  defaultWorkerPoolRolePort.registerSlot(
+    {
+      role: "modeling_html_showcase_coder",
+      domain: "modeling",
+      description:
+        "Interactive offline Three.js WebGL2 HTML showcase worker slot (shaders, dynamic water/animation, HUD).",
+      defaultSkills: ["3d-webgl-html-showcase", "3d-uv-bake-and-realtime-parity"],
+      defaultMaxConcurrency: 4,
+      defaultTimeoutSec: 240,
+    },
+    { replace: true },
+  );
 }
 
 registerModelingRoleProfiles();

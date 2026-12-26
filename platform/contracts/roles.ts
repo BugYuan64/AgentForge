@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { WorkerAuditSummary } from "./executorRuntime.js";
 import type {
   PlatformExecutorKind,
@@ -18,7 +19,54 @@ import type { CreationMode } from "./workflowNode.js";
  * the 4 platform roles cleanly without leaking domain logic into `platform/`.
  */
 
-export type BuiltinPlatformRoleId = "brain" | "director" | "visual_reviewer" | "worker";
+export const BuiltinPlatformRoleIdSchema = z.enum([
+  "brain",
+  "director",
+  "visual_reviewer",
+  "worker",
+]);
+export type BuiltinPlatformRoleId = z.infer<typeof BuiltinPlatformRoleIdSchema>;
+
+export const RoleAuthoredBySchema = z.enum([
+  "platform_role",
+  "external_brain",
+  "external_brain_fallback",
+]);
+export type RoleAuthoredBy = z.infer<typeof RoleAuthoredBySchema>;
+
+export const RoleBypassSeveritySchema = z.enum([
+  "none",
+  "justified_fallback",
+  "unjustified_bypass",
+]);
+export type RoleBypassSeverity = z.infer<typeof RoleBypassSeveritySchema>;
+
+export const RoleProvenanceEntrySchema = z.object({
+  role: BuiltinPlatformRoleIdSchema,
+  roleInstance: z.string().trim().min(1).max(96).optional(),
+  action: z.string().trim().min(1).max(120),
+  authoredBy: RoleAuthoredBySchema,
+  executorId: z.string().trim().min(1).max(96).optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+  runId: z.string().trim().min(1).max(120).optional(),
+  failedRunId: z.string().trim().min(1).max(120).optional(),
+  bypassReason: z.string().trim().min(1).max(500).optional(),
+  bypassSeverity: RoleBypassSeveritySchema.default("none"),
+  recordedAt: z.string(),
+});
+export type RoleProvenanceEntry = z.infer<typeof RoleProvenanceEntrySchema>;
+
+export const RoleProvenanceSummarySchema = z.object({
+  totalEntries: z.number().int().nonnegative(),
+  platformRoleCount: z.number().int().nonnegative(),
+  justifiedFallbackCount: z.number().int().nonnegative(),
+  unjustifiedBypassCount: z.number().int().nonnegative(),
+  bypassedRoles: z.array(BuiltinPlatformRoleIdSchema),
+  downgraded: z.boolean(),
+  warningBanner: z.string().optional(),
+  entries: z.array(RoleProvenanceEntrySchema),
+});
+export type RoleProvenanceSummary = z.infer<typeof RoleProvenanceSummarySchema>;
 
 export type RoleInstanceTarget = BuiltinPlatformRoleId | `${BuiltinPlatformRoleId}:${string}`;
 
@@ -26,6 +74,20 @@ export type RoleContextFileValue =
   | string
   | { kind: "inline"; content: string }
   | { kind: "copy"; sourcePath: string };
+
+export interface RoleAttemptTraceEntry {
+  attempt: number;
+  executorId: string;
+  candidateId?: string;
+  model?: string;
+  effort?: string;
+  ok: boolean;
+  durationMs: number;
+  timedOut?: boolean;
+  idleTimedOut?: boolean;
+  streamLogPath?: string;
+  error?: string;
+}
 
 export interface RoleValidationOutcome<TArtifact = unknown> {
   ok: boolean;
@@ -118,6 +180,30 @@ export interface DeliverableAcceptanceCheckResult {
   blockingReasons: string[];
 }
 
+export interface RoleDispatchGateInput {
+  role: Exclude<BuiltinPlatformRoleId, "brain">;
+  roleInstance?: string;
+  action: string;
+  roleEnabled: boolean;
+  readyExecutorIds: readonly string[];
+  usedPlatformRole: boolean;
+  executorId?: string;
+  model?: string;
+  runId?: string;
+  bypassReason?: string;
+  failedRunId?: string;
+  recordedAt?: string;
+}
+
+export interface RoleDispatchGateResult {
+  allowed: true;
+  bypassed: boolean;
+  severity: RoleBypassSeverity;
+  downgradesDeliveryReport: boolean;
+  advisory?: string;
+  provenance: RoleProvenanceEntry;
+}
+
 export interface BrainGatePort {
   readonly role: "brain";
   evaluateProposalGate(input: ProposalGateCheckInput): ProposalGateCheckResult;
@@ -126,6 +212,8 @@ export interface BrainGatePort {
   evaluateDeliverableAcceptance(
     input: DeliverableAcceptanceCheckInput,
   ): DeliverableAcceptanceCheckResult;
+  evaluateRoleDispatchGate(input: RoleDispatchGateInput): RoleDispatchGateResult;
+  summarizeRoleProvenance(entries: readonly RoleProvenanceEntry[]): RoleProvenanceSummary;
 }
 
 // ---------------------------------------------------------------------------
@@ -287,6 +375,7 @@ export interface WorkerBatchItemResult<TArtifact = unknown> {
   matchedStyleSkillIds?: string[];
   attempts: number;
   durationMs: number;
+  streamLogPaths?: string[];
   artifact?: TArtifact;
   audit?: WorkerAuditSummary;
   validationIssues?: string[];

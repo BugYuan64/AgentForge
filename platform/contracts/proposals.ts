@@ -14,6 +14,7 @@ import {
   VideoProductionTrackSchema,
   WorldEngineSpecSchema,
 } from "./prompt.js";
+import { RoleProvenanceEntrySchema } from "./roles.js";
 
 export const CreativeDomainSchema = z.enum(["video", "image", "modeling", "game"]);
 export type CreativeDomain = z.infer<typeof CreativeDomainSchema>;
@@ -163,10 +164,10 @@ export const ProposalSegmentDurationItemSchema = z.object({
   segmentId: z.string().trim().min(1).max(40),
   label: z.string().trim().min(1).max(120),
   musicalSectionRole: z.string().trim().min(1).max(32).optional(),
-  targetDurationSec: z.number().positive().max(30),
+  targetDurationSec: z.number().positive().max(60),
   durationRangeSec: z.tuple([z.number().positive(), z.number().positive()]).optional(),
   shotCount: z.number().int().min(1).max(12).default(1),
-  perShotDurationsSec: z.array(z.number().positive().max(20)).max(12).optional(),
+  perShotDurationsSec: z.array(z.number().positive().max(45)).max(12).optional(),
   rhythmIntent: SegmentRhythmIntentSchema,
   internalMotionBeats: z.array(z.string().trim().min(1).max(160)).min(1).max(6),
   cutRationale: z.string().trim().min(4).max(240),
@@ -180,7 +181,7 @@ export const ProposalPacingBlueprintSchema = z.object({
   minShotSec: z.number().positive().max(30),
   maxShotSec: z.number().positive().max(60),
   contrastRatio: z.number().positive().max(40),
-  segments: z.array(ProposalSegmentDurationItemSchema).min(2).max(32),
+  segments: z.array(ProposalSegmentDurationItemSchema).min(2).max(64),
 });
 export type ProposalPacingBlueprint = z.infer<typeof ProposalPacingBlueprintSchema>;
 
@@ -316,6 +317,8 @@ export const ProposalBundleRecordSchema = z.object({
   domain: CreativeDomainSchema,
   title: z.string().min(1).max(160).default("Creative Proposal Bundle"),
   bundle: CreativeProposalBundleSchema,
+  directorRunId: z.string().trim().min(1).max(120).optional(),
+  roleProvenance: RoleProvenanceEntrySchema.optional(),
   selectedProposalId: z.string().min(1).max(64).optional(),
   selectionNotes: z.string().max(1000).optional(),
   selectedBy: z.string().max(80).optional(),

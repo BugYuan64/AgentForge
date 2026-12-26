@@ -25,6 +25,7 @@ import argparse
 import json
 import math
 import os
+import re
 import runpy
 import sys
 
@@ -347,6 +348,10 @@ def parse_args():
     p_run.add_argument("--hdri", default="")
     p_run.add_argument("--transparent", action="store_true")
     p_run.add_argument("--rigs-dir", default="")
+    p_run.add_argument("--cameras", default="")
+    p_run.add_argument("--clay-pass", action="store_true")
+    p_run.add_argument("--export-glb", default="")
+    p_run.add_argument("--save-blend", default="")
 
     return parser.parse_args(argv)
 
@@ -763,7 +768,7 @@ def cmd_run_script(args):
     if getattr(args, "bloom", False):
         engine_details["compositor"] = setup_compositor_glare(scene)
 
-    if scene.camera is None:
+    if not args.cameras and scene.camera is None:
         center, _, radius = compute_mesh_bounds()
         create_orbit_camera(center, radius, 35.0, 22.0)
 
@@ -788,13 +793,87 @@ def cmd_run_script(args):
             f_mid = f_start + (f_end - f_start) // 2
             frame_numbers = sorted({f_start, f_mid, f_end})
 
-    rendered_files = []
-    for frame_num in frame_numbers:
-        scene.frame_set(frame_num)
-        out_file = os.path.join(out_dir, f"frame-{frame_num:04d}.png")
-        scene.render.filepath = out_file
-        bpy.ops.render.render(write_still=True)
-        rendered_files.append(out_file)
+    original_camera = scene.camera
+    camera_views = [(original_camera, "")]
+    if args.cameras:
+        cameras_by_name = {obj.name: obj for obj in scene.objects if obj.type == "CAMERA"}
+        if args.cameras == "all":
+            names = sorted(cameras_by_name)
+        else:
+            names = list(dict.fromkeys(name.strip() for name in args.cameras.split(",") if name.strip()))
+        if not names:
+            raise ValueError("No scene cameras selected by --cameras")
+        camera_views = []
+        for name in names:
+            if name not in cameras_by_name:
+                raise ValueError(f"Camera not found in scene: {name}")
+            safe_cam = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
+            camera_views.append((cameras_by_name[name], f"{safe_cam}-"))
+
+        prefixes = [prefix for _, prefix in camera_views]
+        if args.clay_pass:
+            prefixes += [f"{prefix}clay-" for prefix in prefixes]
+        if len({os.path.normcase(prefix) for prefix in prefixes}) != len(prefixes):
+            raise ValueError("Selected camera names produce conflicting render filenames")
+
+    def render_frames(pass_prefix):
+        files = []
+        for camera, camera_prefix in camera_views:
+            for frame_num in frame_numbers:
+                scene.frame_set(frame_num)
+                if args.cameras:
+                    scene.camera = camera
+                out_file = os.path.join(out_dir, f"{camera_prefix}{pass_prefix}frame-{frame_num:04d}.png")
+                scene.render.filepath = out_file
+                bpy.ops.render.render(write_still=True)
+                files.append(out_file)
+        return files
+
+    clay_files = []
+    original_filepath = scene.render.filepath
+    try:
+        rendered_files = render_frames("")
+        if args.clay_pass:
+            clay_mat = bpy.data.materials.new("VideoCreatorClay")
+            clay_mat.use_nodes = True
+            shader = clay_mat.node_tree.nodes.get("Principled BSDF")
+            shader.inputs["Base Color"].default_value = (0.74, 0.74, 0.73, 1.0)
+            shader.inputs["Roughness"].default_value = 0.62
+            shader.inputs["IOR"].default_value = 1.45
+            view_layer = bpy.context.view_layer
+            original_override = view_layer.material_override
+            try:
+                view_layer.material_override = clay_mat
+                clay_files = render_frames("clay-")
+            finally:
+                view_layer.material_override = original_override
+                bpy.data.materials.remove(clay_mat)
+    finally:
+        if args.cameras:
+            scene.camera = original_camera
+        scene.render.filepath = original_filepath
+
+    exported_glb = ""
+    if args.export_glb:
+        abs_glb = os.path.abspath(args.export_glb)
+        os.makedirs(os.path.dirname(abs_glb), exist_ok=True)
+        result = bpy.ops.export_scene.gltf(filepath=abs_glb, export_format="GLB", export_apply=True)
+        if "FINISHED" not in result:
+            raise RuntimeError(f"GLB export did not finish: {abs_glb}")
+        exported_glb = abs_glb
+
+    saved_blend = ""
+    if args.save_blend:
+        abs_blend = os.path.abspath(args.save_blend)
+        os.makedirs(os.path.dirname(abs_blend), exist_ok=True)
+        try:
+            bpy.ops.file.pack_all()
+        except RuntimeError:
+            pass
+        result = bpy.ops.wm.save_as_mainfile(filepath=abs_blend)
+        if "FINISHED" not in result:
+            raise RuntimeError(f"Blend save did not finish: {abs_blend}")
+        saved_blend = abs_blend
 
     print(
         "VIDEOCREATOR_BLENDER_JSON:"
@@ -806,6 +885,9 @@ def cmd_run_script(args):
                 "outDir": out_dir,
                 "frames": frame_numbers,
                 "renderedFiles": rendered_files,
+                **({"clayFiles": clay_files} if clay_files else {}),
+                **({"exportedGlb": exported_glb} if exported_glb else {}),
+                **({"savedBlend": saved_blend} if saved_blend else {}),
                 "width": scene.render.resolution_x,
                 "height": scene.render.resolution_y,
                 "engine": scene.render.engine,

@@ -1,6 +1,7 @@
 ﻿import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { defaultBrainGatePort } from "../../../../platform/roles/index.js";
 import {
   computeShotTimeline,
   type ProjectState,
@@ -109,7 +110,7 @@ function renderMarkdown(
   projectDir: string,
   qc: QcReport | undefined,
 ): string {
-  const { storyboardSummary: sb } = report;
+  const { storyboardSummary: sb, roleProvenance } = report;
   const lines = [
     `# Review report · ${markdownText(report.projectName)}`,
     "",
@@ -123,6 +124,13 @@ function renderMarkdown(
     ...(report.deliveryGateStatus === "pending_visual_review"
       ? [
           "> [!WARNING] **PENDING VISUAL REVIEW** — Machine QC passing alone does not constitute final delivery approval. Inspect review sheets and submit a visual review bound to this contentHash.",
+          "",
+        ]
+      : []),
+    ...(roleProvenance?.downgraded
+      ? [
+          "> [!CAUTION]",
+          `> **ROLE BYPASS DETECTED — DELIVERY REPORT DOWNGRADED** — ${markdownText(roleProvenance.warningBanner ?? "")}`,
           "",
         ]
       : []),
@@ -236,6 +244,31 @@ function renderMarkdown(
       `- Total jobs: ${d.totalJobs} · drafts: ${d.draftCount} (${d.approvedDrafts} approved) · finals: ${d.finalCount} · failed/cancelled: ${d.failedOrCancelled}`,
     );
   }
+  if (roleProvenance && roleProvenance.entries.length > 0) {
+    lines.push(
+      "",
+      "## Role provenance",
+      "",
+      `- Total events: ${roleProvenance.totalEntries} · platform role: ${roleProvenance.platformRoleCount} · justified fallback: ${roleProvenance.justifiedFallbackCount} · unjustified bypass: ${roleProvenance.unjustifiedBypassCount}`,
+      "",
+      "| Role | Instance | Action | Authored by | Executor / Model | Run / Failed Run | Bypass status |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    );
+    for (const entry of roleProvenance.entries) {
+      const executorAndModel = [entry.executorId, entry.model].filter(Boolean).join(" / ");
+      const runIds = [entry.runId, entry.failedRunId].filter(Boolean).join(" / ");
+      const cells = [
+        entry.role,
+        entry.roleInstance ?? "—",
+        entry.action,
+        entry.authoredBy,
+        executorAndModel || "—",
+        runIds || "—",
+        entry.bypassSeverity,
+      ];
+      lines.push(`| ${cells.map(markdownText).join(" | ")} |`);
+    }
+  }
   lines.push(
     "",
     "## Change inventory",
@@ -275,6 +308,12 @@ export class ReportBuilder {
 
   buildReport(projectId: string): ReviewReportPackage {
     const project = this.workspace.loadProject(projectId);
+    const roleProvenanceEntries =
+      this.workspace.listRoleProvenance?.(projectId) ?? project.roleProvenance ?? [];
+    const roleProvenance =
+      roleProvenanceEntries.length > 0
+        ? defaultBrainGatePort.summarizeRoleProvenance(roleProvenanceEntries)
+        : undefined;
     const { projectDir, storyboardFile } = this.workspace.getProjectPaths(projectId);
     const contentHash = this.workspace.computeLiveContentHash(projectId);
     const reportId = shortId("report");
@@ -488,6 +527,12 @@ export class ReportBuilder {
     } else {
       deliveryGateStatus = "delivery_approved";
     }
+    if (deliveryGateStatus === "delivery_approved" && roleProvenance?.downgraded) {
+      deliveryGateStatus = "approved_with_role_bypass_warning";
+    }
+    if (roleProvenance?.downgraded && roleProvenance.warningBanner) {
+      unverifiedItems.add(roleProvenance.warningBanner);
+    }
 
     const report: ReviewReportPackage = {
       ...metadata,
@@ -502,6 +547,7 @@ export class ReportBuilder {
       ...(aestheticScorecard ? { aestheticScorecard } : {}),
       visualReviews,
       ...(diffusionSummary ? { diffusionSummary } : {}),
+      ...(roleProvenance ? { roleProvenance } : {}),
       artifacts,
       unverifiedItems: [...unverifiedItems],
     };

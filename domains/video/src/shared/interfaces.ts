@@ -1,3 +1,4 @@
+import type { RoleProvenanceEntry } from "../../../../platform/contracts/roles.js";
 import type {
   AspectPreset,
   AssetRecord,
@@ -131,6 +132,8 @@ export interface IVideoWorkspace {
   listComparisons(projectId: string, shotId?: string): VisualComparisonReport[];
   saveVisualReview(projectId: string, review: VisualReviewReport): VisualReviewReport;
   listVisualReviews(projectId: string): VisualReviewReport[];
+  recordRoleProvenance?(projectId: string, entry: RoleProvenanceEntry): ProjectState;
+  listRoleProvenance?(projectId: string): RoleProvenanceEntry[];
   computeLiveContentHash(projectId: string): string;
   resolveAssetDataUris(
     projectId: string,

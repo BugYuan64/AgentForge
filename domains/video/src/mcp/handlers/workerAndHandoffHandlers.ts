@@ -3,9 +3,16 @@ import { z } from "zod";
 import { ImageHandoffMetadataSchema } from "../../../../../platform/contracts/handoff.js";
 import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
+import { platformShortId } from "../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
 import { importReference } from "../../shared/reference.js";
-import { dispatchVideoWorkerBatch, type VideoWorkerInstanceId } from "../../videoWorkers.js";
+import {
+  dispatchVideoWorkerBatch,
+  startVideoWorkerBatchAsync,
+  type VideoWorkerBatchResult,
+  type VideoWorkerInstanceId,
+  type VideoWorkerTaskInputSchema,
+} from "../../videoWorkers.js";
 import { runPreflightCheck } from "../../workers/preflight.js";
 import type { MediaHandlerContext, MediaToolOutcome } from "./context.js";
 
@@ -14,6 +21,11 @@ const MICROKERNEL_VIDEO_INSTANCES = new Set<VideoWorkerInstanceId>([
   "video_shot_coder",
   "video_template_filler",
 ]);
+
+function videoWorkerJobSummary(started: ReturnType<typeof startVideoWorkerBatchAsync>) {
+  const { async, batchId, roleInstance, concurrency, total, jobIds, jobs } = started;
+  return { async, batchId, roleInstance, concurrency, total, jobIds, jobs };
+}
 
 export function createWorkerAndHandoffHandlers(
   ctx: MediaHandlerContext,
@@ -31,6 +43,7 @@ export function createWorkerAndHandoffHandlers(
   return {
     worker_and_handoff: async (args) => {
       const action = String(args.action ?? "worker_probe");
+      const useAsync = args.async !== false && args.dryRun !== true;
       if (action === "worker_probe") {
         return {
           data: await runPreflightCheck({
@@ -55,7 +68,10 @@ export function createWorkerAndHandoffHandlers(
         const requestedRole = String(args.role ?? "shot_coder");
         if (MICROKERNEL_VIDEO_INSTANCES.has(requestedRole as VideoWorkerInstanceId)) {
           const roleInstance = requestedRole as VideoWorkerInstanceId;
-          const batchRes = await dispatchVideoWorkerBatch({
+          const shotIds = Array.isArray(args.shotIds)
+            ? args.shotIds.filter((s): s is string => typeof s === "string")
+            : undefined;
+          const batchInput = {
             repoRoot,
             dataRoot,
             workspace,
@@ -71,6 +87,7 @@ export function createWorkerAndHandoffHandlers(
                 roleInstance,
                 objective: String(args.taskBrief ?? args.brief ?? "Author procedural video module"),
                 shotId: typeof args.shotId === "string" ? args.shotId : undefined,
+                shotIds,
                 moduleName: typeof args.moduleName === "string" ? args.moduleName : undefined,
                 attachments: Array.isArray(args.attachments)
                   ? (args.attachments as string[])
@@ -84,7 +101,14 @@ export function createWorkerAndHandoffHandlers(
                 timeoutSec: typeof args.timeoutSec === "number" ? args.timeoutSec : undefined,
               },
             ],
-          });
+          };
+          if (useAsync) {
+            const started = startVideoWorkerBatchAsync({ ...batchInput, jobManager });
+            return {
+              data: { ...videoWorkerJobSummary(started), ...(promptGate ? { promptGate } : {}) },
+            };
+          }
+          const batchRes = await dispatchVideoWorkerBatch(batchInput);
           return { data: promptGate ? { ...batchRes, promptGate } : batchRes };
         }
         const orch = requireOrchestrator();
@@ -148,19 +172,54 @@ export function createWorkerAndHandoffHandlers(
         const allocationSet = Array.isArray(args.allocationSet)
           ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
           : undefined;
-        const firstRole = typeof tasks[0]?.role === "string" ? tasks[0].role : undefined;
         if (
-          firstRole &&
-          MICROKERNEL_VIDEO_INSTANCES.has(firstRole as VideoWorkerInstanceId) &&
-          tasks.every((t) => t?.role === firstRole)
+          tasks.length > 0 &&
+          tasks.every(
+            (t) =>
+              typeof t?.role === "string" &&
+              MICROKERNEL_VIDEO_INSTANCES.has(t.role as VideoWorkerInstanceId),
+          )
         ) {
-          const roleInstance = firstRole as VideoWorkerInstanceId;
-          const batchRes = await dispatchVideoWorkerBatch({
+          const groupedTasks = new Map<
+            VideoWorkerInstanceId,
+            z.input<typeof VideoWorkerTaskInputSchema>[]
+          >();
+          for (const [idx, t] of tasks.entries()) {
+            const roleInstance = t.role as VideoWorkerInstanceId;
+            let group = groupedTasks.get(roleInstance);
+            if (!group) {
+              group = [];
+              groupedTasks.set(roleInstance, group);
+            }
+            group.push({
+              id: String(
+                t.id ??
+                  t.shotId ??
+                  (Array.isArray(t.shotIds) && t.shotIds.length
+                    ? `shard-${t.shotIds[0]}-${t.shotIds[t.shotIds.length - 1]}`
+                    : undefined) ??
+                  t.moduleName ??
+                  `${roleInstance}-${idx + 1}`,
+              ),
+              roleInstance,
+              objective: String(t.taskBrief ?? t.brief ?? t.objective ?? "Author procedural shot"),
+              shotId: typeof t.shotId === "string" ? t.shotId : undefined,
+              shotIds: Array.isArray(t.shotIds)
+                ? t.shotIds.filter((s: unknown): s is string => typeof s === "string")
+                : undefined,
+              moduleName: typeof t.moduleName === "string" ? t.moduleName : undefined,
+              attachments: Array.isArray(t.attachments) ? (t.attachments as string[]) : undefined,
+              designatedSkills: Array.isArray(t.skills) ? (t.skills as string[]) : undefined,
+              styleSkills: Array.isArray(t.styleSkills) ? (t.styleSkills as string[]) : undefined,
+              timeoutSec: typeof t.timeoutSec === "number" ? t.timeoutSec : undefined,
+            });
+          }
+
+          const batchInput = {
             repoRoot,
             dataRoot,
             workspace,
             projectId,
-            roleInstance,
             configPath: options.legacyPluginsConfigPath,
             allocationOverride: allocationSet,
             maxConcurrencyOverride:
@@ -168,19 +227,54 @@ export function createWorkerAndHandoffHandlers(
             autoApply: args.autoApply !== false,
             dryRun: args.dryRun === true,
             stageOnDryRun: args.stageOnDryRun === true,
-            tasks: tasks.map((t, idx) => ({
-              id: String(t.shotId ?? t.moduleName ?? t.id ?? `${roleInstance}-${idx + 1}`),
-              roleInstance,
-              objective: String(t.taskBrief ?? t.brief ?? t.objective ?? "Author procedural shot"),
-              shotId: typeof t.shotId === "string" ? t.shotId : undefined,
-              moduleName: typeof t.moduleName === "string" ? t.moduleName : undefined,
-              attachments: Array.isArray(t.attachments) ? (t.attachments as string[]) : undefined,
-              designatedSkills: Array.isArray(t.skills) ? (t.skills as string[]) : undefined,
-              styleSkills: Array.isArray(t.styleSkills) ? (t.styleSkills as string[]) : undefined,
-              timeoutSec: typeof t.timeoutSec === "number" ? t.timeoutSec : undefined,
-            })),
-          });
-          return { data: promptGate ? { ...batchRes, promptGate } : batchRes };
+          };
+          const groupInputs = Array.from(groupedTasks, ([roleInstance, tasks]) => ({
+            ...batchInput,
+            roleInstance,
+            tasks,
+          }));
+          const gate = promptGate ? { promptGate } : {};
+          if (useAsync) {
+            if (groupInputs.length === 1) {
+              const started = startVideoWorkerBatchAsync({ ...groupInputs[0]!, jobManager });
+              return { data: { ...videoWorkerJobSummary(started), ...gate } };
+            }
+            const batchId = platformShortId("wbatch");
+            const groups = groupInputs.map((group) =>
+              videoWorkerJobSummary(startVideoWorkerBatchAsync({ ...group, batchId, jobManager })),
+            );
+            return {
+              data: {
+                async: true,
+                batchId,
+                groups,
+                jobIds: groups.flatMap((group) => group.jobIds),
+                jobs: groups.flatMap((group) => group.jobs),
+                total: tasks.length,
+                ...gate,
+              },
+            };
+          }
+
+          if (groupInputs.length === 1) {
+            return { data: { ...(await dispatchVideoWorkerBatch(groupInputs[0]!)), ...gate } };
+          }
+          const groups: VideoWorkerBatchResult[] = [];
+          for (const group of groupInputs) groups.push(await dispatchVideoWorkerBatch(group));
+          const results = groups.flatMap((group) => group.results);
+          const succeeded = results.filter((result) => result.ok).length;
+          return {
+            data: {
+              ok: succeeded === results.length,
+              mode: batchInput.dryRun ? "dry_run" : "executed",
+              total: results.length,
+              succeeded,
+              failed: results.length - succeeded,
+              groups,
+              results,
+              ...gate,
+            },
+          };
         }
         const orch = requireOrchestrator();
         const batchOpts = {

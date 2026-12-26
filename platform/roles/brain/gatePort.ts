@@ -1,13 +1,20 @@
-import type {
-  BrainGatePort,
-  CreationModeGateInput,
-  CreationModeGateResult,
-  DeliverableAcceptanceCheckInput,
-  DeliverableAcceptanceCheckResult,
-  EnableApprovalCheckInput,
-  EnableApprovalCheckResult,
-  ProposalGateCheckInput,
-  ProposalGateCheckResult,
+import {
+  type BrainGatePort,
+  type BuiltinPlatformRoleId,
+  type CreationModeGateInput,
+  type CreationModeGateResult,
+  type DeliverableAcceptanceCheckInput,
+  type DeliverableAcceptanceCheckResult,
+  type EnableApprovalCheckInput,
+  type EnableApprovalCheckResult,
+  type ProposalGateCheckInput,
+  type ProposalGateCheckResult,
+  type RoleDispatchGateInput,
+  type RoleDispatchGateResult,
+  type RoleProvenanceEntry,
+  RoleProvenanceEntrySchema,
+  type RoleProvenanceSummary,
+  RoleProvenanceSummarySchema,
 } from "../../contracts/roles.js";
 import { CREATION_MODE_ADVISORY } from "../../contracts/workflowNode.js";
 
@@ -84,6 +91,139 @@ export class DefaultBrainGatePort implements BrainGatePort {
     }
     if (!input.artifactSha256?.trim()) blockingReasons.push("Artifact SHA-256 is missing.");
     return { acceptable: blockingReasons.length === 0, blockingReasons };
+  }
+
+  evaluateRoleDispatchGate(input: RoleDispatchGateInput): RoleDispatchGateResult {
+    const recordedAt = input.recordedAt ?? new Date().toISOString();
+    const roleInstance = input.roleInstance?.trim() || undefined;
+    const executorId = input.executorId?.trim() || undefined;
+    const model = input.model?.trim() || undefined;
+    const runId = input.runId?.trim() || undefined;
+    const bypassReason = input.bypassReason?.trim() || undefined;
+    const failedRunId = input.failedRunId?.trim() || undefined;
+
+    if (input.usedPlatformRole) {
+      const provenance = RoleProvenanceEntrySchema.parse({
+        role: input.role,
+        ...(roleInstance ? { roleInstance } : {}),
+        action: input.action,
+        authoredBy: "platform_role",
+        ...(executorId ? { executorId } : {}),
+        ...(model ? { model } : {}),
+        ...(runId ? { runId } : {}),
+        bypassSeverity: "none",
+        recordedAt,
+      });
+      return {
+        allowed: true,
+        bypassed: false,
+        severity: "none",
+        downgradesDeliveryReport: false,
+        provenance,
+      };
+    }
+
+    const readyExecutors = input.readyExecutorIds.map((id) => id.trim()).filter(Boolean);
+    if (!input.roleEnabled || readyExecutors.length === 0) {
+      const provenance = RoleProvenanceEntrySchema.parse({
+        role: input.role,
+        ...(roleInstance ? { roleInstance } : {}),
+        action: input.action,
+        authoredBy: "external_brain",
+        ...(executorId ? { executorId } : {}),
+        ...(model ? { model } : {}),
+        ...(bypassReason ? { bypassReason } : {}),
+        bypassSeverity: "none",
+        recordedAt,
+      });
+      return {
+        allowed: true,
+        bypassed: false,
+        severity: "none",
+        downgradesDeliveryReport: false,
+        provenance,
+      };
+    }
+
+    if (bypassReason && failedRunId) {
+      const provenance = RoleProvenanceEntrySchema.parse({
+        role: input.role,
+        ...(roleInstance ? { roleInstance } : {}),
+        action: input.action,
+        authoredBy: "external_brain_fallback",
+        ...(executorId ? { executorId } : {}),
+        ...(model ? { model } : {}),
+        failedRunId,
+        bypassReason,
+        bypassSeverity: "justified_fallback",
+        recordedAt,
+      });
+      return {
+        allowed: true,
+        bypassed: true,
+        severity: "justified_fallback",
+        downgradesDeliveryReport: false,
+        advisory: `[ROLE_FALLBACK_RECORDED] External Brain fell back on '${input.action}' after failed platform '${input.role}' run '${failedRunId}' (reason: ${bypassReason}).`,
+        provenance,
+      };
+    }
+
+    const provenance = RoleProvenanceEntrySchema.parse({
+      role: input.role,
+      ...(roleInstance ? { roleInstance } : {}),
+      action: input.action,
+      authoredBy: "external_brain",
+      ...(executorId ? { executorId } : {}),
+      ...(model ? { model } : {}),
+      ...(failedRunId ? { failedRunId } : {}),
+      ...(bypassReason ? { bypassReason } : {}),
+      bypassSeverity: "unjustified_bypass",
+      recordedAt,
+    });
+    return {
+      allowed: true,
+      bypassed: true,
+      severity: "unjustified_bypass",
+      downgradesDeliveryReport: true,
+      advisory: `[ROLE_BYPASS_WARNING] Platform role '${input.role}' is enabled with ready executor(s) [${readyExecutors.join(", ")}], but '${input.action}' was authored directly by External Brain without a recorded failed platform run (both failedRunId and bypassReason are required for justified fallback). Soft gate allowed execution, and the delivery report will be downgraded with a red-flag warning.`,
+      provenance,
+    };
+  }
+
+  summarizeRoleProvenance(entries: readonly RoleProvenanceEntry[]): RoleProvenanceSummary {
+    const normalized = entries.map((entry) => RoleProvenanceEntrySchema.parse(entry));
+    let platformRoleCount = 0;
+    let justifiedFallbackCount = 0;
+    let unjustifiedBypassCount = 0;
+    const bypassedRoleSet = new Set<BuiltinPlatformRoleId>();
+
+    for (const entry of normalized) {
+      if (entry.authoredBy === "platform_role") {
+        platformRoleCount += 1;
+      } else if (entry.bypassSeverity === "justified_fallback") {
+        justifiedFallbackCount += 1;
+      } else if (entry.bypassSeverity === "unjustified_bypass") {
+        unjustifiedBypassCount += 1;
+        bypassedRoleSet.add(entry.role);
+      }
+    }
+
+    const bypassedRoles = [...bypassedRoleSet];
+    const downgraded = unjustifiedBypassCount > 0;
+    const warningBanner = downgraded
+      ? `ROLE BYPASS DETECTED: External Brain bypassed enabled platform role(s) [${bypassedRoles.join(", ")}] without a recorded failed platform run fallback (${unjustifiedBypassCount} unjustified bypass event(s)). Delivery report is soft-downgraded.`
+      : undefined;
+
+    return RoleProvenanceSummarySchema.parse({
+      totalEntries: normalized.length,
+      platformRoleCount,
+      justifiedFallbackCount,
+      unjustifiedBypassCount,
+      bypassedRoles,
+      downgraded,
+      ...(warningBanner ? { warningBanner } : {}),
+      entries: normalized,
+    });
   }
 }
 

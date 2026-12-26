@@ -1062,7 +1062,6 @@
         "currentEffort": "max",
         "effort": "max",
         "tier": "high",
-        "maxConcurrency": 6,
         "capabilities": [
           "multimodal",
           "director",
@@ -1101,7 +1100,6 @@
         "currentEffort": "max",
         "effort": "max",
         "tier": "high",
-        "maxConcurrency": 4,
         "capabilities": [
           "multimodal",
           "director",
@@ -1139,7 +1137,6 @@
         "currentEffort": "xhigh",
         "effort": "xhigh",
         "tier": "high",
-        "maxConcurrency": 2,
         "capabilities": [
           "multimodal",
           "director",
@@ -1174,7 +1171,6 @@
         "kind": "builtin_api",
         "currentModel": null,
         "tier": "balanced",
-        "maxConcurrency": 2,
         "capabilities": [
           "multimodal",
           "director",
@@ -1207,8 +1203,7 @@
         "currentModel": "deterministic-local",
         "model": "deterministic-local",
         "modelFamily": "deterministic",
-        "tier": "balanced",
-        "maxConcurrency": 2
+        "tier": "balanced"
       },
       "notes": ""
     }
