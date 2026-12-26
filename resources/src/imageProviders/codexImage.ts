@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,6 +42,7 @@ export interface CodexImageGenInput {
   negativePrompt?: string;
   width: number;
   height: number;
+  fitToTargetResolution?: boolean;
   model?: string;
   seed?: number;
   outputPath: string;
@@ -196,6 +198,142 @@ function terminalError(stdout: string, stderr = ""): string | undefined {
   return undefined;
 }
 
+export function extractCodexImageErrorDetail(
+  stdout: string,
+  stderr: string,
+  fallbackMessage?: string,
+): string {
+  let latestFailure: string | undefined;
+  for (const line of stdout.split(/\r?\n/).reverse()) {
+    if (!line.trimStart().startsWith("{")) continue;
+    try {
+      const event = JSON.parse(line) as {
+        type?: string;
+        error?: { message?: unknown };
+        message?: unknown;
+        detail?: unknown;
+        item?: { type?: string; error?: { message?: unknown }; message?: unknown };
+      };
+      const failed =
+        event.type === "error" ||
+        event.type === "turn.failed" ||
+        event.type === "item.failed" ||
+        event.type === "response.failed" ||
+        event.item?.type === "error" ||
+        Boolean(event.error || event.item?.error);
+      if (!failed && event.type !== undefined && event.type !== "message") continue;
+
+      for (const value of [
+        event.error?.message,
+        event.message,
+        event.detail,
+        event.item?.error?.message,
+        event.item?.message,
+      ]) {
+        if (typeof value !== "string" || !value.trim()) continue;
+        const detail = value.trim();
+        // The final event can summarize a failure without repeating the actionable cause.
+        if (
+          classifyCodexImageFailure(detail).code !== "provider_error" ||
+          /\bsandbox\b/i.test(detail)
+        ) {
+          return detail;
+        }
+        latestFailure ??= detail;
+      }
+    } catch {
+      // A non-JSON or partial line cannot provide a structured diagnostic.
+    }
+  }
+
+  const commandEcho =
+    /^(?:Command failed:\s*)?"?(?:[a-z]:[\\/][^"\r\n]*[\\/])?cmd\.exe(?=["\s]|$)/i;
+  const diagnosticLines = (value: string) =>
+    value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  const stderrLines = diagnosticLines(stderr);
+  const withoutCommandEcho = (lines: string[]) => lines.filter((line) => !commandEcho.test(line));
+  return (
+    latestFailure ||
+    terminalError(withoutCommandEcho(diagnosticLines(stdout)).join("\n")) ||
+    withoutCommandEcho(stderrLines).slice(-5).join(" | ") ||
+    withoutCommandEcho(diagnosticLines(fallbackMessage ?? ""))
+      .slice(-5)
+      .join(" | ") ||
+    stderrLines.slice(-5).join(" | ") ||
+    "No diagnostic output."
+  );
+}
+
+export function alignImageToTargetResolution(
+  filePath: string,
+  width: number,
+  height: number,
+): boolean {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    return false;
+  }
+  const source = path.resolve(filePath);
+  let temporaryPath: string | undefined;
+  try {
+    const dimensions = execFileSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "csv=p=0",
+        source,
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 10_000 },
+    ).trim();
+    if (dimensions === `${width},${height}`) return true;
+    if (!/^[1-9]\d*,[1-9]\d*$/.test(dimensions)) return false;
+
+    temporaryPath = path.join(
+      path.dirname(source),
+      `.af-codex-img-${randomUUID()}${path.extname(source)}`,
+    );
+    execFileSync(
+      "ffmpeg",
+      [
+        "-nostdin",
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        source,
+        "-vf",
+        `scale=${width}:${height}:flags=lanczos`,
+        "-frames:v",
+        "1",
+        temporaryPath,
+      ],
+      { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, timeout: 60_000 },
+    );
+    if (!fs.statSync(temporaryPath, { throwIfNoEntry: false })?.size) return false;
+    fs.renameSync(temporaryPath, source);
+    temporaryPath = undefined;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (temporaryPath) {
+      try {
+        fs.rmSync(temporaryPath, { force: true });
+      } catch {
+        // Temporary-file cleanup must not fail image generation.
+      }
+    }
+  }
+}
+
 export async function runCodexCliImageGeneration(
   provider: DiffusionProviderPlugin,
   input: CodexImageGenInput,
@@ -291,6 +429,7 @@ export async function runCodexCliImageGeneration(
       const configured = provider.command?.trim() || "codex";
       const resolved = resolveWorkerCommand(configured) ?? configured;
       const invocation = buildSafeSpawnInvocation(resolved, args);
+      let stdinError: Error | undefined;
       const child = execFile(
         invocation.command,
         invocation.args,
@@ -305,11 +444,11 @@ export async function runCodexCliImageGeneration(
         },
         (error, output, stderr) => {
           if (error) {
-            const detail = String(stderr || error.message)
-              .trim()
-              .split(/\r?\n/)
-              .slice(-5)
-              .join(" | ");
+            const detail = extractCodexImageErrorDetail(
+              String(output ?? ""),
+              String(stderr ?? ""),
+              error.message,
+            );
             const classified = classifyCodexImageFailure(detail, Boolean(error.killed));
             reject(
               new CodexImageError(
@@ -331,11 +470,17 @@ export async function runCodexCliImageGeneration(
               );
               return;
             }
+            if (stdinError) {
+              reject(stdinError);
+              return;
+            }
             resolve(output);
           }
         },
       );
-      child.stdin?.on("error", reject);
+      child.stdin?.on("error", (error) => {
+        stdinError = error;
+      });
       child.stdin?.end(prompt);
     });
   } finally {
@@ -360,6 +505,9 @@ export async function runCodexCliImageGeneration(
   }
   fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
   fs.copyFileSync(source, input.outputPath, fs.constants.COPYFILE_EXCL);
+  if (input.fitToTargetResolution === true && input.width > 0 && input.height > 0) {
+    alignImageToTargetResolution(input.outputPath, input.width, input.height);
+  }
   const appliedReferences: AppliedImageReferenceRecord[] = [
     ...appliedCandidates.map(({ entry, resolvedPath }) => ({
       role: entry.role,

@@ -986,7 +986,8 @@ export function createTimelineHandlers(
           const lyricStylePreset =
             args.lyricStylePreset === "paper_ticket" ||
             args.lyricStylePreset === "karaoke_poster" ||
-            args.lyricStylePreset === "verse_clean"
+            args.lyricStylePreset === "verse_clean" ||
+            args.lyricStylePreset === "cinema_letterbox"
               ? args.lyricStylePreset
               : boundProject.storyboard.lyricStylePreset;
           boundProject = workspace.updateStoryboard(projectId, {

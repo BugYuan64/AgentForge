@@ -33,6 +33,7 @@ export async function generateCodexImage(
     seed: request.seed,
     outputPath: request.outputPath,
     referenceImages: request.referenceImages,
+    fitToTargetResolution: request.extra?.fitToTargetResolution === true,
     legacyReferencePath:
       typeof request.extra?.referenceImagePath === "string"
         ? request.extra.referenceImagePath

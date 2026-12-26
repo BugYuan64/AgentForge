@@ -86,24 +86,49 @@ function deliverShowcaseFiles(
   const sourceDir = fs.realpathSync(outputDir);
   const deliveredFiles: string[] = [];
 
-  for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
-    if (!entry.isFile() || entry.isSymbolicLink()) continue;
-    const ext = path.extname(entry.name).toLowerCase();
-    if (!DELIVERABLE_SHOWCASE_EXTS.has(ext)) continue;
-    const source = path.join(sourceDir, entry.name);
-    const stat = fs.lstatSync(source, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.nlink !== 1) continue;
-    let dest: string;
-    try {
-      if (normalizePlatformRelativePath(entry.name) !== entry.name) continue;
-      dest = resolveContainedPlatformPath(finalDir, entry.name);
-    } catch (error) {
-      if (error instanceof PlatformPathError) continue;
-      throw error;
+  const walkAndCopy = (relDir: string, depth: number): void => {
+    if (depth > 4) return;
+    const absDir = path.join(sourceDir, relDir);
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      const name = entry.name.toLowerCase();
+      if (
+        entry.isSymbolicLink() ||
+        entry.name.startsWith(".") ||
+        name === "node_modules" ||
+        name === "__pycache__" ||
+        (depth === 0 && name === "logs")
+      ) {
+        continue;
+      }
+
+      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+      const source = path.join(sourceDir, relPath);
+      const stat = fs.lstatSync(source, { throwIfNoEntry: false });
+      if (!stat || stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        walkAndCopy(relPath, depth + 1);
+        continue;
+      }
+      if (!stat.isFile() || stat.nlink !== 1) continue;
+      if (!DELIVERABLE_SHOWCASE_EXTS.has(path.extname(name))) continue;
+
+      let dest: string;
+      try {
+        const normalized = normalizePlatformRelativePath(relPath);
+        if (normalized !== relPath) continue;
+        dest = resolveContainedPlatformPath(finalDir, normalized);
+      } catch (error) {
+        if (error instanceof PlatformPathError) continue;
+        throw error;
+      }
+      const existing = fs.lstatSync(dest, { throwIfNoEntry: false });
+      if (existing && !existing.isFile()) continue;
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      atomicWritePlatformFile(finalDir, dest, fs.readFileSync(source));
+      deliveredFiles.push(dest);
     }
-    atomicWritePlatformFile(finalDir, dest, fs.readFileSync(source));
-    deliveredFiles.push(dest);
-  }
+  };
+  walkAndCopy("", 0);
 
   const entryScriptPath = resolveContainedPlatformPath(finalDir, entryFilename);
   return { entryScriptPath, deliveredFiles };

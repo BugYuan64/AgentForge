@@ -23,8 +23,13 @@ import {
 } from "../shared/asyncJobs.js";
 import { assembleWorkerBundle } from "../shared/bundleAssembler.js";
 import { executePlatformRoleTask } from "../shared/roleKernel.js";
-import { buildRoleStreamLogPath, emitRoleProgress } from "../shared/roleProgress.js";
 import {
+  buildRoleStreamLogPath,
+  emitRoleProgress,
+  startRoleHeartbeat,
+} from "../shared/roleProgress.js";
+import {
+  loadPlatformRoleSlotConfig,
   type ResolvedWorkerAllocationSlot,
   resolveWorkerAllocationSet,
 } from "../shared/slotConfig.js";
@@ -226,6 +231,18 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
     }
   } else {
     const defaultTimeoutSec = slotRegistry.get(request.slotRole)?.defaultTimeoutSec;
+    const defaultIdleTimeoutSec = (() => {
+      try {
+        return loadPlatformRoleSlotConfig({
+          repoRoot: request.repoRoot,
+          role: request.slotRole,
+          configPath: request.configPath,
+          registry,
+        }).idleTimeoutSec;
+      } catch {
+        return undefined;
+      }
+    })();
     let cursor = 0;
     await Promise.all(
       allocationSet.slice(0, concurrency).map(async (slot) => {
@@ -239,6 +256,8 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
             slot,
             registry,
             defaultTimeoutSec,
+            {},
+            defaultIdleTimeoutSec,
           );
         }
       }),
@@ -268,6 +287,7 @@ async function executeTask<TArtifact>(
   registry: RoleExecutorRegistry,
   defaultTimeoutSec?: number,
   hooks: ExecuteTaskRuntimeHooks = {},
+  defaultIdleTimeoutSec?: number,
 ): Promise<WorkerBatchItemResult<TArtifact>> {
   const started = performance.now();
   const result = describeTask<TArtifact>(task, workerDir, slot, "executed");
@@ -354,28 +374,42 @@ async function executeTask<TArtifact>(
           effort: slot.effort,
           log: streamLogPath,
         });
-        const run = await runRoleExecutor({
-          registry,
-          request: {
-            executorId: slot.adapterId,
-            def: { ...slot, id: slot.adapterId },
-            workDir: bundle.workerDir,
-            prompt,
-            sandbox: "workspace-write",
-            model: slot.model,
-            effort: slot.effort,
-            attachments,
-            allowedMcps: [],
-          },
-          timeoutSec: task.timeoutSec ?? defaultTimeoutSec,
-          streamLogPath,
-          allowedWritePrefixes,
-          signal: effectiveSignal,
-          onSpawn: hooks.onSpawn,
-          onActivity: hooks.onActivity,
-          useCircuitBreaker: request.useCircuitBreaker ?? true,
-          directMetadata: task.metadata,
+        const stopHeartbeat = startRoleHeartbeat("worker", {
+          domain: request.domain,
+          slot: request.slotRole,
+          taskId: task.id,
+          attempt,
+          executor: slot.adapterId,
+          log: streamLogPath,
         });
+        let run: Awaited<ReturnType<typeof runRoleExecutor>>;
+        try {
+          run = await runRoleExecutor({
+            registry,
+            request: {
+              executorId: slot.adapterId,
+              def: { ...slot, id: slot.adapterId },
+              workDir: bundle.workerDir,
+              prompt,
+              sandbox: "workspace-write",
+              model: slot.model,
+              effort: slot.effort,
+              attachments,
+              allowedMcps: [],
+            },
+            timeoutSec: task.timeoutSec ?? defaultTimeoutSec,
+            idleTimeoutSec: task.idleTimeoutSec ?? defaultIdleTimeoutSec,
+            streamLogPath,
+            allowedWritePrefixes,
+            signal: effectiveSignal,
+            onSpawn: hooks.onSpawn,
+            onActivity: hooks.onActivity,
+            useCircuitBreaker: request.useCircuitBreaker ?? true,
+            directMetadata: task.metadata,
+          });
+        } finally {
+          stopHeartbeat();
+        }
         emitRoleProgress("worker", run.ok ? "done" : "failed", {
           domain: request.domain,
           slot: request.slotRole,

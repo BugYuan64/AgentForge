@@ -2,8 +2,10 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { bundle } from "@remotion/bundler";
@@ -68,6 +70,9 @@ export interface RenderProgressUpdate {
 
 export interface RenderOptions {
   segmented?: boolean | "auto";
+  concurrency?: number;
+  segmentMaxRetries?: number;
+  browserRecycleEverySegments?: number;
   force?: boolean;
   scale?: number;
   browserExecutablePath?: string;
@@ -85,6 +90,52 @@ export interface RenderOptions {
   expectedPreviewHash?: string;
   onProgress?: (update: RenderProgressUpdate) => void;
   cancelSignal?: CancelSignal;
+}
+
+export function isTransientSegmentBrowserError(error: unknown): boolean {
+  const message =
+    typeof error === "object" && error !== null && "message" in error ? error.message : error;
+  return (
+    typeof message === "string" &&
+    /target closed|session closed|protocol error|browser has disconnected|page crashed|execution context was destroyed|cannot find context with specified id|socket hang up/i.test(
+      message,
+    )
+  );
+}
+
+export async function renderSegmentWithRetry<T>({
+  maxRetries = 2,
+  signal,
+  retryDelayMs,
+  run,
+  onRetryReset,
+}: {
+  maxRetries?: number;
+  signal?: AbortSignal;
+  retryDelayMs?: number;
+  run: (attempt: number) => Promise<T>;
+  onRetryReset?: (attempt: number, error: unknown) => Promise<void> | void;
+}): Promise<T> {
+  const retryLimit = Number.isFinite(maxRetries) ? Math.max(0, Math.floor(maxRetries)) : 2;
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await run(attempt);
+    } catch (error) {
+      if (signal?.aborted || attempt >= retryLimit || !isTransientSegmentBrowserError(error)) {
+        throw error;
+      }
+      await onRetryReset?.(attempt, error);
+      await delay(retryDelayMs ?? 300, undefined, { signal });
+    }
+  }
+}
+
+function resolveRenderConcurrency(requested?: number): number {
+  if (typeof requested === "number" && Number.isFinite(requested) && requested >= 1) {
+    return Math.floor(requested);
+  }
+  return Math.min(4, Math.max(1, Math.floor(os.cpus().length / 2)));
 }
 
 export interface AsyncRenderJobOptions extends RenderOptions {
@@ -2553,6 +2604,8 @@ export class VideoRenderer {
     fs.mkdirSync(cacheDir, { recursive: true });
     const { storyboard } = project;
     const { fps } = storyboard;
+    const effectiveConcurrency = resolveRenderConcurrency(options?.concurrency);
+    const recycleEvery = Math.max(1, Math.floor(options?.browserRecycleEverySegments ?? 6));
     const shotsById = new Map(storyboard.shots.map((shot) => [shot.id, shot]));
     // Hash live bytes once per asset. Custom shots can access the full asset map.
     const assets = project.assets
@@ -2563,6 +2616,20 @@ export class VideoRenderer {
       })
       .sort((a, b) => a.id.localeCompare(b.id));
     const files: string[] = [];
+    let browser: HeadlessBrowser | undefined;
+    let renderedSinceRecycle = 0;
+    const closeBrowser = async () => {
+      await browser?.close({ silent: true }).catch(() => {});
+      browser = undefined;
+      renderedSinceRecycle = 0;
+    };
+    const ensureBrowser = async () => {
+      browser ??= await openBrowser("chrome", {
+        browserExecutable: setup.browserExecutable,
+        chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
+      });
+      return browser;
+    };
     const report = (renderedFrames: number, progressFrames: number) =>
       options?.onProgress?.({
         phase: "rendering",
@@ -2571,62 +2638,84 @@ export class VideoRenderer {
         totalFrames,
         ...stats,
       });
-    for (const segment of segments) {
-      signal.throwIfAborted();
-      const { startFrame, endFrame, frameCount, shotIds } = segment;
-      const shots = shotIds.map((id) => shotsById.get(id)!);
-      const scopes = shots.map((shot) => collectScopedAssetIds(storyboard, shot));
-      const assetHashes = assets.filter(({ id }) =>
-        scopes.some((scope) => !scope || scope.has(id)),
-      );
-      const customShotHashes = sources
-        .filter(({ id }) => shotIds.includes(id))
-        .map(({ id, sha256 }) => ({ id, sha256 }));
-      const hash = sha256Json(
-        computeSegmentCachePayload(storyboard, segment, scale, {
-          assetHashes,
-          customShotHashes,
-          sharedModulesHash: customShotHashes.length ? sharedModulesHash : undefined,
-        }),
-      );
-      const videoPath = resolveContainedPath(cacheDir, `${hash}.mp4`);
-      const metadataPath = resolveContainedPath(cacheDir, `${hash}.json`);
-      const metadata = { frameCount, width, height, fps };
-      if (hasCachedSegment(videoPath, metadataPath, metadata)) {
-        stats.cachedSegments++;
-      } else {
-        const temp = resolveContainedPath(
-          cacheDir,
-          `${hash}.${randomBytes(6).toString("hex")}.tmp.mp4`,
+    try {
+      for (const segment of segments) {
+        signal.throwIfAborted();
+        const { startFrame, endFrame, frameCount, shotIds } = segment;
+        const shots = shotIds.map((id) => shotsById.get(id)!);
+        const scopes = shots.map((shot) => collectScopedAssetIds(storyboard, shot));
+        const assetHashes = assets.filter(({ id }) =>
+          scopes.some((scope) => !scope || scope.has(id)),
         );
-        try {
-          await renderMedia({
-            ...setup,
-            scale,
-            codec: "h264",
-            crf: 14,
-            jpegQuality: 96,
-            pixelFormat: "yuv420p",
-            frameRange: [startFrame, endFrame],
-            muted: true,
-            chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
-            cancelSignal: options?.cancelSignal,
-            outputLocation: temp,
-            onProgress: ({ renderedFrames, progress }) =>
-              report(
-                startFrame + Math.min(frameCount, renderedFrames),
-                startFrame + frameCount * Math.min(1, Math.max(0, progress)),
-              ),
-          });
-          const { sha256 } = sha256File(temp);
-          fs.renameSync(temp, videoPath);
-          writeAtomicJson(metadataPath, { sha256, ...metadata });
-        } finally {
-          fs.rmSync(temp, { force: true });
+        const customShotHashes = sources
+          .filter(({ id }) => shotIds.includes(id))
+          .map(({ id, sha256 }) => ({ id, sha256 }));
+        const hash = sha256Json(
+          computeSegmentCachePayload(storyboard, segment, scale, {
+            assetHashes,
+            customShotHashes,
+            sharedModulesHash: customShotHashes.length ? sharedModulesHash : undefined,
+          }),
+        );
+        const videoPath = resolveContainedPath(cacheDir, `${hash}.mp4`);
+        const metadataPath = resolveContainedPath(cacheDir, `${hash}.json`);
+        const metadata = { frameCount, width, height, fps };
+        if (hasCachedSegment(videoPath, metadataPath, metadata)) {
+          stats.cachedSegments++;
+        } else {
+          if (renderedSinceRecycle >= recycleEvery) {
+            await closeBrowser();
+          }
+          const temp = resolveContainedPath(
+            cacheDir,
+            `${hash}.${randomBytes(6).toString("hex")}.tmp.mp4`,
+          );
+          try {
+            await renderSegmentWithRetry({
+              maxRetries: options?.segmentMaxRetries ?? 2,
+              signal,
+              onRetryReset: async () => {
+                fs.rmSync(temp, { force: true });
+                await closeBrowser();
+              },
+              run: async () => {
+                const puppeteerInstance = await ensureBrowser();
+                signal.throwIfAborted();
+                await renderMedia({
+                  ...setup,
+                  puppeteerInstance,
+                  concurrency: effectiveConcurrency,
+                  scale,
+                  codec: "h264",
+                  crf: 14,
+                  jpegQuality: 96,
+                  pixelFormat: "yuv420p",
+                  frameRange: [startFrame, endFrame],
+                  muted: true,
+                  chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
+                  cancelSignal: options?.cancelSignal,
+                  outputLocation: temp,
+                  onProgress: ({ renderedFrames, progress }) =>
+                    report(
+                      startFrame + Math.min(frameCount, renderedFrames),
+                      startFrame + frameCount * Math.min(1, Math.max(0, progress)),
+                    ),
+                });
+              },
+            });
+            renderedSinceRecycle += 1;
+            const { sha256 } = sha256File(temp);
+            fs.renameSync(temp, videoPath);
+            writeAtomicJson(metadataPath, { sha256, ...metadata });
+          } finally {
+            fs.rmSync(temp, { force: true });
+          }
         }
+        files.push(videoPath);
+        report(endFrame + 1, endFrame + 1);
       }
-      files.push(videoPath);
-      report(endFrame + 1, endFrame + 1);
+    } finally {
+      await closeBrowser();
     }
     signal.throwIfAborted();
     await concatSegments(projectDir, files, destination, signal);
@@ -2852,6 +2941,7 @@ export class VideoRenderer {
       } else {
         await renderMedia({
           ...setup,
+          concurrency: resolveRenderConcurrency(options?.concurrency),
           scale,
           chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
           codec,

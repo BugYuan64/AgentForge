@@ -383,7 +383,9 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       beatFrames: z.array(z.number()).optional(),
       audioAnalysisAssetId: z.string().optional(),
       bindToStoryboard: z.boolean().optional(),
-      lyricStylePreset: z.enum(["paper_ticket", "karaoke_poster", "verse_clean"]).optional(),
+      lyricStylePreset: z
+        .enum(["paper_ticket", "karaoke_poster", "verse_clean", "cinema_letterbox"])
+        .optional(),
       compact: z.boolean().optional(),
     }),
   );
@@ -599,6 +601,8 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       allowDowngradeDefault: z.boolean().optional(),
       shots: z.array(z.record(z.string(), z.unknown())).optional(),
       concurrency: z.number().optional(),
+      manifestPath: z.string().optional(),
+      resume: z.boolean().optional(),
       referencePaths: z.record(z.string(), z.string()).optional(),
       clipPath: z.string().optional(),
       crossfadeSec: z.number().optional(),

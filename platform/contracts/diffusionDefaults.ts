@@ -162,6 +162,8 @@ export const DiffusionRosterProviderSummarySchema = z.object({
   paramSources: z.record(z.string(), DiffusionParamSourceSchema),
   envOverrideHint: z.string().optional(),
   lastUsedUpdatedAt: z.string().optional(),
+  accountStatus: z.enum(["ready", "exhausted", "unknown"]).optional(),
+  credits: z.number().optional(),
 });
 export type DiffusionRosterProviderSummary = z.infer<typeof DiffusionRosterProviderSummarySchema>;
 

@@ -32,6 +32,7 @@ import { patchPluginRegistry } from "../../shared/pluginRegistry.js";
 import { presetInventory, searchPresets } from "../../shared/presetCatalog.js";
 import { listPresetCatalogs, searchResourceLibrary } from "../../shared/resourceLibrary.js";
 import { ANIMATION_PRIMITIVES_CATALOG } from "../../video-code/remotion/primitives/index.js";
+import { buildDiffusionProviderRoster } from "../../video-diffusion/diffusionDefaults.js";
 import { defaultVideoGenProviderRegistry } from "../../video-diffusion/videoGenRegistry.js";
 import { runPreflightCheck } from "../../workers/preflight.js";
 import {
@@ -63,17 +64,34 @@ async function checkVideoProviderAccount(
 
     const credits = capabilities?.credits;
     if (typeof credits !== "number") return {};
-    return {
-      credits,
-      ...(credits <= 0
-        ? { warning: `Enabled video provider reports ${credits} remaining credits.` }
-        : {}),
-    };
+    return { credits };
   } catch {
     return { warning: "Account status could not be verified." };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+export function resolveVideoProviderReadiness(
+  probeStatus: string,
+  account?: { credits?: number; warning?: string },
+): { status: string; available: boolean; credits?: number; warning?: string } {
+  if (typeof account?.credits === "number" && account.credits <= 0) {
+    return {
+      status: "exhausted",
+      available: false,
+      credits: account.credits,
+      warning:
+        account.warning ??
+        `Enabled video provider reports ${account.credits} remaining credits (exhausted).`,
+    };
+  }
+  return {
+    status: probeStatus,
+    available: probeStatus === "ready",
+    ...(account?.credits !== undefined ? { credits: account.credits } : {}),
+    ...(account?.warning ? { warning: account.warning } : {}),
+  };
 }
 
 export function createEnvAndCatalogHandlers(
@@ -176,17 +194,23 @@ export function createEnvAndCatalogHandlers(
         const enabledVideoProviders = await Promise.all(
           videoProviders
             .filter((provider) => provider.enabled === true)
-            .map(async (provider) => ({
-              id: provider.id,
-              kind: provider.kind,
-              status: videoProbes.get(provider.id)?.status ?? "unprobed",
-              maxConcurrency: provider.maxConcurrency ?? null,
-              defaultFinalResolution: provider.defaultFinalResolution ?? null,
-              supportsDraftToFinal: provider.supportsDraftToFinal ?? false,
-              ...(checkAccounts && !isToolDisabled(provider.id)
-                ? await checkVideoProviderAccount(provider)
-                : {}),
-            })),
+            .map(async (provider) => {
+              const account =
+                checkAccounts && !isToolDisabled(provider.id)
+                  ? await checkVideoProviderAccount(provider)
+                  : undefined;
+              return {
+                id: provider.id,
+                kind: provider.kind,
+                ...resolveVideoProviderReadiness(
+                  videoProbes.get(provider.id)?.status ?? "unprobed",
+                  account,
+                ),
+                maxConcurrency: provider.maxConcurrency ?? null,
+                defaultFinalResolution: provider.defaultFinalResolution ?? null,
+                supportsDraftToFinal: provider.supportsDraftToFinal ?? false,
+              };
+            }),
         );
         const roleExecutionRoster = buildRoleExecutionRoster({
           repoRoot,
@@ -209,6 +233,26 @@ export function createEnvAndCatalogHandlers(
             return [role, { status, ...(warnings.length > 0 ? { warnings } : {}) }];
           }),
         );
+        const accountStatusByProvider = Object.fromEntries(
+          enabledVideoProviders
+            .filter((entry) => entry.credits !== undefined || entry.status === "exhausted")
+            .map((entry) => [
+              entry.id,
+              {
+                ...(entry.credits !== undefined ? { credits: entry.credits } : {}),
+                status: (entry.status === "exhausted"
+                  ? "exhausted"
+                  : entry.status === "ready"
+                    ? "ready"
+                    : "unknown") as "ready" | "exhausted" | "unknown",
+              },
+            ]),
+        );
+        const diffusionRoster = buildDiffusionProviderRoster({
+          dataRoot,
+          providers: videoProviders,
+          ...(Object.keys(accountStatusByProvider).length > 0 ? { accountStatusByProvider } : {}),
+        });
         return {
           data: {
             ...preflight,
@@ -216,6 +260,7 @@ export function createEnvAndCatalogHandlers(
               enabledImageProviders,
               enabledVideoProviders,
               roles,
+              diffusionRoster,
               disabledOptionalCount:
                 imageProviders.filter((provider) => provider.enabled === false).length +
                 videoProviders.filter((provider) => provider.enabled === false).length,

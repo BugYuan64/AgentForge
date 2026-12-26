@@ -49,7 +49,10 @@ import {
   tryWritebackDiffusionDefaults,
 } from "../../../video-diffusion/diffusionService.js";
 import { DiffusionJobLedger } from "../../../video-diffusion/jobLedger.js";
-import { VideoGenExecutionError } from "../../../video-diffusion/videoGenRegistry.js";
+import {
+  defaultVideoGenProviderRegistry,
+  VideoGenExecutionError,
+} from "../../../video-diffusion/videoGenRegistry.js";
 import type { MediaToolOutcome } from "../context.js";
 import type { MediaProduceHandlerContext } from "./shared.js";
 
@@ -62,6 +65,7 @@ export function createProduceDiffusionRunHandlers(
     workspace,
     store,
     diffusionAdapter,
+    providerRegistry = defaultVideoGenProviderRegistry,
     readLegacyConfig,
     activeDiffusionControllers,
   } = ctx;
@@ -541,6 +545,159 @@ export function createProduceDiffusionRunHandlers(
               },
             };
           }
+
+          // Pass 1: Reap stale orphans without providerJobId (>120s without heartbeat) first.
+          const STALE_ORPHAN_MS = 120_000;
+          const activeMatches = ledger
+            .list({ providerId: effectiveProviderId })
+            .filter(
+              (entry) =>
+                entry.cacheKey === cacheKey &&
+                (entry.status === "running" || entry.status === "queued"),
+            );
+          for (const existing of activeMatches) {
+            if (existing.providerJobId) continue;
+            const updatedMs = Date.parse(existing.updatedAt);
+            if (Number.isFinite(updatedMs) && Date.now() - updatedMs > STALE_ORPHAN_MS) {
+              ledger.upsert({
+                ...existing,
+                status: "failed",
+                error:
+                  "Stale orphan running job without providerJobId (>120s without heartbeat); automatically marked failed.",
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          }
+
+          // Pass 2: Resume active in-flight remote jobs with providerJobId instead of double-billing.
+          for (const existing of activeMatches) {
+            if (!existing.providerJobId) continue;
+
+            if (args.poll === false) {
+              return {
+                data: {
+                  resumedInFlight: true,
+                  queued: true,
+                  jobId: existing.jobId,
+                  providerJobId: existing.providerJobId,
+                  targetOutputPath: existing.targetOutputPath ?? existing.outputPath,
+                  job: existing,
+                },
+              };
+            }
+
+            const existingMod = providerRegistry.resolveForProvider(resolvedProvider);
+            const resumeTargetPath =
+              existing.outputPath ??
+              existing.targetOutputPath ??
+              path.join(outDir, `${existing.jobId}.mp4`);
+            if (existingMod.pollStatus) {
+              const queried = await existingMod.pollStatus(
+                resolvedProvider,
+                existing.providerJobId,
+                process.env,
+                resumeTargetPath,
+                {
+                  noWatermark: effectiveNoWatermark === true || existing.noWatermark === true,
+                  signal: abortController.signal,
+                },
+              );
+              const fileReady =
+                queried.outputPath &&
+                fs.statSync(queried.outputPath, { throwIfNoEntry: false })?.isFile()
+                  ? queried.outputPath
+                  : undefined;
+              if (queried.status === "succeeded" && fileReady) {
+                const outputSha256 = sha256FileStream(fileReady).sha256;
+                const resolvedModel = queried.model ?? existing.model;
+                const committed = ledger.commitCompletedRun(existing.jobId, {
+                  model: resolvedModel,
+                  workRef: queried.workRef,
+                  seed: queried.seed,
+                  canUpscaleFinal: queried.canUpscaleFinal,
+                  creditsConsumed: queried.creditsConsumed,
+                  videoUrl: queried.videoUrl,
+                  urlWithoutWatermark: queried.urlWithoutWatermark,
+                  previewUrl: queried.previewUrl,
+                  sampleInfo: queried.sampleInfo,
+                  outputPath: fileReady,
+                  outputSha256,
+                  draftVerdict:
+                    existing.stage === "draft" ? (existing.draftVerdict ?? "pending") : undefined,
+                });
+                let finalJob = committed.job;
+                const wb = tryWritebackDiffusionDefaults({
+                  dataRoot,
+                  job: finalJob,
+                  resolvedModel,
+                  resolvedSeed: queried.seed ?? finalJob.seed,
+                });
+                finalJob = ledger.attachDefaultsWriteback(existing.jobId, wb);
+                const resumedBound = registerAndBindDiffusionClip(
+                  projectId,
+                  registeredProjectDir,
+                  fileReady,
+                  finalJob.jobId,
+                  finalJob.durationSec,
+                  args,
+                );
+                return {
+                  data: {
+                    cacheHit: false,
+                    resumedInFlight: true,
+                    jobId: finalJob.jobId,
+                    providerJobId: finalJob.providerJobId,
+                    outputPath: fileReady,
+                    ...(resumedBound.asset
+                      ? { asset: resumedBound.asset, linkedMode: resumedBound.linkedMode }
+                      : {}),
+                    defaultsWriteback: wb,
+                    job: finalJob,
+                  },
+                };
+              }
+              if (queried.status === "failed") {
+                ledger.upsert({
+                  ...existing,
+                  status: "failed",
+                  error: queried.logs ?? "Remote provider job failed during in-flight resume poll.",
+                  updatedAt: new Date().toISOString(),
+                });
+                continue;
+              }
+              const updated = ledger.updateFromPoll(existing.jobId, {
+                status: queried.status === "running" ? "running" : "queued",
+                model: queried.model ?? existing.model,
+                workRef: queried.workRef,
+                videoUrl: queried.videoUrl,
+                urlWithoutWatermark: queried.urlWithoutWatermark,
+                previewUrl: queried.previewUrl,
+                needsReconcile: queried.needsReconcile,
+                sampleInfo: queried.sampleInfo,
+              });
+              return {
+                data: {
+                  resumedInFlight: true,
+                  queued: true,
+                  jobId: updated.job.jobId,
+                  providerJobId: updated.job.providerJobId,
+                  targetOutputPath: resumeTargetPath,
+                  job: updated.job,
+                },
+              };
+            }
+
+            return {
+              data: {
+                resumedInFlight: true,
+                queued: true,
+                jobId: existing.jobId,
+                providerJobId: existing.providerJobId,
+                targetOutputPath: resumeTargetPath,
+                job: existing,
+              },
+            };
+          }
         }
 
         const budget =
@@ -918,6 +1075,10 @@ export function createProduceDiffusionRunHandlers(
       if (shotItems.length === 0) {
         throw new Error("media_produce(diffusion_batch) requires a non-empty 'shots' array.");
       }
+      const registeredBatchProjectDir =
+        projectId && workspace.projectExists(projectId)
+          ? workspace.getProjectPaths(projectId).projectDir
+          : undefined;
       const requestedConcurrency = Math.max(
         1,
         Math.min(8, typeof args.concurrency === "number" ? Math.floor(args.concurrency) : 5),
@@ -939,101 +1100,394 @@ export function createProduceDiffusionRunHandlers(
         0,
         Math.min(3, typeof args.maxRetries === "number" ? Math.floor(args.maxRetries) : 2),
       );
-      const results: Array<{
+
+      interface BatchResultItem {
         index: number;
         shotId?: string;
+        dependsOnShotId?: string;
         ok: boolean;
         jobId?: string;
         outputPath?: string;
         assetId?: string;
         cacheHit?: boolean;
+        resumedFromManifest?: boolean;
+        chainedFromTailFrameAssetId?: string;
         attempts: number;
         error?: string;
-      }> = new Array(shotItems.length);
-      const approvalRequests: Array<unknown> = [];
-      let cursor = 0;
-      const runSlot = async () => {
-        while (true) {
-          const idx = cursor++;
-          if (idx >= shotItems.length) return;
-          const item = shotItems[idx]!;
-          const shotId = typeof item.shotId === "string" ? item.shotId : undefined;
-          const mergedArgs: Record<string, unknown> = {
-            providerId: args.providerId,
-            mode: args.mode,
-            durationSec: args.durationSec,
-            resolution: args.resolution,
-            aspectRatio: args.aspectRatio,
-            draftOnly: args.draftOnly,
-            stage: args.stage,
-            allowFallback: args.allowFallback ?? true,
-            registerAsAsset: args.registerAsAsset,
-            bindToShotProp: args.bindToShotProp,
-            persistDefaults: args.persistDefaults,
-            persistSeed: args.persistSeed,
-            projectDir: args.projectDir,
-            outputDir: args.outputDir,
-            ...item,
+      }
+
+      const rawManifestPath =
+        typeof args.manifestPath === "string" && args.manifestPath.trim()
+          ? args.manifestPath.trim()
+          : undefined;
+      const resumeEnabled =
+        args.resume === true || (rawManifestPath !== undefined && args.resume !== false);
+      let resolvedManifestPath: string | undefined;
+      if (rawManifestPath) {
+        if (path.isAbsolute(rawManifestPath)) {
+          resolvedManifestPath = rawManifestPath;
+        } else {
+          const baseRoot =
+            registeredBatchProjectDir ??
+            resolveDomainOutputRoot({
+              dataRoot,
+              repoRoot,
+              toolName: "media_produce(diffusion_batch)",
+              projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+              outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+              registeredProjectDir: registeredBatchProjectDir,
+              subDir: "diffusion",
+            }).rootDir;
+          resolvedManifestPath = resolveContainedPath(baseRoot, rawManifestPath);
+        }
+      } else if (args.resume === true) {
+        const batchOutDir = resolveDomainOutputRoot({
+          dataRoot,
+          repoRoot,
+          toolName: "media_produce(diffusion_batch)",
+          projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+          outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+          registeredProjectDir: registeredBatchProjectDir,
+          subDir: "diffusion",
+        }).rootDir;
+        resolvedManifestPath = path.join(batchOutDir, "batch-manifest.json");
+      }
+
+      const manifestItems: Record<string, BatchResultItem> = {};
+      if (
+        resumeEnabled &&
+        resolvedManifestPath &&
+        fs.statSync(resolvedManifestPath, { throwIfNoEntry: false })?.isFile()
+      ) {
+        try {
+          const parsedManifest = JSON.parse(fs.readFileSync(resolvedManifestPath, "utf8")) as {
+            items?: Record<string, BatchResultItem>;
           };
-          let lastErr: unknown;
-          let attempts = 0;
-          for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            attempts = attempt + 1;
-            try {
-              const out = await runHandlers.diffusion_video!(projectId, mergedArgs);
-              const payload = (out.data ?? {}) as Record<string, unknown>;
-              const assetObj = payload.asset as { id?: string } | undefined;
-              results[idx] = {
-                index: idx,
-                ...(shotId ? { shotId } : {}),
-                ok: true,
-                ...(typeof payload.jobId === "string" ? { jobId: payload.jobId } : {}),
-                ...(typeof payload.outputPath === "string"
-                  ? { outputPath: payload.outputPath }
-                  : {}),
-                ...(assetObj?.id ? { assetId: assetObj.id } : {}),
-                ...(payload.cacheHit === true ? { cacheHit: true } : {}),
-                attempts,
-              };
-              lastErr = undefined;
-              break;
-            } catch (err) {
-              lastErr = err;
-              if (
-                err instanceof ResourceDisabledError ||
-                err instanceof ResourceFallbackExhaustedError
-              ) {
-                break;
-              }
-              const msg = err instanceof Error ? err.message : String(err);
-              const retryable =
-                /fetch failed|econnreset|etimedout|timeout|socket hang up|\b429\b|\b50[234]\b/i.test(
-                  msg,
-                );
-              if (!retryable || attempt >= maxRetries) break;
-              await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
-            }
+          if (parsedManifest?.items && typeof parsedManifest.items === "object") {
+            Object.assign(manifestItems, parsedManifest.items);
           }
-          if (lastErr !== undefined) {
-            if (
-              lastErr instanceof ResourceDisabledError ||
-              lastErr instanceof ResourceFallbackExhaustedError
-            ) {
-              const maybePending = lastErr as {
-                pendingApproval?: unknown;
-                approvalCandidates?: unknown;
-              };
-              approvalRequests.push(
-                maybePending.pendingApproval ?? maybePending.approvalCandidates ?? lastErr.message,
-              );
-            }
-            results[idx] = {
+        } catch {
+          // Ignore unreadable manifest and regenerate cleanly.
+        }
+      }
+
+      const persistManifest = () => {
+        if (!resolvedManifestPath) return;
+        fs.mkdirSync(path.dirname(resolvedManifestPath), { recursive: true });
+        const tmp = `${resolvedManifestPath}.${platformShortId("mf")}.tmp`;
+        try {
+          fs.writeFileSync(
+            tmp,
+            `${JSON.stringify(
+              {
+                schemaVersion: 1,
+                projectId,
+                updatedAt: new Date().toISOString(),
+                items: manifestItems,
+              },
+              null,
+              2,
+            )}\n`,
+            "utf8",
+          );
+          fs.renameSync(tmp, resolvedManifestPath);
+        } finally {
+          fs.rmSync(tmp, { force: true });
+        }
+      };
+
+      const itemKey = (idx: number, shotId?: string) => shotId?.trim() || `idx_${idx}`;
+      const shotIdToIndex = new Map<string, number>();
+      const depByIndex = new Map<number, string>();
+      for (const [idx, item] of shotItems.entries()) {
+        const shotId =
+          typeof item.shotId === "string" && item.shotId.trim() ? item.shotId.trim() : undefined;
+        if (shotId) shotIdToIndex.set(shotId, idx);
+        const dep =
+          typeof item.dependsOnShotId === "string" && item.dependsOnShotId.trim()
+            ? item.dependsOnShotId.trim()
+            : undefined;
+        if (dep) depByIndex.set(idx, dep);
+      }
+
+      // Detect circular dependsOnShotId graphs up front.
+      const visitState = new Map<number, "visiting" | "done">();
+      const checkCycle = (idx: number, trail: string[]) => {
+        const state = visitState.get(idx);
+        if (state === "done") return;
+        const shotLabel =
+          typeof shotItems[idx]?.shotId === "string" && String(shotItems[idx]!.shotId).trim()
+            ? String(shotItems[idx]!.shotId).trim()
+            : `#${idx}`;
+        if (state === "visiting") {
+          throw new Error(
+            `Circular dependsOnShotId dependency detected: ${[...trail, shotLabel].join(" -> ")}.`,
+          );
+        }
+        visitState.set(idx, "visiting");
+        const depShotId = depByIndex.get(idx);
+        if (depShotId !== undefined) {
+          const depIdx = shotIdToIndex.get(depShotId);
+          if (depIdx !== undefined) checkCycle(depIdx, [...trail, shotLabel]);
+        }
+        visitState.set(idx, "done");
+      };
+      for (let i = 0; i < shotItems.length; i++) checkCycle(i, []);
+
+      const results: BatchResultItem[] = new Array(shotItems.length);
+      const completedByShotId = new Map<string, BatchResultItem>();
+      const approvalRequests: Array<unknown> = [];
+      const pendingIndices = new Set<number>(shotItems.map((_, idx) => idx));
+      const inFlightIndices = new Set<number>();
+      let resumedCount = 0;
+      let chainedCount = 0;
+
+      const pickReadyIndex = (): number | undefined => {
+        for (const idx of pendingIndices) {
+          if (inFlightIndices.has(idx)) continue;
+          const depId = depByIndex.get(idx);
+          if (!depId) return idx;
+          const depInBatch = shotIdToIndex.has(depId);
+          if (!depInBatch || completedByShotId.has(depId)) return idx;
+        }
+        return undefined;
+      };
+
+      const executeBatchIndex = async (idx: number) => {
+        const item = shotItems[idx]!;
+        const shotId =
+          typeof item.shotId === "string" && item.shotId.trim() ? item.shotId.trim() : undefined;
+        const depShotId = depByIndex.get(idx);
+        const key = itemKey(idx, shotId);
+
+        const recordItem = (entry: BatchResultItem) => {
+          results[idx] = entry;
+          if (shotId) completedByShotId.set(shotId, entry);
+          manifestItems[key] = entry;
+          persistManifest();
+        };
+
+        if (resumeEnabled) {
+          const prior = manifestItems[key];
+          if (
+            prior?.ok &&
+            prior.outputPath &&
+            fs.statSync(prior.outputPath, { throwIfNoEntry: false })?.isFile()
+          ) {
+            resumedCount += 1;
+            recordItem({
+              ...prior,
               index: idx,
               ...(shotId ? { shotId } : {}),
+              ...(depShotId ? { dependsOnShotId: depShotId } : {}),
+              resumedFromManifest: true,
+            });
+            return;
+          }
+        }
+
+        let chainedTailFramePath: string | undefined;
+        let chainedTailFrameAssetId: string | undefined;
+        if (depShotId) {
+          const depResult = completedByShotId.get(depShotId) ?? manifestItems[depShotId];
+          if (!depResult?.ok) {
+            recordItem({
+              index: idx,
+              ...(shotId ? { shotId } : {}),
+              dependsOnShotId: depShotId,
               ok: false,
+              attempts: 0,
+              error: `Dependency shot '${depShotId}' failed or has no completed output; skipped dependent shot.`,
+            });
+            return;
+          }
+          if (!projectId || !workspace.projectExists(projectId)) {
+            recordItem({
+              index: idx,
+              ...(shotId ? { shotId } : {}),
+              dependsOnShotId: depShotId,
+              ok: false,
+              attempts: 0,
+              error: `dependsOnShotId '${depShotId}' requires an existing projectId to extract tail frame.`,
+            });
+            return;
+          }
+          let depAssetId = depResult.assetId;
+          if (!depAssetId && depResult.outputPath && registeredBatchProjectDir) {
+            const reg = registerAndBindDiffusionClip(
+              projectId,
+              registeredBatchProjectDir,
+              depResult.outputPath,
+              depResult.jobId ?? platformShortId("dep"),
+              undefined,
+              { registerAsAsset: true },
+            );
+            depAssetId = reg.asset?.id;
+          }
+          if (!depAssetId) {
+            recordItem({
+              index: idx,
+              ...(shotId ? { shotId } : {}),
+              dependsOnShotId: depShotId,
+              ok: false,
+              attempts: 0,
+              error: `Dependency shot '${depShotId}' produced no clip asset or file for tail-frame chaining.`,
+            });
+            return;
+          }
+          const tail = await extractVideoFrameAsset(workspace, projectId, {
+            sourceAssetId: depAssetId,
+            fromEndSec: 0.04,
+            assetId: `${depAssetId}_chain_${platformShortId("ch")}`.slice(0, 64),
+          });
+          chainedTailFramePath = tail.absolutePath;
+          chainedTailFrameAssetId = tail.asset.id;
+          chainedCount += 1;
+        }
+
+        const existingItemRefs =
+          item.referencePaths && typeof item.referencePaths === "object"
+            ? (item.referencePaths as Record<string, string>)
+            : {};
+        const mergedArgs: Record<string, unknown> = {
+          providerId: args.providerId,
+          mode: args.mode,
+          durationSec: args.durationSec,
+          resolution: args.resolution,
+          aspectRatio: args.aspectRatio,
+          draftOnly: args.draftOnly,
+          stage: args.stage,
+          allowFallback: args.allowFallback ?? true,
+          registerAsAsset: args.registerAsAsset,
+          bindToShotProp: args.bindToShotProp,
+          persistDefaults: args.persistDefaults,
+          persistSeed: args.persistSeed,
+          projectDir: args.projectDir,
+          outputDir: args.outputDir,
+          ...item,
+          ...(chainedTailFramePath
+            ? {
+                mode: typeof item.mode === "string" ? item.mode : "i2v",
+                firstFrameRefPath: chainedTailFramePath,
+                referencePaths: {
+                  ...existingItemRefs,
+                  first_frame: chainedTailFramePath,
+                },
+              }
+            : {}),
+        };
+        let lastErr: unknown;
+        let attempts = 0;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          attempts = attempt + 1;
+          try {
+            const out = await runHandlers.diffusion_video!(projectId, mergedArgs);
+            const payload = (out.data ?? {}) as Record<string, unknown>;
+            const assetObj = payload.asset as { id?: string } | undefined;
+            recordItem({
+              index: idx,
+              ...(shotId ? { shotId } : {}),
+              ...(depShotId ? { dependsOnShotId: depShotId } : {}),
+              ok: true,
+              ...(typeof payload.jobId === "string" ? { jobId: payload.jobId } : {}),
+              ...(typeof payload.outputPath === "string" ? { outputPath: payload.outputPath } : {}),
+              ...(assetObj?.id ? { assetId: assetObj.id } : {}),
+              ...(payload.cacheHit === true ? { cacheHit: true } : {}),
+              ...(chainedTailFrameAssetId
+                ? { chainedFromTailFrameAssetId: chainedTailFrameAssetId }
+                : {}),
               attempts,
-              error: lastErr instanceof Error ? lastErr.message : String(lastErr),
+            });
+            lastErr = undefined;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (
+              err instanceof ResourceDisabledError ||
+              err instanceof ResourceFallbackExhaustedError
+            ) {
+              break;
+            }
+            const msg = err instanceof Error ? err.message : String(err);
+            const retryable =
+              /fetch failed|econnreset|etimedout|timeout|socket hang up|\b429\b|\b50[234]\b/i.test(
+                msg,
+              );
+            if (!retryable || attempt >= maxRetries) break;
+            await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+          }
+        }
+        if (lastErr !== undefined) {
+          if (
+            lastErr instanceof ResourceDisabledError ||
+            lastErr instanceof ResourceFallbackExhaustedError
+          ) {
+            const maybePending = lastErr as {
+              pendingApproval?: unknown;
+              approvalCandidates?: unknown;
             };
+            approvalRequests.push(
+              maybePending.pendingApproval ?? maybePending.approvalCandidates ?? lastErr.message,
+            );
+          }
+          recordItem({
+            index: idx,
+            ...(shotId ? { shotId } : {}),
+            ...(depShotId ? { dependsOnShotId: depShotId } : {}),
+            ok: false,
+            ...(chainedTailFrameAssetId
+              ? { chainedFromTailFrameAssetId: chainedTailFrameAssetId }
+              : {}),
+            attempts,
+            error: lastErr instanceof Error ? lastErr.message : String(lastErr),
+          });
+        }
+      };
+
+      const waiters = new Set<() => void>();
+      const notifyWaiters = () => {
+        for (const wake of waiters) wake();
+        waiters.clear();
+      };
+      const runSlot = async () => {
+        while (pendingIndices.size > 0) {
+          const nextIdx = pickReadyIndex();
+          if (nextIdx === undefined) {
+            if (inFlightIndices.size === 0) {
+              // Unresolvable remaining dependencies.
+              for (const orphanIdx of [...pendingIndices]) {
+                pendingIndices.delete(orphanIdx);
+                const depId = depByIndex.get(orphanIdx);
+                const orphanShot =
+                  typeof shotItems[orphanIdx]?.shotId === "string"
+                    ? String(shotItems[orphanIdx]!.shotId)
+                    : undefined;
+                const failItem: BatchResultItem = {
+                  index: orphanIdx,
+                  ...(orphanShot ? { shotId: orphanShot } : {}),
+                  ...(depId ? { dependsOnShotId: depId } : {}),
+                  ok: false,
+                  attempts: 0,
+                  error: `Unresolved dependency shot '${depId ?? "unknown"}'.`,
+                };
+                results[orphanIdx] = failItem;
+                manifestItems[itemKey(orphanIdx, orphanShot)] = failItem;
+                persistManifest();
+              }
+              break;
+            }
+            await new Promise<void>((resolve) => {
+              waiters.add(resolve);
+            });
+            continue;
+          }
+          inFlightIndices.add(nextIdx);
+          try {
+            await executeBatchIndex(nextIdx);
+          } finally {
+            inFlightIndices.delete(nextIdx);
+            pendingIndices.delete(nextIdx);
+            notifyWaiters();
           }
         }
       };
@@ -1054,6 +1508,9 @@ export function createProduceDiffusionRunHandlers(
           total: results.length,
           succeeded,
           failed,
+          ...(resumedCount > 0 ? { resumedCount } : {}),
+          ...(chainedCount > 0 ? { chainedCount } : {}),
+          ...(resolvedManifestPath ? { manifestPath: resolvedManifestPath } : {}),
           ...(approvalRequests.length > 0
             ? { approvalRequired: true, pendingApprovals: approvalRequests }
             : {}),

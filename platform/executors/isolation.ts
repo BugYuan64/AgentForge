@@ -36,6 +36,10 @@ export interface WorkerIsolationSpec {
   model?: string;
   effort?: WorkerEffortLevel;
   extraArgs?: string[];
+  /** Optional path to a JSON Schema file enforced natively by CLIs that support `--json-schema`. */
+  jsonSchemaPath?: string;
+  /** For `agy_cli`, use embedded server (`--no-server`) to avoid shared-server contention across parallel workers. */
+  noServer?: boolean;
 }
 
 export interface CodexUserConfigMeta {
@@ -437,6 +441,8 @@ export function buildAgyIsolationSettings(
       "--sandbox",
       ...(allowWorkspaceWrite ? ["--mode", "accept-edits"] : []),
       "--disable-slash-commands",
+      ...(spec.noServer !== false ? ["--no-server"] : []),
+      ...(spec.jsonSchemaPath ? ["--json-schema", spec.jsonSchemaPath] : []),
       "--settings",
       JSON.stringify(settings),
       ...modelArgs(spec, options.modelHasEmbeddedEffort ? undefined : (spec.effort ?? "max")),

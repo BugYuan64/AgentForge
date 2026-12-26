@@ -86,6 +86,7 @@ export interface ResolvedPlatformExpertSlot {
   availableCandidateIds: string[];
   availableExecutorIds: string[];
   timeoutSec: number;
+  idleTimeoutSec?: number;
   maxRetries: number;
   skills: string[];
   mcps: string[];
@@ -122,6 +123,7 @@ export interface ResolvedPlatformRoleSlot {
   availableCandidateIds: string[];
   availableExecutorIds: string[];
   timeoutSec: number;
+  idleTimeoutSec?: number;
   maxRetries: number;
   skills: string[];
   mcps: string[];
@@ -297,6 +299,7 @@ function loadPlatformRoleSlotConfigFromPair(
     fallbackOverride?: string | null;
     skillsOverride?: string[];
     timeoutSecOverride?: number;
+    idleTimeoutSecOverride?: number;
     defaultPrimary?: string;
     defaultMaxConcurrency?: number;
     registry?: RoleExecutorRegistry;
@@ -394,6 +397,11 @@ function loadPlatformRoleSlotConfigFromPair(
     (typeof binding.timeoutSec === "number" && Number.isFinite(binding.timeoutSec)
       ? Math.max(10, Math.min(900, Math.round(binding.timeoutSec)))
       : (registeredDesc?.defaultTimeoutSec ?? 180));
+  const idleTimeoutSec =
+    options.idleTimeoutSecOverride ??
+    (typeof binding.idleTimeoutSec === "number" && Number.isFinite(binding.idleTimeoutSec)
+      ? Math.max(0, Math.min(900, Math.round(binding.idleTimeoutSec)))
+      : undefined);
   const maxRetries =
     typeof binding.maxRetries === "number" && Number.isFinite(binding.maxRetries)
       ? Math.max(0, Math.min(3, Math.round(binding.maxRetries)))
@@ -415,6 +423,7 @@ function loadPlatformRoleSlotConfigFromPair(
       skills: rawSkills,
       mcps: rawMcps,
       timeoutSec,
+      ...(idleTimeoutSec !== undefined ? { idleTimeoutSec } : {}),
       maxRetries,
       maxConcurrency: 1,
       zeroMcpDefault: true,
@@ -647,6 +656,7 @@ function loadPlatformRoleSlotConfigFromPair(
     availableCandidateIds,
     availableExecutorIds,
     timeoutSec,
+    ...(idleTimeoutSec !== undefined ? { idleTimeoutSec } : {}),
     maxRetries,
     skills: rawSkills,
     mcps: rawMcps,
@@ -666,6 +676,7 @@ export function loadPlatformRoleSlotConfig(options: {
   fallbackOverride?: string | null;
   skillsOverride?: string[];
   timeoutSecOverride?: number;
+  idleTimeoutSecOverride?: number;
   defaultPrimary?: string;
   defaultMaxConcurrency?: number;
   registry?: RoleExecutorRegistry;
@@ -683,6 +694,7 @@ export function loadPlatformExpertSlotConfig(options: {
   fallbackOverride?: string | null;
   skillsOverride?: string[];
   timeoutSecOverride?: number;
+  idleTimeoutSecOverride?: number;
   registry?: RoleExecutorRegistry;
 }): ResolvedPlatformExpertSlot {
   const resolved = loadPlatformRoleSlotConfig(options);

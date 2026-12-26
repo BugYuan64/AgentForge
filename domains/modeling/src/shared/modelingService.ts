@@ -6,6 +6,8 @@ import {
   PlatformVisualEvidenceBundleSchema,
   type PlatformVisualReviewReport,
   PlatformVisualReviewReportSchema,
+  type RoleProvenanceEntry,
+  RoleProvenanceEntrySchema,
   type VisualEvidenceImage,
 } from "../../../../platform/contracts/index.js";
 import { platformShortId } from "../../../../platform/core/hash.js";
@@ -13,13 +15,18 @@ import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { defaultRoleExecutorRegistry } from "../../../../platform/executors/builtin/index.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverSlotConfig,
   type ToolInvokeResult,
 } from "../../../../platform/plugins/toolDriver.js";
-import { defaultVisualReviewerRolePort } from "../../../../platform/roles/index.js";
+import {
+  defaultBrainGatePort,
+  defaultVisualReviewerRolePort,
+} from "../../../../platform/roles/index.js";
 import { SingleInstanceSlotLock } from "../../../../platform/roles/shared/singleInstanceLock.js";
+import { loadPlatformRoleSlotConfig } from "../../../../platform/roles/shared/slotConfig.js";
 import { verifyBlenderScript } from "../blenderVerify.js";
 import { blenderToolDriver } from "../drivers/blenderDriver.js";
 import { scultaToolDriver } from "../drivers/scultaDriver.js";
@@ -32,6 +39,7 @@ import { ensureModelingIdeationRulesRegistered } from "./modelingAdvisories.js";
 import { extractVisualReviewerChecks, loadCompiledModelingSpec } from "./promptBridge.js";
 
 export const MODELING_REVIEW_HISTORY_REL = "qc/reviews/history.json" as const;
+export const MODELING_ROLE_PROVENANCE_REL = "modeling/role-provenance.jsonl" as const;
 const modelingReviewLock = new SingleInstanceSlotLock();
 
 type ModelingReviewEntry = Pick<
@@ -63,6 +71,85 @@ export function loadModelingReviewHistory(projectDir: string): ModelingReviewEnt
       MODELING_REVIEW_HISTORY_REL,
     )?.reviews ?? []
   );
+}
+
+/**
+ * Appends a validated RoleProvenanceEntry to `<projectDir>/modeling/role-provenance.jsonl`.
+ */
+export function recordModelingRoleProvenance(
+  projectDir: string,
+  entry: RoleProvenanceEntry,
+): RoleProvenanceEntry {
+  const parsed = RoleProvenanceEntrySchema.parse(entry);
+  const root = path.resolve(projectDir);
+  const target = resolveContainedPlatformPath(root, MODELING_ROLE_PROVENANCE_REL);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.appendFileSync(target, `${JSON.stringify(parsed)}\n`, "utf8");
+  return parsed;
+}
+
+/**
+ * Reads all persisted RoleProvenanceEntry lines from `<projectDir>/modeling/role-provenance.jsonl`.
+ */
+export function loadModelingRoleProvenance(projectDir: string): RoleProvenanceEntry[] {
+  const root = path.resolve(projectDir);
+  const target = resolveContainedPlatformPath(root, MODELING_ROLE_PROVENANCE_REL);
+  if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return [];
+  const entries: RoleProvenanceEntry[] = [];
+  for (const rawLine of fs.readFileSync(target, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    try {
+      const parsed = RoleProvenanceEntrySchema.safeParse(JSON.parse(line));
+      if (parsed.success) entries.push(parsed.data);
+    } catch {
+      // Ignore malformed trailing line.
+    }
+  }
+  return entries;
+}
+
+/**
+ * Resolves whether a platform role (`director`, `visual_reviewer`, or modeling worker slot)
+ * is enabled and has ready executable adapters, using the microkernel slot resolver cleanly.
+ */
+export function resolveReadyModelingRoleExecutors(
+  repoRoot: string,
+  role:
+    | "director"
+    | "visual_reviewer"
+    | "blender_scene_coder"
+    | "modeling_sculta_coder"
+    | "modeling_html_showcase_coder",
+  configPath?: string,
+): { enabled: boolean; readyExecutorIds: string[] } {
+  try {
+    const slot = loadPlatformRoleSlotConfig({
+      repoRoot,
+      role,
+      configPath,
+    });
+    const isSingle = role === "director" || role === "visual_reviewer";
+    const enabled = isSingle ? slot.enabled : slot.workersEnabled && slot.enabled;
+    if (!enabled) return { enabled: false, readyExecutorIds: [] };
+    const ready = new Set<string>();
+    for (const adapter of slot.adapters) {
+      if (!adapter.effectiveEnabled) continue;
+      if (adapter.kind === "deterministic_local") continue;
+      if (adapter.kind === "builtin_api") {
+        ready.add(adapter.executorId);
+        continue;
+      }
+      const plugin = defaultRoleExecutorRegistry.get(adapter.kind);
+      const binary = adapter.executorId === slot.primary ? slot.primaryBinary : undefined;
+      if (!plugin?.resolveBinary || plugin.resolveBinary({ binary })) {
+        ready.add(adapter.executorId);
+      }
+    }
+    return { enabled: true, readyExecutorIds: [...ready] };
+  } catch {
+    return { enabled: false, readyExecutorIds: [] };
+  }
 }
 
 export function updateModelingProjectState(projectDir: string, patch: Record<string, unknown>) {
@@ -441,6 +528,7 @@ export async function renderSceneViaDriver(options: {
 interface ModelingVisualReviewOptions {
   repoRoot: string;
   dataRoot: string;
+  configPath?: string;
   projectId: string;
   projectDir?: string;
   compiledSpecPath?: string;
@@ -570,6 +658,7 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
   const result = await defaultVisualReviewerRolePort.review({
     repoRoot: options.repoRoot,
     dataRoot: options.dataRoot,
+    configPath: options.configPath,
     evidence,
     contextFiles: reviewContextFiles,
     brief: options.brief,
@@ -602,6 +691,19 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
       latestReviewRound: round,
       latestReviewVerdict: verdict,
     });
+    const roleProvenance = defaultBrainGatePort.evaluateRoleDispatchGate({
+      role: "visual_reviewer",
+      roleInstance: result.roleInstance ?? "modeling_lookdev_critic",
+      action: "inspect_glb(visual_review)",
+      roleEnabled: true,
+      readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
+      usedPlatformRole: true,
+      executorId: result.selectedExecutorId,
+      model: result.effectiveModel,
+      runId: path.basename(result.isolatedWorkDir),
+    }).provenance;
+    recordModelingRoleProvenance(options.projectDir, roleProvenance);
+    return { ...result, roleProvenance };
   }
   return result;
 }

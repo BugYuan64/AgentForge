@@ -55,6 +55,8 @@ export interface VideoGenJobInput {
   workflowId?: string;
   outputPath: string;
   signal?: AbortSignal;
+  /** Invoked immediately after remote submission returns a provider job ID, before polling begins. */
+  onSubmitted?: (info: { providerJobId: string; workRef?: string }) => void;
 }
 
 export type VideoProviderErrorCode =

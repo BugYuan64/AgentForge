@@ -266,6 +266,7 @@ export const PlatformExpertSlotConfigSchema = z.object({
     .default("warn_same_family"),
   zeroMcpDefault: z.boolean().default(true),
   timeoutSec: z.number().int().min(10).max(900).default(180),
+  idleTimeoutSec: z.number().int().min(0).max(900).optional(),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
   mcps: z.array(z.string().min(1)).default([]),

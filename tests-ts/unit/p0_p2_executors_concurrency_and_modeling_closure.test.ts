@@ -3,15 +3,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../domains/modeling/src/roleProfiles.js";
 import { dispatchBlenderSceneWorker } from "../../domains/modeling/src/blenderWorker.js";
 import { dispatchHtmlShowcaseWorkerBatch } from "../../domains/modeling/src/htmlShowcaseWorker.js";
-import { MODELING_TOOL_HELP } from "../../domains/modeling/src/mcp/server.js";
+import {
+  createModelingHandlers,
+  MODELING_TOOL_HELP,
+} from "../../domains/modeling/src/mcp/server.js";
 import { buildHtmlShowcase } from "../../domains/modeling/src/shared/htmlShowcase.js";
 import { MODELING_IDEATION_RULES } from "../../domains/modeling/src/shared/modelingAdvisories.js";
 import {
   initModelingProject,
+  MODELING_ROLE_PROVENANCE_REL,
+  recordModelingRoleProvenance,
   submitModelingReview,
 } from "../../domains/modeling/src/shared/modelingService.js";
 import {
@@ -38,10 +43,16 @@ import {
 } from "../../platform/executors/runner.js";
 import { ResourceClaimManager } from "../../platform/orchestration/resourceClaims.js";
 import {
+  defaultBrainGatePort,
   defaultWorkerPoolRolePort,
   dispatchPlatformDirector,
   dispatchPlatformVisualReview,
 } from "../../platform/roles/index.js";
+import { startRoleHeartbeat } from "../../platform/roles/shared/roleProgress.js";
+import {
+  loadPlatformExpertSlotConfig,
+  loadPlatformRoleSlotConfig,
+} from "../../platform/roles/shared/slotConfig.js";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const tmpDirs: string[] = [];
@@ -680,4 +691,401 @@ describe("P1 & P2: Modeling thin adapters, multi-module delivery, HTML showcase,
       expect.arrayContaining(["visual_review", "submit_review", "verify_html_webgl"]),
     );
   });
+});
+
+it("emits Director heartbeat lines with elapsed time", async () => {
+  const originalProgress = process.env.AGENTFORGE_ROLE_PROGRESS;
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  process.env.AGENTFORGE_ROLE_PROGRESS = "1";
+  const stop = startRoleHeartbeat("director", { domain: "modeling", executor: "codex-cli" }, 25);
+  try {
+    await new Promise<void>((resolve) => setTimeout(resolve, 90));
+    stop();
+    expect(stderr).toHaveBeenCalledWith(
+      expect.stringMatching(/^\[agentforge:director\] heartbeat .*elapsedSec=\d+\n$/),
+    );
+  } finally {
+    stop();
+    stderr.mockRestore();
+    if (originalProgress === undefined) delete process.env.AGENTFORGE_ROLE_PROGRESS;
+    else process.env.AGENTFORGE_ROLE_PROGRESS = originalProgress;
+  }
+});
+
+it("loads role-level idle timeouts for the Director and Blender worker", () => {
+  const tmp = makeTmpDir("af-role-idle-");
+  const configPath = path.join(tmp, "plugins.json");
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      schemaVersion: 3,
+      mode: "headless_pluggable",
+      roles: {
+        director: { idleTimeoutSec: 315 },
+        workers: { slots: { blender_scene_coder: { idleTimeoutSec: 275 } } },
+      },
+    }),
+  );
+
+  expect(
+    loadPlatformExpertSlotConfig({ repoRoot: REPO_ROOT, configPath, role: "director" }),
+  ).toMatchObject({ idleTimeoutSec: 315 });
+  expect(
+    loadPlatformRoleSlotConfig({ repoRoot: REPO_ROOT, configPath, role: "blender_scene_coder" }),
+  ).toMatchObject({ idleTimeoutSec: 275 });
+});
+
+it("prepares agy CLI workspace edits with no server and a staged JSON schema", async () => {
+  const tmp = makeTmpDir("af-agy-schema-");
+  const jsonSchema = {
+    type: "object",
+    properties: { verdict: { type: "string" } },
+    required: ["verdict"],
+  };
+  const launch = await agyCliExecutorPlugin.prepareCliLaunch!({
+    executorId: "agy-cli",
+    def: { id: "agy-cli", kind: "agy_cli", binary: process.execPath },
+    workDir: tmp,
+    prompt: "Return a verdict",
+    sandbox: "workspace-write",
+    jsonSchema,
+  });
+
+  expect(launch.args[0]).toBe("--input-format");
+  expect(launch.args).toEqual(
+    expect.arrayContaining(["--no-server", "--mode", "accept-edits", "--json-schema"]),
+  );
+  const schemaPath = path.join(tmp, "agy-output-schema.json");
+  expect(launch.args[launch.args.indexOf("--json-schema") + 1]).toBe(schemaPath);
+  expect(JSON.parse(fs.readFileSync(schemaPath, "utf8"))).toEqual(jsonSchema);
+});
+
+it("delivers nested showcase modules and supports showcase dry runs and grouped reviews", async () => {
+  const tmp = makeTmpDir("af-html-recursive-");
+  const projectDir = path.join(tmp, "project");
+  const projectId = "recursive-showcase";
+  initModelingProject(projectDir, projectId);
+  const glbPath = makeValidGlb(path.join(projectDir, "outputs", "hero.glb"));
+  const outputDir = path.join(projectDir, "outputs", "showcase");
+  const dataRoot = path.join(tmp, "data");
+  const configPath = path.join(tmp, "plugins.json");
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      schemaVersion: 3,
+      mode: "headless_pluggable",
+      executors: {
+        "mock-html": { kind: "deterministic_local", enabled: true, tier: "high", extraArgs: [] },
+      },
+      roles: {
+        workers: {
+          enabled: true,
+          adapters: [{ executorId: "mock-html", enabled: true }],
+          lastUsed: { concurrency: 1, allocationSet: [{ slotIndex: 0, adapterId: "mock-html" }] },
+        },
+      },
+    }),
+  );
+  const files = {
+    "showcase.ts": 'export { water } from "./modules/water";\n',
+    "modules/water.ts": "export const water = 1;\n",
+    "shaders/ripple.glsl": "float ripple = 1.0;\n",
+  };
+  const registry = new RoleExecutorRegistry();
+  registry.register({
+    kind: "deterministic_local",
+    supportsMultimodal: false,
+    supportsZeroMcp: true,
+    supportsStructuredJson: true,
+    async executeDirect(req) {
+      for (const [relativePath, content] of Object.entries(files)) {
+        const target = path.join(req.workDir, "output", relativePath);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, content);
+      }
+      return { ok: true, stdout: '{"summary":"ok"}', exitCode: 0 };
+    },
+    parseOutput: ({ stdout }) => ({ rawStdout: stdout, text: stdout }),
+    classifyError: () => null,
+  });
+
+  const batch = await dispatchHtmlShowcaseWorkerBatch({
+    repoRoot: REPO_ROOT,
+    dataRoot,
+    configPath,
+    outputDir,
+    registry,
+    tasks: [{ id: "water_demo", objective: "Build a modular water showcase", glbPath }],
+  });
+  expect(batch.ok, JSON.stringify(batch.results)).toBe(true);
+  const taskOutput = path.join(fs.realpathSync(outputDir), "water_demo");
+  expect(batch.results[0]?.entryScriptPath).toBe(path.join(taskOutput, "showcase.ts"));
+  expect(
+    batch.results[0]?.deliveredFiles?.map((file) => path.relative(taskOutput, file)).sort(),
+  ).toEqual(
+    Object.keys(files)
+      .map((file) => path.normalize(file))
+      .sort(),
+  );
+  for (const [relativePath, content] of Object.entries(files)) {
+    expect(fs.readFileSync(path.join(taskOutput, relativePath), "utf8")).toBe(content);
+  }
+
+  const { handlers, close } = createModelingHandlers({ repoRoot: REPO_ROOT, dataRoot, configPath });
+  try {
+    const authored = await handlers.render_studio_still!({
+      action: "author_html_showcase",
+      projectDir,
+      projectId,
+      glbPath,
+      brief: "Build a modular water showcase",
+      dryRun: true,
+      showcaseOptions: { stageOnDryRun: true },
+    });
+    expect(authored).toMatchObject({
+      data: {
+        ok: true,
+        mode: "dry_run",
+        results: [{ attempts: 0, workerDir: expect.any(String) }],
+      },
+    });
+    const jobs = await handlers.modeling_project!({ action: "job_list", projectDir, projectId });
+    expect(jobs).toMatchObject({ data: { count: 0, jobs: [] } });
+
+    const review = {
+      verdict: "approve" as const,
+      summary: "The modular showcase passes all six axes",
+      evidenceImagePaths: [makeTinyPng(path.join(projectDir, "renders", "final", "showcase.png"))],
+      modelingScorecard: {
+        geometryCraft: 8,
+        referenceFidelity: 8,
+        opticalSharpness: 8,
+        materialLighting: 8,
+        groundingCleanEdges: 8,
+        deliveryParity: 8,
+      },
+    };
+    const submitted = await handlers.inspect_glb!({
+      action: "submit_review",
+      projectDir,
+      projectId,
+      review,
+    });
+    expect(submitted).toMatchObject({ data: { verdict: "approve" } });
+  } finally {
+    close();
+  }
+});
+
+function makeApprovedModelingProject(projectId: string) {
+  const projectDir = makeTmpDir("af-modeling-provenance-");
+  fs.mkdirSync(path.join(projectDir, "qc"), { recursive: true });
+  fs.writeFileSync(path.join(projectDir, "qc", "latest.json"), JSON.stringify({ state: "passed" }));
+  makeValidGlb(path.join(projectDir, "outputs", "model.glb"));
+  submitModelingReview({
+    projectDir,
+    projectId,
+    verdict: "approve",
+    summary: "The model passes all six axes",
+    evidenceImagePaths: [makeTinyPng(path.join(projectDir, "renders", "final", "model.png"))],
+    modelingScorecard: {
+      geometryCraft: 8,
+      referenceFidelity: 8,
+      opticalSharpness: 8,
+      materialLighting: 8,
+      groundingCleanEdges: 8,
+      deliveryParity: 8,
+    },
+  });
+  return { projectDir, projectId };
+}
+
+it("soft-downgrades an approved modeling report and shows a caution for an unjustified role bypass", () => {
+  const project = makeApprovedModelingProject("unjustified-role-bypass");
+  recordModelingRoleProvenance(
+    project.projectDir,
+    defaultBrainGatePort.evaluateRoleDispatchGate({
+      role: "visual_reviewer",
+      action: "inspect_glb(submit_review)",
+      roleEnabled: true,
+      readyExecutorIds: ["agy-cli"],
+      usedPlatformRole: false,
+    }).provenance,
+  );
+
+  const { report, reportMarkdownPath } = buildModelingReport(project);
+  const reportMarkdown = fs.readFileSync(reportMarkdownPath, "utf8");
+  expect(report.deliveryGateStatus).toBe("approved_with_role_bypass_warning");
+  expect(report.roleProvenance?.downgraded).toBe(true);
+  expect(report.roleProvenance?.unjustifiedBypassCount).toBe(1);
+  expect(report.artifacts).toContainEqual(
+    expect.objectContaining({
+      relativePath: MODELING_ROLE_PROVENANCE_REL,
+      kind: "role_provenance",
+    }),
+  );
+  expect(reportMarkdown).toContain("> [!CAUTION]");
+  expect(reportMarkdown).toContain("## Role Provenance");
+  expect(showModelingReport(project.projectDir, report.reportId).integrityOk).toBe(true);
+});
+
+it("keeps modeling delivery approved with platform role work and a justified fallback", () => {
+  const project = makeApprovedModelingProject("justified-role-fallback");
+  recordModelingRoleProvenance(
+    project.projectDir,
+    defaultBrainGatePort.evaluateRoleDispatchGate({
+      role: "director",
+      action: "modeling_ideation(dispatch_director)",
+      roleEnabled: true,
+      readyExecutorIds: ["agy-cli"],
+      usedPlatformRole: true,
+    }).provenance,
+  );
+  recordModelingRoleProvenance(
+    project.projectDir,
+    defaultBrainGatePort.evaluateRoleDispatchGate({
+      role: "visual_reviewer",
+      action: "inspect_glb(submit_review)",
+      roleEnabled: true,
+      readyExecutorIds: ["agy-cli"],
+      usedPlatformRole: false,
+      failedRunId: "vreview_dead123",
+      bypassReason: "upstream 503 after failover",
+    }).provenance,
+  );
+
+  const { report, reportMarkdownPath } = buildModelingReport(project);
+  const reportMarkdown = fs.readFileSync(reportMarkdownPath, "utf8");
+  expect(report.deliveryGateStatus).toBe("delivery_approved");
+  expect(report.roleProvenance?.downgraded).toBe(false);
+  expect(report.roleProvenance?.platformRoleCount).toBe(1);
+  expect(report.roleProvenance?.justifiedFallbackCount).toBe(1);
+  expect(reportMarkdown).not.toContain("> [!CAUTION]");
+  expect(showModelingReport(project.projectDir, report.reportId).integrityOk).toBe(true);
+});
+
+it("records role provenance and emits soft-gate advisories via modeling MCP handlers", async () => {
+  const tmp = makeTmpDir("af-modeling-mcp-gate-");
+  const projectDir = path.join(tmp, "project");
+  const dataRoot = path.join(tmp, "data");
+  const projectId = "mcp-soft-gate";
+  initModelingProject(projectDir, projectId);
+  const configPath = path.join(tmp, "plugins.json");
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      schemaVersion: 3,
+      mode: "headless_pluggable",
+      executors: {
+        "mock-exec": { kind: "builtin_api", enabled: true, tier: "high", extraArgs: [] },
+      },
+      roles: {
+        director: {
+          enabled: true,
+          primary: "mock-exec",
+          adapters: [{ executorId: "mock-exec", enabled: true }],
+        },
+        visualReviewer: {
+          enabled: true,
+          primary: "mock-exec",
+          adapters: [{ executorId: "mock-exec", enabled: true }],
+        },
+      },
+    }),
+  );
+
+  const { handlers, close } = createModelingHandlers({ repoRoot: REPO_ROOT, dataRoot, configPath });
+  try {
+    const saved = (
+      await handlers.modeling_ideation!({
+        action: "save",
+        projectId,
+        projectDir,
+        bundle: {
+          schemaVersion: 1,
+          domain: "modeling",
+          briefSummary: "Direct brain ideation save without director run",
+          recommendedProposalId: "opt-a",
+          comparisonSummary: "Comparison",
+          proposals: [
+            {
+              id: "opt-a",
+              title: "Option A",
+              thematicLens: "Lens A",
+              recommendedTheme: "amber-studio",
+              styleDirection: "Clean studio geometry with sharp bevels",
+              flowStructure: ["Hero view", "Detail view"],
+              differentiators: ["Clean mesh", "Baked maps"],
+              toolingAndAssets: ["Blender bpy"],
+              tradeoffs: "Lightweight mesh",
+            },
+            {
+              id: "opt-b",
+              title: "Option B",
+              thematicLens: "Lens B",
+              recommendedTheme: "cobalt-tech",
+              styleDirection: "Detailed architectural showcase with subtle ripples",
+              flowStructure: ["Entry", "Orbit"],
+              differentiators: ["High detail", "WebGL water"],
+              toolingAndAssets: ["Blender bpy", "Three.js"],
+              tradeoffs: "Higher GPU budget",
+            },
+            {
+              id: "opt-c",
+              title: "Option C",
+              thematicLens: "Lens C",
+              recommendedTheme: "obsidian-editorial",
+              styleDirection: "Editorial silhouette lighting and dramatic contrast",
+              flowStructure: ["Establish", "Close-up"],
+              differentiators: ["High contrast", "Rim lighting"],
+              toolingAndAssets: ["Blender bpy"],
+              tradeoffs: "Darker shadows",
+            },
+          ],
+        },
+      })
+    ).data as Record<string, any>;
+    expect(saved.roleProvenance?.bypassSeverity).toBe("unjustified_bypass");
+    expect(String(saved.roleDispatchAdvisory ?? "")).toContain("ROLE_BYPASS_WARNING");
+
+    const img = makeTinyPng(path.join(projectDir, "renders", "final", "cand.png"));
+    const reviewed = (
+      await handlers.inspect_glb!({
+        action: "submit_review",
+        projectId,
+        projectDir,
+        review: {
+          verdict: "approve",
+          summary: "Fallback review after recorded outage",
+          failedRunId: "vreview_failed_01",
+          fallbackReason: "upstream 503",
+          evidenceImagePaths: [img],
+          modelingScorecard: {
+            geometryCraft: 8,
+            referenceFidelity: 8,
+            opticalSharpness: 8,
+            materialLighting: 8,
+            groundingCleanEdges: 8,
+            deliveryParity: 8,
+          },
+        },
+      })
+    ).data as Record<string, any>;
+    expect(reviewed.roleProvenance?.bypassSeverity).toBe("justified_fallback");
+    expect(String(reviewed.roleDispatchAdvisory ?? "")).toContain("ROLE_FALLBACK_RECORDED");
+
+    const status = (
+      await handlers.modeling_project!({
+        action: "status",
+        projectId,
+        projectDir,
+      })
+    ).data as Record<string, any>;
+    expect(status.roleProvenance?.totalEntries).toBe(2);
+    expect(status.roleProvenance?.unjustifiedBypassCount).toBe(1);
+    expect(status.roleProvenance?.justifiedFallbackCount).toBe(1);
+    expect(status.roleProvenance?.downgraded).toBe(true);
+  } finally {
+    close();
+  }
 });

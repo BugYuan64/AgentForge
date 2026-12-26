@@ -491,7 +491,9 @@ export const StoryboardSchema = z
     monoFontAssetId: z.string().min(1).max(64).optional(),
     backgroundAudioAssetId: z.string().min(1).optional(),
     lyricsAssetId: z.string().min(1).max(64).optional(),
-    lyricStylePreset: z.enum(["paper_ticket", "karaoke_poster", "verse_clean"]).optional(),
+    lyricStylePreset: z
+      .enum(["paper_ticket", "karaoke_poster", "verse_clean", "cinema_letterbox"])
+      .optional(),
     backgroundAudioLoop: z.boolean().optional(),
     backgroundAudioVolume: z.number().min(0).max(2).optional(),
     backgroundAudioDuckingDb: z.number().min(-40).max(0).optional(),

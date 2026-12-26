@@ -1554,12 +1554,13 @@ function useProjectFont(
 
 const AutoKineticLyricsLayer: React.FC<{
   captionsUri?: string;
-  preset?: "paper_ticket" | "karaoke_poster" | "verse_clean";
+  preset?: "paper_ticket" | "karaoke_poster" | "verse_clean" | "cinema_letterbox";
   theme: ThemeTokens;
   fps: number;
   hiddenRanges?: ReadonlyArray<{ startFrame: number; endFrame: number }>;
 }> = ({ captionsUri, preset, theme, fps, hiddenRanges }) => {
   const frame = useCurrentFrame();
+  const { height } = useVideoConfig();
   const captions = useMemo(() => decodeCaptionPayload(captionsUri), [captionsUri]);
   if (captions.length === 0) return null;
   if (hiddenRanges?.some((r) => frame >= r.startFrame && frame < r.endFrame)) return null;
@@ -1568,6 +1569,51 @@ const AutoKineticLyricsLayer: React.FC<{
   if (!active?.text.trim()) return null;
   const startFrame = Math.floor((active.startMs / 1000) * fps);
   const endFrame = Math.max(startFrame + 1, Math.ceil((active.endMs / 1000) * fps));
+  if (preset === "cinema_letterbox") {
+    const scale = height / 1080;
+    const fadeIn = Math.min(1, Math.max(0, (frame - startFrame) / 4));
+    const fadeOut = Math.min(1, Math.max(0, (endFrame - frame) / 4));
+    const alpha = Math.min(fadeIn, fadeOut);
+    return (
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          zIndex: 35,
+          justifyContent: "flex-end",
+          alignItems: "center",
+        }}
+      >
+        <div
+          style={{
+            boxSizing: "border-box",
+            width: "100%",
+            height: Math.round(120 * scale),
+            backgroundColor: "#000000",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            paddingLeft: "6%",
+            paddingRight: "6%",
+          }}
+        >
+          <div
+            style={{
+              fontFamily: theme.fontDisplay,
+              fontSize: Math.round(38 * scale),
+              fontWeight: 600,
+              color: "#F6F2E9",
+              letterSpacing: "0.06em",
+              textAlign: "center",
+              opacity: alpha,
+              textShadow: "0 2px 6px rgba(0,0,0,0.85)",
+            }}
+          >
+            {active.text.trim()}
+          </div>
+        </div>
+      </AbsoluteFill>
+    );
+  }
   const mode = preset === "karaoke_poster" ? "drop" : "verse";
   const ticketStyle: React.CSSProperties =
     preset === "paper_ticket"

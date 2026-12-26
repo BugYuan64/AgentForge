@@ -29,7 +29,11 @@ import {
 import type { SkillStyleMode } from "../../skills/resolver.js";
 import { assembleWorkerBundle, type BundleAttachmentSpec } from "../shared/bundleAssembler.js";
 import { executePlatformRoleTask, type RoleAttemptExecutionResult } from "../shared/roleKernel.js";
-import { buildRoleStreamLogPath, emitRoleProgress } from "../shared/roleProgress.js";
+import {
+  buildRoleStreamLogPath,
+  emitRoleProgress,
+  startRoleHeartbeat,
+} from "../shared/roleProgress.js";
 import {
   defaultExpertSlotLock,
   type SingleInstanceSlotLock,
@@ -248,6 +252,19 @@ function checkApprovalInvariants(
   return undefined;
 }
 
+const VISUAL_REVIEW_STRUCTURED_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    verdict: { type: "string", enum: ["approve", "revise", "needs_brain_visual_review"] },
+    summary: { type: "string" },
+    issues: { type: "array", items: { type: "object", additionalProperties: true } },
+    styleFidelityFindings: { type: "array", items: { type: "string" } },
+    affectedTargetIds: { type: "array", items: { type: "string" } },
+  },
+  required: ["verdict", "summary"],
+  additionalProperties: true,
+};
+
 async function runMultimodalReviewerViaPlugin(options: {
   registry: RoleExecutorRegistry;
   executorId: string;
@@ -296,6 +313,7 @@ async function runMultimodalReviewerViaPlugin(options: {
       allowedTools: ["Read", "Write"],
       disallowedTools: ["Bash", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit"],
       allowedMcps: [],
+      ...(options.kind === "agy_cli" ? { jsonSchema: VISUAL_REVIEW_STRUCTURED_SCHEMA } : {}),
     },
     timeoutSec: options.timeoutSec,
     idleTimeoutSec: options.idleTimeoutSec,
@@ -878,24 +896,36 @@ export async function dispatchPlatformVisualReview(
             timeoutSec: attemptTimeoutSec,
             log: streamLogPath,
           });
-          const execRes = await runMultimodalReviewerViaPlugin({
-            registry,
-            executorId: target.executorId,
-            kind: candidateSlot.primaryKind,
-            binary: candidateSlot.primaryBinary,
-            extraArgs: candidateSlot.primaryExtraArgs,
-            passEnv: candidateSlot.primaryPassEnv,
-            apiBaseUrl: candidateSlot.primaryApiBaseUrl,
-            apiKeyEnv: candidateSlot.primaryApiKeyEnv,
-            workerDir: bundle.workerDir,
-            prompt,
-            imagePaths: attachments,
-            timeoutSec: attemptTimeoutSec,
-            idleTimeoutSec: options.idleTimeoutSec,
-            streamLogPath,
-            model: attemptModel,
-            effort: attemptEffort,
+          const stopHeartbeat = startRoleHeartbeat("visual_reviewer", {
+            domain: evidence.domain,
+            round: evidence.round,
+            attempt,
+            executor: target.executorId,
+            log: streamLogPath,
           });
+          let execRes: Awaited<ReturnType<typeof runMultimodalReviewerViaPlugin>>;
+          try {
+            execRes = await runMultimodalReviewerViaPlugin({
+              registry,
+              executorId: target.executorId,
+              kind: candidateSlot.primaryKind,
+              binary: candidateSlot.primaryBinary,
+              extraArgs: candidateSlot.primaryExtraArgs,
+              passEnv: candidateSlot.primaryPassEnv,
+              apiBaseUrl: candidateSlot.primaryApiBaseUrl,
+              apiKeyEnv: candidateSlot.primaryApiKeyEnv,
+              workerDir: bundle.workerDir,
+              prompt,
+              imagePaths: attachments,
+              timeoutSec: attemptTimeoutSec,
+              idleTimeoutSec: options.idleTimeoutSec ?? candidateSlot.idleTimeoutSec,
+              streamLogPath,
+              model: attemptModel,
+              effort: attemptEffort,
+            });
+          } finally {
+            stopHeartbeat();
+          }
           lastExec = execRes;
           attemptTrace.push({
             attempt,

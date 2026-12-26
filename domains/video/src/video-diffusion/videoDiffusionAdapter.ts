@@ -454,7 +454,9 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
 
     fs.mkdirSync(context.stagingDir, { recursive: true });
     const outputPath = path.join(context.stagingDir, params.outputFilename);
-    const durableTargetPath = path.join(diffusionDir, `${jobId}.mp4`);
+    const durableTargetPath =
+      (managedByExternalLedger ? ledger.get(jobId)?.targetOutputPath : undefined) ??
+      path.join(diffusionDir, `${jobId}.mp4`);
 
     if (!params.skipCache && !managedByExternalLedger) {
       const cached = ledger.findCachedCompleted(cacheKey);
@@ -572,6 +574,15 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
         referenceUrls: params.referenceUrls,
         outputPath,
         signal: context.signal,
+        onSubmitted: ({ providerJobId, workRef }) => {
+          baseRecord = ledger.upsert({
+            ...baseRecord,
+            status: "running",
+            providerJobId,
+            ...(workRef ? { workRef } : {}),
+            updatedAt: new Date().toISOString(),
+          });
+        },
       });
 
     let result: Awaited<ReturnType<typeof invokeProvider>>;
@@ -605,14 +616,16 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       if (context.signal.aborted) {
         ledger.markCancelled(jobId, "Cancelled during diffusion execution.");
       } else {
+        const latestRecord = ledger.get(jobId) ?? baseRecord;
         const genErr = error instanceof VideoGenExecutionError ? error : undefined;
         ledger.upsert({
-          ...baseRecord,
+          ...latestRecord,
           status:
-            genErr?.details.providerStatus === "queued" ||
-            genErr?.details.providerStatus === "running"
-              ? genErr.details.providerStatus
-              : "failed",
+            genErr?.details.providerStatus ??
+            (latestRecord.providerJobId &&
+            (latestRecord.status === "queued" || latestRecord.status === "running")
+              ? latestRecord.status
+              : "failed"),
           ...(genErr?.details.jobId ? { providerJobId: genErr.details.jobId } : {}),
           ...(genErr?.details.workRef ? { workRef: genErr.details.workRef } : {}),
           ...(genErr?.details.providerId ? { providerId: genErr.details.providerId } : {}),
@@ -733,7 +746,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
     const completedRecord = ledger.upsert({
       ...baseRecord,
       providerId: provider.id,
-      providerJobId: result.jobId,
+      providerJobId: result.jobId ?? baseRecord.providerJobId,
       model: resolvedModel,
       workRef: result.workRef ?? baseRecord.workRef,
       ...(resolvedSeed !== undefined ? { seed: resolvedSeed } : {}),

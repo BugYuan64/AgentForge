@@ -1,14 +1,23 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { PlatformModelingScorecardSchema } from "../../../../platform/contracts/index.js";
+import {
+  PlatformModelingScorecardSchema,
+  RoleProvenanceSummarySchema,
+} from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { defaultBrainGatePort } from "../../../../platform/roles/index.js";
 import { inspectGlbFile } from "./glbInspect.js";
-import { loadModelingReviewHistory, MODELING_REVIEW_HISTORY_REL } from "./modelingService.js";
+import {
+  loadModelingReviewHistory,
+  loadModelingRoleProvenance,
+  MODELING_REVIEW_HISTORY_REL,
+  MODELING_ROLE_PROVENANCE_REL,
+} from "./modelingService.js";
 
 export const ModelingReportArtifactRefSchema = z.object({
   relativePath: z.string().min(1),
@@ -28,8 +37,15 @@ export const ModelingReportPackageSchema = z.object({
     })
     .optional(),
   deliveryGateStatus: z
-    .enum(["tech_qc_failed", "pending_visual_review", "visual_review_failed", "delivery_approved"])
+    .enum([
+      "tech_qc_failed",
+      "pending_visual_review",
+      "visual_review_failed",
+      "delivery_approved",
+      "approved_with_role_bypass_warning",
+    ])
     .optional(),
+  roleProvenance: RoleProvenanceSummarySchema.optional(),
   schemaVersion: z.literal(1).default(1),
   reportId: z.string().min(1),
   projectId: z.string().min(1),
@@ -289,6 +305,17 @@ export function buildModelingReport(options: {
     };
   }
 
+  const roleProvenanceRef = addArtifactIfExists(
+    root,
+    MODELING_ROLE_PROVENANCE_REL,
+    "role_provenance",
+    seen,
+    artifacts,
+  );
+  const entries = roleProvenanceRef ? loadModelingRoleProvenance(root) : [];
+  const roleProvenance =
+    entries.length > 0 ? defaultBrainGatePort.summarizeRoleProvenance(entries) : undefined;
+
   let deliveryGateStatus: ModelingReportPackage["deliveryGateStatus"] = "pending_visual_review";
   if (qcState === "failed") {
     deliveryGateStatus = "tech_qc_failed";
@@ -302,6 +329,10 @@ export function buildModelingReport(options: {
     } else if (qcState === "passed" && latestReviewVerdict === "approve") {
       deliveryGateStatus = "delivery_approved";
     }
+  }
+
+  if (deliveryGateStatus === "delivery_approved" && roleProvenance?.downgraded) {
+    deliveryGateStatus = "approved_with_role_bypass_warning";
   }
 
   for (const extra of options.extraArtifactPaths ?? []) {
@@ -338,6 +369,7 @@ export function buildModelingReport(options: {
     glbInspections,
     visualReviews,
     ...(modelingScorecard ? { modelingScorecard } : {}),
+    ...(roleProvenance ? { roleProvenance } : {}),
     deliveryGateStatus,
     latestReviewVerdict,
     latestReviewRound: latestRaw?.round ?? latestRaw?.report?.round,
@@ -359,6 +391,13 @@ export function buildModelingReport(options: {
     `- **Delivery Gate**: \`${report.deliveryGateStatus}\``,
     ...(report.notes ? [`- **Notes**: ${escMd(report.notes)}`] : []),
     "",
+    ...(roleProvenance?.downgraded
+      ? [
+          "> [!CAUTION]",
+          `> **ROLE BYPASS DETECTED — DELIVERY REPORT DOWNGRADED** — ${escMd(roleProvenance.warningBanner ?? "")}`,
+          "",
+        ]
+      : []),
     "## Verified Artifacts",
     "",
     "| Kind | Relative Path | Bytes | SHA-256 |",
@@ -379,6 +418,32 @@ export function buildModelingReport(options: {
       "",
       `Minimum: ${card.minAxisScore} · Mean: ${card.meanScore.toFixed(2)} · Floor (≥ 6): ${card.passedFloor ? "passed" : "failed"}`,
     );
+  }
+
+  if (roleProvenance && roleProvenance.entries.length > 0) {
+    mdLines.push(
+      "",
+      "## Role Provenance",
+      "",
+      `- Total events: ${roleProvenance.totalEntries} · platform role: ${roleProvenance.platformRoleCount} · justified fallback: ${roleProvenance.justifiedFallbackCount} · unjustified bypass: ${roleProvenance.unjustifiedBypassCount}`,
+      "",
+      "| Role | Instance | Action | Authored by | Executor / Model | Run / Failed Run | Bypass status |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    );
+    for (const entry of roleProvenance.entries) {
+      const executorAndModel = [entry.executorId, entry.model].filter(Boolean).join(" / ");
+      const runIds = [entry.runId, entry.failedRunId].filter(Boolean).join(" / ");
+      const cells = [
+        entry.role,
+        entry.roleInstance ?? "—",
+        entry.action,
+        entry.authoredBy,
+        executorAndModel || "—",
+        runIds || "—",
+        entry.bypassSeverity,
+      ];
+      mdLines.push(`| ${cells.map(escMd).join(" | ")} |`);
+    }
   }
 
   const reportJsonPath = resolveContainedPlatformPath(root, `${reportDirRel}/report.json`);

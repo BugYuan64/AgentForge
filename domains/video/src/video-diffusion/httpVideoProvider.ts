@@ -41,6 +41,99 @@ const TERMINAL_SUCCEEDED_STATUSES = new Set(["succeeded", "completed", "done", "
 const QUEUED_STATUSES = new Set(["queued", "pending", "submitted"]);
 const RUNNING_STATUSES = new Set(["running", "in_progress", "processing"]);
 const ACTIVE_STATUSES = new Set([...QUEUED_STATUSES, ...RUNNING_STATUSES]);
+const PRE_RESPONSE_NETWORK_ERROR =
+  /\b(?:ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR_CONNECT_TIMEOUT)\b/i;
+const AMBIGUOUS_SUBMIT_ERROR = /\b(?:UND_ERR_HEADERS_TIMEOUT|AbortError|TimeoutError)\b/i;
+const TRANSIENT_GET_ERROR =
+  /\b(?:fetch failed|terminated|socket hang up|EPIPE|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|TimeoutError)\b/i;
+const TRANSIENT_HTTP_STATUSES = new Set([502, 503, 504]);
+
+export function formatFetchErrorWithCause(err: unknown): string {
+  const seen = new Set<unknown>();
+  const descriptions: string[] = [];
+  let current = err;
+  for (let depth = 0; depth <= 4 && current != null && !seen.has(current); depth++) {
+    seen.add(current);
+    const record = asRecord(current);
+    const message = pickString(record, ["message"]);
+    const name = pickString(record, ["name"]);
+    const details = [record?.code, record?.syscall, record?.hostname, record?.errno].flatMap(
+      (part) => {
+        if (typeof part !== "string" && typeof part !== "number") return [];
+        const detail = String(part).trim();
+        return detail && !message?.includes(detail) ? [detail] : [];
+      },
+    );
+    if (name && (!message || (name !== "Error" && name !== "TypeError"))) details.push(name);
+    if (message) details.push(message);
+    if (details.length > 0) descriptions.push(details.join(" "));
+    else if (!record) descriptions.push(String(current));
+    current = record?.cause;
+  }
+  const [message, ...causes] = descriptions;
+  return [message ?? String(err), ...causes.map((cause) => `[cause: ${cause}]`)].join(" ");
+}
+
+function isSafePreResponseNetworkError(err: unknown): boolean {
+  const formatted = formatFetchErrorWithCause(err);
+  return PRE_RESPONSE_NETWORK_ERROR.test(formatted) && !AMBIGUOUS_SUBMIT_ERROR.test(formatted);
+}
+
+async function fetchVideoGet<T>(
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+  read: (response: Response) => Promise<T>,
+): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      const response = await fetch(url, { method: "GET", headers, signal });
+      if (response.ok) return { ok: true, data: await read(response) };
+      if (attempt >= 2 || !TRANSIENT_HTTP_STATUSES.has(response.status)) {
+        return { ok: false, response };
+      }
+      await response.body?.cancel().catch(() => {});
+    } catch (err) {
+      const formatted = formatFetchErrorWithCause(err);
+      if (
+        attempt >= 2 ||
+        signal.aborted ||
+        /\bAbortError\b/i.test(formatted) ||
+        !(PRE_RESPONSE_NETWORK_ERROR.test(formatted) || TRANSIENT_GET_ERROR.test(formatted))
+      ) {
+        throw err;
+      }
+    }
+    await delay(400 * (attempt + 1), undefined, { signal });
+  }
+}
+
+function videoGetError(
+  err: unknown,
+  providerId: string,
+  jobId: string | undefined,
+  operation: "poll" | "download",
+): VideoGenExecutionError {
+  const message = formatFetchErrorWithCause(err);
+  const classified = classifyVideoProviderFailure({
+    errorMessage: message,
+    timedOut: AMBIGUOUS_SUBMIT_ERROR.test(message),
+    operationKind: operation === "poll" ? "poll" : "read",
+  });
+  return new VideoGenExecutionError(
+    `[${classified.code}] HTTP video ${operation} '${providerId}' failed: ${message}`,
+    {
+      providerId,
+      jobId,
+      errorCode: classified.code,
+      retryable: classified.retryableOnPoll,
+      retryableOnSubmit: false,
+      retryableOnPoll: classified.retryableOnPoll,
+      retryAfterSec: classified.retryAfterSec,
+    },
+  );
+}
 
 export function hasMp4OrVideoHeader(filePath: string): boolean {
   let fd: number | undefined;
@@ -149,6 +242,7 @@ function pickString(
 
 export function extractHttpVideoEnvelope(payload: unknown): {
   jobId?: string;
+  workRef?: string;
   status?: string;
   videoUrl?: string;
   b64Video?: string;
@@ -170,6 +264,9 @@ export function extractHttpVideoEnvelope(payload: unknown): {
   const jobId =
     pickString(root, ["id", "job_id", "jobId", "task_id", "taskId", "request_id"]) ??
     pickString(dataObj, ["id", "job_id", "jobId", "task_id", "taskId"]);
+  const workRef =
+    pickString(root, ["work_ref", "workRef", "work_id", "workId"]) ??
+    pickString(dataObj, ["work_ref", "workRef", "work_id", "workId"]);
 
   const rawStatus =
     pickString(root, ["status", "state"]) ??
@@ -238,6 +335,7 @@ export function extractHttpVideoEnvelope(payload: unknown): {
 
   return {
     jobId,
+    ...(workRef ? { workRef } : {}),
     status: rawStatus?.toLowerCase(),
     videoUrl: videoUrl && /^https?:\/\//i.test(videoUrl) ? videoUrl : undefined,
     b64Video,
@@ -516,12 +614,13 @@ async function downloadVideoToOutput(input: {
   const headers: Record<string, string> = input.sendAuth
     ? buildAuthHeaders(input.provider, input.apiKey)
     : {};
-  const res = await fetch(input.targetUrl, {
-    method: "GET",
-    headers,
-    signal: input.signal,
+  const downloaded = await fetchVideoGet(input.targetUrl, headers, input.signal, (res) =>
+    res.arrayBuffer(),
+  ).catch((err: unknown) => {
+    throw videoGetError(err, input.provider.id, input.jobId, "download");
   });
-  if (!res.ok) {
+  if (!downloaded.ok) {
+    const res = downloaded.response;
     const bodyText = await readSafeErrorText(res);
     const classified = classifyVideoProviderFailure({
       errorMessage: `HTTP ${res.status} downloading video: ${bodyText}`,
@@ -539,7 +638,7 @@ async function downloadVideoToOutput(input: {
       },
     );
   }
-  const bytes = Buffer.from(await res.arrayBuffer());
+  const bytes = Buffer.from(downloaded.data);
   await saveBinaryAndVerifyVideo(bytes, input.outputPath, input.provider.id, input.jobId);
 }
 
@@ -636,12 +735,22 @@ export function createHttpApiVideoProviderModule(
       const contentTemplate = provider.contentPathTemplate?.trim() || "/videos/{jobId}/content";
       const statusUrl = buildJobUrl(baseUrl, statusTemplate, jobId);
       const signal = combineSignals(provider.timeoutSec * 1000, opts?.signal);
-      const res = await fetch(statusUrl, {
-        method: "GET",
-        headers: buildAuthHeaders(provider, apiKey),
+      const polled = await fetchVideoGet(
+        statusUrl,
+        buildAuthHeaders(provider, apiKey),
         signal,
+        async (res): Promise<{ video: ArrayBuffer } | { payload: unknown }> => {
+          const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+          if (contentType.startsWith("video/") && outputPath) {
+            return { video: await res.arrayBuffer() };
+          }
+          return { payload: await res.json() };
+        },
+      ).catch((err: unknown) => {
+        throw videoGetError(err, provider.id, jobId, "poll");
       });
-      if (!res.ok) {
+      if (!polled.ok) {
+        const res = polled.response;
         const bodyText = await readSafeErrorText(res);
         const retryAfter = res.headers.get("retry-after");
         const classified = classifyVideoProviderFailure({
@@ -661,10 +770,9 @@ export function createHttpApiVideoProviderModule(
         );
       }
 
-      const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
-      if (contentType.startsWith("video/") && outputPath) {
+      if ("video" in polled.data && outputPath) {
         await saveBinaryAndVerifyVideo(
-          Buffer.from(await res.arrayBuffer()),
+          Buffer.from(polled.data.video),
           outputPath,
           provider.id,
           jobId,
@@ -677,7 +785,7 @@ export function createHttpApiVideoProviderModule(
         };
       }
 
-      const payload = await res.json();
+      const payload = "payload" in polled.data ? polled.data.payload : undefined;
       const envMeta = extractHttpVideoEnvelope(payload);
       const rawStatus = envMeta.status ?? "";
       if (TERMINAL_FAILED_STATUSES.has(rawStatus)) {
@@ -731,6 +839,7 @@ export function createHttpApiVideoProviderModule(
           jobId: envMeta.jobId ?? jobId,
           status: "succeeded",
           outputPath,
+          ...(envMeta.workRef ? { workRef: envMeta.workRef } : {}),
           ...(envMeta.videoUrl ? { videoUrl: envMeta.videoUrl } : {}),
           ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
           ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
@@ -751,6 +860,7 @@ export function createHttpApiVideoProviderModule(
         providerId: provider.id,
         jobId: envMeta.jobId ?? jobId,
         status,
+        ...(envMeta.workRef ? { workRef: envMeta.workRef } : {}),
         ...(envMeta.videoUrl ? { videoUrl: envMeta.videoUrl } : {}),
         ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
         ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
@@ -769,52 +879,55 @@ export function createHttpApiVideoProviderModule(
       const submitSignal = combineSignals(Math.min(timeoutMs, 120_000), input.signal);
 
       let response: Response;
-      let multipartCleanup: (() => void) | undefined;
+      const multipart =
+        provider.requestFormat === "multipart"
+          ? buildHttpVideoMultipartFormData(provider, input, model)
+          : undefined;
+      const headers = buildAuthHeaders(provider, apiKey);
       try {
-        if (provider.requestFormat === "multipart") {
-          const mp = buildHttpVideoMultipartFormData(provider, input, model);
-          multipartCleanup = mp.cleanup;
-          response = await fetch(submitUrl, {
-            method: "POST",
-            headers: buildAuthHeaders(provider, apiKey),
-            body: mp.formData,
-            signal: submitSignal,
-          });
-        } else {
-          const body = buildHttpVideoRequestPayload(provider, input, model);
-          response = await fetch(submitUrl, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              ...buildAuthHeaders(provider, apiKey),
-            },
-            body: JSON.stringify(body),
-            signal: submitSignal,
-          });
+        const body =
+          multipart?.formData ??
+          JSON.stringify(buildHttpVideoRequestPayload(provider, input, model));
+        if (!multipart) headers["Content-Type"] = "application/json";
+        for (let attempt = 0; ; attempt++) {
+          submitSignal.throwIfAborted();
+          try {
+            response = await fetch(submitUrl, {
+              method: "POST",
+              headers,
+              body,
+              signal: submitSignal,
+            });
+            break;
+          } catch (err) {
+            if (attempt >= 1 || submitSignal.aborted || !isSafePreResponseNetworkError(err)) {
+              throw err;
+            }
+          }
+          await delay(400, undefined, { signal: submitSignal });
         }
       } catch (err) {
-        const timedOut =
-          (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) ||
-          submitSignal.aborted;
+        const message = formatFetchErrorWithCause(err);
+        const timedOut = submitSignal.aborted || AMBIGUOUS_SUBMIT_ERROR.test(message);
         const classified = classifyVideoProviderFailure({
-          errorMessage: err instanceof Error ? err.message : String(err),
+          errorMessage: message,
           timedOut,
           operationKind: "submit",
         });
         throw new VideoGenExecutionError(
-          `[${classified.code}] HTTP video submit '${provider.id}' failed: ${classified.summary}`,
+          `[${classified.code}] HTTP video submit '${provider.id}' failed: ${message}`,
           {
             providerId: provider.id,
             errorCode: classified.code,
             retryable: false,
             retryableOnSubmit: false,
             retryableOnPoll: classified.retryableOnPoll,
-            needsReconcile: timedOut,
+            needsReconcile: timedOut || !isSafePreResponseNetworkError(err),
             retryAfterSec: classified.retryAfterSec,
           },
         );
       } finally {
-        multipartCleanup?.();
+        multipart?.cleanup();
       }
 
       if (!response.ok) {
@@ -857,6 +970,32 @@ export function createHttpApiVideoProviderModule(
       const envMeta = extractHttpVideoEnvelope(payload);
       const downloadSignal = combineSignals(timeoutMs, input.signal);
 
+      if (!envMeta.jobId && !envMeta.b64Video && !envMeta.videoUrl) {
+        throw new VideoGenExecutionError(
+          `HTTP video provider '${provider.id}' returned neither video URL/bytes nor a job id.`,
+          { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
+        );
+      }
+
+      if (envMeta.status && TERMINAL_FAILED_STATUSES.has(envMeta.status)) {
+        throw new VideoGenExecutionError(
+          `HTTP video provider '${provider.id}' job '${envMeta.jobId ?? "unknown"}' failed: ${envMeta.errorMessage ?? envMeta.status}`,
+          {
+            providerId: provider.id,
+            jobId: envMeta.jobId,
+            providerStatus: "failed",
+            errorCode: "PROVIDER_ERROR",
+            retryable: false,
+          },
+        );
+      }
+      if (envMeta.jobId) {
+        input.onSubmitted?.({
+          providerJobId: envMeta.jobId,
+          ...(envMeta.workRef ? { workRef: envMeta.workRef } : {}),
+        });
+      }
+
       if (envMeta.b64Video) {
         await saveBinaryAndVerifyVideo(
           Buffer.from(envMeta.b64Video, "base64"),
@@ -870,6 +1009,7 @@ export function createHttpApiVideoProviderModule(
           status: "succeeded",
           outputPath: input.outputPath,
           ...(envMeta.jobId ? { jobId: envMeta.jobId } : {}),
+          ...(envMeta.workRef ? { workRef: envMeta.workRef } : {}),
           ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
         };
       }
@@ -890,6 +1030,7 @@ export function createHttpApiVideoProviderModule(
           outputPath: input.outputPath,
           videoUrl: envMeta.videoUrl,
           ...(envMeta.jobId ? { jobId: envMeta.jobId } : {}),
+          ...(envMeta.workRef ? { workRef: envMeta.workRef } : {}),
           ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
         };
       }
@@ -898,18 +1039,6 @@ export function createHttpApiVideoProviderModule(
         throw new VideoGenExecutionError(
           `HTTP video provider '${provider.id}' returned neither video URL/bytes nor a job id.`,
           { providerId: provider.id, errorCode: "PROVIDER_ERROR", retryable: false },
-        );
-      }
-
-      if (envMeta.status && TERMINAL_FAILED_STATUSES.has(envMeta.status)) {
-        throw new VideoGenExecutionError(
-          `HTTP video provider '${provider.id}' job '${envMeta.jobId}' failed: ${envMeta.errorMessage ?? envMeta.status}`,
-          {
-            providerId: provider.id,
-            jobId: envMeta.jobId,
-            errorCode: "PROVIDER_ERROR",
-            retryable: false,
-          },
         );
       }
 
@@ -926,6 +1055,7 @@ export function createHttpApiVideoProviderModule(
           status:
             envMeta.status === "running" || envMeta.status === "in_progress" ? "running" : "queued",
           outputPath: input.outputPath,
+          ...(envMeta.workRef ? { workRef: envMeta.workRef } : {}),
           ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
           ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
           ...(serverIgnoredFirstFrameInitial
@@ -966,6 +1096,7 @@ export function createHttpApiVideoProviderModule(
             {
               providerId: provider.id,
               jobId: envMeta.jobId,
+              providerStatus: "failed",
               errorCode: "PROVIDER_ERROR",
               retryable: false,
             },

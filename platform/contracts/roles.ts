@@ -343,6 +343,7 @@ export interface WorkerBatchTaskInput {
   toolDriverIds?: string[];
   skillSearchRoots?: string[];
   timeoutSec?: number;
+  idleTimeoutSec?: number;
   metadata?: Record<string, unknown>;
 }
 

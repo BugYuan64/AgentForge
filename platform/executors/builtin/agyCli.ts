@@ -292,8 +292,20 @@ export const agyCliExecutorPlugin: RoleExecutorPlugin = {
     const model = normalizeExecutorModel(req.model ?? req.def.currentModel ?? req.def.model);
     const effort =
       normalizeExecutorEffort(req.effort ?? req.def.currentEffort ?? req.def.effort) ?? "max";
+    let jsonSchemaPath: string | undefined;
+    if (req.jsonSchema && typeof req.jsonSchema === "object") {
+      fs.mkdirSync(req.workDir, { recursive: true });
+      jsonSchemaPath = path.join(req.workDir, "agy-output-schema.json");
+      fs.writeFileSync(jsonSchemaPath, JSON.stringify(req.jsonSchema, null, 2), "utf8");
+    }
     const iso = buildAgyIsolationSettings(
-      { model, effort, sandbox: req.sandbox, extraArgs: req.def.extraArgs },
+      {
+        model,
+        effort,
+        sandbox: req.sandbox,
+        extraArgs: req.def.extraArgs,
+        jsonSchemaPath,
+      },
       { modelHasEmbeddedEffort: agyModelHasEmbeddedEffort(model) },
     );
     return {

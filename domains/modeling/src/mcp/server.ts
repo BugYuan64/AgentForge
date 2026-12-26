@@ -109,8 +109,11 @@ import {
   inspectBlenderModelInfoViaDriver,
   invokeScultaViaDriver,
   loadModelingReviewHistory,
+  loadModelingRoleProvenance,
+  recordModelingRoleProvenance,
   renderSceneViaDriver,
   renderTurntableViaDriver,
+  resolveReadyModelingRoleExecutors,
   submitModelingReview,
   updateModelingProjectState,
   verifyBlenderScriptViaDriver,
@@ -768,12 +771,56 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             ...(args.bundle as Record<string, unknown>),
             domain: "modeling",
           });
+          const directorState = resolveReadyModelingRoleExecutors(
+            repoRoot,
+            "director",
+            workerConfigPath,
+          );
+          const rawBundle =
+            args.bundle && typeof args.bundle === "object" && !Array.isArray(args.bundle)
+              ? (args.bundle as Record<string, unknown>)
+              : {};
+          const directorRunId =
+            typeof args.directorRunId === "string" && args.directorRunId.trim()
+              ? args.directorRunId.trim()
+              : typeof rawBundle.directorRunId === "string" && rawBundle.directorRunId.trim()
+                ? rawBundle.directorRunId.trim()
+                : undefined;
+          const failedRunId =
+            typeof args.failedRunId === "string" && args.failedRunId.trim()
+              ? args.failedRunId.trim()
+              : typeof rawBundle.failedRunId === "string" && rawBundle.failedRunId.trim()
+                ? rawBundle.failedRunId.trim()
+                : undefined;
+          const bypassReason =
+            typeof args.bypassRoleReason === "string" && args.bypassRoleReason.trim()
+              ? args.bypassRoleReason.trim()
+              : typeof rawBundle.bypassRoleReason === "string" && rawBundle.bypassRoleReason.trim()
+                ? rawBundle.bypassRoleReason.trim()
+                : undefined;
+          const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+            role: "director",
+            roleInstance: "modeling_lead",
+            action: "modeling_ideation(save)",
+            roleEnabled: directorState.enabled,
+            readyExecutorIds: directorState.readyExecutorIds,
+            usedPlatformRole: Boolean(directorRunId),
+            runId: directorRunId,
+            failedRunId,
+            bypassReason,
+          });
           const record = store.saveProposalBundle({
             id: typeof args.bundleId === "string" ? args.bundleId : undefined,
             projectId: String(args.projectId ?? "modeling-default"),
             title: typeof args.title === "string" ? args.title : undefined,
             bundle,
+            directorRunId,
+            roleProvenance: gateRes.provenance,
           });
+          const optSaveProjectDir = resolveOptionalProjectDir(args);
+          if (optSaveProjectDir) {
+            recordModelingRoleProvenance(optSaveProjectDir, gateRes.provenance);
+          }
           const roleExecutionRoster = buildRoleExecutionRoster({
             repoRoot,
             configPath: explicitCustomConfigPath,
@@ -785,6 +832,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           return {
             data: {
               ...record,
+              roleProvenance: gateRes.provenance,
+              ...(gateRes.advisory ? { roleDispatchAdvisory: gateRes.advisory } : {}),
               roleExecutionRoster,
               proposalGate: {
                 status: gate.status,
@@ -850,6 +899,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           const directorResult = await defaultDirectorRolePort.dispatch({
             repoRoot,
             dataRoot,
+            configPath: workerConfigPath,
             projectId,
             domain: "modeling",
             mode: directorMode,
@@ -881,6 +931,30 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             ],
             dryRun: args.dryRun === true,
           });
+          const directorRunId =
+            directorResult.mode === "executed"
+              ? path.basename(directorResult.isolatedWorkDir)
+              : undefined;
+          const roleProvenance =
+            directorResult.mode === "executed"
+              ? defaultBrainGatePort.evaluateRoleDispatchGate({
+                  role: "director",
+                  roleInstance: directorResult.roleInstance ?? "modeling_lead",
+                  action: `modeling_ideation(dispatch_director:${directorMode})`,
+                  roleEnabled: true,
+                  readyExecutorIds: directorResult.selectedExecutorId
+                    ? [directorResult.selectedExecutorId]
+                    : [],
+                  usedPlatformRole: true,
+                  executorId: directorResult.selectedExecutorId,
+                  model: directorResult.effectiveModel,
+                  runId: directorRunId,
+                }).provenance
+              : undefined;
+          const optDirProjectDir = resolveOptionalProjectDir(args);
+          if (roleProvenance && optDirProjectDir) {
+            recordModelingRoleProvenance(optDirProjectDir, roleProvenance);
+          }
           let savedBundle: ReturnType<typeof store.saveProposalBundle> | undefined;
           if (
             directorMode === "ideation" &&
@@ -892,6 +966,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               projectId,
               title: typeof args.title === "string" ? args.title : undefined,
               bundle: directorResult.proposals,
+              directorRunId,
+              roleProvenance,
             });
           }
           const gate =
@@ -904,6 +980,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           return {
             data: {
               ...directorResult,
+              ...(roleProvenance ? { roleProvenance } : {}),
               ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
               ...(gate
                 ? {
@@ -1049,6 +1126,36 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               ? stagedInspection
               : inspectGlbFile(finalPath);
           const { sha256, size } = sha256FileStream(finalPath);
+          const optGlbProjectDir = resolveOptionalProjectDir(args);
+          let roleGateRes:
+            | ReturnType<typeof defaultBrainGatePort.evaluateRoleDispatchGate>
+            | undefined;
+          if (
+            optGlbProjectDir &&
+            (typeof args.bpyScript === "string" || typeof args.scultaScript === "string")
+          ) {
+            const workerSlot =
+              typeof args.scultaScript === "string"
+                ? "modeling_sculta_coder"
+                : "blender_scene_coder";
+            const workerState = resolveReadyModelingRoleExecutors(
+              repoRoot,
+              workerSlot,
+              workerConfigPath,
+            );
+            roleGateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+              role: "worker",
+              roleInstance: workerSlot,
+              action: "generate_glb(direct_script)",
+              roleEnabled: workerState.enabled,
+              readyExecutorIds: workerState.readyExecutorIds,
+              usedPlatformRole: false,
+              failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
+              bypassReason:
+                typeof args.bypassRoleReason === "string" ? args.bypassRoleReason : undefined,
+            });
+            recordModelingRoleProvenance(optGlbProjectDir, roleGateRes.provenance);
+          }
           return {
             data: {
               outputPath: finalPath,
@@ -1057,6 +1164,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               size,
               inspection,
               logs: res.logs,
+              ...(roleGateRes
+                ? {
+                    roleProvenance: roleGateRes.provenance,
+                    ...(roleGateRes.advisory ? { roleDispatchAdvisory: roleGateRes.advisory } : {}),
+                  }
+                : {}),
             },
           };
         } finally {
@@ -1083,6 +1196,25 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             stageOnDryRun: batch.stageOnDryRun,
             outputDir,
           });
+          const optScultaProjectDir = resolveOptionalProjectDir(args);
+          if (optScultaProjectDir && batch.dryRun !== true) {
+            for (const item of data.results) {
+              recordModelingRoleProvenance(
+                optScultaProjectDir,
+                defaultBrainGatePort.evaluateRoleDispatchGate({
+                  role: "worker",
+                  roleInstance: "modeling_sculta_coder",
+                  action: "sculta_session(author_batch)",
+                  roleEnabled: true,
+                  readyExecutorIds: item.executorId ? [item.executorId] : [],
+                  usedPlatformRole: true,
+                  executorId: item.executorId,
+                  model: item.model,
+                  runId: path.basename(item.workerDir),
+                }).provenance,
+              );
+            }
+          }
           return { data };
         }
         if (action === "list_tools") {
@@ -1178,6 +1310,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           const result = await dispatchModelingVisualReview({
             repoRoot,
             dataRoot,
+            configPath: workerConfigPath,
             projectId: String(args.projectId ?? "modeling-default"),
             projectDir: resolveOptionalProjectDir(args),
             compiledSpecPath:
@@ -1258,6 +1391,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           const rawRound = rev.round ?? args.round;
           const rawExec = rev.reviewerExecutor ?? args.reviewerExecutor;
           const rawFallback = rev.fallbackReason ?? args.fallbackReason;
+          const rawBypass = rev.bypassReason ?? rev.bypassRoleReason ?? rawFallback;
+          const rawFailedRun = rev.failedRunId ?? args.failedRunId;
           const submitted = submitModelingReview({
             projectDir,
             projectId,
@@ -1278,7 +1413,29 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             reviewerExecutor: typeof rawExec === "string" ? rawExec : undefined,
             fallbackReason: typeof rawFallback === "string" ? rawFallback : undefined,
           });
-          return { data: submitted };
+          const reviewerState = resolveReadyModelingRoleExecutors(
+            repoRoot,
+            "visual_reviewer",
+            workerConfigPath,
+          );
+          const reviewGate = defaultBrainGatePort.evaluateRoleDispatchGate({
+            role: "visual_reviewer",
+            roleInstance: "modeling_lookdev_critic",
+            action: "inspect_glb(submit_review)",
+            roleEnabled: reviewerState.enabled,
+            readyExecutorIds: reviewerState.readyExecutorIds,
+            usedPlatformRole: false,
+            failedRunId: typeof rawFailedRun === "string" ? rawFailedRun : undefined,
+            bypassReason: typeof rawBypass === "string" ? rawBypass : undefined,
+          });
+          recordModelingRoleProvenance(projectDir, reviewGate.provenance);
+          return {
+            data: {
+              ...submitted,
+              roleProvenance: reviewGate.provenance,
+              ...(reviewGate.advisory ? { roleDispatchAdvisory: reviewGate.advisory } : {}),
+            },
+          };
         }
         if (action === "verify_html_webgl") {
           const opts =
@@ -1549,6 +1706,19 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               outputPaths: result.deliveredFiles ?? (result.scriptPath ? [result.scriptPath] : []),
               ...(result.error ? { error: result.error } : {}),
             });
+            recordModelingRoleProvenance(
+              optProjectDir,
+              defaultBrainGatePort.evaluateRoleDispatchGate({
+                role: "worker",
+                roleInstance: "blender_scene_coder",
+                action: "render_studio_still(author_scene)",
+                roleEnabled: true,
+                readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
+                usedPlatformRole: true,
+                executorId: result.selectedExecutorId,
+                runId: path.basename(result.isolatedWorkDir),
+              }).provenance,
+            );
           }
           return {
             data: result,
@@ -1658,6 +1828,19 @@ export function createModelingHandlers(options: ModelingServerOptions) {
                 outputPaths: item.deliveredFiles ?? (item.scriptPath ? [item.scriptPath] : []),
                 ...(item.error ? { error: item.error } : {}),
               });
+              recordModelingRoleProvenance(
+                optBatchProjectDir,
+                defaultBrainGatePort.evaluateRoleDispatchGate({
+                  role: "worker",
+                  roleInstance: "blender_scene_coder",
+                  action: "render_studio_still(author_batch)",
+                  roleEnabled: true,
+                  readyExecutorIds: item.selectedExecutorId ? [item.selectedExecutorId] : [],
+                  usedPlatformRole: true,
+                  executorId: item.selectedExecutorId,
+                  runId: path.basename(item.isolatedWorkDir),
+                }).provenance,
+              );
             }
           }
           const firstSmokeFrame = batch.results.find((r) => r.smoke?.renderedFrames?.[0])?.smoke
@@ -1723,6 +1906,49 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             dryRun: args.dryRun === true,
             stageOnDryRun: (scOpts.stageOnDryRun ?? args.stageOnDryRun) === true,
           });
+          const optShowcaseProjectDir = resolveOptionalProjectDir(args);
+          if (optShowcaseProjectDir && args.dryRun !== true) {
+            const ledger = new ModelingJobLedger(optShowcaseProjectDir);
+            for (const item of batch.results) {
+              const job = ledger.createJob({
+                track: "3d_scene_env",
+                providerId: `worker:${item.executorId}`,
+                stage: "draft",
+                status: "running",
+                sceneId: item.taskId,
+                cacheKey: computeModelingCacheKey({
+                  action: "author_html_showcase",
+                  taskId: item.taskId,
+                  outputDir: path.join(outDir, "showcase"),
+                }),
+                metadata: {
+                  action: "author_html_showcase",
+                  executorId: item.executorId,
+                  entryScriptPath: item.entryScriptPath,
+                },
+              });
+              ledger.updateJob(job.jobId, {
+                status: item.ok ? "completed" : "failed",
+                outputPaths:
+                  item.deliveredFiles ?? (item.entryScriptPath ? [item.entryScriptPath] : []),
+                ...(item.error ? { error: item.error } : {}),
+              });
+              recordModelingRoleProvenance(
+                optShowcaseProjectDir,
+                defaultBrainGatePort.evaluateRoleDispatchGate({
+                  role: "worker",
+                  roleInstance: "modeling_html_showcase_coder",
+                  action: "render_studio_still(author_html_showcase)",
+                  roleEnabled: true,
+                  readyExecutorIds: item.executorId ? [item.executorId] : [],
+                  usedPlatformRole: true,
+                  executorId: item.executorId,
+                  model: item.model,
+                  runId: path.basename(item.workerDir),
+                }).provenance,
+              );
+            }
+          }
           return { data: batch };
         }
         if (action === "build_html_showcase") {
@@ -2180,6 +2406,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           } catch {
             latestReport = undefined;
           }
+          const provenanceEntries = loadModelingRoleProvenance(projectDir);
           return {
             data: {
               projectDir,
@@ -2189,6 +2416,11 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               latestQc,
               latestReport,
               visualReviews: loadModelingReviewHistory(projectDir),
+              ...(provenanceEntries.length > 0
+                ? {
+                    roleProvenance: defaultBrainGatePort.summarizeRoleProvenance(provenanceEntries),
+                  }
+                : {}),
               previewReceipt: verifyModelingPreviewReceipt(projectDir),
             },
           };

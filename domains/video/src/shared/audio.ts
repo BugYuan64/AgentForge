@@ -886,7 +886,11 @@ export function parseSrtToCaptions(srtText: string): CaptionEntry[] {
   return parseWebVttToCaptions(srtText.replace(/^\uFEFF/, ""));
 }
 
-export function parseLrcToCaptions(lrcText: string, totalDurationSec?: number): CaptionEntry[] {
+export function parseLrcToCaptions(
+  lrcText: string,
+  totalDurationSec?: number,
+  options?: { maxLineDurationMs?: number },
+): CaptionEntry[] {
   const cleaned = lrcText.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   let offsetMs = 0;
   const timedLines: Array<{ startMs: number; text: string }> = [];
@@ -945,7 +949,14 @@ export function parseLrcToCaptions(lrcText: string, totalDurationSec?: number): 
         : maxEndMs !== undefined && maxEndMs > current.startMs
           ? Math.min(maxEndMs, current.startMs + 4000)
           : current.startMs + 3500;
-    const endMs = Math.max(current.startMs + 100, fallbackEnd);
+    const uncappedEnd = Math.max(current.startMs + 100, fallbackEnd);
+    const maxCap =
+      options?.maxLineDurationMs !== undefined &&
+      Number.isFinite(options.maxLineDurationMs) &&
+      options.maxLineDurationMs > 0
+        ? Math.max(current.startMs + 100, current.startMs + Math.round(options.maxLineDurationMs))
+        : undefined;
+    const endMs = maxCap !== undefined ? Math.min(uncappedEnd, maxCap) : uncappedEnd;
     captions.push({
       text: captions.length > 0 ? ` ${current.text}` : current.text,
       startMs: current.startMs,
@@ -965,6 +976,7 @@ export function importLyricCaptionsAsset(
     format?: "auto" | "lrc" | "srt" | "vtt";
     assetId?: string;
     durationSec?: number;
+    maxLineDurationMs?: number;
     applyToStoryboard?: boolean;
     snapToBeats?: boolean;
     beatFrames?: number[];
@@ -1002,7 +1014,9 @@ export function importLyricCaptionsAsset(
 
   const captions =
     detectedFormat === "lrc"
-      ? parseLrcToCaptions(rawText, options?.durationSec)
+      ? parseLrcToCaptions(rawText, options?.durationSec, {
+          maxLineDurationMs: options?.maxLineDurationMs,
+        })
       : detectedFormat === "srt"
         ? parseSrtToCaptions(rawText)
         : parseWebVttToCaptions(rawText);

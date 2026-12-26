@@ -93,6 +93,7 @@ export const RegistryRoleBindingSchema = z.object({
   requiresMultimodal: z.boolean().optional(),
   heterogeneousPolicy: z.enum(["warn_same_family", "strict_heterogeneous"]).optional(),
   timeoutSec: z.number().int().min(10).max(900).default(180),
+  idleTimeoutSec: z.number().int().min(0).max(900).optional(),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
   mcps: z.array(z.string().min(1)).default([]),

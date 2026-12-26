@@ -38,7 +38,11 @@ import {
 import type { SkillStyleMode } from "../../skills/resolver.js";
 import { assembleWorkerBundle } from "../shared/bundleAssembler.js";
 import { executePlatformRoleTask, type RoleAttemptExecutionResult } from "../shared/roleKernel.js";
-import { buildRoleStreamLogPath, emitRoleProgress } from "../shared/roleProgress.js";
+import {
+  buildRoleStreamLogPath,
+  emitRoleProgress,
+  startRoleHeartbeat,
+} from "../shared/roleProgress.js";
 import {
   defaultExpertSlotLock,
   type SingleInstanceSlotLock,
@@ -1085,24 +1089,36 @@ export async function dispatchPlatformDirector(
             timeoutSec: attemptTimeoutSec,
             log: streamLogPath,
           });
-          const execRes = await runViaUnifiedExecutor({
-            registry,
-            executorId: target.executorId,
-            kind: candidateSlot.primaryKind,
-            binary: candidateSlot.primaryBinary,
-            extraArgs: candidateSlot.primaryExtraArgs,
-            passEnv: candidateSlot.primaryPassEnv,
-            apiBaseUrl: candidateSlot.primaryApiBaseUrl,
-            apiKeyEnv: candidateSlot.primaryApiKeyEnv,
-            workerDir: bundle.workerDir,
-            prompt,
-            timeoutSec: attemptTimeoutSec,
-            idleTimeoutSec: options.idleTimeoutSec,
-            streamLogPath,
-            model: attemptModel,
-            effort: attemptEffort,
-            attachments,
+          const stopHeartbeat = startRoleHeartbeat("director", {
+            domain,
+            mode,
+            attempt,
+            executor: target.executorId,
+            log: streamLogPath,
           });
+          let execRes: Awaited<ReturnType<typeof runViaUnifiedExecutor>>;
+          try {
+            execRes = await runViaUnifiedExecutor({
+              registry,
+              executorId: target.executorId,
+              kind: candidateSlot.primaryKind,
+              binary: candidateSlot.primaryBinary,
+              extraArgs: candidateSlot.primaryExtraArgs,
+              passEnv: candidateSlot.primaryPassEnv,
+              apiBaseUrl: candidateSlot.primaryApiBaseUrl,
+              apiKeyEnv: candidateSlot.primaryApiKeyEnv,
+              workerDir: bundle.workerDir,
+              prompt,
+              timeoutSec: attemptTimeoutSec,
+              idleTimeoutSec: options.idleTimeoutSec ?? candidateSlot.idleTimeoutSec,
+              streamLogPath,
+              model: attemptModel,
+              effort: attemptEffort,
+              attachments,
+            });
+          } finally {
+            stopHeartbeat();
+          }
           lastExec = execRes;
           attemptTrace.push({
             attempt,

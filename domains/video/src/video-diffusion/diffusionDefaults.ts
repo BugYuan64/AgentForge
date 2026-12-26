@@ -462,10 +462,31 @@ export function buildDiffusionProviderRoster(options: {
   providers: readonly VideoProviderPlugin[];
   defaultsPath?: string;
   env?: NodeJS.ProcessEnv;
+  accountStatusByProvider?: Record<
+    string,
+    { credits?: number; status?: "ready" | "exhausted" | "unknown" }
+  >;
 }): DiffusionProviderRoster {
   const storePath = resolveDiffusionDefaultsPath(options.dataRoot, options.defaultsPath);
   const defaults = readDiffusionDefaults(options.dataRoot, options.defaultsPath);
-  const selected = selectDefaultVideoProvider(options.providers, defaults);
+  const accounts = new Map(
+    Object.entries(options.accountStatusByProvider ?? {}).map(([providerId, account]) => [
+      providerId,
+      {
+        accountStatus:
+          account.credits !== undefined && account.credits <= 0
+            ? ("exhausted" as const)
+            : (account.status ?? "ready"),
+        ...(account.credits !== undefined ? { credits: account.credits } : {}),
+      },
+    ]),
+  );
+  const selected = selectDefaultVideoProvider(
+    options.providers.filter(
+      (provider) => accounts.get(provider.id)?.accountStatus !== "exhausted",
+    ),
+    defaults,
+  );
 
   const summaries: DiffusionRosterProviderSummary[] = options.providers.map((provider) => {
     const entry = defaults.videoProviders[provider.id];
@@ -481,6 +502,7 @@ export function buildDiffusionProviderRoster(options: {
       enabled: isProviderCurrentlyEnabled(provider),
       isDefault: provider.isDefault,
       isActiveDefault: selected.provider?.id === provider.id,
+      ...accounts.get(provider.id),
       modes: [...provider.modes],
       ...(provider.supportedResolutions
         ? { supportedResolutions: [...provider.supportedResolutions] }

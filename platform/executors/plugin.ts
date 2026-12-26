@@ -36,6 +36,7 @@ export interface RoleExecutorLaunchRequest {
   allowedTools?: string[];
   mcpConfigPath?: string;
   claudeEmptyTools?: boolean;
+  jsonSchema?: Record<string, unknown>;
   extraEnv?: Record<string, string>;
 }
 

@@ -5,7 +5,7 @@ import {
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
 } from "../../../../../platform/roles/index.js";
-import { VisualReviewReportSchema } from "../../shared/contracts/index.js";
+import { totalStoryboardFrames, VisualReviewReportSchema } from "../../shared/contracts/index.js";
 import { shortId } from "../../shared/hash.js";
 import { resolveContainedPath } from "../../shared/paths.js";
 import { runBatchRender } from "../../video-code/batch.js";
@@ -75,6 +75,7 @@ export function createRenderAndQcHandlers(
         const opts = {
           repoRoot,
           scale: typeof args.scale === "number" ? args.scale : undefined,
+          concurrency: typeof args.concurrency === "number" ? args.concurrency : undefined,
           ensureAudioTrack:
             typeof args.ensureAudioTrack === "boolean" ? args.ensureAudioTrack : undefined,
           codec: typeof args.codec === "string" ? (args.codec as any) : undefined,
@@ -96,8 +97,24 @@ export function createRenderAndQcHandlers(
                 ? args.segmented
                 : undefined,
         };
-        if (args.async === true) {
-          return { data: { async: true, job: renderer.startFinalRenderJob(projectId, opts) } };
+        const totalFrames = workspace.projectExists(projectId)
+          ? totalStoryboardFrames(workspace.loadProject(projectId).storyboard)
+          : 0;
+        const autoSwitchedToAsync = args.async === undefined && totalFrames > 1800;
+        if (args.async === true || autoSwitchedToAsync) {
+          return {
+            data: {
+              async: true,
+              ...(autoSwitchedToAsync
+                ? {
+                    autoSwitchedToAsync: true,
+                    totalFrames,
+                    reason: `Long-form storyboard (${totalFrames} frames > 1800) automatically switched to async rendering to avoid gateway timeouts. Pass async=false explicitly to force synchronous rendering.`,
+                  }
+                : {}),
+              job: renderer.startFinalRenderJob(projectId, opts),
+            },
+          };
         }
         return { data: await renderer.renderFinal(projectId, opts) };
       }
