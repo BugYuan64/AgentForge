@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import {
   DomainPluginRegistryFileSchema,
   loadDomainPluginConfig,
@@ -24,8 +24,11 @@ import {
   evaluateProposalBundleRichness,
   GamePromptSpecSchema,
   MetaPromptBriefSchema,
+  PlatformGameScorecardSchema,
   PlatformSlotRoleSchema,
   PlatformVisualEvidenceBundleSchema,
+  PlatformVisualReviewIssueSchema,
+  PlatformVisualReviewVerdictSchema,
   ProjectBibleSchema,
   WorkerAllocationSlotSchema,
 } from "../../../../platform/contracts/index.js";
@@ -37,7 +40,10 @@ import {
   resolveDomainOutputRoot,
 } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
-import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
+import {
+  bindDomainToolsToMcpServer,
+  type DomainToolSpec,
+} from "../../../../platform/mcp/domainCliRunner.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   buildMetaPromptExpansionContract,
@@ -112,6 +118,21 @@ export interface GameToolOutcome {
   inlineImages?: Array<{ path: string; mimeType?: string }>;
 }
 
+const GAME_REVIEW_FIELDS = {
+  verdict: PlatformVisualReviewVerdictSchema.optional(),
+  summary: z.string().min(1).optional(),
+  gameScorecard: PlatformGameScorecardSchema.optional(),
+  issues: z.array(PlatformVisualReviewIssueSchema).optional(),
+  reviewerExecutor: z.string().min(1).optional(),
+  round: z.number().int().positive().optional(),
+  selfReviewReason: z.string().optional(),
+};
+
+const GameReviewSubmissionSchema = z.object({
+  ...GAME_REVIEW_FIELDS,
+  verdict: PlatformVisualReviewVerdictSchema,
+});
+
 function makeProjectRecord(projectId: string, name?: string) {
   const now = new Date().toISOString();
   return CreationProjectSchema.parse({
@@ -127,7 +148,11 @@ function makeProjectRecord(projectId: string, name?: string) {
 export function createGameHandlers(options: GameServerOptions) {
   registerGameDomainExtensions();
   const repoRoot = path.resolve(options.repoRoot);
-  const dataRoot = path.resolve(options.dataRoot ?? path.join(repoRoot, "domains/game/.local"));
+  const dataRoot = resolvePlatformDataRoot({
+    repoRoot,
+    domain: "game",
+    cliDataRoot: options.dataRoot,
+  });
   const defaultFallbackConfigPath = path.resolve(repoRoot, "domains/game/game.plugins.json");
   const explicitCustomConfigPath =
     options.configPath && path.resolve(options.configPath) !== defaultFallbackConfigPath
@@ -154,6 +179,7 @@ export function createGameHandlers(options: GameServerOptions) {
   }
 
   const skillsRoots = [
+    path.join(repoRoot, "host/skills"),
     path.join(repoRoot, "domains/game/skills/domain"),
     path.join(repoRoot, "domains/game/skills/styles"),
   ];
@@ -181,7 +207,7 @@ export function createGameHandlers(options: GameServerOptions) {
       }
       return workspaceId === "main"
         ? resolved.projectDir
-        : path.join(resolved.projectDir, "workspaces", workspaceId);
+        : resolveContainedPlatformPath(path.join(resolved.projectDir, "workspaces"), workspaceId);
     }
     return resolveGameWorkspace(dataRoot, projectId, workspaceId);
   };
@@ -948,6 +974,40 @@ export function createGameHandlers(options: GameServerOptions) {
         return { data: { ...reviewResult, captureSha256Map } };
       }
 
+      if (check === "submit_review") {
+        const submission = GameReviewSubmissionSchema.parse(args.review ?? args);
+        const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
+        const failingAxes = Object.entries(submission.gameScorecard ?? {})
+          .filter(([, score]) => score < 6)
+          .map(([axis]) => axis);
+        const downgradedForScoreFloor = submission.verdict === "approve" && failingAxes.length > 0;
+        const issues = submission.issues ?? [];
+        if (downgradedForScoreFloor) {
+          issues.push({
+            targetId: projectId,
+            severity: "blocking",
+            category: "style_fidelity",
+            message: `Scores below 6/10 include ${failingAxes.join(", ")}.`,
+            suggestedFix: "Revise the visuals on each listed axis and submit an updated review.",
+          });
+        }
+        const review = recordGameVisualReview(root, {
+          reviewId: platformShortId("review"),
+          round: submission.round,
+          reviewer: submission.reviewerExecutor ?? "external-brain-fallback",
+          verdict: downgradedForScoreFloor ? "revise" : submission.verdict,
+          summary: submission.summary ?? "External Brain visual review submission",
+          gameScorecard: submission.gameScorecard,
+          blockingCount: issues.filter((issue) => issue.severity === "blocking").length,
+        });
+        return {
+          data: {
+            recorded: true,
+            downgradedForScoreFloor,
+            review: { ...review, issues, selfReviewReason: submission.selfReviewReason },
+          },
+        };
+      }
       const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
       if (check === "workspace_lint") {
         return {
@@ -1222,52 +1282,12 @@ export function createGameHandlers(options: GameServerOptions) {
   };
 }
 
-function toCallToolResult(outcome: GameToolOutcome): CallToolResult {
-  const content: CallToolResult["content"] = [
-    { type: "text", text: JSON.stringify(outcome.data, null, 2) },
-  ];
-  for (const img of outcome.inlineImages ?? []) {
-    if (fs.existsSync(img.path)) {
-      content.push({
-        type: "image",
-        data: fs.readFileSync(img.path).toString("base64"),
-        mimeType: img.mimeType ?? "image/png",
-      });
-    }
-  }
-  return { content };
-}
-
-export function createGameMcpServer(options: GameServerOptions) {
-  const ctx = createGameHandlers(options);
-  const server = new McpServer(
-    { name: "agentforge-game", version: "0.2.0" },
-    {
-      instructions:
-        "Standalone Godot 4.x Game MCP (10 tools): lifecycle from ideation/prompt manifest, non-destructive scaffold, multi-asset import, sandbox-checked authoring, dual-track verify/slice gate, export presets, delivery report, and safe cleanup.",
-    },
-  );
-
-  const register = <S extends z.ZodRawShape>(
-    name: string,
-    description: string,
-    schema: z.ZodObject<S>,
-  ) => {
-    server.registerTool(name, { description, inputSchema: schema }, async (args) => {
-      try {
-        const handler = ctx.handlers[name];
-        if (!handler) throw new Error(`Unknown tool '${name}'`);
-        return toCallToolResult(await handler(args as Record<string, unknown>));
-      } catch (error) {
-        return buildMcpErrorResult(error, name);
-      }
-    });
-  };
-
-  register(
-    "game_env",
-    "Inspect/probe Godot, list/switch role models, or configure game plugin slice (Option B lock).",
-    z.object({
+const GAME_TOOL_DEFINITIONS = [
+  {
+    name: "game_env",
+    description:
+      "Inspect/probe Godot, list/switch role models, or configure game plugin slice (Option B lock).",
+    inputSchema: z.object({
       action: z
         .enum([
           "info",
@@ -1298,22 +1318,23 @@ export function createGameMcpServer(options: GameServerOptions) {
       note: z.string().optional(),
       probeMode: z.enum(["fast", "live"]).optional(),
     }),
-  );
-  register(
-    "game_skills",
-    "List, match on-demand style skills, or read Godot 4 SKILL.md and references.",
-    z.object({
+  },
+  {
+    name: "game_skills",
+    description: "List, match on-demand style skills, or read Godot 4 SKILL.md and references.",
+    inputSchema: z.object({
       action: z.enum(["list", "read"]).default("list"),
       skillId: z.string().optional(),
       subPath: z.string().optional(),
       tier: z.enum(["role", "domain", "style", "platform"]).optional(),
       matchBrief: z.string().optional(),
     }),
-  );
-  register(
-    "game_ideation",
-    "Save/list/select game proposal bundles (with richness audit) or dispatch Director.",
-    z.object({
+  },
+  {
+    name: "game_ideation",
+    description:
+      "Save/list/select game proposal bundles (with richness audit) or dispatch Director.",
+    inputSchema: z.object({
       action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
       bundleId: z.string().optional(),
@@ -1337,11 +1358,12 @@ export function createGameMcpServer(options: GameServerOptions) {
       styleSkills: z.array(z.string()).optional(),
       dryRun: z.boolean().optional(),
     }),
-  );
-  register(
-    "game_prompt",
-    "Expand, evaluate, gate, compile, save, or list GamePromptSpec + game-design-manifest.json.",
-    z.object({
+  },
+  {
+    name: "game_prompt",
+    description:
+      "Expand, evaluate, gate, compile, save, or list GamePromptSpec + game-design-manifest.json.",
+    inputSchema: z.object({
       action: z
         .enum(["evaluate", "gate", "compile", "expand_contract", "save", "get", "list"])
         .default("evaluate"),
@@ -1355,11 +1377,12 @@ export function createGameMcpServer(options: GameServerOptions) {
       brief: z.record(z.string(), z.unknown()).optional(),
       bible: z.record(z.string(), z.unknown()).optional(),
     }),
-  );
-  register(
-    "godot_scaffold",
-    "Non-destructively scaffold a Godot 4 config_version=5 project in user projectDir.",
-    z.object({
+  },
+  {
+    name: "godot_scaffold",
+    description:
+      "Non-destructively scaffold a Godot 4 config_version=5 project in user projectDir.",
+    inputSchema: z.object({
       projectId: z.string().optional(),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
@@ -1373,11 +1396,12 @@ export function createGameMcpServer(options: GameServerOptions) {
       proposalOptionId: z.string().optional(),
       creationMode: z.enum(["direct_generate", "guided_debug"]).optional(),
     }),
-  );
-  register(
-    "godot_author",
-    "Apply sandbox-checked godot_project_patch with lint rollback, or run author_batch game workers.",
-    z.object({
+  },
+  {
+    name: "godot_author",
+    description:
+      "Apply sandbox-checked godot_project_patch with lint rollback, or run author_batch game workers.",
+    inputSchema: z.object({
       action: z.enum(["patch", "author_batch"]).optional(),
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
@@ -1406,11 +1430,12 @@ export function createGameMcpServer(options: GameServerOptions) {
       writeFiles: z.array(z.record(z.string(), z.unknown())).optional(),
       deleteFiles: z.array(z.string()).optional(),
     }),
-  );
-  register(
-    "godot_import_asset",
-    "Import verified single/multi assets or handoff.v1 bundles with SHA-256 lineage & dedup.",
-    z.object({
+  },
+  {
+    name: "godot_import_asset",
+    description:
+      "Import verified single/multi assets or handoff.v1 bundles with SHA-256 lineage & dedup.",
+    inputSchema: z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
@@ -1423,11 +1448,12 @@ export function createGameMcpServer(options: GameServerOptions) {
       generateWrapperScene: z.boolean().optional(),
       requirePassedChecks: z.boolean().optional(),
     }),
-  );
-  register(
-    "godot_verify",
-    "Verify workspace lint, headless checks, captures/sheet, visual review, slice approval, or jobs.",
-    z.object({
+  },
+  {
+    name: "godot_verify",
+    description:
+      "Verify Godot workspaces, capture visuals, submit reviews, approve slices, or inspect jobs.",
+    inputSchema: z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
@@ -1440,6 +1466,7 @@ export function createGameMcpServer(options: GameServerOptions) {
           "batch_check",
           "export_readiness",
           "visual_review",
+          "submit_review",
           "approve_slice",
           "list_jobs",
           "job_status",
@@ -1456,7 +1483,16 @@ export function createGameMcpServer(options: GameServerOptions) {
       states: z.array(z.record(z.string(), z.unknown())).optional(),
       preset: z.string().optional(),
       jobId: z.string().optional(),
-      verdict: z.enum(["approved", "rejected"]).optional(),
+      verdict: z
+        .enum(["approved", "rejected", ...PlatformVisualReviewVerdictSchema.options])
+        .optional(),
+      review: GameReviewSubmissionSchema.optional(),
+      summary: GAME_REVIEW_FIELDS.summary,
+      gameScorecard: GAME_REVIEW_FIELDS.gameScorecard,
+      issues: GAME_REVIEW_FIELDS.issues,
+      reviewerExecutor: GAME_REVIEW_FIELDS.reviewerExecutor,
+      round: GAME_REVIEW_FIELDS.round,
+      selfReviewReason: GAME_REVIEW_FIELDS.selfReviewReason,
       expectedContentHash: z.string().optional(),
       notes: z.string().optional(),
       approvedBy: z.string().optional(),
@@ -1476,11 +1512,12 @@ export function createGameMcpServer(options: GameServerOptions) {
       dryRun: z.boolean().optional(),
       returnImage: z.boolean().optional(),
     }),
-  );
-  register(
-    "godot_export",
-    "Upsert export presets, export release/debug builds, build/show SHA-256 report, or cleanup.",
-    z.object({
+  },
+  {
+    name: "godot_export",
+    description:
+      "Upsert export presets, export release/debug builds, build/show SHA-256 report, or cleanup.",
+    inputSchema: z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
@@ -1511,11 +1548,11 @@ export function createGameMcpServer(options: GameServerOptions) {
       unusedAssets: z.boolean().optional(),
       dryRun: z.boolean().optional(),
     }),
-  );
-  register(
-    "handoff_bundle",
-    "Import or export SHA-256 verified agentforge.handoff.v1 asset bundles.",
-    z.object({
+  },
+  {
+    name: "handoff_bundle",
+    description: "Import or export SHA-256 verified agentforge.handoff.v1 asset bundles.",
+    inputSchema: z.object({
       action: z.enum(["import", "export"]).default("import"),
       bundlePath: z.string().optional(),
       sourcePath: z.string().optional(),
@@ -1526,7 +1563,28 @@ export function createGameMcpServer(options: GameServerOptions) {
       title: z.string().optional(),
       outputDir: z.string().optional(),
     }),
+  },
+] satisfies Omit<DomainToolSpec, "handler">[];
+
+export function createGameToolSpecs(ctx: ReturnType<typeof createGameHandlers>): DomainToolSpec[] {
+  return GAME_TOOL_DEFINITIONS.map((definition) => ({
+    ...definition,
+    handler: ctx.handlers[definition.name]!,
+  }));
+}
+
+export function createGameMcpServer(options: GameServerOptions) {
+  const ctx = createGameHandlers(options);
+  const server = new McpServer(
+    { name: "agentforge-game", version: "0.2.0" },
+    {
+      instructions:
+        "Standalone Godot 4.x Game MCP (10 tools): lifecycle from ideation/prompt manifest, non-destructive scaffold, multi-asset import, sandbox-checked authoring, dual-track verify/slice gate, export presets, delivery report, and safe cleanup.",
+    },
   );
+
+  const toolSpecs = createGameToolSpecs(ctx);
+  bindDomainToolsToMcpServer(server, toolSpecs);
 
   server.registerResource(
     "game-skills",
@@ -1566,5 +1624,5 @@ export function createGameMcpServer(options: GameServerOptions) {
     }
   };
 
-  return { server, ctx };
+  return { server, ctx, toolSpecs };
 }

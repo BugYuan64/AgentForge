@@ -17,7 +17,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "doctor": "tsx domains/video/src/video-code/cli.ts doctor",
+    "doctor": "tsx adapters/devCli.ts doctor",
+    "vc": "tsx gateway/src/vcCli.ts",
+    "vc:control": "tsx adapters/controlToolCli.ts",
     "vc:image": "tsx domains/image/src/cli.ts",
     "vc:video": "tsx domains/video/src/cli.ts",
     "vc:media": "tsx domains/video/src/cli.ts",
@@ -35,8 +37,8 @@
     "test": "vitest run tests-ts/unit",
     "test:integration": "vitest run tests-ts/integration",
     "test:all": "vitest run",
-    "validate:presets": "tsx domains/video/src/video-code/cli.ts resource-validate",
-    "benchmark": "tsx domains/video/src/video-code/cli.ts benchmark"
+    "validate:presets": "tsx adapters/devCli.ts resource-validate",
+    "benchmark": "tsx adapters/devCli.ts benchmark"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

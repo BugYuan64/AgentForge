@@ -14,7 +14,7 @@ export type MediaToolRegistrar = <S extends z.ZodRawShape>(
 export function registerMediaTools(register: MediaToolRegistrar): void {
   register(
     "media_env",
-    "Env, models, plugins.",
+    "Runtime config",
     z.object({
       action: z
         .enum(["info", "registry", "preflight", "configure", "list_models", "switch_model"])
@@ -54,7 +54,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "media_catalog",
-    "Templates, library, skills.",
+    "Studio catalog",
     z.object({
       action: z
         .enum([
@@ -89,12 +89,13 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "media_project",
-    "Create, get, list, clean projects.",
+    "Project lifecycle",
     z.object({
       action: z.enum(["create", "get", "list", "cleanup", "clear_cache"]).default("list"),
       projectId: z.string().optional(),
       projectDir: z.string().optional(),
       projectKind: z.enum(["image", "video"]).optional(),
+      includeEnvelope: z.boolean().optional(),
       title: z.string().optional(),
       name: z.string().optional(),
       templateId: z.string().optional(),
@@ -136,7 +137,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "media_ideation",
-    "Proposals or dispatch Director.",
+    "Creative proposals",
     z.object({
       action: z
         .enum(["save", "update", "get", "list", "select", "dispatch_director"])
@@ -172,7 +173,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "prompt_manage",
-    "Eval, compile, save, list prompts.",
+    "Prompt workflow",
     z.object({
       action: z
         .enum([
@@ -214,7 +215,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "storyboard_manage",
-    "Edit/validate storyboard & shots.",
+    "Storyboard editing",
     z.object({
       action: z
         .enum([
@@ -244,12 +245,13 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "shot_code",
-    "Write TSX shots, modules, presets.",
+    "TSX shots and modules",
     z.object({
       action: z
         .enum(["write", "write_shot", "write_shared", "write_batch", "apply_preset"])
         .default("write_shot"),
       projectId: z.string().min(1),
+      includeEnvelope: z.boolean().optional(),
       shotId: z.string().optional(),
       moduleName: z.string().optional(),
       presetId: z.string().optional(),
@@ -266,7 +268,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "asset_manage",
-    "Import, derive, concat, prune.",
+    "Asset editing",
     z.object({
       action: z
         .enum([
@@ -286,6 +288,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
         ])
         .default("import"),
       projectId: z.string().min(1),
+      includeEnvelope: z.boolean().optional(),
       sourcePath: z.string().optional(),
       source: z.string().optional(),
       id: z.string().optional(),
@@ -331,7 +334,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "audio_manage",
-    "Beats, ASR, lyrics, sync TTS.",
+    "Audio and lyrics",
     z.object({
       action: z
         .enum([
@@ -391,7 +394,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "reference_manage",
-    "Refs, breakdown, drafts, compare.",
+    "Reference assets",
     z.object({
       action: z
         .enum([
@@ -410,6 +413,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
         ])
         .default("inspect"),
       projectId: z.string().min(1),
+      includeEnvelope: z.boolean().optional(),
       referenceId: z.string().optional(),
       identityTruthRefId: z.string().optional(),
       styleReferenceRefId: z.string().optional(),
@@ -483,10 +487,11 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "web_capture",
-    "Capture UI stills/clips.",
+    "Web capture",
     z.object({
       action: z.enum(["still", "record"]).default("still"),
       projectId: z.string().min(1),
+      includeEnvelope: z.boolean().optional(),
       url: z.string().optional(),
       htmlContent: z.string().optional(),
       assetId: z.string().optional(),
@@ -510,7 +515,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "media_produce",
-    "Images, shaders, Manim, diffusion.",
+    "Clip production",
     z.object({
       action: z
         .enum([
@@ -617,7 +622,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "render_media",
-    "Stills, shots, final, batch.",
+    "Video rendering",
     z.object({
       action: z
         .enum(["still", "preview_sheet", "shot", "final", "status", "cancel", "batch"])
@@ -657,7 +662,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "qc_and_report",
-    "QC, review, reports.",
+    "QC and reports",
     z.object({
       action: z
         .enum([
@@ -705,7 +710,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
   );
   register(
     "worker_and_handoff",
-    "Media workers or handoff.v1.",
+    "Workers and handoffs",
     z.object({
       action: z
         .enum([

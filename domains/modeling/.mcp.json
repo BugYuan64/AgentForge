@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "agentforge-modeling": {
-      "command": "npx",
-      "args": ["tsx", "src/mcp/cli.ts"]
+      "command": "node",
+      "args": ["../../node_modules/tsx/dist/cli.mjs", "src/mcp/cli.ts"]
     }
   }
 }

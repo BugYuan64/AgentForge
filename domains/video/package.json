@@ -3,8 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Standalone Media Studio project (Image typesetting/generation, Remotion code video, diffusion video, audio mastering, QC, and media prompt enrichment).",
+  "description": "Standalone Video Studio for Remotion video, diffusion video, audio mastering, QC, and video prompt enrichment.",
   "bin": {
+    "vc-video": "./src/cli.ts",
+    "vc-video-mcp": "./src/mcp/cli.ts",
     "vc-media": "./src/cli.ts",
     "vc-media-mcp": "./src/mcp/cli.ts"
   },

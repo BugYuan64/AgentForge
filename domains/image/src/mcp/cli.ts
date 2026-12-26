@@ -1,36 +1,34 @@
+#!/usr/bin/env tsx
 import { Console } from "node:console";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import { loadProjectEnv } from "../../../../platform/config/envLoader.js";
+import { parseCliFlag, runStdioMcpServer } from "../../../../platform/mcp/stdioLifecycle.js";
 import { createImageMcpServer } from "./server.js";
-
-function parseFlag(argv: string[], flag: string): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx === -1 ? undefined : argv[idx + 1];
-}
 
 async function main() {
   globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
   const argv = process.argv.slice(2);
   const defaultRoot = path.resolve(fileURLToPath(new URL("../../../..", import.meta.url)));
   const repoRoot = path.resolve(
-    parseFlag(argv, "--repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,
+    parseCliFlag(argv, "--repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,
   );
   loadProjectEnv(repoRoot);
   const { server } = createImageMcpServer({
     repoRoot,
-    dataRoot: parseFlag(argv, "--data-root") ?? process.env.AGENTFORGE_IMAGE_DATA_ROOT,
-    configPath: parseFlag(argv, "--config"),
+    dataRoot: resolvePlatformDataRoot({
+      repoRoot,
+      domain: "image",
+      cliDataRoot: parseCliFlag(argv, "--data-root"),
+    }),
+    configPath: parseCliFlag(argv, "--config"),
   });
-  const transport = new StdioServerTransport();
-  transport.onclose = () => {
-    void server.close().catch(() => {});
-  };
-  await server.connect(transport);
+  await runStdioMcpServer({ server });
 }
 
 main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`${message}\n`);
   process.exit(1);
 });

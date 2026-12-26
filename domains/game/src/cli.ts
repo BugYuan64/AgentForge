@@ -1,88 +1,34 @@
-import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolvePlatformDataRoot } from "../../../platform/config/dataRoot.js";
 import { loadProjectEnv } from "../../../platform/config/envLoader.js";
-import { createGameHandlers } from "./mcp/server.js";
-
-function parseFlag(argv: string[], flag: string): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx === -1 ? undefined : argv[idx + 1];
-}
+import { runDomainCli } from "../../../platform/mcp/domainCliRunner.js";
+import { parseCliFlag } from "../../../platform/mcp/stdioLifecycle.js";
+import { createGameHandlers, createGameToolSpecs } from "./mcp/server.js";
 
 async function main() {
   const argv = process.argv.slice(2);
-  const command = argv[0];
   const defaultRoot = path.resolve(fileURLToPath(new URL("../../..", import.meta.url)));
   const repoRoot = path.resolve(
-    parseFlag(argv, "--repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,
+    parseCliFlag(argv, "--repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,
   );
   loadProjectEnv(repoRoot);
   const ctx = createGameHandlers({
     repoRoot,
-    dataRoot: parseFlag(argv, "--data-root") ?? process.env.AGENTFORGE_GAME_DATA_ROOT,
-    configPath: parseFlag(argv, "--config"),
+    dataRoot: resolvePlatformDataRoot({
+      repoRoot,
+      domain: "game",
+      cliDataRoot: parseCliFlag(argv, "--data-root"),
+    }),
+    configPath: parseCliFlag(argv, "--config"),
   });
-
-  try {
-    if (!command || command === "help" || command === "--help") {
-      process.stdout.write(
-        `${JSON.stringify(
-          {
-            domain: "game",
-            usage:
-              "vc-game <tool> [--json '{...}' | --file args.json] [--project-dir <user-dir>] [--data-root <dir>]",
-            tools: Object.keys(ctx.handlers),
-          },
-          null,
-          2,
-        )}\n`,
-      );
-      return;
-    }
-    const handler = ctx.handlers[command];
-    if (!handler) {
-      throw new Error(
-        `Unknown game command '${command}'. Available: ${Object.keys(ctx.handlers).join(", ")}`,
-      );
-    }
-    const jsonInline = parseFlag(argv, "--json");
-    const jsonFile = parseFlag(argv, "--file");
-    const args: Record<string, unknown> = jsonFile
-      ? JSON.parse(fs.readFileSync(path.resolve(jsonFile), "utf8").replace(/^\uFEFF/, ""))
-      : jsonInline
-        ? JSON.parse(jsonInline.replace(/^\uFEFF/, ""))
-        : {};
-    const projectDirFlag = parseFlag(argv, "--project-dir");
-    if (projectDirFlag && (args.projectDir === undefined || args.projectDir === "")) {
-      args.projectDir = projectDirFlag;
-    }
-    const outcome = await handler(args);
-    const dataObj =
-      outcome.data && typeof outcome.data === "object" && !Array.isArray(outcome.data)
-        ? (outcome.data as Record<string, unknown>)
-        : undefined;
-    const semanticOk = dataObj?.ok !== false;
-    process.stdout.write(
-      `${JSON.stringify(
-        {
-          ok: semanticOk,
-          domain: "game",
-          tool: command,
-          data: outcome.data,
-          ...(outcome.inlineImages?.length
-            ? { imagePaths: outcome.inlineImages.map((img) => img.path) }
-            : {}),
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    if (!semanticOk) {
-      process.exitCode = 1;
-    }
-  } finally {
-    ctx.close();
-  }
+  process.exitCode = await runDomainCli({
+    domain: "game",
+    cliName: "vc-game",
+    argv,
+    tools: createGameToolSpecs(ctx),
+    close: () => ctx.close(),
+  });
 }
 
 main().catch((error) => {

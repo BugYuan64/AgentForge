@@ -211,7 +211,7 @@ flowchart LR
 
 | MCP Server | 启动命令 / 入口 | 工具数 | 资源数 | 职责定位 |
 | --- | --- | ---: | ---: | --- |
-| **`agentforge-gateway`** | `npm run mcp:gateway`（[gateway/src/server.ts](../gateway/src/server.ts)） | **4** | 代理全部 | **推荐唯一全局挂载**（<=800 tok）：`domain_discover`（`list\|inspect\|evict`）、`domain_call`、`domain_resource`、`domain_skill`；懒启动并热保活 4 域 + `control`（10min TTL），原生透传内联 PNG |
+| **`agentforge-gateway`** | `npm run mcp:gateway`（根 [.mcp.json](../.mcp.json) 默认挂载，[gateway/src/server.ts](../gateway/src/server.ts)） | **4** | 代理全部 | **推荐唯一全局挂载**（~560 tok）：`domain_discover`（`list\|inspect\|evict`）、`domain_call`、`domain_resource`、`domain_skill`；全量透传宿主进程 `env`、在途 `inFlightCount` 防强杀保活（10min 空闲 TTL）、透传子进程 `stderr` 进度与报错、原生直出内联 PNG |
 | **`agentforge-control`** | `npm run mcp:control`（[adapters/controlMcp.ts](../adapters/controlMcp.ts)） | **8** | **3** | 跨领域 DAG 控制面：`platform_capabilities`、`creation_project`、`plan_manage`、`run_control`、`artifact_manage`、`patch_submit`、`get_server_info`、`preflight_check`；资源：`platform-capabilities` / `workflow-nodes` / `plan-templates` |
 | **`agentforge-worker`** | [platform/mcp/workerCli.ts](../platform/mcp/workerCli.ts) | **4** | **0** | 单次任务尝试受限 MCP：`worker_get_task_contract`、`worker_read_input_artifact`、`worker_stage_output`、`worker_submit_result` |
 | **`agentforge-image`** | `npm run mcp:image`（[domains/image/src/mcp/server.ts](../domains/image/src/mcp/server.ts)） | **8** | **2** | `image_env`、`image_catalog`、`image_project`、`image_ideation`、`image_prompt`、`image_generate`、`image_edit`、`image_qc_and_handoff`；资源：`skills` / `image-capabilities` |
@@ -219,7 +219,7 @@ flowchart LR
 | **`agentforge-modeling`** | `npm run mcp:modeling`（[domains/modeling/src/mcp/server.ts](../domains/modeling/src/mcp/server.ts)） | **11** | **2** | `modeling_env`、`modeling_catalog`、`modeling_ideation`、`modeling_prompt`、`generate_glb`、`sculta_session`、`apply_material`、`inspect_glb`、`render_studio_still`、`modeling_project`、`handoff_bundle`；资源：`skills` / `modeling-presets` |
 | **`agentforge-game`** | `npm run mcp:game`（[domains/game/src/mcp/server.ts](../domains/game/src/mcp/server.ts)） | **10** | **2** | `game_env`、`game_skills`、`game_ideation`、`game_prompt`、`godot_scaffold`、`godot_author`、`godot_import_asset`、`godot_verify`、`godot_export`、`handoff_bundle`；资源：`skills` / `game-capabilities` |
 
-对应 4 套与域 MCP 100% JSON 对等的 **0-Token 独立 CLI**：`npm run vc:image --`、`npm run vc:video --`（别名 `vc:media`）、`npm run vc:modeling --`、`npm run vc:game --`；辅以 `npm run doctor`、`npm run validate:presets`、`npm run benchmark`。
+对应统一 `npm run vc -- <domain> <tool>` 路由与 5 套与 MCP 100% 共享 Zod Schema 校验、自动生成 `<tool> --help`、统一 `McpErrorEnvelope` 错误信封与统一 `dataRoot`（默认 `.local/agentforge`，按 `--data-root` > `AGENTFORGE_<DOMAIN>_DATA_ROOT` > `AGENTFORGE_DATA_ROOT` 解析）的 **0-Token 独立 CLI**：`npm run vc:image --`、`npm run vc:video --`（别名 `vc:media`）、`npm run vc:modeling --`、`npm run vc:game --`、`npm run vc:control --`；全部 stdio MCP 入口统一经 `runStdioMcpServer` 处理 `SIGINT`/`SIGTERM`/`stdin EOF` 干净退出；辅以轻量化 [adapters/devCli.ts](../adapters/devCli.ts)（`npm run doctor`、`npm run validate:presets`、`npm run benchmark`，已物理退役旧 `video-code/cli.ts`）。
 
 ### 5.2 控制面状态机、原子提交与提示词编排基础设施
 

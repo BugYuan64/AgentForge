@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agentforge-gateway": {
+      "command": "node",
+      "args": ["node_modules/tsx/dist/cli.mjs", "gateway/src/cli.ts"]
+    }
+  }
+}

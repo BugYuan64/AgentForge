@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "agentforge-media": {
-      "command": "npx",
-      "args": ["tsx", "src/mcp/cli.ts"]
+    "agentforge-video": {
+      "command": "node",
+      "args": ["../../node_modules/tsx/dist/cli.mjs", "src/mcp/cli.ts"]
     }
   }
 }

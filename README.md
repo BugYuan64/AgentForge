@@ -62,12 +62,14 @@ npm run doctor
 # 2. 极薄 4 工具 Gateway MCP（推荐日常唯一挂载给外部大脑，统一路由 4 域 + control，<=800 tok）
 npm run mcp:gateway
 
-# 3. 独立领域 MCP / 跨领域控制面 MCP / 0-Token CLI（创建项目请传入用户工作目录 --project-dir / projectDir）
+# 3. 独立领域 MCP / 跨领域控制面 MCP / 统一 & 分域 0-Token CLI（创建项目请传入用户工作目录 --project-dir / projectDir）
 npm run mcp:image
 npm run mcp:video        # 兼容别名: npm run mcp:media
 npm run mcp:modeling
 npm run mcp:game
 npm run mcp:control
+npm run vc -- help       # 统一 0-Token CLI 路由（image / video[media] / modeling / game / control）
+npm run vc:control -- help
 npm run vc:image -- help
 npm run vc:video -- help # 兼容别名: npm run vc:media -- help
 npm run vc:modeling -- help

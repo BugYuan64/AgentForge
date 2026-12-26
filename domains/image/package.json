@@ -4,9 +4,17 @@
   "private": true,
   "description": "Standalone Image Studio domain for diffusion/API image generation, precision HTML Safe-Zone typesetting, non-destructive image editing, contact sheets, and cross-domain handoff.",
   "type": "module",
+  "bin": {
+    "vc-image": "./src/cli.ts",
+    "vc-image-mcp": "./src/mcp/cli.ts"
+  },
   "scripts": {
     "mcp": "tsx src/mcp/cli.ts",
     "cli": "tsx src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./mcp": "./src/mcp/server.ts"
   },
   "dependencies": {
     "@agentforge/core": "*",

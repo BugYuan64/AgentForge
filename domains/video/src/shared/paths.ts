@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 
@@ -83,5 +84,5 @@ export function assertSharedShotCodePath(
 }
 
 export function defaultDataRoot(repoRoot: string): string {
-  return path.resolve(repoRoot, ".local", "video-platform");
+  return resolvePlatformDataRoot({ repoRoot, domain: "video" });
 }

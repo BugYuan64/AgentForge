@@ -5,7 +5,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { loadRootPluginRegistry, ResourceDisabledError } from "../../platform/config/index.js";
+import {
+  loadRootPluginRegistry,
+  ResourceDisabledError,
+  resolvePlatformDataRoot,
+} from "../../platform/config/index.js";
 import { buildMcpErrorResult } from "../../platform/mcp/errorEnvelope.js";
 import {
   discoverDomainSkills,
@@ -83,7 +87,7 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
     title: "Cross-Domain Control Plane (DAG / Projects / Plans / Preflight)",
     description:
       "Multi-domain DAG plans, creation projects, run control, CAS artifacts, patches, and preflight.",
-    cliCommand: "npm run mcp:control",
+    cliCommand: "npm run vc:control --",
     mcpEntryRelativePath: "adapters/controlCli.ts",
     skillDirs: ["host/skills"],
   },
@@ -118,8 +122,26 @@ interface ManagedChild {
   handle: DomainChildHandle;
   startedAt: string;
   lastUsedAt: number;
+  inFlightCount: number;
   idleTimer?: ReturnType<typeof setTimeout>;
   cachedTools?: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+}
+
+/**
+ * Forward current process environment variables to routed child MCP servers
+ * instead of relying on MCP SDK's 12-variable Windows default whitelist, which
+ * otherwise strips proxies, browser paths, CODEX_HOME, and AGENTFORGE_* overrides.
+ */
+export function buildGatewayChildEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (typeof value === "string" && !value.startsWith("()")) {
+      env[key] = value;
+    }
+  }
+  return env;
 }
 
 export const GATEWAY_INSTRUCTIONS =
@@ -137,17 +159,61 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     const desc = GATEWAY_DOMAINS[domain];
     const tsxCli = path.resolve(repoRoot, "node_modules/tsx/dist/cli.mjs");
     const entry = path.resolve(repoRoot, desc.mcpEntryRelativePath);
-    const args = [tsxCli, entry, "--repo-root", repoRoot];
-    if (dataRoot) args.push("--data-root", dataRoot);
+    const childDataRoot = resolvePlatformDataRoot({
+      repoRoot,
+      domain,
+      cliDataRoot: dataRoot,
+    });
+    const args = [
+      ...(fs.existsSync(tsxCli) ? [tsxCli] : ["--import", "tsx"]),
+      entry,
+      "--repo-root",
+      repoRoot,
+      "--data-root",
+      childDataRoot,
+    ];
     const transport = new StdioClientTransport({
       command: process.execPath,
       args,
       cwd: repoRoot,
+      env: buildGatewayChildEnv(),
       stderr: "pipe",
     });
-    transport.stderr?.on("data", () => {});
+    const recentStderr: string[] = [];
+    let stderrRemainder = "";
+    const forwardStderr = !process.env.VITEST || process.env.AGENTFORGE_GATEWAY_STDERR === "1";
+    const flushLine = (line: string) => {
+      const trimmed = line.trimEnd();
+      if (!trimmed) return;
+      recentStderr.push(trimmed);
+      if (recentStderr.length > 20) recentStderr.shift();
+      if (forwardStderr) {
+        process.stderr.write(`[agentforge:${domain}] ${trimmed}\n`);
+      }
+    };
+    transport.stderr?.on("data", (chunk: Buffer | string) => {
+      stderrRemainder += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const lines = stderrRemainder.split(/\r?\n/);
+      stderrRemainder = lines.pop() ?? "";
+      for (const line of lines) flushLine(line);
+    });
+    transport.stderr?.on("end", () => {
+      if (stderrRemainder) {
+        flushLine(stderrRemainder);
+        stderrRemainder = "";
+      }
+    });
     const client = new Client({ name: `agentforge-gateway-${domain}`, version: "0.2.0" });
-    await client.connect(transport, { timeout: 60_000 });
+    try {
+      await client.connect(transport, { timeout: 60_000 });
+    } catch (error) {
+      await client.close().catch(() => {});
+      const stderrSummary =
+        recentStderr.length > 0 ? ` Child stderr:\n${recentStderr.slice(-8).join("\n")}` : "";
+      throw new Error(
+        `Failed to connect child MCP '${domain}': ${error instanceof Error ? error.message : String(error)}.${stderrSummary}`,
+      );
+    }
     return {
       client,
       async close() {
@@ -156,22 +222,31 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     };
   };
 
-  const evictChild = async (rawDomain: GatewayDomain) => {
+  const evictChild = async (rawDomain: GatewayDomain, force = false) => {
     const domain = canonicalizeGatewayDomain(rawDomain);
     const entry = children.get(domain);
     if (!entry) return false;
-    if (entry.idleTimer) clearTimeout(entry.idleTimer);
+    if (!force && entry.inFlightCount > 0) return false;
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = undefined;
+    }
     children.delete(domain);
     await entry.handle.close().catch(() => {});
     return true;
   };
 
-  const touchChild = (entry: ManagedChild) => {
+  const armIdleTimer = (entry: ManagedChild) => {
     entry.lastUsedAt = Date.now();
-    if (entry.idleTimer) clearTimeout(entry.idleTimer);
-    if (idleTtlMs > 0) {
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = undefined;
+    }
+    if (idleTtlMs > 0 && entry.inFlightCount === 0) {
       entry.idleTimer = setTimeout(() => {
-        void evictChild(entry.domain);
+        if (entry.inFlightCount === 0) {
+          void evictChild(entry.domain, false);
+        }
       }, idleTtlMs);
       entry.idleTimer.unref?.();
     }
@@ -181,7 +256,6 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     const domain = canonicalizeGatewayDomain(rawDomain);
     const existing = children.get(domain);
     if (existing) {
-      touchChild(existing);
       return existing;
     }
     const inflight = pendingSpawns.get(domain);
@@ -194,6 +268,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         handle,
         startedAt: new Date().toISOString(),
         lastUsedAt: Date.now(),
+        inFlightCount: 0,
       };
       handle.client.onclose = () => {
         if (children.get(domain) === managed) {
@@ -202,7 +277,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         }
       };
       children.set(domain, managed);
-      touchChild(managed);
+      armIdleTimer(managed);
       return managed;
     })();
 
@@ -211,6 +286,26 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
       return await promise;
     } finally {
       pendingSpawns.delete(domain);
+    }
+  };
+
+  const withChildInFlight = async <T>(
+    rawDomain: GatewayDomain,
+    run: (child: ManagedChild) => Promise<T>,
+  ): Promise<T> => {
+    const child = await getOrSpawnChild(rawDomain);
+    child.inFlightCount += 1;
+    if (child.idleTimer) {
+      clearTimeout(child.idleTimer);
+      child.idleTimer = undefined;
+    }
+    try {
+      return await run(child);
+    } finally {
+      child.inFlightCount = Math.max(0, child.inFlightCount - 1);
+      if (children.get(child.domain) === child && child.inFlightCount === 0) {
+        armIdleTimer(child);
+      }
     }
   };
 
@@ -239,7 +334,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           const targets = domain ? [domain] : ([...children.keys()] as GatewayDomain[]);
           const evicted: GatewayDomain[] = [];
           for (const d of targets) {
-            if (await evictChild(d)) evicted.push(d);
+            if (await evictChild(d, true)) evicted.push(d);
           }
           return {
             content: [
@@ -269,19 +364,19 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           };
         }
 
-        const child = await getOrSpawnChild(domain);
-        if (!child.cachedTools) {
-          const listed = await child.handle.client.listTools(undefined, { timeout: 30_000 });
-          child.cachedTools = listed.tools.map((t) => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: t.inputSchema,
-          }));
-        }
-        touchChild(child);
-        const tools = child.cachedTools.map((t) =>
-          includeSchemas ? t : { name: t.name, description: t.description },
-        );
+        const tools = await withChildInFlight(domain, async (child) => {
+          if (!child.cachedTools) {
+            const listed = await child.handle.client.listTools(undefined, { timeout: 30_000 });
+            child.cachedTools = listed.tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              inputSchema: t.inputSchema,
+            }));
+          }
+          return child.cachedTools.map((t) =>
+            includeSchemas ? t : { name: t.name, description: t.description },
+          );
+        });
         return {
           content: [
             {
@@ -305,7 +400,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_call",
     {
       description:
-        "Run a tool in media, modeling, game, or control (keeps caches warm, forwards inline PNGs and projectDir).",
+        "Run a tool in image, video, modeling, game, or control (keeps caches warm, forwards PNGs and projectDir).",
       inputSchema: z.object({
         domain: GatewayDomainSchema,
         tool: z.string().min(1).max(120),
@@ -315,17 +410,15 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     },
     async ({ domain, tool, projectDir, args }): Promise<CallToolResult> => {
       try {
-        const child = await getOrSpawnChild(domain);
         const forwardedArgs =
           projectDir && (args?.projectDir === undefined || args.projectDir === "")
             ? { ...(args ?? {}), projectDir }
             : (args ?? {});
-        const result = await child.handle.client.callTool(
-          { name: tool, arguments: forwardedArgs },
-          undefined,
-          { timeout: callTimeoutMs },
+        const result = await withChildInFlight(domain, (child) =>
+          child.handle.client.callTool({ name: tool, arguments: forwardedArgs }, undefined, {
+            timeout: callTimeoutMs,
+          }),
         );
-        touchChild(child);
         return {
           content: Array.isArray(result.content)
             ? (result.content as CallToolResult["content"])
@@ -346,7 +439,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_resource",
     {
       description:
-        "List or read MCP resources (videocreator://*) from a routed server (media/control/modeling/game).",
+        "List or read videocreator://* resources from image, video, modeling, game, or control.",
       inputSchema: z.object({
         domain: GatewayDomainSchema,
         uri: z.string().min(1).max(240).optional(),
@@ -354,34 +447,34 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     },
     async ({ domain, uri }): Promise<CallToolResult> => {
       try {
-        const child = await getOrSpawnChild(domain);
-        touchChild(child);
-        if (!uri) {
-          const listed = await child.handle.client.listResources(undefined, { timeout: 30_000 });
-          const resources = listed.resources.map((r) => ({
-            uri: r.uri,
-            name: r.name,
-            ...(r.mimeType ? { mimeType: r.mimeType } : {}),
-            ...(r.description ? { description: r.description } : {}),
-          }));
+        return await withChildInFlight(domain, async (child) => {
+          if (!uri) {
+            const listed = await child.handle.client.listResources(undefined, { timeout: 30_000 });
+            const resources = listed.resources.map((r) => ({
+              uri: r.uri,
+              name: r.name,
+              ...(r.mimeType ? { mimeType: r.mimeType } : {}),
+              ...(r.description ? { description: r.description } : {}),
+            }));
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ domain, count: resources.length, resources }, null, 2),
+                },
+              ],
+            };
+          }
+          const read = await child.handle.client.readResource({ uri }, { timeout: 30_000 });
           return {
             content: [
               {
                 type: "text",
-                text: JSON.stringify({ domain, count: resources.length, resources }, null, 2),
+                text: JSON.stringify({ domain, uri, contents: read.contents }, null, 2),
               },
             ],
           };
-        }
-        const read = await child.handle.client.readResource({ uri }, { timeout: 30_000 });
-        return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({ domain, uri, contents: read.contents }, null, 2),
-            },
-          ],
-        };
+        });
       } catch (error) {
         return buildMcpErrorResult(error, `domain_resource:${domain}`);
       }
@@ -498,7 +591,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
   const originalClose = server.close.bind(server);
   server.close = async () => {
     try {
-      await Promise.all([...children.keys()].map((d) => evictChild(d)));
+      await Promise.all([...children.keys()].map((d) => evictChild(d, true)));
     } finally {
       await originalClose();
     }
@@ -507,6 +600,6 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
   return {
     server,
     getActiveDomains: () => [...children.keys()],
-    evictDomain: evictChild,
+    evictDomain: (domain: GatewayDomain) => evictChild(domain, true),
   };
 }

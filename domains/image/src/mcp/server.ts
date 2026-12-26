@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import { DomainPluginRegistryFileSchema } from "../../../../platform/config/registryCore.js";
 import {
   loadDomainSliceRegistry,
@@ -43,7 +43,10 @@ import { PlatformStore } from "../../../../platform/core/store.js";
 import "../../../../platform/drivers/chromiumDriver.js";
 import "../../../../resources/src/index.js";
 import { defaultWorkerCircuitBreaker } from "../../../../platform/executors/circuitBreaker.js";
-import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
+import {
+  bindDomainToolsToMcpServer,
+  type DomainToolSpec,
+} from "../../../../platform/mcp/domainCliRunner.js";
 import { extractPlatformImageVisualTokens } from "../../../../platform/media-utils/imageMetrics.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
@@ -446,7 +449,11 @@ const schemas = {
 
 export function createImageHandlers(options: ImageServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
-  const dataRoot = path.resolve(options.dataRoot ?? path.join(repoRoot, "domains/image/.local"));
+  const dataRoot = resolvePlatformDataRoot({
+    repoRoot,
+    domain: "image",
+    cliDataRoot: options.dataRoot,
+  });
   const configPath = path.resolve(
     options.configPath ?? path.join(repoRoot, "domains/image/image.plugins.json"),
   );
@@ -1997,36 +2004,22 @@ const descriptions: Record<keyof typeof schemas, string> = {
     "Inspect tokens, run deterministic machine QC, submit or dispatch visual reviews, approve assets, and exchange verified bundles.",
 };
 
-function toCallToolResult(outcome: ImageToolOutcome): CallToolResult {
-  const content: CallToolResult["content"] = [
-    { type: "text", text: JSON.stringify(outcome.data, null, 2) },
-  ];
-  for (const image of outcome.inlineImages ?? []) {
-    content.push({
-      type: "image",
-      data: fs.readFileSync(image.path).toString("base64"),
-      mimeType: image.mimeType ?? "image/png",
-    });
-  }
-  return { content };
+export function createImageToolSpecs(
+  ctx: ReturnType<typeof createImageHandlers>,
+): DomainToolSpec[] {
+  return (Object.keys(schemas) as Array<keyof typeof schemas>).map((name) => ({
+    name,
+    description: descriptions[name],
+    inputSchema: schemas[name],
+    handler: ctx.handlers[name],
+  }));
 }
 
 export function createImageMcpServer(options: ImageServerOptions) {
   const ctx = createImageHandlers(options);
   const server = new McpServer({ name: "agentforge-image", version: "0.1.0" });
-  for (const name of Object.keys(schemas) as Array<keyof typeof schemas>) {
-    server.registerTool(
-      name,
-      { description: descriptions[name], inputSchema: schemas[name] },
-      async (args: Record<string, unknown>, extra: { signal?: AbortSignal }) => {
-        try {
-          return toCallToolResult(await ctx.handlers[name](args, extra.signal));
-        } catch (error) {
-          return buildMcpErrorResult(error, name);
-        }
-      },
-    );
-  }
+  const toolSpecs = createImageToolSpecs(ctx);
+  bindDomainToolsToMcpServer(server, toolSpecs);
   function registerResource(name: string, uri: string, load: () => Promise<ImageToolOutcome>) {
     server.registerResource(name, uri, { mimeType: "application/json" }, async (resourceUri) => ({
       contents: [
@@ -2052,5 +2045,5 @@ export function createImageMcpServer(options: ImageServerOptions) {
       ctx.close();
     }
   };
-  return { server, ctx };
+  return { server, ctx, toolSpecs };
 }

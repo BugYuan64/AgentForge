@@ -120,7 +120,7 @@ domains/video/presets/library/<domain>/<nn-slug>/
 
 ```bash
 # 1. 生成 Tier 1 或 Tier 2 骨架（自动创建标准目录、meta.json 与五段式 README.md）
-npx tsx domains/video/src/video-code/cli.ts resource-scaffold --tier library --category video-motion --id 41-my-showcase --title "My Showcase"
+npx tsx adapters/devCli.ts resource-scaffold --tier library --category video-motion --id 41-my-showcase --title "My Showcase"
 
 # 2. 放入 source/ 源码与 preview/preview.png，填写 meta.json 工艺字段与 README.md
 # 3. 跑全库校验（含外置扩展包）

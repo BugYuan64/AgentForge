@@ -2,8 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import {
   DomainPluginRegistryFileSchema,
   loadDomainPluginConfig,
@@ -42,7 +42,11 @@ import {
   resolveDomainOutputRoot,
 } from "../../../../platform/core/projectRoots.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
-import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
+import {
+  bindDomainToolsToMcpServer,
+  type DomainToolSpec,
+  describeZodToolSchema,
+} from "../../../../platform/mcp/domainCliRunner.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   buildMetaPromptExpansionContract,
@@ -130,176 +134,6 @@ export interface ModelingToolHelpEntry {
   actions?: string[];
   keyParameters: string[];
 }
-
-export const MODELING_TOOL_HELP: Record<string, ModelingToolHelpEntry> = {
-  modeling_env: {
-    description: "Inspect modeling environment, registry, preflight, and role model bindings.",
-    actions: ["info", "preflight", "registry", "configure", "list_models", "switch_model"],
-    keyParameters: ["action", "role", "executorId", "model", "effort", "allocationSet", "patch"],
-  },
-  modeling_catalog: {
-    description: "Search built-in 3D models, PBR materials, HDRIs, rigs, or modeling skills.",
-    actions: ["search", "list_skills", "read_skill"],
-    keyParameters: ["action", "category", "query", "skillId", "tier", "matchBrief"],
-  },
-  modeling_ideation: {
-    description: "Dispatch Director ideation/refine, save/select/list/get proposals.",
-    actions: ["dispatch_director", "save", "select", "get", "list"],
-    keyParameters: [
-      "action",
-      "projectId",
-      "directorMode",
-      "brief",
-      "attachments",
-      "bundleId",
-      "optionId",
-      "executorId",
-      "model",
-      "effort",
-      "dryRun",
-    ],
-  },
-  modeling_prompt: {
-    description: "Expand, evaluate, compile, save, get, or list ModelingPromptSpec contracts.",
-    actions: ["expand_contract", "evaluate", "compile", "save", "get", "list"],
-    keyParameters: [
-      "action",
-      "projectId",
-      "projectDir",
-      "specId",
-      "title",
-      "spec",
-      "brief",
-      "bible",
-    ],
-  },
-  generate_glb: {
-    description: "Generate and verify a GLB 2.0 model via preset, Blender bpy, or Sculta.",
-    keyParameters: [
-      "projectDir",
-      "presetModelId",
-      "materialId",
-      "bpyScript",
-      "scultaScript",
-      "outputFilename",
-    ],
-  },
-  sculta_session: {
-    description: "Invoke sculta-mcp or dispatch parallel modeling_sculta_coder workers.",
-    actions: ["list_tools", "eval", "inspect", "export", "tx", "author_batch"],
-    keyParameters: [
-      "action",
-      "projectDir",
-      "arguments",
-      "tasks",
-      "allocationSet",
-      "maxConcurrency",
-    ],
-  },
-  apply_material: {
-    description: "Embed catalog PBR maps into a GLB material slot cleanly.",
-    keyParameters: [
-      "projectDir",
-      "inputGlbPath",
-      "presetModelId",
-      "materialId",
-      "bodyMaterialName",
-      "preserveSource",
-      "outputFilename",
-    ],
-  },
-  inspect_glb: {
-    description:
-      "Inspect GLB, verify Blender scripts, verify HTML/WebGL2 showcases, run QC, or run/submit visual review.",
-    actions: [
-      "glb",
-      "info",
-      "mesh_budget",
-      "sculta_verify",
-      "verify_blender_script",
-      "verify_html_webgl",
-      "preview_sheet",
-      "verify_preview_receipt",
-      "qc",
-      "show_qc",
-      "visual_review",
-      "submit_review",
-    ],
-    keyParameters: [
-      "action",
-      "projectId",
-      "projectDir",
-      "glbPath",
-      "scriptPath",
-      "htmlPath",
-      "htmlOptions",
-      "framePaths",
-      "referenceImagePaths",
-      "review",
-    ],
-  },
-  render_studio_still: {
-    description:
-      "Dispatch Blender or HTML showcase workers, build offline HTML showcases, render stills/scenes/turntables, or convert GLB.",
-    actions: [
-      "still",
-      "author_scene",
-      "author_batch",
-      "author_html_showcase",
-      "build_html_showcase",
-      "render_scene",
-      "turntable",
-      "convert",
-      "render_batch",
-    ],
-    keyParameters: [
-      "action",
-      "projectId",
-      "projectDir",
-      "sceneId",
-      "brief",
-      "scriptPath",
-      "inputGlbPath",
-      "showcaseOptions",
-      "renderOptions",
-      "tasks",
-      "allocationSet",
-      "engine",
-      "width",
-      "height",
-      "samples",
-    ],
-  },
-  handoff_bundle: {
-    description: "Export or import SHA-256 verified agentforge.handoff.v1 3D bundles.",
-    actions: ["export", "import"],
-    keyParameters: [
-      "action",
-      "projectId",
-      "projectDir",
-      "glbPath",
-      "previewImagePath",
-      "bundlePath",
-    ],
-  },
-  modeling_project: {
-    description:
-      "Initialize project, inspect status/jobs, approve drafts, build/show reports, and cleanup.",
-    actions: [
-      "init",
-      "status",
-      "job_list",
-      "job_status",
-      "job_cancel",
-      "approve_draft",
-      "build_report",
-      "show_report",
-      "cleanup",
-      "clear_cache",
-    ],
-    keyParameters: ["action", "projectId", "projectDir", "jobId", "reportId", "verdict", "notes"],
-  },
-};
 
 export interface ModelingServerOptions {
   repoRoot: string;
@@ -484,7 +318,11 @@ const scultaBatchOptions = z.object({
 
 export function createModelingHandlers(options: ModelingServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
-  const dataRoot = path.resolve(options.dataRoot ?? path.join(repoRoot, "domains/modeling/.local"));
+  const dataRoot = resolvePlatformDataRoot({
+    repoRoot,
+    domain: "modeling",
+    cliDataRoot: options.dataRoot,
+  });
   const defaultFallbackConfigPath = path.resolve(
     repoRoot,
     "domains/modeling/modeling.plugins.json",
@@ -519,6 +357,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
   }
   bootstrapModelingDomain();
   const skillsRoots = [
+    path.join(repoRoot, "host/skills"),
     path.join(repoRoot, "domains/modeling/skills/domain"),
     path.join(repoRoot, "domains/modeling/skills/styles"),
   ];
@@ -2255,7 +2094,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       },
 
       handoff_bundle: async (args) => {
-        const action = String(args.action ?? "import");
+        const action = String(args.action ?? "export");
         if (action === "export") {
           const glbPath = path.resolve(String(args.glbPath ?? ""));
           const inspection = inspectGlbFile(glbPath);
@@ -2533,52 +2372,11 @@ export function createModelingHandlers(options: ModelingServerOptions) {
   };
 }
 
-function toCallToolResult(outcome: ModelingToolOutcome): CallToolResult {
-  const content: CallToolResult["content"] = [
-    { type: "text", text: JSON.stringify(outcome.data, null, 2) },
-  ];
-  for (const img of outcome.inlineImages ?? []) {
-    if (fs.existsSync(img.path)) {
-      content.push({
-        type: "image",
-        data: fs.readFileSync(img.path).toString("base64"),
-        mimeType: img.mimeType ?? "image/png",
-      });
-    }
-  }
-  return { content };
-}
-
-export function createModelingMcpServer(options: ModelingServerOptions) {
-  const ctx = createModelingHandlers(options);
-  const server = new McpServer(
-    { name: "agentforge-modeling", version: "0.1.0" },
-    {
-      instructions:
-        "Standalone 3D Modeling MCP (Blender Cycles/bpy, internalized Sculta MCP, PBR materials, GLB verify, 3D prompt enrichment, ideation, and handoff bundles). Style-neutral by default.",
-    },
-  );
-
-  const register = <S extends z.ZodRawShape>(
-    name: string,
-    description: string,
-    schema: z.ZodObject<S>,
-  ) => {
-    server.registerTool(name, { description, inputSchema: schema }, async (args) => {
-      try {
-        const handler = ctx.handlers[name];
-        if (!handler) throw new Error(`Unknown tool '${name}'`);
-        return toCallToolResult(await handler(args as Record<string, unknown>));
-      } catch (error) {
-        return buildMcpErrorResult(error, name);
-      }
-    });
-  };
-
-  register(
-    "modeling_env",
-    "Inspect, list/switch role models, or configure modeling plugins.",
-    z.object({
+const MODELING_TOOL_DEFINITIONS = [
+  {
+    name: "modeling_env",
+    description: "Inspect, list/switch role models, or configure modeling plugins.",
+    inputSchema: z.object({
       action: z
         .enum(["info", "registry", "preflight", "configure", "list_models", "switch_model"])
         .default("info"),
@@ -2601,11 +2399,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       note: z.string().optional(),
       probeMode: z.enum(["fast", "live"]).optional(),
     }),
-  );
-  register(
-    "modeling_catalog",
-    "Search modeling presets or read modeling skills.",
-    z.object({
+  },
+  {
+    name: "modeling_catalog",
+    description: "Search modeling presets or read modeling skills.",
+    inputSchema: z.object({
       action: z.enum(["search", "list_skills", "read_skill"]).default("search"),
       source: z.enum(["models", "materials", "hdri", "blender-rigs"]).optional(),
       query: z.string().optional(),
@@ -2614,11 +2412,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       tier: z.enum(["role", "domain", "style", "platform"]).optional(),
       matchBrief: z.string().optional(),
     }),
-  );
-  register(
-    "modeling_ideation",
-    "Manage 3D proposals or dispatch platform Director.",
-    z.object({
+  },
+  {
+    name: "modeling_ideation",
+    description: "Manage 3D proposals or dispatch platform Director.",
+    inputSchema: z.object({
       action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
       projectDir: z.string().optional(),
@@ -2640,11 +2438,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       autoMatchStyles: z.boolean().optional(),
       dryRun: z.boolean().optional(),
     }),
-  );
-  register(
-    "modeling_prompt",
-    "Evaluate, compile, expand, save, or list 3D prompt specs.",
-    z.object({
+  },
+  {
+    name: "modeling_prompt",
+    description: "Evaluate, compile, expand, save, or list 3D prompt specs.",
+    inputSchema: z.object({
       action: z
         .enum(["evaluate", "compile", "expand_contract", "save", "get", "list"])
         .default("evaluate"),
@@ -2656,11 +2454,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       brief: z.record(z.string(), z.unknown()).optional(),
       bible: z.record(z.string(), z.unknown()).optional(),
     }),
-  );
-  register(
-    "generate_glb",
-    "Generate and verify a GLB 2.0 model via preset, Blender, or Sculta.",
-    z.object({
+  },
+  {
+    name: "generate_glb",
+    description: "Generate and verify a GLB 2.0 model via preset, Blender, or Sculta.",
+    inputSchema: z.object({
       presetModelId: z.string().optional(),
       materialId: z.string().optional(),
       bpyScript: z.string().optional(),
@@ -2673,11 +2471,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       outputDir: z.string().optional(),
       outputFilename: z.string().optional(),
     }),
-  );
-  register(
-    "sculta_session",
-    "Invoke sculta-mcp or author Sculta recipes via author_batch.",
-    z.object({
+  },
+  {
+    name: "sculta_session",
+    description: "Invoke sculta-mcp or author Sculta recipes via author_batch.",
+    inputSchema: z.object({
       action: z
         .enum(["list_tools", "eval", "inspect", "export", "tx", "author_batch"])
         .default("list_tools"),
@@ -2692,11 +2490,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       projectDir: z.string().optional(),
       outputDir: z.string().optional(),
     }),
-  );
-  register(
-    "apply_material",
-    "Embed catalog PBR maps into a GLB (defaults to 'Body' material before fallback).",
-    z.object({
+  },
+  {
+    name: "apply_material",
+    description: "Embed catalog PBR maps into a GLB (defaults to 'Body' material before fallback).",
+    inputSchema: z.object({
       inputGlbPath: z.string().optional(),
       screenImagePath: z.string().optional(),
       presetModelId: z.string().optional(),
@@ -2708,11 +2506,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       outputDir: z.string().optional(),
       outputFilename: z.string().optional(),
     }),
-  );
-  register(
-    "inspect_glb",
-    "Inspect GLB, verify scripts, preview sheets, QC, or visual review.",
-    z.object({
+  },
+  {
+    name: "inspect_glb",
+    description: "Inspect GLB, verify scripts, preview sheets, QC, or visual review.",
+    inputSchema: z.object({
       action: z
         .enum([
           "glb",
@@ -2776,11 +2574,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       outputFilename: z.string().optional(),
       returnImage: z.boolean().optional(),
     }),
-  );
-  register(
-    "render_studio_still",
-    "Render Blender stills/scenes/turntables, convert GLB, or run scene workers.",
-    z.object({
+  },
+  {
+    name: "render_studio_still",
+    description: "Render Blender stills/scenes/turntables, convert GLB, or run scene workers.",
+    inputSchema: z.object({
       action: z
         .enum([
           "still",
@@ -2843,11 +2641,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       outputFilename: z.string().optional(),
       returnImage: z.boolean().optional(),
     }),
-  );
-  register(
-    "handoff_bundle",
-    "Export or import a verified agentforge.handoff.v1 3D bundle.",
-    z.object({
+  },
+  {
+    name: "handoff_bundle",
+    description: "Export or import a verified agentforge.handoff.v1 3D bundle.",
+    inputSchema: z.object({
       action: z.enum(["export", "import"]).default("export"),
       glbPath: z.string().optional(),
       previewImagePath: z.string().optional(),
@@ -2865,11 +2663,11 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       title: z.string().optional(),
       outputDir: z.string().optional(),
     }),
-  );
-  register(
-    "modeling_project",
-    "Manage modeling project status, jobs, reports, and safe cleanup.",
-    z.object({
+  },
+  {
+    name: "modeling_project",
+    description: "Manage modeling project status, jobs, reports, and safe cleanup.",
+    inputSchema: z.object({
       action: z
         .enum([
           "init",
@@ -2909,7 +2707,37 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
       tempRenders: z.boolean().optional(),
       dryRun: z.boolean().optional(),
     }),
+  },
+] satisfies Omit<DomainToolSpec, "handler">[];
+
+export const MODELING_TOOL_HELP: Record<string, ModelingToolHelpEntry> = Object.fromEntries(
+  MODELING_TOOL_DEFINITIONS.map((definition) => [
+    definition.name,
+    describeZodToolSchema(definition),
+  ]),
+);
+
+export function createModelingToolSpecs(
+  ctx: ReturnType<typeof createModelingHandlers>,
+): DomainToolSpec[] {
+  return MODELING_TOOL_DEFINITIONS.map((definition) => ({
+    ...definition,
+    handler: ctx.handlers[definition.name]!,
+  }));
+}
+
+export function createModelingMcpServer(options: ModelingServerOptions) {
+  const ctx = createModelingHandlers(options);
+  const server = new McpServer(
+    { name: "agentforge-modeling", version: "0.1.0" },
+    {
+      instructions:
+        "Standalone 3D Modeling MCP (Blender Cycles/bpy, internalized Sculta MCP, PBR materials, GLB verify, 3D prompt enrichment, ideation, and handoff bundles). Style-neutral by default.",
+    },
   );
+
+  const toolSpecs = createModelingToolSpecs(ctx);
+  bindDomainToolsToMcpServer(server, toolSpecs);
 
   server.registerResource(
     "modeling-skills",
@@ -2957,5 +2785,5 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
     }
   };
 
-  return { server, ctx };
+  return { server, ctx, toolSpecs };
 }

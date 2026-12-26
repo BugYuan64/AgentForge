@@ -12,6 +12,7 @@ import { loadRootPluginRegistry } from "../platform/config/index.js";
 import { PluginRegistryConfigSchema } from "../platform/contracts/index.js";
 import { runPreflightCheck } from "../platform/executors/preflight.js";
 import { registerPlatformControlTools } from "../platform/mcp/controlTools.js";
+import type { DomainToolSpec } from "../platform/mcp/domainCliRunner.js";
 import { buildMcpErrorResult } from "../platform/mcp/errorEnvelope.js";
 import { createDefaultPlatformRuntime } from "./index.js";
 
@@ -74,6 +75,62 @@ export function createControlMcpServer(options: ControlMcpServerOptions) {
   );
 
   const registeredTools: string[] = [];
+  const toolSpecs: DomainToolSpec[] = [];
+  const originalRegisterTool = server.registerTool.bind(server);
+  (server as unknown as { registerTool: typeof server.registerTool }).registerTool = ((
+    name: string,
+    config: { description?: string; inputSchema?: z.ZodTypeAny },
+    cb: (args: Record<string, unknown>, extra?: { signal?: AbortSignal }) => unknown,
+  ) => {
+    if (config.inputSchema) {
+      toolSpecs.push({
+        name,
+        description: config.description ?? "",
+        inputSchema: config.inputSchema,
+        handler: async (args, signal) => {
+          const res = (await cb(args, { signal })) as {
+            isError?: boolean;
+            content?: Array<{ type: string; text?: string }>;
+          };
+          const firstText = res?.content?.find((c) => c.type === "text")?.text;
+          let parsed: unknown = firstText ?? res;
+          if (typeof firstText === "string") {
+            try {
+              parsed = JSON.parse(firstText);
+            } catch {
+              parsed = firstText;
+            }
+          }
+          if (res?.isError) {
+            const obj =
+              parsed && typeof parsed === "object" && !Array.isArray(parsed)
+                ? (parsed as Record<string, unknown>)
+                : undefined;
+            const err = new Error(
+              typeof obj?.message === "string"
+                ? obj.message
+                : typeof parsed === "string"
+                  ? parsed
+                  : `Control tool '${name}' failed`,
+            ) as Error & {
+              code?: string;
+              hint?: string;
+              details?: Record<string, unknown>;
+            };
+            if (typeof obj?.code === "string") err.code = obj.code;
+            if (typeof obj?.hint === "string") err.hint = obj.hint;
+            if (obj?.details && typeof obj.details === "object") {
+              err.details = obj.details as Record<string, unknown>;
+            }
+            throw err;
+          }
+          return { data: parsed };
+        },
+      });
+    }
+    return originalRegisterTool(name, config as never, cb as never);
+  }) as typeof server.registerTool;
+
   registerPlatformControlTools(server, platform, {
     repoRoot,
     pluginsConfigPath,
@@ -162,5 +219,5 @@ export function createControlMcpServer(options: ControlMcpServerOptions) {
     }
   };
 
-  return { server, platform, workspace, renderer, qcVerifier, registeredTools };
+  return { server, platform, workspace, renderer, qcVerifier, registeredTools, toolSpecs };
 }

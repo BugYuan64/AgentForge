@@ -43,7 +43,7 @@ batch_render({ templateId: "tpl-marketing-batch", aspect: "9:16", fps: 30,
     sellingPoints: ["Water-resistant shell", "Padded straps", "Quick-access pocket"], ctaText: "See the pack" }] })
 ```
 
-`npx tsx domains/video/src/video-code/cli.ts batch-render --template tpl-marketing-batch --csv campaign.csv`
+`npm run vc:video -- render_media --project-dir <user-dir> --json '{"action":"batch","templateId":"tpl-marketing-batch","csvPath":"campaign.csv"}'`
 
 Each row creates its own project. Use text-only rows or a supported `imageSrc` that resolves independently. `productAssetId` belongs to that item's project and requires a separate import and rerender.
 

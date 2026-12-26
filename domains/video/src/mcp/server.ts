@@ -1,21 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { z } from "zod";
-import {
-  ResourceDisabledError,
-  ResourceFallbackExhaustedError,
-} from "../../../../platform/config/runtimeContext.js";
+import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
-import { buildMcpErrorResult } from "../../../../platform/mcp/errorEnvelope.js";
+import {
+  bindDomainToolsToMcpServer,
+  type DomainToolSpec,
+} from "../../../../platform/mcp/domainCliRunner.js";
 import { PersistedWorkerJobManager } from "../../../../platform/workers/index.js";
 import "../drivers/index.js";
 import "../../../../resources/src/index.js";
 import "../resourceSubscription.js";
 import "../roleProfiles.js";
 import { listAvailableTtsVoices } from "../shared/audio.js";
-import { ResourceEnableApprovalError } from "../shared/contracts/index.js";
 import { computeDirectoryHash } from "../shared/hash.js";
 import { loadOrCreatePluginRegistry, toOptionalAgentsConfig } from "../shared/pluginRegistry.js";
 import { presetInventory } from "../shared/presetCatalog.js";
@@ -48,7 +45,11 @@ export type { MediaServerOptions, MediaToolOutcome };
 
 export function createMediaHandlers(options: MediaServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
-  const dataRoot = path.resolve(options.dataRoot ?? path.join(repoRoot, "domains/video/.local"));
+  const dataRoot = resolvePlatformDataRoot({
+    repoRoot,
+    domain: "video",
+    cliDataRoot: options.dataRoot,
+  });
   const configPath = path.resolve(
     options.configPath ?? path.join(repoRoot, "domains/video/video.plugins.json"),
   );
@@ -191,29 +192,25 @@ export function createMediaHandlers(options: MediaServerOptions) {
   };
 }
 
-function toCallToolResult(outcome: MediaToolOutcome): CallToolResult {
-  const content: CallToolResult["content"] = [
-    { type: "text", text: JSON.stringify(outcome.data, null, 2) },
-  ];
-  for (const img of outcome.inlineImages ?? []) {
-    if (fs.existsSync(img.path)) {
-      content.push({
-        type: "image",
-        data: fs.readFileSync(img.path).toString("base64"),
-        mimeType: img.mimeType ?? "image/png",
-      });
-    }
-  }
-  return { content };
+export function createMediaToolSpecs(
+  ctx: ReturnType<typeof createMediaHandlers>,
+): DomainToolSpec[] {
+  const toolSpecs: DomainToolSpec[] = [];
+  registerMediaTools((name, description, inputSchema) => {
+    const handler = ctx.handlers[name];
+    if (!handler) throw new Error(`Unknown Video tool '${name}'`);
+    toolSpecs.push({ name, description, inputSchema, handler });
+  });
+  return toolSpecs;
 }
 
 export function createMediaMcpServer(options: MediaServerOptions) {
   const ctx = createMediaHandlers(options);
   const server = new McpServer(
-    { name: "agentforge-media", version: "0.4.0" },
+    { name: "agentforge-video", version: "0.4.0" },
     {
       instructions:
-        "Standalone Media Studio MCP (Image + Video-Code + Video-Diffusion, 15 consolidated low-token tools). Read skills via media_catalog(read_skill), pass user's absolute projectDir on media_project(create), verify final renders with qc_and_report(verify_qc), and reclaim caches via media_project(cleanup).",
+        "Standalone Video Studio MCP (Video-Code + Video-Diffusion, 15 tools). Read skills via media_catalog(read_skill), pass user's absolute projectDir on media_project(create), verify final renders with qc_and_report(verify_qc), and reclaim caches via media_project(cleanup).",
     },
   );
 
@@ -271,30 +268,8 @@ export function createMediaMcpServer(options: MediaServerOptions) {
     );
   }
 
-  const register = <S extends z.ZodRawShape>(
-    name: string,
-    description: string,
-    schema: z.ZodObject<S>,
-  ) => {
-    server.registerTool(name, { description, inputSchema: schema }, async (args) => {
-      try {
-        const handler = ctx.handlers[name];
-        if (!handler) throw new Error(`Unknown tool '${name}'`);
-        return toCallToolResult(await handler(args as Record<string, unknown>));
-      } catch (error) {
-        if (
-          error instanceof ResourceEnableApprovalError ||
-          error instanceof ResourceDisabledError ||
-          error instanceof ResourceFallbackExhaustedError
-        ) {
-          return buildMcpErrorResult(error, name);
-        }
-        return buildMcpErrorResult(error, name);
-      }
-    });
-  };
-
-  registerMediaTools(register);
+  const toolSpecs = createMediaToolSpecs(ctx);
+  bindDomainToolsToMcpServer(server, toolSpecs);
 
   const originalClose = server.close.bind(server);
   server.close = async () => {
@@ -305,5 +280,5 @@ export function createMediaMcpServer(options: MediaServerOptions) {
     }
   };
 
-  return { server, ctx };
+  return { server, ctx, toolSpecs };
 }

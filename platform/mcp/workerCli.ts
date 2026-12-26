@@ -1,19 +1,13 @@
-import { Console } from "node:console";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { resolvePlatformDataRoot } from "../config/dataRoot.js";
 import { ArtifactRegistry } from "../core/artifactRegistry.js";
 import { PlatformStore } from "../core/store.js";
 import type { PlatformRuntime } from "../orchestration/index.js";
 import type { TaskScopeContext } from "./policy.js";
+import { parseCliFlag, runStdioMcpServer } from "./stdioLifecycle.js";
 import { registerPlatformWorkerTools } from "./workerTools.js";
-
-function parseFlag(argv: string[], flag: string): string | undefined {
-  const idx = argv.indexOf(flag);
-  if (idx === -1) return undefined;
-  return argv[idx + 1];
-}
 
 export function createStandaloneWorkerMcpServer(options: {
   dataRoot: string;
@@ -43,23 +37,23 @@ export function createStandaloneWorkerMcpServer(options: {
 }
 
 async function main() {
-  globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
   const argv = process.argv.slice(2);
-  const dataRoot = path.resolve(
-    parseFlag(argv, "--data-root") ?? process.env.AGENTFORGE_DATA_ROOT ?? ".local",
+  const defaultRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
+  const repoRoot = path.resolve(
+    parseCliFlag(argv, "--repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,
   );
-  const projectId = parseFlag(argv, "--project");
-  const planId = parseFlag(argv, "--plan");
-  const taskId = parseFlag(argv, "--task");
-  const attemptId = parseFlag(argv, "--attempt");
-  const stagingDir = parseFlag(argv, "--staging-dir");
-  const capability = parseFlag(argv, "--capability");
-  const allowedInputsRaw = parseFlag(argv, "--allowed-inputs") ?? "";
-  if (!projectId || !planId || !taskId || !attemptId || !stagingDir || !capability) {
-    throw new Error(
-      "workerCli requires --project, --plan, --task, --attempt, --staging-dir, and --capability",
-    );
-  }
+  const dataRoot = resolvePlatformDataRoot({
+    repoRoot,
+    domain: "worker",
+    cliDataRoot: parseCliFlag(argv, "--data-root"),
+  });
+  const projectId = parseFlagRequired(argv, "--project");
+  const planId = parseFlagRequired(argv, "--plan");
+  const taskId = parseFlagRequired(argv, "--task");
+  const attemptId = parseFlagRequired(argv, "--attempt");
+  const stagingDir = parseFlagRequired(argv, "--staging-dir");
+  const capability = parseFlagRequired(argv, "--capability");
+  const allowedInputsRaw = parseCliFlag(argv, "--allowed-inputs") ?? "";
   const taskScope: TaskScopeContext = {
     projectId,
     planId,
@@ -78,13 +72,19 @@ async function main() {
   const { server } = createStandaloneWorkerMcpServer({
     dataRoot,
     taskScope,
-    serverName: parseFlag(argv, "--server-name"),
+    serverName: parseCliFlag(argv, "--server-name"),
   });
-  const transport = new StdioServerTransport();
-  transport.onclose = () => {
-    void server.close().catch(() => {});
-  };
-  await server.connect(transport);
+  await runStdioMcpServer({ server });
+}
+
+function parseFlagRequired(argv: readonly string[], flag: string): string {
+  const value = parseCliFlag(argv, flag);
+  if (!value) {
+    throw new Error(
+      "workerCli requires --project, --plan, --task, --attempt, --staging-dir, and --capability",
+    );
+  }
+  return value;
 }
 
 const isEntrypoint =
