@@ -11,22 +11,22 @@
       "summary": "Anchor-locked I2V diffusion MV with VisualBibleLock, drop_slam speed ramps, multi-subclip cuts, light-leak/radial shaders, kinetic lyrics, and music_preserve mastering."
     },
     {
-      "id": "tactile-25d-cutout-story",
-      "name": "Tactile 2.5D Cutout Story · 精致纸艺拼贴叙事",
+      "id": "procedural-shadowbox-story",
+      "name": "Procedural Shadowbox Story · 程序化影箱叙事",
       "category": "narrative_story",
-      "track": "code_25d_plates",
-      "relativePath": "tactile-25d-cutout-story.json",
-      "tags": ["2.5d", "collage", "papercraft", "storytelling", "parallax"],
-      "summary": "Layered illustrated cutout plates with 2.5D parallax rack-focus, torn-paper transitions, papercraft grain finish, and amber-hour LUT—zero crude flat SVG puppets."
+      "track": "pure_code_motion",
+      "relativePath": "procedural-shadowbox-story.json",
+      "tags": ["pure-code", "shadowbox", "path-morph", "papercraft", "storytelling"],
+      "summary": "Story beats staged in a procedural shadowbox with layered silhouettes, restrained camera moves, silhouette match cuts, and a warm paper-grain finish."
     },
     {
-      "id": "diegetic-hero-plate-explainer",
-      "name": "Diegetic Hero-Plate Explainer · 物理质感硬核科普",
+      "id": "procedural-data-editorial",
+      "name": "Procedural Data Editorial · 程序化数据解说",
       "category": "tech_explainer",
-      "track": "code_25d_plates",
-      "relativePath": "diegetic-hero-plate-explainer.json",
-      "tags": ["explainer", "macro", "hero-plate", "cinema-noir"],
-      "summary": "Macro physical hero plates opening directly on the subject within 0.5s, diegetic borderless callouts, cinema_noir finish, and teal-orange LUT."
+      "track": "pure_code_motion",
+      "relativePath": "procedural-data-editorial.json",
+      "tags": ["pure-code", "explainer", "data-visualization", "editorial", "diegetic-labels"],
+      "summary": "Narration-led data explanation with stable chart scales, procedural diagrams, labels anchored to data marks, and holds for reading key comparisons."
     },
     {
       "id": "kinetic-cyber-typography-mv",

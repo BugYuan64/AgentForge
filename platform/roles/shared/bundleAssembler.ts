@@ -1,21 +1,51 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { RoleContextFileValue, RoleInstanceTarget } from "../../contracts/roles.js";
 import { resolveContainedPlatformPath } from "../../core/paths.js";
 import type { ToolDriverRegistry } from "../../plugins/toolDriver.js";
 import { resolveRoleTaskSkills, type SkillStyleMode } from "../../skills/resolver.js";
 import type { SkillCatalogEntryLike } from "../../skills/staging.js";
+import { prepareVisionAttachment } from "./imageAttachmentPrep.js";
+
+export interface BundleAttachmentSpec {
+  path: string;
+  prefix?: string;
+  maxEdge?: number;
+  quality?: number;
+  maxBytesWithoutReencode?: number;
+}
 
 export interface AssembleWorkerBundleOptions {
   repoRoot: string;
   workerDir: string;
   agentsMd: string;
+  /** Optional file path for AGENTS.md charter; falls back to `agentsMd` text when absent. */
+  agentsMdSourcePath?: string;
   taskBrief: string;
+  /** Optional hook to render the final TASK_BRIEF.md after context, attachments, and skills are staged. */
+  buildTaskBrief?: (ctx: {
+    workerDir: string;
+    contextDir: string;
+    outputDir: string;
+    attachmentsDir: string;
+    stagedContextPaths: string[];
+    stagedAttachmentPaths: string[];
+    skillSection: string;
+    styleMode: SkillStyleMode;
+    matchedStyleSkillIds: string[];
+    availableStyleSkillIds: string[];
+  }) => string;
   userStyleNotes?: string;
   briefFilename?: string;
-  contextFiles?: Record<string, string>;
-  attachments?: string[];
+  contextFiles?: Record<string, RoleContextFileValue>;
+  attachments?: Array<string | BundleAttachmentSpec>;
+  /** When true, prepares PNG/JPEG/WebP attachments via `prepareVisionAttachment` (resize + optimize). */
+  prepareVisionAttachments?: boolean;
+  defaultVisionMaxEdge?: number;
+  defaultVisionQuality?: number;
+  defaultVisionMaxBytesWithoutReencode?: number;
   domain?: string;
-  role?: "brain" | "director" | "visual_reviewer" | "worker" | `worker:${string}`;
+  role?: RoleInstanceTarget;
   taskMode?: string;
   designatedSkills?: string[];
   requiredSkills?: string[];
@@ -39,20 +69,42 @@ export interface AssembledWorkerBundle {
   attachmentsDir: string;
   agentsMdPath: string;
   briefPath: string;
+  fullBrief: string;
   mcpConfigPath: string;
+  stagedContextPaths: string[];
   stagedAttachmentPaths: string[];
   stagedSkillPaths: string[];
+  roleInstance?: string;
   styleMode: SkillStyleMode;
   matchedStyleSkillIds: string[];
   availableStyleSkillIds: string[];
+  resolvedByTier: {
+    role: string[];
+    domain: string[];
+    style: string[];
+    platform: string[];
+  };
   skippedDisabledSkills: string[];
   skillSection: string;
 }
 
-function sanitizeAttachmentName(filePath: string, index: number): string {
+function sanitizeAttachmentName(filePath: string, index: number, prefix?: string): string {
   const base = path.basename(filePath).replace(/[^A-Za-z0-9._-]+/g, "_");
   const safe = base.replace(/^\.+/, "") || `attachment_${index + 1}`;
+  if (prefix) {
+    return `${prefix}-${safe}`;
+  }
   return `${String(index + 1).padStart(2, "0")}_${safe}`;
+}
+
+function sanitizeVisionStem(filePath: string, index: number, prefix?: string): string {
+  const stem =
+    path.basename(filePath, path.extname(filePath)).replace(/[^a-zA-Z0-9._-]+/g, "_") ||
+    `attachment_${index + 1}`;
+  if (prefix) {
+    return `${prefix}-${stem}`;
+  }
+  return `${String(index + 1).padStart(2, "0")}-${stem}`;
 }
 
 /**
@@ -73,24 +125,61 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
   fs.mkdirSync(attachmentsDir, { recursive: true });
 
   const agentsMdPath = path.join(workerDir, "AGENTS.md");
-  fs.writeFileSync(agentsMdPath, `${options.agentsMd.trim()}\n`, "utf8");
+  if (
+    options.agentsMdSourcePath &&
+    fs.statSync(options.agentsMdSourcePath, { throwIfNoEntry: false })?.isFile()
+  ) {
+    fs.copyFileSync(options.agentsMdSourcePath, agentsMdPath);
+  } else {
+    fs.writeFileSync(agentsMdPath, `${options.agentsMd.trim()}\n`, "utf8");
+  }
 
+  const stagedContextPaths: string[] = [];
   if (options.contextFiles) {
-    for (const [relPath, content] of Object.entries(options.contextFiles)) {
+    for (const [relPath, value] of Object.entries(options.contextFiles)) {
       const target = resolveContainedPlatformPath(contextDir, relPath);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, content, "utf8");
+      if (typeof value === "string") {
+        fs.writeFileSync(target, value, "utf8");
+        stagedContextPaths.push(target);
+      } else if (value.kind === "inline") {
+        fs.writeFileSync(target, value.content, "utf8");
+        stagedContextPaths.push(target);
+      } else if (value.kind === "copy") {
+        const resolvedSrc = path.resolve(value.sourcePath);
+        const stat = fs.lstatSync(resolvedSrc, { throwIfNoEntry: false });
+        if (!stat?.isFile() || stat.isSymbolicLink()) continue;
+        fs.copyFileSync(resolvedSrc, target);
+        stagedContextPaths.push(target);
+      }
     }
   }
 
   const stagedAttachmentPaths: string[] = [];
   for (const [index, rawAttachment] of (options.attachments ?? []).entries()) {
-    const resolved = path.resolve(rawAttachment);
+    const spec: BundleAttachmentSpec =
+      typeof rawAttachment === "string" ? { path: rawAttachment } : rawAttachment;
+    const resolved = path.resolve(spec.path);
     const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
     if (!stat?.isFile() || stat.isSymbolicLink()) continue;
-    const dest = path.join(attachmentsDir, sanitizeAttachmentName(resolved, index));
-    fs.copyFileSync(resolved, dest);
-    stagedAttachmentPaths.push(dest);
+
+    if (options.prepareVisionAttachments && /\.(?:png|jpe?g|webp)$/i.test(resolved)) {
+      const prepared = prepareVisionAttachment(resolved, {
+        stagingDir: attachmentsDir,
+        maxEdge: spec.maxEdge ?? options.defaultVisionMaxEdge ?? 1400,
+        quality: spec.quality ?? options.defaultVisionQuality ?? 85,
+        maxBytesWithoutReencode:
+          spec.maxBytesWithoutReencode ??
+          options.defaultVisionMaxBytesWithoutReencode ??
+          400 * 1024,
+        outputStem: sanitizeVisionStem(resolved, index, spec.prefix),
+      });
+      stagedAttachmentPaths.push(prepared.preparedPath);
+    } else {
+      const dest = path.join(attachmentsDir, sanitizeAttachmentName(resolved, index, spec.prefix));
+      fs.copyFileSync(resolved, dest);
+      stagedAttachmentPaths.push(dest);
+    }
   }
 
   const resolvedSkills = resolveRoleTaskSkills({
@@ -116,9 +205,20 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
 
   const briefFilename = options.briefFilename ?? "TASK_BRIEF.md";
   const briefPath = resolveContainedPlatformPath(workerDir, briefFilename);
-  const fullBrief = [options.taskBrief.trim(), resolvedSkills.skillSection]
-    .filter(Boolean)
-    .join("\n\n");
+  const fullBrief = options.buildTaskBrief
+    ? options.buildTaskBrief({
+        workerDir,
+        contextDir,
+        outputDir,
+        attachmentsDir,
+        stagedContextPaths,
+        stagedAttachmentPaths,
+        skillSection: resolvedSkills.skillSection,
+        styleMode: resolvedSkills.styleMode,
+        matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,
+        availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
+      })
+    : [options.taskBrief.trim(), resolvedSkills.skillSection].filter(Boolean).join("\n\n");
   fs.writeFileSync(briefPath, `${fullBrief}\n`, "utf8");
 
   const mcpConfigPath = path.join(workerDir, "mcp-config.json");
@@ -133,12 +233,16 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
     attachmentsDir,
     agentsMdPath,
     briefPath,
+    fullBrief,
     mcpConfigPath,
+    stagedContextPaths,
     stagedAttachmentPaths,
     stagedSkillPaths: resolvedSkills.stagedSkillPaths,
+    ...(resolvedSkills.roleInstance ? { roleInstance: resolvedSkills.roleInstance } : {}),
     styleMode: resolvedSkills.styleMode,
     matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,
     availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
+    resolvedByTier: resolvedSkills.resolvedByTier,
     skippedDisabledSkills: resolvedSkills.skippedDisabledSkills,
     skillSection: resolvedSkills.skillSection,
   };

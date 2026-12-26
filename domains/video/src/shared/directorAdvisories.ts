@@ -16,6 +16,9 @@ export interface DirectorAdvisory {
     | "weak_opening_plan"
     | "robotic_uniform_durations"
     | "code_video_plate_overuse"
+    | "missing_story_blueprint"
+    | "missing_world_engine_spec"
+    | "missing_causal_handoff"
     | "beat_cut_misaligned"
     | "transition_overlap_shifts_beat_cuts"
     | "missing_visual_world_bible"
@@ -41,12 +44,9 @@ export interface DirectorAdvisory {
   suggestedFix: string;
 }
 
-const narrativeCategories = new Set([
-  "narrative_story",
-  "cultural_explainer",
-  "cinematic_short",
-  "music_video",
-]);
+const storyBlueprintCategories = new Set(["narrative_story", "cinematic_short", "music_video"]);
+const narrativeCategories = new Set([...storyBlueprintCategories, "cultural_explainer"]);
+const templateCardCategories = new Set(["ui_demo", "data_viz", "motion_poster", "marketing_batch"]);
 const breathingBeatIntents = new Set(["freeze", "breathe", "silence", "montage"]);
 const sceneReferenceCategories = new Set([
   ...narrativeCategories,
@@ -65,7 +65,6 @@ const isCodeMotionShot = (shot: Shot, storyboard: Storyboard) =>
   shot.visualDriver === "code_motion" ||
   (storyboard.productionTrack === "code_motion" &&
     !isDiffusionShot(shot) &&
-    shot.visualDriver !== "plate_animated" &&
     shot.visualDriver !== "reference_guided_code");
 const openingTitleMetadata = /\b\d{2,3}\s*bpm\b|扩散版|代码版|diffusion\s*v\d|render\s*test/i;
 const diffusionTextInFrame =
@@ -389,8 +388,8 @@ export function analyzeStoryboardDirection(
         code: "diffusion_provider_unavailable_fallback",
         severity: "warning",
         shotIds: [shot.id],
-        message: `No enabled video provider supports ${mode}. Routing falls back to plate_animated.`,
-        suggestedFix: `Enable a video provider that supports ${mode} or choose a deterministic visual driver.`,
+        message: `No enabled video provider supports ${mode}. Request user approval (Option B) to enable a diffusion provider or switch productionTrack to 'code_motion'.`,
+        suggestedFix: `Check which video providers support ${mode} before requesting approval.`,
       });
     } else if (
       compatibleProviders.every(({ durationRangeSec }) => {
@@ -512,16 +511,71 @@ export function analyzeStoryboardDirection(
     }
   }
 
-  if (storyboard.productionTrack === "code_motion" && shots.length >= 3) {
-    const plateShots = shots.filter((shot) => shot.visualDriver === "plate_animated");
-    if (plateShots.length / shots.length > 0.3) {
+  if (storyboard.productionTrack === "code_motion") {
+    const plateShots = shots.filter(
+      (shot) =>
+        shot.referenceId &&
+        !references?.some((ref) => ref.id === shot.referenceId && ref.mediaKind === "video") &&
+        (shot.visualDriver === "reference_guided_code" ||
+          (narrative &&
+            shot.kind === "template" &&
+            shot.componentId !== "video_clip" &&
+            !isDiffusionShot(shot))),
+    );
+    if (plateShots.length) {
       advisories.push({
         code: "code_video_plate_overuse",
         severity: "warning",
         shotIds: plateShots.map(({ id }) => id),
-        message: `${plateShots.length}/${shots.length} shots in a 'code_motion' project use plate_animated instead of pure procedural animation.`,
+        message: `${plateShots.length} code_motion shot(s) bind static reference images as plates.`,
         suggestedFix:
-          "Switch code-video shots to visualDriver='code_motion' using GenerativeWorldShader, ProceduralCanvasStage, MorphingVectorStage, Procedural3DStage, EditorialKineticStage, and useShotPhases (or explicitly set productionTrack='hybrid_plate' only if the user requested raster plates).",
+          "Remove the referenceId bindings and author procedural scenes with visualDriver='code_motion'.",
+      });
+    }
+
+    const customShots = shots.filter((shot) => shot.kind === "custom");
+    if (customShots.length >= 3 && !storyboard.worldEngineSpec) {
+      advisories.push({
+        code: "missing_world_engine_spec",
+        severity: "warning",
+        shotIds: customShots.map(({ id }) => id),
+        message: "The custom code_motion shots have no shared procedural world specification.",
+        suggestedFix:
+          "Define worldEngineSpec with a shared module name, render medium, depth layers, reusable entities, and lighting mode.",
+      });
+    }
+  }
+
+  if (
+    storyBlueprintCategories.has(storyboard.category) &&
+    shots.length >= 3 &&
+    !storyboard.storyBlueprint
+  ) {
+    advisories.push({
+      code: "missing_story_blueprint",
+      severity: "warning",
+      shotIds,
+      message: "The storyboard has no storyBlueprint to connect its shots.",
+      suggestedFix:
+        "Define a premise, central conflict or question, protagonist or carrier, emotional arc, turning point, and bookend callback.",
+    });
+  }
+
+  if (storyboard.storyBlueprint && shots.length > 1) {
+    const missingHandoffs = shots
+      .slice(1)
+      .filter(
+        ({ narrativeSpec }) =>
+          !narrativeSpec?.causalBridgeFromPrev?.trim() || !narrativeSpec.storyDelta?.trim(),
+      );
+    if (missingHandoffs.length * 2 >= shots.length - 1) {
+      advisories.push({
+        code: "missing_causal_handoff",
+        severity: "warning",
+        shotIds: missingHandoffs.map(({ id }) => id),
+        message: `${missingHandoffs.length}/${shots.length - 1} shots after the opening lack a causal bridge or story change.`,
+        suggestedFix:
+          "Fill in narrativeSpec.causalBridgeFromPrev and narrativeSpec.storyDelta to show how each shot follows from the previous one and advances the story.",
       });
     }
   }
@@ -695,15 +749,24 @@ export function analyzeStoryboardDirection(
         shotIds: missingIds,
         message: "Some reference-driven shots need scene reference images before animation.",
         suggestedFix:
-          "For diffusion/hybrid shots, generate or import per-scene reference images using enabled imageProviders; for pure programmatic animation, set productionTrack='code_motion' or visualDriver='code_motion' (zero task reference images required).",
+          "For diffusion shots that require anchors, generate or import per-scene reference images using enabled imageProviders. For programmatic animation, set productionTrack='code_motion' or visualDriver='code_motion'.",
       });
     }
   }
 
   // Style-neutral five-dimension enrichment advisories (do not impose any preset aesthetic).
+  const templateCardCategory = templateCardCategories.has(storyboard.category);
   const thinSceneIds = shots
     .filter((shot) => {
-      if (isCodeMotionShot(shot, storyboard)) return false;
+      if (
+        templateCardCategory &&
+        shot.kind === "template" &&
+        shot.componentId !== "video_clip" &&
+        !isDiffusionShot(shot) &&
+        !shot.referenceId
+      ) {
+        return false;
+      }
       const fg = shot.sceneDetail?.foreground ?? shot.layerPlan?.foreground;
       const mg = shot.sceneDetail?.midground ?? shot.layerPlan?.midground;
       const bg = shot.sceneDetail?.background ?? shot.layerPlan?.background;

@@ -48,6 +48,6 @@ Diffusion video provider selection and reusable parameters (`model`, `mode`, `du
 
 ## When no compatible video provider is enabled
 
-Use `visualDriver: "plate_animated"`. Import a supplied still or obtain one from an enabled image provider. Bind `referenceId`, call `promote_reference_to_asset` and use its `asset.id` to animate the plate with masks, parallax or light in `write_custom_shot`. Preserve the planned contact and handoff frames. Report the fallback and its reason. If the plate itself is missing, identify the needed still before rendering.
+When no compatible enabled video provider is available, NEVER silently degrade to a 2.5D static-image slideshow. Instead, stop honestly and offer two explicit choices: (a) ask user approval via Option B to enable a diffusion `videoProviders` entry, or (b) explicitly switch `productionTrack` to `"code_motion"` pure procedural rendering using shared world modules and Procedural Theater 3.0.
 
 Command names reference the MIT-licensed plugin source. Kling service use and generated content are governed by Kling TOS. [klingai-tech/skills](https://github.com/klingai-tech/skills)

@@ -908,7 +908,8 @@ export function probePluginRegistry(
         enabled: false,
         available: false,
         status: "disabled",
-        detail: "Optional diffusion video provider disabled (plate_animated fallback unaffected)",
+        detail:
+          "Optional diffusion video provider disabled (pure procedural code_motion unaffected)",
       });
       continue;
     }

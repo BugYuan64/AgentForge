@@ -166,7 +166,7 @@ export function formatMcpErrorEnvelope(error: unknown, tool?: string): McpErrorE
       ...context,
       hint:
         anchorErr.suggestedActions?.[0] ??
-        "Generate or import a 'first_frame' anchor inheriting VisualBibleLock, switch to plate_animated, or request explicit user approval before enabling another provider.",
+        "Generate or import a 'first_frame' anchor inheriting VisualBibleLock, switch to 'code_motion' pure procedural rendering, or request explicit user approval before enabling another provider.",
       details: {
         ...(anchorErr.shotId ? { shotId: anchorErr.shotId } : {}),
         ...(anchorErr.requestedMode ? { requestedMode: anchorErr.requestedMode } : {}),

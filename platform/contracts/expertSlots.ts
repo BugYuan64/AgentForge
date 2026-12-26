@@ -10,13 +10,7 @@ import { EntityIdSchema } from "./ids.js";
 export const PlatformExpertRoleSchema = z.enum(["director", "visual_reviewer"]);
 export type PlatformExpertRole = z.infer<typeof PlatformExpertRoleSchema>;
 
-export const BUILTIN_CORE_SLOT_ROLES = [
-  "director",
-  "visual_reviewer",
-  "blender_scene_coder",
-  "shot_coder",
-  "template_filler",
-] as const;
+export const BUILTIN_CORE_SLOT_ROLES = ["director", "visual_reviewer", "worker"] as const;
 
 export const WORKER_ROLE_ID_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 
@@ -350,6 +344,7 @@ export const PlatformAestheticScorecardSchema = z.object({
   motionBeatEnergy: z.number().min(0).max(10),
   typographyIntegration: z.number().min(0).max(10),
   lightingFinish: z.number().min(0).max(10),
+  narrativeArc: z.number().min(0).max(10).optional(),
 });
 export type PlatformAestheticScorecard = z.infer<typeof PlatformAestheticScorecardSchema>;
 
@@ -363,6 +358,24 @@ export const PlatformModelingScorecardSchema = z.object({
 });
 export type PlatformModelingScorecard = z.infer<typeof PlatformModelingScorecardSchema>;
 
+export const PlatformImageScorecardSchema = z.object({
+  framingAspect: z.number().min(0).max(10),
+  typographyAccuracy: z.number().min(0).max(10),
+  materialLighting: z.number().min(0).max(10),
+  seriesContinuity: z.number().min(0).max(10),
+  cutoutCleanliness: z.number().min(0).max(10),
+});
+export type PlatformImageScorecard = z.infer<typeof PlatformImageScorecardSchema>;
+
+export const PlatformGameScorecardSchema = z.object({
+  figureGroundReadability: z.number().min(0).max(10),
+  hudSafeZones: z.number().min(0).max(10),
+  hitboxAlignment: z.number().min(0).max(10),
+  stateClarity: z.number().min(0).max(10),
+  visualCohesion: z.number().min(0).max(10),
+});
+export type PlatformGameScorecard = z.infer<typeof PlatformGameScorecardSchema>;
+
 export const PlatformVisualReviewReportSchema = z.object({
   reviewId: z.string().min(1),
   domain: PlatformExpertDomainSchema,
@@ -374,6 +387,8 @@ export const PlatformVisualReviewReportSchema = z.object({
   verdict: PlatformVisualReviewVerdictSchema,
   aestheticScorecard: PlatformAestheticScorecardSchema.optional(),
   modelingScorecard: PlatformModelingScorecardSchema.optional(),
+  imageScorecard: PlatformImageScorecardSchema.optional(),
+  gameScorecard: PlatformGameScorecardSchema.optional(),
   summary: z.string().min(1).max(800),
   styleFidelityFindings: z.array(z.string().min(1).max(280)).max(16).default([]),
   issues: z.array(PlatformVisualReviewIssueSchema).default([]),

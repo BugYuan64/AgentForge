@@ -136,23 +136,30 @@ describe("P1 Media Cinematic Motion Engine, Speed-Ramp, Color Match, Auto-SFX & 
     ]);
     for (const name of [
       "BeatImpactStack",
-      "LayeredParallaxScene",
+      "LayeredDepthCanvas",
+      "ProceduralCamera2D",
+      "MorphPath2D",
       "WebGLShaderLayer",
       "KineticLyricStage",
       "UnifiedLookLayer",
     ]) {
       expect(ANIMATION_PRIMITIVES_CATALOG.some((item) => item.name === name)).toBe(true);
     }
+    expect(ANIMATION_PRIMITIVES_CATALOG.some((item) => item.name === "LayeredParallaxScene")).toBe(
+      false,
+    );
+    expect(ANIMATION_PRIMITIVES_CATALOG.some((item) => item.name === "ParallaxStage")).toBe(false);
   });
 
-  it("validates and typechecks a sandboxed custom TSX shot using all 5 new P1 MV primitives", () => {
+  it("validates and typechecks a sandboxed custom TSX shot using Procedural Theater 3.0 & MV primitives", () => {
     const dir = makeTempDir("vc-p1-tsx-");
     const shotCode = `import React from "react";
 import { AbsoluteFill } from "remotion";
 import {
   BeatImpactStack,
   KineticLyricStage,
-  LayeredParallaxScene,
+  LayeredDepthCanvas,
+  ProceduralCamera2D,
   UnifiedLookLayer,
   WebGLShaderLayer,
   type CustomShotProps,
@@ -161,12 +168,23 @@ import {
 export const CustomShot: React.FC<CustomShotProps> = ({ theme }) => (
   <AbsoluteFill>
     <BeatImpactStack zoomPunch={0.07} rgbSplitPx={8} shakePx={5}>
-      <LayeredParallaxScene
-        background={<AbsoluteFill style={{ background: theme.bg }} />}
-        midground={<WebGLShaderLayer preset="light-leak-warm" opacity={0.48} />}
-        foreground={<KineticLyricStage text="前途好比闪亮的星星" accentColor={theme.accent} />}
-        focusDepth={[0, 1]}
-      />
+      <ProceduralCamera2D zoom={[1, 1.06]} panX={[-16, 16]}>
+        <LayeredDepthCanvas
+          layers={[
+            {
+              id: "sky",
+              depth: 0.2,
+              draw: (ctx, env) => {
+                ctx.fillStyle = theme.bg;
+                ctx.fillRect(0, 0, env.width, env.height);
+              },
+            },
+          ]}
+          textureOverlay="paper_grain"
+        />
+        <WebGLShaderLayer preset="light-leak-warm" opacity={0.48} />
+        <KineticLyricStage text="前途好比闪亮的星星" accentColor={theme.accent} />
+      </ProceduralCamera2D>
     </BeatImpactStack>
     <UnifiedLookLayer preset="film_warm" intensity={0.6} />
   </AbsoluteFill>

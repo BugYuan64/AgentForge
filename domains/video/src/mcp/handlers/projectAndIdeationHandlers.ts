@@ -223,13 +223,13 @@ export function createProjectAndIdeationHandlers(
         const inheritedThemeOverrides = selectedOption?.themeOverrides;
         const inheritedProductionTrack =
           typeof args.productionTrack === "string" &&
-          (args.productionTrack === "code_motion" ||
-            args.productionTrack === "diffusion_cinema" ||
-            args.productionTrack === "hybrid_plate")
+          (args.productionTrack === "code_motion" || args.productionTrack === "diffusion_cinema")
             ? args.productionTrack
             : selectedOption?.productionTrack;
         const inheritedMotionDesignBible = selectedOption?.motionDesignBible;
         const inheritedPacingBlueprint = selectedOption?.pacingBlueprint;
+        const inheritedStoryBlueprint = selectedOption?.storyBlueprint;
+        const inheritedWorldEngineSpec = selectedOption?.worldEngineSpec;
         const inheritedDiffusionDefaults =
           selectedOption?.diffusionConfig ?? savedBundle?.bundle.diffusionConfig;
         const explicitDiffusionDefaults =
@@ -311,6 +311,12 @@ export function createProjectAndIdeationHandlers(
               : {}),
             ...(inheritedPacingBlueprint !== undefined
               ? { pacingBlueprint: inheritedPacingBlueprint }
+              : {}),
+            ...(inheritedStoryBlueprint !== undefined
+              ? { storyBlueprint: inheritedStoryBlueprint }
+              : {}),
+            ...(inheritedWorldEngineSpec !== undefined
+              ? { worldEngineSpec: inheritedWorldEngineSpec }
               : {}),
             ...(hasThemeOverrides ? { themeOverrides: effectiveThemeOverrides as any } : {}),
             ...(effectiveDiffusionDefaults !== undefined
@@ -399,6 +405,10 @@ export function createProjectAndIdeationHandlers(
                       : {}),
                     ...(inheritedPacingBlueprint
                       ? { pacingBlueprint: inheritedPacingBlueprint }
+                      : {}),
+                    ...(inheritedStoryBlueprint ? { storyBlueprint: inheritedStoryBlueprint } : {}),
+                    ...(inheritedWorldEngineSpec
+                      ? { worldEngineSpec: inheritedWorldEngineSpec }
                       : {}),
                     ...(inheritedDiffusionDefaults
                       ? { diffusionDefaults: inheritedDiffusionDefaults }

@@ -341,7 +341,24 @@ export function GenerativeWorldShader({
   const { width, height, fps, durationInFrames } = useVideoConfig();
   const audio = useAudioEnergy();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [webglFailed, setWebglFailed] = useState(false);
+  const resources = useRef<{
+    gl: WebGLRenderingContext;
+    prog: WebGLProgram;
+    vs: WebGLShader;
+    fs: WebGLShader;
+    buf: WebGLBuffer;
+    uRes: WebGLUniformLocation | null;
+    uT: WebGLUniformLocation | null;
+    uP: WebGLUniformLocation | null;
+    uB: WebGLUniformLocation | null;
+    uKick: WebGLUniformLocation | null;
+    uVocal: WebGLUniformLocation | null;
+    uHihat: WebGLUniformLocation | null;
+    uColorA: WebGLUniformLocation | null;
+    uColorB: WebGLUniformLocation | null;
+    uColorC: WebGLUniformLocation | null;
+  } | null>(null);
+  const [failedShaderCode, setFailedShaderCode] = useState<string | null>(null);
 
   const shaderCode = useMemo(
     () => fragmentSource ?? GENERATIVE_WORLD_SHADERS[preset],
@@ -351,6 +368,7 @@ export function GenerativeWorldShader({
   const rgbB = useMemo(() => hexToRgbVec3(palette[1]), [palette]);
   const rgbC = useMemo(() => hexToRgbVec3(palette[2]), [palette]);
 
+  const webglFailed = failedShaderCode === shaderCode;
   const beatEnergy = beatReactive ? clamp01(Math.max(audio.beatPulse, audio.kick)) : 0;
   const kick = beatReactive ? clamp01(audio.kick) : 0;
   const vocal = beatReactive ? clamp01(audio.vocal) : 0;
@@ -370,7 +388,7 @@ export function GenerativeWorldShader({
       preserveDrawingBuffer: true,
     });
     if (!gl) {
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
     const compile = (type: number, source: string) => {
@@ -389,14 +407,14 @@ export function GenerativeWorldShader({
     if (!vs || !fs) {
       if (vs) gl.deleteShader(vs);
       if (fs) gl.deleteShader(fs);
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
     const prog = gl.createProgram();
     if (!prog) {
       gl.deleteShader(vs);
       gl.deleteShader(fs);
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
     gl.attachShader(prog, vs);
@@ -406,11 +424,18 @@ export function GenerativeWorldShader({
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
 
     const buf = gl.createBuffer();
+    if (!buf) {
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      setFailedShaderCode(shaderCode);
+      return;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(
       gl.ARRAY_BUFFER,
@@ -423,41 +448,62 @@ export function GenerativeWorldShader({
     gl.enableVertexAttribArray(posLoc);
     gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
-    gl.viewport(0, 0, scaledW, scaledH);
-    const set1f = (name: string, val: number) => {
-      const loc = gl.getUniformLocation(prog, name);
-      if (loc) gl.uniform1f(loc, val);
+    resources.current = {
+      gl,
+      prog,
+      vs,
+      fs,
+      buf,
+      uRes: gl.getUniformLocation(prog, "u_resolution"),
+      uT: gl.getUniformLocation(prog, "u_time"),
+      uP: gl.getUniformLocation(prog, "u_progress"),
+      uB: gl.getUniformLocation(prog, "u_beatEnergy"),
+      uKick: gl.getUniformLocation(prog, "u_kick"),
+      uVocal: gl.getUniformLocation(prog, "u_vocal"),
+      uHihat: gl.getUniformLocation(prog, "u_hihat"),
+      uColorA: gl.getUniformLocation(prog, "u_colorA"),
+      uColorB: gl.getUniformLocation(prog, "u_colorB"),
+      uColorC: gl.getUniformLocation(prog, "u_colorC"),
     };
-    const set3f = (name: string, v: [number, number, number]) => {
-      const loc = gl.getUniformLocation(prog, name);
-      if (loc) gl.uniform3f(loc, v[0], v[1], v[2]);
-    };
-    const uRes = gl.getUniformLocation(prog, "u_resolution");
-    if (uRes) gl.uniform2f(uRes, scaledW, scaledH);
-    set1f("u_time", uTime);
-    set1f("u_progress", uProgress);
-    set1f("u_beatEnergy", beatEnergy);
-    set1f("u_kick", kick);
-    set1f("u_vocal", vocal);
-    set1f("u_hihat", hihat);
-    set3f("u_colorA", rgbA);
-    set3f("u_colorB", rgbB);
-    set3f("u_colorC", rgbC);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    setFailedShaderCode(null);
 
     return () => {
+      resources.current = null;
       gl.deleteBuffer(buf);
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
+  }, [shaderCode]);
+
+  // A shader change replaces the cached resources even when the frame is unchanged.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: shaderCode invalidates the WebGL resources
+  useLayoutEffect(() => {
+    if (!resources.current) return;
+    const { gl, prog, buf, uRes, uT, uP, uB, uKick, uVocal, uHihat, uColorA, uColorB, uColorC } =
+      resources.current;
+    // biome-ignore lint/correctness/useHookAtTopLevel: WebGLRenderingContext.useProgram is not a React hook
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.viewport(0, 0, scaledW, scaledH);
+    gl.uniform2f(uRes, scaledW, scaledH);
+    gl.uniform1f(uT, uTime);
+    gl.uniform1f(uP, uProgress);
+    gl.uniform1f(uB, beatEnergy);
+    gl.uniform1f(uKick, kick);
+    gl.uniform1f(uVocal, vocal);
+    gl.uniform1f(uHihat, hihat);
+    gl.uniform3f(uColorA, ...rgbA);
+    gl.uniform3f(uColorB, ...rgbB);
+    gl.uniform3f(uColorC, ...rgbC);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
   }, [
-    shaderCode,
     scaledW,
     scaledH,
     uTime,
     uProgress,
     beatEnergy,
+    shaderCode,
     kick,
     vocal,
     hihat,
@@ -974,7 +1020,25 @@ export function Procedural3DStage({
   const { width, height, fps, durationInFrames } = useVideoConfig();
   const audio = useAudioEnergy();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [fallback, setFallback] = useState(false);
+  const stage = useRef<{
+    renderer: THREE.WebGLRenderer;
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera;
+    update: (time: number, progress: number, energy: number) => void;
+    dispose: () => void;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [failedStageKey, setFailedStageKey] = useState<string | null>(null);
+  const [backgroundColor, primaryColor, accentColor] = palette;
+  const stageKey = JSON.stringify([
+    preset,
+    backgroundColor,
+    primaryColor,
+    accentColor,
+    cameraFov,
+    backgroundAlpha,
+  ]);
 
   const progress = clamp01(frame / Math.max(1, durationInFrames - 1));
   const t = (frame / fps) * speed;
@@ -988,6 +1052,16 @@ export function Procedural3DStage({
     let renderer: THREE.WebGLRenderer | null = null;
     const geometries: THREE.BufferGeometry[] = [];
     const materials: THREE.Material[] = [];
+    const dispose = () => {
+      stage.current = null;
+      for (const geometry of geometries) geometry.dispose();
+      for (const material of materials) material.dispose();
+      renderer?.dispose();
+      renderer = null;
+      geometries.length = 0;
+      materials.length = 0;
+    };
+
     try {
       renderer = new THREE.WebGLRenderer({
         canvas,
@@ -995,114 +1069,164 @@ export function Procedural3DStage({
         antialias: true,
         preserveDrawingBuffer: true,
       });
-      renderer.setSize(scaledW, scaledH, false);
-      renderer.setClearColor(new THREE.Color(palette[0]), clamp01(backgroundAlpha));
+      renderer.setClearColor(backgroundColor, clamp01(backgroundAlpha));
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(cameraFov, scaledW / scaledH, 0.1, 120);
+      const camera = new THREE.PerspectiveCamera(cameraFov, 1, 0.1, 120);
       const ambient = new THREE.AmbientLight(0xffffff, 0.55);
-      const key = new THREE.DirectionalLight(new THREE.Color(palette[1]), 2.4 + energy * 1.4);
+      const key = new THREE.DirectionalLight(primaryColor);
       key.position.set(6, 9, 8);
-      const rim = new THREE.PointLight(new THREE.Color(palette[2]), 3.0 + energy * 1.8, 35);
+      const rim = new THREE.PointLight(accentColor, 1, 35);
       rim.position.set(-6, -3, 5);
       scene.add(ambient, key, rim);
 
       const primaryMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(palette[1]),
+        color: primaryColor,
         metalness: 0.72,
         roughness: 0.22,
-        emissive: new THREE.Color(palette[1]),
-        emissiveIntensity: 0.14 + energy * 0.25,
+        emissive: primaryColor,
       });
       const accentMat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(palette[2]),
+        color: accentColor,
         metalness: 0.58,
         roughness: 0.18,
-        emissive: new THREE.Color(palette[2]),
-        emissiveIntensity: 0.22 + energy * 0.35,
+        emissive: accentColor,
       });
       materials.push(primaryMat, accentMat);
 
+      const animateMeshes: Array<(time: number, energy: number) => void> = [];
+      let animateCamera: (time: number, progress: number) => void;
       if (preset === "prism_monoliths") {
         const geo = new THREE.OctahedronGeometry(0.95, 0);
         geometries.push(geo);
         for (let i = 0; i < 12; i++) {
-          const angle = (i / 12) * Math.PI * 2 + t * 0.35;
+          const baseAngle = (i / 12) * Math.PI * 2;
           const rad = 3.2 + (i % 3) * 1.1;
           const mesh = new THREE.Mesh(geo, i % 3 === 0 ? accentMat : primaryMat);
-          mesh.position.set(
-            Math.cos(angle) * rad,
-            Math.sin(t * 1.1 + i) * 1.15,
-            Math.sin(angle) * rad - 2.0,
-          );
-          mesh.scale.set(0.65, 1.45 + 0.35 * Math.sin(t * 2 + i) + energy * 0.35, 0.65);
-          mesh.rotation.set(t * 0.4 + i, t * 0.65 + i * 0.5, 0);
           scene.add(mesh);
+          animateMeshes.push((time, beatEnergy) => {
+            const angle = baseAngle + time * 0.35;
+            mesh.position.set(
+              Math.cos(angle) * rad,
+              Math.sin(time * 1.1 + i) * 1.15,
+              Math.sin(angle) * rad - 2.0,
+            );
+            mesh.scale.set(0.65, 1.45 + 0.35 * Math.sin(time * 2 + i) + beatEnergy * 0.35, 0.65);
+            mesh.rotation.set(time * 0.4 + i, time * 0.65 + i * 0.5, 0);
+          });
         }
-        camera.position.set(
-          Math.sin(progress * Math.PI * 1.2) * 3.5,
-          1.4 - progress * 1.2,
-          8.8 - progress * 2.4,
-        );
-        camera.lookAt(0, 0, -1.5);
+        animateCamera = (_time, phase) => {
+          camera.position.set(
+            Math.sin(phase * Math.PI * 1.2) * 3.5,
+            1.4 - phase * 1.2,
+            8.8 - phase * 2.4,
+          );
+          camera.lookAt(0, 0, -1.5);
+        };
       } else if (preset === "orbital_rings") {
         for (let i = 0; i < 6; i++) {
           const geo = new THREE.TorusGeometry(1.4 + i * 0.62, 0.06 + (i % 2) * 0.03, 14, 72);
           geometries.push(geo);
           const mesh = new THREE.Mesh(geo, i % 2 === 0 ? primaryMat : accentMat);
-          mesh.rotation.set(t * 0.55 + i * 0.7, t * 0.4 + i * 0.5, i * 0.4);
-          mesh.scale.setScalar(1 + energy * 0.09);
           scene.add(mesh);
+          animateMeshes.push((time, beatEnergy) => {
+            mesh.rotation.set(time * 0.55 + i * 0.7, time * 0.4 + i * 0.5, i * 0.4);
+            mesh.scale.setScalar(1 + beatEnergy * 0.09);
+          });
         }
-        camera.position.set(
-          Math.sin(t * 0.45) * 2.5,
-          Math.cos(t * 0.35) * 1.8,
-          9.2 - progress * 2.2,
-        );
-        camera.lookAt(0, 0, 0);
+        animateCamera = (time, phase) => {
+          camera.position.set(
+            Math.sin(time * 0.45) * 2.5,
+            Math.cos(time * 0.35) * 1.8,
+            9.2 - phase * 2.2,
+          );
+          camera.lookAt(0, 0, 0);
+        };
       } else if (preset === "audio_wave_grid") {
         const geo = new THREE.BoxGeometry(0.42, 0.42, 0.42);
         geometries.push(geo);
         for (let gx = -4; gx <= 4; gx++) {
           for (let gz = -4; gz <= 4; gz++) {
             const dist = Math.hypot(gx, gz);
-            const h = 0.5 + Math.max(0, Math.sin(dist * 0.9 - t * 3.2)) * (1.8 + energy * 1.8);
             const mesh = new THREE.Mesh(geo, (gx + gz) % 3 === 0 ? accentMat : primaryMat);
-            mesh.position.set(gx * 0.78, h * 0.5 - 1.2, gz * 0.78 - 1.5);
-            mesh.scale.y = h * 2.0;
+            mesh.position.set(gx * 0.78, 0, gz * 0.78 - 1.5);
             scene.add(mesh);
+            animateMeshes.push((time, beatEnergy) => {
+              const h =
+                0.5 + Math.max(0, Math.sin(dist * 0.9 - time * 3.2)) * (1.8 + beatEnergy * 1.8);
+              mesh.position.y = h * 0.5 - 1.2;
+              mesh.scale.y = h * 2.0;
+            });
           }
         }
-        camera.position.set(Math.sin(progress * 1.6) * 5.2, 4.6 - progress * 1.1, 7.6);
-        camera.lookAt(0, -0.3, -1.5);
+        animateCamera = (_time, phase) => {
+          camera.position.set(Math.sin(phase * 1.6) * 5.2, 4.6 - phase * 1.1, 7.6);
+          camera.lookAt(0, -0.3, -1.5);
+        };
       } else {
         // corridor_flythrough
         const geo = new THREE.TorusGeometry(2.6, 0.09, 6, 6);
         geometries.push(geo);
         for (let i = 0; i < 14; i++) {
-          const z = -((i * 2.6 - ((t * 4.5) % 2.6)) % 36);
           const mesh = new THREE.Mesh(geo, i % 2 === 0 ? primaryMat : accentMat);
-          mesh.position.set(0, 0, z);
-          mesh.rotation.z = i * 0.22 + t * 0.25;
-          mesh.scale.setScalar(1 + energy * 0.08);
           scene.add(mesh);
+          animateMeshes.push((time, beatEnergy) => {
+            mesh.position.z = -((i * 2.6 - ((time * 4.5) % 2.6)) % 36);
+            mesh.rotation.z = i * 0.22 + time * 0.25;
+            mesh.scale.setScalar(1 + beatEnergy * 0.08);
+          });
         }
-        camera.position.set(Math.sin(t * 0.8) * 0.45, Math.cos(t * 0.6) * 0.35, 3.2);
-        camera.lookAt(0, 0, -14);
+        animateCamera = (time) => {
+          camera.position.set(Math.sin(time * 0.8) * 0.45, Math.cos(time * 0.6) * 0.35, 3.2);
+          camera.lookAt(0, 0, -14);
+        };
       }
 
+      stage.current = {
+        renderer,
+        scene,
+        camera,
+        width: 0,
+        height: 0,
+        update(time, phase, beatEnergy) {
+          key.intensity = 2.4 + beatEnergy * 1.4;
+          rim.intensity = 3.0 + beatEnergy * 1.8;
+          primaryMat.emissiveIntensity = 0.14 + beatEnergy * 0.25;
+          accentMat.emissiveIntensity = 0.22 + beatEnergy * 0.35;
+          for (const animate of animateMeshes) animate(time, beatEnergy);
+          animateCamera(time, phase);
+        },
+        dispose,
+      };
+      setFailedStageKey(null);
+    } catch {
+      dispose();
+      setFailedStageKey(stageKey);
+    }
+    return dispose;
+  }, [preset, backgroundColor, primaryColor, accentColor, cameraFov, backgroundAlpha, stageKey]);
+
+  useLayoutEffect(() => {
+    const current = stage.current;
+    if (!current) return;
+    const { renderer, scene, camera } = current;
+    try {
+      if (current.width !== scaledW || current.height !== scaledH) {
+        renderer.setSize(scaledW, scaledH, false);
+        camera.aspect = scaledW / scaledH;
+        camera.updateProjectionMatrix();
+        current.width = scaledW;
+        current.height = scaledH;
+      }
+      current.update(t, progress, energy);
       renderer.render(scene, camera);
     } catch {
-      setFallback(true);
+      current.dispose();
+      setFailedStageKey(stageKey);
     }
-    return () => {
-      for (const g of geometries) g.dispose();
-      for (const m of materials) m.dispose();
-      renderer?.dispose();
-    };
-  }, [preset, palette, scaledW, scaledH, progress, t, energy, cameraFov, backgroundAlpha]);
+  }, [scaledW, scaledH, t, progress, energy, stageKey]);
 
-  if (fallback) {
+  if (failedStageKey === stageKey) {
     return (
       <AbsoluteFill
         style={{
@@ -1128,9 +1252,8 @@ export function Procedural3DStage({
 
   return (
     <canvas
+      key={backgroundAlpha < 1 ? "transparent" : "opaque"}
       ref={canvasRef}
-      width={scaledW}
-      height={scaledH}
       style={{
         position: "absolute",
         inset: 0,

@@ -26,3 +26,13 @@ If the graphical session is unavailable or live gameplay captures are missing, r
 With sufficient visual evidence, apply the role-core machine QC conflict rule and report concrete visual defects in the staged JSON schema.
 
 - Record which gameplay states the captures cover so any unverified state is visible in the handoff.
+
+## Structured Scorecard (`gameScorecard`, 0–10 per axis)
+Inspect `context/game-design-manifest.json` and `context/game-review-context.json` alongside every real graphical capture and score all five `gameScorecard` axes from 0 to 10:
+- `figureGroundReadability`: instant separation between background, terrain, player, interactables, and hazards.
+- `hudSafeZones`: legible HUD contrast, safe viewport margins, and zero collision with play focus.
+- `hitboxAlignment`: visible actor/hazard silhouettes align faithfully with collision/damage bounds.
+- `stateClarity`: clear visual feedback across normal play, action spikes, damage, win, fail, and retry screens.
+- `visualCohesion`: unified art direction, lighting, and shader consistency faithful to the user prompt and manifest.
+
+Never return `verdict: "approve"` if any `gameScorecard` axis is below 6.

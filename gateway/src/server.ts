@@ -224,7 +224,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_discover",
     {
       description:
-        "List domains (media/modeling/game/control), inspect tools, or evict a warm child MCP.",
+        "List domains (image/video/modeling/game/control), inspect tools, or evict a warm child MCP.",
       inputSchema: z.object({
         action: z.enum(["list", "inspect", "evict"]).optional(),
         domain: GatewayDomainSchema.optional(),

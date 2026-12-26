@@ -3,8 +3,8 @@ name: image-precision-render
 description: Render deterministic, pixel-accurate HTML/CSS/SVG typography posters, asset-pack templates, UI plates, and structured graphic assets via Chromium in the standalone Image domain.
 domain: image
 kind: workflow
-targetRoles: [brain, director, worker]
-loadPolicy: on_demand
+targetRoles: [worker:image_template_coder]
+loadPolicy: auto_on_domain_task
 ---
 
 # Image Precision Render

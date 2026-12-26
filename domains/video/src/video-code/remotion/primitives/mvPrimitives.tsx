@@ -208,87 +208,6 @@ export function BeatImpactStack({
   );
 }
 
-export interface LayeredParallaxSceneProps {
-  background?: ReactNode;
-  midground?: ReactNode;
-  foreground?: ReactNode;
-  panX?: [number, number];
-  panY?: [number, number];
-  zoom?: [number, number];
-  focusDepth?: [number, number];
-  maxBlurPx?: number;
-  rimGlowColor?: string;
-  rimGlowOpacity?: number;
-  children?: ReactNode;
-}
-
-/** 2.5D layered depth stage with parallax multipliers, dynamic rack-focus blur, and rim glow. */
-export function LayeredParallaxScene({
-  background,
-  midground,
-  foreground,
-  panX = [-18, 18],
-  panY = [0, 0],
-  zoom = [1.02, 1.09],
-  focusDepth = [1, 1],
-  maxBlurPx = 6,
-  rimGlowColor = "#ffd98c",
-  rimGlowOpacity = 0.22,
-  children,
-}: LayeredParallaxSceneProps) {
-  const frame = useCurrentFrame();
-  const { durationInFrames } = useVideoConfig();
-  const t = interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: Easing.inOut(Easing.cubic),
-  });
-  const baseX = panX[0] + (panX[1] - panX[0]) * t;
-  const baseY = panY[0] + (panY[1] - panY[0]) * t;
-  const baseZoom = zoom[0] + (zoom[1] - zoom[0]) * t;
-  const currentFocus = focusDepth[0] + (focusDepth[1] - focusDepth[0]) * t;
-
-  const layers: Array<{ key: string; node: ReactNode; factor: number; depth: number }> = [
-    { key: "bg", node: background, factor: 0.35, depth: 0 },
-    { key: "mg", node: midground, factor: 1.0, depth: 1 },
-    { key: "fg", node: foreground, factor: 1.45, depth: 2 },
-  ];
-
-  return (
-    <AbsoluteFill style={{ overflow: "hidden" }}>
-      {layers.map(({ key, node, factor, depth }) => {
-        if (!node) return null;
-        const blur = Math.max(0, Math.abs(depth - currentFocus) * maxBlurPx * 0.55);
-        const s = 1 + (baseZoom - 1) * factor;
-        return (
-          <AbsoluteFill
-            key={key}
-            style={{
-              transform: `translate(${baseX * factor}px, ${baseY * factor}px) scale(${s})`,
-              transformOrigin: "center center",
-              ...(blur > 0.15 ? { filter: `blur(${blur.toFixed(2)}px)` } : {}),
-            }}
-          >
-            {node}
-          </AbsoluteFill>
-        );
-      })}
-      {rimGlowOpacity > 0.01 && (
-        <AbsoluteFill
-          aria-hidden
-          style={{
-            pointerEvents: "none",
-            background: `radial-gradient(ellipse 68% 42% at 50% 10%, ${rimGlowColor}, transparent 72%)`,
-            opacity: rimGlowOpacity,
-            mixBlendMode: "screen",
-          }}
-        />
-      )}
-      {children}
-    </AbsoluteFill>
-  );
-}
-
 export interface WebGLShaderLayerProps {
   preset?: MvBuiltinShaderId;
   fragmentSource?: string;
@@ -315,12 +234,24 @@ export function WebGLShaderLayer({
   const { width, height, fps, durationInFrames } = useVideoConfig();
   const audio = useAudioEnergy();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [webglFailed, setWebglFailed] = useState(false);
+  const resources = useRef<{
+    gl: WebGLRenderingContext;
+    prog: WebGLProgram;
+    vs: WebGLShader;
+    fs: WebGLShader;
+    buf: WebGLBuffer;
+    uRes: WebGLUniformLocation | null;
+    uT: WebGLUniformLocation | null;
+    uP: WebGLUniformLocation | null;
+    uB: WebGLUniformLocation | null;
+  } | null>(null);
+  const [failedShaderCode, setFailedShaderCode] = useState<string | null>(null);
 
   const shaderCode = useMemo(
     () => fragmentSource ?? MV_BUILTIN_SHADERS[preset],
     [fragmentSource, preset],
   );
+  const webglFailed = failedShaderCode === shaderCode;
   const beatEnergy = beatReactive ? clamp01(Math.max(audio.beatPulse, audio.kick)) : 0;
   const uTime = (frame / fps) * speed;
   const uProgress = clamp01(frame / Math.max(1, durationInFrames - 1));
@@ -337,7 +268,7 @@ export function WebGLShaderLayer({
       preserveDrawingBuffer: true,
     });
     if (!gl) {
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
     const compile = (type: number, source: string) => {
@@ -356,14 +287,14 @@ export function WebGLShaderLayer({
     if (!vs || !fs) {
       if (vs) gl.deleteShader(vs);
       if (fs) gl.deleteShader(fs);
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
     const prog = gl.createProgram();
     if (!prog) {
       gl.deleteShader(vs);
       gl.deleteShader(fs);
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
     gl.attachShader(prog, vs);
@@ -373,11 +304,18 @@ export function WebGLShaderLayer({
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
-      setWebglFailed(true);
+      setFailedShaderCode(shaderCode);
       return;
     }
 
     const buf = gl.createBuffer();
+    if (!buf) {
+      gl.deleteProgram(prog);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      setFailedShaderCode(shaderCode);
+      return;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(
       gl.ARRAY_BUFFER,
@@ -390,26 +328,45 @@ export function WebGLShaderLayer({
     gl.enableVertexAttribArray(posLoc);
     gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
-    gl.viewport(0, 0, scaledW, scaledH);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    const uRes = gl.getUniformLocation(prog, "u_resolution");
-    const uT = gl.getUniformLocation(prog, "u_time");
-    const uP = gl.getUniformLocation(prog, "u_progress");
-    const uB = gl.getUniformLocation(prog, "u_beatEnergy");
-    if (uRes) gl.uniform2f(uRes, scaledW, scaledH);
-    if (uT) gl.uniform1f(uT, uTime);
-    if (uP) gl.uniform1f(uP, uProgress);
-    if (uB) gl.uniform1f(uB, beatEnergy);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    resources.current = {
+      gl,
+      prog,
+      vs,
+      fs,
+      buf,
+      uRes: gl.getUniformLocation(prog, "u_resolution"),
+      uT: gl.getUniformLocation(prog, "u_time"),
+      uP: gl.getUniformLocation(prog, "u_progress"),
+      uB: gl.getUniformLocation(prog, "u_beatEnergy"),
+    };
+    setFailedShaderCode(null);
 
     return () => {
+      resources.current = null;
       gl.deleteBuffer(buf);
       gl.deleteProgram(prog);
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, [shaderCode, scaledW, scaledH, uTime, uProgress, beatEnergy]);
+  }, [shaderCode]);
+
+  // A shader change replaces the cached resources even when the frame is unchanged.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: shaderCode invalidates the WebGL resources
+  useLayoutEffect(() => {
+    if (!resources.current) return;
+    const { gl, prog, buf, uRes, uT, uP, uB } = resources.current;
+    // biome-ignore lint/correctness/useHookAtTopLevel: WebGLRenderingContext.useProgram is not a React hook
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.viewport(0, 0, scaledW, scaledH);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(uRes, scaledW, scaledH);
+    gl.uniform1f(uT, uTime);
+    gl.uniform1f(uP, uProgress);
+    gl.uniform1f(uB, beatEnergy);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }, [scaledW, scaledH, uTime, uProgress, beatEnergy, shaderCode]);
 
   if (webglFailed) {
     const cx = 50 + 28 * Math.sin(uTime * 0.8);

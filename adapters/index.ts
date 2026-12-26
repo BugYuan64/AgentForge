@@ -318,10 +318,10 @@ export function createDefaultPlatformRuntime(options: {
       if (poolKey === "videoProviders") {
         return [
           {
-            id: "plate_animated",
-            label: "Fallback to code-animated plates (plate_animated)",
+            id: "code_motion",
+            label: "Switch to pure procedural code motion (code_motion)",
             description:
-              "All diffusion videoProviders are disabled; route approved scene plates to code animation.",
+              "All diffusion videoProviders are disabled; either request user approval to enable a diffusion provider or switch to pure procedural code_motion rendering.",
             poolKey: "videoProviders",
             recommended: true,
           },
@@ -401,7 +401,7 @@ export function createDefaultPlatformRuntime(options: {
       });
       const modelingModules = poolKey === "modelingTools" ? modelingProviderRegistry.list() : [];
       for (const selected of selectedOptionIds) {
-        if (poolKey === "videoProviders" && selected === "plate_animated") continue;
+        if (poolKey === "videoProviders" && selected === "code_motion") continue;
         if (poolKey === "audioTools" && toolCategory === "tts" && selected === "deterministic") {
           continue;
         }

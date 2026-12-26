@@ -20,6 +20,51 @@ import type { CreationMode } from "./workflowNode.js";
 
 export type BuiltinPlatformRoleId = "brain" | "director" | "visual_reviewer" | "worker";
 
+export type RoleInstanceTarget = BuiltinPlatformRoleId | `${BuiltinPlatformRoleId}:${string}`;
+
+export type RoleContextFileValue =
+  | string
+  | { kind: "inline"; content: string }
+  | { kind: "copy"; sourcePath: string };
+
+export interface RoleValidationOutcome<TArtifact = unknown> {
+  ok: boolean;
+  artifact?: TArtifact;
+  blockingIssues: string[];
+  warnings?: string[];
+  repairPromptHint?: string;
+  repairAttachments?: string[];
+}
+
+export interface RoleWorkspaceContext<TTask = unknown> {
+  task: TTask;
+  workerDir: string;
+  outputDir: string;
+  contextDir: string;
+  attachmentsDir: string;
+}
+
+export interface RoleTaskValidator<TTask = unknown, TArtifact = unknown> {
+  validate(ctx: {
+    task: TTask;
+    attempt: number;
+    workerDir: string;
+    outputDir: string;
+    rawText?: string;
+    parsedJson?: unknown;
+    stagedAttachments?: readonly string[];
+  }): Promise<RoleValidationOutcome<TArtifact>> | RoleValidationOutcome<TArtifact>;
+}
+
+export interface RoleRuntimeInputs<TTask = unknown, TArtifact = unknown> {
+  roleInstance?: string;
+  taskMode?: string;
+  contextFiles?: Record<string, RoleContextFileValue>;
+  prepareWorkspace?(ctx: RoleWorkspaceContext<TTask>): Promise<void> | void;
+  maxRepairAttempts?: number;
+  validator?: RoleTaskValidator<TTask, TArtifact>;
+}
+
 // ---------------------------------------------------------------------------
 // 1. Brain Role Port (External Brain Gate & Governance Boundaries)
 // ---------------------------------------------------------------------------
@@ -90,6 +135,7 @@ export interface BrainGatePort {
 export interface DirectorProfileRuleContext {
   domain: PlatformExpertDomain;
   mode: DirectorMode;
+  roleInstance?: string;
   entryMode?: PromptEntryMode;
   brief: string;
 }
@@ -98,13 +144,28 @@ export interface DomainDirectorProfile {
   readonly domain: PlatformExpertDomain;
   readonly aliases?: readonly PlatformExpertDomain[];
   readonly supportedModes?: readonly DirectorMode[];
+  resolveRoleInstance?(ctx: {
+    domain: PlatformExpertDomain;
+    mode: DirectorMode;
+    brief?: string;
+    roleInstance?: string;
+  }): string | undefined;
   buildModeRules?(ctx: DirectorProfileRuleContext): string;
   normalizeOutput?(mode: DirectorMode, rawObj: Record<string, unknown>): Record<string, unknown>;
   normalizeProposalOption?(
     rawOption: Record<string, unknown>,
     baseOption: Record<string, unknown>,
   ): Record<string, unknown>;
-  defaultWorkflowSkills?(mode: DirectorMode): string[];
+  validateOutput?(ctx: {
+    mode: DirectorMode;
+    domain: PlatformExpertDomain;
+    roleInstance?: string;
+    rawObj: Record<string, unknown>;
+    parsedArtifact: unknown;
+    workerDir: string;
+    outputDir: string;
+  }): Promise<RoleValidationOutcome<unknown>> | RoleValidationOutcome<unknown>;
+  defaultWorkflowSkills?(mode: DirectorMode, roleInstance?: string): string[];
   defaultSkillSearchRoots?(): string[];
   defaultToolingFallback?(): string[];
 }
@@ -127,6 +188,14 @@ export interface DomainReviewProfile {
   readonly evidencePromptHints?: readonly string[];
   readonly defaultRubricSkills?: readonly string[];
   readonly defaultSkillSearchRoots?: readonly string[];
+  resolveRoleInstance?(
+    evidence: PlatformVisualEvidenceBundle,
+    ctx?: { brief?: string; roleInstance?: string; taskMode?: string },
+  ): string | undefined;
+  normalizeRawOutput?(
+    body: Record<string, unknown>,
+    evidence: PlatformVisualEvidenceBundle,
+  ): Record<string, unknown>;
   /**
    * Optional pre-execution hard gate (e.g. interactive game domain requiring
    * a real graphical session). Returning a report short-circuits VLM execution.
@@ -143,6 +212,19 @@ export interface DomainReviewProfile {
     report: PlatformVisualReviewReport,
     evidence: PlatformVisualEvidenceBundle,
   ): PlatformVisualReviewReport;
+  /**
+   * Hard output validator invoked inside the Visual Reviewer's self-repair loop
+   * (e.g. mandatory domain scorecard presence, valid evidence attachment citations).
+   */
+  validateReport?(ctx: {
+    report: PlatformVisualReviewReport;
+    rawBody: Record<string, unknown>;
+    evidence: PlatformVisualEvidenceBundle;
+    stagedAttachments: readonly string[];
+    roleInstance?: string;
+  }):
+    | Promise<RoleValidationOutcome<PlatformVisualReviewReport>>
+    | RoleValidationOutcome<PlatformVisualReviewReport>;
 }
 
 export interface VisualReviewerRolePort<TReviewOptions = unknown, TReviewResult = unknown> {
@@ -160,10 +242,12 @@ export interface VisualReviewerRolePort<TReviewOptions = unknown, TReviewResult 
 export interface WorkerBatchTaskInput {
   id: string;
   brief: string;
+  roleInstance?: string;
+  taskMode?: string;
   userStyleNotes?: string;
   agentsMd?: string;
   briefFilename?: string;
-  contextFiles?: Record<string, string>;
+  contextFiles?: Record<string, RoleContextFileValue>;
   attachments?: string[];
   designatedSkills?: string[];
   styleSkills?: string[];
@@ -174,14 +258,7 @@ export interface WorkerBatchTaskInput {
   metadata?: Record<string, unknown>;
 }
 
-export interface WorkerValidationOutcome<TArtifact = unknown> {
-  ok: boolean;
-  artifact?: TArtifact;
-  blockingIssues: string[];
-  warnings?: string[];
-  repairPromptHint?: string;
-  repairAttachments?: string[];
-}
+export type WorkerValidationOutcome<TArtifact = unknown> = RoleValidationOutcome<TArtifact>;
 
 export interface WorkerTaskValidator<TArtifact = unknown> {
   validate(ctx: {
@@ -191,7 +268,8 @@ export interface WorkerTaskValidator<TArtifact = unknown> {
     outputDir: string;
     rawText?: string;
     parsedJson?: unknown;
-  }): Promise<WorkerValidationOutcome<TArtifact>> | WorkerValidationOutcome<TArtifact>;
+    stagedAttachments?: readonly string[];
+  }): Promise<RoleValidationOutcome<TArtifact>> | RoleValidationOutcome<TArtifact>;
 }
 
 export interface WorkerBatchItemResult<TArtifact = unknown> {

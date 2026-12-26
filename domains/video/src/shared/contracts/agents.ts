@@ -179,12 +179,14 @@ export const AgentsConfigSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   brains: BrainsConfigSchema.default({}),
   executors: z.record(z.string(), ExecutorDefinitionSchema),
-  workers: z.object({
-    director: RoleBindingSchema,
-    template_filler: RoleBindingSchema,
-    shot_coder: RoleBindingSchema,
-    visual_reviewer: RoleBindingSchema,
-  }),
+  workers: z
+    .object({
+      director: RoleBindingSchema,
+      template_filler: RoleBindingSchema.optional(),
+      shot_coder: RoleBindingSchema.optional(),
+      visual_reviewer: RoleBindingSchema,
+    })
+    .catchall(RoleBindingSchema.optional()),
 });
 export type AgentsConfig = z.infer<typeof AgentsConfigSchema>;
 
@@ -204,6 +206,7 @@ export const AestheticScorecardSchema = z.object({
   motionBeatEnergy: z.number().min(0).max(10),
   typographyIntegration: z.number().min(0).max(10),
   lightingFinish: z.number().min(0).max(10),
+  narrativeArc: z.number().min(0).max(10).optional(),
 });
 export type AestheticScorecard = z.infer<typeof AestheticScorecardSchema>;
 

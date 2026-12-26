@@ -84,6 +84,10 @@ export const MotionDesignBibleSchema = z.object({
       "particle_flow_audio",
       "editorial_swiss_grid",
       "liquid_ink_vector",
+      "procedural_illustrated_theater",
+      "procedural_diorama_3d",
+      "generative_ink_canvas",
+      "procedural_collage_motion",
     ])
     .optional(),
   colorRoles: z.record(z.string().min(1).max(40), z.string().min(1).max(48)).optional(),
@@ -112,6 +116,63 @@ export const MotionDesignBibleSchema = z.object({
   transitionGrammar: z.array(z.string().min(1).max(120)).max(8).optional(),
 });
 export type MotionDesignBible = z.infer<typeof MotionDesignBibleSchema>;
+
+export const StoryMotifStateArcSchema = z.object({
+  motif: z.string().trim().min(1).max(80),
+  states: z.array(z.string().trim().min(1).max(160)).min(2).max(8),
+});
+export type StoryMotifStateArc = z.infer<typeof StoryMotifStateArcSchema>;
+
+export const StoryBlueprintSchema = z.object({
+  premise: z.string().trim().min(4).max(600),
+  centralConflictOrQuestion: z.string().trim().min(4).max(400),
+  protagonistOrCarrier: z.string().trim().min(2).max(240),
+  emotionalArc: z.array(z.string().trim().min(1).max(160)).min(2).max(10),
+  turningPoint: z.string().trim().min(4).max(320),
+  bookendCallback: z.string().trim().min(4).max(320),
+  motifStateArc: z.array(StoryMotifStateArcSchema).max(8).optional(),
+});
+export type StoryBlueprint = z.infer<typeof StoryBlueprintSchema>;
+
+export const WorldEngineSpecSchema = z.object({
+  sharedModuleName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[a-zA-Z0-9_-]+$/, "sharedModuleName must be a safe basename without extension"),
+  renderMedium: z.enum([
+    "canvas2d_theater",
+    "webgl_shader_world",
+    "threejs_procedural_diorama",
+    "svg_morph_editorial",
+    "mixed_procedural",
+  ]),
+  depthLayers: z.array(z.string().trim().min(1).max(120)).min(2).max(8),
+  reusableEntities: z.array(z.string().trim().min(1).max(120)).min(1).max(12),
+  lightingMode: z.string().trim().min(2).max(200),
+  proceduralTextures: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
+  transitionBrush: z.string().trim().min(2).max(160).optional(),
+});
+export type WorldEngineSpec = z.infer<typeof WorldEngineSpecSchema>;
+
+export const ShotNarrativeSpecSchema = z.object({
+  narrativeFunction: z.enum([
+    "cold_open_hook",
+    "world_establish",
+    "inciting_tension",
+    "rising_turn",
+    "quiet_before_drop",
+    "climax_release",
+    "aftermath_echo",
+    "bookend_resolution",
+  ]),
+  storyDelta: z.string().trim().min(4).max(280),
+  causalBridgeFromPrev: z.string().trim().max(240).optional(),
+  entryVisualState: z.string().trim().max(200).optional(),
+  exitVisualState: z.string().trim().max(200).optional(),
+});
+export type ShotNarrativeSpec = z.infer<typeof ShotNarrativeSpecSchema>;
 
 export const ProjectBibleSchema = z.object({
   worldMedium: z.string().max(600).optional(),
@@ -213,11 +274,7 @@ export const VideoCameraMoveSchema = z.enum([
 ]);
 export type VideoCameraMove = z.infer<typeof VideoCameraMoveSchema>;
 
-export const VideoProductionTrackSchema = z.enum([
-  "code_motion",
-  "diffusion_cinema",
-  "hybrid_plate",
-]);
+export const VideoProductionTrackSchema = z.enum(["code_motion", "diffusion_cinema"]);
 export type VideoProductionTrack = z.infer<typeof VideoProductionTrackSchema>;
 
 export const SegmentRhythmIntentSchema = z.enum([
@@ -252,7 +309,6 @@ export const VideoVisualDriverSchema = z.enum([
   "diffusion_first_last",
   "diffusion_full_ref",
   "diffusion_t2v",
-  "plate_animated",
   "reference_guided_code",
   "code_motion",
   "code_only",
@@ -596,6 +652,7 @@ export const ShotPromptSpecSchema = z.object({
   beatIntent: PromptBeatIntentSchema.optional(),
   rhythmIntent: SegmentRhythmIntentSchema.optional(),
   internalPhases: z.array(ShotInternalPhaseSchema).max(8).optional(),
+  narrativeSpec: ShotNarrativeSpecSchema.optional(),
   diffusionExecutionMode: DiffusionExecutionModeSchema.optional(),
   energy: z.number().int().min(1).max(5).default(3),
   subtitlePolicy: z.enum(["inherit", "hidden", "minimal", "hero_quote"]).default("inherit"),
@@ -618,6 +675,8 @@ export const VideoPromptSpecSchema = z.object({
   sceneLock: z.string().max(800).optional(),
   singleViewStyle: z.boolean().optional(),
   openingPlan: OpeningPlanSchema.optional(),
+  storyBlueprint: StoryBlueprintSchema.optional(),
+  worldEngineSpec: WorldEngineSpecSchema.optional(),
   beatBpm: z.number().positive().max(400).optional(),
   beatPhaseSec: z.number().min(0).max(60).optional(),
   beatGridFrames: z.array(z.number().int().nonnegative()).max(4000).optional(),

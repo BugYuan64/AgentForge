@@ -374,12 +374,12 @@ export type AssetPackPlugin = z.infer<typeof AssetPackPluginSchema>;
 export const WorkersSlotsSchema = z
   .object({
     director: RegistryRoleBindingSchema,
-    template_filler: RegistryRoleBindingSchema,
-    shot_coder: RegistryRoleBindingSchema,
+    template_filler: RegistryRoleBindingSchema.optional(),
+    shot_coder: RegistryRoleBindingSchema.optional(),
     visual_reviewer: RegistryRoleBindingSchema,
     blender_scene_coder: RegistryRoleBindingSchema.optional(),
   })
-  .catchall(RegistryRoleBindingSchema);
+  .catchall(RegistryRoleBindingSchema.optional());
 export type WorkersSlots = z.infer<typeof WorkersSlotsSchema>;
 
 export const WorkersPluginSectionSchema = z.object({
@@ -446,7 +446,7 @@ export const CoderWorkerSlotsSchema = z
     shot_coder: RegistryRoleBindingSchema.optional(),
     blender_scene_coder: RegistryRoleBindingSchema.optional(),
   })
-  .catchall(RegistryRoleBindingSchema);
+  .catchall(RegistryRoleBindingSchema.optional());
 export type CoderWorkerSlots = z.infer<typeof CoderWorkerSlotsSchema>;
 
 export const RolesBrainSectionSchema = z.object({

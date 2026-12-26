@@ -126,7 +126,7 @@ function buildProfile(mode: EvalExecutionMode): Profile {
     triggeredBy: "external_brain",
     bindingSummary: roles
       .map((role) => {
-        const { primary } = config.workers[role];
+        const primary = config.workers[role]?.primary ?? config.workers.director.primary;
         return `${role} → ${primary} (${config.executors[primary]!.kind})`;
       })
       .join(", "),

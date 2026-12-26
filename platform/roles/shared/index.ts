@@ -5,5 +5,6 @@ export * from "./bundleAssembler.js";
 export * from "./imageAttachmentPrep.js";
 export * from "./modelSwitch.js";
 export * from "./renderLock.js";
+export * from "./roleKernel.js";
 export * from "./singleInstanceLock.js";
 export * from "./slotConfig.js";

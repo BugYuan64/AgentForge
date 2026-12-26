@@ -10,6 +10,7 @@ import type {
   CheckResult,
   CreationProject,
   GamePromptSpec,
+  PlatformGameScorecard,
   ProjectBible,
   ProposalBundleRecord,
 } from "../../../../platform/contracts/index.js";
@@ -1382,6 +1383,7 @@ export interface GameStoredVisualReview {
   verdict: string;
   summary: string;
   blockingCount: number;
+  gameScorecard?: PlatformGameScorecard;
   contentHash?: string;
   createdAt: string;
 }
@@ -1415,6 +1417,7 @@ export function recordGameVisualReview(
     verdict: entry.verdict,
     summary: entry.summary,
     blockingCount: entry.blockingCount,
+    ...(entry.gameScorecard ? { gameScorecard: entry.gameScorecard } : {}),
     contentHash:
       entry.contentHash ??
       (fs.existsSync(projectRoot) ? computeGameWorkspaceContentHash(projectRoot) : undefined),

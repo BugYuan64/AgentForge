@@ -23,7 +23,7 @@
 ## 共用一帧，动作接着走
 
 1. 在 `update_storyboard` 的镜头里填入 `referenceId` 和 `visualDriver`。用 `render_reference_sheet({ projectId })` 对照输入底图的盘沿位置、翼尖缺口和光向。
-2. 若需分两段生成，选纸桥弯曲、鱼鳞初露的同一张图作交接帧（handoff frame）。用 `import_reference` 分别登记为前段的 `last_frame` 和后段的 `first_frame`。以后段首帧承接前段实际采用的尾帧，维持相同裁切、焦平面、光照和画面运动方向。支持首尾约束时用 `diffusion_first_last`，核对实际采用的参考。仅支持首帧时用 `diffusion_i2v`，从前段实际尾帧续动。用 `plate_animated` 时让纸层、投影和焦点沿同一时间轴变化。
+2. 若需分两段生成，选纸桥弯曲、鱼鳞初露的同一张图作交接帧（handoff frame）。用 `import_reference` 分别登记为前段的 `last_frame` 和后段的 `first_frame`。以后段首帧承接前段实际采用的尾帧，维持相同裁切、焦平面、光照和画面运动方向。支持首尾约束时用 `diffusion_first_last`，核对实际采用的参考。仅支持首帧时用 `diffusion_i2v`，从前段实际尾帧续动。若走纯代码轨道（`code_motion`），则用程序化宣纸纹理与 `LayeredDepthCanvas` 在共享世界模块中连续演进纸层、投影与焦平面。
 3. 两段若都输出交接帧，剪接时只保留一次。以 72 帧为例，前段用 0–48 帧，后段从对应第 49 帧的动作接入，共 49 + 23 帧。回看 47–49 帧，翼尖应继续向右上走。若停顿，检查前段收尾与后段起步是否都加了停留或缓动。纸响也只铺一次。
 
 ## 镜内抽四帧

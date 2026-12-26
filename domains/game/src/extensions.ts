@@ -145,7 +145,7 @@ export function registerGameDomainExtensions(options: { force?: boolean } = {}):
       role: "game_script_coder",
       domain: "game",
       description: "Parallel Godot 4 GDScript gameplay, state-machine, and test script coder slot.",
-      defaultSkills: ["game-godot-4"],
+      defaultSkills: ["game-gdscript-logic", "game-godot-4"],
       defaultMaxConcurrency: 4,
       defaultTimeoutSec: 240,
     },
@@ -157,7 +157,7 @@ export function registerGameDomainExtensions(options: { force?: boolean } = {}):
       domain: "game",
       description:
         "Parallel Godot 4 .tscn scene, .tres resource, .gdshader, and UI layout coder slot.",
-      defaultSkills: ["game-godot-4"],
+      defaultSkills: ["game-scene-shader", "game-godot-4"],
       defaultMaxConcurrency: 4,
       defaultTimeoutSec: 240,
     },

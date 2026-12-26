@@ -166,11 +166,8 @@ export async function buildReplicationDraft(
     );
     const transition = hints?.transitionIn ?? (seg.boundarySource === "scdet" ? "cut" : "fade");
     const shotTitle = ann?.title?.trim() || `Reference Segment ${seg.index + 1}`;
-
-    shots.push({
-      kind: "template",
+    const commonShotMeta = {
       id: seg.segmentId,
-      componentId: "title_card",
       title: shotTitle,
       durationInFrames,
       transition,
@@ -183,13 +180,32 @@ export async function buildReplicationDraft(
         peakFrame,
       },
       metaPrompt: basePrompt,
-      props: {
-        kicker: `REF ${seg.segmentId.toUpperCase()}`,
-        headline: shotTitle,
-        subtitle: hints?.subjectSummary || `${seg.motion.pacingHint} · ${durationSec.toFixed(2)}s`,
-        accentColor: seg.visualTokens.suggestedAccentHex,
-      },
-    });
+    };
+
+    if (options.mode === "code") {
+      shots.push({
+        ...commonShotMeta,
+        kind: "custom",
+        customFile: `shots/${seg.segmentId}.tsx`,
+        props: {
+          accentColor: seg.visualTokens.suggestedAccentHex,
+          pacingHint: seg.motion.pacingHint,
+        },
+      });
+    } else {
+      shots.push({
+        ...commonShotMeta,
+        kind: "template",
+        componentId: "title_card",
+        props: {
+          kicker: `REF ${seg.segmentId.toUpperCase()}`,
+          headline: shotTitle,
+          subtitle:
+            hints?.subjectSummary || `${seg.motion.pacingHint} · ${durationSec.toFixed(2)}s`,
+          accentColor: seg.visualTokens.suggestedAccentHex,
+        },
+      });
+    }
 
     if (visualDriver.startsWith("diffusion_") || options.mode === "diffusion") {
       let pacingVideoAssetId: string | undefined;
@@ -270,6 +286,7 @@ export async function buildReplicationDraft(
     schemaVersion: 1,
     title: options.title?.trim() || `Reference Replication (${breakdown.breakdownId})`,
     category: "product_promo",
+    ...(options.mode === "code" ? { productionTrack: "code_motion" } : {}),
     theme: "obsidian-editorial",
     ...(breakdown.suggestedThemeOverrides
       ? { themeOverrides: breakdown.suggestedThemeOverrides }

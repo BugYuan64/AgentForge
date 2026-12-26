@@ -205,7 +205,7 @@ describe("Video-code medium identity & Phase-1 segment duration pacing architect
   });
 
   it("flags 3.4s uniform cuts even with beatEvents, exempts code_motion from missing_scene_reference, and catches plate overuse", () => {
-    // 1. Mimics the real memory-mosaic-code-mv flaw (100% plate_animated + monotonous 3.4s cuts with beatEvents)
+    // 1. Mimics a monotonous 3.4s code MV binding static reference plates instead of pure procedural code
     const monotonousPlateSb = StoryboardSchema.parse({
       title: "Monotonous Slideshow Code MV",
       category: "music_video",
@@ -217,11 +217,20 @@ describe("Video-code medium identity & Phase-1 segment duration pacing architect
         durationInFrames: idx === 0 ? 54 : 102, // 1.8s then 9x 3.4s
         kind: "custom" as const,
         customFile: `shots/s${String(idx + 1).padStart(2, "0")}.tsx`,
-        visualDriver: "plate_animated" as const,
+        visualDriver: "reference_guided_code" as const,
+        referenceId: `ref_${idx + 1}`,
         beatIntent: idx === 0 ? "hook" : "escalation",
         beatEvents: [{ frame: 10, kind: "in_shot_hit" as const }],
       })),
     });
+    // Also verify physically removed 2.5D enum values are rejected at Schema time
+    expect(() =>
+      StoryboardSchema.parse({
+        title: "Forbidden 2.5D",
+        productionTrack: "hybrid_plate",
+        shots: [],
+      }),
+    ).toThrow();
     const badAdvisories = analyzeStoryboardDirection(monotonousPlateSb, { projectReferences: [] });
     expect(badAdvisories.some((a) => a.code === "robotic_uniform_durations")).toBe(true);
     expect(badAdvisories.some((a) => a.code === "code_video_plate_overuse")).toBe(true);

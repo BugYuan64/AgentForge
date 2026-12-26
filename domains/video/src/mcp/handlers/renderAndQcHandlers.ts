@@ -465,14 +465,58 @@ export function createRenderAndQcHandlers(
           styleFidelityChecks,
           ...((args.evidence as Record<string, unknown> | undefined) ?? {}),
         });
+        const storyReviewBrief = {
+          projectId,
+          title: project.storyboard.title,
+          category: project.storyboard.category,
+          productionTrack: project.storyboard.productionTrack,
+          fps: project.storyboard.fps,
+          width: project.storyboard.width,
+          height: project.storyboard.height,
+          ...(project.storyboard.storyBlueprint
+            ? { storyBlueprint: project.storyboard.storyBlueprint }
+            : {}),
+          ...(project.storyboard.worldEngineSpec
+            ? { worldEngineSpec: project.storyboard.worldEngineSpec }
+            : {}),
+          ...(project.storyboard.motionDesignBible
+            ? { motionDesignBible: project.storyboard.motionDesignBible }
+            : {}),
+          ...(project.storyboard.pacingBlueprint
+            ? { pacingBlueprint: project.storyboard.pacingBlueprint }
+            : {}),
+          shots: project.storyboard.shots.map((shot) => ({
+            id: shot.id,
+            title: shot.title,
+            kind: shot.kind,
+            durationInFrames: shot.durationInFrames,
+            durationSec: Number(
+              (shot.durationInFrames / Math.max(1, project.storyboard.fps)).toFixed(2),
+            ),
+            visualDriver: shot.visualDriver,
+            transition: shot.transition,
+            ...(shot.rhythmIntent ? { rhythmIntent: shot.rhythmIntent } : {}),
+            ...(shot.narrativeSpec ? { narrativeSpec: shot.narrativeSpec } : {}),
+            ...(shot.sceneDetail ? { sceneDetail: shot.sceneDetail } : {}),
+            ...(shot.subtitle ? { subtitle: shot.subtitle } : {}),
+            ...(shot.narrationText ? { narrationText: shot.narrationText } : {}),
+            ...(shot.notes ? { notes: shot.notes } : {}),
+          })),
+        };
         const reviewResult = await defaultVisualReviewerRolePort.review({
           repoRoot,
           dataRoot,
           evidence,
+          contextFiles: {
+            "story-review-brief.json": {
+              kind: "inline",
+              content: `${JSON.stringify(storyReviewBrief, null, 2)}\n`,
+            },
+          },
           brief:
             typeof args.brief === "string"
               ? args.brief
-              : `Audit video deliverables for project '${project.name}' (${project.storyboard.title}). Inspect all attached contact & triple review sheets and score the 6-axis aestheticScorecard.`,
+              : `Audit video deliverables for project '${project.name}' (${project.storyboard.title}). Inspect context/story-review-brief.json alongside all attached contact & triple review sheets, verify narrative arc and shared-world continuity, and score all 7 axes of aestheticScorecard (including narrativeArc).`,
           executorId: typeof args.executorId === "string" ? args.executorId : undefined,
           model: typeof args.model === "string" ? args.model : undefined,
           effort: typeof args.effort === "string" ? args.effort : undefined,

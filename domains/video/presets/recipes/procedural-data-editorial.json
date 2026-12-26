@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "procedural-data-editorial",
+  "name": "Procedural Data Editorial · 程序化数据解说",
+  "category": "tech_explainer",
+  "track": "pure_code_motion",
+  "timingMode": "narration",
+  "audioMasteringMode": "broadcast_lufs14",
+  "recommendedFps": 30,
+  "lutId": "teal-orange",
+  "lookPreset": "cinema_noir",
+  "lookIntensity": 0.2,
+  "shaders": [],
+  "sfxProfile": {
+    "autoPlan": true,
+    "transitionWhoosh": "whoosh-deep"
+  },
+  "openingPlanTemplate": {
+    "focalSubject": "Lead with the central comparison on a shared scale. Show the baseline and units on the first readable frame, then highlight the mark that answers the opening question.",
+    "firstReadableFrame": 0,
+    "openingBeatHitFrame": 24,
+    "titlePolicy": "diegetic"
+  },
+  "redlines": [
+    "Generate charts and diagrams from supplied values. Preserve units, baselines and scale across direct comparisons.",
+    "Reveal each chart or diagram change on its narration cue. Hold the final state long enough to read values, units and labels.",
+    "Anchor callouts to the corresponding marks. Keep labels clear of axis ticks and use one accent color to direct attention to the active comparison."
+  ],
+  "primitives": ["EditorialKineticStage", "ProceduralCanvasStage", "DiegeticLabel", "UnifiedLookLayer"]
+}

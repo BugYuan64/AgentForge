@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { PlatformGameScorecardSchema } from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../../platform/core/paths.js";
 import { computeGameWorkspaceContentHash, GameJobLedger } from "./gameJobLedger.js";
@@ -20,10 +21,22 @@ export const GameReportReviewEntrySchema = z.object({
   verdict: z.string().min(1),
   summary: z.string(),
   blockingCount: z.number().int().nonnegative(),
+  gameScorecard: PlatformGameScorecardSchema.optional(),
   createdAt: z.string(),
 });
 
 export const GameReportPackageSchema = z.object({
+  gameScorecard: z
+    .object({
+      ...PlatformGameScorecardSchema.shape,
+      minAxisScore: z.number().min(0).max(10),
+      meanScore: z.number().min(0).max(10),
+      passedFloor: z.boolean(),
+    })
+    .optional(),
+  deliveryGateStatus: z
+    .enum(["tech_qc_failed", "pending_visual_review", "visual_review_failed", "delivery_approved"])
+    .optional(),
   schemaVersion: z.literal(1).default(1),
   reportId: z.string().min(1),
   projectId: z.string().min(1),
@@ -71,6 +84,7 @@ function renderReportMarkdown(pkg: GameReportPackage): string {
     `- **Content Hash**: \`${pkg.contentHash}\``,
     `- **Recorded State**: \`${pkg.recordedState}\``,
     `- **Effective State**: \`${pkg.effectiveState}\``,
+    `- **Delivery Gate**: \`${pkg.deliveryGateStatus}\``,
     `- **Created At**: ${pkg.createdAt}`,
     "",
     "## Collected Evidence",
@@ -94,6 +108,17 @@ function renderReportMarkdown(pkg: GameReportPackage): string {
         `- **${review.reviewId}** (round ${review.round}, \`${review.reviewer}\`): \`${review.verdict}\` — ${review.summary} (blocking: ${review.blockingCount})`,
       );
     }
+  }
+  const card = pkg.gameScorecard;
+  if (card) {
+    lines.push("", "## Game Scorecard", "", "| Axis | Score |", "| --- | ---: |");
+    for (const axis of PlatformGameScorecardSchema.keyof().options) {
+      lines.push(`| ${axis} | ${card[axis]} |`);
+    }
+    lines.push(
+      "",
+      `Minimum: ${card.minAxisScore} · Mean: ${card.meanScore.toFixed(2)} · Floor (≥ 6): ${card.passedFloor ? "passed" : "failed"}`,
+    );
   }
   if (pkg.unverifiedItems.length > 0) {
     lines.push("", "## Unverified Items", "");
@@ -175,6 +200,35 @@ export function buildGameReport(input: {
         ? "passed"
         : "unverified";
 
+  const latestReview = visualReviews.at(-1);
+  const scores = latestReview?.gameScorecard;
+  let gameScorecard: GameReportPackage["gameScorecard"];
+  if (scores) {
+    const values = Object.values(scores);
+    const minAxisScore = Math.min(...values);
+    gameScorecard = {
+      ...scores,
+      minAxisScore,
+      meanScore: values.reduce((sum, value) => sum + value, 0) / values.length,
+      passedFloor: minAxisScore >= 6,
+    };
+  }
+
+  let deliveryGateStatus: GameReportPackage["deliveryGateStatus"] = "pending_visual_review";
+  if (recordedState === "failed") {
+    deliveryGateStatus = "tech_qc_failed";
+  } else if (latestReview && latestReview.verdict !== "needs_brain_visual_review") {
+    if (
+      latestReview.verdict === "revise" ||
+      latestReview.blockingCount > 0 ||
+      gameScorecard?.passedFloor === false
+    ) {
+      deliveryGateStatus = "visual_review_failed";
+    } else if (recordedState === "passed") {
+      deliveryGateStatus = "delivery_approved";
+    }
+  }
+
   const reportId = platformShortId("grep");
   const reportDir = path.join(stateDir, "reports", reportId);
   const reportJsonPath = path.join(reportDir, "report.json");
@@ -191,6 +245,8 @@ export function buildGameReport(input: {
     effectiveState: recordedState,
     artifacts,
     visualReviews,
+    ...(gameScorecard ? { gameScorecard } : {}),
+    deliveryGateStatus,
     unverifiedItems: [...new Set(unverifiedItems)],
     warnings,
     reportJsonPath,

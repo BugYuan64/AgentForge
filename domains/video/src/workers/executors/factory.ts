@@ -206,7 +206,7 @@ export class ExecutorFactory {
     primary: IRoleExecutor;
     fallback?: IRoleExecutor;
   } {
-    const binding = this.config.workers[role];
+    const binding = this.config.workers[role] ?? this.config.workers.director;
     return {
       binding,
       primary: this.getExecutor(binding.primary),

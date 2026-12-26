@@ -176,7 +176,7 @@ export function buildDefaultEngines(): EngineLibraryPlugin[] {
       supportedAssetKinds: ["image", "svg_blueprint"],
       allowedCustomShotImports: ["videocreator/primitives"],
       notes:
-        "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, spring hooks. Science and cinematic primitives: OrbitDiagram, MetricCompareBar, TimelineTrack, RuleMatrixCard, VolumetricLightBloom, AtmosphericParticles, ParallaxStage, ProceduralBorderFrame.",
+        "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, OrbitDiagram, MetricCompareBar, TimelineTrack, RuleMatrixCard, VolumetricLightBloom, AtmosphericParticles, LayeredDepthCanvas, ProceduralCamera2D, MorphPath2D, ProceduralBorderFrame.",
     },
     {
       id: "remotion-motion-ecosystem",

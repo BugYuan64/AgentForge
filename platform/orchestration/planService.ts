@@ -607,8 +607,8 @@ export class PlanService {
         gateTask.nodeTypeId === "node.video.select_video_provider" ||
         gateTask.nodeTypeId === "node.image.select_provider"
       ) {
-        if (selectedId === "plate_animated") {
-          nextParams.fallbackRoute = "plate_animated";
+        if (selectedId === "code_motion") {
+          nextParams.fallbackRoute = "code_motion";
           changed = true;
         } else {
           if (nextParams.selectedProviderId === undefined) {

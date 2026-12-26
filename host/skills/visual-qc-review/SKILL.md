@@ -9,7 +9,7 @@ loadPolicy: auto_on_domain_task
 
 # Visual QC Review
 
-Open [Director aesthetic checks](references/director-aesthetic-checks.md) via Gateway `domain_skill({ domain: "media", skillId: "visual-qc-review", subPath: "references/director-aesthetic-checks.md" })` or `media_catalog(action="read_skill")` when planning or reviewing this track.
+Open [Director aesthetic checks](references/director-aesthetic-checks.md) via Gateway `domain_skill({ domain: "video", skillId: "visual-qc-review", subPath: "references/director-aesthetic-checks.md" })` or `media_catalog(action="read_skill")` when planning or reviewing this track.
 
 Inspect a `render_media(action="preview_sheet", sampleMode="mid"|"seam")` PNG before final render. Review `storyboard_manage(action="validate")` director advisories when available and apply the aesthetic checks to rendered evidence. Use `qc_and_report(action="verify_qc")` for the machine gate and `qc_and_report(action="visual_review")` for independent multimodal review.
 
@@ -33,9 +33,9 @@ For music videos and high-craft deliverables, run `qc_and_report(action="verify_
 2. `continuity-sheet.png` — 1 mid-frame per shot (character identity lock, palette unity, zero AI→flat-SVG cliff).
 3. `drop-climax-strip.png` — drop/chorus climax frames (pace escalation, kinetic lyrics, optical punch).
 
-When submitting via `qc_and_report(action="submit_review")`, attach the 6-axis `aestheticScorecard` (`openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, each `0..10`). **Hard floor**: any axis `< 6` marks `deliveryGateStatus: "visual_review_failed"` and requires targeted rework on the flagged shots (`>= 7.5` recommended for final ship).
+When submitting a video review via `qc_and_report(action="submit_review")`, attach the **7-axis `aestheticScorecard`** (`openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, and `narrativeArc`, each `0..10`). Other domains enforce their corresponding structured scorecards with the same `< 6` hard floor: **Modeling** 6-axis `modelingScorecard` (`geometryCraft`, `referenceFidelity`, `opticalSharpness`, `materialLighting`, `groundingCleanEdges`, `deliveryParity`), **Image** 5-axis `imageScorecard` (`framingAspect`, `typographyAccuracy`, `materialLighting`, `seriesContinuity`, `cutoutCleanliness`), and **Game** 5-axis `gameScorecard` (`figureGroundReadability`, `hudSafeZones`, `hitboxAlignment`, `stateClarity`, `visualCohesion`). **Hard floor**: any axis `< 6` downgrades `"approve"` to `"revise"`, marks `deliveryGateStatus: "visual_review_failed"`, and requires targeted rework (`>= 7.5` recommended for final ship).
 
-Prefer `qc_and_report(action="visual_review")` when an independent multimodal `visualReviewer` executor (`codex-cli` / `agy-cli` / `claude-cli`) is ready: it automatically attaches `contact-sheet.png` plus all 3 `tripleReviewSheets`, evaluates the 6-axis `aestheticScorecard`, auto-falls back across enabled multimodal adapters if the primary binary is unavailable, and auto-persists (`autoSubmit !== false`) into `reviews.json`. If submitting an `external_brain` self-review instead, pass `selfReviewReason` to document why independent review was skipped.
+Prefer `qc_and_report(action="visual_review")` (or `image_qc_and_handoff(visual_review)` / `inspect_glb(visual_review)` / `godot_verify(visual_review)`) when an independent multimodal `visualReviewer` executor (`codex-cli` / `agy-cli` / `claude-cli`) is ready: it automatically attaches the domain's review sheets and staged context files, evaluates the domain scorecard, auto-falls back across enabled multimodal adapters if the primary binary is unavailable, and auto-persists (`autoSubmit !== false`) into project review history. If submitting an `external_brain` self-review instead, pass `selfReviewReason` to document why independent review was skipped.
 
 ## Defect output schema
 

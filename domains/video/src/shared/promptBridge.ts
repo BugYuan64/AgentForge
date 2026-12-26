@@ -48,7 +48,6 @@ const cameraMoves: Record<ShotImpactCameraPreset, VideoCameraMove> = {
   slow_push: "slow_push",
   dramatic_pull: "dramatic_pull",
   handheld_doc: "handheld",
-  ken_burns_drift: "dolly",
   hit_shake: "handheld",
   none: "static",
 };
@@ -232,7 +231,10 @@ export function storyboardToVideoPromptSpec(
     storyboard.category === "music_video" || storyboard.timingMode === "music_beats";
   const musicTempo = storyboard.beatBpm === undefined ? "" : ` @ ${storyboard.beatBpm} BPM`;
   const seconds = (frames: number) => Math.round((frames * 100) / storyboard.fps) / 100;
-  const shots = computeShotTimeline(storyboard).map(({ shot, startFrame }): ShotPromptSpec => {
+  const timeline = computeShotTimeline(storyboard);
+  const shots = timeline.map(({ shot, startFrame }, idx): ShotPromptSpec => {
+    // Remotion stores each transition on the shot it enters.
+    const nextShot = timeline[idx + 1]?.shot;
     const preset = shot.impactProfile?.cameraPreset;
     const subtitlePolicy = shot.subtitlePolicy ?? "inherit";
     const hidden = subtitlePolicy === "hidden";
@@ -284,6 +286,7 @@ export function storyboardToVideoPromptSpec(
       visualMetaphor: shot.visualMetaphor,
       beatIntent: shot.beatIntent,
       ...(shot.rhythmIntent ? { rhythmIntent: shot.rhythmIntent } : {}),
+      ...(shot.narrativeSpec ? { narrativeSpec: shot.narrativeSpec } : {}),
       ...(shot.internalPhases?.length ? { internalPhases: shot.internalPhases } : {}),
       ...(() => {
         const execMode =
@@ -311,7 +314,7 @@ export function storyboardToVideoPromptSpec(
         options.defaultVisualDriver ??
         (storyboard.productionTrack === "code_motion" ? "code_motion" : "auto"),
       handoff: {
-        outgoingTransition: shot.transition,
+        ...(nextShot ? { outgoingTransition: nextShot.transition } : {}),
         exitStateNote: exitNote ? truncate(exitNote, 240) : undefined,
       },
       references: promptReferences(references, shot),
@@ -321,6 +324,8 @@ export function storyboardToVideoPromptSpec(
     domain: "video",
     category: storyboard.category,
     ...(storyboard.productionTrack ? { productionTrack: storyboard.productionTrack } : {}),
+    ...(storyboard.storyBlueprint ? { storyBlueprint: storyboard.storyBlueprint } : {}),
+    ...(storyboard.worldEngineSpec ? { worldEngineSpec: storyboard.worldEngineSpec } : {}),
     title: storyboard.title,
     totalDurationSec: seconds(totalStoryboardFrames(storyboard)),
     aspectRatio: aspectRatio(storyboard),

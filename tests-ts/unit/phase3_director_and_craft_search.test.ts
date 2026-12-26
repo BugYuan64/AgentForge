@@ -79,6 +79,7 @@ describe("storyboard direction advisories", () => {
       "long_cinema_subtitle",
       "long_static_hold",
       "missing_opening_hook",
+      "missing_story_blueprint",
       "missing_visual_world_bible",
       "monotonous_shot_scale",
       "robotic_uniform_durations",
@@ -129,6 +130,11 @@ describe("storyboard direction advisories", () => {
       { code: "long_cinema_subtitle", severity: "warning", shotIds: ["beat-2"] },
       { code: "long_cinema_subtitle", severity: "warning", shotIds: ["beat-3"] },
       {
+        code: "missing_story_blueprint",
+        severity: "warning",
+        shotIds: ["beat-1", "beat-2", "beat-3"],
+      },
+      {
         code: "thin_scene_detail",
         severity: "suggestion",
         shotIds: ["beat-1", "beat-2", "beat-3"],
@@ -141,6 +147,11 @@ describe("storyboard direction advisories", () => {
       layerPlan: { foreground: "spray", midground: "dial", background: "harbor" },
       lightingMood: "side window light",
       colorDirection: { dominantColors: ["slate", "brass"], accentColor: "amber" },
+      narrativeSpec: {
+        narrativeFunction: "rising_turn" as const,
+        storyDelta: "The brass tide dial advances one notch as the harbor water climbs.",
+        causalBridgeFromPrev: "Water rises from the previous frame, lifting the float.",
+      },
     };
     const storyboard = makeStoryboard(
       [
@@ -166,7 +177,7 @@ describe("storyboard direction advisories", () => {
           shotScale: "medium",
           cameraAngle: "eye_level",
           durationInFrames: 200,
-          impactProfile: { energy: 3, cameraPreset: "ken_burns_drift" },
+          impactProfile: { energy: 3, cameraPreset: "slow_push" },
           subtitleCues: [
             { startFrame: 0, endFrame: 97, text: "The dial turns" },
             { startFrame: 97, endFrame: 200, text: "High tide" },
@@ -188,7 +199,17 @@ describe("storyboard direction advisories", () => {
           impactProfile: { energy: 2, cameraPreset: "still_breathe" },
         },
       ],
-      { styleBible: { worldMedium: "Etched brass", recurringSymbols: ["Tide dial"] } },
+      {
+        styleBible: { worldMedium: "Etched brass", recurringSymbols: ["Tide dial"] },
+        storyBlueprint: {
+          premise: "An etched brass harbor tide clock tracks the rising storm surge.",
+          centralConflictOrQuestion: "Will the harbor gates close before high tide peaks?",
+          protagonistOrCarrier: "Etched brass tide dial",
+          emotionalArc: ["calm harbor", "rising surge", "high tide peak", "quiet ebb"],
+          turningPoint: "The dial strikes high tide as the harbor surge crests.",
+          bookendCallback: "Calm harbor dial returns to dusk light.",
+        },
+      },
     );
     expect(analyzeStoryboardDirection(storyboard)).toEqual([]);
   });

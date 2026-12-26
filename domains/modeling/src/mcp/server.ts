@@ -80,6 +80,7 @@ import {
   resolveModelingPresetFile,
 } from "../modelingPresets.js";
 import { embedMaterialBuffer } from "../modelMaterial.js";
+import { dispatchScultaWorkerBatch, ScultaWorkerTaskInputSchema } from "../scultaWorker.js";
 import { cleanupModelingProjectBuild, clearModelingCache } from "../shared/cleanup.js";
 import { inspectGlbFile, validateSvgBlueprint } from "../shared/glbInspect.js";
 import {
@@ -283,6 +284,17 @@ function makeTempTaskContext(
     },
   };
 }
+
+const scultaBatchOptions = z.object({
+  tasks: z.array(ScultaWorkerTaskInputSchema).min(1),
+  allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+  maxConcurrency: z.number().int().positive().optional(),
+  styleSkills: z.array(z.string().min(1)).optional(),
+  dryRun: z.boolean().optional(),
+  stageOnDryRun: z.boolean().optional(),
+  projectDir: z.string().optional(),
+  outputDir: z.string().optional(),
+});
 
 export function createModelingHandlers(options: ModelingServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
@@ -871,6 +883,25 @@ export function createModelingHandlers(options: ModelingServerOptions) {
 
       sculta_session: async (args) => {
         const action = String(args.action ?? "list_tools");
+        if (action === "author_batch") {
+          const batch = scultaBatchOptions.parse(args);
+          const outputDir = batch.dryRun
+            ? undefined
+            : resolveModelingOutputDir("sculta_session(author_batch)", args, "outputs");
+          const data = await dispatchScultaWorkerBatch({
+            repoRoot,
+            dataRoot,
+            configPath: workerConfigPath,
+            tasks: batch.tasks,
+            allocationOverride: batch.allocationSet,
+            maxConcurrency: batch.maxConcurrency,
+            styleSkills: batch.styleSkills,
+            dryRun: batch.dryRun,
+            stageOnDryRun: batch.stageOnDryRun,
+            outputDir,
+          });
+          return { data };
+        }
         if (action === "list_tools") {
           const res = await invokeScultaViaDriver({
             repoRoot,
@@ -1867,7 +1898,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
 
   register(
     "modeling_env",
-    "Inspect, list/switch role models, or configure the modeling slice of root agentforge.plugins.json (fallback: modeling.plugins.json) with Option B approval lock.",
+    "Inspect, list/switch role models, or configure modeling plugins.",
     z.object({
       action: z
         .enum(["info", "registry", "preflight", "configure", "list_models", "switch_model"])
@@ -1894,7 +1925,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "modeling_catalog",
-    "Search modeling presets (models/materials/hdri/blender-rigs) or read modeling SKILL.md docs.",
+    "Search modeling presets or read modeling skills.",
     z.object({
       action: z.enum(["search", "list_skills", "read_skill"]).default("search"),
       source: z.enum(["models", "materials", "hdri", "blender-rigs"]).optional(),
@@ -1907,7 +1938,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "modeling_ideation",
-    "Save, list, inspect, select 3D proposal bundles, or dispatch single-instance platform Director.",
+    "Manage 3D proposals or dispatch platform Director.",
     z.object({
       action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
       projectId: z.string().optional(),
@@ -1933,7 +1964,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "modeling_prompt",
-    "Evaluate, compile, expand, save, or list 3D ModelingPromptSpec specs (style-neutral; apply aesthetics via ProjectBible or skills).",
+    "Evaluate, compile, expand, save, or list 3D prompt specs.",
     z.object({
       action: z
         .enum(["evaluate", "compile", "expand_contract", "save", "get", "list"])
@@ -1949,7 +1980,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "generate_glb",
-    "Generate and verify a GLB 2.0 model via procedural box, catalog preset, Blender bpyScript, or scultaScript.",
+    "Generate and verify a GLB 2.0 model via preset, Blender, or Sculta.",
     z.object({
       presetModelId: z.string().optional(),
       materialId: z.string().optional(),
@@ -1966,10 +1997,21 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "sculta_session",
-    "Invoke internalized sculta-mcp (list_tools/eval/inspect/export/tx) strictly as an isolated OS process.",
+    "Invoke sculta-mcp or author Sculta recipes via author_batch.",
     z.object({
-      action: z.enum(["list_tools", "eval", "inspect", "export", "tx"]).default("list_tools"),
+      action: z
+        .enum(["list_tools", "eval", "inspect", "export", "tx", "author_batch"])
+        .default("list_tools"),
       arguments: z.record(z.string(), z.unknown()).optional(),
+      tasks: z.array(z.record(z.string(), z.unknown())).optional(),
+      allocationSet: z.array(z.record(z.string(), z.unknown())).optional(),
+      maxConcurrency: z.number().int().positive().optional(),
+      styleSkills: z.array(z.string()).optional(),
+      dryRun: z.boolean().optional(),
+      stageOnDryRun: z.boolean().optional(),
+      projectId: z.string().optional(),
+      projectDir: z.string().optional(),
+      outputDir: z.string().optional(),
     }),
   );
   register(
@@ -1990,7 +2032,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "inspect_glb",
-    "Inspect GLB 2.0/mesh budget, run blender_script_verify, Sculta verification, preview strips, modeling QC, or multimodal visual_review.",
+    "Inspect GLB, verify scripts, preview sheets, QC, or visual review.",
     z.object({
       action: z
         .enum([
@@ -2053,7 +2095,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "render_studio_still",
-    "Render Blender stills/scenes/turntables, convert GLB/center/Draco, run resumable render_batch, or dispatch parallel Zero-MCP Blender 5.3 scene workers.",
+    "Render Blender stills/scenes/turntables, convert GLB, or run scene workers.",
     z.object({
       action: z
         .enum([
@@ -2116,7 +2158,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "handoff_bundle",
-    "Export or import an agentforge.handoff.v1 asset bundle with SHA-256, ModelingHandoffMetadata, optional SVG blueprint, and verification receipts.",
+    "Export or import a verified agentforge.handoff.v1 3D bundle.",
     z.object({
       action: z.enum(["export", "import"]).default("export"),
       glbPath: z.string().optional(),
@@ -2138,7 +2180,7 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   );
   register(
     "modeling_project",
-    "Manage modeling project lifecycle: init, status, durable jobs ledger (list/status/cancel/approve_draft), verified delivery reports (build/show), and safe dry-run cleanup.",
+    "Manage modeling project status, jobs, reports, and safe cleanup.",
     z.object({
       action: z
         .enum([

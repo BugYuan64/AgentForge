@@ -3,12 +3,15 @@ import {
   DiffusionExecutionModeSchema,
   type MotionDesignBible,
   MotionDesignBibleSchema,
+  PlatformAestheticScorecardSchema,
   type ProposalPacingBlueprint,
   ProposalPacingBlueprintSchema,
   type ProposalSegmentDurationItem,
   ProposalSegmentDurationItemSchema,
   SegmentRhythmIntentSchema,
+  StoryBlueprintSchema,
   VideoProductionTrackSchema,
+  WorldEngineSpecSchema,
 } from "../../../platform/contracts/index.js";
 import type {
   DomainDirectorProfile,
@@ -29,9 +32,11 @@ const MEDIA_IDEATION_RULES = [
   '- Required JSON schema keys: top-level `{ "schemaVersion": 1, "domain": "video"|"image", "briefSummary", "userIntentAnchor": { "corePremise", "preservedConstraints": string[], "mandatoryCopy"?: string[], "explicitStyleCues"?: string[], "explicitProhibitions"?: string[] }, "recommendedProposalId", "comparisonSummary", "openQuestions"?: [{ "id", "question", "whyItMatters", "defaultChoice"?, "options"? }] (max 3), "proposals": [...] (3 to 4 distinct items) }.',
   '- Each item in `proposals[]` MUST include: `id` (slug e.g. `"opt-a"`), `title`, `thematicLens`, `recommendedTheme` (`"obsidian-editorial"` | `"ivory-press"` | `"cobalt-tech"` | `"emerald-pulse"` | `"amber-studio"`), `styleDirection` (distinct 8..1000 chars), `flowStructure` (distinct 2..16 string beats), `differentiators` (2..8 strings), `toolingAndAssets` (1..12 strings), `tradeoffs` (<= 500 chars), `preservedUserConstraints` (string[]), `creativeExpansions` (string[]), `visualWorld` (`{ medium, semanticColorPairs: Record<string, "#RRGGBB" | ["#RRGGBB","#RRGGBB"]>, typographyVoice, recurringSymbols }`), `lookAndCraft` (`{ microSurface, lightingArchitecture, colorArc, antiDriftNegatives }`), `cinematography` (`{ shotScaleMix, cameraLanguage, opticalLook, pacingAndMotion }`), `audioDirection` (`{ musicRole, foleyCues, climaxSoundDesign, narrationBalance }`), and `roleModelPlan` (`[{ role, executorId, currentModel, effort?, rationale? }]`).',
   "### Production track and pacing for video options",
-  '- Set `productionTrack` for every video proposal. Use `"code_motion"` by default for code video, `"diffusion_cinema"` for reference-anchored cinematic video, and `"hybrid_plate"` only when the user explicitly asks to mix raster or photographic plates with code.',
-  "- For `code_motion`, design pure procedural motion with zero task reference image dependence. Populate `motionDesignBible` with `designLanguage`, `colorRoles`, `typographySystem`, `motionPhysics`, `signatureMotifs`, and `transitionGrammar`.",
-  "- Choose `designLanguage` from `kinetic_typography`, `geometric_bauhaus`, `generative_shader_world`, `procedural_3d_stage`, `particle_flow_audio`, `editorial_swiss_grid`, or `liquid_ink_vector`. For typography, describe fonts using `displayFont`, `bodyFont`, or `monoFont`. For motion physics, use `defaultDamping`, `defaultStiffness`, or `stepOnFrames`.",
+  '- Set `productionTrack` for every video proposal. The two tracks are `"code_motion"` (default pure procedural code rendering with zero task reference PNGs and zero 2.5D parallax slideshows) and `"diffusion_cinema"` (reference-anchored cinematic diffusion).',
+  "- Every video option MUST include `storyBlueprint` with `premise`, `centralConflictOrQuestion`, `protagonistOrCarrier`, `emotionalArc` (an array of beats), `turningPoint`, and `bookendCallback`.",
+  "- For `code_motion`, include `worldEngineSpec` with `sharedModuleName` (a basename without extension), `renderMedium`, `depthLayers` (at least two), `reusableEntities`, and `lightingMode`. Use `canvas2d_theater`, `webgl_shader_world`, `threejs_procedural_diorama`, `svg_morph_editorial`, or `mixed_procedural` for `renderMedium`.",
+  "- Populate the code track's `motionDesignBible` with `designLanguage`, `colorRoles`, `typographySystem`, `motionPhysics`, `signatureMotifs`, and `transitionGrammar`.",
+  "- Choose `designLanguage` from `kinetic_typography`, `geometric_bauhaus`, `generative_shader_world`, `procedural_3d_stage`, `particle_flow_audio`, `editorial_swiss_grid`, `liquid_ink_vector`, `procedural_illustrated_theater`, `procedural_diorama_3d`, `generative_ink_canvas`, or `procedural_collage_motion`. For typography, describe fonts using `displayFont`, `bodyFont`, or `monoFont`. For motion physics, use `defaultDamping`, `defaultStiffness`, or `stepOnFrames`.",
   "- For `diffusion_cinema`, use a locked visual bible (`VisualBibleLock`) and plan `first_frame` and `last_frame` anchors.",
   "- Every video proposal MUST include `pacingBlueprint: { totalTargetDurationSec, rhythmArchetype, minShotSec, maxShotSec, contrastRatio, segments: [{ segmentId, label, musicalSectionRole?, targetDurationSec, durationRangeSec?, shotCount?, perShotDurationsSec?, rhythmIntent, internalMotionBeats, cutRationale, diffusionExecutionMode? }] }`. Sum segment targets for the total and keep `contrastRatio` (longest shot / shortest shot) at 2.2 or higher.",
   '- Set `rhythmIntent` to `"stinger"`, `"impact_burst"`, `"escalation"`, `"narrative_flow"`, `"breath_hold"`, or `"resolution"`. Where relevant, set `diffusionExecutionMode` to `"native_single"`, `"subclip_burst"`, `"chained_extension"`, or `"speed_ramp_stretch"`.',
@@ -325,6 +330,9 @@ export const mediaDirectorProfile: DomainDirectorProfile = {
   domain: "media",
   aliases: ["video"],
   supportedModes: ["ideation", "refine", "plan", "storyboard"],
+  resolveRoleInstance({ mode }) {
+    return mode === "ideation" ? "video_story_ideator" : "video_storyboard_architect";
+  },
   buildModeRules({ mode }) {
     if (mode === "ideation") return MEDIA_IDEATION_RULES;
     if (mode === "refine") return MEDIA_REFINE_RULES;
@@ -341,8 +349,6 @@ export const mediaDirectorProfile: DomainDirectorProfile = {
         remotion: "code_motion",
         diffusion: "diffusion_cinema",
         cinematic_diffusion: "diffusion_cinema",
-        hybrid_plates: "hybrid_plate",
-        plate_hybrid: "hybrid_plate",
       }),
     );
     const motionDesignBible = normalizeMotionDesignBible(rawOpt.motionDesignBible);
@@ -354,8 +360,36 @@ export const mediaDirectorProfile: DomainDirectorProfile = {
       productionTrack,
       motionDesignBible,
       pacingBlueprint,
+      storyBlueprint: parseOptional(StoryBlueprintSchema, rawOpt.storyBlueprint),
+      worldEngineSpec: parseOptional(WorldEngineSpecSchema, rawOpt.worldEngineSpec),
       ...(cinematography ? { cinematography } : { cinematography: undefined }),
       ...(audioDirection ? { audioDirection } : { audioDirection: undefined }),
+    };
+  },
+  validateOutput({ mode, domain, parsedArtifact }) {
+    if (mode !== "ideation" || (domain !== "video" && domain !== "media")) {
+      return { ok: true, blockingIssues: [] };
+    }
+
+    const proposals = asRecord(parsedArtifact)?.proposals;
+    if (!Array.isArray(proposals)) return { ok: true, blockingIssues: [] };
+
+    const blockingIssues = proposals.flatMap((proposal, index) => {
+      const option = asRecord(proposal);
+      const contrastRatio = numericValue(asRecord(option?.pacingBlueprint)?.contrastRatio);
+      if (contrastRatio === undefined || contrastRatio >= 2.2) return [];
+      const optionId = clipStr(option?.id, 40) ?? String(index + 1);
+      return [
+        `Video option ${optionId} has pacingBlueprint.contrastRatio ${contrastRatio}, below 2.2.`,
+      ];
+    });
+    if (blockingIssues.length === 0) return { ok: true, blockingIssues: [] };
+
+    return {
+      ok: false,
+      blockingIssues,
+      repairPromptHint:
+        "Ensure every video option's pacingBlueprint mixes short bursts and longer holds with contrastRatio >= 2.2.",
     };
   },
   defaultToolingFallback: () => ["remotion-core"],
@@ -378,12 +412,58 @@ export function findFailingAestheticAxes(
 export const mediaReviewProfile: DomainReviewProfile = {
   domain: "media",
   aliases: ["video"],
+  resolveRoleInstance(evidence, ctx) {
+    if (ctx?.roleInstance) return ctx.roleInstance;
+    if (evidence.referenceImagePaths?.length || ctx?.brief?.toLowerCase().includes("diffusion")) {
+      return "video_diffusion_critic";
+    }
+    return "video_story_critic";
+  },
   evidencePromptHints: [
     "Inspect all attached evidence images and review sheets, including opening-strip-0-3s.png, continuity-sheet.png, drop-climax-strip.png, and contact-sheet.png when present.",
     "Check the tail hold frame, framing, typography and subtitle legibility, exposure and color-temperature continuity across cuts, and each `styleFidelityChecks` requirement. Flag clipped text and black or frozen frames.",
-    "For programmatic code videos (`code_motion`), verify genuine animation design (multi-phase motion, typography/geometry/shader/3D choreography, and pacing contrast). Flag `revise` if the video degenerates into a static-image Ken Burns slideshow.",
-    'Score the 6-axis `aestheticScorecard` (`openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, each 0..10). NEVER return `verdict: "approve"` if any axis is below 6/10.',
+    "For `code_motion` videos, verify multi-phase motion, typography/geometry/shader/3D choreography, and pacing contrast. Return `revise` for any static-image or 2.5D parallax slideshow. Flag storyless visual wallpaper for revision on either track.",
+    'Give each of the 7 `aestheticScorecard` axes a score from 0 to 10. Include `openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, and `narrativeArc` (story coherence, emotional escalation, motif evolution, and bookend callback). NEVER return `verdict: "approve"` if any axis is below 6/10.',
   ],
+  normalizeRawOutput(body) {
+    const scorecard = asRecord(body.aestheticScorecard);
+    if (!scorecard) return body;
+
+    const normalizedScorecard = Object.fromEntries(
+      Object.keys(PlatformAestheticScorecardSchema.shape).flatMap((axis) => {
+        if (!Object.hasOwn(scorecard, axis)) return [];
+        const score = scorecard[axis];
+        const normalized =
+          typeof score === "number" && Number.isFinite(score)
+            ? Math.max(0, Math.min(10, score))
+            : score;
+        return [[axis, normalized]];
+      }),
+    );
+    return { ...body, aestheticScorecard: normalizedScorecard };
+  },
+  validateReport({ report, rawBody }) {
+    if (!Object.hasOwn(rawBody, "aestheticScorecard")) {
+      return { ok: true, artifact: report, blockingIssues: [] };
+    }
+
+    const scorecard = rawBody.aestheticScorecard;
+    const parsed = PlatformAestheticScorecardSchema.safeParse(scorecard);
+    if (
+      parsed.success &&
+      (!Object.hasOwn(parsed.data, "narrativeArc") || typeof parsed.data.narrativeArc === "number")
+    ) {
+      return { ok: true, artifact: report, blockingIssues: [] };
+    }
+    return {
+      ok: false,
+      blockingIssues: [
+        "aestheticScorecard must contain all six visual axes with numeric scores from 0 to 10, and a numeric narrativeArc score when provided.",
+      ],
+      repairPromptHint:
+        "Provide all 7 numeric axes (0..10) in aestheticScorecard including narrativeArc.",
+    };
+  },
   evaluateDomainVerdict(report, evidence) {
     if (report.verdict !== "approve" || !report.aestheticScorecard) {
       return report;
@@ -395,6 +475,7 @@ export const mediaReviewProfile: DomainReviewProfile = {
     return {
       ...report,
       verdict: "revise",
+      affectedTargetIds: [...new Set([...report.affectedTargetIds, evidence.projectId])],
       issues: [
         ...report.issues,
         {
@@ -415,31 +496,39 @@ export const mediaReviewProfile: DomainReviewProfile = {
   ],
 };
 
-export function registerMediaRoleProfiles(): void {
+export function registerVideoRoleProfiles(): void {
   defaultDirectorRolePort.registerProfile(mediaDirectorProfile, { replace: true });
   defaultVisualReviewerRolePort.registerProfile(mediaReviewProfile, { replace: true });
-  defaultWorkerPoolRolePort.registerSlot(
+  for (const slot of [
     {
-      role: "shot_coder",
-      domain: "media",
+      roles: ["video_shot_coder", "shot_coder"],
       description: "Parallel Remotion TSX shot coding worker slot.",
       defaultSkills: ["ui-demo", "data-viz"],
       defaultMaxConcurrency: 4,
-      defaultTimeoutSec: 180,
     },
-    { replace: true },
-  );
-  defaultWorkerPoolRolePort.registerSlot(
     {
-      role: "template_filler",
-      domain: "media",
+      roles: ["video_template_filler", "template_filler"],
       description: "Parallel template props filling worker slot.",
       defaultSkills: ["marketing-batch", "motion-poster"],
       defaultMaxConcurrency: 4,
-      defaultTimeoutSec: 180,
     },
-    { replace: true },
-  );
+    {
+      roles: ["video_world_architect"],
+      description: "Shared procedural world design and implementation worker slot.",
+      defaultSkills: ["procedural-world-craft", "custom-shot-authoring"],
+      defaultMaxConcurrency: 1,
+    },
+  ]) {
+    const { roles, ...slotConfig } = slot;
+    for (const role of roles) {
+      defaultWorkerPoolRolePort.registerSlot(
+        { ...slotConfig, role, domain: "media", defaultTimeoutSec: 180 },
+        { replace: true },
+      );
+    }
+  }
 }
 
-registerMediaRoleProfiles();
+export const registerMediaRoleProfiles = registerVideoRoleProfiles;
+
+registerVideoRoleProfiles();

@@ -212,10 +212,11 @@ function renderMarkdown(
   lines.push("", "## Visual reviews", "");
   const scores = report.aestheticScorecard;
   if (scores) {
+    const hasNarrativeArc = typeof scores.narrativeArc === "number";
     lines.push(
-      "| Opening hook | Composition depth | Identity cohesion | Motion beat energy | Typography integration | Lighting finish | Minimum | Mean | Passed floor (≥6) |",
-      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
-      `| ${scores.openingHook}/10 | ${scores.compositionDepth}/10 | ${scores.identityCohesion}/10 | ${scores.motionBeatEnergy}/10 | ${scores.typographyIntegration}/10 | ${scores.lightingFinish}/10 | ${scores.minAxisScore}/10 | ${scores.meanScore.toFixed(2)}/10 | ${scores.passedFloor ? "Yes" : "No"} |`,
+      `| Opening hook | Composition depth | Identity cohesion | Motion beat energy | Typography integration | Lighting finish |${hasNarrativeArc ? " Narrative arc |" : ""} Minimum | Mean | Passed floor (≥6) |`,
+      `| ---: | ---: | ---: | ---: | ---: | ---: |${hasNarrativeArc ? " ---: |" : ""} ---: | ---: | --- |`,
+      `| ${scores.openingHook}/10 | ${scores.compositionDepth}/10 | ${scores.identityCohesion}/10 | ${scores.motionBeatEnergy}/10 | ${scores.typographyIntegration}/10 | ${scores.lightingFinish}/10 |${hasNarrativeArc ? ` ${scores.narrativeArc}/10 |` : ""} ${scores.minAxisScore}/10 | ${scores.meanScore.toFixed(2)}/10 | ${scores.passedFloor ? "Yes" : "No"} |`,
       "",
     );
   }
@@ -360,6 +361,7 @@ export class ReportBuilder {
         scores.motionBeatEnergy,
         scores.typographyIntegration,
         scores.lightingFinish,
+        ...(typeof scores.narrativeArc === "number" ? [scores.narrativeArc] : []),
       ];
       const minAxisScore = Math.min(...axes);
       const meanScore =

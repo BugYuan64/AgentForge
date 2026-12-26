@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "procedural-shadowbox-story",
+  "name": "Procedural Shadowbox Story · 程序化影箱叙事",
+  "category": "narrative_story",
+  "track": "pure_code_motion",
+  "timingMode": "music_beats",
+  "audioMasteringMode": "auto",
+  "recommendedFps": 24,
+  "lutId": "amber-hour",
+  "lookPreset": "papercraft_grain",
+  "lookIntensity": 0.55,
+  "shaders": ["paper-tear-wipe"],
+  "sfxProfile": {
+    "autoPlan": true,
+    "preDropRiser": "swoosh-reverse",
+    "dropImpact": "impact-sub",
+    "transitionWhoosh": "paper-749880"
+  },
+  "openingPlanTemplate": {
+    "focalSubject": "A single silhouette lit through a narrow aperture, with a dark foreground frame and a warm backdrop. Open the aperture on the first accent to reveal what the silhouette is reaching for.",
+    "firstReadableFrame": 0,
+    "openingBeatHitFrame": 20,
+    "titlePolicy": "diegetic"
+  },
+  "cadenceBeatsPerCut": {
+    "cold_open": [2, 4],
+    "verse": [4, 6],
+    "drop": [2, 3],
+    "outro": [4, 8]
+  },
+  "redlines": [
+    "Build the foreground frame, subject and backdrop from generated geometry and paths. Preserve the silhouette's anchor and screen direction across cuts.",
+    "Use the camera for reveals and use path morphs for changes in the subject. Match position and scale at a silhouette match cut.",
+    "Hold the resolved pose for the end of each story beat. Keep paper grain subtle enough to retain clean contours."
+  ],
+  "primitives": ["LayeredDepthCanvas", "ProceduralCamera2D", "MorphPath2D", "UnifiedLookLayer"]
+}

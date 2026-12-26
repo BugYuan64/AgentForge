@@ -8,15 +8,45 @@
 
 ```tsx
 import React from "react";
-import { AbsoluteFill, Img } from "remotion";
-import type { CustomShotProps } from "videocreator/primitives";
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { type CustomShotProps, LayeredDepthCanvas } from "videocreator/primitives";
+// Import reusable procedural entities from shots/_shared/<world>.tsx:
+// import { drawBackdrop, drawHeroSubject } from "./_shared/world";
 
-export const CustomShot: React.FC<CustomShotProps> = ({ shot, theme, assetDataUris }) => {
-  const id = shot.props.plateAssetId;
-  const plate = typeof id === "string" ? assetDataUris?.[id] : undefined;
+export const CustomShot: React.FC<CustomShotProps> = ({ theme }) => {
+  const frame = useCurrentFrame();
+  const { width, height, fps } = useVideoConfig();
+  const t = frame / fps;
   return (
     <AbsoluteFill style={{ background: theme.bg }}>
-      {plate && <Img src={plate} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />}
+      <LayeredDepthCanvas
+        width={width}
+        height={height}
+        textureOverlay="paper_grain"
+        layers={[
+          {
+            id: "bg",
+            depth: 0.2,
+            draw: (ctx, env) => {
+              const g = ctx.createLinearGradient(0, 0, 0, env.height);
+              g.addColorStop(0, theme.bg);
+              g.addColorStop(1, theme.bgAlt);
+              ctx.fillStyle = g;
+              ctx.fillRect(0, 0, env.width, env.height);
+            },
+          },
+          {
+            id: "hero",
+            depth: 1.0,
+            draw: (ctx, env) => {
+              ctx.fillStyle = theme.accent;
+              ctx.beginPath();
+              ctx.arc(env.width * 0.5, env.height * 0.5 + Math.sin(t * 2) * 18, 42, 0, Math.PI * 2);
+              ctx.fill();
+            },
+          },
+        ]}
+      />
     </AbsoluteFill>
   );
 };
@@ -58,7 +88,13 @@ Import the named exports from `videocreator/primitives`. `?` marks optional prop
 | `RuleMatrixCard` | `{ theme: ThemeTokens; title: string; subtitle?: string; columns: string[]; rows: RuleMatrixRow[]; durationInFrames?: number }`. |
 | `VolumetricLightBloom` | `{ xPct?: number; yPct?: number; radiusPct?: number; color?: string; secondaryColor?: string; intensity?: number; rays?: number; breathHz?: number }`. |
 | `AtmosphericParticles` | `{ count?: number; preset?: "dust" \| "embers" \| "fireflies" \| "snow"; color?: string; opacity?: number; speed?: number; sizeRange?: [number, number]; seed?: number }`. |
-| `ParallaxStage` | `{ background?: ReactNode; midground?: ReactNode; foreground?: ReactNode; panX?: [number, number]; panY?: [number, number]; zoom?: [number, number]; depthFactors?: [number, number, number]; durationInFrames?: number }`. |
+| `LayeredDepthCanvas` | `{ width?: number; height?: number; cameraX?: number; cameraY?: number; zoom?: number; layers: Array<{ id: string; depth: number; draw: (ctx: CanvasRenderingContext2D, env: { width: number; height: number; frame: number; fps: number; progress: number; depth: number }) => void }>; lightSource?: { x: number; y: number; radius: number; color: string; intensity?: number }; textureOverlay?: "none" \| "paper_grain" \| "linen_weave" \| "ink_wash" \| "halftone_fine"; textureIntensity?: number }`. |
+| `createProceduralTexturePattern` | `(ctx: CanvasRenderingContext2D, kind: "paper_grain" \| "linen_weave" \| "ink_wash" \| "halftone_fine", options?: { seed?: number; baseColor?: string; accentColor?: string; intensity?: number; tileSize?: number }) => CanvasPattern \| null`. |
+| `sampleGlyphParticles` | `(text: string, options?: { font?: string; width?: number; height?: number; step?: number; maxParticles?: number }) => GlyphParticlePoint[]`. |
+| `drawParticleGlyphs` | `(ctx: CanvasRenderingContext2D, points: ReadonlyArray<GlyphParticlePoint>, progress: number, options?: { color?: string; glowColor?: string; scatterRadius?: number; particleRadius?: number; seed?: number; strokeBoost?: number; backdropAlpha?: number; originX?: number; originY?: number }) => void`. |
+| `drawProceduralTransitionMask` | `(ctx: CanvasRenderingContext2D, width: number, height: number, progress: number, kind?: "ink_bloom" \| "paper_tear" \| "radial_iris" \| "curtain_slit", options?: { color?: string; seed?: number; invert?: boolean }) => void`. |
+| `ProceduralCamera2D` | `{ panX?: [number, number]; panY?: [number, number]; zoom?: [number, number]; rotateDeg?: [number, number]; focusX?: number; focusY?: number; shakeAmplitude?: number; children?: ReactNode }`. |
+| `MorphPath2D` | `{ paths: string[]; progress?: number; strokeColor?: string; fillColor?: string; strokeWidth?: number; glowColor?: string }`. |
 | `ProceduralBorderFrame` | `{ style?: "mosaic_gold" \| "manuscript" \| "cinema_letterbox" \| "editorial_rule"; accentColor?: string; secondaryColor?: string; borderPx?: number; opacity?: number }`. |
 
 - `OrbitBody` is `{ label: string; angleDeg?: number; radius?: number; color?: string; speedDegPerFrame?: number; orbitCyclesPerShot?: number }`.
@@ -77,13 +113,12 @@ Import the named exports from `videocreator/primitives`. `?` marks optional prop
 
 Check translated and zoomed bounds at motion extremes. Let backgrounds bleed full frame and use a controlled scrim behind copy. For other aspect ratios, remap safe areas and inspect at delivery size.
 
-## Hybrid AI + code layering
+## Procedural world & shared-module layering (`code_motion`)
 
-1. Record medium, palette, typography, recurring symbols and lighting in `storyboard.styleBible`. Set `storyboard.themeOverrides` for the world’s color and font tokens. Keep a valid `storyboard.theme` as the base.
-2. For illustration-heavy subjects, use `generate_reference` for bespoke character cutouts and clean backdrop plates. Ask for alpha where the provider supports it, ample crop margin, coherent perspective, and matching light direction. Verify edges and separate the subject from the plate before compositing.
-3. Promote approved images via `promote_reference_to_asset`; bind returned IDs to shot props. Keep SVG for clean diagrams, rules, masks and vector accents. Build programmatic type, camera moves, lighting and particles around the illustrated subject.
-4. Describe `layerPlan.foreground`, `.midground` and `.background`, plus shot `lightingMood` and `visualMetaphor`. Separate planes in Remotion, pin contact points, and place light and particle drift according to the setting.
-5. Configure gradient serif subtitles at the storyboard level (`subtitleStyle.mode: "cinema_clean"`, `fontFamily: "serif"`, `emphasisGradients`). Check CJK glyphs and contrast over both moving extremes.
+1. Record medium, palette, typography, recurring symbols, lighting, and narrative arc in `storyboard.storyBlueprint`, `storyboard.worldEngineSpec`, `storyboard.motionDesignBible`, and `storyboard.themeOverrides`. Keep a valid `storyboard.theme` as the base.
+2. Never use static-image 2.5D slideshows (`<Img>`, `LayeredParallaxScene`, `ParallaxStage`) on `code_motion`. Put reusable procedural entities, palettes, and deterministic particle/lighting helpers in `shots/_shared/<world>.tsx` and import them from `./_shared/<world>` in every shot.
+3. Separate depth planes inside `LayeredDepthCanvas` (`depth: 0` far sky/horizon, `0.3..0.6` architecture/midground, `1.0` hero plane, `>1.1` foreground weather/framing) with matching lighting direction and deterministic PRNG seeds (never `Math.random()`).
+4. Configure gradient serif subtitles at the storyboard level (`subtitleStyle.mode: "cinema_clean"`, `fontFamily: "serif"`, `emphasisGradients`) or sample title glyphs via `sampleGlyphParticles` + `drawParticleGlyphs`. Check CJK glyphs and contrast over both moving extremes.
 
 ## Video playback (`<OffthreadVideo>`) and beat-synced motion in custom shots
 
@@ -122,9 +157,10 @@ export const CustomShot: React.FC<CustomShotProps> = ({ shot, theme, assetDataUr
 
 - Save reusable logic first with `shot_code(action="write_shared", moduleName=..., tsxCode=...)` (or `code` / `codeFilePath`), then import it via `./_shared/<name>`.
 - Submit 1–40 distinct registered custom shots with `shot_code(action="write_batch", shots=[{ shotId, tsxCode|code|codeFilePath }], expectedRevision)`. Empty source is rejected before sandbox write; the call checks one shared TypeScript program and rolls back the batch on failure.
-- For crisp 1080p plates and true 2.5D depth separation, use `asset_manage(action="upscale_image", sourceAssetId=..., width=1920, height=1080)` and (when `matte-cutout` is enabled) `asset_manage(action="extract_parallax_layers", sourceAssetId=...)` to derive `*_fg`, `*_mg`, `*_bg` RGBA assets for `<ParallaxStage>`.
+- Author reusable procedural world systems first with `shot_code(action="write_shared", moduleName=..., tsxCode=...)` (combining `createProceduralTexturePattern`, `sampleGlyphParticles`, `drawParticleGlyphs`, `drawProceduralTransitionMask`, `LayeredDepthCanvas`, `ProceduralCamera2D`, and `MorphPath2D`), then import them via `./_shared/<name>`.
+- For pure-code `code_motion` projects, NEVER use `<Img>`, `LayeredParallaxScene`, or `ParallaxStage` 2.5D static-image slideshows (physically removed and blocked by `code_animation_vitality`).
 - For global kinetic lyrics synced to the storyboard timeline, call `audio_manage(action="import_lyrics")` (auto-binds `storyboard.lyricsAssetId`) and `audio_manage(action="apply_lyrics")` after any storyboard replacement.
-- A scoped worker stages `output/shot.tsx` and typechecks with `npx tsc --noEmit -p tsconfig.worker.json`. The Brain owns batch integration.
+- A scoped Video Worker writes ONLY to the designated `output/<target>` file (`output/<world>.tsx` for `video_world_architect`, `output/shot.tsx` for `video_shot_coder`); the platform validator automatically runs sandbox, 0% 2.5D, procedural craft, and in-process TypeScript checks after completion (no local `tsconfig.worker.json` check is required).
 - View opening, focal and settled frames from `render_media(action="still")`. Play a preview when contact, timing or a seam requires motion evidence.
 
 ## Pure-Code Procedural Motion Primitives 2.0 (Zero Reference Images)

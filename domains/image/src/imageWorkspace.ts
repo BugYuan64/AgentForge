@@ -29,6 +29,13 @@ export const IMAGE_REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.ur
 const dimensions = z.number().int().positive().max(16384);
 const visualBibleSchema = z.record(z.string(), z.unknown());
 const reviewSchema = z.record(z.string(), z.unknown());
+export const ImageReviewAxesSchema = z.object({
+  framingAspect: z.number().finite(),
+  typographyAccuracy: z.number().finite(),
+  materialLighting: z.number().finite(),
+  seriesContinuity: z.number().finite(),
+  cutoutCleanliness: z.number().finite(),
+});
 const assetLocation = z.string().refine((value) => {
   try {
     return value.startsWith("assets/") && normalizePlatformRelativePath(value) === value;
@@ -247,6 +254,16 @@ export interface ImageDeliveryReport {
   latestQc?: ImageQcReport;
   reviewCount: number;
   latestReviewVerdict?: string;
+  latestImageScorecard?: z.infer<typeof ImageReviewAxesSchema> & {
+    minAxisScore: number;
+    meanScore: number;
+    passedFloor: boolean;
+  };
+  deliveryGateStatus?:
+    | "tech_qc_failed"
+    | "pending_visual_review"
+    | "visual_review_failed"
+    | "delivery_approved";
   series?: ImageSeriesState;
   handoffManifests: string[];
   generatedAt: string;
@@ -881,6 +898,38 @@ export class ImageWorkspace {
     const latestReview = state.reviews.at(-1);
     const latestReviewVerdict =
       latestReview && typeof latestReview.verdict === "string" ? latestReview.verdict : undefined;
+    const rawCard = latestReview?.imageScorecard ?? latestReview?.scores;
+    const card = ImageReviewAxesSchema.safeParse(rawCard).data;
+    let latestImageScorecard: ImageDeliveryReport["latestImageScorecard"];
+    if (card) {
+      const axes = Object.values(card);
+      const minAxisScore = Math.min(...axes);
+      const mean = axes.reduce((sum, score) => sum + score, 0) / axes.length;
+      latestImageScorecard = {
+        ...card,
+        minAxisScore,
+        meanScore: Math.round(mean * 100) / 100,
+        passedFloor: minAxisScore >= 6,
+      };
+    }
+    const hasBlockingIssues =
+      (Array.isArray(latestReview?.blockingIssues) && latestReview.blockingIssues.length > 0) ||
+      (Array.isArray(latestReview?.issues) &&
+        latestReview.issues.some((issue) => issue?.severity === "blocking"));
+    let deliveryGateStatus: ImageDeliveryReport["deliveryGateStatus"];
+    if (latestQc && !latestQc.passed) {
+      deliveryGateStatus = "tech_qc_failed";
+    } else if (!latestReview || latestReviewVerdict === "needs_brain_visual_review") {
+      deliveryGateStatus = "pending_visual_review";
+    } else if (
+      latestReviewVerdict === "revise" ||
+      hasBlockingIssues ||
+      (latestImageScorecard && !latestImageScorecard.passedFloor)
+    ) {
+      deliveryGateStatus = "visual_review_failed";
+    } else {
+      deliveryGateStatus = "delivery_approved";
+    }
 
     const assets = state.assets.map((asset) => ({
       assetId: asset.assetId,
@@ -920,6 +969,8 @@ export class ImageWorkspace {
       ...(latestQc ? { latestQc } : {}),
       reviewCount: state.reviews.length,
       ...(latestReviewVerdict ? { latestReviewVerdict } : {}),
+      ...(latestImageScorecard ? { latestImageScorecard } : {}),
+      deliveryGateStatus,
       ...(state.series ? { series: state.series } : {}),
       handoffManifests: handoffManifests.sort(),
       generatedAt: new Date().toISOString(),
@@ -933,8 +984,22 @@ export class ImageWorkspace {
       `- **Assets**: total=${report.assetSummary.total}, approved=${report.assetSummary.approved}, draft=${report.assetSummary.draft}, rejected=${report.assetSummary.rejected}`,
       `- **Machine QC**: ${latestQc ? (latestQc.passed ? "PASSED" : `FAILED (${latestQc.blockingIssues.length} blocking)`) : "not run"}`,
       `- **Visual Reviews**: ${report.reviewCount}${latestReviewVerdict ? ` (latest: \`${latestReviewVerdict}\`)` : ""}`,
+      `- **Delivery Gate**: ${deliveryGateStatus}`,
       `- **Handoffs**: ${report.handoffManifests.length}`,
       "",
+    ];
+    if (latestImageScorecard) {
+      const scores = latestImageScorecard;
+      mdLines.push(
+        "## Image Scorecard",
+        "",
+        "| Framing aspect | Typography accuracy | Material lighting | Series continuity | Cutout cleanliness | Minimum | Mean | Passed floor (≥6) |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        `| ${scores.framingAspect}/10 | ${scores.typographyAccuracy}/10 | ${scores.materialLighting}/10 | ${scores.seriesContinuity}/10 | ${scores.cutoutCleanliness}/10 | ${scores.minAxisScore}/10 | ${scores.meanScore.toFixed(2)}/10 | ${scores.passedFloor ? "Yes" : "No"} |`,
+        "",
+      );
+    }
+    mdLines.push(
       "## Assets",
       "| Asset ID | Path | Size | Aspect | Status | Provider | SHA-256 (prefix) |",
       "| --- | --- | --- | --- | --- | --- | --- |",
@@ -942,7 +1007,7 @@ export class ImageWorkspace {
         (a) =>
           `| \`${a.assetId}\` | \`${a.relativePath}\` | ${a.width ?? "?"}x${a.height ?? "?"} | ${a.aspectRatio ?? "?"} | ${a.approvalStatus} | ${a.providerId ?? "-"} | \`${a.sha256.slice(0, 12)}\` |`,
       ),
-    ];
+    );
 
     fs.mkdirSync(reportsDir, { recursive: true });
     const reportJsonPath = resolveContainedPlatformPath(reportsDir, "delivery-report.json");

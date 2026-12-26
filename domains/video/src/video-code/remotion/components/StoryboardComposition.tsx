@@ -933,12 +933,6 @@ const CinematicImpactLayer: React.FC<
       rotDeg = Math.sin(t * 1.4) * 0.35 * k;
       break;
     }
-    case "ken_burns_drift": {
-      zoom = 1.02 + 0.06 * k * eased;
-      tx = (eased - 0.5) * 24 * k * scale;
-      ty = (0.5 - eased) * 12 * k * scale;
-      break;
-    }
     case "hit_shake": {
       const peak = Math.min(
         duration - 1,

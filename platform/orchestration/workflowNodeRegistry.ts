@@ -108,7 +108,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
         selectionCardinality: "single",
         autoStrategy: "highest_priority_enabled",
         promptHint:
-          "Select an enabled cloud/local video generation provider (or keep plate_animated fallback).",
+          "Select an enabled cloud/local video generation provider (or switch to pure procedural code_motion).",
       },
     },
     {

@@ -137,6 +137,7 @@ export const ReviewReportPackageSchema = z.object({
       motionBeatEnergy: z.number().min(0).max(10),
       typographyIntegration: z.number().min(0).max(10),
       lightingFinish: z.number().min(0).max(10),
+      narrativeArc: z.number().min(0).max(10).optional(),
       minAxisScore: z.number().min(0).max(10),
       meanScore: z.number().min(0).max(10),
       passedFloor: z.boolean(),

@@ -22,10 +22,16 @@ import {
   SegmentRhythmIntentSchema,
   type ShotInternalPhase,
   ShotInternalPhaseSchema,
+  type ShotNarrativeSpec,
+  ShotNarrativeSpecSchema,
+  type StoryBlueprint,
+  StoryBlueprintSchema,
   VideoCameraMoveSchema,
   type VideoProductionTrack,
   VideoProductionTrackSchema,
   VideoVisualDriverSchema,
+  type WorldEngineSpec,
+  WorldEngineSpecSchema,
 } from "../../../../../platform/contracts/prompt.js";
 import {
   type ProposalPacingBlueprint,
@@ -51,8 +57,14 @@ export {
   SegmentRhythmIntentSchema,
   type ShotInternalPhase,
   ShotInternalPhaseSchema,
+  type ShotNarrativeSpec,
+  ShotNarrativeSpecSchema,
+  type StoryBlueprint,
+  StoryBlueprintSchema,
   type VideoProductionTrack,
   VideoProductionTrackSchema,
+  type WorldEngineSpec,
+  WorldEngineSpecSchema,
 };
 
 import { ProjectIdSchema, ShotIdSchema } from "./ids.js";
@@ -331,7 +343,6 @@ export const ShotImpactCameraPresetSchema = z.enum([
   "slow_push",
   "dramatic_pull",
   "handheld_doc",
-  "ken_burns_drift",
   "hit_shake",
 ]);
 export type ShotImpactCameraPreset = z.infer<typeof ShotImpactCameraPresetSchema>;
@@ -425,6 +436,7 @@ const ShotBaseSchema = z.object({
   beatIntent: BeatIntentSchema.optional(),
   rhythmIntent: SegmentRhythmIntentSchema.optional(),
   internalPhases: z.array(ShotInternalPhaseSchema).max(8).optional(),
+  narrativeSpec: ShotNarrativeSpecSchema.optional(),
   diffusionExecutionMode: DiffusionExecutionModeSchema.optional(),
   impactProfile: ShotImpactProfileSchema.optional(),
   visualDriver: VisualDriverSchema.optional(),
@@ -503,6 +515,8 @@ export const StoryboardSchema = z
     subtitleStyle: SubtitleStyleSchema.optional(),
     styleBible: StyleBibleSchema.optional(),
     motionDesignBible: MotionDesignBibleSchema.optional(),
+    storyBlueprint: StoryBlueprintSchema.optional(),
+    worldEngineSpec: WorldEngineSpecSchema.optional(),
     pacingBlueprint: ProposalPacingBlueprintSchema.optional(),
     diffusionDefaults: DiffusionReusableParamsSchema.optional(),
     proposalBundleId: z.string().min(1).max(80).optional(),

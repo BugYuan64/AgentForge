@@ -237,9 +237,9 @@ describe("Milestone 2A P0 fixes: Modeling, Game, Gates & Plan Templates", () => 
       expect(t0.status).toBe("succeeded");
       expect(t0.controlGate?.selectedOptionIds).toEqual(["p-b"]);
       expect(t1.status).toBe("succeeded");
-      expect(t1.controlGate?.selectedOptionIds).toEqual(["plate_animated"]);
+      expect(t1.controlGate?.selectedOptionIds).toEqual(["code_motion"]);
       expect(t2.parameters.selectedProposalId).toBe("p-b");
-      expect(t2.parameters.fallbackRoute).toBe("plate_animated");
+      expect(t2.parameters.fallbackRoute).toBe("code_motion");
     } finally {
       void runtime.close();
     }

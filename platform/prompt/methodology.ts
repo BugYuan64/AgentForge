@@ -734,7 +734,6 @@ function evaluateVideoDimensions(
       shot.visualDriver === "code_motion" ||
       (spec.productionTrack === "code_motion" &&
         !shot.visualDriver.startsWith("diffusion_") &&
-        shot.visualDriver !== "plate_animated" &&
         shot.visualDriver !== "reference_guided_code");
     if (
       isCodeMotionShot &&

@@ -30,6 +30,7 @@ import {
   withRenderLock,
 } from "../../../platform/roles/index.js";
 import { assembleWorkerBundle } from "../../../platform/roles/shared/bundleAssembler.js";
+import { executePlatformRoleTask } from "../../../platform/roles/shared/roleKernel.js";
 import {
   collectSafeSkillSupportFiles,
   resolveSafeSkillSource,
@@ -663,12 +664,9 @@ export async function dispatchBlenderSceneWorker(options: {
   }
 
   const maxRepairs = Math.max(0, Math.min(1, options.maxSelfRepairs ?? 1));
-  let attempts = 0;
-  let lastAudit: WorkerAuditSummary | undefined;
   let lastProfile: string | undefined;
   let lastSmoke: BlenderSmokeResult | undefined;
-  let repairContext = "";
-  let extraAttachments: string[] = [];
+  let passError: string | undefined;
 
   let activeExecutorId = slot.primary;
   let activeExecutorKind = slot.primaryKind;
@@ -686,152 +684,120 @@ export async function dispatchBlenderSceneWorker(options: {
       );
   let fallbackCursor = 0;
 
-  for (let round = 0; round <= maxRepairs; round++) {
-    attempts++;
-    const prompt = [
+  const outcome = await executePlatformRoleTask({
+    task: bundle,
+    workerDir: bundle.workerDir,
+    outputDir: bundle.outputDir,
+    initialAttachments: options.attachments ?? [],
+    maxRepairAttempts: maxRepairs,
+    basePrompt: [
       "Read AGENTS.md, designated files under skills/, context/shared/common_3d.py, and BRIEF.md.",
       "Author the complete Blender 5.3+ Python scene script at `output/scene.py`.",
-      repairContext,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-
-    let pass = await runSingleBlenderWorkerPass({
-      registry,
-      executorId: activeExecutorId,
-      kind: activeExecutorKind,
-      binary: activeBinary,
-      extraArgs: activeExtraArgs,
-      passEnv: activePassEnv,
-      apiBaseUrl: activeApiBaseUrl,
-      apiKeyEnv: activeApiKeyEnv,
-      bundle,
-      prompt,
-      model: activeModel,
-      effort: activeEffort,
-      attachments: [...(options.attachments ?? []), ...extraAttachments],
-      timeoutSec: options.timeoutSec ?? slot.timeoutSec,
-      signal: options.signal,
-    });
-    while (!pass.ok && fallbackCursor < fallbackIds.length) {
-      const nextId = fallbackIds[fallbackCursor++]!;
-      const fbSlot = loadPlatformRoleSlotConfig({
-        repoRoot: options.repoRoot,
-        role: "blender_scene_coder",
-        configPath: options.configPath,
-        executorOverride: nextId,
-        defaultPrimary: "codex-cli",
-        defaultMaxConcurrency: 4,
-        registry,
-      });
-      if (!fbSlot.primaryEnabled) continue;
-      activeExecutorId = nextId;
-      activeExecutorKind = fbSlot.primaryKind;
-      activeBinary = fbSlot.primaryBinary;
-      activeExtraArgs = fbSlot.primaryExtraArgs;
-      activePassEnv = fbSlot.primaryPassEnv;
-      activeApiBaseUrl = fbSlot.primaryApiBaseUrl;
-      activeApiKeyEnv = fbSlot.primaryApiKeyEnv;
-      activeModel = options.model ?? fbSlot.effectiveModel;
-      activeEffort = options.effort ?? fbSlot.effectiveEffort;
-      pass = await runSingleBlenderWorkerPass({
-        registry,
-        executorId: activeExecutorId,
-        kind: activeExecutorKind,
-        binary: activeBinary,
-        extraArgs: activeExtraArgs,
-        passEnv: activePassEnv,
-        apiBaseUrl: activeApiBaseUrl,
-        apiKeyEnv: activeApiKeyEnv,
-        bundle,
-        prompt,
-        model: activeModel,
-        effort: activeEffort,
-        attachments: [...(options.attachments ?? []), ...extraAttachments],
-        timeoutSec: options.timeoutSec ?? slot.timeoutSec,
-        signal: options.signal,
-      });
-    }
-    lastAudit = pass.audit;
-    lastProfile = pass.profileName;
-
-    if (!hasBlenderSceneScript(bundle.scriptOutputPath)) {
-      if (round < maxRepairs) {
-        repairContext =
-          "REPAIR REQUIRED: output/scene.py was not created. Write the complete scene script strictly to `output/scene.py`.";
-        continue;
+    ].join("\n\n"),
+    async executeAttempt({ prompt, attachments }) {
+      const runPass = () =>
+        runSingleBlenderWorkerPass({
+          registry,
+          executorId: activeExecutorId,
+          kind: activeExecutorKind,
+          binary: activeBinary,
+          extraArgs: activeExtraArgs,
+          passEnv: activePassEnv,
+          apiBaseUrl: activeApiBaseUrl,
+          apiKeyEnv: activeApiKeyEnv,
+          bundle,
+          prompt,
+          model: activeModel,
+          effort: activeEffort,
+          attachments,
+          timeoutSec: options.timeoutSec ?? slot.timeoutSec,
+          signal: options.signal,
+        });
+      let pass = await runPass();
+      while (!pass.ok && fallbackCursor < fallbackIds.length) {
+        const nextId = fallbackIds[fallbackCursor++]!;
+        const fbSlot = loadPlatformRoleSlotConfig({
+          repoRoot: options.repoRoot,
+          role: "blender_scene_coder",
+          configPath: options.configPath,
+          executorOverride: nextId,
+          defaultPrimary: "codex-cli",
+          defaultMaxConcurrency: 4,
+          registry,
+        });
+        if (!fbSlot.primaryEnabled) continue;
+        activeExecutorId = nextId;
+        activeExecutorKind = fbSlot.primaryKind;
+        activeBinary = fbSlot.primaryBinary;
+        activeExtraArgs = fbSlot.primaryExtraArgs;
+        activePassEnv = fbSlot.primaryPassEnv;
+        activeApiBaseUrl = fbSlot.primaryApiBaseUrl;
+        activeApiKeyEnv = fbSlot.primaryApiKeyEnv;
+        activeModel = options.model ?? fbSlot.effectiveModel;
+        activeEffort = options.effort ?? fbSlot.effectiveEffort;
+        pass = await runPass();
       }
-      return {
-        ok: false,
-        mode: "executed",
-        sceneId: bundle.sceneId,
-        workerId: bundle.workerId,
-        selectedExecutorId: activeExecutorId,
-        executorKind: activeExecutorKind,
-        isolatedWorkDir: bundle.workerDir,
-        skillPaths: bundle.skillPaths,
-        profileName: lastProfile,
-        attempts,
-        audit: lastAudit,
-        error: pass.error || "Blender worker did not produce output/scene.py",
-      };
-    }
+      lastProfile = pass.profileName;
+      passError = pass.error;
+      // A failed CLI pass can still leave a complete script. Validate it after failover.
+      return { ok: true, audit: pass.audit };
+    },
+    validator: {
+      async validate({ attempt }) {
+        lastSmoke = undefined;
+        if (!hasBlenderSceneScript(bundle.scriptOutputPath)) {
+          return {
+            ok: false,
+            blockingIssues: [passError || "Blender worker did not produce output/scene.py"],
+            repairPromptHint:
+              "REPAIR REQUIRED: output/scene.py was not created. Write the complete scene script strictly to `output/scene.py`.",
+          };
+        }
+        const smoke = await smokeVerifyBlenderScene({
+          repoRoot: options.repoRoot,
+          scriptPath: bundle.scriptOutputPath,
+          smokeOutDir: path.join(bundle.workerDir, `smoke-round-${attempt}`),
+          frames: options.smokeFrames,
+          runSmokeRender: options.smokeRender !== false,
+          signal: options.signal,
+        });
+        lastSmoke = smoke;
+        if (smoke.ok) return { ok: true, blockingIssues: [] };
+        return {
+          ok: false,
+          blockingIssues: smoke.verify.blockingIssues.length
+            ? smoke.verify.blockingIssues
+            : ["Blender scene smoke verification failed"],
+          repairPromptHint:
+            "HOST SMOKE CHECK FAILED — BOUNDED SELF-REPAIR (1/1): Fix output/scene.py and re-verify syntax.",
+          repairAttachments: smoke.renderedFrames.slice(0, 1),
+        };
+      },
+    },
+  });
 
-    lastSmoke = await smokeVerifyBlenderScene({
-      repoRoot: options.repoRoot,
-      scriptPath: bundle.scriptOutputPath,
-      smokeOutDir: path.join(bundle.workerDir, `smoke-round-${round + 1}`),
-      frames: options.smokeFrames,
-      runSmokeRender: options.smokeRender !== false,
-      signal: options.signal,
-    });
-    if (lastSmoke.ok) {
-      const finalScriptPath = options.outputScriptPath
-        ? deliverBlenderSceneScript(bundle.scriptOutputPath, options.outputScriptPath)
-        : bundle.scriptOutputPath;
-      return {
-        ok: true,
-        mode: "executed",
-        sceneId: bundle.sceneId,
-        workerId: bundle.workerId,
-        selectedExecutorId: activeExecutorId,
-        executorKind: activeExecutorKind,
-        isolatedWorkDir: bundle.workerDir,
-        scriptPath: finalScriptPath,
-        skillPaths: bundle.skillPaths,
-        profileName: lastProfile,
-        attempts,
-        smoke: lastSmoke,
-        audit: lastAudit,
-      };
-    }
-
-    if (round < maxRepairs) {
-      repairContext = [
-        "HOST SMOKE CHECK FAILED — BOUNDED SELF-REPAIR (1/1):",
-        ...lastSmoke.verify.blockingIssues.map((issue) => `- ${issue}`),
-        "Fix output/scene.py and re-verify syntax.",
-      ].join("\n");
-      extraAttachments = lastSmoke.renderedFrames.slice(0, 1);
-    }
-  }
-
-  return {
-    ok: false,
+  const result: BlenderSceneWorkerResult = {
+    ok: outcome.ok,
     mode: "executed",
     sceneId: bundle.sceneId,
     workerId: bundle.workerId,
     selectedExecutorId: activeExecutorId,
     executorKind: activeExecutorKind,
     isolatedWorkDir: bundle.workerDir,
-    scriptPath: bundle.scriptOutputPath,
     skillPaths: bundle.skillPaths,
     profileName: lastProfile,
-    attempts,
-    smoke: lastSmoke,
-    audit: lastAudit,
-    error: lastSmoke?.verify.blockingIssues.join("; ") || "Blender scene smoke verification failed",
+    attempts: outcome.attempts,
+    audit: outcome.audit,
   };
+  if (lastSmoke) {
+    result.smoke = lastSmoke;
+    result.scriptPath =
+      outcome.ok && options.outputScriptPath
+        ? deliverBlenderSceneScript(bundle.scriptOutputPath, options.outputScriptPath)
+        : bundle.scriptOutputPath;
+  }
+  if (!outcome.ok) result.error = outcome.error;
+  return result;
 }
 
 export async function dispatchBlenderSceneWorkers(options: {

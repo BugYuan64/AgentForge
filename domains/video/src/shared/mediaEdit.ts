@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -6,11 +5,7 @@ import {
   isToolDisabled,
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
-import {
-  resolveFfmpegBinary,
-  runFfmpeg,
-  runFfmpegSync,
-} from "../../../../platform/drivers/ffmpegDriver.js";
+import { runFfmpeg, runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import "../drivers/index.js";
 import {
@@ -31,7 +26,7 @@ export interface DerivedAssetOutcome {
   asset: AssetRecord;
   absolutePath: string;
   derivedFromAssetId: string;
-  engineUsed: "ffmpeg" | "imagemagick" | "sox" | "asr-whisper" | "matte-cutout";
+  engineUsed: "ffmpeg" | "imagemagick" | "sox" | "asr-whisper";
 }
 
 function makeTempEditDir(workspace: IVideoWorkspace, projectId: string, prefix: string): string {
@@ -1480,223 +1475,6 @@ export async function upscaleImageAsset(
       engineUsed,
       sourceWidth,
       sourceHeight,
-    };
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
-  }
-}
-
-export interface ExtractParallaxLayersOptions {
-  sourceAssetId: string;
-  repoRoot?: string;
-  featherPx?: number;
-  outputPrefix?: string;
-}
-
-export interface ExtractParallaxLayersOutcome {
-  project: ProjectState;
-  sourceAssetId: string;
-  backend: string;
-  width: number;
-  height: number;
-  engineUsed: "matte-cutout";
-  suitableForCharacters: boolean;
-  alphaStats?: {
-    opaqueRatio: number;
-    edgeTouchRatio: number;
-  };
-  qualityWarnings: string[];
-  layers: {
-    fg: { asset: AssetRecord; absolutePath: string };
-    mg: { asset: AssetRecord; absolutePath: string };
-    bg: { asset: AssetRecord; absolutePath: string };
-  };
-}
-
-function probeForegroundAlphaStats(
-  fgPath: string,
-): { opaqueRatio: number; edgeTouchRatio: number } | undefined {
-  try {
-    const w = 64;
-    const h = 36;
-    const result = spawnSync(
-      resolveFfmpegBinary(),
-      [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        "-i",
-        fgPath,
-        "-frames:v",
-        "1",
-        "-vf",
-        `scale=${w}:${h}`,
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-",
-      ],
-      { windowsHide: true, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 },
-    );
-    const buf = result.stdout;
-    if (!Buffer.isBuffer(buf) || buf.length < w * h * 4) return undefined;
-    let opaqueCount = 0;
-    let edgePixels = 0;
-    let edgeOpaque = 0;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const a = buf[(y * w + x) * 4 + 3]!;
-        const isOpaque = a >= 128;
-        if (isOpaque) opaqueCount++;
-        if (y === 0 || x === 0 || x === w - 1) {
-          edgePixels++;
-          if (isOpaque) edgeOpaque++;
-        }
-      }
-    }
-    return {
-      opaqueRatio: Number((opaqueCount / (w * h)).toFixed(4)),
-      edgeTouchRatio: edgePixels > 0 ? Number((edgeOpaque / edgePixels).toFixed(4)) : 0,
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Extracts same-resolution RGBA foreground/midground/background parallax layers via the
- * Option-B governed `matte-cutout` ToolDriverPlugin into `assets/derived/`.
- */
-export async function extractParallaxLayersAsset(
-  workspace: IVideoWorkspace,
-  projectId: string,
-  options: ExtractParallaxLayersOptions,
-): Promise<ExtractParallaxLayersOutcome> {
-  if (isToolDisabled("matte-cutout")) {
-    throw new ResourceDisabledError("mediaTools", "matte-cutout");
-  }
-  const { asset: sourceAsset, sourcePath } = resolveSourceAsset(
-    workspace,
-    projectId,
-    options.sourceAssetId,
-    ["image"],
-  );
-  const featherPx =
-    typeof options.featherPx === "number" && Number.isFinite(options.featherPx)
-      ? Math.max(0, Math.min(40, options.featherPx))
-      : 6;
-  const prefix = (options.outputPrefix?.trim() || `${sourceAsset.id}_layer`).replace(
-    /[^a-zA-Z0-9_-]/g,
-    "_",
-  );
-  const tmpDir = makeTempEditDir(workspace, projectId, "matte-");
-  try {
-    const slot = getActiveToolConfig("matte-cutout");
-    const invoked = await defaultToolDriverRegistry.invoke(
-      "matte-cutout",
-      slot ? { id: "matte-cutout", enabled: true, command: slot.command } : undefined,
-      {
-        action: "extract_layers",
-        repoRoot: options.repoRoot,
-        cwd: tmpDir,
-        args: {
-          inputPath: sourcePath,
-          outputDir: tmpDir,
-          featherPx,
-        },
-      },
-    );
-    const fgTmp =
-      typeof invoked.data?.fgPath === "string" ? invoked.data.fgPath : path.join(tmpDir, "fg.png");
-    const mgTmp =
-      typeof invoked.data?.mgPath === "string" ? invoked.data.mgPath : path.join(tmpDir, "mg.png");
-    const bgTmp =
-      typeof invoked.data?.bgPath === "string" ? invoked.data.bgPath : path.join(tmpDir, "bg.png");
-    if (
-      !invoked.ok ||
-      !fs.statSync(fgTmp, { throwIfNoEntry: false })?.isFile() ||
-      !fs.statSync(mgTmp, { throwIfNoEntry: false })?.isFile() ||
-      !fs.statSync(bgTmp, { throwIfNoEntry: false })?.isFile()
-    ) {
-      throw new Error(invoked.error || "matte-cutout did not produce fg/mg/bg PNG layers.");
-    }
-    const backend =
-      typeof invoked.data?.backend === "string" ? invoked.data.backend : "scipy-saliency";
-    const width =
-      typeof invoked.data?.width === "number" ? invoked.data.width : probeMedia(fgTmp).width || 0;
-    const height =
-      typeof invoked.data?.height === "number"
-        ? invoked.data.height
-        : probeMedia(fgTmp).height || 0;
-
-    const registerLayer = (layer: "fg" | "mg" | "bg", filePath: string) => {
-      const editParams = { layer, featherPx, backend };
-      const filename = deterministicDerivedFilename(`parallax-${layer}`, ".png", {
-        sourceSha: sourceAsset.sha256,
-        editParams,
-      });
-      const registered = workspace.registerAssetFromFile(projectId, filePath, {
-        id: `${prefix}_${layer}`,
-        kind: "image",
-        filename,
-        width: width || undefined,
-        height: height || undefined,
-        derivedFromAssetId: sourceAsset.id,
-        editOperation: "extract_parallax_layers",
-        editParams,
-      });
-      return {
-        project: registered.project,
-        asset: registered.asset,
-        absolutePath: workspace.resolveAssetAbsolutePath(projectId, registered.asset.id),
-      };
-    };
-
-    const fgReg = registerLayer("fg", fgTmp);
-    const mgReg = registerLayer("mg", mgTmp);
-    const bgReg = registerLayer("bg", bgTmp);
-    const alphaStats = probeForegroundAlphaStats(fgTmp);
-    const isHeuristicFallback = /saliency/i.test(backend);
-    const suitableForCharacters = !isHeuristicFallback;
-    const qualityWarnings: string[] = [];
-    if (isHeuristicFallback) {
-      qualityWarnings.push(
-        `matte-cutout used heuristic fallback backend '${backend}'; dark hair, overlapping limbs, or bright sky/clouds may bleed across fg/bg masks. Inspect fg.png before binding to character shots, or install 'rembg' for neural matting.`,
-      );
-    }
-    if (alphaStats) {
-      if (alphaStats.opaqueRatio < 0.05) {
-        qualityWarnings.push(
-          `Foreground matte coverage is very low (${Math.round(alphaStats.opaqueRatio * 100)}%); subject may have been clipped.`,
-        );
-      } else if (alphaStats.opaqueRatio > 0.82) {
-        qualityWarnings.push(
-          `Foreground matte coverage is very high (${Math.round(alphaStats.opaqueRatio * 100)}%); background likely bled into foreground layer.`,
-        );
-      }
-      if (alphaStats.edgeTouchRatio > 0.6) {
-        qualityWarnings.push(
-          `Foreground matte touches ${Math.round(alphaStats.edgeTouchRatio * 100)}% of upper/side frame edges; parallax shift may reveal hard cutout borders.`,
-        );
-      }
-    }
-    return {
-      project: bgReg.project,
-      sourceAssetId: sourceAsset.id,
-      backend,
-      width,
-      height,
-      engineUsed: "matte-cutout",
-      suitableForCharacters,
-      ...(alphaStats ? { alphaStats } : {}),
-      qualityWarnings,
-      layers: {
-        fg: { asset: fgReg.asset, absolutePath: fgReg.absolutePath },
-        mg: { asset: mgReg.asset, absolutePath: mgReg.absolutePath },
-        bg: { asset: bgReg.asset, absolutePath: bgReg.absolutePath },
-      },
     };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });

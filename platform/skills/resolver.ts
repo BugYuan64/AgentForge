@@ -3,6 +3,7 @@ import path from "node:path";
 import { loadRootPluginRegistry } from "../config/registryKernel.js";
 import { isSkillDisabled, ResourceDisabledError } from "../config/runtimeContext.js";
 import type { PlatformExpertDomain } from "../contracts/expertSlots.js";
+import type { RoleInstanceTarget } from "../contracts/roles.js";
 import { resolveContainedPlatformPath } from "../core/paths.js";
 import { defaultToolDriverRegistry, type ToolDriverRegistry } from "../plugins/toolDriver.js";
 import { defaultDirectorProfileRegistry } from "../roles/director/profileRegistry.js";
@@ -44,7 +45,7 @@ export interface ResolveRoleSkillsOptions {
   repoRoot: string;
   targetDir: string;
   domain?: string;
-  role?: "brain" | "director" | "visual_reviewer" | "worker" | `worker:${string}`;
+  role?: RoleInstanceTarget;
   taskMode?: string;
   /** Job content brief used for strictly on-demand style skill matching when `autoMatchStyles` is enabled. */
   taskBrief?: string;
@@ -81,6 +82,7 @@ export type SkillStyleMode =
 export interface ResolvedRoleSkillsResult {
   resolvedSkillIds: string[];
   autoMatchedSkillIds: string[];
+  roleInstance?: string;
   styleMode: SkillStyleMode;
   matchedStyleSkillIds: string[];
   autoMatchedStyleSkillIds: string[];
@@ -142,13 +144,29 @@ function matchesDomain(entry: DomainSkillEntry, domain: string | undefined): boo
   return false;
 }
 
+function parseRoleTarget(role: string): {
+  baseRole: string;
+  instance?: string;
+  normalized: string;
+} {
+  const normalized = role.trim().toLowerCase();
+  const colonIdx = normalized.indexOf(":");
+  if (colonIdx > 0) {
+    return {
+      baseRole: normalized.slice(0, colonIdx),
+      instance: normalized.slice(colonIdx + 1) || undefined,
+      normalized,
+    };
+  }
+  return { baseRole: normalized, normalized };
+}
+
 function matchesRole(entry: DomainSkillEntry, role: string | undefined): boolean {
   if (!role || !entry.targetRoles?.length) return false;
-  const normalizedRole = role.trim().toLowerCase();
-  const baseRole = normalizedRole.startsWith("worker:") ? "worker" : normalizedRole;
+  const parsed = parseRoleTarget(role);
   return entry.targetRoles.some((target) => {
     const t = target.trim().toLowerCase();
-    return t === normalizedRole || t === baseRole;
+    return t === parsed.normalized || t === parsed.baseRole;
   });
 }
 
@@ -488,9 +506,11 @@ export function resolveRoleTaskSkills(options: ResolveRoleSkillsOptions): Resolv
     .filter(Boolean)
     .join("\n\n");
 
+  const parsedRole = options.role ? parseRoleTarget(options.role) : undefined;
   return {
     resolvedSkillIds,
     autoMatchedSkillIds,
+    ...(parsedRole?.instance ? { roleInstance: parsedRole.instance } : {}),
     styleMode,
     matchedStyleSkillIds,
     autoMatchedStyleSkillIds,

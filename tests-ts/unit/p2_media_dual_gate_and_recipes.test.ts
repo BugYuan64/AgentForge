@@ -96,9 +96,9 @@ describe("P2 Dual-Track Acceptance, Cross-Shot Style Drift, Triple Review Sheets
       ) as { recipes: Array<{ id: string }> };
       expect(listData.recipes.map((r) => r.id).sort()).toEqual([
         "anime-cinematic-beat-mv",
-        "diegetic-hero-plate-explainer",
         "kinetic-cyber-typography-mv",
-        "tactile-25d-cutout-story",
+        "procedural-data-editorial",
+        "procedural-shadowbox-story",
       ]);
 
       const detailRes = await client.callTool({

@@ -363,7 +363,7 @@ export const CustomShot: React.FC = () => {
 };
 `;
     const config = buildDefaultAgentsConfig([]);
-    const mockExecutorId = config.workers.shot_coder.primary;
+    const mockExecutorId = config.workers.shot_coder!.primary;
     const orchestrator = new PipelineOrchestrator({
       workspace: ws,
       renderer,
@@ -440,11 +440,13 @@ export const CustomShot: React.FC = () => {
       ],
     });
     const seamTargets = planPreviewSheetTargets(storyboard, { sampleMode: "seam" });
-    expect(seamTargets).toHaveLength(2);
+    expect(seamTargets).toHaveLength(3);
     expect(seamTargets[0]!.shotId).toBe("shot-a");
     expect(seamTargets[0]!.tag).toBe("end");
     expect(seamTargets[1]!.shotId).toBe("shot-b");
-    expect(seamTargets[1]!.tag).toBe("open");
+    expect(seamTargets[1]!.tag).toBe("mid");
+    expect(seamTargets[2]!.shotId).toBe("shot-b");
+    expect(seamTargets[2]!.tag).toBe("open");
 
     expect(classifyShotMotionRisk(storyboard.shots[0]!).level).toBe("standard");
     expect(classifyShotMotionRisk(storyboard.shots[1]!).level).toBe("high");

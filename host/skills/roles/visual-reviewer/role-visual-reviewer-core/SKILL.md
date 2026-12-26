@@ -23,6 +23,6 @@ loadPolicy: always_for_role
 
 ## JSON report
 
-- Write only the requested JSON object to `output/review.json` or use the brief's raw JSON fallback. For `PlatformVisualReviewReportSchema`, populate `verdict`, `summary`, `issues`, `styleFidelityFindings`, and `affectedTargetIds`. Include `aestheticScorecard` when required by the staged rubric or output contract and use the brief's rules for evidence paths and runtime-supplied metadata.
+- Write only the requested JSON object to `output/review.json` or use the brief's raw JSON fallback. For `PlatformVisualReviewReportSchema`, populate `verdict`, `summary`, `issues`, `styleFidelityFindings`, and `affectedTargetIds`. Include the active domain's scorecard when required by the staged rubric or output contract: Video 7-axis `aestheticScorecard` (incl. `narrativeArc`), Modeling 6-axis `modelingScorecard`, Image 5-axis `imageScorecard`, or Game 5-axis `gameScorecard`, using the brief's rules for evidence paths and runtime-supplied metadata.
 - Each platform issue has `targetId`, `severity` (`blocking` or `suggestion`), `category`, `message`, and `suggestedFix`. Use the active schema's category values, cite the observation in `message`, and specify a concrete fix or evidence request.
 - If the brief uses the media-only `VisualReviewReportSchema`, use its `shotId`, `affectedShotIds`, `evidencePaths`, and category values. Use staged IDs and metadata. Never invent evidence or schema fields.

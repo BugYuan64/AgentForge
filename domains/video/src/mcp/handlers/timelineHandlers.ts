@@ -21,7 +21,6 @@ import {
   concatSeamlessVideoClipsAsset,
   cropImageAsset,
   extractAudioFromVideoAsset,
-  extractParallaxLayersAsset,
   extractVideoFrameAsset,
   sliceAudioAsset,
   speedRampVideoAsset,
@@ -670,24 +669,6 @@ export function createTimelineHandlers(
           inlineImages:
             args.returnImage !== false && imgMime
               ? [{ path: result.absolutePath, mimeType: imgMime }]
-              : undefined,
-        };
-      }
-      if (action === "extract_parallax_layers") {
-        const result = await extractParallaxLayersAsset(workspace, projectId, {
-          sourceAssetId: String(args.sourceAssetId ?? args.assetId ?? ""),
-          repoRoot,
-          featherPx: typeof args.featherPx === "number" ? args.featherPx : undefined,
-          outputPrefix: typeof args.outputPrefix === "string" ? args.outputPrefix : undefined,
-        });
-        return {
-          data: {
-            ...result,
-            project: compactProjectEnvelope(result.project, args.includeEnvelope === true),
-          },
-          inlineImages:
-            args.returnImage !== false
-              ? [{ path: result.layers.fg.absolutePath, mimeType: "image/png" }]
               : undefined,
         };
       }

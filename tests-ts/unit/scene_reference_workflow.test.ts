@@ -230,7 +230,7 @@ it("renders a real sheet in storyboard order and reports missing visual shots", 
   workspace.updateStoryboard(
     projectId,
     storyboard([
-      { id: "bridge", visualDriver: "plate_animated" },
+      { id: "bridge", visualDriver: "diffusion_i2v" },
       { id: "harbor", visualDriver: "reference_guided_code" },
       { id: "forest" },
       { id: "titles", visualDriver: "code_only" },
@@ -333,7 +333,7 @@ it("renders a real sheet in storyboard order and reports missing visual shots", 
 
 it("advises on missing references for narrative shots when project references are supplied", () => {
   const board = storyboard([
-    { id: "bridge", visualDriver: "plate_animated" },
+    { id: "bridge", visualDriver: "diffusion_i2v" },
     { id: "harbor", visualDriver: "reference_guided_code", referenceId: "master" },
     { id: "diagram", visualDriver: "code_only" },
   ]);

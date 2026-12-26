@@ -109,6 +109,7 @@ import {
   ImageAppliedReferenceSchema,
   ImageApprovalStatusSchema,
   ImageDroppedReferenceSchema,
+  ImageReviewAxesSchema,
   ImageSeriesPageSchema,
   ImageWorkspace,
 } from "../imageWorkspace.js";
@@ -329,6 +330,7 @@ const schemas = {
     approvalStatus: ImageApprovalStatusSchema.optional(),
     summary: z.string().max(2000).optional(),
     scores: z.record(z.string(), z.number()).optional(),
+    imageScorecard: z.record(z.string(), z.number()).optional(),
     blockingIssues: textList.optional(),
     warnings: textList.optional(),
     reviewer: z.string().max(120).optional(),
@@ -1404,14 +1406,27 @@ export function createImageHandlers(options: ImageServerOptions) {
           return { data: report };
         }
         case "submit_review": {
-          const verdict = nonempty.parse(args.verdict);
+          let verdict = nonempty.parse(args.verdict);
+          const imageScorecard =
+            args.imageScorecard ?? ImageReviewAxesSchema.safeParse(args.scores).data;
+          const blockingIssues = [...(args.blockingIssues ?? [])];
+          if (verdict === "approve" && imageScorecard) {
+            const failingAxes = Object.entries(imageScorecard)
+              .filter(([, score]) => score < 6)
+              .map(([axis]) => axis);
+            if (failingAxes.length > 0) {
+              verdict = "revise";
+              blockingIssues.push(`Image scorecard axes below 6/10: ${failingAxes.join(", ")}.`);
+            }
+          }
           const record = {
             reviewId: platformShortId("review"),
             reviewer: args.reviewer ?? "external_brain",
             verdict,
             ...(args.summary ? { summary: args.summary } : {}),
             ...(args.scores ? { scores: args.scores } : {}),
-            blockingIssues: args.blockingIssues ?? [],
+            ...(imageScorecard ? { imageScorecard } : {}),
+            blockingIssues,
             warnings: args.warnings ?? [],
             assetIds: args.assetIds ?? (args.assetId ? [args.assetId] : []),
             ...(args.notes ? { notes: args.notes } : {}),
@@ -1466,11 +1481,26 @@ export function createImageHandlers(options: ImageServerOptions) {
             domain: "image",
             projectId,
           });
+          const imageReviewBrief = {
+            projectId,
+            title: project.title,
+            width: project.width,
+            height: project.height,
+            ...(project.visualBible ? { visualBible: project.visualBible } : {}),
+            ...(project.series ? { series: project.series } : {}),
+            ...(latestQc ? { latestQc } : {}),
+          };
           const result = await defaultVisualReviewerRolePort.review({
             ...roleDispatchArgs.parse(args),
             repoRoot,
             dataRoot: projectDir,
             evidence,
+            contextFiles: {
+              "image-review-brief.json": {
+                kind: "inline",
+                content: `${JSON.stringify(imageReviewBrief, null, 2)}\n`,
+              },
+            },
             skillSearchRoots,
             brief: args.brief,
             requireQcPass: args.requireQcPass,

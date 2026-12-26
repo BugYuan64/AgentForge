@@ -64,11 +64,11 @@ describe("V8/V9 Discovery, Injector, CLI Adapters & Multi-Agent Orchestrator", (
     expect(cfg.brains.mode).toBe("external_only");
     expect(cfg.brains.recommended).toBe("external");
     expect(cfg.workers.director.primary).toBeTruthy();
-    expect(cfg.workers.shot_coder.primary).toBeTruthy();
+    expect(cfg.workers.shot_coder?.primary).toBeTruthy();
 
     // Unknown primary executor must throw AgentsConfigError
     const broken = structuredClone(cfg);
-    broken.workers.shot_coder.primary = "nonexistent-agent";
+    broken.workers.shot_coder!.primary = "nonexistent-agent";
     expect(() => validateAgentsConfig(broken)).toThrow(AgentsConfigError);
   });
 

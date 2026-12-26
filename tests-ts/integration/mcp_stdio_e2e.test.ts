@@ -25,7 +25,7 @@ describe("Real Stdio Media MCP Server E2E", () => {
     const dataRoot = makeTempRoot();
     const pluginsPath = path.join(dataRoot, "plugins.test.json");
     const tsxCli = path.resolve(process.cwd(), "node_modules", "tsx", "dist", "cli.mjs");
-    const mcpCli = path.resolve(process.cwd(), "domains", "media", "src", "mcp", "cli.ts");
+    const mcpCli = path.resolve(process.cwd(), "domains", "video", "src", "mcp", "cli.ts");
 
     const transport = new StdioClientTransport({
       command: process.execPath,

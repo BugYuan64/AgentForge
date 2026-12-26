@@ -232,7 +232,6 @@ export function routeShotVisualDriver(
 ): ShotVisualRouteDecision {
   const { id: shotId, visualDriver: requestedDriver = "auto", durationSec, references = [] } = shot;
   if (
-    requestedDriver === "plate_animated" ||
     requestedDriver === "reference_guided_code" ||
     requestedDriver === "code_motion" ||
     requestedDriver === "code_only"
@@ -284,8 +283,8 @@ export function routeShotVisualDriver(
   return {
     shotId,
     requestedDriver,
-    resolvedDriver: "plate_animated",
-    requireAnchorStill: true,
-    reason: `No enabled compatible video provider found for ${drivers.join(" or ")}${duration}. Using plate_animated.`,
+    resolvedDriver: "code_motion",
+    requireAnchorStill: false,
+    reason: `No enabled compatible video provider found for ${drivers.join(" or ")}${duration}. Ask user approval (Option B) to enable a diffusion provider or switch explicitly to pure procedural 'code_motion'.`,
   };
 }

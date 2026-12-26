@@ -880,10 +880,41 @@ export function createGameHandlers(options: GameServerOptions) {
         ]
           .filter(Boolean)
           .join("\n");
+        const gameContextFiles: Record<
+          string,
+          { kind: "inline"; content: string } | { kind: "copy"; sourcePath: string }
+        > = {};
+        if (resolvedRoot) {
+          const manifestFile = [
+            path.join(resolvedRoot, "prompts", "game-design-manifest.json"),
+            path.join(resolvedRoot, "game-design-manifest.json"),
+          ].find((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+          if (manifestFile) {
+            gameContextFiles["game-design-manifest.json"] = {
+              kind: "copy",
+              sourcePath: manifestFile,
+            };
+          }
+          gameContextFiles["game-review-context.json"] = {
+            kind: "inline",
+            content: `${JSON.stringify(
+              {
+                projectId: projectId || "game-default",
+                workspaceId,
+                captureCount: attachedPaths.length,
+                captureSha256Map,
+                styleFidelityChecks: evidence.styleFidelityChecks,
+              },
+              null,
+              2,
+            )}\n`,
+          };
+        }
         const reviewResult = await defaultVisualReviewerRolePort.review({
           repoRoot,
           dataRoot,
           evidence,
+          ...(Object.keys(gameContextFiles).length > 0 ? { contextFiles: gameContextFiles } : {}),
           brief: mergedBrief || undefined,
           executorId: typeof args.executorId === "string" ? args.executorId : undefined,
           model: typeof args.model === "string" ? args.model : undefined,
@@ -907,6 +938,9 @@ export function createGameHandlers(options: GameServerOptions) {
             reviewer: reviewResult.report.reviewerExecutor,
             verdict: reviewResult.report.verdict,
             summary: reviewResult.report.summary,
+            ...(reviewResult.report.gameScorecard
+              ? { gameScorecard: reviewResult.report.gameScorecard }
+              : {}),
             blockingCount: reviewResult.report.issues.filter((i) => i.severity === "blocking")
               .length,
           });

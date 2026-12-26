@@ -17,7 +17,14 @@ import {
   PromptSpecInputSchema,
   ProposalThemeIdSchema,
 } from "../../contracts/index.js";
-import type { DirectorRolePort, DomainDirectorProfile } from "../../contracts/roles.js";
+import type {
+  DirectorRolePort,
+  DomainDirectorProfile,
+  RoleContextFileValue,
+  RoleTaskValidator,
+  RoleValidationOutcome,
+  RoleWorkspaceContext,
+} from "../../contracts/roles.js";
 import { platformShortId } from "../../core/hash.js";
 import { resolveContainedPlatformPath } from "../../core/paths.js";
 import {
@@ -27,8 +34,9 @@ import {
   runRoleExecutor,
   type WorkerAuditSummary,
 } from "../../executors/index.js";
-import { resolveRoleTaskSkills, type SkillStyleMode } from "../../skills/resolver.js";
-import { prepareVisionAttachment } from "../shared/imageAttachmentPrep.js";
+import type { SkillStyleMode } from "../../skills/resolver.js";
+import { assembleWorkerBundle } from "../shared/bundleAssembler.js";
+import { executePlatformRoleTask, type RoleAttemptExecutionResult } from "../shared/roleKernel.js";
 import {
   defaultExpertSlotLock,
   type SingleInstanceSlotLock,
@@ -84,10 +92,11 @@ export interface DispatchPlatformDirectorOptions {
   projectId: string;
   domain: PlatformExpertDomain;
   mode: DirectorMode;
+  roleInstance?: string;
   brief: string;
   entryMode?: PromptEntryMode;
   userStyleNotes?: string;
-  contextFiles?: Record<string, string>;
+  contextFiles?: Record<string, RoleContextFileValue>;
   capabilitiesSnapshot?: unknown;
   skills?: string[];
   styleSkills?: string[];
@@ -102,6 +111,11 @@ export interface DispatchPlatformDirectorOptions {
   effort?: string;
   timeoutSec?: number;
   dryRun?: boolean;
+  prepareWorkspace?: (
+    ctx: RoleWorkspaceContext<DispatchPlatformDirectorOptions>,
+  ) => Promise<void> | void;
+  maxRepairAttempts?: number;
+  validator?: RoleTaskValidator<DispatchPlatformDirectorOptions, unknown>;
   executorOverride?: PlatformDirectorExecutor;
   executorRegistry?: RoleExecutorRegistry;
   profileRegistry?: DirectorProfileRegistry;
@@ -111,6 +125,7 @@ export interface DispatchPlatformDirectorOptions {
 export interface DispatchPlatformDirectorResult {
   mode: "dry_run" | "executed";
   role: "director";
+  roleInstance?: string;
   directorMode: DirectorMode;
   domain: PlatformExpertDomain;
   projectId: string;
@@ -132,6 +147,7 @@ export interface DispatchPlatformDirectorResult {
   mcpConfigPath: string;
   outputTargetPath: string;
   outputFilePath?: string;
+  attempts?: number;
   audit?: WorkerAuditSummary;
   summary?: string;
   roleExecutionRoster?: RoleExecutionRoster;
@@ -196,6 +212,16 @@ function outputFileNameForMode(mode: DirectorMode): string {
 function sanitizeSafeName(raw: string, fallback: string): string {
   const base = path.basename(raw).replace(/[^a-zA-Z0-9._-]/g, "_");
   return base && base !== "." && base !== ".." ? base : fallback;
+}
+
+function resolveLegacyContextSource(value: string): string | undefined {
+  const sourcePath = path.resolve(value);
+  try {
+    return fs.statSync(sourcePath, { throwIfNoEntry: false })?.isFile() ? sourcePath : undefined;
+  } catch {
+    // Inline text can contain characters or lengths that the filesystem rejects in paths.
+    return undefined;
+  }
 }
 
 function parseJsonPayload(raw: unknown): Record<string, unknown> {
@@ -407,11 +433,13 @@ function normalizeCreativeProposalBundle(
     .toLowerCase();
   const domain = VALID_CREATIVE_DOMAINS.has(rawDomain)
     ? rawDomain
-    : expertDomain === "modeling"
-      ? "modeling"
-      : expertDomain === "game"
-        ? "game"
-        : "video";
+    : expertDomain === "image"
+      ? "image"
+      : expertDomain === "modeling"
+        ? "modeling"
+        : expertDomain === "game"
+          ? "game"
+          : "video";
 
   const rawProposals = Array.isArray(unwrapped.proposals)
     ? unwrapped.proposals
@@ -581,7 +609,7 @@ async function runViaUnifiedExecutor(options: {
   model?: string;
   effort?: string;
   attachments: string[];
-}): Promise<PlatformDirectorExecResult> {
+}): Promise<RoleAttemptExecutionResult> {
   const run = await runRoleExecutor({
     registry: options.registry,
     request: {
@@ -613,7 +641,7 @@ async function runViaUnifiedExecutor(options: {
   });
   return {
     ok: run.ok,
-    output: run.parsed.json,
+    parsedJson: run.parsed.json,
     rawText: run.parsed.text ?? run.stdout,
     error: run.error,
     audit: run.audit,
@@ -631,6 +659,10 @@ export async function dispatchPlatformDirector(
   const release = lock.acquire(options.projectId, "director");
 
   try {
+    const roleInstance =
+      options.roleInstance ??
+      profile?.resolveRoleInstance?.({ domain, mode, brief: options.brief });
+    const roleTarget = roleInstance ? (`director:${roleInstance}` as const) : ("director" as const);
     const registry = options.executorRegistry ?? defaultRoleExecutorRegistry;
     const slot = loadPlatformExpertSlotConfig({
       repoRoot: options.repoRoot,
@@ -650,123 +682,36 @@ export async function dispatchPlatformDirector(
     let selectedCandidateId = options.candidateId ?? slot.primaryCandidateId;
     let selectedExecutorId = options.executorOverride?.id ?? slot.primary;
     let executorKind: PlatformExecutorKind = options.executorOverride?.kind ?? slot.primaryKind;
-    let resolvedEffectiveModel = options.model ?? slot.effectiveModel;
-    let resolvedEffectiveEffort = options.effort ?? slot.effectiveEffort;
+    const effectiveModel = options.model ?? slot.effectiveModel;
+    const effectiveEffort = options.effort ?? slot.effectiveEffort;
+    let resolvedEffectiveModel = effectiveModel;
+    let resolvedEffectiveEffort = effectiveEffort;
     let resolvedModelFamily = slot.modelFamily;
     const runId = platformShortId("director");
     const workerDir = resolveContainedPlatformPath(
       options.dataRoot,
       `expert-runs/director/${runId}`,
     );
-    const contextDir = resolveContainedPlatformPath(workerDir, "context");
-    const outputDir = resolveContainedPlatformPath(workerDir, "output");
-    fs.mkdirSync(contextDir, { recursive: true });
-    fs.mkdirSync(outputDir, { recursive: true });
-
-    const charterPath = path.join(options.repoRoot, "host", "roles", "director.AGENTS.md");
-    const agentsMdPath = resolveContainedPlatformPath(workerDir, "AGENTS.md");
-    if (fs.statSync(charterPath, { throwIfNoEntry: false })?.isFile()) {
-      fs.copyFileSync(charterPath, agentsMdPath);
-    } else {
-      fs.writeFileSync(agentsMdPath, `${FALLBACK_DIRECTOR_CHARTER}\n`, "utf8");
-    }
-
-    const mcpConfigPath = resolveContainedPlatformPath(workerDir, "mcp-config.json");
-    fs.writeFileSync(mcpConfigPath, `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`, "utf8");
-
-    const skillSearchRoots = options.skillSearchRoots ??
-      profile?.defaultSkillSearchRoots?.() ?? ["host/skills"];
-    const workflowSkills = profile?.defaultWorkflowSkills?.(mode) ?? [];
-    const requiredDirectorSkills = [...new Set(["role-director-core", ...workflowSkills])];
-    const resolvedSkills = resolveRoleTaskSkills({
-      repoRoot: options.repoRoot,
-      targetDir: workerDir,
-      domain,
-      role: "director",
-      taskMode: mode,
-      taskBrief: options.brief,
-      userStyleNotes: options.userStyleNotes,
-      explicitSkills: options.skills,
-      requiredSkills: requiredDirectorSkills,
-      defaultSkills: workflowSkills.length ? [...slot.skills, ...workflowSkills] : slot.skills,
-      styleSkills: options.styleSkills,
-      autoMatchStyles: options.autoMatchStyles ?? options.styleSkills === undefined,
-      skillSearchRoots,
-      configPath: options.configPath,
-      autoDiscoverByMetadata: true,
-    });
-    const stagedSkillPaths = resolvedSkills.stagedSkillPaths;
-
-    const stagedContextNotes: string[] = [];
-    const entryContextPath = resolveContainedPlatformPath(contextDir, "entry-context.json");
-    fs.writeFileSync(
-      entryContextPath,
-      `${JSON.stringify(
-        {
-          projectId: options.projectId,
-          domain,
-          mode,
-          entryMode: options.entryMode ?? "auto",
-          ...(options.userStyleNotes ? { userStyleNotes: options.userStyleNotes } : {}),
-          styleMode: resolvedSkills.styleMode,
-          defaultStyleNeutral: resolvedSkills.styleMode === "neutral_prompt_driven",
-          matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,
-          availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
-        },
-        null,
-        2,
-      )}\n`,
-      "utf8",
-    );
-    stagedContextNotes.push(
-      "- `context/entry-context.json` (domain, mode, entryMode, userStyleNotes)",
-    );
-
+    const contextFiles: Record<string, RoleContextFileValue> = Object.create(null);
     if (options.capabilitiesSnapshot !== undefined) {
-      const capsFile = resolveContainedPlatformPath(contextDir, "capabilities.snapshot.json");
-      fs.writeFileSync(
-        capsFile,
-        `${JSON.stringify(options.capabilitiesSnapshot, null, 2)}\n`,
-        "utf8",
-      );
-      stagedContextNotes.push(
-        "- `context/capabilities.snapshot.json` (enabled platform capabilities)",
-      );
+      contextFiles["capabilities.snapshot.json"] = {
+        kind: "inline",
+        content: `${JSON.stringify(options.capabilitiesSnapshot, null, 2)}\n`,
+      };
     }
-    for (const [alias, srcPath] of Object.entries(options.contextFiles ?? {})) {
-      const resolvedSrc = path.resolve(srcPath);
-      if (!fs.statSync(resolvedSrc, { throwIfNoEntry: false })?.isFile()) continue;
-      const destName = sanitizeSafeName(alias, path.basename(resolvedSrc));
-      const destPath = resolveContainedPlatformPath(contextDir, destName);
-      fs.copyFileSync(resolvedSrc, destPath);
-      stagedContextNotes.push(`- \`context/${destName}\` (read-only staged context)`);
-    }
-
-    const stagedAttachments: string[] = [];
-    if (options.attachments?.length) {
-      const attachDir = resolveContainedPlatformPath(workerDir, "attachments");
-      fs.mkdirSync(attachDir, { recursive: true });
-      for (const [idx, raw] of options.attachments.entries()) {
-        const resolved = path.resolve(raw);
-        if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) continue;
-        if (/\.(?:png|jpe?g|webp)$/i.test(resolved)) {
-          const stem = `${String(idx + 1).padStart(2, "0")}-${sanitizeSafeName(path.basename(resolved, path.extname(resolved)), `attachment-${idx + 1}`)}`;
-          const prepared = prepareVisionAttachment(resolved, {
-            stagingDir: attachDir,
-            maxEdge: 1400,
-            quality: 85,
-            maxBytesWithoutReencode: 400 * 1024,
-            outputStem: stem,
-          });
-          stagedAttachments.push(prepared.preparedPath);
-        } else {
-          const dest = resolveContainedPlatformPath(
-            attachDir,
-            `${String(idx + 1).padStart(2, "0")}-${sanitizeSafeName(resolved, `attachment-${idx + 1}`)}`,
-          );
-          fs.copyFileSync(resolved, dest);
-          stagedAttachments.push(dest);
-        }
+    for (const [alias, value] of Object.entries(options.contextFiles ?? {})) {
+      if (typeof value !== "string") {
+        contextFiles[alias] = value;
+        continue;
+      }
+      const sourcePath = resolveLegacyContextSource(value);
+      if (sourcePath) {
+        contextFiles[sanitizeSafeName(alias, path.basename(sourcePath))] = {
+          kind: "copy",
+          sourcePath,
+        };
+      } else {
+        contextFiles[alias] = { kind: "inline", content: value };
       }
     }
 
@@ -778,21 +723,20 @@ export async function dispatchPlatformDirector(
           configPath: options.configPath,
           registry,
         });
-        const rosterFile = resolveContainedPlatformPath(contextDir, "role-roster.json");
-        fs.writeFileSync(rosterFile, `${JSON.stringify(roleExecutionRoster, null, 2)}\n`, "utf8");
-        stagedContextNotes.push(
-          "- `context/role-roster.json` (enabled built-in role adapters and last-used defaults; do NOT invent priority weights)",
-        );
+        contextFiles["role-roster.json"] = {
+          kind: "inline",
+          content: `${JSON.stringify(roleExecutionRoster, null, 2)}\n`,
+        };
       } catch {
         // Optional roster context if config path is custom or absent.
       }
     }
     const targetFileName = outputFileNameForMode(mode);
-    const outputTargetPath = resolveContainedPlatformPath(outputDir, targetFileName);
     const modeRules =
       profile?.buildModeRules?.({
         domain,
         mode,
+        roleInstance,
         entryMode: options.entryMode,
         brief: options.brief,
       }) ??
@@ -803,38 +747,120 @@ export async function dispatchPlatformDirector(
             entryMode: options.entryMode,
           }) ?? FALLBACK_IDEATION_RULES)
         : undefined);
-    const taskBrief = [
-      `# Platform Director Task (${domain} · mode=${mode})`,
-      options.brief.trim(),
-      modeRules,
-      "## Staged Context (Read-Only)",
-      ...stagedContextNotes,
-      ...(stagedAttachments.length > 0
-        ? [
-            "## Staged Reference Attachments",
-            ...stagedAttachments.map(
-              (attPath) =>
-                `- \`${path.relative(workerDir, attPath).replaceAll("\\", "/")}\` (inspect directly before planning)`,
-            ),
-          ]
-        : []),
-      "## Output Contract",
-      `- Write valid JSON strictly to \`output/${targetFileName}\` (or, if file writes are disabled in your sandbox, return ONLY that raw JSON object in your final response).`,
-      "- Zero-MCP mode: no MCP servers are attached; never edit project files directly.",
-      resolvedSkills.skillSection,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    fs.writeFileSync(
-      resolveContainedPlatformPath(workerDir, "TASK_BRIEF.md"),
-      `${taskBrief}\n`,
-      "utf8",
-    );
+    const workflowSkills = profile?.defaultWorkflowSkills?.(mode, roleInstance) ?? [];
+    const bundle = assembleWorkerBundle({
+      repoRoot: options.repoRoot,
+      workerDir,
+      agentsMdSourcePath: path.join(options.repoRoot, "host", "roles", "director.AGENTS.md"),
+      agentsMd: FALLBACK_DIRECTOR_CHARTER,
+      role: roleTarget,
+      taskMode: mode,
+      domain,
+      taskBrief: options.brief,
+      userStyleNotes: options.userStyleNotes,
+      contextFiles,
+      attachments: options.attachments?.map((attachmentPath, idx) => ({
+        path: attachmentPath,
+        prefix: String(idx + 1).padStart(2, "0"),
+      })),
+      prepareVisionAttachments: true,
+      defaultVisionMaxEdge: 1400,
+      defaultVisionQuality: 85,
+      defaultVisionMaxBytesWithoutReencode: 400 * 1024,
+      designatedSkills: options.skills,
+      requiredSkills: [...new Set(["role-director-core", ...workflowSkills])],
+      defaultSkills: workflowSkills.length ? [...slot.skills, ...workflowSkills] : slot.skills,
+      styleSkills: options.styleSkills,
+      autoMatchStyles: options.autoMatchStyles ?? options.styleSkills === undefined,
+      skillSearchRoots: options.skillSearchRoots ??
+        profile?.defaultSkillSearchRoots?.() ?? ["host/skills"],
+      configPath: options.configPath,
+      autoDiscoverByMetadata: true,
+      buildTaskBrief({
+        contextDir,
+        stagedContextPaths,
+        stagedAttachmentPaths,
+        skillSection,
+        styleMode,
+        matchedStyleSkillIds,
+        availableStyleSkillIds,
+      }) {
+        const entryContextFileName = "entry-context.json";
+        const entryContext = {
+          projectId: options.projectId,
+          domain,
+          mode,
+          ...(roleInstance !== undefined ? { roleInstance } : {}),
+          entryMode: options.entryMode ?? "auto",
+          ...(options.userStyleNotes ? { userStyleNotes: options.userStyleNotes } : {}),
+          styleMode,
+          defaultStyleNeutral: styleMode === "neutral_prompt_driven",
+          matchedStyleSkillIds,
+          availableStyleSkillIds,
+        };
+        fs.writeFileSync(
+          resolveContainedPlatformPath(contextDir, entryContextFileName),
+          `${JSON.stringify(entryContext, null, 2)}\n`,
+          "utf8",
+        );
+
+        const stagedContextNotes = [
+          "- `context/entry-context.json` (domain, mode, entryMode, userStyleNotes)",
+        ];
+        for (const contextPath of stagedContextPaths) {
+          const name = path.relative(contextDir, contextPath).replaceAll("\\", "/");
+          if (name === entryContextFileName) continue;
+          if (name === "capabilities.snapshot.json" && options.capabilitiesSnapshot !== undefined) {
+            stagedContextNotes.push(
+              "- `context/capabilities.snapshot.json` (enabled platform capabilities)",
+            );
+          } else if (name === "role-roster.json" && roleExecutionRoster) {
+            stagedContextNotes.push(
+              "- `context/role-roster.json` (enabled built-in role adapters and last-used defaults; do NOT invent priority weights)",
+            );
+          } else {
+            stagedContextNotes.push(`- \`context/${name}\` (read-only staged context)`);
+          }
+        }
+
+        return [
+          `# Platform Director Task (${domain} · mode=${mode})`,
+          options.brief.trim(),
+          modeRules,
+          "## Staged Context (Read-Only)",
+          ...stagedContextNotes,
+          ...(stagedAttachmentPaths.length > 0
+            ? [
+                "## Staged Reference Attachments",
+                ...stagedAttachmentPaths.map(
+                  (attPath) =>
+                    `- \`${path.relative(workerDir, attPath).replaceAll("\\", "/")}\` (inspect directly before planning)`,
+                ),
+              ]
+            : []),
+          "## Output Contract",
+          `- Write valid JSON strictly to \`output/${targetFileName}\` (or, if file writes are disabled in your sandbox, return ONLY that raw JSON object in your final response).`,
+          "- Zero-MCP mode: no MCP servers are attached; never edit project files directly.",
+          skillSection,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+      },
+    });
+    const outputTargetPath = resolveContainedPlatformPath(bundle.outputDir, targetFileName);
+    await options.prepareWorkspace?.({
+      task: options,
+      workerDir: bundle.workerDir,
+      outputDir: bundle.outputDir,
+      contextDir: bundle.contextDir,
+      attachmentsDir: bundle.attachmentsDir,
+    });
 
     if (options.dryRun === true) {
       return {
         mode: "dry_run",
         role: "director",
+        ...(roleInstance ? { roleInstance } : {}),
         directorMode: mode,
         domain,
         projectId: options.projectId,
@@ -848,35 +874,20 @@ export async function dispatchPlatformDirector(
         availableExecutorIds: slot.availableExecutorIds,
         maxConcurrency: 1,
         zeroMcp: true,
-        isolatedWorkDir: workerDir,
-        stagedSkillPaths,
-        styleMode: resolvedSkills.styleMode,
-        matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,
-        availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
-        mcpConfigPath,
+        isolatedWorkDir: bundle.workerDir,
+        stagedSkillPaths: bundle.stagedSkillPaths,
+        styleMode: bundle.styleMode,
+        matchedStyleSkillIds: bundle.matchedStyleSkillIds,
+        availableStyleSkillIds: bundle.availableStyleSkillIds,
+        mcpConfigPath: bundle.mcpConfigPath,
         outputTargetPath,
         ...(roleExecutionRoster ? { roleExecutionRoster } : {}),
       };
     }
 
-    const effectiveModel = options.model ?? slot.effectiveModel;
-    const effectiveEffort = options.effort ?? slot.effectiveEffort;
-    let execResult: PlatformDirectorExecResult;
-    if (options.executorOverride) {
-      execResult = await options.executorOverride.execute({
-        workerDir,
-        outputFilePath: outputTargetPath,
-        prompt: taskBrief,
-        mode,
-        domain,
-        timeoutSec: slot.timeoutSec,
-        model: effectiveModel,
-        effort: effectiveEffort,
-        attachments: stagedAttachments,
-      });
-    } else {
-      type AttemptTarget = { candidateId?: string; executorId: string; isPrimary: boolean };
-      const attemptTargets: AttemptTarget[] = [];
+    type AttemptTarget = { candidateId?: string; executorId: string; isPrimary: boolean };
+    const attemptTargets: AttemptTarget[] = [];
+    if (!options.executorOverride) {
       const seenAttempt = new Set<string>();
       const pushAttempt = (t: AttemptTarget) => {
         const key = `${t.candidateId ?? ""}|${t.executorId}`;
@@ -917,87 +928,283 @@ export async function dispatchPlatformDirector(
           `Director mode '${mode}' requires a configured LLM executor (codex-cli, claude-cli, agy-cli, builtin-api, or a registered plugin); 'deterministic-local' cannot author creative plans.`,
         );
       }
-      execResult = { ok: false, error: `No runnable director executor available.` };
-      const attemptErrors: string[] = [];
-      for (const target of attemptTargets) {
-        const candidateSlot = target.isPrimary
-          ? slot
-          : loadPlatformExpertSlotConfig({
-              repoRoot: options.repoRoot,
-              role: "director",
-              configPath: options.configPath,
-              candidateIdOverride: target.candidateId,
-              executorOverride: target.executorId,
-              registry,
-            });
-        if (!candidateSlot.primaryEnabled || candidateSlot.primaryKind === "deterministic_local") {
-          continue;
+    }
+
+    interface ParsedDirectorArtifact {
+      summary: string;
+      outputFilePath?: string;
+      proposals?: CreativeProposalBundle;
+      refinedSpec?: RefinedSpecOutput;
+      planDraft?: PlanDraft;
+      storyboardPayload?: Record<string, unknown>;
+    }
+
+    let stickyTarget: AttemptTarget | undefined;
+    const kernelOutcome = await executePlatformRoleTask<
+      DispatchPlatformDirectorOptions,
+      ParsedDirectorArtifact
+    >({
+      task: options,
+      workerDir: bundle.workerDir,
+      outputDir: bundle.outputDir,
+      basePrompt: bundle.fullBrief,
+      initialAttachments: bundle.stagedAttachmentPaths,
+      maxRepairAttempts: options.maxRepairAttempts ?? 1,
+      async executeAttempt({ attempt, prompt, attachments }): Promise<RoleAttemptExecutionResult> {
+        if (attempt > 1) {
+          fs.rmSync(outputTargetPath, { force: true });
         }
-        selectedCandidateId = candidateSlot.primaryCandidateId ?? target.candidateId;
-        selectedExecutorId = target.executorId;
-        executorKind = candidateSlot.primaryKind;
-        // Prevent primary caller model override from leaking to an incompatible fallback executor
-        const attemptModel = target.isPrimary
-          ? (options.model ?? candidateSlot.effectiveModel)
-          : candidateSlot.effectiveModel;
-        const attemptEffort = target.isPrimary
-          ? (options.effort ?? candidateSlot.effectiveEffort)
-          : candidateSlot.effectiveEffort;
-        resolvedEffectiveModel = attemptModel;
-        resolvedEffectiveEffort = attemptEffort;
-        resolvedModelFamily = candidateSlot.modelFamily;
-        execResult = await runViaUnifiedExecutor({
-          registry,
-          executorId: target.executorId,
-          kind: candidateSlot.primaryKind,
-          binary: candidateSlot.primaryBinary,
-          extraArgs: candidateSlot.primaryExtraArgs,
-          passEnv: candidateSlot.primaryPassEnv,
-          apiBaseUrl: candidateSlot.primaryApiBaseUrl,
-          apiKeyEnv: candidateSlot.primaryApiKeyEnv,
-          workerDir,
-          prompt: taskBrief,
-          timeoutSec: slot.timeoutSec,
-          model: attemptModel,
-          effort: attemptEffort,
-          attachments: stagedAttachments,
-        });
-        if (execResult.ok) break;
-        attemptErrors.push(
-          `${target.candidateId ?? target.executorId}: ${execResult.error ?? "failed"}`,
-        );
-      }
-      if (!execResult.ok && attemptErrors.length > 0) {
-        execResult = {
-          ...execResult,
-          error: `Director attempts failed (${attemptErrors.join(" | ")})`,
+        if (options.executorOverride) {
+          const overridden = await options.executorOverride.execute({
+            workerDir: bundle.workerDir,
+            outputFilePath: outputTargetPath,
+            prompt,
+            mode,
+            domain,
+            timeoutSec: slot.timeoutSec,
+            model: effectiveModel,
+            effort: effectiveEffort,
+            attachments,
+          });
+          return {
+            ok: overridden.ok,
+            parsedJson: overridden.output,
+            rawText: overridden.rawText,
+            error: overridden.error,
+            audit: overridden.audit,
+            durationMs: overridden.durationMs,
+          };
+        }
+
+        const targetsForAttempt = stickyTarget
+          ? [stickyTarget, ...attemptTargets.filter((t) => t !== stickyTarget)]
+          : attemptTargets;
+        let lastExec: RoleAttemptExecutionResult = {
+          ok: false,
+          error: "No runnable director executor available.",
         };
-      }
-    }
+        const attemptErrors: string[] = [];
+        for (const target of targetsForAttempt) {
+          const candidateSlot = target.isPrimary
+            ? slot
+            : loadPlatformExpertSlotConfig({
+                repoRoot: options.repoRoot,
+                role: "director",
+                configPath: options.configPath,
+                candidateIdOverride: target.candidateId,
+                executorOverride: target.executorId,
+                registry,
+              });
+          if (
+            !candidateSlot.primaryEnabled ||
+            candidateSlot.primaryKind === "deterministic_local"
+          ) {
+            continue;
+          }
+          selectedCandidateId = candidateSlot.primaryCandidateId ?? target.candidateId;
+          selectedExecutorId = target.executorId;
+          executorKind = candidateSlot.primaryKind;
+          const attemptModel = target.isPrimary
+            ? (options.model ?? candidateSlot.effectiveModel)
+            : candidateSlot.effectiveModel;
+          const attemptEffort = target.isPrimary
+            ? (options.effort ?? candidateSlot.effectiveEffort)
+            : candidateSlot.effectiveEffort;
+          resolvedEffectiveModel = attemptModel;
+          resolvedEffectiveEffort = attemptEffort;
+          resolvedModelFamily = candidateSlot.modelFamily;
+          lastExec = await runViaUnifiedExecutor({
+            registry,
+            executorId: target.executorId,
+            kind: candidateSlot.primaryKind,
+            binary: candidateSlot.primaryBinary,
+            extraArgs: candidateSlot.primaryExtraArgs,
+            passEnv: candidateSlot.primaryPassEnv,
+            apiBaseUrl: candidateSlot.primaryApiBaseUrl,
+            apiKeyEnv: candidateSlot.primaryApiKeyEnv,
+            workerDir: bundle.workerDir,
+            prompt,
+            timeoutSec: slot.timeoutSec,
+            model: attemptModel,
+            effort: attemptEffort,
+            attachments,
+          });
+          if (lastExec.ok) {
+            stickyTarget = target;
+            return lastExec;
+          }
+          attemptErrors.push(
+            `${target.candidateId ?? target.executorId}: ${lastExec.error ?? "failed"}`,
+          );
+        }
+        if (attemptErrors.length > 0) {
+          return {
+            ...lastExec,
+            ok: false,
+            error: `Director attempts failed (${attemptErrors.join(" | ")})`,
+          };
+        }
+        return lastExec;
+      },
+      validator: {
+        async validate({
+          attempt,
+          workerDir: currentWorkerDir,
+          outputDir: currentOutputDir,
+          rawText,
+          parsedJson,
+          stagedAttachments,
+        }): Promise<RoleValidationOutcome<ParsedDirectorArtifact>> {
+          let rawPayload: unknown;
+          let outputFilePath: string | undefined;
+          try {
+            if (fs.statSync(outputTargetPath, { throwIfNoEntry: false })?.isFile()) {
+              rawPayload = JSON.parse(fs.readFileSync(outputTargetPath, "utf8"));
+              outputFilePath = outputTargetPath;
+            } else if (parsedJson !== undefined) {
+              rawPayload = parsedJson;
+            } else if (rawText) {
+              rawPayload = parseJsonPayload(rawText);
+            } else {
+              return {
+                ok: false,
+                blockingIssues: [
+                  `Director did not write output/${targetFileName} or return JSON output`,
+                ],
+                repairPromptHint: `Write valid JSON strictly to output/${targetFileName}.`,
+              };
+            }
+          } catch (error) {
+            return {
+              ok: false,
+              blockingIssues: [error instanceof Error ? error.message : String(error)],
+              repairPromptHint: `Ensure output/${targetFileName} contains valid JSON object syntax.`,
+            };
+          }
 
-    if (!execResult.ok) {
-      throw new Error(execResult.error || `Platform director '${selectedExecutorId}' failed`);
-    }
+          let rawObj: Record<string, unknown>;
+          try {
+            rawObj = parseJsonPayload(rawPayload);
+          } catch (error) {
+            return {
+              ok: false,
+              blockingIssues: [error instanceof Error ? error.message : String(error)],
+              repairPromptHint: `Return a JSON object written to output/${targetFileName}.`,
+            };
+          }
 
-    let rawPayload: unknown;
-    let outputFilePath: string | undefined;
-    if (fs.statSync(outputTargetPath, { throwIfNoEntry: false })?.isFile()) {
-      rawPayload = JSON.parse(fs.readFileSync(outputTargetPath, "utf8"));
-      outputFilePath = outputTargetPath;
-    } else if (execResult.output !== undefined) {
-      rawPayload = execResult.output;
-    } else if (execResult.rawText) {
-      rawPayload = parseJsonPayload(execResult.rawText);
-    } else {
-      throw new Error(`Director did not write output/${targetFileName} or return JSON output`);
-    }
+          const obj = profile?.normalizeOutput?.(mode, rawObj) ?? rawObj;
+          const summary =
+            typeof obj.summary === "string" && obj.summary.trim()
+              ? obj.summary.trim()
+              : `Director completed (${domain}/${mode})`;
 
-    const rawObj = parseJsonPayload(rawPayload);
-    const obj = profile?.normalizeOutput?.(mode, rawObj) ?? rawObj;
-    const summary =
-      typeof obj.summary === "string" && obj.summary.trim()
-        ? obj.summary.trim()
-        : `Director completed (${domain}/${mode})`;
+          const formatZodIssues = (zodErr: z.ZodError) =>
+            zodErr.issues
+              .slice(0, 8)
+              .map((iss) => `${iss.path.join(".") || "(root)"}: ${iss.message}`);
+
+          let artifact: ParsedDirectorArtifact;
+          let parsedDomainPayload: unknown;
+          if (mode === "ideation") {
+            const normalized = normalizeCreativeProposalBundle(obj, domain, profile);
+            const parsed = CreativeProposalBundleSchema.safeParse(normalized);
+            if (!parsed.success) {
+              return {
+                ok: false,
+                blockingIssues: formatZodIssues(parsed.error),
+                repairPromptHint: `Fix the schema issues in output/${targetFileName} and ensure 3-4 complete, distinct proposals are included.`,
+              };
+            }
+            parsedDomainPayload = parsed.data;
+            artifact = { summary, outputFilePath, proposals: parsed.data };
+          } else if (mode === "refine") {
+            const parsed = RefinedSpecOutputSchema.safeParse(obj.refinedSpec ?? obj);
+            if (!parsed.success) {
+              return {
+                ok: false,
+                blockingIssues: formatZodIssues(parsed.error),
+                repairPromptHint: `Fix the schema issues in output/${targetFileName} (require summary and valid refined spec fields).`,
+              };
+            }
+            parsedDomainPayload = parsed.data;
+            artifact = { summary: parsed.data.summary, outputFilePath, refinedSpec: parsed.data };
+          } else if (mode === "plan") {
+            const parsed = PlanDraftSchema.safeParse(obj.planDraft ?? obj);
+            if (!parsed.success) {
+              return {
+                ok: false,
+                blockingIssues: formatZodIssues(parsed.error),
+                repairPromptHint: `Fix the PlanDraft schema issues in output/${targetFileName}.`,
+              };
+            }
+            parsedDomainPayload = parsed.data;
+            artifact = { summary, outputFilePath, planDraft: parsed.data };
+          } else {
+            let storyboardPayload: Record<string, unknown>;
+            try {
+              storyboardPayload = parseJsonPayload(obj.storyboard ?? obj);
+            } catch (error) {
+              return {
+                ok: false,
+                blockingIssues: [error instanceof Error ? error.message : String(error)],
+                repairPromptHint: `Write a valid storyboard JSON object to output/${targetFileName}.`,
+              };
+            }
+            parsedDomainPayload = storyboardPayload;
+            artifact = { summary, outputFilePath, storyboardPayload };
+          }
+
+          if (profile?.validateOutput) {
+            const domainCheck = await profile.validateOutput({
+              mode,
+              domain,
+              roleInstance,
+              rawObj: obj,
+              parsedArtifact: parsedDomainPayload,
+              workerDir: currentWorkerDir,
+              outputDir: currentOutputDir,
+            });
+            if (!domainCheck.ok) {
+              return {
+                ok: false,
+                blockingIssues: domainCheck.blockingIssues,
+                warnings: domainCheck.warnings,
+                repairPromptHint: domainCheck.repairPromptHint,
+                repairAttachments: domainCheck.repairAttachments,
+              };
+            }
+          }
+
+          if (options.validator) {
+            const callerCheck = await options.validator.validate({
+              task: options,
+              attempt,
+              workerDir: currentWorkerDir,
+              outputDir: currentOutputDir,
+              rawText,
+              parsedJson: parsedDomainPayload,
+              stagedAttachments,
+            });
+            if (!callerCheck.ok) {
+              return {
+                ok: false,
+                blockingIssues: callerCheck.blockingIssues,
+                warnings: callerCheck.warnings,
+                repairPromptHint: callerCheck.repairPromptHint,
+                repairAttachments: callerCheck.repairAttachments,
+              };
+            }
+          }
+
+          return { ok: true, artifact, blockingIssues: [] };
+        },
+      },
+    });
+
+    if (!kernelOutcome.ok || !kernelOutcome.artifact) {
+      throw new Error(kernelOutcome.error || `Platform director '${selectedExecutorId}' failed`);
+    }
 
     const modelMeta = {
       ...(selectedCandidateId ? { selectedCandidateId } : {}),
@@ -1005,100 +1212,12 @@ export async function dispatchPlatformDirector(
       ...(resolvedEffectiveEffort ? { effectiveEffort: resolvedEffectiveEffort } : {}),
       ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
     };
+    const artifact = kernelOutcome.artifact;
 
-    if (mode === "ideation") {
-      const normalized = normalizeCreativeProposalBundle(obj, domain, profile);
-      const proposals = CreativeProposalBundleSchema.parse(normalized);
-      return {
-        mode: "executed",
-        role: "director",
-        directorMode: mode,
-        domain,
-        projectId: options.projectId,
-        selectedExecutorId,
-        executorKind,
-        ...modelMeta,
-        slotEnabled: slot.enabled,
-        availableExecutorIds: slot.availableExecutorIds,
-        maxConcurrency: 1,
-        zeroMcp: true,
-        isolatedWorkDir: workerDir,
-        stagedSkillPaths,
-        styleMode: resolvedSkills.styleMode,
-        matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,
-        availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
-        mcpConfigPath,
-        outputTargetPath,
-        outputFilePath,
-        audit: execResult.audit,
-        summary,
-        ...(roleExecutionRoster ? { roleExecutionRoster } : {}),
-        proposals,
-      };
-    }
-
-    if (mode === "refine") {
-      const refinedSpec = RefinedSpecOutputSchema.parse(obj.refinedSpec ?? obj);
-      return {
-        mode: "executed",
-        role: "director",
-        directorMode: mode,
-        domain,
-        projectId: options.projectId,
-        selectedExecutorId,
-        executorKind,
-        ...modelMeta,
-        slotEnabled: slot.enabled,
-        availableExecutorIds: slot.availableExecutorIds,
-        maxConcurrency: 1,
-        zeroMcp: true,
-        isolatedWorkDir: workerDir,
-        stagedSkillPaths,
-        styleMode: resolvedSkills.styleMode,
-        matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,
-        availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
-        mcpConfigPath,
-        outputTargetPath,
-        outputFilePath,
-        audit: execResult.audit,
-        summary: refinedSpec.summary,
-        refinedSpec,
-      };
-    }
-
-    if (mode === "plan") {
-      const planDraft = PlanDraftSchema.parse(obj.planDraft ?? obj);
-      return {
-        mode: "executed",
-        role: "director",
-        directorMode: mode,
-        domain,
-        projectId: options.projectId,
-        selectedExecutorId,
-        executorKind,
-        ...modelMeta,
-        slotEnabled: slot.enabled,
-        availableExecutorIds: slot.availableExecutorIds,
-        maxConcurrency: 1,
-        zeroMcp: true,
-        isolatedWorkDir: workerDir,
-        stagedSkillPaths,
-        styleMode: resolvedSkills.styleMode,
-        matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,
-        availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
-        mcpConfigPath,
-        outputTargetPath,
-        outputFilePath,
-        audit: execResult.audit,
-        summary,
-        planDraft,
-      };
-    }
-
-    const storyboardPayload = parseJsonPayload(obj.storyboard ?? obj);
     return {
       mode: "executed",
       role: "director",
+      ...(roleInstance ? { roleInstance } : {}),
       directorMode: mode,
       domain,
       projectId: options.projectId,
@@ -1109,14 +1228,22 @@ export async function dispatchPlatformDirector(
       availableExecutorIds: slot.availableExecutorIds,
       maxConcurrency: 1,
       zeroMcp: true,
-      isolatedWorkDir: workerDir,
-      stagedSkillPaths,
-      mcpConfigPath,
+      isolatedWorkDir: bundle.workerDir,
+      stagedSkillPaths: bundle.stagedSkillPaths,
+      styleMode: bundle.styleMode,
+      matchedStyleSkillIds: bundle.matchedStyleSkillIds,
+      availableStyleSkillIds: bundle.availableStyleSkillIds,
+      mcpConfigPath: bundle.mcpConfigPath,
       outputTargetPath,
-      outputFilePath,
-      audit: execResult.audit,
-      summary,
-      storyboardPayload,
+      outputFilePath: artifact.outputFilePath,
+      attempts: kernelOutcome.attempts,
+      audit: kernelOutcome.audit,
+      summary: artifact.summary,
+      ...(mode === "ideation" && roleExecutionRoster ? { roleExecutionRoster } : {}),
+      ...(artifact.proposals ? { proposals: artifact.proposals } : {}),
+      ...(artifact.refinedSpec ? { refinedSpec: artifact.refinedSpec } : {}),
+      ...(artifact.planDraft ? { planDraft: artifact.planDraft } : {}),
+      ...(artifact.storyboardPayload ? { storyboardPayload: artifact.storyboardPayload } : {}),
     };
   } finally {
     release();

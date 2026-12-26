@@ -26,6 +26,6 @@ Choose the material by how the object should yield under a force. Preserve a fin
 
 Use `import_reference` for supplied stills or `compile_prompt_blueprint` with `track: "static_visual"` followed by `generate_reference` with an enabled image provider. Request a static `prop_sheet` with the separated parts and registered poses described above. Use `texture_anchor` for a material sample. Check `appliedReferences` and `droppedReferences` before accepting generated poses.
 
-Inspect the input plates together with `render_reference_sheet({ projectId })`. Compare scale, grain direction, light and prop damage. Set `shot.referenceId` to the approved scene plate's ID and `shot.visualDriver` to `"plate_animated"` for compositing.
+Inspect reference sheets together with `render_reference_sheet({ projectId })`. Compare scale, grain direction, light and prop damage. For `diffusion_cinema`, bind `shot.referenceId` with `diffusion_i2v`/`diffusion_first_last`; for `code_motion`, translate the material palette and grain into pure procedural textures (`createProceduralTexturePattern`, `LayeredDepthCanvas`) with `visualDriver: "code_motion"` or `"reference_guided_code"`.
 
 Use `promote_reference_to_asset({ projectId, referenceId, targetShotId })` for each sheet used as pixels. Check `boundShotProp` and use `set_shot_props` to bind the returned asset ID where needed. Reference that approved asset ID in the shot code and pass the crop and pivot data to the [frame-by-frame animation](stopmotion-directing-and-qc.md).

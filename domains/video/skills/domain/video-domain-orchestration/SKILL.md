@@ -14,7 +14,7 @@ The Video domain owns timeline-authored code motion (`video-code`), anchor-locke
 
 ## Domain positioning (style-neutral default · prompt-driven execution)
 
-- **Style-neutral default**: without a loaded style skill, impose zero preset color theme, visual skin, LUT, or motion aesthetic—separate `code_motion` (pure procedural animation, zero task reference PNGs), `diffusion_cinema` (anchor-locked video), and opt-in `hybrid_plate` tracks cleanly as neutral engineering pipelines.
+- **Style-neutral default**: without a loaded style skill, impose zero preset color theme, visual skin, LUT, or motion aesthetic—separate `code_motion` (pure procedural story & shared-world rendering, zero task reference PNGs, zero 2.5D slideshows) and `diffusion_cinema` (anchor-locked video) cleanly as neutral engineering pipelines.
 - **Concrete prompt end-to-end execution**: when the user provides concrete prompt content (subject, aesthetic/mood, palette, lighting, pacing, camera, audio, or copy), carry it verbatim via `userIntentAnchor`, `styleBible` / `motionDesignBible`, and `themeOverrides` through the full Video pipeline (`media_ideation`/`direct_refine` → `prompt_manage` → `storyboard_manage`/`shot_code`/`media_produce` → `render_media` → `qc_and_report`) without injecting any unrequested preset look.
 - **On-demand styles**: load `domains/video/skills/styles/*` strictly on demand when explicitly requested or matched by the job brief; explicit user prompt directives always take precedence over any style skill.
 

@@ -4,8 +4,8 @@ description: Sandbox contract, safe-zone layout, physical grounding, and fast st
 domain: video
 domains: [video, media]
 kind: workflow
-targetRoles: [worker:shot_coder]
-loadPolicy: on_demand
+targetRoles: [worker:video_world_architect, worker:video_shot_coder, worker:shot_coder]
+loadPolicy: auto_on_domain_task
 ---
 
 # Custom TSX Shot Authoring
@@ -15,9 +15,8 @@ Use for a `shot_coder` worker or a direct `custom` shot (`kind: "custom"`, `shot
 ## Start from the contract
 
 Start with the concept, storyboard `motionDesignBible` (for pure-code motion design), `styleBible`, `themeOverrides`, and `pacingBlueprint` / `shot.internalPhases`. Match `shot.visualDriver`:
-- `"code_motion"` / `"code_only"` (**default for `video-code` — ZERO task reference images required**): pure procedural animation, generative WebGL worlds (`GenerativeWorldShader`), deterministic Canvas 2D fields (`ProceduralCanvasStage`), SVG shape morphing & path drawing (`MorphingVectorStage`), declarative Three.js 3D stages (`Procedural3DStage`), agency-grade kinetic typography (`EditorialKineticStage`), and multi-phase internal shot choreography (`useShotPhases` / `BeatChoreographyStage`).
-- `"plate_animated"` (**opt-in `hybrid_plate` or diffusion fallback ONLY**): ONLY when the user explicitly requests photographic/illustrated plates or mixed media; promote a locked reference plate and animate parallax/lighting over it—never use this as a default slideshow substitute for code animation.
-- `"reference_guided_code"` (**opt-in**): when an explicit visual mockup/diagram reference is supplied to match layout proportions, verified with `compare_with_reference`.
+- `"code_motion"` / `"code_only"` (**default for `video-code` — ZERO task reference images, ZERO 2.5D slideshows**): pure procedural animation powered by shared world modules (`shots/_shared/<world>.tsx`), Procedural Theater 3.0 (`LayeredDepthCanvas`, `ProceduralCamera2D`, `MorphPath2D`, `createProceduralTexturePattern`, `sampleGlyphParticles`, `drawParticleGlyphs`, `drawProceduralTransitionMask`), generative WebGL worlds (`GenerativeWorldShader`), deterministic Canvas 2D fields (`ProceduralCanvasStage`), SVG shape morphing & path drawing (`MorphingVectorStage`), declarative Three.js 3D stages (`Procedural3DStage`), agency-grade kinetic typography (`EditorialKineticStage`), and multi-phase internal shot choreography (`useShotPhases` / `BeatChoreographyStage`).
+- `"reference_guided_code"` (**opt-in**): when an explicit visual mockup/diagram reference is supplied to match layout proportions, implemented in pure procedural code (never `<Img>` slideshow) and verified with `compare_with_reference`.
 Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
 
 ## Visual Craft Redline & Pure-Code Motion Design First

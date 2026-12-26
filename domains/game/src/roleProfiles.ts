@@ -1,4 +1,7 @@
-import { PlatformVisualReviewReportSchema } from "../../../platform/contracts/expertSlots.js";
+import {
+  PlatformGameScorecardSchema,
+  PlatformVisualReviewReportSchema,
+} from "../../../platform/contracts/expertSlots.js";
 import type {
   DomainDirectorProfile,
   DomainReviewProfile,
@@ -15,6 +18,24 @@ const GAME_SKILL_SEARCH_ROOTS = [
   "domains/game/skills/styles",
   "host/skills",
 ] as const;
+
+const GAME_SCORECARD_AXES = PlatformGameScorecardSchema.keyof().options;
+
+function normalizeGameScorecard(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const card = raw as Record<string, unknown>;
+  const normalized: Record<string, number> = {};
+  for (const axis of GAME_SCORECARD_AXES) {
+    const rawVal = card[axis];
+    if (typeof rawVal !== "number" && !(typeof rawVal === "string" && rawVal.trim() !== "")) {
+      return undefined;
+    }
+    const score = Number(rawVal);
+    if (!Number.isFinite(score)) return undefined;
+    normalized[axis] = Math.max(0, Math.min(10, score));
+  }
+  return normalized;
+}
 
 const GAME_IDEATION_RULES = [
   "## Game Phase-1 Proposal Discipline (Godot 4.x / GDScript · Style-Neutral Default)",
@@ -37,22 +58,32 @@ const GAME_REFINE_RULES = [
 export const gameDirectorProfile: DomainDirectorProfile = {
   domain: "game",
   supportedModes: ["ideation", "refine", "plan"],
+  resolveRoleInstance: () => "game_designer",
   buildModeRules({ mode }) {
     if (mode === "ideation") return GAME_IDEATION_RULES;
     if (mode === "refine") return GAME_REFINE_RULES;
     return "";
   },
-  defaultWorkflowSkills: () => ["game-godot-4"],
+  defaultWorkflowSkills: () => ["game-director-workflow", "game-godot-4"],
   defaultToolingFallback: () => ["godot"],
   defaultSkillSearchRoots: () => [...GAME_SKILL_SEARCH_ROOTS],
 };
 
 export const gameReviewProfile: DomainReviewProfile = {
   domain: "game",
+  resolveRoleInstance: () => "game_playability_critic",
   evidencePromptHints: [
-    "Inspect live graphical captures across gameplay states alongside headless test results.",
+    "Inspect live graphical captures across gameplay states alongside context/game-design-manifest.json and headless verification results.",
     "Verify figure-ground contrast, interactive and hazard readability, HUD safe zones, and hitbox/visual alignment.",
+    "Score the five gameScorecard axes from 0..10: figureGroundReadability, hudSafeZones, hitboxAlignment, stateClarity, and visualCohesion. Never return verdict 'approve' if any axis is below 6.",
   ],
+  normalizeRawOutput(body) {
+    const normalizedGameScorecard = normalizeGameScorecard(body.gameScorecard);
+    return {
+      ...body,
+      ...(normalizedGameScorecard ? { gameScorecard: normalizedGameScorecard } : {}),
+    };
+  },
   preCheckGate(evidence, { selectedExecutorId, evidenceImagePaths, now }) {
     if (evidence.graphicalSessionAvailable !== false && evidenceImagePaths.length > 0) return null;
 
@@ -81,7 +112,46 @@ export const gameReviewProfile: DomainReviewProfile = {
       createdAt: now,
     });
   },
-  defaultRubricSkills: ["visual-qc-review", "game-godot-4"],
+  evaluateDomainVerdict(report, evidence) {
+    if (report.verdict !== "approve") return report;
+    const failingAxes = Object.entries(report.gameScorecard ?? {})
+      .filter(([, score]) => score < 6)
+      .map(([axis]) => axis);
+    if (failingAxes.length === 0) return report;
+
+    return PlatformVisualReviewReportSchema.parse({
+      ...report,
+      verdict: "revise",
+      issues: [
+        ...report.issues,
+        {
+          targetId: evidence.projectId,
+          severity: "blocking",
+          category: "readability_hud",
+          message: `Game scorecard axes below 6/10: ${failingAxes.join(", ")}.`,
+          suggestedFix:
+            "Improve readability, HUD safe zones, hitbox clarity, state feedback, or visual cohesion on each listed axis and re-capture.",
+        },
+      ],
+      affectedTargetIds: [...new Set([...report.affectedTargetIds, evidence.projectId])],
+    });
+  },
+  validateReport({ report, rawBody }) {
+    if (
+      Object.hasOwn(rawBody, "gameScorecard") &&
+      !PlatformGameScorecardSchema.safeParse(rawBody.gameScorecard).success
+    ) {
+      return {
+        ok: false,
+        blockingIssues: [
+          `gameScorecard must include all 5 numeric axes (0..10): ${GAME_SCORECARD_AXES.join(", ")}`,
+        ],
+        repairPromptHint: "Provide all 5 numeric axes (0..10) inside gameScorecard.",
+      };
+    }
+    return { ok: true, artifact: report, blockingIssues: [] };
+  },
+  defaultRubricSkills: ["game-visual-review-rubric", "visual-qc-review"],
   defaultSkillSearchRoots: GAME_SKILL_SEARCH_ROOTS,
 };
 
@@ -92,8 +162,8 @@ export function registerGameRoleProfiles(): void {
     {
       role: "game_script_coder",
       domain: "game",
-      description: "Parallel Godot 4.x GDScript worker slot.",
-      defaultSkills: ["game-godot-4"],
+      description: "Parallel Godot 4.x GDScript gameplay & logic worker slot.",
+      defaultSkills: ["game-gdscript-logic", "game-godot-4"],
       defaultMaxConcurrency: 4,
       defaultTimeoutSec: 240,
     },
@@ -103,8 +173,8 @@ export function registerGameRoleProfiles(): void {
     {
       role: "game_scene_coder",
       domain: "game",
-      description: "Parallel Godot 4.x TSCN scene & shader worker slot.",
-      defaultSkills: ["game-godot-4"],
+      description: "Parallel Godot 4.x TSCN scene, HUD & shader worker slot.",
+      defaultSkills: ["game-scene-shader", "game-godot-4"],
       defaultMaxConcurrency: 4,
       defaultTimeoutSec: 240,
     },

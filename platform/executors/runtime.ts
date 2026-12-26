@@ -550,7 +550,7 @@ export function buildModelRoutingAdvisory(
   const warnings: string[] = [];
 
   if (slots) {
-    const slotModel = (role: WorkerRole, rt?: ResolvedWorkerRuntime): string | undefined => {
+    const slotModel = (role: string, rt?: ResolvedWorkerRuntime): string | undefined => {
       if (!rt) return undefined;
       const cand = slots[role]?.candidates?.find(
         (c) => c.executorId === rt.executorId && c.enabled !== false,
@@ -562,7 +562,14 @@ export function buildModelRoutingAdvisory(
     };
     const reviewerRt = runtimes.find((r) => r.executorId === slots.visual_reviewer?.primary);
     const directorRt = runtimes.find((r) => r.executorId === slots.director?.primary);
-    const coderRt = runtimes.find((r) => r.executorId === slots.shot_coder?.primary);
+    const coderExecutorId =
+      slots.shot_coder?.primary ??
+      Object.entries(slots).find(
+        ([k, v]) => k !== "director" && k !== "visual_reviewer" && Boolean(v?.primary),
+      )?.[1]?.primary;
+    const coderRt = coderExecutorId
+      ? runtimes.find((r) => r.executorId === coderExecutorId)
+      : undefined;
     if (reviewerRt?.kind === "deterministic_local") {
       warnings.push(
         "visual_reviewer slot is bound to non-multimodal 'deterministic-local' (supportsMultimodal=false); visual review will return 'needs_brain_visual_review' until bound to a multimodal CLI executor.",

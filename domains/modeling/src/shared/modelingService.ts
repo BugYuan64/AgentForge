@@ -509,10 +509,39 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
     styleFidelityChecks,
     ...(options.evidenceOverrides ?? {}),
   });
+  const reviewContextFiles: Record<
+    string,
+    { kind: "inline"; content: string } | { kind: "copy"; sourcePath: string }
+  > = {
+    "modeling-review-context.json": {
+      kind: "inline",
+      content: `${JSON.stringify(
+        {
+          projectId: options.projectId,
+          round: effectiveRound,
+          qcPassed: effectiveQcPassed,
+          styleFidelityChecks,
+          previousIssues: [...previousIssues],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+  };
+  if (options.projectDir) {
+    const compiledSpecPath = path.join(options.projectDir, "prompts", "compiled-spec.json");
+    if (fs.existsSync(compiledSpecPath)) {
+      reviewContextFiles["compiled-modeling-spec.json"] = {
+        kind: "copy",
+        sourcePath: compiledSpecPath,
+      };
+    }
+  }
   const result = await defaultVisualReviewerRolePort.review({
     repoRoot: options.repoRoot,
     dataRoot: options.dataRoot,
     evidence,
+    contextFiles: reviewContextFiles,
     brief: options.brief,
     skills: options.skills,
     styleSkills: options.styleSkills,

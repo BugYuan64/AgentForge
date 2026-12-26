@@ -195,9 +195,21 @@ export function computeSegmentCachePayload(
         };
   const {
     theme,
+    themeOverrides,
+    lookPreset,
+    lookIntensity,
+    lutId,
     width,
     height,
     fps,
+    beatBpm,
+    beatPhaseSec,
+    beatFrames,
+    audioEnergyEnvelope,
+    styleBible,
+    motionDesignBible,
+    storyBlueprint,
+    worldEngineSpec,
     fontAssetId,
     sansFontAssetId,
     monoFontAssetId,
@@ -206,15 +218,27 @@ export function computeSegmentCachePayload(
     subtitleStyle,
   } = storyboard;
   return {
-    version: 2,
+    version: 3,
     segmentKind: segment.kind,
     showProgressBar,
     ...timing,
     scale,
     theme,
+    themeOverrides,
+    lookPreset,
+    lookIntensity,
+    lutId,
     width,
     height,
     fps,
+    beatBpm,
+    beatPhaseSec,
+    beatFrames,
+    audioEnergyEnvelope: audioEnergyEnvelope && sha256Json(audioEnergyEnvelope),
+    styleBible,
+    motionDesignBible,
+    storyBlueprint,
+    worldEngineSpec,
     fontAssetId,
     sansFontAssetId,
     monoFontAssetId,
@@ -283,8 +307,19 @@ export function planPreviewSheetTargets(
     const pairs: PreviewSheetTarget[] = [];
     for (let i = 1; i < timeline.length; i++) {
       const prev = endpoints(timeline[i - 1]!, i - 1);
-      const curr = endpoints(timeline[i]!, i);
-      pairs.push(prev.end, curr.open);
+      const entry = timeline[i]!;
+      const curr = endpoints(entry, i);
+      pairs.push(prev.end);
+      if (entry.overlapWithPrev > 0) {
+        const localFrame = Math.floor(entry.overlapWithPrev / 2);
+        pairs.push({
+          ...curr.open,
+          localFrame,
+          globalFrame: entry.startFrame + localFrame,
+          tag: "mid",
+        });
+      }
+      pairs.push(curr.open);
     }
     return pairs;
   }

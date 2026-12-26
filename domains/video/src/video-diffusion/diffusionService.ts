@@ -75,7 +75,7 @@ export class AnchorRequiredError extends Error {
     this.visualBibleLocked = input.visualBibleLocked;
     this.suggestedActions = input.suggestedActions ?? [
       "Generate or import a 'first_frame' anchor inheriting the locked VisualBible using enabled imageProviders (never auto-enable disabled providers).",
-      "Switch the shot to visualDriver='plate_animated' using an existing approved reference plate.",
+      "Switch productionTrack to 'code_motion' pure procedural rendering or ask user approval (Option B) to enable a diffusion provider.",
       "Request explicit user approval before enabling any disabled image or video provider.",
     ];
   }
@@ -342,7 +342,7 @@ export function resolveTargetVideoProvider(
       "videoProviders",
       [],
       disabledCandidates,
-      `No enabled compatible videoProviders entry supports ${details}. Never use disabled providers automatically; ask the user for approval before enabling a candidate or use plate_animated fallback.`,
+      `No enabled compatible videoProviders entry supports ${details}. Switch productionTrack to 'code_motion' pure procedural rendering or ask user approval (Option B) to enable a diffusion provider.`,
     );
   }
   return chosen;

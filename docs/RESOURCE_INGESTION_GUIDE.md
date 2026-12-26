@@ -8,18 +8,18 @@
 
 | 资产类型 | 归属目录 | 是否属于资源库 |
 | --- | --- | --- |
-| 内置技能池（Skills） | `host/skills/`、`domains/{media,modeling,game}/skills/` | **否**（独立技能池，受 Built-in 治理边界管控） |
-| Worker 角色章程 | `domains/media/presets/roles/` | **否**（执行器角色契约） |
+| 内置技能池（Skills） | `host/skills/`、`domains/{image,video,modeling,game}/skills/{domain,styles}/` | **否**（独立 3 层技能池，共 63 个内置 Skill，受 Built-in 治理边界管控） |
+| 角色章程（Role Charters） | `host/roles/`（`director.AGENTS.md`、`visual_reviewer.AGENTS.md`、`worker.AGENTS.md`） | **否**（平台角色契约） |
 | 提示词规范包 | `examples/style-packs/`（可选示例） | 只读提示词规则/画廊参考，不走二进制素材导入 |
-| 原子生产预设（Tier 1） | `domains/{media,modeling}/presets/<category>/` | **是** |
-| 精选参考项目库（Tier 2） | `domains/media/presets/library/<domain>/<nn-slug>/` | **是**（本机可选安装，已写入 `.gitignore`） |
+| 原子生产预设（Tier 1） | `domains/{video,modeling}/presets/<category>/` | **是** |
+| 精选参考项目库（Tier 2） | `domains/video/presets/library/<domain>/<nn-slug>/` | **是**（本机可选安装，已写入 `.gitignore`） |
 | 用户外置扩展包（Tier 3） | 本机任意路径 + `agentforge.plugins.local.json` `assetPacks` | **是**（强制复用 Tier 1/2 同一 Schema） |
 
 ---
 
 ## 2. 三层正交分类体系
 
-### Tier 1：原子生产预设（`domains/{media,modeling}/presets/<category>/`）
+### Tier 1：原子生产预设（`domains/{video,modeling}/presets/<category>/`）
 
 面向直接导入或单步调用的单一素材与可执行配方，每个类目根目录下维护唯一的 `catalog.json`：
 
@@ -42,7 +42,7 @@
 
 **命名规则**：条目 `id` 一律 `kebab-case`（`^[a-z0-9][a-z0-9_-]*$`），同一 `pack` 同类目下唯一。
 
-### Tier 2：精选参考项目库（`domains/media/presets/library/<domain>/<nn-slug>/`）
+### Tier 2：精选参考项目库（`domains/video/presets/library/<domain>/<nn-slug>/`）
 
 面向**工艺学习、模块架构参考、可迁移手法提取、以及 GLB/SVG 提取或网页录屏**的高质量多文件参考工程。固定 5 大领域子目录：
 
@@ -55,7 +55,7 @@
 **标准目录骨架**（新增项目编号从 `41-<slug>` 递增）：
 
 ```text
-domains/media/presets/library/<domain>/<nn-slug>/
+domains/video/presets/library/<domain>/<nn-slug>/
   meta.json            # L1 结构化索引卡片（与根目录 catalog.json 同步）
   README.md            # L2 五段式双语工艺拆解文档
   preview/
@@ -77,7 +77,7 @@ domains/media/presets/library/<domain>/<nn-slug>/
 
 资源库的核心价值不仅是“存文件”，而是让外部 Agent 与 Worker **一眼看懂为什么好、模块怎么拆、怎么迁移复用**。
 
-### 3.1 Tier 2 参考项目必填字段（`meta.json` & `domains/media/presets/library/catalog.json`）
+### 3.1 Tier 2 参考项目必填字段（`meta.json` & `domains/video/presets/library/catalog.json`）
 
 | 字段 | 类型 | 必填要求 |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ domains/media/presets/library/<domain>/<nn-slug>/
 4. **可迁移复用指南与运行边界（Reuse & Runtime Notes）**（明确静态可录 vs 需 Vite 构建，说明已精简项）
 5. **来源与许可声明（Provenance & License）**
 
-### 3.3 Tier 1 原子预设扩展字段（`domains/{media,modeling}/presets/<category>/catalog.json`）
+### 3.3 Tier 1 原子预设扩展字段（`domains/{video,modeling}/presets/<category>/catalog.json`）
 
 - 全类目标准字段：`summary`（一句话定位）、`whyGood`（为什么值得选）、`tagsZh`（中文检索词数组）、`domains`（适用领域：`video`/`image`/`modeling`/`game`）。
 - `audio` 音乐/垫乐条目额外必填：`bpm`（实测或准确节拍，纯单次拟音/环境白噪可省略）、`mood`（情绪词数组）、`energyCurve`（`ambient` / `steady` / `gradual_build` / `build_drop` / `percussive_pulse` / `one_shot`）。
@@ -120,7 +120,7 @@ domains/media/presets/library/<domain>/<nn-slug>/
 
 ```bash
 # 1. 生成 Tier 1 或 Tier 2 骨架（自动创建标准目录、meta.json 与五段式 README.md）
-npx tsx domains/media/src/video-code/cli.ts resource-scaffold --tier library --category video-motion --id 41-my-showcase --title "My Showcase"
+npx tsx domains/video/src/video-code/cli.ts resource-scaffold --tier library --category video-motion --id 41-my-showcase --title "My Showcase"
 
 # 2. 放入 source/ 源码与 preview/preview.png，填写 meta.json 工艺字段与 README.md
 # 3. 跑全库校验（含外置扩展包）

@@ -253,420 +253,6 @@
             "effort": "max"
           }
         ]
-      },
-      "slots": {
-        "template_filler": {
-          "enabled": true,
-          "primary": "codex-cli",
-          "primaryCandidateId": "codex-cli",
-          "adapters": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI template props filler",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI template props filler",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI template props filler",
-              "effort": "max"
-            }
-          ],
-          "candidates": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI template props filler",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI template props filler",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI template props filler",
-              "effort": "max"
-            }
-          ],
-          "lastUsed": {
-            "adapterId": "codex-cli",
-            "candidateId": "codex-cli",
-            "model": null,
-            "effort": "max"
-          },
-          "maxConcurrency": 4,
-          "timeoutSec": 180,
-          "maxRetries": 1,
-          "skills": [
-            "marketing-batch",
-            "motion-poster"
-          ],
-          "mcps": []
-        },
-        "shot_coder": {
-          "enabled": true,
-          "primary": "codex-cli",
-          "primaryCandidateId": "codex-cli",
-          "adapters": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel Remotion TSX shot coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI shot coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI shot coder",
-              "effort": "max"
-            }
-          ],
-          "candidates": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel Remotion TSX shot coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI shot coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI shot coder",
-              "effort": "max"
-            }
-          ],
-          "lastUsed": {
-            "adapterId": "codex-cli",
-            "candidateId": "codex-cli",
-            "model": null,
-            "effort": "max"
-          },
-          "maxConcurrency": 4,
-          "timeoutSec": 180,
-          "maxRetries": 1,
-          "skills": [
-            "ui-demo",
-            "data-viz"
-          ],
-          "mcps": []
-        },
-        "blender_scene_coder": {
-          "enabled": true,
-          "primary": "codex-cli",
-          "primaryCandidateId": "codex-cli",
-          "adapters": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI Blender scene coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI Blender scene coder",
-              "effort": "max"
-            }
-          ],
-          "candidates": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI Blender scene coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI Blender scene coder",
-              "effort": "max"
-            }
-          ],
-          "lastUsed": {
-            "adapterId": "codex-cli",
-            "candidateId": "codex-cli",
-            "model": null,
-            "effort": "max"
-          },
-          "maxConcurrency": 4,
-          "timeoutSec": 240,
-          "maxRetries": 1,
-          "skills": [
-            "3d-blender-modeling"
-          ],
-          "mcps": []
-        },
-        "game_script_coder": {
-          "enabled": true,
-          "primary": "codex-cli",
-          "primaryCandidateId": "codex-cli",
-          "adapters": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel GDScript & test script coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI GDScript coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI GDScript coder",
-              "effort": "max"
-            }
-          ],
-          "candidates": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel GDScript & test script coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI GDScript coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI GDScript coder",
-              "effort": "max"
-            }
-          ],
-          "lastUsed": {
-            "adapterId": "codex-cli",
-            "candidateId": "codex-cli",
-            "model": null,
-            "effort": "max"
-          },
-          "maxConcurrency": 4,
-          "timeoutSec": 240,
-          "maxRetries": 1,
-          "skills": [
-            "game-godot-4"
-          ],
-          "mcps": []
-        },
-        "game_scene_coder": {
-          "enabled": true,
-          "primary": "codex-cli",
-          "primaryCandidateId": "codex-cli",
-          "adapters": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel Godot scene/shader/UI coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI Godot scene coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI Godot scene coder",
-              "effort": "max"
-            }
-          ],
-          "candidates": [
-            {
-              "candidateId": "codex-cli",
-              "executorId": "codex-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Codex CLI parallel Godot scene/shader/UI coder",
-              "effort": "max"
-            },
-            {
-              "candidateId": "agy-cli",
-              "executorId": "agy-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "xhigh",
-              "priority": 100,
-              "notes": "Antigravity CLI Godot scene coder",
-              "effort": "xhigh"
-            },
-            {
-              "candidateId": "claude-cli",
-              "executorId": "claude-cli",
-              "enabled": true,
-              "currentModel": null,
-              "currentEffort": "max",
-              "priority": 100,
-              "notes": "Claude Code CLI Godot scene coder",
-              "effort": "max"
-            }
-          ],
-          "lastUsed": {
-            "adapterId": "codex-cli",
-            "candidateId": "codex-cli",
-            "model": null,
-            "effort": "max"
-          },
-          "maxConcurrency": 4,
-          "timeoutSec": 240,
-          "maxRetries": 1,
-          "skills": [
-            "game-godot-4"
-          ],
-          "mcps": []
-        }
       }
     }
   },
@@ -1208,7 +794,7 @@
       "allowedCustomShotImports": [
         "videocreator/primitives"
       ],
-      "notes": "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, spring hooks. Science and cinematic primitives: OrbitDiagram, MetricCompareBar, TimelineTrack, RuleMatrixCard, VolumetricLightBloom, AtmosphericParticles, ParallaxStage, ProceduralBorderFrame."
+      "notes": "KineticText, CameraRig, SvgPathDraw, AmbientBackdrop, BlueprintOverlay, OrbitDiagram, MetricCompareBar, TimelineTrack, RuleMatrixCard, VolumetricLightBloom, AtmosphericParticles, LayeredDepthCanvas, ProceduralCamera2D, MorphPath2D, ProceduralBorderFrame."
     },
     {
       "id": "remotion-motion-ecosystem",
@@ -1486,6 +1072,19 @@
       "description": "Position the Godot 4 Game domain and orchestrate Brain, Director, Worker, and Visual Reviewer roles across style-neutral scaffolding, GDScript authoring, headless/visual verification, and export workflows."
     },
     {
+      "id": "game-gdscript-logic",
+      "name": "game-gdscript-logic",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/domain/game-gdscript-logic/SKILL.md",
+      "tags": [
+        "game",
+        "domain",
+        "domain_workflow"
+      ],
+      "description": "Instance positioning skill for Godot 4.x GDScript gameplay logic, state machines, input feel, physics invariants, and headless verification scripts (worker:game_script_coder)."
+    },
+    {
       "id": "game-godot-4",
       "name": "game-godot-4",
       "enabled": true,
@@ -1499,6 +1098,19 @@
         "workflow"
       ],
       "description": "Plan Godot 4.x games in GDScript, import immutable GLB assets, and verify logic, rendering, and optional exports."
+    },
+    {
+      "id": "game-scene-shader",
+      "name": "game-scene-shader",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/game/skills/domain/game-scene-shader/SKILL.md",
+      "tags": [
+        "game",
+        "domain",
+        "domain_workflow"
+      ],
+      "description": "Instance positioning skill for Godot 4.x .tscn scene composition, HUD safe zones, camera rigs, collision/visual alignment, and .gdshader visual craft (worker:game_scene_coder)."
     },
     {
       "id": "game-visual-review-rubric",
@@ -1709,6 +1321,19 @@
         "video"
       ],
       "description": "Plan 60–180s fast-cut micro-narratives, myths, historical shorts and documentaries with a cold open, recurring props, multicolor captions and a silence-before-drop climax."
+    },
+    {
+      "id": "procedural-world-craft",
+      "name": "procedural-world-craft",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/domain/procedural-world-craft/SKILL.md",
+      "tags": [
+        "video",
+        "domain",
+        "domain_workflow"
+      ],
+      "description": "Pure-code procedural visual craft and shared world-engine architecture for Video Worker instances (worker:video_world_architect, worker:video_shot_coder)."
     },
     {
       "id": "product-promo",
@@ -2097,6 +1722,19 @@
       "description": "Decompose an imported reference video into scene-cut segments, visual tokens, keyframes, and audio beat/ASR summaries, then guide dual-track replication across Remotion (Video-Code) and Kling/ComfyUI (Video-Diffusion) with sequence fidelity verification."
     },
     {
+      "id": "video-story-architecture",
+      "name": "video-story-architecture",
+      "enabled": true,
+      "source": "builtin_preset",
+      "path": "domains/video/skills/domain/video-story-architecture/SKILL.md",
+      "tags": [
+        "video",
+        "domain",
+        "domain_workflow"
+      ],
+      "description": "Narrative design and story-architecture discipline for Video Director and Visual Reviewer instances (director:video_story_ideator, director:video_storyboard_architect, visual_reviewer:video_story_critic)."
+    },
+    {
       "id": "video-visual-review-rubric",
       "name": "video-visual-review-rubric",
       "enabled": true,
@@ -2241,9 +1879,7 @@
         "recommendedRoles": [
           "director",
           "visual_reviewer",
-          "shot_coder",
-          "template_filler",
-          "blender_scene_coder"
+          "worker"
         ],
         "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
       },
@@ -2266,9 +1902,7 @@
         "recommendedRoles": [
           "director",
           "visual_reviewer",
-          "shot_coder",
-          "template_filler",
-          "blender_scene_coder"
+          "worker"
         ],
         "notes": "Claude Code CLI adapter (per-session --model / --effort; strict Zero-MCP)."
       },
@@ -2291,9 +1925,7 @@
         "recommendedRoles": [
           "director",
           "visual_reviewer",
-          "shot_coder",
-          "template_filler",
-          "blender_scene_coder"
+          "worker"
         ],
         "notes": "Antigravity CLI multimodal adapter (per-session --model / inline Zero-MCP settings)."
       },
@@ -2414,172 +2046,6 @@
         ],
         "mcps": []
       },
-      "template_filler": {
-        "enabled": true,
-        "primary": "codex-cli",
-        "primaryCandidateId": "codex-cli",
-        "adapters": [
-          {
-            "candidateId": "codex-cli",
-            "executorId": "codex-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Codex CLI template props filler",
-            "effort": "max"
-          },
-          {
-            "candidateId": "agy-cli",
-            "executorId": "agy-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "xhigh",
-            "priority": 100,
-            "notes": "Antigravity CLI template props filler",
-            "effort": "xhigh"
-          },
-          {
-            "candidateId": "claude-cli",
-            "executorId": "claude-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Claude Code CLI template props filler",
-            "effort": "max"
-          }
-        ],
-        "candidates": [
-          {
-            "candidateId": "codex-cli",
-            "executorId": "codex-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Codex CLI template props filler",
-            "effort": "max"
-          },
-          {
-            "candidateId": "agy-cli",
-            "executorId": "agy-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "xhigh",
-            "priority": 100,
-            "notes": "Antigravity CLI template props filler",
-            "effort": "xhigh"
-          },
-          {
-            "candidateId": "claude-cli",
-            "executorId": "claude-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Claude Code CLI template props filler",
-            "effort": "max"
-          }
-        ],
-        "lastUsed": {
-          "adapterId": "codex-cli",
-          "candidateId": "codex-cli",
-          "model": null,
-          "effort": "max"
-        },
-        "maxConcurrency": 4,
-        "timeoutSec": 180,
-        "maxRetries": 1,
-        "skills": [
-          "marketing-batch",
-          "motion-poster"
-        ],
-        "mcps": []
-      },
-      "shot_coder": {
-        "enabled": true,
-        "primary": "codex-cli",
-        "primaryCandidateId": "codex-cli",
-        "adapters": [
-          {
-            "candidateId": "codex-cli",
-            "executorId": "codex-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Codex CLI parallel Remotion TSX shot coder",
-            "effort": "max"
-          },
-          {
-            "candidateId": "agy-cli",
-            "executorId": "agy-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "xhigh",
-            "priority": 100,
-            "notes": "Antigravity CLI shot coder",
-            "effort": "xhigh"
-          },
-          {
-            "candidateId": "claude-cli",
-            "executorId": "claude-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Claude Code CLI shot coder",
-            "effort": "max"
-          }
-        ],
-        "candidates": [
-          {
-            "candidateId": "codex-cli",
-            "executorId": "codex-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Codex CLI parallel Remotion TSX shot coder",
-            "effort": "max"
-          },
-          {
-            "candidateId": "agy-cli",
-            "executorId": "agy-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "xhigh",
-            "priority": 100,
-            "notes": "Antigravity CLI shot coder",
-            "effort": "xhigh"
-          },
-          {
-            "candidateId": "claude-cli",
-            "executorId": "claude-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Claude Code CLI shot coder",
-            "effort": "max"
-          }
-        ],
-        "lastUsed": {
-          "adapterId": "codex-cli",
-          "candidateId": "codex-cli",
-          "model": null,
-          "effort": "max"
-        },
-        "maxConcurrency": 4,
-        "timeoutSec": 180,
-        "maxRetries": 1,
-        "skills": [
-          "ui-demo",
-          "data-viz"
-        ],
-        "mcps": []
-      },
       "visual_reviewer": {
         "enabled": true,
         "primary": "agy-cli",
@@ -2665,88 +2131,6 @@
           "visual-qc-review"
         ],
         "mcps": []
-      },
-      "blender_scene_coder": {
-        "enabled": true,
-        "primary": "codex-cli",
-        "primaryCandidateId": "codex-cli",
-        "adapters": [
-          {
-            "candidateId": "codex-cli",
-            "executorId": "codex-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
-            "effort": "max"
-          },
-          {
-            "candidateId": "agy-cli",
-            "executorId": "agy-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "xhigh",
-            "priority": 100,
-            "notes": "Antigravity CLI Blender scene coder",
-            "effort": "xhigh"
-          },
-          {
-            "candidateId": "claude-cli",
-            "executorId": "claude-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Claude Code CLI Blender scene coder",
-            "effort": "max"
-          }
-        ],
-        "candidates": [
-          {
-            "candidateId": "codex-cli",
-            "executorId": "codex-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Codex CLI parallel Blender 5.3+ scene script coder",
-            "effort": "max"
-          },
-          {
-            "candidateId": "agy-cli",
-            "executorId": "agy-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "xhigh",
-            "priority": 100,
-            "notes": "Antigravity CLI Blender scene coder",
-            "effort": "xhigh"
-          },
-          {
-            "candidateId": "claude-cli",
-            "executorId": "claude-cli",
-            "enabled": true,
-            "currentModel": null,
-            "currentEffort": "max",
-            "priority": 100,
-            "notes": "Claude Code CLI Blender scene coder",
-            "effort": "max"
-          }
-        ],
-        "lastUsed": {
-          "adapterId": "codex-cli",
-          "candidateId": "codex-cli",
-          "model": null,
-          "effort": "max"
-        },
-        "maxConcurrency": 4,
-        "timeoutSec": 240,
-        "maxRetries": 1,
-        "skills": [
-          "3d-blender-modeling"
-        ],
-        "mcps": []
       }
     }
   },
@@ -2771,9 +2155,7 @@
       "recommendedRoles": [
         "director",
         "visual_reviewer",
-        "shot_coder",
-        "template_filler",
-        "blender_scene_coder"
+        "worker"
       ],
       "notes": "Codex CLI adapter (per-session --model / reasoning effort; isolated agentforge-worker profile)."
     },
@@ -2796,9 +2178,7 @@
       "recommendedRoles": [
         "director",
         "visual_reviewer",
-        "shot_coder",
-        "template_filler",
-        "blender_scene_coder"
+        "worker"
       ],
       "notes": "Claude Code CLI adapter (per-session --model / --effort; strict Zero-MCP)."
     },
@@ -2821,9 +2201,7 @@
       "recommendedRoles": [
         "director",
         "visual_reviewer",
-        "shot_coder",
-        "template_filler",
-        "blender_scene_coder"
+        "worker"
       ],
       "notes": "Antigravity CLI multimodal adapter (per-session --model / inline Zero-MCP settings)."
     },

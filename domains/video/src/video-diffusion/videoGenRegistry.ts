@@ -121,7 +121,7 @@ export function classifyVideoProviderFailure(input: {
   const retryAfterSec = parseRetrySeconds(text);
   const resetMatch = /\bresets?\s+in\s+([^\r\n.,;]{1,48})/i.exec(text);
   const fallbackHint =
-    "Use an already-enabled video provider or fall back to plate_animated. Never auto-enable disabled providers (enabled: false) without explicit user approval.";
+    "Use an already-enabled video provider or switch explicitly to pure procedural code_motion. Never auto-enable disabled providers (enabled: false) without explicit user approval.";
   if (/upstream_queue_stalled|queue\s+stalled|stuck\s+in\s+queued/i.test(text)) {
     return {
       code: "TIMEOUT",

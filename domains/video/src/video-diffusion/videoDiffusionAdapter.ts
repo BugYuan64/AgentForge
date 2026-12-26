@@ -235,7 +235,7 @@ export class VideoDiffusionDomainAdapter implements DomainAdapter {
       tools,
       capabilities: this.capabilities(),
       notes:
-        "Independent diffusion video sub-domain sharing workspaceKind='video'. All providers default to enabled=false and fall back to plate_animated at routing time.",
+        "Independent diffusion video sub-domain sharing workspaceKind='video'. All providers default to enabled=false and require explicit user approval (Option B) or explicit switch to code_motion.",
     };
   }
 

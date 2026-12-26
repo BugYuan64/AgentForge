@@ -10,7 +10,9 @@ import {
   ModelingTargetDeliverySchema,
   MotionDesignBibleSchema,
   SegmentRhythmIntentSchema,
+  StoryBlueprintSchema,
   VideoProductionTrackSchema,
+  WorldEngineSpecSchema,
 } from "./prompt.js";
 
 export const CreativeDomainSchema = z.enum(["video", "image", "modeling", "game"]);
@@ -200,6 +202,8 @@ export const CreativeProposalOptionSchema = z.object({
   bakePolicy: ModelingBakePolicySchema.optional(),
   visualWorld: CreativeProposalVisualWorldSchema.optional(),
   motionDesignBible: MotionDesignBibleSchema.optional(),
+  storyBlueprint: StoryBlueprintSchema.optional(),
+  worldEngineSpec: WorldEngineSpecSchema.optional(),
   pacingBlueprint: ProposalPacingBlueprintSchema.optional(),
   lookAndCraft: ProposalLookAndCraftSchema.optional(),
   cinematography: ProposalCinematographySchema.optional(),

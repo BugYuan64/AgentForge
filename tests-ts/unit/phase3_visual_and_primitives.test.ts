@@ -30,7 +30,7 @@ const primitiveNames = [
   "RuleMatrixCard",
   "VolumetricLightBloom",
   "AtmosphericParticles",
-  "ParallaxStage",
+  "ProceduralCamera2D",
   "ProceduralBorderFrame",
 ];
 
@@ -45,7 +45,7 @@ export const CustomShot: FC<CustomShotProps> = ({ shot, theme, assetDataUris }) 
     <MetricCompareBar theme={theme} items={[{ label: "A", value: 4 }, { label: "B", value: 7 }]} />
     <TimelineTrack theme={theme} items={[{ year: "2026", label: "Launch" }]} />
     <RuleMatrixCard theme={theme} title={shot.title} columns={["Value"]} rows={[{ label: "Rule", cells: ["Yes"], status: "pass" }]} />
-    <ParallaxStage foreground={<VolumetricLightBloom rays={3} />} zoom={[1, 1.08]} />
+    <ProceduralCamera2D zoom={[1, 1.08]}><VolumetricLightBloom rays={3} /></ProceduralCamera2D>
     <AtmosphericParticles count={16} seed={42} />
     <ProceduralBorderFrame style="mosaic_gold" />
     {assetDataUris?.caption}

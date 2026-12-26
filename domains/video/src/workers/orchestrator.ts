@@ -1737,8 +1737,19 @@ export class PipelineOrchestrator {
     skills: string[];
     companionMcps: ExternalMcpPlugin[];
   } {
-    const binding = this.config.workers[role];
     const registrySlot = this.pluginRegistry?.workers.slots?.[role];
+    const workerPoolPrimary =
+      this.pluginRegistry?.roles?.workers?.lastUsed?.allocationSet?.[0]?.adapterId ??
+      this.pluginRegistry?.roles?.workers?.adapters?.find((a) => a.enabled !== false)?.executorId;
+    const binding = this.config.workers[role] ?? {
+      enabled: true,
+      primary: workerPoolPrimary ?? this.config.workers.director.primary,
+      timeoutSec: 180,
+      maxRetries: 1,
+      skills: [],
+      mcps: [],
+      candidates: this.pluginRegistry?.roles?.workers?.adapters,
+    };
     const slotEnabled = registrySlot?.enabled ?? binding.enabled ?? true;
     if (!slotEnabled) {
       throw new ResourceDisabledError("workers.slots", role);

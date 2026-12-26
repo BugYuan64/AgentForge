@@ -503,14 +503,14 @@ describe("Phase 3 — videoProviders Pool, Routing & MCP Integration", () => {
     expect(approved.config.videoProviders.find((p) => p.id === "kling-cli")?.enabled).toBe(true);
   });
 
-  it("routes visual drivers strictly across enabled compatible providers and falls back to plate_animated", () => {
+  it("routes visual drivers strictly across enabled compatible providers and falls back to code_motion", () => {
     const disabledOnly = BUILT_IN_VIDEO_PROVIDER_TEMPLATES;
     const fallback = routeShotVisualDriver(
       { id: "s1", visualDriver: "auto", durationSec: 5, references: [] },
       disabledOnly,
     );
-    expect(fallback.resolvedDriver).toBe("plate_animated");
-    expect(fallback.requireAnchorStill).toBe(true);
+    expect(fallback.resolvedDriver).toBe("code_motion");
+    expect(fallback.requireAnchorStill).toBe(false);
 
     const enabled = BUILT_IN_VIDEO_PROVIDER_TEMPLATES.map((p) =>
       p.id === "kling-cli" ? { ...p, enabled: true, isDefault: true } : p,
@@ -534,7 +534,7 @@ describe("Phase 3 — videoProviders Pool, Routing & MCP Integration", () => {
       { id: "s3", visualDriver: "diffusion_i2v", durationSec: 60, references: [] },
       enabled,
     );
-    expect(outOfRange.resolvedDriver).toBe("plate_animated");
+    expect(outOfRange.resolvedDriver).toBe("code_motion");
 
     const codeOnly = routeShotVisualDriver(
       { id: "s4", visualDriver: "code_only", durationSec: 5, references: [] },
@@ -591,7 +591,7 @@ describe("Phase 3 — videoProviders Pool, Routing & MCP Integration", () => {
       expect(boardRes.isError).not.toBe(true);
       const boardJson = JSON.parse((boardRes.content as Array<{ text: string }>)[0]!.text);
       expect(boardJson.shotPackages.length).toBeGreaterThanOrEqual(1);
-      expect(boardJson.routing[0]?.resolvedDriver).toBe("plate_animated");
+      expect(boardJson.routing[0]?.resolvedDriver).toBe("code_motion");
     } finally {
       await client.close();
       await server.close();

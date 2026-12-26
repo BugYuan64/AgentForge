@@ -5,8 +5,15 @@ import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/in
 import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
 import { importReference } from "../../shared/reference.js";
+import { dispatchVideoWorkerBatch, type VideoWorkerInstanceId } from "../../videoWorkers.js";
 import { runPreflightCheck } from "../../workers/preflight.js";
 import type { MediaHandlerContext, MediaToolOutcome } from "./context.js";
+
+const MICROKERNEL_VIDEO_INSTANCES = new Set<VideoWorkerInstanceId>([
+  "video_world_architect",
+  "video_shot_coder",
+  "video_template_filler",
+]);
 
 export function createWorkerAndHandoffHandlers(
   ctx: MediaHandlerContext,
@@ -45,6 +52,41 @@ export function createWorkerAndHandoffHandlers(
                 args.allowGateOverride === true,
               )
             : undefined;
+        const requestedRole = String(args.role ?? "shot_coder");
+        if (MICROKERNEL_VIDEO_INSTANCES.has(requestedRole as VideoWorkerInstanceId)) {
+          const roleInstance = requestedRole as VideoWorkerInstanceId;
+          const batchRes = await dispatchVideoWorkerBatch({
+            repoRoot,
+            dataRoot,
+            workspace,
+            projectId,
+            roleInstance,
+            configPath: options.legacyPluginsConfigPath,
+            autoApply: args.autoApply !== false,
+            dryRun: args.dryRun === true,
+            stageOnDryRun: args.stageOnDryRun === true,
+            tasks: [
+              {
+                id: String(args.shotId ?? args.moduleName ?? roleInstance),
+                roleInstance,
+                objective: String(args.taskBrief ?? args.brief ?? "Author procedural video module"),
+                shotId: typeof args.shotId === "string" ? args.shotId : undefined,
+                moduleName: typeof args.moduleName === "string" ? args.moduleName : undefined,
+                attachments: Array.isArray(args.attachments)
+                  ? (args.attachments as string[])
+                  : undefined,
+                designatedSkills: Array.isArray(args.skills)
+                  ? (args.skills as string[])
+                  : undefined,
+                styleSkills: Array.isArray(args.styleSkills)
+                  ? (args.styleSkills as string[])
+                  : undefined,
+                timeoutSec: typeof args.timeoutSec === "number" ? args.timeoutSec : undefined,
+              },
+            ],
+          });
+          return { data: promptGate ? { ...batchRes, promptGate } : batchRes };
+        }
         const orch = requireOrchestrator();
         const dispatchOpts = {
           projectId,
@@ -102,11 +144,45 @@ export function createWorkerAndHandoffHandlers(
                 args.allowGateOverride === true,
               )
             : undefined;
-        const orch = requireOrchestrator();
         const tasks = Array.isArray(args.tasks) ? (args.tasks as any[]) : [];
         const allocationSet = Array.isArray(args.allocationSet)
           ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
           : undefined;
+        const firstRole = typeof tasks[0]?.role === "string" ? tasks[0].role : undefined;
+        if (
+          firstRole &&
+          MICROKERNEL_VIDEO_INSTANCES.has(firstRole as VideoWorkerInstanceId) &&
+          tasks.every((t) => t?.role === firstRole)
+        ) {
+          const roleInstance = firstRole as VideoWorkerInstanceId;
+          const batchRes = await dispatchVideoWorkerBatch({
+            repoRoot,
+            dataRoot,
+            workspace,
+            projectId,
+            roleInstance,
+            configPath: options.legacyPluginsConfigPath,
+            allocationOverride: allocationSet,
+            maxConcurrencyOverride:
+              typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+            autoApply: args.autoApply !== false,
+            dryRun: args.dryRun === true,
+            stageOnDryRun: args.stageOnDryRun === true,
+            tasks: tasks.map((t, idx) => ({
+              id: String(t.shotId ?? t.moduleName ?? t.id ?? `${roleInstance}-${idx + 1}`),
+              roleInstance,
+              objective: String(t.taskBrief ?? t.brief ?? t.objective ?? "Author procedural shot"),
+              shotId: typeof t.shotId === "string" ? t.shotId : undefined,
+              moduleName: typeof t.moduleName === "string" ? t.moduleName : undefined,
+              attachments: Array.isArray(t.attachments) ? (t.attachments as string[]) : undefined,
+              designatedSkills: Array.isArray(t.skills) ? (t.skills as string[]) : undefined,
+              styleSkills: Array.isArray(t.styleSkills) ? (t.styleSkills as string[]) : undefined,
+              timeoutSec: typeof t.timeoutSec === "number" ? t.timeoutSec : undefined,
+            })),
+          });
+          return { data: promptGate ? { ...batchRes, promptGate } : batchRes };
+        }
+        const orch = requireOrchestrator();
         const batchOpts = {
           projectId,
           triggeredBy: "external_brain" as const,

@@ -250,7 +250,7 @@ export function createPromptHandlers(
           compiled.shotPackages.map((entry) => {
             const shotSpec = shotSpecById.get(entry.shotId);
             const decision = routeByShotId.get(entry.shotId);
-            const resolvedDriver = decision?.resolvedDriver ?? "plate_animated";
+            const resolvedDriver = decision?.resolvedDriver ?? "code_motion";
             const isDiffusion = resolvedDriver.startsWith("diffusion_");
             if (isDiffusion && shotSpec) {
               const targetDescriptor =

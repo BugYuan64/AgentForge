@@ -349,14 +349,9 @@ function synchronizeTopLevelRolesAndLegacyWorkers(
     : undefined;
 
   const syncedLegacySlots =
-    normalizedDirector &&
-    normalizedReviewer &&
-    coderSlotsInput.template_filler &&
-    coderSlotsInput.shot_coder
+    normalizedDirector && normalizedReviewer
       ? {
           director: normalizedDirector,
-          template_filler: coderSlotsInput.template_filler,
-          shot_coder: coderSlotsInput.shot_coder,
           visual_reviewer: normalizedReviewer,
           ...coderSlotsInput,
         }

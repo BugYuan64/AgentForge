@@ -20,9 +20,11 @@ import {
   DirectorProfileRegistry,
   defaultDirectorProfileRegistry,
   defaultVisualReviewProfileRegistry,
+  resolveWorkerAllocationSet,
   VisualReviewProfileRegistry,
   WorkerRoleSlotRegistry,
 } from "../../platform/roles/index.js";
+import { resolveRoleTaskSkills } from "../../platform/skills/resolver.js";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const tmpDirs: string[] = [];
@@ -407,5 +409,239 @@ describe("Phase 1: Microkernel Role Subdirectories & Typed Role Ports", () => {
     expect(parsed.review?.issues.some((i) => i.message.includes("typographyIntegration"))).toBe(
       true,
     );
+  });
+
+  it("runs bounded self-repair retries on DirectorRolePort and preserves domain='image' without falling back to video", async () => {
+    const tmp = makeTmpDir("af-p1-dir-repair-");
+    const profiles = new DirectorProfileRegistry();
+    const port = new DefaultDirectorRolePort(profiles);
+    port.registerProfile({
+      domain: "image",
+      supportedModes: ["ideation"],
+      resolveRoleInstance: () => "image_art_director",
+      validateOutput({ parsedArtifact }) {
+        const bundle = parsedArtifact as { proposals?: Array<{ id: string }> };
+        if (!bundle.proposals || bundle.proposals.length < 3) {
+          return {
+            ok: false,
+            blockingIssues: ["Need at least 3 distinct proposals"],
+            repairPromptHint: "Add a 3rd distinct option.",
+          };
+        }
+        return { ok: true, artifact: parsedArtifact, blockingIssues: [] };
+      },
+    });
+
+    const seenPrompts: string[] = [];
+    let attempt = 0;
+    const result = await port.dispatch({
+      repoRoot: REPO_ROOT,
+      dataRoot: tmp,
+      projectId: "img-repair",
+      domain: "image",
+      mode: "ideation",
+      brief: "Editorial coffee poster series",
+      maxRepairAttempts: 1,
+      profileRegistry: profiles,
+      executorOverride: {
+        id: "mock-director",
+        kind: "codex_cli",
+        async execute(req) {
+          seenPrompts.push(req.prompt);
+          attempt += 1;
+          if (attempt === 1) {
+            // Intentionally broken/incomplete JSON on attempt 1 to trigger self-repair
+            return { ok: true, output: { proposals: [{ id: "only-one" }] } };
+          }
+          return {
+            ok: true,
+            output: {
+              // Intentionally omit `domain` so dispatcher must infer "image" (not "video")!
+              briefSummary: "Three editorial poster directions",
+              recommendedProposalId: "opt-a",
+              comparisonSummary: "Distinct layout and lighting contrast.",
+              proposals: [
+                {
+                  id: "opt-a",
+                  title: "Swiss Editorial",
+                  styleDirection: "High contrast matte print with Swiss grid",
+                  flowStructure: ["Cover", "Detail"],
+                  differentiators: ["Swiss grid", "Matte paper"],
+                  tradeoffs: "Clean typography focus",
+                },
+                {
+                  id: "opt-b",
+                  title: "Warm Tungsten",
+                  styleDirection: "Warm tungsten film stock with soft shadows",
+                  flowStructure: ["Cover", "Diptych"],
+                  differentiators: ["Film grain", "Warm shadows"],
+                  tradeoffs: "Softer contrast",
+                },
+                {
+                  id: "opt-c",
+                  title: "Crisp Cutout",
+                  styleDirection: "Diagonal graphic cut with single accent",
+                  flowStructure: ["Cutout", "Spec"],
+                  differentiators: ["Diagonal geometry", "Single accent"],
+                  tradeoffs: "Strict edge cleanup",
+                },
+              ],
+            },
+          };
+        },
+      },
+    });
+
+    expect(result.mode).toBe("executed");
+    expect(result.roleInstance).toBe("image_art_director");
+    expect(result.attempts).toBe(2);
+    expect(result.proposals?.domain).toBe("image");
+    expect(seenPrompts[1]).toContain("## Repair required");
+  });
+
+  it("runs bounded self-repair retries and stages domain contextFiles on VisualReviewerRolePort", async () => {
+    const tmp = makeTmpDir("af-p1-rev-repair-");
+    const imgPath = makeTinyPng(path.join(tmp, "frame.png"));
+    const profiles = new VisualReviewProfileRegistry();
+    const port = new DefaultVisualReviewerRolePort(profiles);
+    port.registerProfile({
+      domain: "image",
+      resolveRoleInstance: () => "image_critic",
+      validateReport({ report, rawBody }) {
+        if (!rawBody.imageScorecard) {
+          return {
+            ok: false,
+            blockingIssues: ["Missing imageScorecard"],
+            repairPromptHint: "Include imageScorecard with all 5 numeric axes.",
+          };
+        }
+        return { ok: true, artifact: report, blockingIssues: [] };
+      },
+    });
+
+    const seenPrompts: string[] = [];
+    let attempt = 0;
+    const review = await port.review({
+      repoRoot: REPO_ROOT,
+      dataRoot: tmp,
+      profileRegistry: profiles,
+      maxRepairAttempts: 1,
+      contextFiles: {
+        "image-review-brief.json": JSON.stringify({ lockedHeadline: "NOCTURNE 01" }),
+      },
+      evidence: PlatformVisualEvidenceBundleSchema.parse({
+        domain: "image",
+        projectId: "img-rev-repair",
+        evidenceImages: [{ path: imgPath, kind: "still" }],
+        qcPassed: true,
+      }),
+      executorOverride: {
+        id: "mock-vlm",
+        kind: "claude_cli",
+        supportsMultimodal: true,
+        async execute(req) {
+          seenPrompts.push(req.prompt);
+          attempt += 1;
+          if (attempt === 1) {
+            return { ok: true, output: { verdict: "approve", summary: "Looks fine.", issues: [] } };
+          }
+          return {
+            ok: true,
+            output: {
+              verdict: "approve",
+              summary: "Verified framing, typography, and cutout edges.",
+              imageScorecard: {
+                framingAspect: 9,
+                typographyAccuracy: 9,
+                materialLighting: 8.5,
+                seriesContinuity: 8.5,
+                cutoutCleanliness: 9,
+              },
+              issues: [],
+            },
+          };
+        },
+      },
+    });
+
+    expect(review.roleInstance).toBe("image_critic");
+    expect(review.attempts).toBe(2);
+    expect(review.report?.imageScorecard?.typographyAccuracy).toBe(9);
+    expect(seenPrompts[0]).toContain("context/image-review-brief.json");
+    expect(seenPrompts[1]).toContain("Missing imageScorecard");
+    expect(
+      fs.existsSync(path.join(review.isolatedWorkDir, "context", "image-review-brief.json")),
+    ).toBe(true);
+  });
+
+  it("routes <baseRole>:<instance> skills via SkillResolver and runs dynamic worker instances without static global slots", () => {
+    const tmp = makeTmpDir("af-p1-instance-skills-");
+    const skillRoot = path.join(tmp, "skills");
+    const targetDir = path.join(tmp, "work");
+    const makeSkill = (id: string, targetRoles: string[]) => {
+      const dir = path.join(skillRoot, id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, "SKILL.md"),
+        [
+          "---",
+          `name: ${id}`,
+          `description: Test skill ${id}`,
+          "domain: video",
+          "kind: domain_workflow",
+          "loadPolicy: auto_on_domain_task",
+          `targetRoles: [${targetRoles.join(", ")}]`,
+          "---",
+          `# ${id}`,
+        ].join("\n"),
+        "utf8",
+      );
+    };
+    makeSkill("dir-story-inst", ["director:video_story_ideator"]);
+    makeSkill("dir-board-inst", ["director:video_storyboard_architect"]);
+    makeSkill("rev-story-inst", ["visual_reviewer:video_story_critic"]);
+
+    const dirResolved = resolveRoleTaskSkills({
+      repoRoot: tmp,
+      targetDir,
+      domain: "video",
+      role: "director:video_story_ideator",
+      skillSearchRoots: [skillRoot],
+      autoDiscoverByMetadata: true,
+    });
+    expect(dirResolved.roleInstance).toBe("video_story_ideator");
+    expect(dirResolved.resolvedSkillIds).toContain("dir-story-inst");
+    expect(dirResolved.resolvedSkillIds).not.toContain("dir-board-inst");
+
+    const revResolved = resolveRoleTaskSkills({
+      repoRoot: tmp,
+      targetDir: path.join(tmp, "work-rev"),
+      domain: "video",
+      role: "visual_reviewer:video_story_critic",
+      skillSearchRoots: [skillRoot],
+      autoDiscoverByMetadata: true,
+    });
+    expect(revResolved.roleInstance).toBe("video_story_critic");
+    expect(revResolved.resolvedSkillIds).toContain("rev-story-inst");
+
+    // Verify global configs have zero static domain worker slots while allocationSet still resolves dynamically
+    const rootPlugins = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
+    );
+    const rootResources = JSON.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, "resources", "registry", "agentforge.resources.json"),
+        "utf8",
+      ),
+    );
+    expect(rootPlugins.roles.workers.slots).toBeUndefined();
+    expect(rootResources.roles.workers.slots).toBeUndefined();
+
+    const alloc = resolveWorkerAllocationSet({
+      repoRoot: REPO_ROOT,
+      role: "video_world_architect",
+    });
+    expect(alloc.source).toBe("role_last_used");
+    expect(alloc.allocationSet.length).toBeGreaterThanOrEqual(1);
   });
 });

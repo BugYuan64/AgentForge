@@ -17,6 +17,7 @@ import { defaultRoleExecutorRegistry } from "../../executors/builtin/index.js";
 import type { RoleExecutorRegistry } from "../../executors/plugin.js";
 import { runRoleExecutor } from "../../executors/runner.js";
 import { assembleWorkerBundle } from "../shared/bundleAssembler.js";
+import { executePlatformRoleTask } from "../shared/roleKernel.js";
 import {
   type ResolvedWorkerAllocationSlot,
   resolveWorkerAllocationSet,
@@ -108,11 +109,23 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
             : request.defaultStyleSkills !== undefined
               ? [...request.defaultStyleSkills]
               : undefined;
+        const roleInstance = task.roleInstance ?? request.slotRole;
         const bundle = assembleWorkerBundle({
           repoRoot: request.repoRoot,
           workerDir,
           domain: request.domain,
-          role: `worker:${request.slotRole}`,
+          role: `worker:${roleInstance}`,
+          taskMode: task.taskMode,
+          ...(task.agentsMd || request.defaultAgentsMd
+            ? {}
+            : {
+                agentsMdSourcePath: path.join(
+                  request.repoRoot,
+                  "host",
+                  "roles",
+                  "worker.AGENTS.md",
+                ),
+              }),
           agentsMd: task.agentsMd ?? request.defaultAgentsMd ?? DEFAULT_WORKER_AGENTS_MD,
           taskBrief: task.brief,
           userStyleNotes: task.userStyleNotes,
@@ -202,11 +215,16 @@ async function executeTask<TArtifact>(
         : request.defaultStyleSkills !== undefined
           ? [...request.defaultStyleSkills]
           : undefined;
+    const roleInstance = task.roleInstance ?? request.slotRole;
     const bundle = assembleWorkerBundle({
       repoRoot: request.repoRoot,
       workerDir,
       domain: request.domain,
-      role: `worker:${request.slotRole}`,
+      role: `worker:${roleInstance}`,
+      taskMode: task.taskMode,
+      ...(task.agentsMd || request.defaultAgentsMd
+        ? {}
+        : { agentsMdSourcePath: path.join(request.repoRoot, "host", "roles", "worker.AGENTS.md") }),
       agentsMd: task.agentsMd ?? request.defaultAgentsMd ?? DEFAULT_WORKER_AGENTS_MD,
       taskBrief: task.brief,
       userStyleNotes: task.userStyleNotes,
@@ -246,71 +264,56 @@ async function executeTask<TArtifact>(
     ]
       .filter(Boolean)
       .join("\n\n");
-    let prompt = basePrompt;
-    let attachments = bundle.stagedAttachmentPaths;
-    const maxAttempts = 1 + Math.max(0, Math.floor(request.maxRepairAttempts ?? 0));
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      result.attempts = attempt;
-      const run = await runRoleExecutor({
-        registry,
-        request: {
-          executorId: slot.adapterId,
-          def: { ...slot, id: slot.adapterId },
-          workDir: bundle.workerDir,
-          prompt,
-          sandbox: "workspace-write",
-          model: slot.model,
-          effort: slot.effort,
-          attachments,
-          allowedMcps: [],
-        },
-        timeoutSec: task.timeoutSec ?? defaultTimeoutSec,
-        allowedWritePrefixes,
-        signal: request.signal,
-        useCircuitBreaker: request.useCircuitBreaker ?? true,
-        directMetadata: task.metadata,
-      });
-      result.audit = run.audit;
-      if (!run.ok) {
-        result.error = run.error ?? `Executor '${slot.adapterId}' failed.`;
-        break;
-      }
-      if (!request.validator) {
-        result.ok = true;
-        break;
-      }
+    const kernelOutcome = await executePlatformRoleTask<WorkerBatchTaskInput, TArtifact>({
+      task,
+      workerDir: bundle.workerDir,
+      outputDir: bundle.outputDir,
+      basePrompt,
+      initialAttachments: bundle.stagedAttachmentPaths,
+      maxRepairAttempts: request.maxRepairAttempts,
+      async executeAttempt({ prompt, attachments }) {
+        const run = await runRoleExecutor({
+          registry,
+          request: {
+            executorId: slot.adapterId,
+            def: { ...slot, id: slot.adapterId },
+            workDir: bundle.workerDir,
+            prompt,
+            sandbox: "workspace-write",
+            model: slot.model,
+            effort: slot.effort,
+            attachments,
+            allowedMcps: [],
+          },
+          timeoutSec: task.timeoutSec ?? defaultTimeoutSec,
+          allowedWritePrefixes,
+          signal: request.signal,
+          useCircuitBreaker: request.useCircuitBreaker ?? true,
+          directMetadata: task.metadata,
+        });
+        return {
+          ok: run.ok,
+          rawText: run.parsed.text ?? run.parsed.rawStdout,
+          parsedJson: run.parsed.json,
+          error: run.error ?? (run.ok ? undefined : `Executor '${slot.adapterId}' failed.`),
+          audit: run.audit,
+          durationMs: run.durationMs,
+        };
+      },
+      validator: request.validator,
+    });
 
-      const validation = await request.validator.validate({
-        task,
-        attempt,
-        workerDir: bundle.workerDir,
-        outputDir: bundle.outputDir,
-        rawText: run.parsed.text ?? run.parsed.rawStdout,
-        parsedJson: run.parsed.json,
-      });
-      result.validationIssues = [...validation.blockingIssues, ...(validation.warnings ?? [])];
-      if (validation.ok) {
-        result.ok = true;
-        result.artifact = validation.artifact;
-        break;
-      }
-      if (attempt === maxAttempts) {
-        result.error = "Worker output failed validation.";
-        break;
-      }
-
-      prompt = [
-        basePrompt,
-        "## Repair required",
-        ...validation.blockingIssues.map((issue) => `- ${issue}`),
-        validation.repairPromptHint,
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      attachments = [
-        ...new Set([...bundle.stagedAttachmentPaths, ...(validation.repairAttachments ?? [])]),
-      ];
+    result.attempts = kernelOutcome.attempts;
+    result.audit = kernelOutcome.audit;
+    if (kernelOutcome.validationIssues.length > 0) {
+      result.validationIssues = kernelOutcome.validationIssues;
+    }
+    if (kernelOutcome.ok) {
+      result.ok = true;
+      result.artifact = kernelOutcome.artifact;
+    } else {
+      result.error = kernelOutcome.error ?? "Worker output failed validation.";
     }
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);

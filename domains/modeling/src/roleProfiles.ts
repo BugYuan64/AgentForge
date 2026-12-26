@@ -1,5 +1,8 @@
 import type { z } from "zod";
-import { PlatformVisualReviewReportSchema } from "../../../platform/contracts/expertSlots.js";
+import {
+  PlatformModelingScorecardSchema,
+  PlatformVisualReviewReportSchema,
+} from "../../../platform/contracts/expertSlots.js";
 import { CreativeProposalOptionSchema } from "../../../platform/contracts/proposals.js";
 import type {
   DomainDirectorProfile,
@@ -18,6 +21,20 @@ const MODELING_SKILL_SEARCH_ROOTS = [
   "domains/modeling/skills/styles",
   "host/skills",
 ] as const;
+const MODELING_SCORECARD_AXES = PlatformModelingScorecardSchema.keyof().options;
+
+function normalizeModelingScorecard(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+
+  const scorecard = raw as Record<string, unknown>;
+  const normalized: Record<string, number> = {};
+  for (const axis of MODELING_SCORECARD_AXES) {
+    const score = scorecard[axis];
+    if (typeof score !== "number" || !Number.isFinite(score)) return undefined;
+    normalized[axis] = Math.max(0, Math.min(10, score));
+  }
+  return normalized;
+}
 
 function parseProposalField<Output>(
   schema: z.ZodType<Output, z.ZodTypeDef, unknown>,
@@ -33,6 +50,7 @@ function parseProposalField<Output>(
 export const modelingDirectorProfile: DomainDirectorProfile = {
   domain: "modeling",
   supportedModes: ["ideation", "refine", "plan"],
+  resolveRoleInstance: () => "modeling_lead",
   buildModeRules({ mode }) {
     if (mode === "ideation") return MODELING_IDEATION_RULES;
     return "Follow the staged modeling-director-workflow for this mode. Preserve the user's constraints and keep the work style-neutral unless the brief or a staged style skill specifies a direction.";
@@ -68,11 +86,19 @@ export const modelingDirectorProfile: DomainDirectorProfile = {
 
 export const modelingReviewProfile: DomainReviewProfile = {
   domain: "modeling",
+  resolveRoleInstance: () => "modeling_lookdev_critic",
   evidencePromptHints: [
     "Follow the staged modeling-visual-review-rubric. Compare rendered candidates against staged REF_* reference anchor images when available.",
     "Score the six modelingScorecard axes from 0..10: geometryCraft, referenceFidelity, opticalSharpness, materialLighting, groundingCleanEdges, and deliveryParity.",
     'Never return verdict "approve" if any axis is below 6 or any blocking defect exists.',
   ],
+  normalizeRawOutput(body) {
+    const normalizedModelingScorecard = normalizeModelingScorecard(body.modelingScorecard);
+    return {
+      ...body,
+      ...(normalizedModelingScorecard ? { modelingScorecard: normalizedModelingScorecard } : {}),
+    };
+  },
   preCheckGate(evidence, { selectedExecutorId, evidenceImagePaths, now }) {
     if (evidence.graphicalSessionAvailable !== false && evidenceImagePaths.length > 0) return null;
 
@@ -127,6 +153,21 @@ export const modelingReviewProfile: DomainReviewProfile = {
       affectedTargetIds: [...new Set([...report.affectedTargetIds, evidence.projectId])],
     };
   },
+  validateReport({ report, rawBody }) {
+    if (
+      Object.hasOwn(rawBody, "modelingScorecard") &&
+      !PlatformModelingScorecardSchema.safeParse(rawBody.modelingScorecard).success
+    ) {
+      return {
+        ok: false,
+        blockingIssues: [
+          `modelingScorecard must include all 6 numeric axes (0..10): ${MODELING_SCORECARD_AXES.join(", ")}`,
+        ],
+        repairPromptHint: "Provide all 6 numeric axes in modelingScorecard.",
+      };
+    }
+    return { ok: true, artifact: report, blockingIssues: [] };
+  },
   defaultRubricSkills: ["modeling-visual-review-rubric"],
   defaultSkillSearchRoots: MODELING_SKILL_SEARCH_ROOTS,
 };
@@ -141,6 +182,17 @@ export function registerModelingRoleProfiles(): void {
       description: "Parallel Blender 5.x Python scene script coding worker slot.",
       defaultSkills: ["3d-blender-modeling"],
       defaultMaxConcurrency: 4,
+      defaultTimeoutSec: 240,
+    },
+    { replace: true },
+  );
+  defaultWorkerPoolRolePort.registerSlot(
+    {
+      role: "modeling_sculta_coder",
+      domain: "modeling",
+      description: "Parametric hard-surface Sculta modeling worker slot.",
+      defaultSkills: ["3d-sculta-showcase"],
+      defaultMaxConcurrency: 2,
       defaultTimeoutSec: 240,
     },
     { replace: true },

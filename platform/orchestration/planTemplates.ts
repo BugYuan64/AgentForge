@@ -250,10 +250,10 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         id: "stage2-code-driven-scenes",
         title: "Animate the Approved Scenes in Remotion",
         objective:
-          "Animate each approved scene in TSX. For plate_animated, use promote_reference_to_asset and add parallax, lighting, particles, and subtitles. For reference_guided_code, render a still and run compare_with_reference to check visual alignment.",
+          "Author each approved scene in pure procedural TSX (`code_motion` or `reference_guided_code`) using shared world modules, layered Canvas/WebGL/Three.js/SVG motion, lighting, particles, and subtitles. Render a still and run compare_with_reference when reference-guided.",
         workspaceKind: "video",
         capability: "video.render_shot",
-        parameters: { visualDrivers: ["plate_animated", "reference_guided_code"] },
+        parameters: { visualDrivers: ["code_motion", "reference_guided_code"] },
         dependsOn: ["stage1b-scene-reference-sheet"],
         inputArtifacts: [{ artifactId: "stage1b-scene-reference-sheet", alias: "reference-sheet" }],
         outputSpec: {
@@ -315,10 +315,10 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         id: "stage4-code-driven-animation",
         title: "Animate the Scenes in Remotion",
         objective:
-          "Author and preview each shot in TSX. Animate approved plates, match reference-guided scenes to the sheet, and render code_only shots directly from the scene plan.",
+          "Author and preview each shot in pure procedural TSX (`code_motion`, `reference_guided_code`, or `code_only`) directly from the scene plan and shared world engine.",
         workspaceKind: "video",
         capability: "video.render_shot",
-        parameters: { visualDrivers: ["plate_animated", "reference_guided_code", "code_only"] },
+        parameters: { visualDrivers: ["code_motion", "reference_guided_code", "code_only"] },
         dependsOn: ["stage3-scene-reference-sheet"],
         inputArtifacts: [
           { artifactId: "stage3-scene-reference-sheet", alias: "reference-sheet", required: false },
@@ -373,14 +373,14 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         id: "stage4-select-video-provider",
         title: "Select an Enabled Video Provider",
         objective:
-          "Select an enabled videoProviders entry that supports the shot's i2v requirements. If none is available, route the approved plates to code animation and label the fallback plate_animated.",
+          "Select an enabled videoProviders entry that supports the shot's i2v requirements. If none is available, either request user approval (Option B) to enable a diffusion provider or switch explicitly to pure procedural `code_motion`.",
         workspaceKind: "video",
         capability: WORKFLOW_DECISION_GATE_CAPABILITY,
         nodeTypeId: "node.video.select_video_provider",
         dependsOn: ["stage3-scene-reference-sheet"],
         outputSpec: {
           kind: "provider_selection",
-          description: "Video provider or plate_animated route.",
+          description: "Enabled diffusion video provider or explicit `code_motion` route.",
         },
       },
       {

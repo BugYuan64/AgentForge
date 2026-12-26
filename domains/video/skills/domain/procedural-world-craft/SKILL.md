@@ -1,0 +1,35 @@
+---
+name: procedural-world-craft
+description: Pure-code procedural visual craft and shared world-engine architecture for Video Worker instances (`worker:video_world_architect`, `worker:video_shot_coder`). Enforces zero 2.5D static-image slideshows, shared world continuity modules (`shots/_shared/<world>.tsx`), Canvas/WebGL/Three.js/SVG procedural theater density, and deterministic frame-exact animation.
+domain: video
+kind: workflow
+loadPolicy: auto_on_domain_task
+targetRoles: [worker:video_world_architect, worker:video_shot_coder]
+---
+
+# Procedural World & Theater 3.0 Craft (`worker:video_world_architect`, `worker:video_shot_coder`)
+
+All code videos (`productionTrack: "code_motion"`) are authored as **rich, continuous procedural visual worlds** rendered deterministically in code — **ZERO 2.5D static-image slideshows (`<Img>`, `LayeredParallaxScene`, `ParallaxStage`, `plate_animated` are physically deleted and strictly blocked)**.
+
+## 1. Two-Stage Pure-Code Authoring Discipline
+
+### Stage A — Shared World Architect (`worker:video_world_architect`, concurrency = 1)
+Writes `shots/_shared/<world>.tsx` BEFORE parallel shot coding starts:
+- Implements the single source of truth defined in `worldEngineSpec`:
+  1. **Unified Palette & Atmospheric Color Script**: deterministic time/act color interpolation helpers so every shot belongs to the same living universe.
+  2. **Procedural Surface & Lighting Helpers**: reuse `createProceduralTexturePattern`, radial practical light pools, atmospheric fog/haze gradients, and volumetric rims.
+  3. **Reusable Procedural Entities & State Machines**: draw functions for recurring carriers/props (e.g. character silhouettes with micro-breathing/hair sway, architectural arches, water reflections, lantern glow, constellations, kinetic particle emitters) parameterized by `(ctx, state, timeSec, beatEnergy)` so every shot transforms the same recognizable motif!
+  4. **Signature Procedural Transitions & Glyph Particles**: shared tear/rift/ink wipe helpers (`drawProceduralTransitionMask`) and crisp particle-sampled typography (`sampleGlyphParticles` / `drawParticleGlyphs`) with subtle readability cushion.
+- Zero external I/O, zero `Math.random()` (use deterministic PRNG / `random(seed)`), zero network calls, zero `LayeredParallaxScene` or `<Img>`.
+
+### Stage B — Parallel Shot Coder (`worker:video_shot_coder`, concurrency = 4–6)
+Writes `shots/<shotId>.tsx` exporting `CustomShot`:
+- **ALWAYS import and compose from `./_shared/<world>`** (staged read-only under `context/shared/`) alongside `videocreator/primitives` (`LayeredDepthCanvas`, `ProceduralCamera2D`, `MorphPath2D`, `GenerativeWorldShader`, `ProceduralCanvasStage`, `MorphingVectorStage`, `Procedural3DStage`, `EditorialKineticStage`, `useShotPhases`, `useAudioEnergy`).
+- **Honor `narrativeSpec` strictly**:
+  - Frame 0 MUST visually match `entryVisualState` and fulfill `causalBridgeFromPrev`.
+  - Advance through all `internalPhases` to realize `storyDelta` with real camera motion, lighting shifts, entity state changes, and beat-reactive secondary physics.
+  - Final frame MUST settle into `exitVisualState` for seamless handoff to the next shot.
+- **Anti-Crudy Visual Density Rule**:
+  - Never ship a bare CSS gradient with centered text. Every shot must render at least 3 distinct visual depth strata (background atmosphere/world, midground hero subject/architecture/carrier, foreground framing/particles/light bloom) with living continuous motion across frames.
+- **Performance & Determinism**:
+  - Cache offscreen texture patterns and glyph samples outside the per-frame render loop; never call `Math.random()`, `Date.now()`, or `fetch()`; keep WebGL/Three.js shaders compiled once via `useRef`.

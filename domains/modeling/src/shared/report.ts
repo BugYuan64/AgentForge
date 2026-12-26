@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { PlatformModelingScorecardSchema } from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
@@ -17,6 +18,17 @@ export const ModelingReportArtifactRefSchema = z.object({
 export type ModelingReportArtifactRef = z.infer<typeof ModelingReportArtifactRefSchema>;
 
 export const ModelingReportPackageSchema = z.object({
+  modelingScorecard: z
+    .object({
+      ...PlatformModelingScorecardSchema.shape,
+      minAxisScore: z.number().min(0).max(10),
+      meanScore: z.number().min(0).max(10),
+      passedFloor: z.boolean(),
+    })
+    .optional(),
+  deliveryGateStatus: z
+    .enum(["tech_qc_failed", "pending_visual_review", "visual_review_failed", "delivery_approved"])
+    .optional(),
   schemaVersion: z.literal(1).default(1),
   reportId: z.string().min(1),
   projectId: z.string().min(1),
@@ -176,12 +188,50 @@ export function buildModelingReport(options: {
   );
   const visualReviews =
     options.visualReviews ?? (reviewHistoryRef ? loadModelingReviewHistory(root) : []);
-  const latestReview = z
-    .object({
-      verdict: z.string().optional(),
-      round: z.number().int().positive().optional(),
-    })
-    .safeParse(visualReviews.at(-1));
+  const reviewFields = z.object({
+    verdict: z.string().optional(),
+    round: z.number().int().positive().optional(),
+    modelingScorecard: z.unknown(),
+    blockingCount: z.number().optional(),
+    issues: z.array(z.object({ severity: z.string().optional() })).optional(),
+  });
+  const latestRaw = reviewFields
+    .extend({ report: reviewFields.optional() })
+    .safeParse(visualReviews.at(-1)).data;
+  const latestReviewVerdict = latestRaw?.verdict ?? latestRaw?.report?.verdict;
+  const hasBlockingIssues = [latestRaw, latestRaw?.report].some(
+    (review) =>
+      (review?.blockingCount ?? 0) > 0 ||
+      review?.issues?.some((issue) => issue.severity === "blocking"),
+  );
+  const rawCard = latestRaw?.report?.modelingScorecard ?? latestRaw?.modelingScorecard;
+  const scores = PlatformModelingScorecardSchema.safeParse(rawCard).data;
+  let modelingScorecard: ModelingReportPackage["modelingScorecard"];
+  if (scores) {
+    const values = Object.values(scores);
+    const minAxisScore = Math.min(...values);
+    modelingScorecard = {
+      ...scores,
+      minAxisScore,
+      meanScore: values.reduce((sum, value) => sum + value, 0) / values.length,
+      passedFloor: minAxisScore >= 6,
+    };
+  }
+
+  let deliveryGateStatus: ModelingReportPackage["deliveryGateStatus"] = "pending_visual_review";
+  if (qcState === "failed") {
+    deliveryGateStatus = "tech_qc_failed";
+  } else if (latestReviewVerdict && latestReviewVerdict !== "needs_brain_visual_review") {
+    if (
+      latestReviewVerdict === "revise" ||
+      hasBlockingIssues ||
+      modelingScorecard?.passedFloor === false
+    ) {
+      deliveryGateStatus = "visual_review_failed";
+    } else if (qcState === "passed" && latestReviewVerdict === "approve") {
+      deliveryGateStatus = "delivery_approved";
+    }
+  }
 
   for (const bundlePath of options.handoffBundlePaths ?? []) {
     addArtifactIfExists(root, bundlePath, "handoff_bundle", seen, artifacts);
@@ -219,8 +269,10 @@ export function buildModelingReport(options: {
     qcState,
     glbInspections: options.glbInspections ?? [],
     visualReviews,
-    latestReviewVerdict: latestReview.data?.verdict,
-    latestReviewRound: latestReview.data?.round,
+    ...(modelingScorecard ? { modelingScorecard } : {}),
+    deliveryGateStatus,
+    latestReviewVerdict,
+    latestReviewRound: latestRaw?.round ?? latestRaw?.report?.round,
     visualReviewCount: visualReviews.length,
     handoffBundlePaths: options.handoffBundlePaths ?? [],
     notes: options.notes,
@@ -236,6 +288,7 @@ export function buildModelingReport(options: {
     `- **Jobs**: total=${report.jobCount}, approvedDrafts=${report.approvedDraftCount}, finals=${report.finalJobCount}, failed=${report.failedJobCount}`,
     `- **QC State**: \`${report.qcState ?? "unavailable"}\``,
     `- **Visual Review**: verdict=\`${escMd(report.latestReviewVerdict ?? "unavailable")}\`, round=${report.latestReviewRound ?? "unavailable"}, total=${report.visualReviewCount ?? 0}`,
+    `- **Delivery Gate**: \`${report.deliveryGateStatus}\``,
     ...(report.notes ? [`- **Notes**: ${escMd(report.notes)}`] : []),
     "",
     "## Verified Artifacts",
@@ -248,6 +301,17 @@ export function buildModelingReport(options: {
     ),
     "",
   ];
+  const card = report.modelingScorecard;
+  if (card) {
+    mdLines.push("", "## Modeling Scorecard", "", "| Axis | Score |", "| --- | ---: |");
+    for (const axis of PlatformModelingScorecardSchema.keyof().options) {
+      mdLines.push(`| ${axis} | ${card[axis]} |`);
+    }
+    mdLines.push(
+      "",
+      `Minimum: ${card.minAxisScore} · Mean: ${card.meanScore.toFixed(2)} · Floor (≥ 6): ${card.passedFloor ? "passed" : "failed"}`,
+    );
+  }
 
   const reportJsonPath = resolveContainedPlatformPath(root, `${reportDirRel}/report.json`);
   const reportMarkdownPath = resolveContainedPlatformPath(root, `${reportDirRel}/report.md`);

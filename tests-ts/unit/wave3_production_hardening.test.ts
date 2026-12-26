@@ -5,6 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import "../../domains/video/src/drivers/index.js";
+import { extractParallaxLayers } from "../../domains/image/src/imageEdit.js";
+import { ImageWorkspace } from "../../domains/image/src/imageWorkspace.js";
 import { matteCutoutToolDriver } from "../../domains/video/src/drivers/matteCutoutDriver.js";
 import {
   classifyCodexImageFailure,
@@ -18,10 +20,7 @@ import { createMediaHandlers } from "../../domains/video/src/mcp/server.js";
 import { verifyClipFile } from "../../domains/video/src/shared/clipVerify.js";
 import { StoryboardSchema } from "../../domains/video/src/shared/contracts/index.js";
 import { analyzeStoryboardDirection } from "../../domains/video/src/shared/directorAdvisories.js";
-import {
-  extractParallaxLayersAsset,
-  upscaleImageAsset,
-} from "../../domains/video/src/shared/mediaEdit.js";
+import { upscaleImageAsset } from "../../domains/video/src/shared/mediaEdit.js";
 import { buildDefaultPluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
 import { VideoWorkspace, withProjectDirLock } from "../../domains/video/src/shared/workspace.js";
 import {
@@ -696,6 +695,19 @@ describe("Wave 3 — Real-production hardening across all 13 verified gaps", () 
     const defaultMatteEntry = defaults.mediaTools.find((t) => t.id === "matte-cutout");
     expect(defaultMatteEntry?.enabled).toBe(false);
 
+    // Standalone Image domain owns extractParallaxLayers (Video's duplicate was physically removed).
+    const imgWs = new ImageWorkspace(makeTmpDir("af-w3-img-data-"), REPO_ROOT);
+    const imgProjectDir = makeTmpDir("af-w3-img-proj-");
+    imgWs.createProject({
+      projectId: "img-matte-proj",
+      title: "Matte Layer Test",
+      projectDir: imgProjectDir,
+    });
+    const importedImg = imgWs.importImageAsset("img-matte-proj", {
+      sourcePath: srcImg,
+      assetId: "plate_raw",
+    });
+
     // Option B governance: disabled state must probe status='disabled' and throw ResourceDisabledError
     defaultPlatformConfigContext.setConfiguredTools([
       { id: "matte-cutout", enabled: false, command: "python" },
@@ -706,9 +718,8 @@ describe("Wave 3 — Real-production hardening across all 13 verified gaps", () 
     );
     expect(disabledProbe.status).toBe("disabled");
     await expect(
-      extractParallaxLayersAsset(ws, created.id, {
-        sourceAssetId: "plate_raw",
-        repoRoot: REPO_ROOT,
+      extractParallaxLayers(imgWs, "img-matte-proj", {
+        sourceAssetId: importedImg.assetId,
       }),
     ).rejects.toThrow(ResourceDisabledError);
 
@@ -723,26 +734,24 @@ describe("Wave 3 — Real-production hardening across all 13 verified gaps", () 
     expect(readyProbe.available).toBe(true);
     expect(readyProbe.status).toBe("ready");
 
-    const layers = await extractParallaxLayersAsset(ws, created.id, {
-      sourceAssetId: "plate_raw",
-      repoRoot: REPO_ROOT,
+    const layers = await extractParallaxLayers(imgWs, "img-matte-proj", {
+      sourceAssetId: importedImg.assetId,
       featherPx: 4,
       outputPrefix: "hero_diorama",
     });
-    expect(layers.engineUsed).toBe("matte-cutout");
-    expect(layers.width).toBe(320);
-    expect(layers.height).toBe(180);
-    for (const key of ["fg", "mg", "bg"] as const) {
-      const layer = layers.layers[key];
-      expect(layer.asset.id).toBe(`hero_diorama_${key}`);
-      expect(fs.statSync(layer.absolutePath).size).toBeGreaterThan(200);
+    const layerPaths = [
+      imgWs.resolveAssetPath("img-matte-proj", layers.foreground.assetId),
+      imgWs.resolveAssetPath("img-matte-proj", layers.midground.assetId),
+      imgWs.resolveAssetPath("img-matte-proj", layers.background.assetId),
+    ];
+    expect(layers.foreground.assetId).toBe("hero_diorama-foreground");
+    expect(layers.midground.assetId).toBe("hero_diorama-midground");
+    expect(layers.background.assetId).toBe("hero_diorama-background");
+    for (const p of layerPaths) {
+      expect(fs.statSync(p).size).toBeGreaterThan(200);
     }
     const verify = await matteCutoutToolDriver.verifyArtifact!({
-      artifactPaths: [
-        layers.layers.fg.absolutePath,
-        layers.layers.mg.absolutePath,
-        layers.layers.bg.absolutePath,
-      ],
+      artifactPaths: layerPaths,
     });
     expect(verify.ok).toBe(true);
   });

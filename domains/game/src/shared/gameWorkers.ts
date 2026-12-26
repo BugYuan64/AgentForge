@@ -22,6 +22,8 @@ export const GameWorkerTaskSpecSchema = z.object({
   targetPath: z.string().min(1),
   objective: z.string().min(1),
   contextFiles: z.record(z.string(), z.string()).default({}),
+  styleSkills: z.array(z.string().min(1)).max(6).optional(),
+  userStyleNotes: z.string().max(1500).optional(),
   timeoutSec: z.number().int().min(10).max(900).optional(),
 });
 export type GameWorkerTaskSpec = z.infer<typeof GameWorkerTaskSpecSchema>;
@@ -121,8 +123,12 @@ export async function dispatchGameWorkerBatch(input: {
 
   const batchTasks: WorkerBatchTaskInput[] = normalizedTasks.map(({ task, normalizedPath }) => {
     const outputName = path.posix.basename(normalizedPath);
+    const instanceSkill =
+      task.role === "game_scene_coder" ? "game-scene-shader" : "game-gdscript-logic";
     return {
       id: task.id,
+      roleInstance: task.role,
+      userStyleNotes: task.userStyleNotes,
       agentsMd: [
         `# Game Worker Charter (${task.role}, Zero-MCP)`,
         "Read TASK_BRIEF.md, staged context/, and designated skills under skills/.",
@@ -135,7 +141,10 @@ export async function dispatchGameWorkerBatch(input: {
         manifestSummary: input.manifestSummary,
       }),
       contextFiles: task.contextFiles,
-      designatedSkills: ["game-godot-4"],
+      designatedSkills: [instanceSkill, "game-godot-4"],
+      styleSkills: task.styleSkills,
+      autoMatchStyles: task.styleSkills === undefined,
+      toolDriverIds: ["godot"],
       skillSearchRoots: ["domains/game/skills/domain", "domains/game/skills/styles", "host/skills"],
       timeoutSec: task.timeoutSec ?? 240,
       metadata: {
@@ -156,6 +165,7 @@ export async function dispatchGameWorkerBatch(input: {
     allocationOverride: input.allocationOverride,
     maxConcurrencyOverride: input.maxConcurrencyOverride,
     requireWorkersEnabled: input.requireWorkersEnabled !== false,
+    maxRepairAttempts: 1,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
     cleanupWorkerDir: true,
@@ -171,6 +181,7 @@ export async function dispatchGameWorkerBatch(input: {
           return {
             ok: false,
             blockingIssues: ["Worker produced no output file or text."],
+            repairPromptHint: `Write valid Godot 4.x content directly to output/${outputName}.`,
           };
         }
         const validation = validateGamePatchFiles([{ relativePath: normalizedPath, content }]);
@@ -180,6 +191,7 @@ export async function dispatchGameWorkerBatch(input: {
             blockingIssues: validation.blockingIssues.map(
               (issue) => `[${issue.code}] ${issue.message}`,
             ),
+            repairPromptHint: `Fix all sandbox/syntax issues above and rewrite output/${outputName}.`,
           };
         }
         return {

@@ -63,7 +63,10 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
     const mediaDomainSkills = config.skills.filter((skill) =>
       skill.path.startsWith("domains/video/skills/domain/"),
     );
-    expect(mediaDomainSkills).toHaveLength(17);
+    expect(mediaDomainSkills).toHaveLength(19);
+    expect(mediaDomainSkills.map((s) => s.id)).toEqual(
+      expect.arrayContaining(["video-story-architecture", "procedural-world-craft"]),
+    );
 
     const godotTemplates = config.gameTools.find((tool) => tool.id === "godot-export-templates");
     expect(godotTemplates?.enabled).toBe(false);

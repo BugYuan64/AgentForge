@@ -3,8 +3,8 @@ name: 3d-sculta-showcase
 description: Combine external headless 3D modeling tools (Sculta MCP/CLI & Blender .glb models, .hdr HDRI environments, and .svg blueprints) with VideoCreator's upgraded Remotion Three.js `model_3d_showcase` shot and WebGL camera/animation rig.
 domain: modeling
 kind: workflow
-targetRoles: [director, worker]
-loadPolicy: on_demand
+targetRoles: [worker:modeling_sculta_coder]
+loadPolicy: auto_on_domain_task
 ---
 
 # 3D Hard-Surface & Blueprint Showcase Skill (Sculta + HDRI + Animation)

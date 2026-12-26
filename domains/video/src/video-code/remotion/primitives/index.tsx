@@ -205,15 +205,6 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
     example: '<AtmosphericParticles preset="embers" count={38} seed={7} />',
   },
   {
-    name: "ParallaxStage",
-    kind: "component",
-    summary: "Apply a shared camera move at different strengths across three depth planes.",
-    propsHint:
-      "background?, midground?, foreground?, panX?, panY?, zoom?, depthFactors?, durationInFrames?",
-    example:
-      '<ParallaxStage background={<AmbientBackdrop theme={theme} />} foreground={<KineticText lines={["Depth"]} />} panX={[0, 36]} />',
-  },
-  {
     name: "ProceduralBorderFrame",
     kind: "component",
     summary: "Fade in a mosaic, manuscript, letterbox, or editorial frame around the stage.",
@@ -229,16 +220,6 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
     propsHint:
       "enabled?, beatFrames?, zoomPunch?, flashOpacity?, rgbSplitPx?, shakePx?, useAudioEnergy?, accentColor?, children",
     example: "<BeatImpactStack zoomPunch={0.07} rgbSplitPx={8}><VideoClip /></BeatImpactStack>",
-  },
-  {
-    name: "LayeredParallaxScene",
-    kind: "component",
-    summary:
-      "2.5D three-plane depth scene with parallax multipliers, dynamic rack-focus blur, and screen-blended rim glow.",
-    propsHint:
-      "background?, midground?, foreground?, panX?, panY?, zoom?, focusDepth?, maxBlurPx?, rimGlowColor?, rimGlowOpacity?",
-    example:
-      "<LayeredParallaxScene background={bg} midground={mg} foreground={fg} focusDepth={[0, 1]} />",
   },
   {
     name: "WebGLShaderLayer",
@@ -264,6 +245,31 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
       "Cohesive cross-shot finishing layer blending animated grain, vignette, halation, and tint (film_warm, cinema_noir, dreamy_halation, neon_cyber, papercraft_grain).",
     propsHint: "preset?, intensity?",
     example: '<UnifiedLookLayer preset="film_warm" intensity={0.65} />',
+  },
+  {
+    name: "LayeredDepthCanvas",
+    kind: "component",
+    summary:
+      "Pure procedural Canvas 2D multi-depth stage with genuine inter-layer occlusion, local radial point-light attenuation, and cached surface textures.",
+    propsHint:
+      "layers, cameraX?, cameraY?, zoom?, lightSource?, textureOverlay?, textureIntensity?",
+    example: '<LayeredDepthCanvas layers={layers} textureOverlay="paper_grain" />',
+  },
+  {
+    name: "ProceduralCamera2D",
+    kind: "component",
+    summary:
+      "Deterministic 2D world-space camera transform with pan, zoom, rotation, focus origin, and subtle shake.",
+    propsHint: "panX?, panY?, zoom?, rotateDeg?, focusX?, focusY?, shakeAmplitude?, children",
+    example: "<ProceduralCamera2D zoom={[1, 1.08]} panX={[-24, 24]}>{scene}</ProceduralCamera2D>",
+  },
+  {
+    name: "MorphPath2D",
+    kind: "component",
+    summary:
+      "Continuous SVG path morphing via @remotion/paths interpolatePath for seamless cross-motif match-cuts.",
+    propsHint: "paths, progress?, viewBox?, strokeColor?, fillColor?, strokeWidth?, glowColor?",
+    example: '<MorphPath2D paths={[pathA, pathB]} strokeColor="#f4c95d" />',
   },
   {
     name: "useShotPhases",
@@ -1770,56 +1776,6 @@ export function AtmosphericParticles({
   );
 }
 
-export interface ParallaxStageProps {
-  background?: ReactNode;
-  midground?: ReactNode;
-  foreground?: ReactNode;
-  panX?: [number, number];
-  panY?: [number, number];
-  zoom?: [number, number];
-  depthFactors?: [number, number, number];
-  durationInFrames?: number;
-}
-
-export function ParallaxStage({
-  background,
-  midground,
-  foreground,
-  panX = [0, 0],
-  panY = [0, 0],
-  zoom = [1, 1],
-  depthFactors = [0.35, 0.7, 1],
-  durationInFrames,
-}: ParallaxStageProps) {
-  const frame = useCurrentFrame();
-  const { durationInFrames: sequenceDuration } = useVideoConfig();
-  const progress = Easing.inOut(Easing.cubic)(
-    clamp01(frame / Math.max(1, (durationInFrames ?? sequenceDuration) - 1)),
-  );
-  const interpolatePair = ([start, end]: [number, number]) => start + (end - start) * progress;
-  const x = interpolatePair(panX);
-  const y = interpolatePair(panY);
-  const magnification = interpolatePair(zoom) - 1;
-  return (
-    <AbsoluteFill style={{ overflow: "hidden" }}>
-      {[background, midground, foreground].map((plane, index) => {
-        if (plane == null) return null;
-        const depth = depthFactors[index]!;
-        return (
-          <AbsoluteFill
-            key={index}
-            style={{
-              transform: `translate(${x * depth}px, ${y * depth}px) scale(${1 + magnification * depth})`,
-            }}
-          >
-            {plane}
-          </AbsoluteFill>
-        );
-      })}
-    </AbsoluteFill>
-  );
-}
-
 export interface ProceduralBorderFrameProps {
   style?: "mosaic_gold" | "manuscript" | "cinema_letterbox" | "editorial_rule";
   accentColor?: string;
@@ -1884,8 +1840,6 @@ export {
   type BeatImpactStackProps,
   KineticLyricStage,
   type KineticLyricStageProps,
-  LayeredParallaxScene,
-  type LayeredParallaxSceneProps,
   MV_BUILTIN_SHADERS,
   type MvBuiltinShaderId,
   UnifiedLookLayer,
@@ -1919,3 +1873,24 @@ export {
   type ShotPhaseState,
   useShotPhases,
 } from "./proceduralMotion.js";
+export {
+  createProceduralTexturePattern,
+  type DepthCanvasLayerSpec,
+  type DrawParticleGlyphsOptions,
+  drawParticleGlyphs,
+  drawProceduralTransitionMask,
+  type GlyphParticlePoint,
+  LayeredDepthCanvas,
+  type LayeredDepthCanvasProps,
+  type LayeredDepthEnv,
+  MorphPath2D,
+  type MorphPath2DProps,
+  ProceduralCamera2D,
+  type ProceduralCamera2DProps,
+  type ProceduralTextureKind,
+  type ProceduralTextureOptions,
+  type ProceduralTransitionMaskKind,
+  type ProceduralTransitionMaskOptions,
+  type SampleGlyphParticlesOptions,
+  sampleGlyphParticles,
+} from "./proceduralTheater.js";

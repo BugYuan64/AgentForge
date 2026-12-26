@@ -300,9 +300,71 @@ export interface CodeAnimationVitalityReport {
   summary: string;
 }
 
-const SLIDESHOW_PATTERN = /\b(?:PlateMotionStage|CodeMvPlateStage|LayeredParallaxScene)\b|<Img\b/;
+const SLIDESHOW_PATTERN =
+  /\b(?:PlateMotionStage|CodeMvPlateStage|LayeredParallaxScene|ParallaxStage)\b|<Img\b/;
 const PROCEDURAL_SIGNAL_PATTERN =
   /\b(?:useShotPhases|BeatChoreographyStage|GenerativeWorldShader|ProceduralCanvasStage|MorphingVectorStage|Procedural3DStage|EditorialKineticStage|WebGLShaderLayer|ThreeCanvas|SvgPathDraw|KineticLyricStage|KineticText|OrbitDiagram|MetricCompareBar|TimelineTrack|RuleMatrixCard|useAudioEnergy)\b|<canvas\b/;
+const SHARED_SHOT_IMPORT_PATTERN = /\b(?:from\s*|import\s*(?:\(\s*)?)["']\.\/_shared\//;
+const PROCEDURAL_CRAFT_PATTERN =
+  /<canvas\b|\bgetContext\s*\(\s*["']2d["']|\bwebgl2?\b|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D)\b/;
+
+function readCustomShotSource(projectDir: string, shotId: string, customFile?: string) {
+  const shotPath = resolveContainedPath(projectDir, customFile ?? `shots/${shotId}.tsx`);
+  try {
+    return fs.readFileSync(shotPath, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+function hasProceduralCraft(source: string): boolean {
+  if (SHARED_SHOT_IMPORT_PATTERN.test(source) || PROCEDURAL_CRAFT_PATTERN.test(source)) {
+    return true;
+  }
+  return [...source.matchAll(/<svg\b[\s\S]*?<\/svg>/g)].some(
+    ([svg]) =>
+      (svg.match(/<(?:path|rect|circle|ellipse|line|polygon|polyline)\b/g)?.length ?? 0) >= 3,
+  );
+}
+
+export interface ProceduralCraftDensityReport {
+  totalCustomShots: number;
+  craftedShots: number;
+  sparseShotIds: string[];
+  passed: boolean;
+  summary: string;
+}
+
+export function evaluateProceduralCraftDensity(
+  projectDir: string,
+  storyboard: Storyboard,
+): ProceduralCraftDensityReport | undefined {
+  if (storyboard.productionTrack !== "code_motion") return undefined;
+  const customShots = storyboard.shots.filter((shot) => shot.kind === "custom");
+  if (customShots.length === 0) return undefined;
+
+  let craftedShots = 0;
+  const sparseShotIds: string[] = [];
+  for (const shot of customShots) {
+    const source = readCustomShotSource(projectDir, shot.id, shot.customFile);
+    if (source === undefined) continue;
+    if (hasProceduralCraft(source)) {
+      craftedShots += 1;
+    } else {
+      sparseShotIds.push(shot.id);
+    }
+  }
+  const totalCustomShots = craftedShots + sparseShotIds.length;
+  if (totalCustomShots === 0) return undefined;
+  const passed = sparseShotIds.length * 2 < totalCustomShots;
+  return {
+    totalCustomShots,
+    craftedShots,
+    sparseShotIds,
+    passed,
+    summary: `${craftedShots}/${totalCustomShots} custom shots render substantive procedural/shared-world visuals`,
+  };
+}
 
 export function evaluateCodeAnimationVitality(
   projectDir: string,
@@ -311,18 +373,13 @@ export function evaluateCodeAnimationVitality(
   const shots = storyboard.shots;
   if (shots.length === 0) return undefined;
   const diffusionCount = shots.filter((s) => s.visualDriver?.startsWith("diffusion_")).length;
-  if (
-    storyboard.productionTrack === "diffusion_cinema" ||
-    storyboard.productionTrack === "hybrid_plate"
-  ) {
-    return undefined;
-  }
+  if (storyboard.productionTrack === "diffusion_cinema") return undefined;
+  const explicitCodeMotion = storyboard.productionTrack === "code_motion";
   const codeCount = shots.filter(
     (s) => s.visualDriver === "code_only" || s.visualDriver === "code_motion",
   ).length;
   const isCodeProject =
-    storyboard.productionTrack === "code_motion" ||
-    (diffusionCount === 0 && codeCount >= Math.ceil(shots.length * 0.5));
+    explicitCodeMotion || (diffusionCount === 0 && codeCount >= Math.ceil(shots.length * 0.5));
   if (!isCodeProject) return undefined;
 
   let sharedBundle = "";
@@ -343,24 +400,14 @@ export function evaluateCodeAnimationVitality(
   const flaggedShotIds: string[] = [];
 
   for (const shot of shots) {
-    if (shot.visualDriver === "plate_animated") {
-      plateSlideshowShots += 1;
-      flaggedShotIds.push(shot.id);
-      continue;
-    }
     if (shot.kind === "template") {
       if (shot.componentId === "video_clip") continue;
       proceduralAnimatedShots += 1;
       continue;
     }
-    const shotPath = resolveContainedPath(projectDir, shot.customFile);
-    let source = "";
-    try {
-      source = fs.readFileSync(shotPath, "utf8");
-    } catch {
-      continue;
-    }
-    const usesShared = /from\s+["']\.\/_shared\//.test(source);
+    const source = readCustomShotSource(projectDir, shot.id, shot.customFile);
+    if (source === undefined) continue;
+    const usesShared = SHARED_SHOT_IMPORT_PATTERN.test(source);
     const combined = usesShared ? `${source}\n${sharedBundle}` : source;
     const hasProcedural =
       PROCEDURAL_SIGNAL_PATTERN.test(source) ||
@@ -369,7 +416,7 @@ export function evaluateCodeAnimationVitality(
         /\b(?:GenerativeWorldShader|ProceduralCanvasStage|MorphingVectorStage|Procedural3DStage|EditorialKineticStage|useShotPhases)\b/.test(
           combined,
         ));
-    const looksSlideshow = SLIDESHOW_PATTERN.test(source) && !hasProcedural;
+    const looksSlideshow = SLIDESHOW_PATTERN.test(source) && (explicitCodeMotion || !hasProcedural);
     if (looksSlideshow) {
       plateSlideshowShots += 1;
       flaggedShotIds.push(shot.id);
@@ -380,7 +427,7 @@ export function evaluateCodeAnimationVitality(
 
   const totalShots = shots.length;
   const slideshowRatio = Number((plateSlideshowShots / Math.max(1, totalShots)).toFixed(3));
-  const passed = slideshowRatio <= 0.3;
+  const passed = explicitCodeMotion ? plateSlideshowShots === 0 : slideshowRatio <= 0.3;
   const summary = `${proceduralAnimatedShots}/${totalShots} procedural animated shots, ${plateSlideshowShots}/${totalShots} plate-slideshow shots (${(slideshowRatio * 100).toFixed(0)}%)`;
   return {
     totalShots,
@@ -424,9 +471,7 @@ export function classifyShotMotionRisk(shot: Shot): {
   }
   if (
     (shot.impactProfile?.energy ?? 0) >= 4 &&
-    (score > 0 ||
-      shot.visualDriver === "plate_animated" ||
-      shot.visualDriver === "diffusion_full_ref")
+    (score > 0 || shot.visualDriver === "diffusion_full_ref")
   ) {
     reasons.push("high_impact_energy");
     score += 1;
@@ -1343,16 +1388,34 @@ export class QcVerifier {
 
     const codeVitality = evaluateCodeAnimationVitality(projectDir, storyboard);
     if (codeVitality) {
+      const explicitCodeMotion = storyboard.productionTrack === "code_motion";
       addCheck(
         "code_animation_vitality",
         "Code animation vitality",
         codeVitality.passed,
-        "≤ 30% plate-slideshow shots in code_motion project",
+        explicitCodeMotion
+          ? "0% 2.5D/plate-slideshow shots in code_motion project"
+          : "≤ 30% plate-slideshow shots in code project",
         codeVitality.summary,
         codeVitality.passed
           ? "Code shots use genuine procedural animation craft"
-          : `Potential slideshow degeneration on shots [${codeVitality.flaggedShotIds.join(", ")}]; author genuine procedural motion via GenerativeWorldShader / ProceduralCanvasStage / MorphingVectorStage / Procedural3DStage / EditorialKineticStage / useShotPhases`,
-        "warning",
+          : `2.5D/static-image slideshow detected on shots [${codeVitality.flaggedShotIds.join(", ")}]; author pure procedural rendering via shared world modules + LayeredDepthCanvas / ProceduralCamera2D / GenerativeWorldShader / ProceduralCanvasStage / MorphingVectorStage / Procedural3DStage / EditorialKineticStage`,
+        explicitCodeMotion ? "blocking" : "warning",
+      );
+    }
+
+    const craftDensity = evaluateProceduralCraftDensity(projectDir, storyboard);
+    if (craftDensity) {
+      addCheck(
+        "procedural_craft_density",
+        "Procedural craft density",
+        craftDensity.passed,
+        "> 50% custom shots use shared world modules or multi-layer Canvas/WebGL/3D/SVG craft",
+        craftDensity.summary,
+        craftDensity.passed
+          ? "Custom code shots demonstrate substantive procedural visual craft"
+          : `Sparse non-procedural stub(s) detected on shots [${craftDensity.sparseShotIds.join(", ")}]; avoid bare gradient/text cards`,
+        storyboard.storyBlueprint ? "blocking" : "warning",
       );
     }
 

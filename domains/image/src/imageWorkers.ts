@@ -153,6 +153,8 @@ export async function dispatchImageTemplateWorkerBatch(input: {
     const height = task.height ?? project.height;
     return {
       id: task.id,
+      roleInstance: "image_template_coder",
+      userStyleNotes: task.userStyleNotes,
       agentsMd: [
         "# Image Template Coder Charter (Zero-MCP)",
         "Read TASK_BRIEF.md, staged context/, and designated skills under skills/.",
@@ -162,7 +164,9 @@ export async function dispatchImageTemplateWorkerBatch(input: {
       brief: buildTemplateWorkerBrief({ task, width, height, projectTitle: project.title }),
       contextFiles: task.contextFiles,
       attachments: task.attachments,
-      designatedSkills: ["image-precision-render", ...(task.styleSkills ?? [])],
+      designatedSkills: ["image-precision-render"],
+      styleSkills: task.styleSkills,
+      autoMatchStyles: task.styleSkills === undefined,
       skillSearchRoots: [
         "domains/image/skills/domain",
         "domains/image/skills/styles",
@@ -182,10 +186,12 @@ export async function dispatchImageTemplateWorkerBatch(input: {
     allocationOverride: input.allocationOverride,
     maxConcurrencyOverride: input.maxConcurrency,
     requireWorkersEnabled: input.requireWorkersEnabled ?? false,
+    maxRepairAttempts: 1,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
     cleanupWorkerDir: !input.stageOnDryRun,
     dryRun: input.dryRun,
+    stageOnDryRun: input.stageOnDryRun,
     tasks: batchTasks,
     validator: {
       validate({ outputDir, rawText }) {
@@ -194,7 +200,12 @@ export async function dispatchImageTemplateWorkerBatch(input: {
         const html = extractHtmlDocument(raw);
         const blockingIssues = validateSelfContainedHtml(html);
         if (blockingIssues.length > 0) {
-          return { ok: false, blockingIssues };
+          return {
+            ok: false,
+            blockingIssues,
+            repairPromptHint:
+              "Rewrite output/template.html as valid self-contained HTML/CSS/SVG with zero external network <script> or <link> URLs.",
+          };
         }
         return { ok: true, artifact: { html }, blockingIssues: [] };
       },
