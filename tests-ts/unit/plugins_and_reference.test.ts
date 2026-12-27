@@ -75,9 +75,12 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
     expect(defaults.mode).toBe("headless_pluggable");
     expect(defaults.workers.enabled).toBe(false);
     expect(defaults.imageProviders.every((p) => p.optional === true)).toBe(true);
+    expect(defaults.imageProviders.some((p) => p.id === "muse-image" && p.isDefault === true)).toBe(
+      true,
+    );
     expect(
       defaults.imageProviders.some(
-        (p) => p.id === "external-brain-image-gen" && p.isDefault === true,
+        (p) => p.id === "external-brain-image-gen" && p.enabled === true && p.isDefault === false,
       ),
     ).toBe(true);
     expect(defaults.imageProviders.find((p) => p.id === "comfyui-mcp")).toMatchObject({

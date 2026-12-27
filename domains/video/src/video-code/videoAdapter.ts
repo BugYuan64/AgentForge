@@ -50,6 +50,7 @@ import {
   ProjectIdSchema,
   PromptBlueprintInputSchema,
   type QcReport,
+  ReferenceImageGenerationOptionsSchema,
   type ReferenceImageInput,
   ReferenceImageInputSchema,
   ReferenceImageRoleSchema,
@@ -1247,8 +1248,9 @@ export class VideoDomainAdapter implements DomainAdapter {
         model: z.string().min(1).max(120).optional(),
         seed: z.number().int().optional(),
         notes: z.string().max(600).optional(),
-        width: z.number().int().min(256).max(3840).optional(),
-        height: z.number().int().min(256).max(3840).optional(),
+        width: z.number().int().min(256).max(16384).optional(),
+        height: z.number().int().min(256).max(16384).optional(),
+        ...ReferenceImageGenerationOptionsSchema.shape,
         referenceImages: z.array(ReferenceImageInputSchema).max(8).optional(),
         inheritStyleBible: z.boolean().optional(),
         inheritProjectReferences: z.boolean().optional(),
@@ -1433,7 +1435,8 @@ export class VideoDomainAdapter implements DomainAdapter {
         shotId: bindClipShotIdSchema,
         assetId: assetIdSchema.optional(),
         title: z.string().min(1).max(100).optional(),
-        durationInFrames: z.number().int().min(15).max(3600).optional(),
+        durationInFrames: z.number().int().min(6).max(3600).optional(),
+        preserveShotTiming: z.boolean().optional(),
         props: z.record(z.string(), z.unknown()).optional(),
         normalizeStream: z.boolean().default(false),
         skipStrictProbe: z.boolean().default(false),
@@ -1533,11 +1536,32 @@ export class VideoDomainAdapter implements DomainAdapter {
     const assetId = params.assetId ?? `clip-${effectiveSha256.slice(0, 20)}`;
     const probedFrames =
       probed && probed.durationSec > 0
-        ? Math.min(3600, Math.max(15, Math.round(probed.durationSec * fps)))
+        ? Math.min(3600, Math.max(6, Math.round(probed.durationSec * fps)))
         : undefined;
     const durationInFrames =
-      params.durationInFrames ?? probedFrames ?? existing?.durationInFrames ?? fps * 3;
+      params.durationInFrames ??
+      (existing && params.preserveShotTiming !== false
+        ? existing.durationInFrames
+        : (probedFrames ?? existing?.durationInFrames ?? fps * 3));
     const title = params.title ?? existing?.title ?? "Bound video clip";
+    const existingClipProps =
+      existing?.kind === "template" && existing.componentId === "video_clip"
+        ? existing.props
+        : undefined;
+    const existingPropsTitle = existingClipProps?.title;
+    const propsTitle =
+      params.props?.title !== undefined
+        ? params.props.title
+        : params.title !== undefined || !existingClipProps
+          ? title
+          : existingPropsTitle;
+    const existingTrimStartSec = existingClipProps?.trimStartSec;
+    const resetTrimStart =
+      params.props?.trimStartSec === undefined &&
+      probed &&
+      probed.durationSec > 0 &&
+      typeof existingTrimStartSec === "number" &&
+      existingTrimStartSec >= probed.durationSec - 0.1;
     const shot: Shot =
       existing?.kind === "custom"
         ? {
@@ -1558,14 +1582,13 @@ export class VideoDomainAdapter implements DomainAdapter {
             componentId: "video_clip",
             durationInFrames,
             props: VideoClipPropsSchema.parse({
-              ...(existing?.kind === "template" && existing.componentId === "video_clip"
-                ? existing.props
-                : {}),
-              title,
+              ...existingClipProps,
               ...(probed && probed.durationSec > 0
                 ? { sourceDurationSec: probed.durationSec }
                 : {}),
               ...params.props,
+              title: propsTitle,
+              ...(resetTrimStart ? { trimStartSec: 0 } : {}),
               videoAssetId: assetId,
             }),
           });

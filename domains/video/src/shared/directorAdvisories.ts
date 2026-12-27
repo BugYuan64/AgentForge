@@ -32,6 +32,10 @@ export interface DirectorAdvisory {
     | "thin_scene_detail"
     | "flat_color_script"
     | "monotonous_camera_angle"
+    | "missing_closeup_inserts"
+    | "missing_short_insert_cadence"
+    | "single_scene_monotony"
+    | "monotonous_camera_move"
     | "flat_energy_curve"
     | "diffusion_duration_out_of_provider_range"
     | "diffusion_missing_required_anchor"
@@ -42,6 +46,29 @@ export interface DirectorAdvisory {
   shotIds: string[];
   message: string;
   suggestedFix: string;
+}
+
+export interface LongFormShotVarietyMetrics {
+  totalDurationSec: number;
+  shotCount: number;
+  closeupCount: number;
+  closeupRatio: number;
+  distinctScales: number;
+  distinctAngles: number;
+  nonEyeLevelAngleCount: number;
+  dominantAngleRatio: number;
+  distinctScenes: number;
+  longHoldCount: number;
+  shortInsertCount: number;
+}
+
+export interface LongFormShotVarietyGateResult {
+  ok: boolean;
+  exempted: boolean;
+  blockingIssues: string[];
+  warnings: string[];
+  repairPromptHint?: string;
+  metrics: LongFormShotVarietyMetrics;
 }
 
 const storyBlueprintCategories = new Set(["narrative_story", "cinematic_short", "music_video"]);
@@ -59,6 +86,14 @@ const latinCharacter = /\p{Script=Latin}/u;
 const latinWord = /\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*/gu;
 const closeScales = new Set(["closeup", "extreme_closeup"]);
 const wideScales = new Set(["wide", "extreme_wide"]);
+const closeupFix =
+  "Add explicit CU/ECU shots with shotScale='closeup' or 'extreme_closeup', or use shotRole='detail_insert' or 'reaction_closeup'.";
+const cadenceFix =
+  "Interleave 0.6–2.5s scene, detail, close-up, or camera inserts between long holds. Aim for 1.0–2.4s inserts and holds of at least 4.0s.";
+const sceneFix =
+  "Intercut distinct sceneGroup/place environments, such as the main scene, a memory, an interior, or a tabletop scene.";
+const cameraMoveFix =
+  "Alternate static holds with motivated push, dolly, pan, orbit, or crane moves.";
 const isDiffusionShot = (shot: Shot) => Boolean(shot.visualDriver?.startsWith("diffusion_"));
 const isCodeMotionShot = (shot: Shot, storyboard: Storyboard) =>
   shot.visualDriver === "code_only" ||
@@ -116,6 +151,10 @@ function effectiveCameraAngle(shot: Shot) {
   return shot.cameraDirection?.cameraAngle ?? shot.cameraAngle;
 }
 
+function effectiveCameraMove(shot: Shot) {
+  return shot.cameraDirection?.cameraMove ?? shot.cameraMove;
+}
+
 function* consecutiveRuns(shots: Shot[], getValue: (shot: Shot) => string | undefined) {
   for (let start = 0; start < shots.length; ) {
     const value = getValue(shots[start]!);
@@ -128,6 +167,157 @@ function* consecutiveRuns(shots: Shot[], getValue: (shot: Shot) => string | unde
 
 function normalizeLabel(value?: string): string {
   return value?.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase() ?? "";
+}
+
+function measureShotVariety(
+  storyboard: Storyboard,
+  timeline: ReturnType<typeof computeShotTimeline>,
+) {
+  const { shots } = storyboard;
+  const fps = Math.max(1, storyboard.fps || 30);
+  const last = timeline[timeline.length - 1];
+  const totalDurationSec = last ? (last.startFrame + last.shot.durationInFrames) / fps : 0;
+  const scales = new Set<string>();
+  const angleCounts = new Map<string, number>();
+  const scenes = new Set<string>();
+  let closeupCount = 0;
+  let definedAngles = 0;
+  let longHoldCount = 0;
+  let shortInsertCount = 0;
+  const durations: number[] = [];
+
+  for (const shot of shots) {
+    const scale = effectiveShotScale(shot);
+    if (scale) scales.add(scale);
+    if (
+      (scale && closeScales.has(scale)) ||
+      shot.shotRole === "detail_insert" ||
+      shot.shotRole === "reaction_closeup"
+    ) {
+      closeupCount++;
+    }
+    const angle = effectiveCameraAngle(shot);
+    if (angle) {
+      angleCounts.set(angle, (angleCounts.get(angle) ?? 0) + 1);
+      definedAngles++;
+    }
+    const scene = normalizeLabel(shot.sceneGroup || shot.place);
+    if (scene) scenes.add(scene);
+    const duration = shot.durationInFrames / fps;
+    durations.push(duration);
+    if (duration >= 4) longHoldCount++;
+    if (duration <= 2.5) shortInsertCount++;
+  }
+
+  const metrics: LongFormShotVarietyMetrics = {
+    totalDurationSec,
+    shotCount: shots.length,
+    closeupCount,
+    closeupRatio: shots.length ? closeupCount / shots.length : 0,
+    distinctScales: scales.size,
+    distinctAngles: angleCounts.size,
+    nonEyeLevelAngleCount: definedAngles - (angleCounts.get("eye_level") ?? 0),
+    dominantAngleRatio: definedAngles ? Math.max(...angleCounts.values()) / definedAngles : 0,
+    distinctScenes: scenes.size,
+    longHoldCount,
+    shortInsertCount,
+  };
+  return { metrics, definedAngles, durations };
+}
+
+function measureCameraMoves(shots: Shot[]) {
+  const moveCounts = new Map<string, number>();
+  let definedMoves = 0;
+  let maxRun = 0;
+  let dominantCount = 0;
+  for (const { start, end, value } of consecutiveRuns(shots, effectiveCameraMove)) {
+    const length = end - start;
+    const count = (moveCounts.get(value) ?? 0) + length;
+    moveCounts.set(value, count);
+    definedMoves += length;
+    maxRun = Math.max(maxRun, length);
+    dominantCount = Math.max(dominantCount, count);
+  }
+  return {
+    definedMoves,
+    distinctMoves: moveCounts.size,
+    repetitive: maxRun >= 4 || (definedMoves > 0 && dominantCount / definedMoves >= 0.8),
+  };
+}
+
+export function evaluateLongFormShotVarietyGate(
+  storyboard: Storyboard,
+): LongFormShotVarietyGateResult {
+  const { shots } = storyboard;
+  const { metrics, definedAngles, durations } = measureShotVariety(
+    storyboard,
+    computeShotTimeline(storyboard),
+  );
+  const {
+    totalDurationSec,
+    closeupCount,
+    distinctAngles,
+    nonEyeLevelAngleCount,
+    dominantAngleRatio,
+    distinctScenes,
+    longHoldCount,
+    shortInsertCount,
+  } = metrics;
+  const blockingIssues: string[] = [];
+  const warnings: string[] = [];
+  if (storyboard.singleViewStyle === true || totalDurationSec <= 15 || shots.length < 4) {
+    return { ok: true, exempted: true, blockingIssues, warnings, metrics };
+  }
+
+  const requiredInserts = totalDurationSec > 30 && shots.length >= 6 ? 2 : 1;
+  if (closeupCount < requiredInserts) {
+    blockingIssues.push(
+      `Use at least ${requiredInserts} close-up or detail insert shots. ${closeupFix}`,
+    );
+  }
+
+  const requiredAngles = requiredInserts + 1;
+  if (
+    distinctAngles < requiredAngles ||
+    nonEyeLevelAngleCount === 0 ||
+    (definedAngles >= 4 && dominantAngleRatio >= 0.75)
+  ) {
+    blockingIssues.push(
+      `Use at least ${requiredAngles} distinct camera angles and vary non-eye-level perspectives such as low_angle, high_angle, birds_eye, top_down, first_person_pov, back_silhouette, over_shoulder, worms_eye, and dutch. Keep any single angle below 75% when at least four shots specify an angle.`,
+    );
+  }
+
+  if (longHoldCount > 0 && shortInsertCount < requiredInserts) {
+    blockingIssues.push(`Use at least ${requiredInserts} short inserts. ${cadenceFix}`);
+  }
+  if (totalDurationSec > 25 && longHoldCount === 0) {
+    const maxShotSec = Math.max(...durations);
+    const minShotSec = Math.min(...durations);
+    if (maxShotSec <= 2.5) {
+      const issues = minShotSec > 0 && maxShotSec / minShotSec < 1.5 ? blockingIssues : warnings;
+      issues.push("Add at least one emotional anchor hold of 4.0s or longer.");
+    }
+  }
+
+  const requiredScenes = totalDurationSec > 45 && shots.length >= 8 ? 3 : 2;
+  if (narrativeCategories.has(storyboard.category) && distinctScenes < requiredScenes) {
+    blockingIssues.push(`Use at least ${requiredScenes} distinct scenes. ${sceneFix}`);
+  }
+
+  const { definedMoves, distinctMoves, repetitive } = measureCameraMoves(shots);
+  if (definedMoves >= 5 && repetitive) {
+    const issues = distinctMoves === 1 && shots.length >= 6 ? blockingIssues : warnings;
+    issues.push(`Camera moves repeat across the sequence. ${cameraMoveFix}`);
+  }
+
+  return {
+    ok: blockingIssues.length === 0,
+    exempted: false,
+    blockingIssues,
+    warnings,
+    ...(blockingIssues.length > 0 ? { repairPromptHint: blockingIssues.join(" ") } : {}),
+    metrics,
+  };
 }
 
 function isZoomCut(previous: Shot, shot: Shot): boolean {
@@ -805,8 +995,57 @@ export function analyzeStoryboardDirection(
     });
   }
 
+  if (shots.length >= 6 && !storyboard.singleViewStyle) {
+    const { metrics } = measureShotVariety(storyboard, timeline);
+    const { totalDurationSec, closeupCount, distinctScenes, longHoldCount, shortInsertCount } =
+      metrics;
+    if (totalDurationSec > 15) {
+      const requiredInserts = totalDurationSec > 30 ? 2 : 1;
+      if (closeupCount < requiredInserts) {
+        advisories.push({
+          code: "missing_closeup_inserts",
+          severity: "warning",
+          shotIds,
+          message: `Found ${closeupCount} close-up or detail insert shots. Use at least ${requiredInserts}.`,
+          suggestedFix: closeupFix,
+        });
+      }
+      if (longHoldCount > 0 && shortInsertCount < requiredInserts) {
+        advisories.push({
+          code: "missing_short_insert_cadence",
+          severity: "warning",
+          shotIds,
+          message: `Found ${shortInsertCount} short inserts alongside long holds. Use at least ${requiredInserts}.`,
+          suggestedFix: cadenceFix,
+        });
+      }
+      if (narrative && distinctScenes < 2) {
+        advisories.push({
+          code: "single_scene_monotony",
+          severity: "warning",
+          shotIds,
+          message: "The narrative uses fewer than two distinct scene environments.",
+          suggestedFix: sceneFix,
+        });
+      }
+    }
+  }
+
+  if (shots.length >= 5) {
+    const { definedMoves, repetitive } = measureCameraMoves(shots);
+    if (definedMoves >= 4 && repetitive) {
+      advisories.push({
+        code: "monotonous_camera_move",
+        severity: "suggestion",
+        shotIds,
+        message: "The same camera move recurs across the sequence.",
+        suggestedFix: cameraMoveFix,
+      });
+    }
+  }
+
   const angleFix =
-    "Vary camera perspectives (eye_level, low_angle, high_angle, over_shoulder, birds_eye, dutch) across cuts.";
+    "Vary camera perspectives (eye_level, low_angle, high_angle, over_shoulder, birds_eye, top_down, first_person_pov, back_silhouette, worms_eye, dutch) across cuts.";
   for (const { start, end, value: angle } of consecutiveRuns(shots, effectiveCameraAngle)) {
     if (end - start >= 3) {
       advisories.push({

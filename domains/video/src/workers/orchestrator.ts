@@ -1099,13 +1099,10 @@ export class PipelineOrchestrator {
 
     const poolWidth = Math.min(
       indexed.length,
-      Math.min(
-        12,
-        Math.max(
-          1,
-          options.maxConcurrency ??
-            (effectiveAllocationSet.length > 0 ? effectiveAllocationSet.length : indexed.length),
-        ),
+      Math.max(
+        1,
+        options.maxConcurrency ??
+          (effectiveAllocationSet.length > 0 ? effectiveAllocationSet.length : indexed.length),
       ),
     );
     let cursor = 0;
@@ -1297,15 +1294,10 @@ export class PipelineOrchestrator {
       options.allocationSet,
       options.maxConcurrency,
     );
-    const cap = Math.min(
-      12,
-      Math.max(
-        1,
-        options.maxConcurrency ??
-          (effectiveAllocationSet.length > 0
-            ? effectiveAllocationSet.length
-            : options.tasks.length),
-      ),
+    const cap = Math.max(
+      1,
+      options.maxConcurrency ??
+        (effectiveAllocationSet.length > 0 ? effectiveAllocationSet.length : options.tasks.length),
     );
     const batchGate = new ExecutorConcurrencyGate();
     const project = this.workspace.loadProject(options.projectId);
@@ -1680,41 +1672,105 @@ export class PipelineOrchestrator {
     const hasParallelTask = tasks.some((t) => isParallelWorkerRole(t.role));
     if (!hasParallelTask) return [];
 
-    const validateAndNormalize = (rawSlots: WorkerAllocationSlot[]): WorkerBatchSlot[] => {
-      const limit =
-        maxConcurrency !== undefined
-          ? Math.max(1, Math.min(12, Math.round(maxConcurrency)))
-          : rawSlots.length;
-      return rawSlots.slice(0, limit).map((raw, idx) => {
-        const parsed = WorkerAllocationSlotSchema.parse({ ...raw, slotIndex: idx });
+    const parallelTaskCount = tasks.filter((t) => isParallelWorkerRole(t.role)).length;
+
+    const isWorkerAdapterEnabled = (adapterId: string): boolean => {
+      if (this.isExecutorDisabled(adapterId)) return false;
+      const workerAdapter = this.pluginRegistry?.roles?.workers?.adapters?.find(
+        (a) => a.executorId === adapterId,
+      );
+      return !(workerAdapter && workerAdapter.enabled === false);
+    };
+
+    const normalizeSlot = (raw: WorkerAllocationSlot, idx: number): WorkerBatchSlot => {
+      const parsed = WorkerAllocationSlotSchema.parse({ ...raw, slotIndex: idx });
+      if (!isWorkerAdapterEnabled(parsed.adapterId)) {
         if (this.isExecutorDisabled(parsed.adapterId)) {
           throw new ResourceDisabledError("roles.workers.allocationSet", parsed.adapterId);
         }
-        const workerAdapter = this.pluginRegistry?.roles?.workers?.adapters?.find(
-          (a) => a.executorId === parsed.adapterId,
-        );
-        if (workerAdapter && workerAdapter.enabled === false) {
-          throw new ResourceDisabledError("roles.workers.adapters", parsed.adapterId);
-        }
-        const def = this.config.executors[parsed.adapterId];
-        return {
-          slotIndex: idx,
-          adapterId: parsed.adapterId,
-          model:
-            normalizeExecutorModel(
-              parsed.model ?? workerAdapter?.currentModel ?? workerAdapter?.model ?? def?.model,
-            ) ?? null,
-          effort: parsed.effort ?? workerAdapter?.currentEffort ?? def?.effort ?? null,
-        };
-      });
+        throw new ResourceDisabledError("roles.workers.adapters", parsed.adapterId);
+      }
+      const workerAdapter = this.pluginRegistry?.roles?.workers?.adapters?.find(
+        (a) => a.executorId === parsed.adapterId,
+      );
+      const def = this.config.executors[parsed.adapterId];
+      return {
+        slotIndex: idx,
+        adapterId: parsed.adapterId,
+        model:
+          normalizeExecutorModel(
+            parsed.model ?? workerAdapter?.currentModel ?? workerAdapter?.model ?? def?.model,
+          ) ?? null,
+        effort: parsed.effort ?? workerAdapter?.currentEffort ?? def?.effort ?? null,
+      };
+    };
+
+    const pickEnabledDefaultSlot = (preferred: WorkerAllocationSlot): WorkerAllocationSlot => {
+      if (isWorkerAdapterEnabled(preferred.adapterId)) return preferred;
+      const fallbackId = this.pluginRegistry?.roles?.workers?.fallback;
+      if (
+        fallbackId &&
+        fallbackId !== "deterministic-local" &&
+        isWorkerAdapterEnabled(fallbackId)
+      ) {
+        return { slotIndex: 0, adapterId: fallbackId };
+      }
+      const enabledAdapter = this.pluginRegistry?.roles?.workers?.adapters?.find(
+        (a) => a.executorId !== "deterministic-local" && isWorkerAdapterEnabled(a.executorId),
+      );
+      if (enabledAdapter) {
+        return { slotIndex: 0, adapterId: enabledAdapter.executorId };
+      }
+      return preferred;
+    };
+
+    const validateAndNormalize = (rawSlots: WorkerAllocationSlot[]): WorkerBatchSlot[] => {
+      const limit =
+        maxConcurrency !== undefined ? Math.max(1, Math.round(maxConcurrency)) : rawSlots.length;
+      return rawSlots.slice(0, limit).map((raw, idx) => normalizeSlot(raw, idx));
     };
 
     if (allocationOverride && allocationOverride.length > 0) {
       return validateAndNormalize(allocationOverride);
     }
-    const configuredLastUsed = this.pluginRegistry?.roles?.workers?.lastUsed?.allocationSet;
+    const lastUsed = this.pluginRegistry?.roles?.workers?.lastUsed;
+    const configuredLastUsed = lastUsed?.allocationSet;
     if (configuredLastUsed && configuredLastUsed.length > 0) {
+      const first = configuredLastUsed[0]!;
+      const homogeneous = configuredLastUsed.every(
+        (s) =>
+          s.adapterId === first.adapterId &&
+          (s.candidateId ?? "") === (first.candidateId ?? "") &&
+          (s.model ?? null) === (first.model ?? null) &&
+          (s.effort ?? null) === (first.effort ?? null),
+      );
+      if (homogeneous && maxConcurrency !== undefined) {
+        const count = Math.max(1, Math.round(maxConcurrency));
+        const chosen = pickEnabledDefaultSlot(first);
+        return Array.from({ length: count }, (_, idx) => normalizeSlot(chosen, idx));
+      }
       return validateAndNormalize(configuredLastUsed);
+    }
+    const singleAdapterId = lastUsed?.adapterId ?? this.pluginRegistry?.roles?.workers?.primary;
+    if (singleAdapterId) {
+      const chosen = pickEnabledDefaultSlot({
+        slotIndex: 0,
+        adapterId: singleAdapterId,
+        candidateId:
+          lastUsed?.candidateId ?? this.pluginRegistry?.roles?.workers?.primaryCandidateId,
+        model: lastUsed?.model ?? null,
+        effort: lastUsed?.effort ?? null,
+      });
+      const count = Math.max(
+        1,
+        Math.round(
+          maxConcurrency ??
+            lastUsed?.concurrency ??
+            this.pluginRegistry?.roles?.workers?.maxConcurrency ??
+            parallelTaskCount,
+        ),
+      );
+      return Array.from({ length: count }, (_, idx) => normalizeSlot(chosen, idx));
     }
     return [];
   }
@@ -1741,8 +1797,11 @@ export class PipelineOrchestrator {
     companionMcps: ExternalMcpPlugin[];
   } {
     const registrySlot = this.pluginRegistry?.workers.slots?.[role];
+    const workersLastUsed = this.pluginRegistry?.roles?.workers?.lastUsed;
     const workerPoolPrimary =
-      this.pluginRegistry?.roles?.workers?.lastUsed?.allocationSet?.[0]?.adapterId ??
+      workersLastUsed?.adapterId ??
+      workersLastUsed?.allocationSet?.[0]?.adapterId ??
+      this.pluginRegistry?.roles?.workers?.primary ??
       this.pluginRegistry?.roles?.workers?.adapters?.find((a) => a.enabled !== false)?.executorId;
     const binding = this.config.workers[role] ?? {
       enabled: true,
@@ -1770,13 +1829,20 @@ export class PipelineOrchestrator {
 
     const roleLastUsed =
       registrySlot?.lastUsed ??
-      (isParallelWorkerRole(role) &&
-      this.pluginRegistry?.roles?.workers?.lastUsed?.allocationSet?.[0]
-        ? {
-            adapterId: this.pluginRegistry.roles.workers.lastUsed.allocationSet[0].adapterId,
-            model: this.pluginRegistry.roles.workers.lastUsed.allocationSet[0].model,
-            effort: this.pluginRegistry.roles.workers.lastUsed.allocationSet[0].effort,
-          }
+      (isParallelWorkerRole(role) && workersLastUsed
+        ? workersLastUsed.adapterId
+          ? {
+              adapterId: workersLastUsed.adapterId,
+              model: workersLastUsed.model,
+              effort: workersLastUsed.effort,
+            }
+          : workersLastUsed.allocationSet?.[0]
+            ? {
+                adapterId: workersLastUsed.allocationSet[0].adapterId,
+                model: workersLastUsed.allocationSet[0].model,
+                effort: workersLastUsed.allocationSet[0].effort,
+              }
+            : undefined
         : undefined);
 
     let primaryId = override?.executorId ?? roleLastUsed?.adapterId ?? binding.primary;

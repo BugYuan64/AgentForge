@@ -5,6 +5,7 @@ import {
 } from "../../platform/resources/registry.js";
 import { CORE_RESOURCE_ADAPTERS } from "./plugins/coreAdapters.js";
 import { PROVIDER_AND_EXECUTOR_ADAPTERS } from "./plugins/providerAndExecutorAdapters.js";
+import { registerBuiltinResourceCards } from "./resourceCardCatalog.js";
 
 export * from "./catalogDefaults.js";
 export * from "./drivers/imagemagickDriver.js";
@@ -12,6 +13,7 @@ export * from "./drivers/matteCutoutDriver.js";
 export * from "./imageProviders/index.js";
 export * from "./plugins/coreAdapters.js";
 export * from "./plugins/providerAndExecutorAdapters.js";
+export * from "./resourceCardCatalog.js";
 
 export const BUILTIN_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
   ...CORE_RESOURCE_ADAPTERS,
@@ -27,3 +29,4 @@ export function registerBuiltinResourceAdapters(
 }
 
 registerBuiltinResourceAdapters();
+registerBuiltinResourceCards();

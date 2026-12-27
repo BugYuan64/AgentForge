@@ -65,6 +65,48 @@ export class PluginRegistryError extends Error {
 
 export type PluginSaveTarget = "auto" | "base" | "local";
 
+export function prefersTopLevelRoles(schemaVersion?: number): boolean {
+  return (schemaVersion ?? 3) >= 4;
+}
+
+export function resolveRegistryRoleBinding(
+  config: PluginRegistryConfig,
+  role: string,
+): RegistryRoleBinding | undefined {
+  const topLevel =
+    role === "director"
+      ? config.roles?.director
+      : role === "visual_reviewer"
+        ? config.roles?.visualReviewer
+        : config.roles?.workers?.slots?.[role];
+  const legacy = config.workers.slots?.[role];
+  return prefersTopLevelRoles(config.schemaVersion) ? (topLevel ?? legacy) : (legacy ?? topLevel);
+}
+
+export function setRegistryRoleBinding(
+  config: PluginRegistryConfig,
+  role: string,
+  binding: RegistryRoleBinding,
+): void {
+  config.roles ??= {};
+  const roles = config.roles;
+  if (role === "director") {
+    roles.director = binding;
+  } else if (role === "visual_reviewer") {
+    roles.visualReviewer = binding;
+  } else {
+    roles.workers ??= {
+      enabled: config.workers.enabled,
+      notes: config.workers.notes,
+    };
+    roles.workers.slots ??= {};
+    roles.workers.slots[role] = binding;
+  }
+  if (!prefersTopLevelRoles(config.schemaVersion) && config.workers.slots) {
+    config.workers.slots[role] = binding;
+  }
+}
+
 export interface PluginRegistryPatch {
   brains?: PluginRegistryConfig["brains"];
   executors?: Record<string, Partial<RegistryExecutorDefinition> | Record<string, unknown>>;
@@ -227,6 +269,7 @@ function normalizeRoleBindingCandidates(binding: RegistryRoleBinding): RegistryR
 function applyRolesOverlayToWorkers(
   workersRaw: unknown,
   rolesRaw: unknown,
+  legacyOverride?: Partial<PluginRegistryConfig["workers"]>,
 ): Record<string, unknown> {
   const workers =
     workersRaw && typeof workersRaw === "object" && !Array.isArray(workersRaw)
@@ -240,10 +283,10 @@ function applyRolesOverlayToWorkers(
     workers.slots && typeof workers.slots === "object" && !Array.isArray(workers.slots)
       ? { ...(workers.slots as Record<string, unknown>) }
       : {};
-  if (roles.director !== undefined) {
+  if (roles.director !== undefined && legacyOverride?.slots?.director === undefined) {
     existingSlots.director = roles.director;
   }
-  if (roles.visualReviewer !== undefined) {
+  if (roles.visualReviewer !== undefined && legacyOverride?.slots?.visual_reviewer === undefined) {
     existingSlots.visual_reviewer = roles.visualReviewer;
   }
   const roleWorkers =
@@ -251,10 +294,10 @@ function applyRolesOverlayToWorkers(
       ? (roles.workers as Record<string, unknown>)
       : undefined;
   if (roleWorkers) {
-    if (typeof roleWorkers.enabled === "boolean") {
+    if (typeof roleWorkers.enabled === "boolean" && legacyOverride?.enabled === undefined) {
       workers.enabled = roleWorkers.enabled;
     }
-    if (typeof roleWorkers.notes === "string") {
+    if (typeof roleWorkers.notes === "string" && legacyOverride?.notes === undefined) {
       workers.notes = roleWorkers.notes;
     }
     if (
@@ -263,11 +306,11 @@ function applyRolesOverlayToWorkers(
       !Array.isArray(roleWorkers.slots)
     ) {
       for (const [k, v] of Object.entries(roleWorkers.slots as Record<string, unknown>)) {
-        existingSlots[k] = v;
+        if (legacyOverride?.slots?.[k] === undefined) existingSlots[k] = v;
       }
     }
   }
-  if (Object.keys(existingSlots).length > 0) {
+  if (existingSlots.director !== undefined && existingSlots.visual_reviewer !== undefined) {
     workers.slots = existingSlots;
   }
   return workers;
@@ -276,7 +319,7 @@ function applyRolesOverlayToWorkers(
 function synchronizeTopLevelRolesAndLegacyWorkers(
   config: PluginRegistryConfig,
 ): PluginRegistryConfig {
-  const preferTopLevelRoles = config.schemaVersion === 4;
+  const preferTopLevelRoles = prefersTopLevelRoles(config.schemaVersion);
   // 1. Sync shared executors pool <-> legacy workers.executors
   const rawExecutors: Record<string, RegistryExecutorDefinition> = preferTopLevelRoles
     ? {
@@ -300,12 +343,8 @@ function synchronizeTopLevelRolesAndLegacyWorkers(
 
   // 3. Sync independent expert slots & parallel coding worker slots
   const rawLegacySlots = config.workers.slots;
-  const directorBinding = preferTopLevelRoles
-    ? (config.roles?.director ?? rawLegacySlots?.director)
-    : (rawLegacySlots?.director ?? config.roles?.director);
-  const visualReviewerBinding = preferTopLevelRoles
-    ? (config.roles?.visualReviewer ?? rawLegacySlots?.visual_reviewer)
-    : (rawLegacySlots?.visual_reviewer ?? config.roles?.visualReviewer);
+  const directorBinding = resolveRegistryRoleBinding(config, "director");
+  const visualReviewerBinding = resolveRegistryRoleBinding(config, "visual_reviewer");
   const coderWorkerEnabled = preferTopLevelRoles
     ? (config.roles?.workers?.enabled ?? config.workers.enabled)
     : config.workers.enabled;
@@ -369,15 +408,22 @@ function synchronizeTopLevelRolesAndLegacyWorkers(
 
   const normalizedWorkersAdapters = normalizeCandidateEntries(config.roles?.workers?.adapters);
   const normalizedWorkersLastUsed = config.roles?.workers?.lastUsed
-    ? {
-        ...config.roles.workers.lastUsed,
-        concurrency: config.roles.workers.lastUsed.allocationSet.length,
-        allocationSet: config.roles.workers.lastUsed.allocationSet.map((slot, idx) => ({
-          ...slot,
-          slotIndex: idx,
-          adapterId: slot.adapterId.trim(),
-        })),
-      }
+    ? config.roles.workers.lastUsed.allocationSet?.length
+      ? {
+          ...config.roles.workers.lastUsed,
+          concurrency: config.roles.workers.lastUsed.allocationSet.length,
+          allocationSet: config.roles.workers.lastUsed.allocationSet.map((slot, idx) => ({
+            ...slot,
+            slotIndex: idx,
+            adapterId: slot.adapterId.trim(),
+          })),
+        }
+      : {
+          ...config.roles.workers.lastUsed,
+          ...(config.roles.workers.lastUsed.adapterId
+            ? { adapterId: config.roles.workers.lastUsed.adapterId.trim() }
+            : {}),
+        }
     : undefined;
 
   const roles: RolesPluginSection = {
@@ -390,6 +436,17 @@ function synchronizeTopLevelRolesAndLegacyWorkers(
     workers: {
       enabled: coderWorkerEnabled,
       notes: coderWorkerNotes,
+      ...(config.roles?.workers?.primary ? { primary: config.roles.workers.primary } : {}),
+      ...(config.roles?.workers?.primaryCandidateId
+        ? { primaryCandidateId: config.roles.workers.primaryCandidateId }
+        : {}),
+      ...(config.roles?.workers?.fallback ? { fallback: config.roles.workers.fallback } : {}),
+      ...(config.roles?.workers?.fallbackCandidateId
+        ? { fallbackCandidateId: config.roles.workers.fallbackCandidateId }
+        : {}),
+      ...(config.roles?.workers?.maxConcurrency !== undefined
+        ? { maxConcurrency: config.roles.workers.maxConcurrency }
+        : {}),
       ...(normalizedWorkersAdapters ? { adapters: normalizedWorkersAdapters } : {}),
       ...(normalizedWorkersLastUsed ? { lastUsed: normalizedWorkersLastUsed } : {}),
       ...(Object.keys(coderSlotsInput).length > 0 ? { slots: coderSlotsInput } : {}),
@@ -515,10 +572,19 @@ export function migratePluginRegistryV2ToV3(
   for (const skill of config.skills) {
     skill.path = upgradeLegacySkillPath(skill.path);
   }
-  const nextVersion = config.schemaVersion === 4 ? 4 : 3;
+  const legacyWorkers = (raw as { workers?: unknown }).workers;
+  const roleWorkers = config.roles?.workers;
+  if (roleWorkers) {
+    if (!legacyWorkers || !Object.hasOwn(legacyWorkers, "enabled")) {
+      config.workers.enabled = roleWorkers.enabled;
+    }
+    if (!legacyWorkers || !Object.hasOwn(legacyWorkers, "notes")) {
+      config.workers.notes = roleWorkers.notes;
+    }
+  }
   return synchronizeTopLevelRolesAndLegacyWorkers({
     ...config,
-    schemaVersion: nextVersion,
+    schemaVersion: prefersTopLevelRoles(config.schemaVersion) ? config.schemaVersion : 3,
     imageProviders: [...imageProviders.values()],
   });
 }
@@ -1073,7 +1139,14 @@ export function mergePluginRegistryConfigs(
   }
   const override = { ...overrideRaw } as Record<string, unknown>;
   if (override.mergeStrategy === "replace") {
-    const replaced = validatePluginRegistryConfig(override, options);
+    const replacement =
+      prefersTopLevelRoles(base.schemaVersion) &&
+      (override.schemaVersion === undefined ||
+        override.schemaVersion === 2 ||
+        override.schemaVersion === 3)
+        ? { ...override, schemaVersion: base.schemaVersion }
+        : override;
+    const replaced = validatePluginRegistryConfig(replacement, options);
     return {
       ...replaced,
       videoProviders:
@@ -1126,10 +1199,16 @@ export function mergePluginRegistryConfigs(
   const mergedRoles =
     override.roles !== undefined
       ? mergeRolesSection(v2Base.roles, override.roles, false)
-      : undefined;
+      : override.brains !== undefined
+        ? { ...v2Base.roles, brain: { ...v2Base.roles?.brain, entries: pools.brains } }
+        : v2Base.roles;
   let mergedWorkers =
-    override.roles !== undefined && mergedRoles !== undefined
-      ? applyRolesOverlayToWorkers(mergedWorkersBase, mergedRoles)
+    !prefersTopLevelRoles(v2Base.schemaVersion) && override.roles !== undefined
+      ? applyRolesOverlayToWorkers(
+          mergedWorkersBase,
+          mergedRoles,
+          override.workers as PluginRegistryPatch["workers"],
+        )
       : mergedWorkersBase;
   if (override.executors !== undefined && mergedExecutors !== undefined) {
     mergedWorkers = {
@@ -1351,17 +1430,27 @@ export function loadRootPluginRegistry(
         const baseUnified = UnifiedResourceRegistryFileSchema.parse(raw);
         if (isUnifiedResourceRegistryOverride(localRaw)) {
           const mergedUnified = mergeUnifiedResourceRegistries(baseUnified, localRaw);
-          config = validatePluginRegistryConfig(
-            unifiedResourcesToPluginRegistryConfig(mergedUnified),
-            options,
-          );
+          config = validatePluginRegistryConfig(mergedUnified, options);
         } else {
           config = mergePluginRegistryConfigs(config, localRaw, options);
         }
       } else {
         const parsedBase = PluginRegistryConfigSchema.parse(raw);
+        const rawWorkers = (raw as { workers?: object }).workers;
         config = mergePluginRegistryConfigs(
-          { ...parsedBase, assetPacks: config.assetPacks },
+          {
+            ...parsedBase,
+            assetPacks: config.assetPacks,
+            workers: {
+              ...parsedBase.workers,
+              ...(!rawWorkers || !Object.hasOwn(rawWorkers, "enabled")
+                ? { enabled: config.workers.enabled }
+                : {}),
+              ...(!rawWorkers || !Object.hasOwn(rawWorkers, "notes")
+                ? { notes: config.workers.notes }
+                : {}),
+            },
+          },
           localRaw,
           options,
         );
@@ -1410,7 +1499,10 @@ export function saveRootPluginRegistry(
     localOverridePath !== baseFilename &&
     (target === "local" || (target === "auto" && localExists));
   const writePath = writeToLocal ? localOverridePath : baseFilename;
-  const payload = writeToLocal ? { mergeStrategy: "replace", ...validated } : validated;
+  const persisted = prefersTopLevelRoles(validated.schemaVersion)
+    ? { ...validated, workers: { ...validated.workers, slots: undefined } }
+    : validated;
+  const payload = writeToLocal ? { mergeStrategy: "replace", ...persisted } : persisted;
   atomicWritePlatformFile(
     path.dirname(writePath),
     writePath,
@@ -1503,15 +1595,21 @@ export function patchRootPluginRegistry(
           },
         }
       : undefined;
+  const preferTopLevelRoles = prefersTopLevelRoles(current.config.schemaVersion);
   const mergedRoles =
     patch.roles !== undefined
       ? mergeRolesSection(current.config.roles, patch.roles, !isMerge)
-      : patch.workers !== undefined || patch.brains !== undefined
+      : !preferTopLevelRoles && (patch.workers !== undefined || patch.brains !== undefined)
         ? preservedWorkerRoleMeta
-        : current.config.roles;
+        : patch.brains !== undefined
+          ? {
+              ...current.config.roles,
+              brain: { ...current.config.roles?.brain, entries: pools.brains },
+            }
+          : current.config.roles;
   let mergedWorkers =
-    patch.roles !== undefined && mergedRoles !== undefined
-      ? applyRolesOverlayToWorkers(mergedWorkersBase, mergedRoles)
+    !preferTopLevelRoles && patch.roles !== undefined
+      ? applyRolesOverlayToWorkers(mergedWorkersBase, mergedRoles, patch.workers)
       : mergedWorkersBase;
   if (patch.executors !== undefined && mergedExecutors !== undefined) {
     mergedWorkers = {

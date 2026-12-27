@@ -121,8 +121,8 @@ describe("P0: API contract normalization, blankCustom, TSX shared modules, submi
     });
     expect(narrative.category).toBe("narrative_story");
     expect(narrative.templateId).toBe("tpl-narrative-story");
-    expect(narrative.storyboard.width).toBe(1920);
-    expect(narrative.storyboard.height).toBe(1080);
+    expect(narrative.storyboard.width).toBe(3840);
+    expect(narrative.storyboard.height).toBe(2160);
 
     const blankDir = makeTempDir("af-p0-blank-");
     const blank = ws.createProject({
@@ -132,8 +132,8 @@ describe("P0: API contract normalization, blankCustom, TSX shared modules, submi
       projectDir: blankDir,
     });
     expect(blank.templateId).toBeUndefined();
-    expect(blank.storyboard.width).toBe(1920);
-    expect(blank.storyboard.height).toBe(1080);
+    expect(blank.storyboard.width).toBe(3840);
+    expect(blank.storyboard.height).toBe(2160);
     expect(blank.storyboard.shots).toHaveLength(1);
     expect(blank.storyboard.shots[0]!.kind).toBe("custom");
     expect(fs.existsSync(path.join(blankDir, "shots/shot-01.tsx"))).toBe(true);

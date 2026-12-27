@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+import { removeActiveJobLease, writeActiveJobLease } from "../../core/activeJobs.js";
 import { platformShortId } from "../../core/hash.js";
 import { resolveContainedPlatformPath } from "../../core/paths.js";
 import { isProcessAlive, terminateProcessTree } from "../../executors/processUtils.js";
@@ -18,6 +19,9 @@ export const WorkerJobStatusSchema = z.enum([
 export type WorkerJobStatus = z.infer<typeof WorkerJobStatusSchema>;
 
 const jobIdSchema = z.string().regex(/^[\w-][\w.-]*$/);
+const jobPidSchema = z.number().int().positive().max(0x7fffffff);
+const WORKER_JOB_LEASE_KIND = "worker_job";
+const LEASE_HEARTBEAT_MS = 30_000;
 export const WorkerJobRecordSchema = z.object({
   jobId: jobIdSchema,
   batchId: z.string().optional(),
@@ -33,7 +37,9 @@ export const WorkerJobRecordSchema = z.object({
   isolatedWorkDir: z.string().optional(),
   outputFilePath: z.string().optional(),
   status: WorkerJobStatusSchema,
-  pid: z.number().int().positive().max(0x7fffffff).optional(),
+  pid: jobPidSchema.optional(),
+  // The host owns the job even while pid identifies a short-lived child executor.
+  ownerPid: jobPidSchema.optional(),
   startedAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   lastActivityAt: z.string().datetime().optional(),
@@ -68,7 +74,7 @@ export class PersistedWorkerJobManager {
   private readonly storageErrors = new Map<string, unknown>();
   private readonly records = new Map<string, WorkerJobRecord>();
 
-  constructor(dataRoot: string) {
+  constructor(private readonly dataRoot: string) {
     this.root = resolveContainedPlatformPath(dataRoot, "worker-jobs");
     fs.mkdirSync(this.root, { recursive: true });
   }
@@ -111,6 +117,25 @@ export class PersistedWorkerJobManager {
     return job;
   }
 
+  private refreshLease(job: WorkerJobRecord): void {
+    if (job.status !== "running" || job.ownerPid === undefined) return;
+    writeActiveJobLease(this.dataRoot, {
+      domain: job.domain,
+      kind: WORKER_JOB_LEASE_KIND,
+      jobId: job.jobId,
+      status: "running",
+      pid: job.ownerPid,
+    });
+  }
+
+  private removeLease(job: WorkerJobRecord): void {
+    removeActiveJobLease(this.dataRoot, {
+      domain: job.domain,
+      kind: WORKER_JOB_LEASE_KIND,
+      jobId: job.jobId,
+    });
+  }
+
   createJob(input: CreateJobInput): WorkerJobRecord {
     const now = new Date().toISOString();
     const jobId = input.jobId ?? platformShortId("job");
@@ -130,19 +155,32 @@ export class PersistedWorkerJobManager {
     const next = { ...job, ...patch, jobId, updatedAt };
     if (pending(job.status) && !pending(next.status)) {
       next.pid = undefined;
+      next.ownerPid = undefined;
       next.finishedAt ??= updatedAt;
       next.durationMs ??= Math.max(0, Date.parse(next.finishedAt) - Date.parse(job.startedAt));
+      const saved = this.save(next);
+      this.removeLease(job);
+      return saved;
     }
-    return this.save(next);
+    this.refreshLease(next);
+    try {
+      return this.save(next);
+    } catch (error) {
+      if (job.status === "queued" && next.status === "running" && next.ownerPid !== undefined) {
+        this.removeLease(next);
+      }
+      throw error;
+    }
   }
 
   getJob(jobId: string): WorkerJobRecord | undefined {
     const job = this.read(jobId);
     if (!job || !pending(job.status)) return job;
     const locallyQueued = job.status === "queued" && this.records.get(jobId)?.status === "queued";
+    const ownerPid = job.ownerPid ?? job.pid;
     const alive =
-      job.pid !== undefined
-        ? isProcessAlive(job.pid)
+      ownerPid !== undefined
+        ? isProcessAlive(ownerPid)
         : locallyQueued || active.has(this.filename(jobId));
     if (alive) return job;
     return this.updateJob(jobId, {
@@ -182,12 +220,17 @@ export class PersistedWorkerJobManager {
       throw new Error(`Worker job ${jobId} is not queued`);
     }
     const startedNow = new Date().toISOString();
-    const running = this.updateJob(jobId, { status: "running", lastActivityAt: startedNow });
+    const running = this.updateJob(jobId, {
+      status: "running",
+      pid: process.pid,
+      ownerPid: process.pid,
+      lastActivityAt: startedNow,
+    });
     const controller = new AbortController();
     const { signal } = controller;
     const isRunning = () => !signal.aborted && this.requireJob(jobId).status === "running";
     const updatePid = (pid: number | undefined) => {
-      if (isRunning()) this.updateJob(jobId, { pid });
+      if (isRunning()) this.updateJob(jobId, { pid: pid ?? process.pid });
     };
     let lastTouchMs = Date.now();
     const touchActivity = () => {
@@ -196,6 +239,24 @@ export class PersistedWorkerJobManager {
       lastTouchMs = nowMs;
       if (isRunning()) this.updateJob(jobId, { lastActivityAt: new Date(nowMs).toISOString() });
     };
+    const heartbeat = setInterval(() => {
+      try {
+        const job = this.requireJob(jobId);
+        if (signal.aborted || job.status !== "running") {
+          clearInterval(heartbeat);
+          return;
+        }
+        this.refreshLease(job);
+        // A different process can cancel the job while the lease is being refreshed.
+        if (this.requireJob(jobId).status !== "running") {
+          this.removeLease(job);
+          clearInterval(heartbeat);
+        }
+      } catch (error) {
+        this.storageErrors.set(jobId, error);
+      }
+    }, LEASE_HEARTBEAT_MS);
+    heartbeat.unref();
     // Defer invocation until the controller is registered, even for synchronous runner failures.
     const promise = Promise.resolve().then(async () => {
       try {
@@ -212,6 +273,7 @@ export class PersistedWorkerJobManager {
             error: error instanceof Error ? error.message : String(error),
           });
       } finally {
+        clearInterval(heartbeat);
         active.delete(key);
       }
     });
@@ -231,7 +293,9 @@ export class PersistedWorkerJobManager {
     const key = this.filename(jobId);
     active.get(key)?.controller.abort();
     active.delete(key);
-    if (job.pid !== undefined && isProcessAlive(job.pid)) terminateProcessTree(job.pid);
+    if (job.pid !== undefined && job.pid !== job.ownerPid && isProcessAlive(job.pid)) {
+      terminateProcessTree(job.pid);
+    }
     return cancelled;
   }
 

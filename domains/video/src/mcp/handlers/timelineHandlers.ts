@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { readDiffusionDefaults } from "../../../../../platform/config/diffusionDefaultsStore.js";
 import { DiffusionReusableParamsPatchSchema } from "../../../../../platform/contracts/diffusionDefaults.js";
+import { platformShortId, sha256FileStream } from "../../../../../platform/core/hash.js";
 import { defaultToolDriverRegistry } from "../../../../../platform/plugins/toolDriver.js";
 import { defaultBrainGatePort } from "../../../../../platform/roles/index.js";
 import {
@@ -11,12 +13,20 @@ import {
   syncAudioTimeline,
 } from "../../shared/audio.js";
 import {
+  AssetRecordSchema,
   computeShotTimeline,
+  type LyricStylePreset,
   ShotSchema,
   StoryboardSchema,
   totalStoryboardFrames,
 } from "../../shared/contracts/index.js";
 import { analyzeStoryboardDirection } from "../../shared/directorAdvisories.js";
+import {
+  assembleMasterTimeline,
+  buildSilenceDuckingCues,
+  MasterSlicePlanSchema,
+  SilenceRangeSchema,
+} from "../../shared/masterAssembler.js";
 import {
   colorMatchAsset,
   concatSeamlessVideoClipsAsset,
@@ -35,6 +45,7 @@ import { getAllowedCustomShotImports } from "../../shared/pluginRegistry.js";
 import { applyShotPreset } from "../../shared/productionPresets.js";
 import { importLibraryAsset } from "../../shared/resourceLibrary.js";
 import { defaultTtsProviderRegistry } from "../../shared/ttsRegistry.js";
+import { withProjectDirLock } from "../../shared/workspace.js";
 import {
   writeCustomShot,
   writeCustomShotsBatch,
@@ -52,6 +63,27 @@ import {
   type MediaHandlerContext,
   type MediaToolOutcome,
 } from "./context.js";
+
+const LYRIC_STYLE_PRESETS = new Set([
+  "paper_ticket",
+  "karaoke_poster",
+  "verse_clean",
+  "cinema_letterbox",
+  "bilingual_anime",
+]);
+
+const AssetMasterSliceSchema = MasterSlicePlanSchema.extend({
+  sourcePath: MasterSlicePlanSchema.shape.sourcePath.optional(),
+  sourceAssetId: z.string().trim().min(1).optional(),
+}).refine((slice) => Boolean(slice.sourcePath) !== Boolean(slice.sourceAssetId), {
+  message: "Each slice requires exactly one of sourcePath or sourceAssetId",
+});
+
+const SilenceRangesSchema = z.array(SilenceRangeSchema).max(64);
+
+function isLyricStylePreset(value: unknown): value is LyricStylePreset {
+  return typeof value === "string" && LYRIC_STYLE_PRESETS.has(value);
+}
 
 export function createTimelineHandlers(
   ctx: MediaHandlerContext,
@@ -473,6 +505,116 @@ export function createTimelineHandlers(
     asset_manage: async (args) => {
       const action = String(args.action ?? "import");
       const projectId = String(args.projectId ?? "");
+      if (action === "assemble_masters") {
+        const { projectDir } = workspace.getProjectPaths(projectId);
+        if (typeof args.projectDir === "string" && path.relative(projectDir, args.projectDir)) {
+          throw new Error("projectDir must match the registered project's directory.");
+        }
+        const { storyboard } = workspace.loadProject(projectId);
+        const { fps, width, height } = z
+          .object({ fps: z.number(), width: z.number(), height: z.number() })
+          .parse({
+            fps: args.fps ?? storyboard.fps,
+            width: args.width ?? storyboard.width,
+            height: args.height ?? storyboard.height,
+          });
+        const slices = z.array(AssetMasterSliceSchema).min(1).parse(args.slices);
+        const silenceRanges = SilenceRangesSchema.optional().parse(args.silenceRanges);
+        const musicAssetId = z.string().trim().min(1).optional().parse(args.musicAssetId);
+        const musicPath = z.string().trim().min(1).optional().parse(args.musicAssetPath);
+        if (musicAssetId && musicPath) {
+          throw new Error("Specify either musicAssetId or musicAssetPath.");
+        }
+        const result = await assembleMasterTimeline({
+          slices: slices.map(({ sourceAssetId, sourcePath, ...slice }) => ({
+            ...slice,
+            sourcePath: sourceAssetId
+              ? workspace.resolveAssetAbsolutePath(projectId, sourceAssetId)
+              : path.resolve(projectDir, sourcePath!),
+          })),
+          outputDir: resolveContainedPath(projectDir, "assets/derived"),
+          stagingRoot: resolveContainedPath(projectDir, ".tmp"),
+          fps,
+          width,
+          height,
+          silenceRanges,
+          musicAssetPath: musicAssetId
+            ? workspace.resolveAssetAbsolutePath(projectId, musicAssetId)
+            : musicPath && path.resolve(projectDir, musicPath),
+        });
+
+        const register = (file: string, metadata: Partial<z.input<typeof AssetRecordSchema>>) => {
+          const { sha256, size } = sha256FileStream(file);
+          return AssetRecordSchema.parse({
+            id: platformShortId("asset"),
+            relativePath: path.relative(projectDir, file).split(path.sep).join("/"),
+            sha256,
+            bytes: size,
+            editOperation: "assemble_masters",
+            createdAt: new Date().toISOString(),
+            ...metadata,
+          });
+        };
+        const outputDir = path.dirname(result.actClips[0]!.path);
+        try {
+          const actClips = result.actClips.map((clip, i) => {
+            const asset = register(clip.path, {
+              kind: "video",
+              durationSec: clip.durationInFrames / fps,
+              width,
+              height,
+              sampleAspectRatio: "1:1",
+              pixFmt: "yuv420p",
+              colorSpace: "bt709",
+              colorPrimaries: "bt709",
+              colorTransfer: "bt709",
+              derivedFromAssetId: slices[i]!.sourceAssetId,
+              editParams: {
+                sourceInSec: clip.sourceInSec,
+                durationInFrames: clip.durationInFrames,
+                fps,
+              },
+            });
+            return { ...clip, assetId: asset.id, asset };
+          });
+          const masterAudioAsset = result.masterAudioPath
+            ? register(result.masterAudioPath, {
+                kind: "audio",
+                durationSec: result.expectedDurationSec,
+                derivedFromAssetId: musicAssetId,
+              })
+            : undefined;
+          const project = withProjectDirLock(projectDir, () => {
+            const current = workspace.loadProject(projectId);
+            current.assets.push(...actClips.map((clip) => clip.asset));
+            if (masterAudioAsset) current.assets.push(masterAudioAsset);
+            return workspace.saveProject(current, true);
+          });
+          return {
+            data: {
+              ...result,
+              actClips,
+              ...(masterAudioAsset ? { masterAudioAsset } : {}),
+              suggestedShots: result.suggestedShots.map(({ props, ...shot }, i) => ({
+                ...shot,
+                props: {
+                  videoAssetId: actClips[i]!.assetId,
+                  muted: props.muted,
+                  dimOpacity: props.dimOpacity,
+                },
+              })),
+              project: compactProjectEnvelope(project, args.includeEnvelope === true),
+            },
+          };
+        } catch (error) {
+          const relativeDir = path.relative(projectDir, outputDir).split(path.sep).join("/");
+          fs.rmSync(resolveContainedPath(projectDir, relativeDir), {
+            recursive: true,
+            force: true,
+          });
+          throw error;
+        }
+      }
       if (action === "import") {
         const resolvedSource = path.resolve(String(args.sourcePath ?? ""));
         const kind = (args.kind as any) ?? "image";
@@ -773,6 +915,17 @@ export function createTimelineHandlers(
     audio_manage: async (args) => {
       const action = String(args.action ?? "analyze");
       const projectId = String(args.projectId ?? "");
+      if (action === "plan_silence_ducking") {
+        const project = workspace.loadProject(projectId);
+        const silenceRanges = SilenceRangesSchema.parse(args.silenceRanges);
+        const audioDuckingCues = buildSilenceDuckingCues(silenceRanges, project.storyboard.fps);
+        const saved = workspace.updateStoryboard(
+          projectId,
+          { ...project.storyboard, audioDuckingCues },
+          project.revision,
+        );
+        return { data: { audioDuckingCues, appliedToStoryboard: true, revision: saved.revision } };
+      }
       if (action === "analyze") {
         const analysis = analyzeAudioTrack(workspace, projectId, String(args.assetId ?? ""), {
           fps: typeof args.fps === "number" ? args.fps : undefined,
@@ -983,13 +1136,9 @@ export function createTimelineHandlers(
         });
         let boundProject = result.project;
         if (args.bindToStoryboard !== false) {
-          const lyricStylePreset =
-            args.lyricStylePreset === "paper_ticket" ||
-            args.lyricStylePreset === "karaoke_poster" ||
-            args.lyricStylePreset === "verse_clean" ||
-            args.lyricStylePreset === "cinema_letterbox"
-              ? args.lyricStylePreset
-              : boundProject.storyboard.lyricStylePreset;
+          const lyricStylePreset = isLyricStylePreset(args.lyricStylePreset)
+            ? args.lyricStylePreset
+            : boundProject.storyboard.lyricStylePreset;
           boundProject = workspace.updateStoryboard(projectId, {
             ...boundProject.storyboard,
             lyricsAssetId: result.asset.id,
@@ -1068,12 +1217,9 @@ export function createTimelineHandlers(
           }
           return cues.length > 0 ? { ...shot, subtitleCues: cues } : shot;
         });
-        const lyricStylePreset =
-          args.lyricStylePreset === "paper_ticket" ||
-          args.lyricStylePreset === "karaoke_poster" ||
-          args.lyricStylePreset === "verse_clean"
-            ? args.lyricStylePreset
-            : sb.lyricStylePreset;
+        const lyricStylePreset = isLyricStylePreset(args.lyricStylePreset)
+          ? args.lyricStylePreset
+          : sb.lyricStylePreset;
         const updated = workspace.updateStoryboard(projectId, {
           ...sb,
           lyricsAssetId,

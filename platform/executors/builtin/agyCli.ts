@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { resolveCommandOnPath } from "../../config/envCheck.js";
 import {
+  type StreamLineInspection,
+  UPSTREAM_STREAM_ERROR_CODE,
+} from "../../contracts/executorRuntime.js";
+import {
   inferModelFamily,
   type PlatformExecutorEffort,
   type PlatformExecutorModelCatalog,
@@ -183,18 +187,21 @@ export interface AgyTerminalResult {
   status?: string;
 }
 
+function parseAgyJsonLine(line: string): Record<string, unknown> | undefined {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return undefined;
+  try {
+    return JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseAgyTerminalResult(stdout: string): AgyTerminalResult {
   let lastResult: AgyTerminalResult | undefined;
   for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line.startsWith("{")) continue;
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    if (parsed.event === "result" || parsed.type === "result") {
+    const parsed = parseAgyJsonLine(rawLine);
+    if (parsed && (parsed.event === "result" || parsed.type === "result")) {
       const inner =
         parsed.result && typeof parsed.result === "object" && !Array.isArray(parsed.result)
           ? (parsed.result as Record<string, unknown>)
@@ -238,45 +245,54 @@ export function extractAgyOutputText(stdout: string): {
   text: string;
   structured?: unknown;
 } {
+  try {
+    const { response, structured_output: structured } = parseAgyTerminalResult(stdout);
+    if (structured !== undefined) {
+      return {
+        text: typeof structured === "string" ? structured : JSON.stringify(structured),
+        structured,
+      };
+    }
+    if (response !== undefined) return { text: response };
+  } catch {
+    // Failed or incomplete streams can still contain useful diagnostic output.
+  }
+
   let lastResultText: string | undefined;
   let structured: unknown;
   for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line.startsWith("{")) continue;
-    try {
-      const event = JSON.parse(line) as Record<string, unknown>;
-      const result =
-        event.result && typeof event.result === "object"
-          ? (event.result as Record<string, unknown>)
-          : undefined;
-      if (event.event === "result" || event.type === "result") {
-        if (result?.structured_output !== undefined) {
-          structured = result.structured_output;
-          lastResultText =
-            typeof result.structured_output === "string"
-              ? result.structured_output
-              : JSON.stringify(result.structured_output);
-        } else if (typeof result?.response === "string") {
-          lastResultText = result.response;
-        } else if (typeof event.result === "string") {
-          lastResultText = event.result;
-        }
-      } else if (typeof event.response === "string" && event.response.trim()) {
-        lastResultText = event.response.trim();
+    const event = parseAgyJsonLine(rawLine);
+    if (!event) continue;
+    const result =
+      event.result && typeof event.result === "object"
+        ? (event.result as Record<string, unknown>)
+        : undefined;
+    if (event.event === "result" || event.type === "result") {
+      if (result?.structured_output !== undefined) {
+        structured = result.structured_output;
+        lastResultText = typeof structured === "string" ? structured : JSON.stringify(structured);
+      } else if (typeof result?.response === "string") {
+        lastResultText = result.response;
+      } else if (typeof event.result === "string") {
+        lastResultText = event.result;
       }
-    } catch {
-      // Ignore diagnostic lines.
+    } else if (typeof event.response === "string" && event.response.trim()) {
+      lastResultText = event.response.trim();
     }
   }
   return { text: lastResultText ?? stdout.trim(), structured };
 }
 
-export const agyCliExecutorPlugin: RoleExecutorPlugin = {
+export const agyCliExecutorPlugin: RoleExecutorPlugin & {
+  nonStreamingReasoning: boolean;
+  inspectStreamLine(line: string, state: Record<string, unknown>): StreamLineInspection;
+} = {
   kind: KIND,
   defaultBinary: "agy",
   supportsMultimodal: true,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
+  nonStreamingReasoning: true,
 
   resolveBinary(def) {
     return resolveBinaryPath(def.binary);
@@ -323,6 +339,42 @@ export const agyCliExecutorPlugin: RoleExecutorPlugin = {
     const json =
       structured && typeof structured === "object" ? structured : extractJsonObject(text);
     return { text, json, rawStdout: stdout };
+  },
+
+  inspectStreamLine(line, state) {
+    const event = parseAgyJsonLine(line);
+    if (event?.event !== "step_update") return { isProgress: false };
+
+    // Real agy CLI wraps step fields inside `event.step_update`; fall back to top-level for flat fixtures.
+    const nested =
+      event.step_update &&
+      typeof event.step_update === "object" &&
+      !Array.isArray(event.step_update)
+        ? (event.step_update as Record<string, unknown>)
+        : event;
+    const { step_type: stepType, state: stepState } = nested;
+    if (stepType === "error_message" || stepState === "ERROR") {
+      const consecutiveErrors =
+        (typeof state.consecutiveErrors === "number" ? state.consecutiveErrors : 0) + 1;
+      state.consecutiveErrors = consecutiveErrors;
+      if (consecutiveErrors >= 2) {
+        return {
+          isProgress: false,
+          fatalError: "agy-cli emitted 2 consecutive upstream error_message/ERROR steps",
+          errorCode: UPSTREAM_STREAM_ERROR_CODE,
+        };
+      }
+      return { isProgress: false, softError: true };
+    }
+
+    if (
+      (stepType === "tool" || stepType === "user_input" || stepType === "agent_response") &&
+      (stepState === "DONE" || stepState === "ACTIVE")
+    ) {
+      state.consecutiveErrors = 0;
+      return { isProgress: true };
+    }
+    return { isProgress: false };
   },
 
   classifyError({ stdout, stderr, exitCode }) {

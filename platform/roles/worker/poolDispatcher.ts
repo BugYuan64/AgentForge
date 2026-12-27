@@ -5,6 +5,7 @@ import type {
   WorkerRoleSlotDescriptor,
 } from "../../contracts/expertSlots.js";
 import type {
+  RoleAttemptTraceEntry,
   WorkerBatchItemResult,
   WorkerBatchRunOutcome,
   WorkerBatchRunRequest,
@@ -137,6 +138,7 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
     role: request.slotRole,
     allocationOverride: request.allocationOverride,
     maxConcurrencyOverride: request.maxConcurrencyOverride,
+    taskCount: request.tasks.length,
     requireWorkersEnabled: request.requireWorkersEnabled,
     registry,
   });
@@ -296,6 +298,77 @@ async function executeTask<TArtifact>(
     hooks.signal,
   );
 
+  const maxFallbackHops = Math.max(0, Math.floor(request.maxFallbackHops ?? 2));
+  const attemptTargets: ResolvedWorkerAllocationSlot[] = [slot];
+  if (maxFallbackHops > 0) {
+    const seen = new Set<string>([`${slot.candidateId ?? ""}|${slot.adapterId}`]);
+    const pushTarget = (candidateId: string | undefined, executorId: string | undefined) => {
+      const execId = executorId?.trim();
+      if (!execId || execId === "deterministic-local") return;
+      const key = `${candidateId ?? ""}|${execId}`;
+      if (seen.has(key) || seen.has(`|${execId}`)) return;
+      try {
+        const resolved = loadPlatformRoleSlotConfig({
+          repoRoot: request.repoRoot,
+          role: request.slotRole,
+          configPath: request.configPath,
+          candidateIdOverride: candidateId,
+          executorOverride: execId,
+          registry,
+        });
+        if (!resolved.primaryEnabled || resolved.primaryKind === "deterministic_local") return;
+        const resolvedKey = `${resolved.primaryCandidateId ?? ""}|${resolved.primary}`;
+        if (seen.has(resolvedKey)) return;
+        seen.add(key);
+        seen.add(resolvedKey);
+        attemptTargets.push({
+          slotIndex: slot.slotIndex,
+          adapterId: resolved.primary,
+          candidateId: resolved.primaryCandidateId ?? candidateId ?? resolved.primary,
+          kind: resolved.primaryKind,
+          enabled: resolved.primaryEnabled,
+          binary: resolved.primaryBinary,
+          model: resolved.effectiveModel,
+          effort: resolved.effectiveEffort,
+          modelFamily: resolved.modelFamily,
+          extraArgs: resolved.primaryExtraArgs,
+          passEnv: resolved.primaryPassEnv,
+          apiBaseUrl: resolved.primaryApiBaseUrl,
+          apiKeyEnv: resolved.primaryApiKeyEnv,
+        });
+      } catch {
+        // Ignore unresolvable fallback candidates so the primary slot can still execute.
+      }
+    };
+    try {
+      const roleSlot = loadPlatformRoleSlotConfig({
+        repoRoot: request.repoRoot,
+        role: request.slotRole,
+        configPath: request.configPath,
+        registry,
+      });
+      if (roleSlot.fallback) {
+        pushTarget(roleSlot.fallbackCandidateId, roleSlot.fallback);
+      }
+      for (const cand of roleSlot.candidates) {
+        if (!cand.effectiveEnabled || cand.kind === "deterministic_local") continue;
+        pushTarget(cand.candidateId, cand.executorId);
+      }
+    } catch {
+      // No role-level fallback configuration available.
+    }
+  }
+
+  let stickyTarget: ResolvedWorkerAllocationSlot | undefined;
+  const attemptTrace: RoleAttemptTraceEntry[] = [];
+  const baseTimeoutSec = task.timeoutSec ?? defaultTimeoutSec ?? 180;
+  const failoverBudgetMs =
+    Math.max(
+      baseTimeoutSec,
+      request.failoverBudgetSec ?? Math.min(Math.round(baseTimeoutSec * 2), 720),
+    ) * 1_000;
+  const taskStartedMs = performance.now();
+
   try {
     const effectiveStyleSkills =
       task.styleSkills !== undefined
@@ -362,74 +435,150 @@ async function executeTask<TArtifact>(
       initialAttachments: bundle.stagedAttachmentPaths,
       maxRepairAttempts: request.maxRepairAttempts,
       async executeAttempt({ attempt, prompt, attachments }) {
-        const streamLogPath = buildRoleStreamLogPath(bundle.workerDir, attempt, slot.adapterId);
-        streamLogPaths.push(streamLogPath);
-        emitRoleProgress("worker", "start", {
-          domain: request.domain,
-          slot: request.slotRole,
-          taskId: task.id,
-          attempt,
-          executor: slot.adapterId,
-          model: slot.model,
-          effort: slot.effort,
-          log: streamLogPath,
-        });
-        const stopHeartbeat = startRoleHeartbeat("worker", {
-          domain: request.domain,
-          slot: request.slotRole,
-          taskId: task.id,
-          attempt,
-          executor: slot.adapterId,
-          log: streamLogPath,
-        });
-        let run: Awaited<ReturnType<typeof runRoleExecutor>>;
-        try {
-          run = await runRoleExecutor({
-            registry,
-            request: {
-              executorId: slot.adapterId,
-              def: { ...slot, id: slot.adapterId },
-              workDir: bundle.workerDir,
-              prompt,
-              sandbox: "workspace-write",
-              model: slot.model,
-              effort: slot.effort,
-              attachments,
-              allowedMcps: [],
-            },
-            timeoutSec: task.timeoutSec ?? defaultTimeoutSec,
-            idleTimeoutSec: task.idleTimeoutSec ?? defaultIdleTimeoutSec,
-            streamLogPath,
-            allowedWritePrefixes,
-            signal: effectiveSignal,
-            onSpawn: hooks.onSpawn,
-            onActivity: hooks.onActivity,
-            useCircuitBreaker: request.useCircuitBreaker ?? true,
-            directMetadata: task.metadata,
-          });
-        } finally {
-          stopHeartbeat();
-        }
-        emitRoleProgress("worker", run.ok ? "done" : "failed", {
-          domain: request.domain,
-          slot: request.slotRole,
-          taskId: task.id,
-          attempt,
-          executor: slot.adapterId,
-          durationMs: run.durationMs,
-          error: run.error,
-          log: streamLogPath,
-        });
-        return {
-          ok: run.ok,
-          rawText: run.parsed.text ?? run.parsed.rawStdout,
-          parsedJson: run.parsed.json,
-          error:
-            run.error ??
-            (run.ok ? undefined : `Executor '${slot.adapterId}' failed (log: ${streamLogPath}).`),
-          audit: run.audit,
-          durationMs: run.durationMs,
+        const orderedTargets = stickyTarget
+          ? [stickyTarget, ...attemptTargets.filter((t) => t !== stickyTarget)]
+          : attemptTargets;
+        const targetsForAttempt = orderedTargets.slice(0, 1 + maxFallbackHops);
+        let lastExec: {
+          ok: boolean;
+          rawText?: string;
+          parsedJson?: unknown;
+          error?: string;
+          audit?: WorkerBatchItemResult["audit"];
+          durationMs?: number;
+        } = {
+          ok: false,
+          error: "No runnable worker executor available.",
         };
+        const attemptErrors: string[] = [];
+
+        for (let targetIndex = 0; targetIndex < targetsForAttempt.length; targetIndex++) {
+          if (effectiveSignal?.aborted) {
+            attemptErrors.push("aborted before next fallback executor");
+            break;
+          }
+          const target = targetsForAttempt[targetIndex]!;
+          const remainingBudgetSec = Math.floor(
+            (failoverBudgetMs - (performance.now() - taskStartedMs)) / 1_000,
+          );
+          if (targetIndex > 0 && remainingBudgetSec < 15) {
+            attemptErrors.push(
+              `skipped fallback '${target.adapterId}' (failover budget exhausted: ${Math.round(failoverBudgetMs / 1000)}s)`,
+            );
+            break;
+          }
+          const attemptTimeoutSec =
+            targetIndex === 0
+              ? (task.timeoutSec ?? defaultTimeoutSec)
+              : Math.max(15, Math.min(baseTimeoutSec, remainingBudgetSec));
+          const streamLogPath = buildRoleStreamLogPath(
+            bundle.workerDir,
+            attempt,
+            `${target.adapterId}${targetIndex > 0 ? `-fb${targetIndex}` : ""}`,
+          );
+          streamLogPaths.push(streamLogPath);
+          result.executorId = target.adapterId;
+          result.executorKind = target.kind;
+          result.model = target.model;
+          result.effort = target.effort;
+          emitRoleProgress("worker", targetIndex === 0 ? "start" : "fallback", {
+            domain: request.domain,
+            slot: request.slotRole,
+            taskId: task.id,
+            attempt,
+            executor: target.adapterId,
+            model: target.model,
+            effort: target.effort,
+            timeoutSec: attemptTimeoutSec,
+            log: streamLogPath,
+          });
+          const stopHeartbeat = startRoleHeartbeat("worker", {
+            domain: request.domain,
+            slot: request.slotRole,
+            taskId: task.id,
+            attempt,
+            executor: target.adapterId,
+            log: streamLogPath,
+          });
+          let run: Awaited<ReturnType<typeof runRoleExecutor>>;
+          try {
+            run = await runRoleExecutor({
+              registry,
+              request: {
+                executorId: target.adapterId,
+                def: { ...target, id: target.adapterId },
+                workDir: bundle.workerDir,
+                prompt,
+                sandbox: "workspace-write",
+                model: target.model,
+                effort: target.effort,
+                attachments,
+                allowedMcps: [],
+              },
+              timeoutSec: attemptTimeoutSec,
+              idleTimeoutSec: task.idleTimeoutSec ?? defaultIdleTimeoutSec,
+              streamLogPath,
+              allowedWritePrefixes,
+              signal: effectiveSignal,
+              onSpawn: hooks.onSpawn,
+              onActivity: hooks.onActivity,
+              useCircuitBreaker: request.useCircuitBreaker ?? true,
+              directMetadata: task.metadata,
+            });
+          } finally {
+            stopHeartbeat();
+          }
+          attemptTrace.push({
+            attempt,
+            executorId: target.adapterId,
+            candidateId: target.candidateId,
+            model: target.model,
+            effort: target.effort,
+            ok: run.ok,
+            durationMs: run.durationMs ?? 0,
+            timedOut: run.timedOut,
+            idleTimedOut: run.idleTimedOut,
+            streamLogPath,
+            error: run.error,
+          });
+          lastExec = {
+            ok: run.ok,
+            rawText: run.parsed.text ?? run.parsed.rawStdout,
+            parsedJson: run.parsed.json,
+            error:
+              run.error ??
+              (run.ok
+                ? undefined
+                : `Executor '${target.adapterId}' failed (log: ${streamLogPath}).`),
+            audit: run.audit,
+            durationMs: run.durationMs,
+          };
+          emitRoleProgress("worker", run.ok ? "done" : "failed", {
+            domain: request.domain,
+            slot: request.slotRole,
+            taskId: task.id,
+            attempt,
+            executor: target.adapterId,
+            durationMs: run.durationMs,
+            error: run.error,
+            log: streamLogPath,
+          });
+          if (run.ok) {
+            stickyTarget = target;
+            return lastExec;
+          }
+          attemptErrors.push(
+            `${target.candidateId ?? target.adapterId}: ${run.error ?? "failed"} (log: ${streamLogPath})`,
+          );
+          if (effectiveSignal?.aborted) break;
+        }
+        return attemptErrors.length > 0
+          ? {
+              ...lastExec,
+              ok: false,
+              error: `Worker attempts failed (${attemptErrors.join(" | ")})`,
+            }
+          : lastExec;
       },
       validator: request.validator,
     });
@@ -438,6 +587,9 @@ async function executeTask<TArtifact>(
     result.audit = kernelOutcome.audit;
     if (streamLogPaths.length > 0) {
       result.streamLogPaths = streamLogPaths;
+    }
+    if (attemptTrace.length > 0) {
+      result.attemptTrace = attemptTrace;
     }
     if (kernelOutcome.validationIssues.length > 0) {
       result.validationIssues = kernelOutcome.validationIssues;
@@ -478,6 +630,7 @@ export function startWorkerPoolBatchAsync<TArtifact = unknown>(
     role: request.slotRole,
     allocationOverride: request.allocationOverride,
     maxConcurrencyOverride: request.maxConcurrencyOverride,
+    taskCount: request.tasks.length,
     requireWorkersEnabled: request.requireWorkersEnabled,
     registry,
   });

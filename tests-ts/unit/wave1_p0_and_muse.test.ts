@@ -68,7 +68,7 @@ describe("Wave 1 — Muse http_api video provider & P0 hardening", () => {
     expect(() => normalizeHttpApiBaseUrl("file:///etc/passwd")).toThrow(/http\(s\)/i);
   });
 
-  it("registers muse-image and muse-video2 disabled by default in agentforge.plugins.json", () => {
+  it("registers muse-image enabled as default and muse-video2 disabled by default in agentforge.plugins.json", () => {
     const cleanRoot = makeTempDir();
     fs.copyFileSync(
       path.resolve(process.cwd(), "agentforge.plugins.json"),
@@ -79,7 +79,8 @@ describe("Wave 1 — Muse http_api video provider & P0 hardening", () => {
     });
     const museImage = snapshot.config.imageProviders.find((p) => p.id === "muse-image");
     const museVideo = snapshot.config.videoProviders.find((p) => p.id === "muse-video2");
-    expect(museImage?.enabled).toBe(false);
+    expect(museImage?.enabled).toBe(true);
+    expect(museImage?.isDefault).toBe(true);
     expect(museImage?.kind).toBe("openai_compatible_image");
     expect(museImage?.baseUrlEnv).toBe("MUSE_BASE_URL");
     expect(museVideo?.enabled).toBe(false);

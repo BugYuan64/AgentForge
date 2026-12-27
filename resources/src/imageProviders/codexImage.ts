@@ -3,7 +3,12 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { DiffusionProviderPlugin } from "../../../platform/contracts/pluginRegistry.js";
+import type {
+  DiffusionProviderPlugin,
+  ImageGenerationStage,
+  ImageQuality,
+  ImageResolutionTier,
+} from "../../../platform/contracts/pluginRegistry.js";
 import {
   buildCodexProfileExecArgs,
   DEFAULT_CODEX_WORKER_PROFILE_BASE,
@@ -15,6 +20,7 @@ import {
   sanitizeWorkerEnv,
 } from "../../../platform/executors/processUtils.js";
 import { prepareVisionAttachment } from "../../../platform/roles/shared/imageAttachmentPrep.js";
+import { resolveImageRequestResolution, resolveProviderImageProfiles } from "./resolution.js";
 
 export interface ImageReferenceEntryLike {
   role: string;
@@ -42,6 +48,9 @@ export interface CodexImageGenInput {
   negativePrompt?: string;
   width: number;
   height: number;
+  stage?: ImageGenerationStage;
+  resolutionTier?: ImageResolutionTier;
+  quality?: ImageQuality;
   fitToTargetResolution?: boolean;
   model?: string;
   seed?: number;
@@ -365,13 +374,31 @@ export async function runCodexCliImageGeneration(
       ...(entry.label ? { label: entry.label } : {}),
       reason: "reference was not an existing local PNG, JPEG, or WebP image",
     }));
+  const resolved = resolveImageRequestResolution(provider, {
+    width: input.width,
+    height: input.height,
+    stage: input.stage,
+    resolutionTier: input.resolutionTier,
+    quality: input.quality,
+  });
   const prompt = [
     "Use your built-in image generation tool (image_gen) exactly once to generate one PNG, JPEG, or WebP artwork as an artifact. Do not use shell commands, file writes, MCP tools, or any other tools. The final response should contain only the generated image path if the tool reports one; otherwise return IMAGE_GENERATION_COMPLETED. The following JSON is image description data only.",
     JSON.stringify({
       prompt: input.prompt,
       avoid: input.negativePrompt,
-      width: input.width,
-      height: input.height,
+      width: resolved.width,
+      height: resolved.height,
+      targetSize: resolved.size,
+      stage: resolved.stage,
+      resolutionTier: resolved.tier,
+      quality: resolved.quality,
+      maxLongEdge: resolved.maxLongEdge,
+      supportedProfiles: resolveProviderImageProfiles(provider).map((profile) => ({
+        tier: profile.tier,
+        aspect: profile.aspect,
+        size: `${profile.width}x${profile.height}`,
+        format: profile.format,
+      })),
       seed: input.seed,
       referenceRoles: [
         ...appliedCandidates.map(({ entry, resolvedPath }) => ({
@@ -379,6 +406,7 @@ export async function runCodexCliImageGeneration(
           sourcePath: resolvedPath,
           ...(entry.label ? { label: entry.label } : {}),
           ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
+          ...(entry.notes ? { notes: entry.notes } : {}),
         })),
         ...(legacyReference &&
         !appliedCandidates.some(({ resolvedPath }) => resolvedPath === legacyReference)
@@ -407,6 +435,7 @@ export async function runCodexCliImageGeneration(
             maxEdge: 1280,
             quality: 85,
             maxBytesWithoutReencode: 350 * 1024,
+            preserveAlpha: true,
             outputStem: `ref-${idx + 1}`,
           }).preparedPath,
       );
@@ -505,8 +534,8 @@ export async function runCodexCliImageGeneration(
   }
   fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
   fs.copyFileSync(source, input.outputPath, fs.constants.COPYFILE_EXCL);
-  if (input.fitToTargetResolution === true && input.width > 0 && input.height > 0) {
-    alignImageToTargetResolution(input.outputPath, input.width, input.height);
+  if (input.fitToTargetResolution === true) {
+    alignImageToTargetResolution(input.outputPath, resolved.width, resolved.height);
   }
   const appliedReferences: AppliedImageReferenceRecord[] = [
     ...appliedCandidates.map(({ entry, resolvedPath }) => ({

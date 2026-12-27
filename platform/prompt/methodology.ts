@@ -202,6 +202,10 @@ function evaluateVideoDimensions(
 ): EnrichmentDimensionScore[] {
   const shots = spec.shots;
   const total = Math.max(1, shots.length);
+  const durations = shots
+    .map((shot) => shot.durationSec)
+    .filter((d): d is number => d !== undefined);
+  const totalDurationSec = spec.totalDurationSec ?? durations.reduce((sum, d) => sum + d, 0);
   const isCodeMotion = spec.productionTrack === "code_motion";
   const motionDesignBible = bible?.motionDesignBible;
   const hasDesignLanguage = motionDesignBible?.designLanguage !== undefined;
@@ -468,6 +472,32 @@ function evaluateVideoDimensions(
       );
     }
   }
+  if (totalDurationSec > 15 && total >= 6 && !spec.singleViewStyle) {
+    const hasCloseup = shots.some(({ shotRole }, index) => {
+      const scale = scales[index];
+      return (
+        scale === "closeup" ||
+        scale === "extreme_closeup" ||
+        shotRole === "detail_insert" ||
+        shotRole === "reaction_closeup"
+      );
+    });
+    if (!hasCloseup) {
+      arrangementScore -= 18;
+      arrangementFindings.push("The sequence has no close-up shots or detail inserts.");
+      arrangementSuggestions.push(
+        "Interleave closeup or extreme_closeup detail inserts with wider shots.",
+      );
+    }
+    const distinctSceneGroups = new Set(
+      shots.map((shot) => nonEmpty(shot.sceneGroup)).filter(Boolean),
+    ).size;
+    if ((spec.storyBlueprint !== undefined || distinctSceneGroups > 0) && distinctSceneGroups < 2) {
+      arrangementScore -= 12;
+      arrangementFindings.push("The sequence uses fewer than two distinct scene groups.");
+      arrangementSuggestions.push("Intercut at least two distinct scenes using sceneGroup.");
+    }
+  }
   const openingPlan = spec.openingPlan;
   if (spec.category === "music_video" || openingPlan !== undefined) {
     let nextStartSec = 0;
@@ -567,9 +597,17 @@ function evaluateVideoDimensions(
   const pacingFindings: string[] = [];
   const pacingSuggestions: string[] = [];
   let pacingScore = 100;
-  const durations = shots
-    .map((shot) => shot.durationSec)
-    .filter((d): d is number => d !== undefined);
+  if (totalDurationSec > 15 && total >= 6 && durations.length === total) {
+    const longHolds = durations.filter((d) => d >= 4.0).length;
+    const shortInserts = durations.filter((d) => d <= 2.5).length;
+    if (longHolds > 0 && shortInserts === 0) {
+      pacingScore -= 15;
+      pacingFindings.push("The sequence uses long holds without short inserts.");
+      pacingSuggestions.push(
+        "Interleave 0.8–2.4s scene, detail, or close-up inserts between long holds.",
+      );
+    }
+  }
   const distinctDurations = new Set(durations).size;
   if (total >= 5 && durations.length === total && distinctDurations === 1) {
     pacingScore -= 30;
@@ -640,14 +678,14 @@ function evaluateVideoDimensions(
   const angleFindings: string[] = [];
   const angleSuggestions: string[] = [];
   let angleScore = 100;
+  const anglePalette =
+    "eye_level, low_angle, high_angle, over_shoulder, birds_eye, top_down, first_person_pov, back_silhouette, worms_eye, dutch";
   const angles = shots.map(effectiveCameraAngle);
   const specifiedAngles = angles.filter(Boolean);
   if (total >= 3 && specifiedAngles.length === 0) {
     angleScore -= 45;
     angleFindings.push("No shots specify cameraAngle.");
-    angleSuggestions.push(
-      "Vary cameraAngle (eye_level, low_angle, high_angle, over_shoulder, birds_eye, dutch).",
-    );
+    angleSuggestions.push(`Vary cameraAngle (${anglePalette}).`);
   } else {
     const angleRun = maxConsecutiveRun(angles);
     if (angleRun.length >= 3) {
@@ -656,13 +694,15 @@ function evaluateVideoDimensions(
         `${angleRun.length} consecutive shots repeat cameraAngle '${angleRun.value}'.`,
       );
       angleSuggestions.push(
-        "Change perspective between consecutive cuts to sustain spatial immersion.",
+        `Change perspective between consecutive cuts using cameraAngle (${anglePalette}).`,
       );
     }
     if (total >= 3 && new Set(specifiedAngles).size < 2 && !spec.singleViewStyle) {
       angleScore -= 30;
       angleFindings.push("Sequence uses fewer than two distinct camera angles.");
-      angleSuggestions.push("Add contrasting camera heights or perspectives across key scenes.");
+      angleSuggestions.push(
+        `Add contrasting perspectives across key scenes using cameraAngle (${anglePalette}).`,
+      );
     }
   }
   const moves = shots.map(effectiveCameraMove);

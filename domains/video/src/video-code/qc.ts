@@ -78,7 +78,12 @@ export function detectBlackFrames(videoPath: string, durationSec: number): numbe
   return detectedRatio(output, /black_duration:\s*([\d.eE+-]+)/g, durationSec);
 }
 
-export function measureOpeningHookActivity(videoPath: string, durationSec: number, _fps: number) {
+export function measureOpeningHookActivity(
+  videoPath: string,
+  durationSec: number,
+  _fps: number,
+  options?: { cropLetterbox?: boolean; minimalMotionActing?: boolean },
+) {
   const winSec = Math.min(3, durationSec);
   if (!(winSec > 0)) throw new Error("Opening hook measurement requires a positive duration");
 
@@ -124,12 +129,41 @@ export function measureOpeningHookActivity(videoPath: string, durationSec: numbe
   const sampledFrames = Math.floor(frames.length / frameBytes);
   if (sampledFrames === 0) throw new Error("FFmpeg returned no opening frames");
 
+  // Scale the Rec. 709 coefficients by 10,000 to keep the cutoffs exact.
+  const lumaAt = (offset: number) =>
+    2126 * frames[offset]! + 7152 * frames[offset + 1]! + 722 * frames[offset + 2]!;
+  const rowBytes = width * 3;
+  const hasBlackMean = (top: number, bottom: number) => {
+    let lumaSum = 0;
+    for (let offset = top * rowBytes; offset < bottom * rowBytes; offset += 3) {
+      lumaSum += lumaAt(offset);
+    }
+    return lumaSum < (bottom - top) * width * 8 * 10000;
+  };
+  let activeTopRow = 0;
+  let activeBottomRow = height;
+  if (options?.cropLetterbox === true || (hasBlackMean(0, 8) && hasBlackMean(height - 8, height))) {
+    const maxBandRows = Math.floor(height * 0.2);
+    while (activeTopRow < maxBandRows && hasBlackMean(activeTopRow, activeTopRow + 1)) {
+      activeTopRow++;
+    }
+    while (
+      activeBottomRow > height - maxBandRows &&
+      hasBlackMean(activeBottomRow - 1, activeBottomRow)
+    ) {
+      activeBottomRow--;
+    }
+  }
+  const activeStart = activeTopRow * rowBytes;
+  const activeEnd = activeBottomRow * rowBytes;
+  const activeBytes = activeEnd - activeStart;
   const firstSecondFrames = Math.min(sampledFrames, sampleFps);
   let blackPixels = 0;
-  for (let offset = 0; offset < firstSecondFrames * frameBytes; offset += 3) {
-    // Scale the Rec. 709 coefficients by 10,000 to keep the cutoff exact.
-    const luma = 2126 * frames[offset]! + 7152 * frames[offset + 1]! + 722 * frames[offset + 2]!;
-    if (luma < 18 * 10000) blackPixels++;
+  for (let frame = 0; frame < firstSecondFrames; frame++) {
+    const start = frame * frameBytes;
+    for (let offset = start + activeStart; offset < start + activeEnd; offset += 3) {
+      if (lumaAt(offset) < 18 * 10000) blackPixels++;
+    }
   }
 
   let deltaSum = 0;
@@ -138,17 +172,17 @@ export function measureOpeningHookActivity(videoPath: string, durationSec: numbe
   for (let frame = 1; frame < sampledFrames; frame++) {
     const start = frame * frameBytes;
     let channelDeltaSum = 0;
-    for (let offset = start; offset < start + frameBytes; offset++) {
+    for (let offset = start + activeStart; offset < start + activeEnd; offset++) {
       channelDeltaSum += Math.abs(frames[offset]! - frames[offset - frameBytes]!);
     }
-    const delta = channelDeltaSum / frameBytes;
+    const delta = channelDeltaSum / activeBytes;
     deltaSum += delta;
     stillRun = delta < 2 ? stillRun + 1 : 0;
     maxStillRun = Math.max(maxStillRun, stillRun);
   }
 
   return {
-    opening1sBlackRatio: blackPixels / (firstSecondFrames * width * height),
+    opening1sBlackRatio: blackPixels / ((firstSecondFrames * activeBytes) / 3),
     opening3sMeanDelta: sampledFrames > 1 ? deltaSum / (sampledFrames - 1) : 0,
     maxStillRunSec: maxStillRun / sampleFps,
     sampledFrames,
@@ -610,6 +644,7 @@ export type QcSampleMode = "even" | "per_shot";
 export function computePerShotSampleTimestamps(
   storyboard: Storyboard,
   maxDurationSec?: number,
+  fraction = 0.55,
 ): number[] {
   const timeline = computeShotTimeline(storyboard);
   const maxSafeSec = Math.max(0, (maxDurationSec ?? Infinity) - 1 / storyboard.fps);
@@ -620,20 +655,24 @@ export function computePerShotSampleTimestamps(
       visibleStart,
       entry.startFrame + entry.shot.durationInFrames - nextOverlap,
     );
-    const frame = visibleStart + Math.floor((visibleEnd - visibleStart) * 0.55);
+    const frame = visibleStart + Math.floor((visibleEnd - visibleStart) * fraction);
     return Math.max(0, Math.min(frame / storyboard.fps, maxSafeSec));
   });
 }
 
 function sampleReviewShots(storyboard: Storyboard, durationSec: number) {
   const timestamps = computePerShotSampleTimestamps(storyboard, durationSec);
-  const count = Math.min(16, timestamps.length);
+  const count = Math.min(25, timestamps.length);
   return Array.from({ length: count }, (_, index) => {
     const shotIndex =
       count === timestamps.length
         ? index
         : Math.round((index * (timestamps.length - 1)) / (count - 1));
-    return { shotId: storyboard.shots[shotIndex]!.id, timestamp: timestamps[shotIndex]! };
+    return {
+      shotIndex,
+      shotId: storyboard.shots[shotIndex]!.id,
+      timestamp: timestamps[shotIndex]!,
+    };
   });
 }
 
@@ -839,6 +878,37 @@ function findClimaxFrameRange(
       ? b.targetEnergy - a.targetEnergy || b.startFrame - a.startFrame
       : b.meanRmsDb - a.meanRmsDb,
   )[0];
+
+  const climaxSection = musicSections
+    .filter(({ role }) => role === "drop" || role === "chorus")
+    .sort(
+      (a, b) =>
+        (b.targetEnergy ?? 0) - (a.targetEnergy ?? 0) ||
+        (b.meanRmsDb ?? -99) - (a.meanRmsDb ?? -99) ||
+        (b.lowBandMean ?? 0) - (a.lowBandMean ?? 0),
+    )[0];
+  const plannedDropStart =
+    drop?.startFrame ?? (climaxSection?.role === "drop" ? climaxSection.startFrame : undefined);
+  const totalFrames = totalStoryboardFrames(storyboard);
+  const duckingCue = storyboard.audioDuckingCues
+    ?.filter(
+      ({ startFrame, endFrame, gainDb }) =>
+        startFrame < totalFrames && endFrame > startFrame && gainDb < 0,
+    )
+    .sort((a, b) => {
+      const byDropProximity =
+        plannedDropStart === undefined
+          ? 0
+          : Math.abs(a.startFrame - plannedDropStart) - Math.abs(b.startFrame - plannedDropStart);
+      return byDropProximity || a.gainDb - b.gainDb || a.startFrame - b.startFrame;
+    })[0];
+  if (duckingCue) {
+    const dropStart = duckingCue.startFrame;
+    return {
+      startFrame: Math.max(0, dropStart - fps * 0.5),
+      endFrame: dropStart + fps * 3,
+    };
+  }
   if (drop) {
     let { startFrame, endFrame } = drop;
     const maxSpanFrames = Math.floor(fps * 4.5);
@@ -855,15 +925,6 @@ function findClimaxFrameRange(
     }
     return { startFrame, endFrame };
   }
-
-  const climaxSection = musicSections
-    .filter(({ role }) => role === "drop" || role === "chorus")
-    .sort(
-      (a, b) =>
-        (b.targetEnergy ?? 0) - (a.targetEnergy ?? 0) ||
-        (b.meanRmsDb ?? -99) - (a.meanRmsDb ?? -99) ||
-        (b.lowBandMean ?? 0) - (a.lowBandMean ?? 0),
-    )[0];
   if (climaxSection) return climaxSection;
 
   const climaxEntry = timeline.find(
@@ -889,26 +950,43 @@ export function extractTripleReviewSheets(
   const baseDir = relativeToDir ?? outDir;
   const rel = (abs: string) => relativeVideoPath(baseDir, abs);
 
-  // 1. Opening strip (0–3s, 6 evenly sampled frames in 6×1 row)
-  const openingEnd = Math.min(3.0, maxSafeSec);
-  const openingCount = 6;
-  const openingTimes = Array.from({ length: openingCount }, (_, index) =>
-    Math.min(maxSafeSec, (openingEnd * (index + 0.5)) / openingCount),
+  // 1. Opening strip, starting on the first frame and emphasizing the opening beat.
+  const openingTimes = [0, 0.35, 0.85, 1.45, 2.15, 2.85].map((time) =>
+    Math.min(maxSafeSec, time * Math.min(1, durationSec / 3)),
   );
   const openingAbs = extractSheetAtTimestamps(
     videoPath,
     outDir,
     "opening-strip-0-3s.png",
     openingTimes,
-    openingCount,
+    openingTimes.length,
     1,
     "_opening",
   );
 
-  // 2. Continuity sheet (per-shot representative frames, up to 16 in 4×N grid)
+  // 2. Continuity sheet, with early and late coverage where the shot count allows it.
   const continuityShots = sampleReviewShots(storyboard, durationSec);
-  const continuityTimes = continuityShots.map((item) => Math.min(maxSafeSec, item.timestamp));
-  const continuityCols = Math.min(4, Math.max(1, continuityTimes.length));
+  const detailedContinuity = storyboard.shots.length <= 12;
+  const starts = detailedContinuity
+    ? computePerShotSampleTimestamps(storyboard, durationSec, 0.15)
+    : [];
+  const tails = computePerShotSampleTimestamps(storyboard, durationSec, 0.92);
+  const finalShotIndex = storyboard.shots.length - 1;
+  const continuityTimes = continuityShots.flatMap(({ shotIndex, timestamp }) => {
+    const shot = storyboard.shots[shotIndex]!;
+    const isFinal = shotIndex === finalShotIndex;
+    if (
+      detailedContinuity &&
+      (isFinal ||
+        shot.durationInFrames >= 3 * fps ||
+        shot.diffusionExecutionMode === "subclip_burst")
+    ) {
+      return [starts[shotIndex]!, timestamp, tails[shotIndex]!];
+    }
+    return isFinal ? [timestamp, tails[shotIndex]!] : [timestamp];
+  });
+  const continuityCols =
+    continuityTimes.length > 16 ? 5 : Math.min(4, Math.max(1, continuityTimes.length));
   const continuityRows = Math.max(1, Math.ceil(continuityTimes.length / continuityCols));
   const continuityAbs = extractSheetAtTimestamps(
     videoPath,
@@ -920,7 +998,7 @@ export function extractTripleReviewSheets(
     "_continuity",
   );
 
-  // 3. Drop / climax strip (drop shots, music sections, narrative beats, or 60–85% window)
+  // 3. Drop / climax strip (ducking cue, drop shots, music section, or narrative beat).
   const climaxRange = findClimaxFrameRange(storyboard, fps);
   const climaxStart = Math.max(
     0,
@@ -1329,17 +1407,29 @@ export class QcVerifier {
     );
 
     if (!probeError && probe.durationSec >= 1.5) {
-      const expected = "≤25% black pixels in the first second and <1.5s still run";
+      const firstShot = storyboard.shots[0];
+      const options = {
+        cropLetterbox:
+          storyboard.lyricStylePreset === "cinema_letterbox" ||
+          firstShot?.impactProfile?.letterbox === true ||
+          firstShot?.impactProfile?.atmospherePreset === "cinema_letterbox",
+        minimalMotionActing:
+          storyboard.productionTrack === "diffusion_cinema" &&
+          firstShot?.diffusionStaging?.minimalMotionActing === true,
+      };
+      const stillRunLimit = options.minimalMotionActing ? 2.6 : 1.5;
+      const expected = `≤25% black pixels in the first second and <${stillRunLimit}s still run`;
       try {
         const opening = measureOpeningHookActivity(
           videoPath,
           probe.durationSec,
           probe.fps || expectedFps,
+          options,
         );
         addCheck(
           "opening_hook_activity",
           "Opening hook activity",
-          opening.opening1sBlackRatio <= 0.25 && opening.maxStillRunSec < 1.5,
+          opening.opening1sBlackRatio <= 0.25 && opening.maxStillRunSec < stillRunLimit,
           expected,
           `${(opening.opening1sBlackRatio * 100).toFixed(1)}% black, mean RGB delta ${opening.opening3sMeanDelta.toFixed(2)}, ${opening.maxStillRunSec.toFixed(1)}s max still run`,
           `Sampled ${opening.sampledFrames} opening frames at 2 fps`,
@@ -1445,7 +1535,8 @@ export class QcVerifier {
             storyboard,
             spikeFps,
           );
-        const jitterTriggered = unexpected.length >= 2;
+        const diffusionPulldown = storyboard.productionTrack === "diffusion_cinema";
+        const jitterTriggered = unexpected.length > (diffusionPulldown ? 8 : 1);
         const spikeTimes = `, unexpectedSpikes=${unexpected.length} [${unexpected.map((time) => time.toFixed(3)).join(", ")}]s, maskedCutSpikes=${masked.length} [${masked.map((time) => time.toFixed(3)).join(", ")}]s`;
         const beatImpactStats =
           maskedBeatImpacts.length > 0 ? `, maskedBeatImpacts=${maskedBeatImpacts.length}` : "";
@@ -1468,7 +1559,9 @@ export class QcVerifier {
           "temporal_jitter",
           "Temporal jitter",
           !jitterTriggered,
-          "fewer than 2 unexpected intra-shot spikes",
+          diffusionPulldown
+            ? "≤ 8 unexpected intra-shot spikes (diffusion pulldown tolerance)"
+            : "fewer than 2 unexpected intra-shot spikes",
           `maxDiff=${temporal.maxFrameDiff}, spikes=${temporal.diffSpikeCount}, sceneChanges=${temporal.sceneChangeCount}${spikeTimes}${beatImpactStats}${flashStats}`,
           `${jitterMessage}. Found ${unexpected.length} unexpected intra-shot spike(s) and masked ${masked.length} cut/transition spike(s).${beatImpactMessage}${flashMessage}`,
           "warning",
@@ -1593,7 +1686,7 @@ export class QcVerifier {
           0,
           Math.min(
             probe.durationSec - 1 / fps,
-            Math.max(probe.durationSec * 0.85, probe.durationSec - 0.8),
+            probe.durationSec - Math.min(0.15, Math.max(0.05, probe.durationSec * 0.08)),
           ),
         );
         const perShot = options?.sampleMode === "per_shot";
@@ -1609,14 +1702,14 @@ export class QcVerifier {
         const lastSec = sampledTimestamps.at(-1);
         const coversTail = lastSec !== undefined && Math.abs(lastSec - tailSec) <= 0.15;
         let sheetTimestamps = sampledTimestamps;
-        if (!coversTail) {
-          sheetTimestamps = [...sampledTimestamps, tailSec];
-        } else if (!perShot) {
+        if (!perShot && coversTail) {
           // Redistribute the five even samples to keep six tiles when the last covers the tail.
           sheetTimestamps = [
             ...computeEvenSampleTimestamps(tailSec || probe.durationSec, fps, 5),
             tailSec,
           ];
+        } else if (!sampledTimestamps.includes(tailSec)) {
+          sheetTimestamps = [...sampledTimestamps, tailSec].sort((a, b) => a - b);
         }
         const evidence = extractKeyframesAtTimestamps(videoPath, outDir, sheetTimestamps, {
           maxCols: sampledIndices ? 6 : 3,

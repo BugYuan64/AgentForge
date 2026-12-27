@@ -314,10 +314,15 @@ function formatShotLine(shot: ShotPromptSpec, index: number, actionEnabled: bool
   const framing = [
     shot.sceneGroup ? `scene=${shot.sceneGroup}` : undefined,
     shot.beatIntent ? `beat=${shot.beatIntent}` : undefined,
+    shot.shotRole ? `role=${shot.shotRole}` : undefined,
     `energy=${shot.energy}/5`,
     shotScale ? `scale=${shotScale}` : undefined,
     cameraAngle ? `angle=${cameraAngle}` : undefined,
     cameraMove ? `move=${cameraMove}` : undefined,
+    shot.framingDevice && shot.framingDevice !== "none"
+      ? `framing=${shot.framingDevice}`
+      : undefined,
+    shot.matchCutAxis && shot.matchCutAxis !== "none" ? `matchCut=${shot.matchCutAxis}` : undefined,
     shot.visualDriver !== "auto" ? `driver=${shot.visualDriver}` : undefined,
   ].filter(Boolean);
   lines.push(`- Direction: ${framing.join(", ")}`);
@@ -519,6 +524,25 @@ function formatModelingAnimationPlan(
     ["Camera", clean(plan.cameraMotion)],
     ["Subject actions", clean(plan.subjectActions?.join(", "))],
     ["Wind/physics", clean(plan.windOrPhysics)],
+    [
+      "Beats",
+      plan.beats?.length
+        ? plan.beats
+            .map((beat) =>
+              [
+                `${beat.id}[f${beat.startFrame}..${beat.endFrame}]`,
+                beat.camera ? `cam=${beat.camera}` : undefined,
+                beat.subjectActions?.length ? `subj=${beat.subjectActions.join("/")}` : undefined,
+                beat.environmentActions?.length
+                  ? `env=${beat.environmentActions.join("/")}`
+                  : undefined,
+              ]
+                .filter(Boolean)
+                .join(" "),
+            )
+            .join(" | ")
+        : undefined,
+    ],
   ] as const;
   const format = (detailLimit?: number) =>
     [
@@ -615,6 +639,53 @@ function buildModelingBlocks(
     spec.outputFormats?.length ? `Output formats: ${spec.outputFormats.join(", ")}` : undefined,
   ].filter(Boolean);
 
+  const structuredSceneLines = [
+    spec.colorScript
+      ? `Color script (${spec.colorScript.tonalRelationship}): ${spec.colorScript.intent}; Palette: ${spec.colorScript.palette
+          .map(
+            (p) =>
+              `${p.id}(${p.role} ${p.color}${p.temperature ? `/${p.temperature}` : ""}${p.targetShare !== undefined ? ` ~${Math.round(p.targetShare * 100)}%` : ""}: ${p.intent})`,
+          )
+          .join(", ")}${
+          spec.colorScript.practicals?.length
+            ? `; Practicals: ${spec.colorScript.practicals
+                .map(
+                  (pr) =>
+                    `${pr.id}[${pr.source}@${pr.placement}${pr.temperatureK ? ` ${pr.temperatureK}K` : ""}: ${pr.expectedCue}]`,
+                )
+                .join(", ")}`
+            : ""
+        }`
+      : undefined,
+    spec.spatialLayers
+      ? `Spatial layers: FG(${spec.spatialLayers.foreground.intent}) | MG(${spec.spatialLayers.midground.intent}) | BG(${spec.spatialLayers.background.intent}) | Horizon(${spec.spatialLayers.horizonTransition.silhouette}; ${spec.spatialLayers.horizonTransition.terrainOrSkyTransition})`
+      : undefined,
+    spec.sceneBudget?.length
+      ? `Scene budgets: ${spec.sceneBudget
+          .map(
+            (b) =>
+              `${b.profile}(total=${b.totalTriangles}, hero=${b.heroTriangles}, env=${b.environmentTriangles})`,
+          )
+          .join("; ")}`
+      : undefined,
+    spec.catalogBindings?.length
+      ? `Catalog bindings: ${spec.catalogBindings
+          .map((b) => `${b.id}[${b.kind}:${b.assetId} for ${b.usage}]`)
+          .join(", ")}`
+      : undefined,
+    spec.materialSpecs?.length
+      ? `Structured materials: ${spec.materialSpecs
+          .map(
+            (m) =>
+              `${m.id}(${m.targets.join("/") || "scene"}${m.uvScaleMeters ? ` uv=${m.uvScaleMeters}m` : ""}${m.finishIntent ? `: ${m.finishIntent}` : ""})`,
+          )
+          .join("; ")}`
+      : undefined,
+    spec.htmlShowcaseSpec
+      ? `HTML showcase (hudMode=${spec.htmlShowcaseSpec.hudMode}): presets=[${(spec.htmlShowcaseSpec.cameraPresetIds ?? []).join(", ")}]`
+      : undefined,
+  ].filter(Boolean);
+
   const normalLines = [
     spec.views.length ? `Views: ${spec.views.join(", ")}` : undefined,
     clean(spec.lightingMood) ? `Studio lighting mood: ${clean(spec.lightingMood)}` : undefined,
@@ -625,9 +696,9 @@ function buildModelingBlocks(
   const blocks: PromptBlock[] = [
     { text: `## 3D Modeling Spec\n${immutableLines.join("\n")}`, priority: "immutable" },
   ];
-  if (criticalLines.length) {
+  if (criticalLines.length || structuredSceneLines.length) {
     blocks.push({
-      text: `## 3D Craft & Delivery Constraints\n${criticalLines.join("\n")}`,
+      text: `## 3D Craft & Delivery Constraints\n${[...criticalLines, ...structuredSceneLines].join("\n")}`,
       priority: "critical",
     });
   }
@@ -886,12 +957,138 @@ export function buildExecutionTokens(
 
   const bsdfGuidance = dedupeStrings([
     ...(spec.domain === "modeling" ? (spec.pbrMaterialSpecs ?? []) : []),
+    ...(spec.domain === "modeling"
+      ? (spec.materialSpecs ?? []).map((m) =>
+          [
+            m.id,
+            m.targets.length ? `[${m.targets.join(",")}]` : undefined,
+            typeof m.baseColor === "string" ? m.baseColor : undefined,
+            m.metallic !== undefined ? `metallic=${m.metallic}` : undefined,
+            m.roughness !== undefined
+              ? `roughness=${Array.isArray(m.roughness) ? m.roughness.join("-") : m.roughness}`
+              : undefined,
+            m.clearcoat !== undefined ? `clearcoat=${m.clearcoat}` : undefined,
+            m.uvScaleMeters !== undefined ? `uv=${m.uvScaleMeters}m` : undefined,
+            m.finishIntent,
+          ]
+            .filter(Boolean)
+            .join(" "),
+        )
+      : []),
     ...(spec.domain === "modeling" ? spec.materials : []),
     clean(bible?.microSurface),
     ...shotMaterials,
   ])
     .slice(0, 16)
     .map((entry) => safeTruncate(entry, 240));
+
+  const blenderPaletteTokens =
+    spec.domain === "modeling"
+      ? dedupeStrings([
+          ...(spec.colorScript?.palette.map(
+            (p) =>
+              `${p.id}(${p.role} ${p.color}${p.temperature ? `/${p.temperature}` : ""}${p.targetShare !== undefined ? ` ${Math.round(p.targetShare * 100)}%` : ""}): ${p.intent}`,
+          ) ?? []),
+          ...(spec.colorScript?.practicals?.map(
+            (pr) =>
+              `practical:${pr.id}(${pr.source}@${pr.placement}${pr.temperatureK ? ` ${pr.temperatureK}K` : ""}): ${pr.expectedCue}`,
+          ) ?? []),
+          ...paletteTokens,
+        ])
+          .slice(0, 24)
+          .map((entry) => safeTruncate(entry, 160))
+      : paletteTokens.slice(0, 24);
+
+  const blenderGuidanceSections: Array<{
+    id: string;
+    sourcePointers: string[];
+    instructions: string[];
+  }> = [];
+  if (spec.domain === "modeling") {
+    if (spec.colorScript) {
+      blenderGuidanceSections.push({
+        id: "color_script",
+        sourcePointers: ["spec.colorScript"],
+        instructions: [
+          `Tonal relationship (${spec.colorScript.tonalRelationship}): ${spec.colorScript.intent}`,
+          ...spec.colorScript.palette.map(
+            (p) =>
+              `Palette ${p.id} [${p.role}, ${p.color}${p.temperature ? `, ${p.temperature}` : ""}${p.targetShare !== undefined ? `, share=${Math.round(p.targetShare * 100)}%` : ""}]: targets=[${p.targets.join(", ")}] — ${p.intent}`,
+          ),
+          ...(spec.colorScript.practicals ?? []).map(
+            (pr) =>
+              `Practical ${pr.id} (${pr.source} at ${pr.placement}, role=${pr.role}${pr.temperatureK ? `, ${pr.temperatureK}K` : ""}): ${pr.intensityIntent} | cue: ${pr.expectedCue}`,
+          ),
+        ]
+          .slice(0, 32)
+          .map((line) => safeTruncate(line, 600)),
+      });
+    }
+    if (spec.spatialLayers) {
+      blenderGuidanceSections.push({
+        id: "spatial_layers",
+        sourcePointers: ["spec.spatialLayers"],
+        instructions: [
+          `Foreground: ${spec.spatialLayers.foreground.intent} | elements: ${spec.spatialLayers.foreground.elements.map((e) => `${e.id}(${e.placement}: ${e.description})`).join("; ")}`,
+          `Midground: ${spec.spatialLayers.midground.intent} | elements: ${spec.spatialLayers.midground.elements.map((e) => `${e.id}(${e.placement}: ${e.description})`).join("; ")}`,
+          `Background: ${spec.spatialLayers.background.intent} | elements: ${spec.spatialLayers.background.elements.map((e) => `${e.id}(${e.placement}: ${e.description})`).join("; ")}`,
+          `Horizon transition: ${spec.spatialLayers.horizonTransition.intent} | silhouette=${spec.spatialLayers.horizonTransition.silhouette} | transition=${spec.spatialLayers.horizonTransition.terrainOrSkyTransition}${spec.spatialLayers.horizonTransition.aerialPerspective ? ` | aerial=${spec.spatialLayers.horizonTransition.aerialPerspective}` : ""}`,
+        ]
+          .slice(0, 32)
+          .map((line) => safeTruncate(line, 600)),
+      });
+    }
+    if (spec.sceneBudget?.length) {
+      blenderGuidanceSections.push({
+        id: "scene_budget",
+        sourcePointers: ["spec.sceneBudget"],
+        instructions: spec.sceneBudget.map((b) =>
+          safeTruncate(
+            `${b.profile} (${b.countBasis}): total=${b.totalTriangles}, hero=${b.heroTriangles}, env=${b.environmentTriangles}${b.reserveTriangles !== undefined ? `, reserve=${b.reserveTriangles}` : ""} — ${b.rationale}`,
+            600,
+          ),
+        ),
+      });
+    }
+    if (spec.catalogBindings?.length) {
+      blenderGuidanceSections.push({
+        id: "catalog_bindings",
+        sourcePointers: ["spec.catalogBindings"],
+        instructions: spec.catalogBindings
+          .slice(0, 32)
+          .map((b) =>
+            safeTruncate(
+              `${b.id} (${b.kind}, ${b.source}:${b.assetId}): ${b.usage}${b.application?.uvScaleMeters ? ` | uvScale=${b.application.uvScaleMeters}m` : ""}${b.application?.rotationDeg !== undefined ? ` | rot=${b.application.rotationDeg}deg` : ""}`,
+              600,
+            ),
+          ),
+      });
+    }
+    if (spec.opticalAndPhysicsPillars?.length) {
+      blenderGuidanceSections.push({
+        id: "optical_pillars",
+        sourcePointers: ["spec.opticalAndPhysicsPillars"],
+        instructions: spec.opticalAndPhysicsPillars
+          .slice(0, 16)
+          .map((p) => safeTruncate(`${p.id}: ${p.requirement}`, 600)),
+      });
+    }
+    if (spec.htmlShowcaseSpec) {
+      blenderGuidanceSections.push({
+        id: "html_showcase",
+        sourcePointers: ["spec.htmlShowcaseSpec"],
+        instructions: [
+          `HUD mode: ${spec.htmlShowcaseSpec.hudMode}`,
+          ...(spec.htmlShowcaseSpec.cameraPresetIds?.length
+            ? [`Camera presets: ${spec.htmlShowcaseSpec.cameraPresetIds.join(", ")}`]
+            : []),
+          ...(spec.htmlShowcaseSpec.parityChecks ?? []),
+        ]
+          .slice(0, 32)
+          .map((line) => safeTruncate(line, 600)),
+      });
+    }
+  }
 
   const blenderLighting = clean(
     dedupeStrings([
@@ -917,12 +1114,16 @@ export function buildExecutionTokens(
       ? {
           assetRoute: spec.assetRoute,
           animationPlan:
-            (spec.animationPlan && formatModelingAnimationPlan(spec.animationPlan, 480)) ||
+            (spec.animationPlan && formatModelingAnimationPlan(spec.animationPlan, 2400)) ||
             clean(spec.rigAndAnimation),
           clayVsRender: spec.clayVsRenderSpec && formatModelingClayVsRender(spec.clayVsRenderSpec),
           bakePolicy: spec.bakePolicy
             ? formatModelingBakePolicy(spec.bakePolicy)
             : clean(spec.uvPolicy),
+          ...(blenderPaletteTokens.length > 0 ? { paletteTokens: blenderPaletteTokens } : {}),
+          ...(blenderGuidanceSections.length > 0
+            ? { guidanceSections: blenderGuidanceSections }
+            : {}),
         }
       : undefined;
   const compositorLook = clean(
@@ -941,6 +1142,12 @@ export function buildExecutionTokens(
       : [];
 
   const reviewerChecks: string[] = [];
+  const structuredReviewerChecks: Array<{
+    id: string;
+    requirement: string;
+    sourcePointer?: string;
+    evidenceViews?: string[];
+  }> = [];
   if (clean(bible?.worldMedium)) {
     reviewerChecks.push(
       `Preserve declared visual medium (${safeTruncate(clean(bible!.worldMedium)!, 90)}) without drifting into generic SaaS or glossy plastic templates.`,
@@ -954,6 +1161,64 @@ export function buildExecutionTokens(
       reviewerChecks.push(
         `Confirm geometry matches purposeMode='${spec.purposeMode}' scale and tolerances.`,
       );
+    }
+    if (spec.colorScript) {
+      const checkText = safeTruncate(
+        `Verify colorScript (${spec.colorScript.tonalRelationship}): ${spec.colorScript.intent}${spec.colorScript.practicals?.length ? ` including practical lights (${spec.colorScript.practicals.map((p) => p.id).join(", ")})` : ""}.`,
+        300,
+      );
+      reviewerChecks.push(checkText);
+      structuredReviewerChecks.push({
+        id: "color_script",
+        requirement: checkText,
+        sourcePointer: "spec.colorScript",
+        evidenceViews: spec.colorScript.views?.map((v) => v.viewId),
+      });
+    }
+    if (spec.spatialLayers) {
+      const checkText = safeTruncate(
+        `Verify 3-plane environment staging (FG/MG/BG) and horizon transition: ${spec.spatialLayers.horizonTransition.silhouette} — reject barren midground or bald proxy hills.`,
+        300,
+      );
+      reviewerChecks.push(checkText);
+      structuredReviewerChecks.push({
+        id: "spatial_layers_horizon",
+        requirement: checkText,
+        sourcePointer: "spec.spatialLayers",
+        evidenceViews: dedupeStrings([
+          ...spec.spatialLayers.foreground.evidenceViews,
+          ...spec.spatialLayers.midground.evidenceViews,
+          ...spec.spatialLayers.background.evidenceViews,
+          ...spec.spatialLayers.horizonTransition.evidenceViews,
+        ]).slice(0, 12),
+      });
+    }
+    if (spec.catalogBindings?.length) {
+      const checkText = safeTruncate(
+        `Verify declared catalog PBR/HDRI bindings survive into final renders (${spec.catalogBindings
+          .slice(0, 6)
+          .map((b) => `${b.kind}:${b.assetId}`)
+          .join(", ")}).`,
+        300,
+      );
+      structuredReviewerChecks.push({
+        id: "catalog_bindings",
+        requirement: checkText,
+        sourcePointer: "spec.catalogBindings",
+      });
+    }
+    if (spec.htmlShowcaseSpec) {
+      const hudCheck =
+        spec.htmlShowcaseSpec.hudMode === "clean_gallery"
+          ? "Verify clean_gallery HTML HUD: minimal title/controls only, zero dominant technical telemetry banners or hero occlusion."
+          : `Verify HTML showcase HUD matches declared hudMode='${spec.htmlShowcaseSpec.hudMode}'.`;
+      reviewerChecks.push(hudCheck);
+      structuredReviewerChecks.push({
+        id: "html_hud_mode",
+        requirement: hudCheck,
+        sourcePointer: "spec.htmlShowcaseSpec",
+        evidenceViews: spec.htmlShowcaseSpec.cameraPresetIds?.slice(0, 12),
+      });
     }
     if (spec.references.length > 0) {
       reviewerChecks.push(
@@ -1027,7 +1292,7 @@ export function buildExecutionTokens(
     forBlender: {
       ...(blenderColorManagement ? { colorManagement: blenderColorManagement } : {}),
       bsdfGuidance,
-      ...(blenderLighting ? { lightingSetup: safeTruncate(blenderLighting, 800) } : {}),
+      ...(blenderLighting ? { lightingSetup: safeTruncate(blenderLighting, 1600) } : {}),
       ...(compositorLook ? { compositorLook: safeTruncate(compositorLook, 260) } : {}),
       ...modelingBlenderTokens,
     },
@@ -1092,6 +1357,9 @@ export function buildExecutionTokens(
         : {}),
     },
     forVisualReviewer: reviewerChecks,
+    ...(structuredReviewerChecks.length > 0
+      ? { forVisualReviewerChecks: structuredReviewerChecks.slice(0, 32) }
+      : {}),
   });
 }
 

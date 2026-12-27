@@ -95,6 +95,8 @@ export interface RecordVideoDiffusionLastUsedOptions {
   isDraftToFinal?: boolean;
   persistSeed?: boolean;
   allowDowngradeDefault?: boolean;
+  /** Minimum resolution floor for persisting `finalResolution` (typically the provider's highest supported resolution, e.g. "1080p" / "4k"). */
+  minFinalResolution?: string;
   timeoutMs?: number;
   staleMs?: number;
 }
@@ -229,6 +231,31 @@ export class DiffusionDefaultsStore {
     return validated;
   }
 
+  recordObservedServerIgnoredFirstFrame(providerId: string, ignored: boolean): void {
+    const id = providerId.trim();
+    if (!id) {
+      throw new Error("providerId is required when recording a first-frame observation.");
+    }
+    this.withLock(() => {
+      const current = this.read();
+      const now = new Date().toISOString();
+      const existingEntry = current.videoProviders[id] ?? { params: {}, fieldMeta: {} };
+      this.writeAtomicUnlocked({
+        ...current,
+        revision: current.revision + 1,
+        videoProviders: {
+          ...current.videoProviders,
+          [id]: {
+            ...existingEntry,
+            observedServerIgnoredFirstFrame: ignored,
+            observedServerIgnoredFirstFrameAt: now,
+            updatedAt: now,
+          },
+        },
+      });
+    });
+  }
+
   recordVideoLastUsed(
     options: Omit<RecordVideoDiffusionLastUsedOptions, "filePath">,
   ): DiffusionDefaultsWritebackResult {
@@ -319,30 +346,42 @@ export class DiffusionDefaultsStore {
               },
               "draftResolution",
             );
-          } else if (
-            nextFinalRes &&
-            options.allowDowngradeDefault !== true &&
-            resolutionRank(parsedPatch.resolution) > 0 &&
-            resolutionRank(parsedPatch.resolution) < resolutionRank(nextFinalRes)
-          ) {
-            skippedFields.push("finalResolution:no_downgrade");
           } else {
-            applyMetaField(
-              "finalResolution",
-              () => {
-                nextFinalRes = parsedPatch.resolution;
-              },
-              "finalResolution",
+            const incomingRank = resolutionRank(parsedPatch.resolution);
+            const floorRank = Math.max(
+              resolutionRank(nextFinalRes),
+              resolutionRank(options.minFinalResolution),
             );
+            if (
+              floorRank > 0 &&
+              options.allowDowngradeDefault !== true &&
+              incomingRank > 0 &&
+              incomingRank < floorRank
+            ) {
+              skippedFields.push("finalResolution:no_downgrade");
+            } else {
+              applyMetaField(
+                "finalResolution",
+                () => {
+                  nextFinalRes = parsedPatch.resolution;
+                },
+                "finalResolution",
+              );
+            }
           }
         }
-        applyMetaField(
-          "lastStage",
-          () => {
-            nextLastStage = effectiveStage;
-          },
-          "lastStage",
-        );
+        // Never allow draft runs to pollute `lastStage` so subsequent final calls default to final.
+        if (effectiveStage === "final") {
+          applyMetaField(
+            "lastStage",
+            () => {
+              nextLastStage = "final";
+            },
+            "lastStage",
+          );
+        } else {
+          skippedFields.push("lastStage:no_draft_pollution");
+        }
 
         let nextActiveProviderId = current.activeVideoProviderId;
         let nextActiveMeta = current.activeVideoProviderMeta;
@@ -360,6 +399,7 @@ export class DiffusionDefaultsStore {
         }
 
         const nextEntry: VideoProviderLastUsedEntry = {
+          ...existingEntry,
           params: nextParams as VideoProviderLastUsedEntry["params"],
           ...(nextDraftRes !== undefined ? { draftResolution: nextDraftRes } : {}),
           ...(nextFinalRes !== undefined ? { finalResolution: nextFinalRes } : {}),
@@ -408,4 +448,12 @@ export function recordVideoDiffusionLastUsed(
   options: RecordVideoDiffusionLastUsedOptions,
 ): DiffusionDefaultsWritebackResult {
   return new DiffusionDefaultsStore(options.filePath).recordVideoLastUsed(options);
+}
+
+export function recordObservedServerIgnoredFirstFrame(
+  filePath: string,
+  providerId: string,
+  ignored: boolean,
+): void {
+  new DiffusionDefaultsStore(filePath).recordObservedServerIgnoredFirstFrame(providerId, ignored);
 }

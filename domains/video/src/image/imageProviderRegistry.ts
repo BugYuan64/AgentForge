@@ -10,7 +10,12 @@ import {
   buildResourceSetFromProviders,
   type CapabilityProviderProbeResult,
 } from "../../../../platform/plugins/capabilityProvider.js";
+import { buildCardInputFromImageProvider } from "../../../../platform/resources/resourceCard.js";
+import { formatPixelSize } from "../../../../resources/src/imageProviders/resolution.js";
 import {
+  assertReferenceCapacity,
+  evaluateMcpTemplateRefBinding,
+  evaluateReferenceCapacity,
   resolveImageProviderBinary,
   runCliAgentImageGeneration,
   runHttpProtocolImageGeneration,
@@ -21,6 +26,7 @@ import {
   collectMcpCapableResources,
   type DiffusionProviderPlugin,
   type PluginRegistryConfig,
+  ReferenceImageGenerationOptionsSchema,
   type ReferenceProtocolRequest,
   type ReferenceProtocolResponse,
   ReferenceProtocolResponseSchema,
@@ -46,6 +52,34 @@ const PROVIDER_HELP =
 
 function resolveBinary(command: string): string | undefined {
   return resolveImageProviderBinary(command);
+}
+
+export function evaluateImageProviderReferenceCapacity(
+  provider: DiffusionProviderPlugin,
+  referenceCount: number,
+) {
+  return evaluateReferenceCapacity(imageProviderReferenceLimits(provider), referenceCount);
+}
+
+export function imageProviderReferenceLimits(provider: DiffusionProviderPlugin) {
+  const isSingleEdit =
+    provider.kind === "openai_compatible_image" || provider.referenceMode === "single_edit";
+  const declaredMax = Math.min(
+    provider.maxReferenceImages ?? Infinity,
+    isSingleEdit ? 1 : Infinity,
+  );
+  // Test a count of two to distinguish no binding, a primary path, and all attachments.
+  const mcpMax =
+    provider.kind === "mcp_tool"
+      ? evaluateMcpTemplateRefBinding(provider.mcpArgsTemplate, 2)
+      : undefined;
+  const max = mcpMax?.droppedCount ? Math.min(declaredMax, mcpMax.appliedCount) : declaredMax;
+  return {
+    id: provider.id,
+    supportsReferenceImages:
+      provider.referenceMode === "none" ? false : provider.supportsReferenceImages,
+    maxReferenceImages: Number.isFinite(max) ? max : undefined,
+  };
 }
 
 export interface ImageProviderExecutionContext {
@@ -162,6 +196,10 @@ export const codexCliImageModule: ImageProviderModule = {
     };
   },
   async generate({ provider, request }) {
+    // Preserve registry validation. The wrapper accepts callers with unvalidated extra options.
+    if (request.mediaKind === "image") {
+      ReferenceImageGenerationOptionsSchema.parse(request.extra ?? {});
+    }
     return generateCodexImage(provider, request);
   },
 };
@@ -246,8 +284,11 @@ export const mcpToolImageModule: ImageProviderModule = {
       seed: request.seed,
       model: request.model,
       shotId: request.shotId,
+      shotPairId: request.extra?.shotPairId,
+      role: request.role,
       projectId: request.projectId,
       referenceImages: request.referenceImages ?? [],
+      referencePaths: request.referenceImages?.map((entry) => entry.sourcePath) ?? [],
       primaryReferencePath,
     });
 
@@ -346,8 +387,12 @@ export const openaiCompatibleImageModule: ImageProviderModule = {
       prompt: request.prompt,
       width: request.width,
       height: request.height,
+      ...ReferenceImageGenerationOptionsSchema.parse(request.extra ?? {}),
       model: request.model,
-      sizeOverride: typeof request.extra?.size === "string" ? request.extra.size : undefined,
+      sizeOverride:
+        typeof request.extra?.size === "string"
+          ? request.extra.size
+          : formatPixelSize(request.width, request.height),
       outputPath: request.outputPath,
       referenceImages: request.referenceImages,
       legacyReferencePath:
@@ -357,6 +402,7 @@ export const openaiCompatibleImageModule: ImageProviderModule = {
     });
     return ReferenceProtocolResponseSchema.parse({
       ok: true,
+      outputPath: result.outputPath,
       model: result.model,
       imageBase64: result.imageBase64,
       mimeType: result.mimeType,
@@ -504,6 +550,15 @@ export class ImageProviderRegistry {
     if (!provider.enabled || isToolDisabled(provider.id)) {
       throw new ResourceDisabledError("imageProviders", provider.id);
     }
+    const legacyReferencePath = request.extra?.referenceImagePath;
+    const hasLegacyReference =
+      (provider.kind === "openai_compatible_image" || provider.kind === "codex_cli") &&
+      typeof legacyReferencePath === "string" &&
+      legacyReferencePath.trim().length > 0;
+    assertReferenceCapacity(
+      imageProviderReferenceLimits(provider),
+      (request.referenceImages?.length ?? 0) + Number(hasLegacyReference),
+    );
     return this.resolveForProvider(provider).generate({ registry, provider, request });
   }
 
@@ -512,6 +567,7 @@ export class ImageProviderRegistry {
     const providers = allImageProviders(effectiveConfig).map((entry, index) => {
       const requiredTools = this.requiredToolsFor(entry);
       const mod = this.byId.get(entry.id) ?? this.byKind.get(entry.kind);
+      const cardInput = buildCardInputFromImageProvider(entry);
       return buildResourceProviderFromMeta(
         {
           id: entry.id,
@@ -541,6 +597,8 @@ export class ImageProviderRegistry {
           estimatedCost: entry.kind === "mcp_tool" ? "medium" : "low",
           toolId: entry.id,
           notes: entry.notes,
+          setupHint: cardInput.setupHint,
+          quickCapabilities: cardInput.quickCapabilities,
         },
         entry.enabled,
       );

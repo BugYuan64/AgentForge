@@ -8,7 +8,12 @@ import {
   normalizeGodotVersion,
   resolveCommandOnPath,
 } from "../config/envCheck.js";
-import { disabledParentToolDetail, loadRootPluginRegistry } from "../config/registryKernel.js";
+import {
+  disabledParentToolDetail,
+  loadRootPluginRegistry,
+  prefersTopLevelRoles,
+  resolveRegistryRoleBinding,
+} from "../config/registryKernel.js";
 import {
   allDomainTools,
   allImageProviders,
@@ -1088,17 +1093,25 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
   const providers = allImageProviders(config);
   const videoProviders = config.videoProviders;
   const mcps = collectMcpCapableResources(config);
-  const executors = config.executors ?? config.workers.executors;
+  const preferTopLevelRoles = prefersTopLevelRoles(config.schemaVersion);
+  const executors = preferTopLevelRoles
+    ? { ...config.workers.executors, ...config.executors }
+    : { ...config.executors, ...config.workers.executors };
+  const workersEnabled = preferTopLevelRoles
+    ? (config.roles?.workers?.enabled ?? config.workers.enabled)
+    : config.workers.enabled;
   const unifiedResources = pluginRegistryToUnifiedResources(config).resources;
   const expertExecutorIds = [
-    config.roles?.director ?? config.workers.slots?.director,
-    config.roles?.visualReviewer ?? config.workers.slots?.visual_reviewer,
+    resolveRegistryRoleBinding(config, "director"),
+    resolveRegistryRoleBinding(config, "visual_reviewer"),
   ].flatMap((slot) => {
     if (!slot || slot.enabled === false) return [];
     return [
       slot.primary,
       ...(slot.fallback ? [slot.fallback] : []),
-      ...(slot.candidates ?? []).filter((c) => c.enabled).map((c) => c.executorId),
+      ...(slot.adapters?.length ? slot.adapters : (slot.candidates ?? []))
+        .filter((c) => c.enabled)
+        .map((c) => c.executorId),
     ].filter((id): id is string => Boolean(id && Object.hasOwn(executors, id)));
   });
   const targets = options.targets?.length
@@ -1111,7 +1124,7 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
         ]),
       )
     : [
-        ...(config.workers.enabled
+        ...(workersEnabled
           ? Object.keys(executors)
           : [...new Set(["codex-cli", "deterministic-local", ...expertExecutorIds])]),
         ...["ffmpeg", "ffprobe", "chromium", "edge-tts"].filter((id) =>

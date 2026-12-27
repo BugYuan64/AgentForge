@@ -22,6 +22,7 @@ import {
   StoryboardSchema,
   type VideoCategory,
 } from "../../shared/contracts/index.js";
+import { buildStoryboardSchemaHints } from "../../shared/storyboardSchemaHints.js";
 import { cleanupProjectBuild, clearCache } from "../../video-code/cleanup.js";
 import {
   buildDiffusionProviderRoster,
@@ -122,14 +123,21 @@ export function buildCompactMediaProjectContext(
     try {
       const lyricPath = workspace.resolveAssetAbsolutePath(projectId, storyboard.lyricsAssetId);
       if (fs.statSync(lyricPath, { throwIfNoEntry: false })?.isFile()) {
-        const lyrics = loadJsonArg<unknown[] | { cues?: unknown[] }>(
+        const lyrics = loadJsonArg<unknown[] | { cues?: unknown[]; captions?: unknown[] }>(
           undefined,
           lyricPath,
           "lyrics",
         );
-        const cues = Array.isArray(lyrics) ? lyrics : lyrics?.cues;
+        const cues = Array.isArray(lyrics) ? lyrics : (lyrics?.captions ?? lyrics?.cues);
         if (Array.isArray(cues)) {
-          compactLyricsJson = { totalCues: cues.length, previewLines: cues.slice(0, 30) };
+          const previewLines = options?.forIdeation
+            ? cues.slice(0, 40)
+            : cues.slice(0, 240).map((entry) => {
+                if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+                const { startMs, endMs, text } = entry as Record<string, unknown>;
+                return { startMs, endMs, text };
+              });
+          compactLyricsJson = { totalCues: cues.length, previewLines };
         }
       }
     } catch {
@@ -504,7 +512,10 @@ export function createProjectAndIdeationHandlers(
       throw new Error(`Unknown media_project action '${action}'`);
     },
 
-    media_ideation: async (args) => {
+    media_ideation: async function handleMediaIdeation(
+      args: Record<string, unknown>,
+      signal?: AbortSignal,
+    ): Promise<MediaToolOutcome> {
       const action = String(args.action ?? "list");
       if (action === "save") {
         const raw = loadJsonArg<Record<string, unknown>>(
@@ -787,15 +798,75 @@ export function createProjectAndIdeationHandlers(
       }
       if (action === "dispatch_director") {
         const targetProjectId = String(args.projectId ?? "media-default");
+        if (args.async === true && args.dryRun !== true) {
+          const queued = ctx.jobManager.createJob({
+            projectId: targetProjectId,
+            domain: "media",
+            role: "director",
+            executorId: typeof args.executorId === "string" ? args.executorId : "auto",
+          });
+          const job = ctx.jobManager.startJob(queued, async (jobSignal) => {
+            const { data } = await handleMediaIdeation({ ...args, async: false }, jobSignal);
+            return { outputMeta: { result: data } };
+          });
+          return { data: { async: true, job } };
+        }
         const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
         const { audioBriefSummary, compactAudioJson, compactStoryboardJson, compactLyricsJson } =
           buildCompactMediaProjectContext(workspace, targetProjectId, {
             forIdeation: directorMode === "ideation",
           });
+        let lockedProposal: Record<string, unknown> | undefined;
+        if (directorMode !== "ideation" && workspace.projectExists(targetProjectId)) {
+          const storyboard =
+            compactStoryboardJson && "proposalBundleId" in compactStoryboardJson
+              ? compactStoryboardJson
+              : undefined;
+          const lockedBundle =
+            store
+              .listProposalBundles({ projectId: targetProjectId })
+              .find((b) => Boolean(b.selectedProposalId)) ??
+            (storyboard?.proposalBundleId
+              ? store.getProposalBundle(storyboard.proposalBundleId)
+              : undefined);
+          const selectedOptionId =
+            lockedBundle?.selectedProposalId ??
+            (lockedBundle?.id === storyboard?.proposalBundleId
+              ? storyboard?.proposalOptionId
+              : undefined);
+          const option = lockedBundle?.bundle.proposals.find((p) => p.id === selectedOptionId);
+          if (lockedBundle && option) {
+            lockedProposal = {
+              bundleId: lockedBundle.id,
+              selectedProposalId: option.id,
+              title: option.title,
+              productionTrack: option.productionTrack,
+              thematicLens: option.thematicLens,
+              styleDirection: option.styleDirection,
+              storyBlueprint: option.storyBlueprint,
+              worldEngineSpec: option.worldEngineSpec,
+              motionDesignBible: option.motionDesignBible,
+              pacingBlueprint: option.pacingBlueprint,
+              visualWorld: option.visualWorld,
+              lookAndCraft: option.lookAndCraft,
+              cinematography: option.cinematography,
+              audioDirection: option.audioDirection,
+              flowStructure: option.flowStructure,
+              preservedUserConstraints: option.preservedUserConstraints,
+              selectionNotes: lockedBundle.selectionNotes,
+              userIntentAnchor: lockedBundle.bundle.userIntentAnchor,
+            };
+          }
+        }
         const contextEntries = [
           ["storyboard-compact.json", compactStoryboardJson],
           ["audio-analysis-compact.json", compactAudioJson],
           ["lyrics-compact.json", compactLyricsJson],
+          ["locked-proposal.json", lockedProposal],
+          [
+            "storyboard-schema-hints.json",
+            directorMode === "storyboard" ? buildStoryboardSchemaHints() : undefined,
+          ],
         ] as const;
         const autoContextFiles: Record<string, string> = {};
         let contextDir: string | undefined;
@@ -810,6 +881,7 @@ export function createProjectAndIdeationHandlers(
           const directorResult = await defaultDirectorRolePort.dispatch({
             repoRoot,
             dataRoot,
+            configPath: options.legacyPluginsConfigPath,
             projectId: targetProjectId,
             domain: "media",
             mode: directorMode,
@@ -835,6 +907,7 @@ export function createProjectAndIdeationHandlers(
             ],
             dryRun: args.dryRun === true,
           });
+          signal?.throwIfAborted();
           const roleProvenance =
             directorResult.mode === "executed"
               ? defaultBrainGatePort.evaluateRoleDispatchGate({

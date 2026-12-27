@@ -259,9 +259,31 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
     name: "ProceduralCamera2D",
     kind: "component",
     summary:
-      "Deterministic 2D world-space camera transform with pan, zoom, rotation, focus origin, and subtle shake.",
-    propsHint: "panX?, panY?, zoom?, rotateDeg?, focusX?, focusY?, shakeAmplitude?, children",
-    example: "<ProceduralCamera2D zoom={[1, 1.08]} panX={[-24, 24]}>{scene}</ProceduralCamera2D>",
+      "Deterministic world-space camera with linear or exponential zoom, perspective tilt, pan, rotation, focus origin, and shake.",
+    propsHint:
+      "panX?, panY?, zoom?, zoomCurve?: 'linear' | 'exponential', perspectivePx?, tiltXDeg?, tiltYDeg?, rotateDeg?, focusX?, focusY?, shakeAmplitude?, children",
+    example:
+      '<ProceduralCamera2D zoom={[1.8, 1]} zoomCurve="exponential" tiltXDeg={[12, 0]}>{scene}</ProceduralCamera2D>',
+  },
+  {
+    name: "CinematicFramingMask",
+    kind: "component",
+    summary:
+      "Frame-driven apertures and foreground silhouettes for windows, moon gates, archways, foliage, photo prints, ripple portals, and layered geometric frames.",
+    propsHint:
+      "kind, color?, accentColor?, opacity?, parallaxPx?, insetPct?, seed?, style?, children?",
+    example:
+      '<CinematicFramingMask kind="moon_gate" accentColor={theme.accent}>{scene}</CinematicFramingMask>',
+  },
+  {
+    name: "DiegeticStoryHud",
+    kind: "component",
+    summary:
+      "Style-neutral, caller-colored story UI for beats involving emotional gauges, counters, choices, status shifts, or lyric metaphors. Use editorial_minimal, cinema_hud, handwritten_note, or pixel_rpg to suit the project aesthetic.",
+    propsHint:
+      "kind, variant?, label?, value?, fromValue?, toValue?, unit?, options?, selectedIndex?, text?, position?, startFrame?, endFrame?, bgColor?, borderColor?, textColor?, accentColor?, fontFamily?, style?",
+    example:
+      '<DiegeticStoryHud kind="gauge" variant="editorial_minimal" label="Resolve" fromValue={0.25} toValue={0.8} accentColor={theme.accent} />',
   },
   {
     name: "MorphPath2D",
@@ -1874,8 +1896,15 @@ export {
   useShotPhases,
 } from "./proceduralMotion.js";
 export {
+  type CinematicFramingKind,
+  CinematicFramingMask,
+  type CinematicFramingMaskProps,
   createProceduralTexturePattern,
   type DepthCanvasLayerSpec,
+  DiegeticStoryHud,
+  type DiegeticStoryHudKind,
+  type DiegeticStoryHudProps,
+  type DiegeticStoryHudVariant,
   type DrawParticleGlyphsOptions,
   drawParticleGlyphs,
   drawProceduralTransitionMask,

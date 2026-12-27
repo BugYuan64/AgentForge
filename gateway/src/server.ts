@@ -10,6 +10,8 @@ import {
   ResourceDisabledError,
   resolvePlatformDataRoot,
 } from "../../platform/config/index.js";
+import { hasActiveJobLeases } from "../../platform/core/activeJobs.js";
+import { isProcessAlive } from "../../platform/executors/processUtils.js";
 import { buildMcpErrorResult } from "../../platform/mcp/errorEnvelope.js";
 import {
   discoverDomainSkills,
@@ -144,14 +146,63 @@ export function buildGatewayChildEnv(
   return env;
 }
 
+function hasActivePersistedJobs(
+  repoRoot: string,
+  domain: GatewayDomain,
+  explicitDataRoot?: string,
+): boolean {
+  const childDataRoot = resolvePlatformDataRoot({
+    repoRoot,
+    domain,
+    cliDataRoot: explicitDataRoot,
+  });
+  try {
+    if (hasActiveJobLeases(childDataRoot, domain)) return true;
+    if (
+      (domain === "control" || domain === "video" || domain === "media") &&
+      hasActiveJobLeases(childDataRoot)
+    ) {
+      return true;
+    }
+  } catch {
+    // Continue checking legacy job records if the shared lease store is unreadable.
+  }
+  for (const directory of ["worker-jobs", "render-jobs"]) {
+    const jobsDir = path.join(childDataRoot, directory);
+    let files: fs.Dirent[];
+    try {
+      files = fs.readdirSync(jobsDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      try {
+        const job = JSON.parse(fs.readFileSync(path.join(jobsDir, file.name), "utf8")) as {
+          status?: unknown;
+          pid?: unknown;
+        } | null;
+        if (job?.status !== "queued" && job?.status !== "running") continue;
+        const { pid } = job;
+        if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || isProcessAlive(pid)) {
+          return true;
+        }
+      } catch {
+        // Ignore unreadable or corrupt job records.
+      }
+    }
+  }
+  return false;
+}
+
 export const GATEWAY_INSTRUCTIONS =
-  "Thin AgentForge router (4 tools) for image, video (alias media), modeling, game, and control. At session start, load role-brain-core plus the target domain orchestration skill via domain_skill. Dispatch enabled platform roles (director, worker, visual_reviewer) by default—bypassing enabled roles without a recorded failed run triggers soft-gate warnings and downgrades delivery reports. Use domain_discover (list/inspect/evict), domain_call (forwards projectDir & inline PNGs), domain_resource (videocreator://* resources), and domain_skill (in-process SKILL.md). Always pass absolute projectDir on creation/output calls.";
+  "Thin AgentForge router (4 tools) for image, video (alias media), modeling, game, control. Load role-brain-core + domain orchestration via domain_skill. Dispatch enabled platform roles by default. Use domain_discover (list/inspect/evict; pass tool for schema), domain_call (args or argsJson, forwards PNGs & projectDir), domain_resource, domain_skill. Always pass absolute projectDir on output calls.";
 
 export function createGatewayMcpServer(options: GatewayServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = options.dataRoot ? path.resolve(options.dataRoot) : undefined;
   const idleTtlMs = options.idleTtlMs ?? 10 * 60 * 1000;
-  const callTimeoutMs = options.callTimeoutMs ?? 10 * 60 * 1000;
+  const callTimeoutMs = options.callTimeoutMs ?? 15 * 60 * 1000;
   const children = new Map<GatewayDomain, ManagedChild>();
   const pendingSpawns = new Map<GatewayDomain, Promise<ManagedChild>>();
 
@@ -226,7 +277,9 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     const domain = canonicalizeGatewayDomain(rawDomain);
     const entry = children.get(domain);
     if (!entry) return false;
-    if (!force && entry.inFlightCount > 0) return false;
+    if (!force && (entry.inFlightCount > 0 || hasActivePersistedJobs(repoRoot, domain, dataRoot))) {
+      return false;
+    }
     if (entry.idleTimer) {
       clearTimeout(entry.idleTimer);
       entry.idleTimer = undefined;
@@ -244,8 +297,10 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     }
     if (idleTtlMs > 0 && entry.inFlightCount === 0) {
       entry.idleTimer = setTimeout(() => {
-        if (entry.inFlightCount === 0) {
-          void evictChild(entry.domain, false);
+        if (entry.inFlightCount === 0 && children.get(entry.domain) === entry) {
+          void evictChild(entry.domain, false).then((evicted) => {
+            if (!evicted && children.get(entry.domain) === entry) armIdleTimer(entry);
+          });
         }
       }, idleTtlMs);
       entry.idleTimer.unref?.();
@@ -319,14 +374,15 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_discover",
     {
       description:
-        "List domains (image/video/modeling/game/control), inspect tools, or evict a warm child MCP.",
+        "List domains, inspect tools (pass tool for full schema), or evict a warm child MCP.",
       inputSchema: z.object({
         action: z.enum(["list", "inspect", "evict"]).optional(),
         domain: GatewayDomainSchema.optional(),
+        tool: z.string().min(1).max(120).optional(),
         includeSchemas: z.boolean().optional(),
       }),
     },
-    async ({ action, domain, includeSchemas }): Promise<CallToolResult> => {
+    async ({ action, domain, tool, includeSchemas }): Promise<CallToolResult> => {
       try {
         const effectiveAction = action ?? (domain ? "inspect" : "list");
 
@@ -364,6 +420,8 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           };
         }
 
+        const requestedTool = tool?.trim();
+        const wantSchemas = includeSchemas === true || Boolean(requestedTool);
         const tools = await withChildInFlight(domain, async (child) => {
           if (!child.cachedTools) {
             const listed = await child.handle.client.listTools(undefined, { timeout: 30_000 });
@@ -373,8 +431,16 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
               inputSchema: t.inputSchema,
             }));
           }
-          return child.cachedTools.map((t) =>
-            includeSchemas ? t : { name: t.name, description: t.description },
+          const filtered = requestedTool
+            ? child.cachedTools.filter((t) => t.name === requestedTool)
+            : child.cachedTools;
+          if (requestedTool && filtered.length === 0) {
+            throw new Error(
+              `Tool '${requestedTool}' not found in domain '${domain}'. Available: ${child.cachedTools.map((t) => t.name).join(", ")}`,
+            );
+          }
+          return filtered.map((t) =>
+            wantSchemas ? t : { name: t.name, description: t.description },
           );
         });
         return {
@@ -400,20 +466,45 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_call",
     {
       description:
-        "Run a tool in image, video, modeling, game, or control (keeps caches warm, forwards PNGs and projectDir).",
+        "Run a tool on image, video, modeling, game, or control (keeps caches warm, forwards PNGs/projectDir; use argsJson if nested arrays get stripped).",
       inputSchema: z.object({
         domain: GatewayDomainSchema,
         tool: z.string().min(1).max(120),
         projectDir: z.string().min(1).max(500).optional(),
         args: z.record(z.string(), z.unknown()).optional(),
+        argsJson: z.string().max(200_000).optional(),
       }),
     },
-    async ({ domain, tool, projectDir, args }): Promise<CallToolResult> => {
+    async ({ domain, tool, projectDir, args, argsJson }): Promise<CallToolResult> => {
       try {
+        let parsedJsonArgs: Record<string, unknown> = {};
+        if (typeof argsJson === "string" && argsJson.trim()) {
+          let decoded: unknown;
+          try {
+            decoded = JSON.parse(argsJson);
+          } catch (parseErr) {
+            throw new Error(
+              `Invalid argsJson payload: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+            );
+          }
+          if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
+            throw new Error("argsJson must decode to a JSON object.");
+          }
+          parsedJsonArgs = decoded as Record<string, unknown>;
+        }
+        const mergedArgs: Record<string, unknown> = { ...(args ?? {}), ...parsedJsonArgs };
+        for (const key of ["tasks", "allocationSet", "items", "shots"]) {
+          const val = mergedArgs[key];
+          if (Array.isArray(val) && val.some((el) => el === null)) {
+            throw new Error(
+              `Argument '${key}' contains null entries (common when an MCP host drops nested objects inside arrays). Retry passing the full JSON object via 'argsJson' instead of 'args'.`,
+            );
+          }
+        }
         const forwardedArgs =
-          projectDir && (args?.projectDir === undefined || args.projectDir === "")
-            ? { ...(args ?? {}), projectDir }
-            : (args ?? {});
+          projectDir && (mergedArgs.projectDir === undefined || mergedArgs.projectDir === "")
+            ? { ...mergedArgs, projectDir }
+            : mergedArgs;
         const result = await withChildInFlight(domain, (child) =>
           child.handle.client.callTool({ name: tool, arguments: forwardedArgs }, undefined, {
             timeout: callTimeoutMs,
@@ -439,7 +530,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     "domain_resource",
     {
       description:
-        "List or read videocreator://* resources from image, video, modeling, game, or control.",
+        "List/read videocreator://* resources (incl. videocreator://resource-cards) on image, video, modeling, game, or control.",
       inputSchema: z.object({
         domain: GatewayDomainSchema,
         uri: z.string().min(1).max(240).optional(),

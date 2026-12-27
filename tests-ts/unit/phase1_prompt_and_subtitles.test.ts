@@ -229,6 +229,7 @@ describe("Phase 1 — Prompt Compiler & Reference Fixes", () => {
     // Inherited project ref should be included inside compiled prompt AND warned if request-level referenceImages ignored
     const delegation = await executeReferenceGenerationNode(ws, registry, "ref-merge", {
       shotId,
+      providerId: "external-brain-image-gen",
       inheritProjectReferences: true,
       referenceImages: [{ sourcePath: imgB, role: "identity_truth" }],
       blueprint: {
@@ -251,6 +252,7 @@ describe("Phase 1 — Prompt Compiler & Reference Fixes", () => {
     await expect(
       executeReferenceGenerationNode(ws, registry, "ref-merge", {
         shotId,
+        providerId: "external-brain-image-gen",
         blueprint: {
           track: "static_visual",
           subjectTruth: "Test conflict",
@@ -266,6 +268,7 @@ describe("Phase 1 — Prompt Compiler & Reference Fixes", () => {
 
     const overridden = await executeReferenceGenerationNode(ws, registry, "ref-merge", {
       shotId,
+      providerId: "external-brain-image-gen",
       allowLintErrors: true,
       blueprint: {
         track: "static_visual",

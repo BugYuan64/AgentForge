@@ -7,6 +7,10 @@ import {
   ColorDirectionSchema,
   type DiffusionExecutionMode,
   DiffusionExecutionModeSchema,
+  type FramingDevice,
+  FramingDeviceSchema,
+  type MatchCutAxis,
+  MatchCutAxisSchema,
   type MotionDesignBible,
   MotionDesignBibleSchema,
   type MusicSection,
@@ -16,20 +20,32 @@ import {
   type OpeningPlan,
   OpeningPlanSchema,
   PromptBeatIntentSchema,
+  type PromptCameraAngle,
+  PromptCameraAngleSchema,
   PromptShotScaleSchema,
   SceneDetailEnrichmentSchema,
+  type ScenePaletteEntry,
+  ScenePaletteEntrySchema,
   type SegmentRhythmIntent,
   SegmentRhythmIntentSchema,
   type ShotInternalPhase,
   ShotInternalPhaseSchema,
   type ShotNarrativeSpec,
   ShotNarrativeSpecSchema,
+  type ShotRole,
+  ShotRoleSchema,
   type StoryBlueprint,
   StoryBlueprintSchema,
+  type StoryScriptBeat,
+  StoryScriptBeatSchema,
   VideoCameraMoveSchema,
   type VideoProductionTrack,
   VideoProductionTrackSchema,
   VideoVisualDriverSchema,
+  type WorldEnginePerspectiveRig,
+  WorldEnginePerspectiveRigSchema,
+  type WorldEngineSceneModule,
+  WorldEngineSceneModuleSchema,
   type WorldEngineSpec,
   WorldEngineSpecSchema,
 } from "../../../../../platform/contracts/prompt.js";
@@ -44,6 +60,10 @@ export {
   BeatSyncEventSchema,
   type DiffusionExecutionMode,
   DiffusionExecutionModeSchema,
+  type FramingDevice,
+  FramingDeviceSchema,
+  type MatchCutAxis,
+  MatchCutAxisSchema,
   type MotionDesignBible,
   MotionDesignBibleSchema,
   type MusicSection,
@@ -52,18 +72,30 @@ export {
   MusicSectionSchema,
   type OpeningPlan,
   OpeningPlanSchema,
+  type PromptCameraAngle as CameraAngle,
+  PromptCameraAngleSchema as CameraAngleSchema,
   type ProposalPacingBlueprint,
   ProposalPacingBlueprintSchema,
+  type ScenePaletteEntry,
+  ScenePaletteEntrySchema,
   type SegmentRhythmIntent,
   SegmentRhythmIntentSchema,
   type ShotInternalPhase,
   ShotInternalPhaseSchema,
   type ShotNarrativeSpec,
   ShotNarrativeSpecSchema,
+  type ShotRole,
+  ShotRoleSchema,
   type StoryBlueprint,
   StoryBlueprintSchema,
+  type StoryScriptBeat,
+  StoryScriptBeatSchema,
   type VideoProductionTrack,
   VideoProductionTrackSchema,
+  type WorldEnginePerspectiveRig,
+  WorldEnginePerspectiveRigSchema,
+  type WorldEngineSceneModule,
+  WorldEngineSceneModuleSchema,
   type WorldEngineSpec,
   WorldEngineSpecSchema,
 };
@@ -85,9 +117,9 @@ export const AspectPresetSchema = z.enum(["16:9", "9:16", "1:1"]);
 export type AspectPreset = z.infer<typeof AspectPresetSchema>;
 
 export const ASPECT_DIMENSIONS: Record<AspectPreset, { width: number; height: number }> = {
-  "16:9": { width: 1920, height: 1080 },
-  "9:16": { width: 1080, height: 1920 },
-  "1:1": { width: 1080, height: 1080 },
+  "16:9": { width: 3840, height: 2160 },
+  "9:16": { width: 2160, height: 3840 },
+  "1:1": { width: 2160, height: 2160 },
 };
 
 export const TransitionTypeSchema = normalizedEnum(
@@ -99,6 +131,9 @@ export const TransitionTypeSchema = normalizedEnum(
     "whip_pan",
     "flash_cut",
     "wipe_ink",
+    "occlusion_wipe",
+    "scroll_wipe",
+    "pixel_blinds",
     "curtain",
     "iris",
     "steam_cloud",
@@ -111,6 +146,14 @@ export const TransitionTypeSchema = normalizedEnum(
     crossfade: "fade",
     cross_dissolve: "fade",
     wipe: "wipe_ink",
+    occlusion: "occlusion_wipe",
+    wall_wipe: "occlusion_wipe",
+    pass_through: "occlusion_wipe",
+    scroll: "scroll_wipe",
+    scroll_unroll: "scroll_wipe",
+    blinds: "pixel_blinds",
+    blinds_wipe: "pixel_blinds",
+    pixel_wipe: "pixel_blinds",
     curtain_wipe: "curtain",
     circle_iris: "iris",
     iris_wipe: "iris",
@@ -225,11 +268,24 @@ export const VisualBibleLockSchema = z.object({
   locked: z.boolean().default(true),
   identityTruthRefId: z.string().min(1).max(64).optional(),
   styleReferenceRefId: z.string().min(1).max(64).optional(),
-  characterDescription: z.string().max(600).optional(),
-  worldStyleNotes: z.string().max(600).optional(),
+  entityTruths: z
+    .array(
+      z.object({
+        entityId: z.string().min(1).max(64),
+        label: z.string().min(1).max(120).optional(),
+        refId: z.string().min(1).max(64),
+        appearanceLock: z.string().max(400).optional(),
+        negativeDriftBans: z.array(z.string().max(120)).max(16).optional(),
+      }),
+    )
+    .max(16)
+    .optional(),
+  antiDriftNegatives: z.array(z.string().max(160)).max(32).optional(),
+  characterDescription: z.string().max(1600).optional(),
+  worldStyleNotes: z.string().max(1600).optional(),
   colorPaletteHex: z
     .array(z.string().regex(/^#[0-9a-fA-F]{6}$/))
-    .max(8)
+    .max(16)
     .optional(),
   allowUnanchoredT2v: z.boolean().default(false),
   lockedAt: z.string().optional(),
@@ -251,6 +307,8 @@ export const AudioAnalysisSchema = z.object({
   sections: z.array(MusicSectionSchema).max(64).optional(),
   frameEnergyEnvelope: AudioFrameEnergyEnvelopeSchema.optional(),
   integratedLufs: z.number().optional(),
+  /** Measured EBU R128 true peak (dBTP) of the source audio asset. */
+  truePeakDbtp: z.number().finite().optional(),
   audioMasteringRecommendation: z.enum(["broadcast_lufs14", "music_preserve"]).optional(),
   /** Recommended `backgroundAudioVolume` calibrated from measured `integratedLufs` to hit ~-13.8 LUFS cleanly. */
   recommendedBackgroundVolume: z.number().min(0.1).max(2).optional(),
@@ -407,10 +465,53 @@ export type ShotLayerPlan = z.infer<typeof ShotLayerPlanSchema>;
 export const VisualDriverSchema = VideoVisualDriverSchema;
 export type VisualDriver = z.infer<typeof VisualDriverSchema>;
 
+export const ShotSideAnnotationSchema = z.object({
+  text: z.string().min(1).max(160),
+  secondaryText: z.string().max(160).optional(),
+  position: z.enum(["top_left", "top_right"]).default("top_left"),
+  orientation: z.enum(["vertical", "horizontal"]).default("vertical"),
+  accentColor: HexColorSchema.optional(),
+  startFrame: z.number().int().nonnegative().optional(),
+  endFrame: z.number().int().positive().optional(),
+});
+export type ShotSideAnnotation = z.infer<typeof ShotSideAnnotationSchema>;
+
+export const ShotEndingMaskOverlaySchema = z.object({
+  text: z.string().min(1).max(32),
+  startFraction: z.number().min(0).max(0.95).default(0.15),
+  solidAtFraction: z.number().min(0.05).max(1).default(0.88),
+  color: HexColorSchema.optional(),
+});
+export type ShotEndingMaskOverlay = z.infer<typeof ShotEndingMaskOverlaySchema>;
+
+/**
+ * Diffusion-subdomain staging directives (strictly scoped to `diffusion_cinema` / `video-diffusion`
+ * shots; never forced onto procedural `code_motion` shots).
+ */
+export const DiffusionShotStagingSchema = z.object({
+  occlusionEntry: z.string().max(180).optional(),
+  occlusionExit: z.string().max(180).optional(),
+  foregroundAnchorProp: z.string().max(180).optional(),
+  minimalMotionActing: z.boolean().optional(),
+  lensGrammar: z
+    .enum(["standard", "ultra_wide_fisheye", "macro_detail", "telephoto_compressed"])
+    .optional(),
+});
+export type DiffusionShotStaging = z.infer<typeof DiffusionShotStagingSchema>;
+
+export const LyricStylePresetSchema = z.enum([
+  "paper_ticket",
+  "karaoke_poster",
+  "verse_clean",
+  "cinema_letterbox",
+  "bilingual_anime",
+]);
+export type LyricStylePreset = z.infer<typeof LyricStylePresetSchema>;
+
 const ShotBaseSchema = z.object({
   id: ShotIdSchema,
   title: z.string().min(1).max(100),
-  durationInFrames: z.number().int().min(15).max(3600),
+  durationInFrames: z.number().int().min(6).max(3600),
   audioAssetId: z.string().min(1).optional(),
   captionAssetId: z.string().min(1).optional(),
   narrationText: z.string().max(600).optional(),
@@ -418,6 +519,9 @@ const ShotBaseSchema = z.object({
   subtitleCues: z.array(SubtitleCueSchema).max(40).optional(),
   subtitlePolicy: SubtitlePolicySchema.optional(),
   subtitleStyleOverride: SubtitleStyleSchema.optional(),
+  sideAnnotation: ShotSideAnnotationSchema.optional(),
+  endingMaskOverlay: ShotEndingMaskOverlaySchema.optional(),
+  diffusionStaging: DiffusionShotStagingSchema.optional(),
   voiceConfig: VoiceConfigSchema.optional(),
   timingMode: TimingModeSchema.optional(),
   sectionId: z.string().min(1).max(64).optional(),
@@ -429,11 +533,13 @@ const ShotBaseSchema = z.object({
   place: z.string().min(1).max(160).optional(),
   view: z.string().min(1).max(120).optional(),
   shotScale: ShotScaleSchema.optional(),
-  cameraAngle: z
-    .enum(["eye_level", "low_angle", "high_angle", "dutch", "over_shoulder", "birds_eye"])
-    .optional(),
+  cameraAngle: PromptCameraAngleSchema.optional(),
   cameraMove: VideoCameraMoveSchema.optional(),
   cameraDirection: CameraDirectionSchema.optional(),
+  shotRole: ShotRoleSchema.optional(),
+  framingDevice: FramingDeviceSchema.optional(),
+  matchCutAxis: MatchCutAxisSchema.optional(),
+  diegeticHudHint: z.string().trim().max(200).optional(),
   beatIntent: BeatIntentSchema.optional(),
   rhythmIntent: SegmentRhythmIntentSchema.optional(),
   internalPhases: z.array(ShotInternalPhaseSchema).max(8).optional(),
@@ -445,6 +551,7 @@ const ShotBaseSchema = z.object({
   referenceId: z.string().min(1).max(64).optional(),
   endReferenceId: z.string().min(1).max(64).optional(),
   tensionReferenceId: z.string().min(1).max(64).optional(),
+  entityIds: z.array(z.string().min(1).max(64)).max(16).optional(),
   continuityProps: z.array(z.string().min(1).max(120)).max(16).optional(),
   layerPlan: ShotLayerPlanSchema.optional(),
   sceneDetail: SceneDetailEnrichmentSchema.optional(),
@@ -484,16 +591,14 @@ export const StoryboardSchema = z
     theme: ThemeIdSchema.default("obsidian-editorial"),
     themeOverrides: ThemeOverridesSchema.optional(),
     fps: z.number().int().min(15).max(60).default(30),
-    width: z.number().int().min(320).max(3840).default(1920),
-    height: z.number().int().min(320).max(3840).default(1080),
+    width: z.number().int().min(320).max(4096).default(3840),
+    height: z.number().int().min(320).max(4096).default(2160),
     fontAssetId: z.string().min(1).max(64).optional(),
     sansFontAssetId: z.string().min(1).max(64).optional(),
     monoFontAssetId: z.string().min(1).max(64).optional(),
     backgroundAudioAssetId: z.string().min(1).optional(),
     lyricsAssetId: z.string().min(1).max(64).optional(),
-    lyricStylePreset: z
-      .enum(["paper_ticket", "karaoke_poster", "verse_clean", "cinema_letterbox"])
-      .optional(),
+    lyricStylePreset: LyricStylePresetSchema.optional(),
     backgroundAudioLoop: z.boolean().optional(),
     backgroundAudioVolume: z.number().min(0).max(2).optional(),
     backgroundAudioDuckingDb: z.number().min(-40).max(0).optional(),
@@ -525,6 +630,27 @@ export const StoryboardSchema = z
     proposalBundleId: z.string().min(1).max(80).optional(),
     proposalOptionId: z.string().min(1).max(80).optional(),
     antiDriftNegatives: z.array(z.string().min(1).max(160)).max(32).optional(),
+    masterPlan: z
+      .array(
+        z.object({
+          masterId: z.string().min(1),
+          durationSec: z.number().positive().optional(),
+          mode: z.string().min(1).optional(),
+          providerId: z.string().min(1).optional(),
+          resolution: z.string().min(1).optional(),
+          cuts: z
+            .array(
+              z.object({
+                shotId: ShotIdSchema,
+                sourceInSec: z.number().nonnegative().optional(),
+                sourceOutSec: z.number().positive().optional(),
+                durationInFrames: z.number().int().positive().optional(),
+              }),
+            )
+            .optional(),
+        }),
+      )
+      .optional(),
     shots: z.array(ShotSchema).min(1).max(120),
   })
   .superRefine((sb, ctx) => {
@@ -626,7 +752,7 @@ export type RenderJobPhase = z.infer<typeof RenderJobPhaseSchema>;
 
 export const RenderArtifactRecordSchema = z.object({
   renderId: z.string().min(1),
-  kind: z.enum(["shot_preview", "shot_still", "final"]),
+  kind: z.enum(["shot_preview", "shot_still", "preview_sheet", "final"]),
   shotId: z.string().optional(),
   frame: z.number().int().nonnegative().optional(),
   relativePath: z.string().min(1),
@@ -656,7 +782,7 @@ export const RenderJobSchema = z.object({
   cachedSegments: z.number().int().nonnegative().optional(),
   totalSegments: z.number().int().nonnegative().optional(),
   projectId: ProjectIdSchema,
-  kind: z.enum(["final", "shot_preview"]),
+  kind: z.enum(["final", "shot_preview", "preview_sheet"]),
   shotId: ShotIdSchema.optional(),
   status: RenderJobStatusSchema,
   phase: RenderJobPhaseSchema,

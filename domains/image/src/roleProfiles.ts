@@ -19,22 +19,7 @@ const skillSearchRoots = [
 ] as const;
 
 const IMAGE_SCORECARD_AXES = PlatformImageScorecardSchema.keyof().options;
-
-function normalizeImageScorecard(raw: unknown): Record<string, number> | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const card = raw as Record<string, unknown>;
-  const normalized: Record<string, number> = {};
-  for (const axis of IMAGE_SCORECARD_AXES) {
-    const rawVal = card[axis];
-    if (typeof rawVal !== "number" && (typeof rawVal !== "string" || rawVal.trim() === "")) {
-      return undefined;
-    }
-    const score = Number(rawVal);
-    if (!Number.isFinite(score)) return undefined;
-    normalized[axis] = Math.max(0, Math.min(10, score));
-  }
-  return normalized;
-}
+const IMAGE_SCORECARD_REQUIREMENT = `imageScorecard must include all 5 numeric axes (0..10): ${IMAGE_SCORECARD_AXES.join(", ")}`;
 
 export const imageDirectorProfile: DomainDirectorProfile = {
   domain: "image",
@@ -61,47 +46,51 @@ export const imageReviewProfile: DomainReviewProfile = {
     "Check for reference leakage: copied logos, stray text, watermarks, and unintended guide marks or content from other assets.",
     "Score the five imageScorecard axes from 0..10: framingAspect, typographyAccuracy, materialLighting, seriesContinuity, and cutoutCleanliness. Never return verdict 'approve' if any axis is below 6.",
   ],
-  normalizeRawOutput(body) {
-    const normalizedImageScorecard = normalizeImageScorecard(body.imageScorecard);
-    return {
-      ...body,
-      ...(normalizedImageScorecard ? { imageScorecard: normalizedImageScorecard } : {}),
-    };
-  },
   evaluateDomainVerdict(report, evidence) {
     if (report.verdict !== "approve") return report;
-    const failingAxes = Object.entries(report.imageScorecard ?? {})
+    const scorecard = PlatformImageScorecardSchema.safeParse(report.imageScorecard).data;
+    const failingAxes = Object.entries(scorecard ?? {})
       .filter(([, score]) => score < 6)
       .map(([axis]) => axis);
-    if (failingAxes.length === 0) return report;
+    if (scorecard && failingAxes.length === 0) return report;
 
     return PlatformVisualReviewReportSchema.parse({
       ...report,
       verdict: "revise",
+      imageScorecard: scorecard,
       issues: [
         ...report.issues,
         {
           targetId: evidence.projectId,
           severity: "blocking",
           category: "style_fidelity",
-          message: `Image scorecard axes below 6/10: ${failingAxes.join(", ")}.`,
-          suggestedFix:
-            "Revise framing, typography, lighting, continuity, or cutout edges on each listed axis and re-submit.",
+          message: scorecard
+            ? `Image scorecard axes below 6/10: ${failingAxes.join(", ")}.`
+            : `Approval requires a valid image scorecard. ${IMAGE_SCORECARD_REQUIREMENT}.`,
+          suggestedFix: scorecard
+            ? "Revise framing, typography, lighting, continuity, or cutout edges on each listed axis and re-submit."
+            : "Provide all 5 numeric axes (0..10) inside imageScorecard.",
         },
       ],
       affectedTargetIds: [...new Set([...report.affectedTargetIds, evidence.projectId])],
     });
   },
   validateReport({ report, rawBody }) {
+    // The dispatcher evaluates the domain verdict before validating the report.
+    const rawVerdict = String(rawBody.verdict ?? "")
+      .trim()
+      .toLowerCase();
+    const approvalRequested =
+      report.verdict === "approve" || rawVerdict === "approve" || rawVerdict === "approved";
     if (
-      Object.hasOwn(rawBody, "imageScorecard") &&
-      !PlatformImageScorecardSchema.safeParse(rawBody.imageScorecard).success
+      (approvalRequested &&
+        !PlatformImageScorecardSchema.safeParse(report.imageScorecard).success) ||
+      (Object.hasOwn(rawBody, "imageScorecard") &&
+        !PlatformImageScorecardSchema.safeParse(rawBody.imageScorecard).success)
     ) {
       return {
         ok: false,
-        blockingIssues: [
-          `imageScorecard must include all 5 numeric axes (0..10): ${IMAGE_SCORECARD_AXES.join(", ")}`,
-        ],
+        blockingIssues: [IMAGE_SCORECARD_REQUIREMENT],
         repairPromptHint: "Provide all 5 numeric axes (0..10) inside imageScorecard.",
       };
     }

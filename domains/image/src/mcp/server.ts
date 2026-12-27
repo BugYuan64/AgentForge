@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
@@ -13,28 +14,39 @@ import {
   isSkillDisabled,
   isToolDisabled,
   ResourceDisabledError,
+  ResourceFallbackExhaustedError,
 } from "../../../../platform/config/runtimeContext.js";
 import {
   HandoffCheckReceiptSchema,
   ImageHandoffMetadataSchema,
 } from "../../../../platform/contracts/handoff.js";
 import {
+  AssetPackPluginSchema,
+  allImageProviders,
+  CompiledPromptPackageSchema,
   CreationModeSchema,
   CreativeProposalBundleSchema,
+  type DiffusionProviderPlugin,
   DirectorModeSchema,
   EntityIdSchema,
   evaluateProposalBundleRichness,
+  ImageGenerationStageSchema,
   ImagePromptSpecSchema,
+  ImageQualitySchema,
+  ImageResolutionTierSchema,
   MetaPromptBriefSchema,
   PlatformExecutorEffortSchema,
+  PlatformImageScorecardSchema,
   PlatformSlotRoleSchema,
   PlatformVisualEvidenceBundleSchema,
   ProjectBibleSchema,
   PromptEntryModeSchema,
   RoleModelSwitchRequestSchema,
   RoleModelSwitchScopeSchema,
+  ToolchainPluginSchema,
   WorkerAllocationSlotSchema,
 } from "../../../../platform/contracts/index.js";
+import { removeActiveJobLease, writeActiveJobLease } from "../../../../platform/core/activeJobs.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../platform/core/handoff.js";
 import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
 import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
@@ -42,19 +54,39 @@ import { isPathInsideDir, resolveUserProjectDir } from "../../../../platform/cor
 import { PlatformStore } from "../../../../platform/core/store.js";
 import "../../../../platform/drivers/chromiumDriver.js";
 import "../../../../resources/src/index.js";
+import { defaultRoleExecutorRegistry } from "../../../../platform/executors/builtin/index.js";
 import { defaultWorkerCircuitBreaker } from "../../../../platform/executors/circuitBreaker.js";
 import {
   bindDomainToolsToMcpServer,
   type DomainToolSpec,
 } from "../../../../platform/mcp/domainCliRunner.js";
 import { extractPlatformImageVisualTokens } from "../../../../platform/media-utils/imageMetrics.js";
-import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
+import {
+  defaultToolDriverRegistry,
+  type ToolProbeReport,
+} from "../../../../platform/plugins/toolDriver.js";
 import { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
 import {
   buildMetaPromptExpansionContract,
   evaluateMetaPromptEnrichment,
 } from "../../../../platform/prompt/methodology.js";
+import {
+  isUnifiedResourceRegistryOverride,
+  pluginRegistryToUnifiedResources,
+} from "../../../../platform/resources/migration.js";
 import { defaultResourcePluginRegistry } from "../../../../platform/resources/registry.js";
+import {
+  buildCardInputFromAssetPack,
+  buildCardInputFromExecutor,
+  buildCardInputFromToolchain,
+  buildCardInputFromUnifiedEntry,
+  buildResourceCardDetail,
+  buildResourceCardSummary,
+  describeResourceFromConfig,
+  type ResourceCardProbeSummary,
+  type ResourceCardSummary,
+} from "../../../../platform/resources/resourceCard.js";
+import { loadUnifiedResourceRegistry } from "../../../../platform/resources/storage.js";
 import {
   buildRoleExecutionRoster,
   defaultBrainGatePort,
@@ -69,6 +101,10 @@ import {
   readDomainSkill,
 } from "../../../../platform/skills/loader.js";
 import { matchDomainStyleSkills } from "../../../../platform/skills/resolver.js";
+import {
+  parsePixelSize,
+  resolveImageRequestResolution,
+} from "../../../../resources/src/imageProviders/resolution.js";
 import {
   compareImages,
   composeContactSheet,
@@ -111,15 +147,20 @@ import {
 import {
   ImageAppliedReferenceSchema,
   ImageApprovalStatusSchema,
+  type ImageAssetRecord,
   ImageDroppedReferenceSchema,
-  ImageReviewAxesSchema,
+  type ImageProjectState,
+  type ImageQcReport,
   ImageSeriesPageSchema,
   ImageWorkspace,
 } from "../imageWorkspace.js";
 import {
+  buildImageProviderCardInput,
+  describeImageProviderCard,
   generateImageWithProvider,
   ImageFitModeSchema,
   type ImageReferenceInput,
+  normalizeImageProviders,
   probeImageProviders,
 } from "../providers/imageGen.js";
 import "../resourceSubscription.js";
@@ -144,8 +185,26 @@ type ImageHandler = (
 const textList = z.array(z.string());
 const textMap = z.record(z.string(), z.string());
 const unknownMap = z.record(z.string(), z.unknown());
+const reviewVerdict = z.enum(["approve", "revise", "needs_brain_visual_review"]);
+const reviewScores = z.record(z.string(), z.number().min(0).max(10));
 const nonempty = z.string().min(1);
 const dimension = z.number().int().positive();
+const generationResolutionArgs = {
+  stage: ImageGenerationStageSchema.optional(),
+  resolutionTier: ImageResolutionTierSchema.optional(),
+  quality: ImageQualitySchema.optional(),
+  sizeOverride: nonempty.optional(),
+};
+const imageToolPools = ["mediaTools", "browserCapture"] as const;
+
+function resourceProbeSummary(probe: Omit<ToolProbeReport, "toolId">): ResourceCardProbeSummary {
+  return {
+    available: probe.available,
+    status: probe.status,
+    resolvedPath: probe.resolvedPath?.slice(0, 500),
+    detail: probe.detail.slice(0, 400),
+  };
+}
 const projectArgs = z.object({
   projectId: EntityIdSchema.optional(),
   projectDir: nonempty.optional(),
@@ -174,10 +233,13 @@ const structuredReferenceArg = z
 
 const batchGenerateItemArg = z.object({
   prompt: nonempty,
+  promptSpecId: EntityIdSchema.optional(),
+  compiledPromptContext: CompiledPromptPackageSchema.optional(),
   negativePrompt: z.string().optional(),
   providerId: nonempty.optional(),
   width: dimension.optional(),
   height: dimension.optional(),
+  ...generationResolutionArgs,
   model: nonempty.optional(),
   seed: z.number().int().optional(),
   role: z.string().min(1).max(64).optional(),
@@ -187,16 +249,72 @@ const batchGenerateItemArg = z.object({
   referencePaths: z.array(nonempty).max(8).optional(),
   references: z.array(structuredReferenceArg).max(16).optional(),
   allowFallback: z.boolean().optional(),
+  allowDropExcessRefs: z.boolean().optional(),
   fitMode: ImageFitModeSchema.optional(),
   seriesPage: z.number().int().positive().max(64).optional(),
   notes: z.string().optional(),
 });
 
+function reviewHasBlockingIssues(review: Record<string, unknown>): boolean {
+  return (
+    (Array.isArray(review.blockingIssues) && review.blockingIssues.length > 0) ||
+    (Array.isArray(review.issues) && review.issues.some((issue) => issue?.severity === "blocking"))
+  );
+}
+
+function isTransientImageError(error: unknown): boolean {
+  const isTransient = (message: string) =>
+    !/AbortError|CONTENT_FILTERED|EEXIST/i.test(message) &&
+    /\b(?:429|50[234])\b|rate[_\s-]?limit|timeout|fetch failed|econnreset|etimedout/i.test(message);
+  if (error instanceof ResourceFallbackExhaustedError) {
+    return (
+      error.attemptedEnabled.length > 0 &&
+      error.attemptedEnabled.every(({ error }) => isTransient(error))
+    );
+  }
+  if (!(error instanceof Error)) return isTransient(String(error));
+  const cause = error.cause;
+  const code = "code" in error ? String(error.code) : "";
+  return isTransient(
+    [error.name, code, error.message, cause instanceof Error ? cause.message : ""].join(" "),
+  );
+}
+
+// Machine QC only needs the snapshot and path when called with persist: false.
+class StagedImageQcWorkspace extends ImageWorkspace {
+  constructor(
+    workspace: ImageWorkspace,
+    private readonly snapshot: ImageProjectState,
+    private readonly stagedPath: string,
+  ) {
+    super(workspace.dataRoot, workspace.repoRoot);
+  }
+
+  override loadProject(): ImageProjectState {
+    return this.snapshot;
+  }
+
+  override resolveAssetPath(): string {
+    return this.stagedPath;
+  }
+}
+
 const schemas = {
   image_env: z.object({
+    projectId: EntityIdSchema.optional(),
     action: z
-      .enum(["info", "preflight", "registry", "configure", "list_models", "switch_model"])
+      .enum([
+        "info",
+        "describe_resource",
+        "preflight",
+        "registry",
+        "configure",
+        "list_models",
+        "switch_model",
+      ])
       .default("info"),
+    resourceId: nonempty.optional(),
+    detail: z.enum(["summary", "full"]).optional(),
     config: unknownMap.optional(),
     target: z.enum(["local", "base", "auto"]).optional(),
     approveEnable: z.boolean().optional(),
@@ -215,16 +333,19 @@ const schemas = {
     note: z.string().optional(),
   }),
   image_catalog: z.object({
+    projectId: EntityIdSchema.optional(),
     action: z
       .enum([
         "list_skills",
         "read_skill",
         "list_providers",
+        "provider_capabilities",
         "list_templates",
         "list_style_anchors",
         "list_fonts",
       ])
       .default("list_skills"),
+    providerId: nonempty.optional(),
     skillId: nonempty.optional(),
     subPath: nonempty.optional(),
     tier: z.enum(["role", "domain", "style", "platform"]).optional(),
@@ -329,11 +450,11 @@ const schemas = {
     brief: z.string().optional(),
     requireQcPass: z.boolean().optional(),
     ...ImageQcOptionsSchema.omit({ assetIds: true }).partial().shape,
-    verdict: z.string().min(1).max(64).optional(),
+    verdict: reviewVerdict.optional(),
     approvalStatus: ImageApprovalStatusSchema.optional(),
     summary: z.string().max(2000).optional(),
-    scores: z.record(z.string(), z.number()).optional(),
-    imageScorecard: z.record(z.string(), z.number()).optional(),
+    scores: reviewScores.optional(),
+    imageScorecard: reviewScores.optional(),
     blockingIssues: textList.optional(),
     warnings: textList.optional(),
     reviewer: z.string().max(120).optional(),
@@ -344,6 +465,7 @@ const schemas = {
     outputDir: nonempty.optional(),
     metadata: unknownMap.optional(),
     checks: z.array(HandoffCheckReceiptSchema).max(32).optional(),
+    allowUnapproved: z.boolean().default(false),
     requirePassedChecks: z.boolean().optional(),
   }),
   image_edit: projectArgs.extend({
@@ -396,9 +518,12 @@ const schemas = {
       .default("generate"),
     providerId: nonempty.optional(),
     prompt: nonempty.optional(),
+    promptSpecId: batchGenerateItemArg.shape.promptSpecId,
+    compiledPromptContext: batchGenerateItemArg.shape.compiledPromptContext,
     negativePrompt: z.string().optional(),
     width: dimension.optional(),
     height: dimension.optional(),
+    ...generationResolutionArgs,
     model: nonempty.optional(),
     seed: z.number().int().optional(),
     role: z.string().min(1).max(64).optional(),
@@ -408,6 +533,7 @@ const schemas = {
     referencePaths: z.array(nonempty).max(8).optional(),
     references: z.array(structuredReferenceArg).max(16).optional(),
     allowFallback: z.boolean().optional(),
+    allowDropExcessRefs: batchGenerateItemArg.shape.allowDropExcessRefs,
     fitMode: ImageFitModeSchema.optional(),
     useCache: z.boolean().optional(),
     persistDefaults: z.boolean().optional(),
@@ -440,6 +566,9 @@ const schemas = {
     buildContactSheet: z.boolean().optional(),
     tasks: z.array(ImageTemplateWorkerTaskInputSchema).min(1).max(32).optional(),
     maxConcurrency: z.number().int().min(1).max(8).optional(),
+    maxRetries: z.number().int().min(0).max(3).default(1),
+    autoVerifyQc: z.boolean().default(false),
+    maxQualityRetries: z.number().int().min(0).max(2).default(0),
     allocationOverride: z.array(WorkerAllocationSlotSchema).optional(),
     dryRun: z.boolean().optional(),
     stageOnDryRun: z.boolean().optional(),
@@ -529,9 +658,230 @@ export function createImageHandlers(options: ImageServerOptions) {
     };
   }
 
-  async function providerStatus() {
-    const { config } = loadRegistry();
-    return probeImageProviders(config.pools.imageProviders ?? []);
+  function configuredImageProviders(registry = loadRegistry()): DiffusionProviderPlugin[] {
+    return normalizeImageProviders(registry.config.pools.imageProviders ?? []);
+  }
+
+  function imageProviderConcurrencyCaps(registry: ReturnType<typeof loadRegistry>) {
+    const caps = new Map<string, number>();
+    function addCap(id: string, value: unknown) {
+      if (typeof value === "number" && Number.isInteger(value)) {
+        caps.set(id, Math.max(1, Math.min(8, value)));
+      }
+    }
+    if (registry.sourceMode === "standalone_domain_fallback") {
+      for (const entry of registry.config.pools.imageProviders ?? []) {
+        addCap(entry.id, entry.maxConcurrency);
+      }
+      return caps;
+    }
+
+    // The legacy image provider schema strips this Layer-2 setting during projection.
+    const readConfig = (file: string) =>
+      JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as {
+        schemaVersion?: number;
+        mergeStrategy?: string;
+        diffusionProviders?: Array<{ id: string; maxConcurrency?: unknown }>;
+        imageProviders?: Array<{ id: string; maxConcurrency?: unknown }>;
+      };
+    const base = readConfig(registry.configPath);
+    const local = registry.hasLocalOverride ? readConfig(registry.localOverridePath) : undefined;
+    const unifiedOverride = isUnifiedResourceRegistryOverride(local);
+    if (base.schemaVersion === 5 && (unifiedOverride || local?.mergeStrategy !== "replace")) {
+      const { unified } = loadUnifiedResourceRegistry(repoRoot, {
+        configPath: registry.configPath,
+        hydrateContext: false,
+      });
+      for (const entry of unified.resources) {
+        const config = entry.config.raw;
+        addCap(
+          entry.id,
+          config && typeof config === "object" && !Array.isArray(config)
+            ? (config as Record<string, unknown>).maxConcurrency
+            : entry.config.maxConcurrency,
+        );
+      }
+      if (unifiedOverride) return caps;
+    }
+    for (const config of local?.mergeStrategy === "replace" ? [local] : [base, local]) {
+      if (!config) continue;
+      for (const entry of [
+        ...(config.diffusionProviders ?? []),
+        ...(config.imageProviders ?? []),
+      ]) {
+        if (entry?.id) addCap(entry.id, entry.maxConcurrency);
+      }
+    }
+    return caps;
+  }
+
+  function selectImageProvider(
+    providers: DiffusionProviderPlugin[],
+    requestedId?: string,
+    storedProviderId?: string,
+  ) {
+    if (requestedId) return providers.find((provider) => provider.id === requestedId);
+    const enabled = providers.filter(
+      (provider) => provider.enabled && !isToolDisabled(provider.id),
+    );
+    return (
+      enabled.find((provider) => provider.id === storedProviderId) ??
+      enabled.find((provider) => provider.isDefault) ??
+      enabled[0]
+    );
+  }
+
+  function imageToolSlots(registry: ReturnType<typeof loadRegistry>) {
+    return imageToolPools.flatMap((pool) =>
+      (registry.config.pools[pool] ?? []).map((slot) => ({ pool, slot })),
+    );
+  }
+
+  function imageToolCardInput(
+    { pool, slot }: ReturnType<typeof imageToolSlots>[number],
+    probe: ToolProbeReport,
+  ) {
+    const tool = ToolchainPluginSchema.parse({
+      name: slot.id,
+      category: pool === "browserCapture" ? "browser_runtime" : "media_processor",
+      ...slot,
+      enabled: slot.enabled && probe.status !== "disabled",
+    });
+    return {
+      ...buildCardInputFromToolchain(pool, tool, resourceProbeSummary(probe)),
+      compatProfile: probe.compat,
+    };
+  }
+
+  function probeImageAssetPack(pack: z.infer<typeof AssetPackPluginSchema>) {
+    const resolvedPath = path.resolve(repoRoot, pack.rootPath);
+    const enabled = pack.enabled && !isToolDisabled(pack.id);
+    const available =
+      enabled && fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isDirectory() === true;
+    return buildCardInputFromAssetPack(
+      { ...pack, enabled },
+      {
+        available,
+        status: enabled ? (available ? "ready" : "blocked") : "disabled",
+        ...(available ? { resolvedPath: resolvedPath.slice(0, 500) } : {}),
+        detail: available
+          ? "Asset pack directory is available."
+          : enabled
+            ? "Asset pack directory is missing."
+            : "Asset pack is disabled.",
+      },
+    );
+  }
+
+  async function inspectImageResources() {
+    const registry = loadRegistry();
+    const providers = configuredImageProviders(registry);
+    const providerProbes = probeImageProviders(providers);
+    const toolSlots = imageToolSlots(registry);
+    const subscriptions = registry.subscribedResources ?? [];
+    const allEntries = subscriptions.map(({ entry }) => entry);
+    const [toolProbes, resourcePoolProbes] = await Promise.all([
+      Promise.all(
+        toolSlots.map(({ slot }) => defaultToolDriverRegistry.probe(slot.id, slot, { repoRoot })),
+      ),
+      Promise.all(
+        subscriptions.map(async ({ entry, effectiveTags, effectivelyEnabled }) => ({
+          id: entry.id,
+          adapterId: entry.adapterId,
+          effectiveTags,
+          effectivelyEnabled,
+          probe: await defaultResourcePluginRegistry.probeEntry(entry, allEntries, { repoRoot }),
+        })),
+      ),
+    ]);
+
+    const cards = new Map<string, ResourceCardSummary>();
+    const addCard = (input: Parameters<typeof buildResourceCardSummary>[0]) => {
+      if (!cards.has(input.id)) cards.set(input.id, buildResourceCardSummary(input));
+    };
+    for (let index = 0; index < providers.length; index++) {
+      addCard(buildImageProviderCardInput(providers[index]!, providerProbes[index]!));
+    }
+    for (let index = 0; index < toolSlots.length; index++) {
+      addCard(imageToolCardInput(toolSlots[index]!, toolProbes[index]!));
+    }
+    for (const pack of registry.config.assetPacks) {
+      addCard(probeImageAssetPack(AssetPackPluginSchema.parse(pack)));
+    }
+    subscriptions.forEach(({ entry, effectiveTags }, index) => {
+      const { probe, effectivelyEnabled } = resourcePoolProbes[index]!;
+      addCard(
+        buildCardInputFromUnifiedEntry(
+          { ...entry, enabled: effectivelyEnabled },
+          effectiveTags,
+          resourceProbeSummary(probe),
+        ),
+      );
+    });
+
+    return {
+      sourceMode: registry.sourceMode,
+      imageProviders: registry.config.pools.imageProviders ?? [],
+      tools: toolSlots.map(({ slot }) => slot),
+      providerProbes,
+      toolProbes,
+      subscribedResources: resourcePoolProbes,
+      resourceCards: [...cards.values()],
+    };
+  }
+
+  async function describeImageResource(resourceId: string) {
+    const registry = loadRegistry();
+    const root = registry.rootConfig;
+    const provider = (root ? allImageProviders(root) : configuredImageProviders(registry)).find(
+      (entry) => entry.id === resourceId,
+    );
+    if (provider) return describeImageProviderCard(provider, probeImageProviders([provider])[0]!);
+
+    if (root) {
+      const { resources, executors } = pluginRegistryToUnifiedResources(root);
+      const entry = resources.find((candidate) => candidate.id === resourceId);
+      if (entry) {
+        const report = await defaultResourcePluginRegistry.probeEntry(entry, resources, {
+          repoRoot,
+        });
+        const probe = resourceProbeSummary(report);
+        const declaredCard = describeResourceFromConfig(
+          root,
+          resourceId,
+          new Map([[resourceId, probe]]),
+        );
+        if (declaredCard) return declaredCard;
+        const tags = defaultResourcePluginRegistry.resolveEffectiveTags(entry);
+        return buildResourceCardDetail(buildCardInputFromUnifiedEntry(entry, tags, probe));
+      }
+      const executor = executors?.[resourceId];
+      if (executor) {
+        const adapter = defaultRoleExecutorRegistry.get(executor.kind);
+        const report = executor.enabled
+          ? await adapter?.probe?.({ ...executor, id: resourceId })
+          : undefined;
+        return buildResourceCardDetail(
+          buildCardInputFromExecutor(
+            resourceId,
+            executor,
+            report ? resourceProbeSummary(report) : undefined,
+          ),
+        );
+      }
+      const card = describeResourceFromConfig(root, resourceId);
+      if (card) return card;
+    } else {
+      const tool = imageToolSlots(registry).find(({ slot }) => slot.id === resourceId);
+      if (tool) {
+        const probe = await defaultToolDriverRegistry.probe(resourceId, tool.slot, { repoRoot });
+        return buildResourceCardDetail(imageToolCardInput(tool, probe));
+      }
+      const pack = registry.config.assetPacks.find((candidate) => candidate.id === resourceId);
+      if (pack)
+        return buildResourceCardDetail(probeImageAssetPack(AssetPackPluginSchema.parse(pack)));
+    }
+    throw new Error(`Unknown resource '${resourceId}'.`);
   }
 
   function imageProposal(id: string) {
@@ -578,33 +928,167 @@ export function createImageHandlers(options: ImageServerOptions) {
     return resolved;
   }
 
+  function applyPromptContext(
+    project: ImageProjectState,
+    item: z.infer<typeof batchGenerateItemArg>,
+    width: number,
+    height: number,
+  ) {
+    const lintWarnings = new Set<string>();
+    const pageIndex =
+      item.seriesPage ?? project.assets.find((asset) => asset.assetId === item.assetId)?.seriesPage;
+    const page = project.series?.pages.find(
+      (entry) => entry.pageIndex === pageIndex || (item.assetId && entry.assetId === item.assetId),
+    );
+    const specId = item.promptSpecId ?? project.promptSpecId;
+    const record = !item.compiledPromptContext && specId ? store.getPromptSpec(specId) : undefined;
+    const spec = record?.spec.domain === "image" ? record.spec : undefined;
+    if (specId && !item.compiledPromptContext && !spec) {
+      lintWarnings.add(`Image prompt spec '${specId}' was unavailable.`);
+    }
+    const additions: string[] = [];
+    const normalize = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+    const addCue = (label: string, value: unknown): boolean => {
+      const cues = (Array.isArray(value) ? value : [value]).filter(
+        (cue): cue is string => typeof cue === "string" && Boolean(cue.trim()),
+      );
+      let added = false;
+      for (const cue of cues) {
+        if (normalize([item.prompt, ...additions].join("\n")).includes(normalize(cue))) continue;
+        additions.push(`${label}: ${cue.trim()}`);
+        added = true;
+      }
+      return added;
+    };
+
+    let usedVisualBible = false;
+    let usedSeriesExactCopy = false;
+    if (!item.compiledPromptContext) {
+      const bible = project.visualBible;
+      for (const [label, cue] of [
+        [
+          "Visual style",
+          bible?.styleDirection ?? bible?.style ?? bible?.lookAndCraft ?? bible?.worldMedium,
+        ],
+        ["Palette", bible?.palette ?? bible?.colorPalette],
+      ] as const) {
+        usedVisualBible = addCue(label, cue) || usedVisualBible;
+      }
+      if (spec) {
+        addCue("Subject reference", spec.subjectTruth);
+        addCue("Spec style", spec.styleDirection);
+        addCue("Spec palette", record?.bible?.palette);
+        addCue("Layout", spec.layoutIntent);
+      }
+      if (page?.notes) addCue("Series page notes", page.notes);
+      const exactCopy = page?.exactCopy?.length
+        ? page.exactCopy
+        : spec?.textPolicy === "allow_exact_copy"
+          ? spec.exactCopy
+          : undefined;
+      if (exactCopy?.some((copy) => copy.trim())) {
+        const includesExactCopy = exactCopy.every((copy) => item.prompt.includes(copy));
+        if (!includesExactCopy || !/exact|verbatim|原文|逐字/i.test(item.prompt)) {
+          additions.push(`Render only this exact copy, verbatim: ${JSON.stringify(exactCopy)}.`);
+          usedSeriesExactCopy = Boolean(page?.exactCopy?.length);
+        }
+      }
+    }
+
+    const prompt = additions.length
+      ? `${item.prompt}\n\nProject context (use where consistent with the prompt above):\n${additions.join("\n")}`
+      : item.prompt;
+    const compiled = item.compiledPromptContext;
+    for (const issue of compiled?.lintIssues ?? record?.latestCompiled?.lintIssues ?? []) {
+      lintWarnings.add(issue.message);
+    }
+    const aspectHints = [spec?.aspectRatio, ...(prompt.match(/\b\d{1,4}\s*:\s*\d{1,4}\b/g) ?? [])];
+    for (const hint of aspectHints) {
+      if (!hint) continue;
+      const [w = 0, h = 0] = hint.split(":").map(Number);
+      if (w > 0 && h > 0 && Math.abs((width * h) / (height * w) - 1) > 0.02) {
+        lintWarnings.add(
+          `Prompt aspect ratio ${hint} conflicts with the requested ${width}x${height} output.`,
+        );
+      }
+    }
+    if (
+      /\b(?:copy|reproduce|replicate|include)\s+(?:(?:the|all|reference|sample)\s+)*(?:watermarks?|logos?|sample text|reference text)\b/i.test(
+        prompt,
+      )
+    ) {
+      lintWarnings.add("The prompt may copy text, logos, or watermarks from a reference image.");
+    }
+    if (usedSeriesExactCopy && spec?.textPolicy === "no_text_in_image") {
+      lintWarnings.add("Series exact copy conflicts with the prompt spec's no-text policy.");
+    }
+    return {
+      prompt,
+      negativePrompt: item.negativePrompt ?? compiled?.negativePrompt,
+      appliedPromptContext: {
+        usedVisualBible,
+        usedPromptSpecId: compiled?.specId ?? (spec ? record?.id : null) ?? null,
+        usedSeriesExactCopy,
+        lintWarnings: [...lintWarnings],
+      },
+    };
+  }
+
   async function executeSingleGenerateItem(
     projectId: string,
     item: z.infer<typeof batchGenerateItemArg> & {
       useCache?: boolean;
       persistDefaults?: boolean;
+      maxRetries?: number;
+      autoVerifyQc?: boolean;
+      maxQualityRetries?: number;
     },
     signal?: AbortSignal,
   ) {
+    signal?.throwIfAborted();
     const project = workspace.loadProject(projectId);
-    const { config } = loadRegistry();
-    const providers = config.pools.imageProviders ?? [];
-    const savedDefaults = defaultsStore.read();
-
-    const defaultProviderStillEnabled =
-      savedDefaults?.providerId &&
-      providers.some(
-        (p) =>
-          p.id === savedDefaults.providerId &&
-          p.enabled &&
-          !isToolDisabled(savedDefaults.providerId),
-      )
-        ? savedDefaults.providerId
-        : undefined;
-
-    const effectiveProviderId = item.providerId ?? defaultProviderStillEnabled;
-    const width = item.width ?? project.width;
-    const height = item.height ?? project.height;
+    const providers = configuredImageProviders();
+    const savedDefaults = defaultsStore.read(projectId);
+    const selectedMeta = selectImageProvider(providers, item.providerId, savedDefaults?.providerId);
+    const effectiveProviderId = item.providerId ?? selectedMeta?.id;
+    const effectiveStage = item.stage ?? "final";
+    if (item.sizeOverride !== undefined && !parsePixelSize(item.sizeOverride)) {
+      throw new Error("sizeOverride must be a pixel size in WIDTHxHEIGHT format.");
+    }
+    const explicitDimensions = item.width !== undefined && item.height !== undefined;
+    const resolvedDims = resolveImageRequestResolution(
+      selectedMeta ?? {
+        id: effectiveProviderId ?? "external-brain-image-gen",
+        kind: "external_brain_agent",
+      },
+      {
+        width: item.width,
+        height: item.height,
+        fallbackWidth: project.width,
+        fallbackHeight: project.height,
+        aspectRatio: project.aspectRatio,
+        stage: effectiveStage,
+        sizeOverride: item.sizeOverride,
+        resolutionTier: explicitDimensions && !item.sizeOverride ? undefined : item.resolutionTier,
+        quality: item.quality,
+      },
+    );
+    const { width, height } = resolvedDims;
+    const { prompt, negativePrompt, appliedPromptContext } = applyPromptContext(
+      project,
+      item,
+      width,
+      height,
+    );
+    const resolvedResolution = {
+      width,
+      height,
+      size: resolvedDims.size,
+      stage: effectiveStage,
+      tier: item.resolutionTier ?? resolvedDims.tier,
+      quality: resolvedDims.quality,
+      source: resolvedDims.source,
+    };
     const fitMode = item.fitMode ?? savedDefaults?.fitMode ?? "preserve";
     const model =
       item.model ??
@@ -618,54 +1102,72 @@ export function createImageHandlers(options: ImageServerOptions) {
       role: item.role,
     });
 
-    const selectedMeta =
-      providers.find((p) => p.id === effectiveProviderId) ??
-      providers.find((p) => p.enabled && !isToolDisabled(p.id) && p.isDefault) ??
-      providers.find((p) => p.enabled && !isToolDisabled(p.id));
+    const selectedDefaultModel = selectedMeta?.defaultModel;
 
-    const selectedDefaultModel =
-      typeof selectedMeta?.defaultModel === "string" ? selectedMeta.defaultModel : undefined;
-
-    const cacheKey = computeImageCacheKey({
-      prompt: item.prompt,
-      negativePrompt: item.negativePrompt,
+    const baseCacheKey = computeImageCacheKey({
+      prompt,
+      negativePrompt,
       width,
       height,
+      stage: effectiveStage,
+      resolutionTier: resolvedResolution.tier,
+      quality: resolvedDims.quality,
       seed: item.seed,
       providerId: selectedMeta?.id ?? effectiveProviderId ?? "default",
       model: model ?? selectedDefaultModel,
       fitMode,
       references,
     });
+    const cacheKey =
+      item.allowDropExcessRefs === undefined
+        ? baseCacheKey
+        : createHash("sha256")
+            .update(`${baseCacheKey}:allowDropExcessRefs=${item.allowDropExcessRefs}`)
+            .digest("hex");
 
-    if (item.useCache !== false) {
+    if (item.useCache !== false && selectedMeta?.enabled && !isToolDisabled(selectedMeta.id)) {
       const cachedJob = jobLedger.findCompletedByCacheKey(project.projectDir, projectId, cacheKey);
       const cachedAsset = cachedJob?.assetId
         ? project.assets.find((a) => a.assetId === cachedJob.assetId)
         : undefined;
       if (cachedJob && cachedAsset) {
         const persistedPath = workspace.resolveAssetPath(projectId, cachedAsset.assetId);
-        return {
-          status: "completed" as const,
-          cacheHit: true,
-          cacheHitFromJobId: cachedJob.jobId,
-          providerId: cachedJob.providerId,
-          promptHash: cachedJob.promptHash,
-          outputPath: persistedPath,
-          asset: cachedAsset,
-          job: cachedJob,
-          appliedReferences: cachedJob.appliedReferences ?? [],
-          droppedReferences: cachedJob.droppedReferences ?? [],
-          fallbackTrail: [],
-        };
+        const qcReport = item.autoVerifyQc
+          ? runImageMachineQc(workspace, projectId, {
+              assetIds: [cachedAsset.assetId],
+              persist: false,
+            })
+          : undefined;
+        if (
+          qcReport?.passed !== false ||
+          !item.maxQualityRetries ||
+          item.assetId === cachedAsset.assetId
+        ) {
+          return {
+            status: "completed" as const,
+            cacheHit: true,
+            cacheHitFromJobId: cachedJob.jobId,
+            providerId: cachedJob.providerId,
+            promptHash: cachedJob.promptHash,
+            outputPath: persistedPath,
+            asset: cachedAsset,
+            job: cachedJob,
+            appliedReferences: cachedJob.appliedReferences ?? [],
+            droppedReferences: cachedJob.droppedReferences ?? [],
+            fallbackTrail: [],
+            resolvedResolution,
+            appliedPromptContext,
+            ...(qcReport ? { qcReport, qualityRetries: 0 } : {}),
+          };
+        }
       }
     }
 
     const promptHash = createHash("sha256")
       .update(
         JSON.stringify({
-          prompt: item.prompt,
-          negativePrompt: item.negativePrompt ?? "",
+          prompt,
+          negativePrompt: negativePrompt ?? "",
           width,
           height,
           seed: item.seed ?? null,
@@ -678,28 +1180,78 @@ export function createImageHandlers(options: ImageServerOptions) {
     const tempDir = fs.mkdtempSync(path.join(derivedDir, ".gen-"));
     let activeJobId: string | undefined;
     try {
-      const tempOutputPath = path.join(tempDir, "generated.png");
-      const result = await generateImageWithProvider(
-        providers,
-        {
-          projectId,
-          prompt: item.prompt,
-          negativePrompt: item.negativePrompt,
-          providerId: effectiveProviderId,
-          width,
-          height,
-          model,
-          seed: item.seed,
-          role: item.role,
-          styleAnchorId: item.styleAnchorId,
-          assetId: item.assetId,
-          references: references.length ? references : undefined,
-          allowFallback: item.allowFallback ?? false,
-          fitMode,
-          outputPath: tempOutputPath,
-        },
-        { signal },
-      );
+      let transportRetries = 0;
+      let qualityRetries = 0;
+      const generatedAssetId =
+        item.assetId ?? (item.autoVerifyQc ? platformShortId("asset") : undefined);
+      async function generateCandidate() {
+        for (;;) {
+          signal?.throwIfAborted();
+          const outputPath = path.join(
+            tempDir,
+            `generated-${qualityRetries}-${transportRetries}.png`,
+          );
+          const request = {
+            projectId,
+            prompt,
+            negativePrompt,
+            providerId: effectiveProviderId,
+            width,
+            height,
+            stage: effectiveStage,
+            resolutionTier: resolvedResolution.tier,
+            quality: resolvedDims.quality,
+            sizeOverride: item.sizeOverride ?? resolvedDims.size,
+            model,
+            seed: item.seed,
+            role: item.role,
+            styleAnchorId: item.styleAnchorId,
+            assetId: item.assetId,
+            references: references.length ? references : undefined,
+            allowFallback: item.allowFallback ?? false,
+            allowDropExcessRefs: item.allowDropExcessRefs,
+            fitMode,
+            outputPath,
+          };
+          try {
+            return await generateImageWithProvider(providers, request, { signal });
+          } catch (error) {
+            signal?.throwIfAborted();
+            if (transportRetries >= (item.maxRetries ?? 0) || !isTransientImageError(error)) {
+              throw error;
+            }
+            transportRetries++;
+            await delay(1000 * transportRetries, undefined, { signal });
+          }
+        }
+      }
+
+      let qcReport: ImageQcReport | undefined;
+      let result = await generateCandidate();
+      while (result.status === "completed" && item.autoVerifyQc && generatedAssetId) {
+        signal?.throwIfAborted();
+        const candidate: ImageAssetRecord = {
+          assetId: generatedAssetId,
+          relativePath: "assets/staged.png",
+          ...sha256FileStream(result.outputPath),
+          resolutionMismatch: result.resolutionMismatch,
+          createdAt: new Date().toISOString(),
+        };
+        const qcWorkspace = new StagedImageQcWorkspace(
+          workspace,
+          { ...project, assets: [candidate] },
+          result.outputPath,
+        );
+        qcReport = runImageMachineQc(qcWorkspace, projectId, {
+          assetIds: [generatedAssetId],
+          checkSeries: false,
+          persist: false,
+        });
+        if (qcReport.passed || qualityRetries >= (item.maxQualityRetries ?? 0)) break;
+        qualityRetries++;
+        result = await generateCandidate();
+      }
+      signal?.throwIfAborted();
 
       if (result.status === "delegate_to_brain") {
         const delegatedJob = jobLedger.createJob(project.projectDir, {
@@ -721,6 +1273,9 @@ export function createImageHandlers(options: ImageServerOptions) {
         });
         return {
           ...result,
+          resolvedResolution,
+          appliedPromptContext,
+          ...(item.maxRetries !== undefined ? { transportRetries } : {}),
           job: delegatedJob,
           nextArgumentsTemplate: {
             ...result.nextArgumentsTemplate,
@@ -751,7 +1306,7 @@ export function createImageHandlers(options: ImageServerOptions) {
 
       const asset = workspace.importImageAsset(projectId, {
         sourcePath: result.outputPath,
-        assetId: item.assetId,
+        assetId: generatedAssetId,
         role: item.role,
         providerId: result.providerId,
         promptHash: result.promptHash,
@@ -782,19 +1337,26 @@ export function createImageHandlers(options: ImageServerOptions) {
       }
 
       if (item.persistDefaults !== false) {
-        defaultsStore.write({
-          providerId: result.providerId,
-          ...(item.model ? { model: item.model } : {}),
-          width,
-          height,
-          fitMode,
-        });
+        defaultsStore.write(
+          {
+            providerId: result.providerId,
+            ...(item.model ? { model: item.model } : {}),
+            width,
+            height,
+            fitMode,
+          },
+          { stage: effectiveStage, projectId },
+        );
       }
 
       return {
         ...result,
         outputPath: persistedPath,
         cacheHit: false,
+        resolvedResolution,
+        appliedPromptContext,
+        ...(item.maxRetries !== undefined ? { transportRetries } : {}),
+        ...(qcReport ? { qcReport, qualityRetries } : {}),
         job: completedJob,
         asset,
       };
@@ -834,44 +1396,22 @@ export function createImageHandlers(options: ImageServerOptions) {
       const args = schemas.image_env.parse(raw);
       switch (args.action) {
         case "info": {
-          const { config, sourceMode, subscribedResources } = loadRegistry();
-          const imageProviders = config.pools.imageProviders ?? [];
-          const tools = [
-            ...(config.pools.mediaTools ?? []),
-            ...(config.pools.browserCapture ?? []),
-          ];
-          const allEntries = (subscribedResources ?? []).map((item) => item.entry);
-          const [providerProbes, toolProbes, resourcePoolProbes] = await Promise.all([
-            providerStatus(),
-            Promise.all(
-              tools.map((slot) => defaultToolDriverRegistry.probe(slot.id, slot, { repoRoot })),
-            ),
-            Promise.all(
-              (subscribedResources ?? []).map(async (item) => ({
-                id: item.entry.id,
-                adapterId: item.entry.adapterId,
-                effectiveTags: item.effectiveTags,
-                effectivelyEnabled: item.effectivelyEnabled,
-                probe: await defaultResourcePluginRegistry.probeEntry(item.entry, allEntries, {
-                  repoRoot,
-                }),
-              })),
-            ),
-          ]);
+          const { imageProviders, tools, ...summary } = await inspectImageResources();
           return {
             data: {
               domain: "image",
-              sourceMode,
-              imageProviders,
-              tools,
-              providerProbes,
-              toolProbes,
-              subscribedResources: resourcePoolProbes,
-              imageDefaults: defaultsStore.read(),
+              ...summary,
+              ...(args.detail === "summary" ? {} : { imageProviders, tools }),
+              imageDefaults: defaultsStore.read(args.projectId),
               openCircuits: defaultWorkerCircuitBreaker.snapshot(),
               roleExecutionRoster: roster(),
             },
           };
+        }
+        case "describe_resource": {
+          const resourceId = args.resourceId?.trim();
+          if (!resourceId) throw new Error("describe_resource requires resourceId.");
+          return { data: await describeImageResource(resourceId) };
         }
         case "preflight": {
           const { config, sourceMode } = loadRegistry();
@@ -916,7 +1456,7 @@ export function createImageHandlers(options: ImageServerOptions) {
               providerProbes,
               toolProbes,
               openCircuits: defaultWorkerCircuitBreaker.snapshot(),
-              imageDefaults: defaultsStore.read(),
+              imageDefaults: defaultsStore.read(args.projectId),
               roleExecutionRoster: roster(),
             },
           };
@@ -970,7 +1510,7 @@ export function createImageHandlers(options: ImageServerOptions) {
     },
     image_catalog: async (raw) => {
       const args = schemas.image_catalog.parse(raw);
-      loadRegistry();
+      const registry = loadRegistry();
       switch (args.action) {
         case "list_skills": {
           const all = activeSkills();
@@ -1007,7 +1547,23 @@ export function createImageHandlers(options: ImageServerOptions) {
           return { data: readDomainSkill(skillsRoots, skillId, args.subPath) };
         }
         case "list_providers":
-          return { data: { providers: await providerStatus() } };
+          return { data: { providers: probeImageProviders(configuredImageProviders(registry)) } };
+        case "provider_capabilities": {
+          const provider = selectImageProvider(
+            configuredImageProviders(registry),
+            args.providerId,
+            defaultsStore.read(args.projectId)?.providerId,
+          );
+          if (!provider) {
+            throw new Error(
+              args.providerId
+                ? `Unknown image provider '${args.providerId}'.`
+                : "No enabled image provider is configured.",
+            );
+          }
+          const probe = probeImageProviders([provider])[0]!;
+          return { data: describeImageProviderCard(provider, probe) };
+        }
         case "list_templates": {
           const templates = listImageTemplates(repoRoot, args.query);
           const safeZones = args.presetId
@@ -1294,7 +1850,7 @@ export function createImageHandlers(options: ImageServerOptions) {
               latestQc,
               latestReview,
               series: project.series,
-              imageDefaults: defaultsStore.read(),
+              imageDefaults: defaultsStore.read(project.projectId),
             },
           };
         }
@@ -1413,17 +1969,25 @@ export function createImageHandlers(options: ImageServerOptions) {
           return { data: report };
         }
         case "submit_review": {
-          let verdict = nonempty.parse(args.verdict);
-          const imageScorecard =
-            args.imageScorecard ?? ImageReviewAxesSchema.safeParse(args.scores).data;
+          let verdict = reviewVerdict.parse(args.verdict);
+          const imageScorecard = PlatformImageScorecardSchema.safeParse(
+            args.imageScorecard ?? args.scores,
+          ).data;
           const blockingIssues = [...(args.blockingIssues ?? [])];
-          if (verdict === "approve" && imageScorecard) {
-            const failingAxes = Object.entries(imageScorecard)
+          if (verdict === "approve") {
+            const failingAxes = Object.entries(imageScorecard ?? {})
               .filter(([, score]) => score < 6)
               .map(([axis]) => axis);
-            if (failingAxes.length > 0) {
+            if (!imageScorecard) {
+              verdict = "revise";
+              blockingIssues.push(
+                `Approval requires all five image scorecard axes (0–10): ${Object.keys(PlatformImageScorecardSchema.shape).join(", ")}.`,
+              );
+            } else if (failingAxes.length > 0) {
               verdict = "revise";
               blockingIssues.push(`Image scorecard axes below 6/10: ${failingAxes.join(", ")}.`);
+            } else if (blockingIssues.length > 0) {
+              verdict = "revise";
             }
           }
           const record = {
@@ -1432,7 +1996,9 @@ export function createImageHandlers(options: ImageServerOptions) {
             verdict,
             ...(args.summary ? { summary: args.summary } : {}),
             ...(args.scores ? { scores: args.scores } : {}),
-            ...(imageScorecard ? { imageScorecard } : {}),
+            ...(imageScorecard || args.imageScorecard
+              ? { imageScorecard: imageScorecard ?? args.imageScorecard }
+              : {}),
             blockingIssues,
             warnings: args.warnings ?? [],
             assetIds: args.assetIds ?? (args.assetId ? [args.assetId] : []),
@@ -1451,7 +2017,9 @@ export function createImageHandlers(options: ImageServerOptions) {
         case "approve_asset": {
           const assetId = EntityIdSchema.parse(args.assetId);
           const status = ImageApprovalStatusSchema.parse(
-            args.approvalStatus ?? args.verdict ?? "approved",
+            args.approvalStatus ??
+              (args.verdict === "approve" ? "approved" : args.verdict) ??
+              "approved",
           );
           const result = workspace.approveAsset(projectId, assetId, status, args.notes);
           return {
@@ -1539,6 +2107,11 @@ export function createImageHandlers(options: ImageServerOptions) {
           const assets = assetIds.map((id) => {
             const asset = project.assets.find((item) => item.assetId === id);
             if (!asset) throw new Error(`Unknown image asset: ${id}`);
+            if (!args.allowUnapproved && asset.approvalStatus === "rejected") {
+              throw new Error(
+                `Cannot export rejected image asset '${id}'. Pass allowUnapproved: true to override.`,
+              );
+            }
             const sourcePath = workspace.resolveAssetPath(projectId, id);
             const current = sha256FileStream(sourcePath);
             if (current.sha256 !== asset.sha256 || current.size !== asset.size) {
@@ -1551,19 +2124,57 @@ export function createImageHandlers(options: ImageServerOptions) {
             return { id, sourcePath, kind: "image" as const, metadata };
           });
           const latestQc = project.qcReports?.at(-1);
-          const autoChecks =
-            !args.checks && latestQc
-              ? [
-                  HandoffCheckReceiptSchema.parse({
-                    checkerId: "image.verify_qc",
-                    verdict: latestQc.passed ? "passed" : "failed",
-                    summary: latestQc.passed
-                      ? `Machine QC passed (${latestQc.assetChecks.length} asset(s))`
-                      : `Machine QC failed: ${latestQc.blockingIssues.join("; ").slice(0, 300)}`,
-                    checkedAt: latestQc.checkedAt,
-                  }),
-                ]
-              : args.checks;
+          if (!args.allowUnapproved) {
+            const { report } = workspace.buildProjectReport(projectId);
+            if (latestQc?.passed === false || report.deliveryGateStatus === "tech_qc_failed") {
+              throw new Error(
+                "Cannot export handoff after failed machine QC (tech_qc_failed). Pass allowUnapproved: true to override.",
+              );
+            }
+            if (report.deliveryGateStatus === "visual_review_failed") {
+              throw new Error(
+                "Cannot export handoff after a failed visual review (visual_review_failed). Pass allowUnapproved: true to override.",
+              );
+            }
+          }
+          const autoChecks = [...(args.checks ?? [])];
+          const latestReview = project.reviews.at(-1);
+          if (!args.checks && latestQc) {
+            autoChecks.push(
+              HandoffCheckReceiptSchema.parse({
+                checkerId: "image.verify_qc",
+                verdict: latestQc.passed ? "passed" : "failed",
+                summary: latestQc.passed
+                  ? `Machine QC passed (${latestQc.assetChecks.length} asset(s))`
+                  : `Machine QC failed: ${latestQc.blockingIssues.join("; ").slice(0, 300)}`,
+                checkedAt: latestQc.checkedAt,
+              }),
+            );
+          }
+          if (!args.checks && latestReview) {
+            const scorecard = PlatformImageScorecardSchema.safeParse(
+              latestReview.imageScorecard ?? latestReview.scores,
+            ).data;
+            const minAxisScore = scorecard && Math.min(...Object.values(scorecard));
+            const passed =
+              latestReview.verdict === "approve" &&
+              !reviewHasBlockingIssues(latestReview) &&
+              minAxisScore !== undefined &&
+              minAxisScore >= 6;
+            const checkedAt = latestReview.submittedAt ?? latestReview.createdAt;
+            autoChecks.push(
+              HandoffCheckReceiptSchema.parse({
+                checkerId: "image.visual_review",
+                verdict: passed ? "passed" : "failed",
+                summary:
+                  typeof latestReview.summary === "string" && latestReview.summary.trim()
+                    ? latestReview.summary.slice(0, 600)
+                    : `Visual review ${passed ? "passed" : "did not meet approval criteria"}.`,
+                checkedAt: typeof checkedAt === "string" ? checkedAt : undefined,
+                metrics: { ...(scorecard ? { imageScorecard: scorecard, minAxisScore } : {}) },
+              }),
+            );
+          }
           const bundleId = args.bundleId ?? platformShortId("handoff");
           fs.mkdirSync(outputDir, { recursive: true });
           // Reserve the directory so a concurrent export cannot overwrite an existing bundle.
@@ -1857,7 +2468,23 @@ export function createImageHandlers(options: ImageServerOptions) {
         case "batch_generate": {
           const items = args.items;
           if (!items?.length) throw new Error("batch_generate requires at least one item");
-          const concurrency = Math.max(1, Math.min(3, args.maxConcurrency ?? 2));
+          const registry = loadRegistry();
+          const providers = configuredImageProviders(registry);
+          const savedProviderId = defaultsStore.read(projectId)?.providerId;
+          const providerCaps = imageProviderConcurrencyCaps(registry);
+          const providerConcurrencyCap = Math.min(
+            ...items.map((item) => {
+              const provider = selectImageProvider(
+                providers,
+                item.providerId ?? args.providerId,
+                savedProviderId,
+              );
+              return (provider && providerCaps.get(provider.id)) ?? 4;
+            }),
+          );
+          const requestedConcurrency = args.maxConcurrency ?? providerConcurrencyCap;
+          const concurrency = Math.min(providerConcurrencyCap, requestedConcurrency);
+          const effectiveConcurrency = Math.min(concurrency, items.length);
           const results: Array<{
             index: number;
             ok: boolean;
@@ -1878,10 +2505,21 @@ export function createImageHandlers(options: ImageServerOptions) {
                   {
                     ...item,
                     providerId: item.providerId ?? args.providerId,
+                    promptSpecId: item.promptSpecId ?? args.promptSpecId,
+                    compiledPromptContext: item.compiledPromptContext ?? args.compiledPromptContext,
+                    stage: item.stage ?? args.stage,
+                    resolutionTier: item.resolutionTier ?? args.resolutionTier,
+                    quality: item.quality ?? args.quality,
+                    sizeOverride: item.sizeOverride ?? args.sizeOverride,
                     fitMode: item.fitMode ?? args.fitMode,
                     allowFallback: item.allowFallback ?? args.allowFallback,
+                    allowDropExcessRefs: item.allowDropExcessRefs ?? args.allowDropExcessRefs,
+                    seriesPage: item.seriesPage ?? args.seriesPage,
                     useCache: args.useCache,
                     persistDefaults: args.persistDefaults,
+                    maxRetries: args.maxRetries,
+                    autoVerifyQc: args.autoVerifyQc,
+                    maxQualityRetries: args.maxQualityRetries,
                   },
                   signal,
                 );
@@ -1903,48 +2541,79 @@ export function createImageHandlers(options: ImageServerOptions) {
             }
           }
 
-          await Promise.all(
-            Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker()),
-          );
+          const batchId = platformShortId("image-batch");
+          const lease = { domain: "image", kind: "batch_generate", jobId: batchId };
+          writeActiveJobLease(dataRoot, { ...lease, status: "running" });
+          let leaseRefreshError: unknown;
+          const leaseRefresh = setInterval(() => {
+            try {
+              writeActiveJobLease(dataRoot, { ...lease, status: "running" });
+              leaseRefreshError = undefined;
+            } catch (error) {
+              leaseRefreshError = error;
+            }
+          }, 5 * 60_000).unref();
 
-          const completedAssetIds = results
-            .filter((r) => r.status === "completed" && r.assetId)
-            .map((r) => r.assetId!);
-          const contactSheet =
-            args.buildContactSheet && completedAssetIds.length > 0
-              ? await composeContactSheet(
-                  workspace,
-                  projectId,
-                  { assetIds: completedAssetIds },
-                  signal,
-                )
-              : undefined;
+          try {
+            await Promise.all(Array.from({ length: effectiveConcurrency }, () => runWorker()));
+            signal?.throwIfAborted();
 
-          const payload = {
-            projectId,
-            total: items.length,
-            completed: results.filter((r) => r.status === "completed").length,
-            delegated: results.filter((r) => r.status === "delegate_to_brain").length,
-            failed: results.filter((r) => r.status === "failed").length,
-            concurrency,
-            results,
-            ...(contactSheet ? { contactSheet } : {}),
-          };
-          return withImages(
-            payload,
-            args.returnImage,
-            contactSheet ? [contactSheet.outputPath] : [],
-          );
+            const completedAssetIds = results
+              .filter((r) => r.status === "completed" && r.assetId)
+              .map((r) => r.assetId!);
+            const contactSheet =
+              args.buildContactSheet && completedAssetIds.length > 0
+                ? await composeContactSheet(
+                    workspace,
+                    projectId,
+                    { assetIds: completedAssetIds },
+                    signal,
+                  )
+                : undefined;
+
+            if (leaseRefreshError) throw leaseRefreshError;
+            const payload = {
+              projectId,
+              total: items.length,
+              completed: results.filter((r) => r.status === "completed").length,
+              delegated: results.filter((r) => r.status === "delegate_to_brain").length,
+              failed: results.filter((r) => r.status === "failed").length,
+              concurrency,
+              requestedConcurrency,
+              effectiveConcurrency,
+              ...(requestedConcurrency > concurrency
+                ? {
+                    concurrencyNotice: `Requested concurrency ${requestedConcurrency} was capped at ${concurrency}.`,
+                  }
+                : {}),
+              results,
+              ...(contactSheet ? { contactSheet } : {}),
+            };
+            return withImages(
+              payload,
+              args.returnImage,
+              contactSheet ? [contactSheet.outputPath] : [],
+            );
+          } finally {
+            clearInterval(leaseRefresh);
+            removeActiveJobLease(dataRoot, lease);
+          }
         }
         case "generate": {
           const result = await executeSingleGenerateItem(
             projectId,
             {
               prompt: nonempty.parse(args.prompt),
+              promptSpecId: args.promptSpecId,
+              compiledPromptContext: args.compiledPromptContext,
               negativePrompt: args.negativePrompt,
               providerId: args.providerId,
               width: args.width,
               height: args.height,
+              stage: args.stage,
+              resolutionTier: args.resolutionTier,
+              quality: args.quality,
+              sizeOverride: args.sizeOverride,
               model: args.model,
               seed: args.seed,
               role: args.role,
@@ -1954,6 +2623,7 @@ export function createImageHandlers(options: ImageServerOptions) {
               referencePaths: args.referencePaths,
               references: args.references,
               allowFallback: args.allowFallback,
+              allowDropExcessRefs: args.allowDropExcessRefs,
               fitMode: args.fitMode,
               seriesPage: args.seriesPage,
               notes: args.notes,
@@ -1982,6 +2652,7 @@ export function createImageHandlers(options: ImageServerOptions) {
     workspace,
     jobLedger,
     defaultsStore,
+    inspectImageResources,
     handlers,
     close: () => store.close(),
   };
@@ -1989,9 +2660,9 @@ export function createImageHandlers(options: ImageServerOptions) {
 
 const descriptions: Record<keyof typeof schemas, string> = {
   image_env:
-    "Inspect or preflight Image Studio capabilities, configure its registry, or manage role models.",
+    "Inspect Image Studio capabilities and resource cards, run preflight, configure the registry, or manage role models.",
   image_catalog:
-    "Discover built-in skills, providers, asset-pack image templates, style anchors, and fonts.",
+    "Discover skills, image providers and their capabilities, asset-pack templates, style anchors, and fonts.",
   image_project:
     "Create, inspect status, manage visual bible, multi-page series, job ledger, delivery reports, and cleanup.",
   image_ideation: "Manage creative proposals or dispatch the image director.",
@@ -2037,6 +2708,9 @@ export function createImageMcpServer(options: ImageServerOptions) {
   registerResource("image-capabilities", "videocreator://image-capabilities", () =>
     ctx.handlers.image_env({ action: "info" }),
   );
+  registerResource("image-resource-cards", "videocreator://resource-cards", async () => ({
+    data: { domain: "image", cards: (await ctx.inspectImageResources()).resourceCards },
+  }));
   const originalClose = server.close.bind(server);
   server.close = async () => {
     try {

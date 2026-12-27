@@ -166,6 +166,7 @@ export interface DispatchPlatformDirectorResult {
   roleExecutionRoster?: RoleExecutionRoster;
   proposals?: CreativeProposalBundle;
   refinedSpec?: RefinedSpecOutput;
+  rawRefinedPayload?: Record<string, unknown>;
   planDraft?: PlanDraft;
   storyboardPayload?: Record<string, unknown>;
 }
@@ -961,6 +962,7 @@ export async function dispatchPlatformDirector(
       outputFilePath?: string;
       proposals?: CreativeProposalBundle;
       refinedSpec?: RefinedSpecOutput;
+      rawRefinedPayload?: Record<string, unknown>;
       planDraft?: PlanDraft;
       storyboardPayload?: Record<string, unknown>;
     }
@@ -972,9 +974,10 @@ export async function dispatchPlatformDirector(
     const failoverBudgetMs =
       Math.max(
         slot.timeoutSec,
-        options.failoverBudgetSec ?? Math.min(Math.round(slot.timeoutSec * 1.5), 480),
+        options.failoverBudgetSec ?? Math.min(Math.round(slot.timeoutSec * 1.5), 2700),
       ) * 1_000;
     const dispatchStartedMs = performance.now();
+    let priorDraft: string | undefined;
 
     const kernelOutcome = await executePlatformRoleTask<
       DispatchPlatformDirectorOptions,
@@ -985,10 +988,25 @@ export async function dispatchPlatformDirector(
       outputDir: bundle.outputDir,
       basePrompt: bundle.fullBrief,
       initialAttachments: bundle.stagedAttachmentPaths,
-      maxRepairAttempts: options.maxRepairAttempts ?? 1,
+      maxRepairAttempts:
+        options.maxRepairAttempts ??
+        (typeof profile?.defaultMaxRepairAttempts === "function"
+          ? profile.defaultMaxRepairAttempts(mode)
+          : profile?.defaultMaxRepairAttempts) ??
+        1,
       async executeAttempt({ attempt, prompt, attachments }): Promise<RoleAttemptExecutionResult> {
+        priorDraft = undefined;
         if (attempt > 1) {
-          fs.rmSync(outputTargetPath, { force: true });
+          const draftPath = resolveContainedPlatformPath(bundle.outputDir, targetFileName);
+          if (fs.statSync(draftPath, { throwIfNoEntry: false })?.isFile()) {
+            const backupPath = resolveContainedPlatformPath(
+              bundle.outputDir,
+              `${targetFileName}.attempt-${attempt - 1}.bak`,
+            );
+            fs.copyFileSync(draftPath, backupPath);
+            priorDraft = fs.readFileSync(backupPath, "utf8");
+            prompt += `\n\nRepair the existing draft in output/${targetFileName} in place.`;
+          }
         }
         if (options.executorOverride) {
           const overridden = await options.executorOverride.execute({
@@ -1177,8 +1195,14 @@ export async function dispatchPlatformDirector(
           let rawPayload: unknown;
           let outputFilePath: string | undefined;
           try {
-            if (fs.statSync(outputTargetPath, { throwIfNoEntry: false })?.isFile()) {
-              rawPayload = JSON.parse(fs.readFileSync(outputTargetPath, "utf8"));
+            const draft = fs.statSync(outputTargetPath, { throwIfNoEntry: false })?.isFile()
+              ? fs.readFileSync(outputTargetPath, "utf8")
+              : undefined;
+            if (
+              draft !== undefined &&
+              (draft !== priorDraft || (parsedJson === undefined && !rawText))
+            ) {
+              rawPayload = JSON.parse(draft);
               outputFilePath = outputTargetPath;
             } else if (parsedJson !== undefined) {
               rawPayload = parsedJson;
@@ -1238,7 +1262,13 @@ export async function dispatchPlatformDirector(
             parsedDomainPayload = parsed.data;
             artifact = { summary, outputFilePath, proposals: parsed.data };
           } else if (mode === "refine") {
-            const parsed = RefinedSpecOutputSchema.safeParse(obj.refinedSpec ?? obj);
+            const rawRefineObj =
+              obj.refinedSpec &&
+              typeof obj.refinedSpec === "object" &&
+              !Array.isArray(obj.refinedSpec)
+                ? (obj.refinedSpec as Record<string, unknown>)
+                : obj;
+            const parsed = RefinedSpecOutputSchema.safeParse(rawRefineObj);
             if (!parsed.success) {
               return {
                 ok: false,
@@ -1247,7 +1277,12 @@ export async function dispatchPlatformDirector(
               };
             }
             parsedDomainPayload = parsed.data;
-            artifact = { summary: parsed.data.summary, outputFilePath, refinedSpec: parsed.data };
+            artifact = {
+              summary: parsed.data.summary,
+              outputFilePath,
+              refinedSpec: parsed.data,
+              rawRefinedPayload: structuredClone(rawRefineObj),
+            };
           } else if (mode === "plan") {
             const parsed = PlanDraftSchema.safeParse(obj.planDraft ?? obj);
             if (!parsed.success) {
@@ -1363,6 +1398,7 @@ export async function dispatchPlatformDirector(
       ...(mode === "ideation" && roleExecutionRoster ? { roleExecutionRoster } : {}),
       ...(artifact.proposals ? { proposals: artifact.proposals } : {}),
       ...(artifact.refinedSpec ? { refinedSpec: artifact.refinedSpec } : {}),
+      ...(artifact.rawRefinedPayload ? { rawRefinedPayload: artifact.rawRefinedPayload } : {}),
       ...(artifact.planDraft ? { planDraft: artifact.planDraft } : {}),
       ...(artifact.storyboardPayload ? { storyboardPayload: artifact.storyboardPayload } : {}),
     };

@@ -13,6 +13,7 @@ import {
   buildResourceProviderFromMeta,
   buildResourceSetFromProviders,
 } from "../../../../platform/plugins/capabilityProvider.js";
+import { buildCardInputFromVideoProvider } from "../../../../platform/resources/resourceCard.js";
 import {
   type PluginRegistryConfig,
   type VideoProviderPlugin,
@@ -49,8 +50,9 @@ export const BUILT_IN_VIDEO_PROVIDER_TEMPLATES: VideoProviderPlugin[] =
       timeoutSec: 600,
       purpose:
         "Official Kling Plugin CLI (/mcp/plugin, v1.3.5+) supporting Kling 4.5 Preview (3-45s, 480p draft->1080p final), Omni-Ref, Motion Control, Elements, multi-ID query_tasks, and --no-watermark.",
-      notes:
-        "Disabled by default. Install @klingai/plugin-cn (China) or @klingai/plugin-global (Global), complete OAuth via 'kling-plugin login', then request user approval to enable. Never read ~/.kling/.credentials.",
+      setupHint:
+        "Install @klingai/plugin-cn (China) or @klingai/plugin-global (Global), complete OAuth with 'kling-plugin login', and enable the provider with user approval.",
+      notes: "Use the regional CLI package that matches the Kling account.",
     },
     {
       id: "comfyui-video-mcp",
@@ -90,8 +92,9 @@ export const BUILT_IN_VIDEO_PROVIDER_TEMPLATES: VideoProviderPlugin[] =
       timeoutSec: 600,
       purpose:
         "Run local or remote ComfyUI diffusion video workflows (Wan 2.2, LTX 2.x, MiniMax H3) via MCP run_workflow.",
-      notes:
-        "Disabled by default and independent from imageProviders.comfyui-mcp. Requires explicit user approval to enable.",
+      setupHint:
+        "Configure the ComfyUI video workflow and its comfy-mcp endpoint, then enable this provider with user approval.",
+      notes: "Video workflows are configured separately from the ComfyUI image provider.",
     },
     {
       id: "muse-video2",
@@ -120,8 +123,10 @@ export const BUILT_IN_VIDEO_PROVIDER_TEMPLATES: VideoProviderPlugin[] =
       timeoutSec: 600,
       purpose:
         "Direct HTTP API video generation via OpenAI/Sora-compatible POST /v1/videos and GET /v1/videos/{jobId} polling.",
+      setupHint:
+        "Set MUSE_BASE_URL and MUSE_API_KEY in .env, then enable the provider with user approval.",
       notes:
-        "Disabled by default. Min duration 4s (server clamps <4s to 4s); no draft_to_final_video or seed lock (re-generates on upscale); i2v accepts first_frame base64 data URL. Set MUSE_BASE_URL/MUSE_API_KEY in .env, then request user approval to enable.",
+        "Generates clips of at least 4s. Supports first-frame data URLs and generates a new clip when changing resolution.",
     },
   ]);
 
@@ -129,8 +134,9 @@ export function videoDiffusionResourceSet(config?: PluginRegistryConfig): Resour
   const source = config?.videoProviders?.length
     ? config.videoProviders
     : BUILT_IN_VIDEO_PROVIDER_TEMPLATES;
-  const providers: ResourceProvider[] = source.map((entry, index) =>
-    buildResourceProviderFromMeta(
+  const providers: ResourceProvider[] = source.map((entry, index) => {
+    const cardInput = buildCardInputFromVideoProvider(entry);
+    return buildResourceProviderFromMeta(
       {
         id: entry.id,
         domain: "media",
@@ -158,10 +164,12 @@ export function videoDiffusionResourceSet(config?: PluginRegistryConfig): Resour
         estimatedCost: "medium",
         toolId: entry.id,
         notes: entry.notes,
+        setupHint: cardInput.setupHint,
+        quickCapabilities: cardInput.quickCapabilities,
       },
       entry.enabled,
-    ),
-  );
+    );
+  });
   return buildResourceSetFromProviders({
     id: VIDEO_DIFFUSION_RESOURCE_SET_ID,
     name: "Diffusion video generation",

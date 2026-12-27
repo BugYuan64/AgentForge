@@ -13,6 +13,7 @@ import {
   type VideoVisualDriver,
 } from "../../../../platform/contracts/index.js";
 import { compilePromptSpec } from "../../../../platform/prompt/index.js";
+import { formatDiffusionStagingDirectives } from "../video-diffusion/cinematicMotion.js";
 import {
   type CinematicMotionBlueprint,
   CinematicMotionBlueprintSchema,
@@ -137,7 +138,8 @@ export function styleBibleToProjectBible(
   return base;
 }
 
-type StoryboardReference = Pick<ReferenceArtifact, "id" | "scope" | "shotId" | "role" | "notes">;
+type StoryboardReference = Pick<ReferenceArtifact, "id" | "scope" | "shotId" | "role" | "notes"> &
+  Partial<Pick<ReferenceArtifact, "mediaKind">>;
 type PromptStoryboard = Storyboard & {
   styleBible?: PromptStyleBible;
   antiDriftNegatives?: VideoPromptSpec["antiDriftNegatives"];
@@ -213,6 +215,56 @@ function subtitleText(shot: Shot): string | undefined {
   return truncate(text, 360);
 }
 
+const cameraAngleCues = new Map([
+  ["first_person_pov", "First-person POV perspective looking through the subject's eyes or hands"],
+  ["back_silhouette", "Behind-the-shoulder / rear silhouette perspective facing into the scene"],
+  ["worms_eye", "Dramatic worm's-eye extreme low angle looking steeply upward"],
+  ["top_down", "Direct top-down 90-degree overhead flat-lay perspective"],
+]);
+
+const framingDeviceCues = new Map([
+  ["frame_within_frame", "Framed within an architectural foreground aperture for layered depth"],
+  [
+    "window_interior",
+    "Viewed from inside looking out through a window frame with glass/weather texture",
+  ],
+  ["archway_portal", "Framed through a foreground archway portal opening onto the vista"],
+  ["foreground_foliage", "Framed by out-of-focus foreground foliage/branches at frame edges"],
+  ["split_reflection", "Composed around a water/puddle reflection mirroring sky and environment"],
+  ["polaroid_card", "Framed as a physical photographic print/memory card resting in scene space"],
+  [
+    "moon_gate",
+    "Framed through a circular courtyard moon-gate archway separating foreground and interior",
+  ],
+  ["overworld_map", "Top-down illustrated travel map overview tracing route progression"],
+]);
+
+const matchCutAxisCues = new Map([
+  [
+    "walk_direction",
+    "Match-action continuity along consistent horizontal walking direction across cut",
+  ],
+  ["eye_line", "Match cut anchored on consistent character eyeline"],
+  ["prop_shape", "Graphic match cut echoing recurring prop silhouette across transition"],
+  ["color_flash", "Chromatic flash match cut bridging tonal shift"],
+  ["scale_zoom", "Scale-zoom match cut transitioning seamlessly between macro and wide"],
+  ["ripple_portal", "Concentric water-ripple portal bridge linking scene reflection"],
+]);
+
+export function formatShotCinematographyCues(shot: {
+  cameraAngle?: string;
+  cameraDirection?: { cameraAngle?: string };
+  framingDevice?: string;
+  matchCutAxis?: string;
+  shotRole?: string;
+}): string[] {
+  return [
+    cameraAngleCues.get(shot.cameraDirection?.cameraAngle ?? shot.cameraAngle ?? ""),
+    framingDeviceCues.get(shot.framingDevice ?? ""),
+    matchCutAxisCues.get(shot.matchCutAxis ?? ""),
+  ].filter((cue): cue is string => cue !== undefined);
+}
+
 export function storyboardToVideoPromptSpec(
   storyboard: PromptStoryboard,
   options: StoryboardPromptOptions = {},
@@ -244,11 +296,60 @@ export function storyboardToVideoPromptSpec(
       shot.layerPlan?.midground ? `MG:${shot.layerPlan.midground}` : undefined,
       shot.layerPlan?.background ? `BG:${shot.layerPlan.background}` : undefined,
     ].filter(Boolean);
+    const stagingDirectives =
+      storyboard.productionTrack !== "code_motion" && shot.diffusionStaging
+        ? formatDiffusionStagingDirectives(shot.diffusionStaging)
+        : [];
     const actionParts = [
       shot.notes || narration || shot.title,
       shot.visualMetaphor ? `Metaphor: ${shot.visualMetaphor}` : undefined,
       layerBits.length ? `Layers: ${layerBits.join(", ")}` : undefined,
-    ].filter(Boolean);
+      stagingDirectives.length ? `Diffusion staging: ${stagingDirectives.join("; ")}` : undefined,
+    ].filter((part): part is string => Boolean(part));
+    const sceneGroup = shot.sceneGroup?.trim().toLowerCase();
+    const scenePaletteEntry = storyboard.storyBlueprint?.scenePalette?.find(
+      (entry) => entry.sceneId.toLowerCase() === sceneGroup,
+    );
+    if (scenePaletteEntry) {
+      const { name, lightingAndPalette, signatureProps } = scenePaletteEntry;
+      const props = signatureProps?.length ? `; props: ${signatureProps.join(", ")}` : "";
+      actionParts.push(`Scene look (${name}): ${lightingAndPalette}${props}`);
+    }
+    actionParts.push(...formatShotCinematographyCues(shot));
+    const bibleLock = storyboard.visualBibleLock;
+    const lockCues: string[] = [];
+    if (
+      storyboard.productionTrack !== "code_motion" &&
+      bibleLock?.locked === true &&
+      (shot.visualDriver === "diffusion_t2v" ||
+        (!shot.referenceId &&
+          !references.some((ref) => ref.shotId === shot.id && ref.mediaKind !== "video")))
+    ) {
+      const locks = [
+        [
+          "Identity lock",
+          shot.entityIds && bibleLock.entityTruths?.length
+            ? undefined
+            : bibleLock.characterDescription,
+          450,
+        ],
+        ["Style lock", bibleLock.worldStyleNotes, 360],
+      ] as const;
+      for (const [label, description, limit] of locks) {
+        const value = description?.trim();
+        if (!value) continue;
+        const cue = `${label}: ${truncate(value, limit)}`;
+        const fullCue = `${label}: ${value}`.toLowerCase();
+        const shortCue = cue.toLowerCase();
+        const alreadyPresent = actionParts.some((part) => {
+          const normalized = part.toLowerCase();
+          return normalized.includes(fullCue) || normalized.includes(shortCue);
+        });
+        if (!alreadyPresent) lockCues.push(cue);
+      }
+    }
+    const lockSuffix = lockCues.length ? ` | ${lockCues.join(" | ")}` : "";
+    const actionLimit = lockSuffix ? 1200 : 1000;
     const placeView = [
       shot.place ? `place=${shot.place}` : undefined,
       shot.view ? `view=${shot.view}` : undefined,
@@ -278,6 +379,10 @@ export function storyboardToVideoPromptSpec(
         ? { cameraAngle: shot.cameraDirection?.cameraAngle ?? shot.cameraAngle }
         : {}),
       ...(shot.cameraDirection ? { cameraDirection: shot.cameraDirection } : {}),
+      ...(shot.shotRole !== undefined ? { shotRole: shot.shotRole } : {}),
+      ...(shot.framingDevice !== undefined ? { framingDevice: shot.framingDevice } : {}),
+      ...(shot.matchCutAxis !== undefined ? { matchCutAxis: shot.matchCutAxis } : {}),
+      ...(shot.diegeticHudHint !== undefined ? { diegeticHudHint: shot.diegeticHudHint } : {}),
       layerPlan: shot.layerPlan,
       ...(shot.sceneDetail ? { sceneDetail: shot.sceneDetail } : {}),
       ...(shot.colorDirection ? { colorDirection: shot.colorDirection } : {}),
@@ -301,7 +406,9 @@ export function storyboardToVideoPromptSpec(
       energy: shot.impactProfile?.energy ?? 3,
       subtitlePolicy,
       ...(hidden ? {} : { subtitleText: subtitleText(shot) }),
-      action: truncate(actionParts.join(" | "), 1000) ?? shot.title,
+      action:
+        (truncate(actionParts.join(" | "), actionLimit - lockSuffix.length) ?? shot.title) +
+        lockSuffix,
       audioIntent: hidden
         ? "silent visual breathing beat (no voiceover; BGM/SFX only)"
         : narration

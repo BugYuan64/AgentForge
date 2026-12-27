@@ -229,16 +229,21 @@ export const VideoColorGradeSchema = z.object({
 });
 export type VideoColorGrade = z.infer<typeof VideoColorGradeSchema>;
 
-export const VideoSubclipSchema = z.object({
-  trimStartSec: z.number().min(0).max(3600),
-  trimEndSec: z.number().positive().max(3600).optional(),
-  durationInFrames: z.number().int().min(4).max(3600),
-  cropRect: NormalizedCropRectSchema.optional(),
-  focalPoint: NormalizedFocalPointSchema.optional(),
-  playbackRate: z.number().min(0.25).max(4).optional(),
-  zoomPunch: z.number().min(0).max(0.3).optional(),
-  flashOnCut: z.boolean().optional(),
-});
+export const VideoSubclipSchema = z
+  .object({
+    trimStartSec: z.number().min(0).max(3600),
+    trimEndSec: z.number().positive().max(3600).optional(),
+    durationInFrames: z.number().int().min(4).max(3600),
+    cropRect: NormalizedCropRectSchema.optional(),
+    focalPoint: NormalizedFocalPointSchema.optional(),
+    playbackRate: z.number().min(0.25).max(4).optional(),
+    zoomPunch: z.number().min(0).max(0.3).optional(),
+    flashOnCut: z.boolean().optional(),
+  })
+  .refine(({ trimStartSec, trimEndSec }) => trimEndSec === undefined || trimEndSec > trimStartSec, {
+    path: ["trimEndSec"],
+    message: "trimEndSec must be greater than trimStartSec",
+  });
 export type VideoSubclip = z.infer<typeof VideoSubclipSchema>;
 
 export const VideoBeatImpactSchema = z.object({

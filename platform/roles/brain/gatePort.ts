@@ -108,6 +108,7 @@ export class DefaultBrainGatePort implements BrainGatePort {
         ...(roleInstance ? { roleInstance } : {}),
         action: input.action,
         authoredBy: "platform_role",
+        ...(input.outcome ? { outcome: input.outcome } : {}),
         ...(executorId ? { executorId } : {}),
         ...(model ? { model } : {}),
         ...(runId ? { runId } : {}),
@@ -193,6 +194,7 @@ export class DefaultBrainGatePort implements BrainGatePort {
   summarizeRoleProvenance(entries: readonly RoleProvenanceEntry[]): RoleProvenanceSummary {
     const normalized = entries.map((entry) => RoleProvenanceEntrySchema.parse(entry));
     let platformRoleCount = 0;
+    let failedPlatformRoleCount = 0;
     let justifiedFallbackCount = 0;
     let unjustifiedBypassCount = 0;
     const bypassedRoleSet = new Set<BuiltinPlatformRoleId>();
@@ -200,6 +202,13 @@ export class DefaultBrainGatePort implements BrainGatePort {
     for (const entry of normalized) {
       if (entry.authoredBy === "platform_role") {
         platformRoleCount += 1;
+        if (
+          entry.outcome === "failed" ||
+          entry.outcome === "timed_out" ||
+          entry.outcome === "cancelled"
+        ) {
+          failedPlatformRoleCount += 1;
+        }
       } else if (entry.bypassSeverity === "justified_fallback") {
         justifiedFallbackCount += 1;
       } else if (entry.bypassSeverity === "unjustified_bypass") {
@@ -217,6 +226,7 @@ export class DefaultBrainGatePort implements BrainGatePort {
     return RoleProvenanceSummarySchema.parse({
       totalEntries: normalized.length,
       platformRoleCount,
+      failedPlatformRoleCount,
       justifiedFallbackCount,
       unjustifiedBypassCount,
       bypassedRoles,

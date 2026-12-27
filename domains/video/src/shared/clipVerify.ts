@@ -4,6 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import {
+  computeDhash64,
+  detectOccluderWipeFrame,
+  hammingDistanceHex,
+} from "../../../../platform/media-utils/imageMetrics.js";
 import { shortId } from "./hash.js";
 import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
 import { composePreviewStrip, type PreviewStripReport } from "./previewInspect.js";
@@ -60,6 +65,7 @@ export const ClipVerifyReportSchema = z.object({
   temporal: ClipTemporalMetricsSchema,
   anchorAlignment: z.array(ClipAnchorAlignmentSchema),
   firstFrameFidelityScore: z.number().min(0).max(1).optional(),
+  midClipDriftMaxDist: z.number().int().min(0).max(64).optional(),
   anchorDropped: z.boolean().optional(),
   stripPath: z.string().optional(),
   stripReport: z.record(z.string(), z.unknown()).optional(),
@@ -95,6 +101,7 @@ export interface VerifyClipInput {
   expectedHeight?: number;
   expectedFps?: number;
   requireAudio?: boolean;
+  requireSingleTake?: boolean;
   firstFrameRefPath?: string;
   lastFrameRefPath?: string;
   outputDir?: string;
@@ -434,9 +441,12 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
     );
   }
   if (temporal.sceneChangeCount > 0) {
-    warnings.push(
-      `Detected ${temporal.sceneChangeCount} abrupt scene change(s) at ${temporal.sceneChangeTimestamps.join("s, ")}s.`,
-    );
+    const message = `Detected ${temporal.sceneChangeCount} abrupt scene change(s) at ${temporal.sceneChangeTimestamps.join("s, ")}s.`;
+    if (input.requireSingleTake) {
+      blockingIssues.push(`Single-take clip contains jump cuts. ${message}`);
+    } else {
+      warnings.push(message);
+    }
   }
   if (temporal.jitterAlert) {
     warnings.push(
@@ -451,8 +461,24 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
   const maxAnchorRgbDiff = input.maxAnchorRgbDiff ?? 85;
   const anchorAlignment: ClipAnchorAlignment[] = [];
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vc-clip-verify-"));
+  const extractedFrames = new Map<number, string>();
+  const getFrame = async (timeSec: number) => {
+    const time = Number(timeSec.toFixed(3));
+    const existing = extractedFrames.get(time);
+    if (existing) return existing;
+    const imagePath = path.join(tmpDir, `frame-${time.toFixed(3)}.png`);
+    await extractFramePng(clipPath, imagePath, { timeSec: time });
+    extractedFrames.set(time, imagePath);
+    return imagePath;
+  };
+  const tailSec = Math.max(
+    0,
+    probe.durationSec -
+      Math.max(1 / (probe.fps || 24), Math.min(0.15, Math.max(0.05, probe.durationSec * 0.08))),
+  );
   let stripPath: string | undefined;
   let stripReport: PreviewStripReport | undefined;
+  let midClipDriftMaxDist: number | undefined;
 
   const computeFidelityScore = (m: {
     histogramSimilarity: number;
@@ -470,8 +496,7 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
   try {
     if (input.firstFrameRefPath) {
       const refPath = path.resolve(input.firstFrameRefPath);
-      const firstPng = path.join(tmpDir, "first.png");
-      await extractFramePng(clipPath, firstPng, { timeSec: 0 });
+      const firstPng = await getFrame(0);
       const metrics = compareImages(refPath, firstPng);
       const fidelityScore = computeFidelityScore(metrics);
       firstFrameFidelityScore = fidelityScore;
@@ -523,17 +548,51 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
       });
     }
 
+    if (probe.durationSec >= 1.5) {
+      try {
+        const times = [
+          0,
+          ...[0.25, 0.5, 0.75].map((fraction) => probe.durationSec * fraction),
+          tailSec,
+        ];
+        const grids = [];
+        for (const time of times) grids.push(readReferencePixels(await getFrame(time)));
+        const firstHash = computeDhash64(grids[0]!);
+        const distances = grids
+          .slice(1)
+          .map((grid) => hammingDistanceHex(firstHash, computeDhash64(grid)));
+        midClipDriftMaxDist = Math.max(...distances);
+        if (midClipDriftMaxDist > 28) {
+          const time = times[distances.indexOf(midClipDriftMaxDist) + 1]!;
+          warnings.push(
+            `Severe visual drift from the first frame at ${time.toFixed(2)}s (dHash distance ${midClipDriftMaxDist}/64).`,
+          );
+        }
+        for (let index = 1; index < grids.length - 1; index++) {
+          const wipe = detectOccluderWipeFrame(grids[index]!, [
+            grids[index - 1]!,
+            grids[index + 1]!,
+          ]);
+          if (wipe.isWipe) {
+            warnings.push(
+              `Possible unintended foreground occluder wipe at ${times[index]!.toFixed(2)}s: a dominant solid color obscures frame detail.`,
+            );
+          }
+        }
+      } catch (error) {
+        warnings.push(
+          `Could not inspect sampled frames for visual drift or occluder wipes: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
     if (!input.skipStrip && input.outputDir && probe.durationSec > 0) {
       const count = Math.max(3, Math.min(5, Math.trunc(input.stripFrameCount ?? 5)));
       const samples: Array<{ frame: number; tag: string; timeSec: number; imagePath: string }> = [];
       for (let i = 0; i < count; i++) {
         const frac = count === 1 ? 0 : i / (count - 1);
-        const timeSec =
-          i === count - 1
-            ? Math.max(0, probe.durationSec - Math.min(0.15, probe.durationSec * 0.08))
-            : probe.durationSec * frac;
-        const imagePath = path.join(tmpDir, `strip-${i}.png`);
-        await extractFramePng(clipPath, imagePath, { timeSec });
+        const timeSec = i === count - 1 ? tailSec : probe.durationSec * frac;
+        const imagePath = await getFrame(timeSec);
         const frame = Math.min(
           Math.max(0, probe.nbFrames - 1),
           Math.round(timeSec * (probe.fps || 24)),
@@ -564,6 +623,7 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
     probe,
     temporal,
     anchorAlignment,
+    ...(midClipDriftMaxDist !== undefined ? { midClipDriftMaxDist } : {}),
     ...(firstFrameFidelityScore !== undefined ? { firstFrameFidelityScore, anchorDropped } : {}),
     ...(stripPath ? { stripPath } : {}),
     ...(stripReport ? { stripReport: stripReport as unknown as Record<string, unknown> } : {}),

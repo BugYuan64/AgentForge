@@ -6,6 +6,9 @@ import { resolveCommandOnPath } from "../../../platform/config/envCheck.js";
 import { normalizeApiBaseUrl } from "../../../platform/config/envLoader.js";
 import {
   type DiffusionProviderPlugin,
+  type ImageGenerationStage,
+  type ImageQuality,
+  type ImageResolutionTier,
   REFERENCE_PROTOCOL_VERSION,
 } from "../../../platform/contracts/pluginRegistry.js";
 import {
@@ -19,6 +22,7 @@ import type {
   DroppedImageReferenceRecord,
   ImageReferenceEntryLike,
 } from "./codexImage.js";
+import { resolveImageRequestResolution } from "./resolution.js";
 
 export const IMAGE_MIME_BY_EXT = {
   ".png": "image/png",
@@ -38,6 +42,93 @@ export const ImageProtocolResponseSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).default({}),
 });
 export type SharedImageProtocolResponse = z.infer<typeof ImageProtocolResponseSchema>;
+
+export interface ReferenceCapacityInput {
+  id: string;
+  supportsReferenceImages?: boolean;
+  referenceMode?: string;
+  maxReferenceImages?: number;
+}
+
+export interface ReferenceCapacityResult {
+  ok: boolean;
+  maxAllowed: number;
+  receivedCount: number;
+  droppedCount: number;
+  reason?: string;
+}
+
+export function evaluateReferenceCapacity(
+  provider: ReferenceCapacityInput,
+  referenceCount: number,
+): ReferenceCapacityResult {
+  if (referenceCount > 0 && provider.supportsReferenceImages === false) {
+    return {
+      ok: false,
+      maxAllowed: 0,
+      receivedCount: referenceCount,
+      droppedCount: referenceCount,
+      reason: `Provider '${provider.id}' does not support reference images.`,
+    };
+  }
+
+  let maxAllowed = referenceCount;
+  if (provider.referenceMode === "single_edit") {
+    maxAllowed = 1;
+  } else if (typeof provider.maxReferenceImages === "number") {
+    maxAllowed = provider.maxReferenceImages;
+  }
+
+  const droppedCount = Math.max(0, referenceCount - maxAllowed);
+  return {
+    ok: droppedCount === 0,
+    maxAllowed,
+    receivedCount: referenceCount,
+    droppedCount,
+    ...(droppedCount > 0
+      ? { reason: `Provider '${provider.id}' supports at most ${maxAllowed} reference image(s).` }
+      : {}),
+  };
+}
+
+export function assertReferenceCapacity(
+  provider: ReferenceCapacityInput,
+  referenceCount: number,
+  options?: { allowDropExcessRefs?: boolean; allowFallback?: boolean },
+): ReferenceCapacityResult {
+  const result = evaluateReferenceCapacity(provider, referenceCount);
+  if (!result.ok && !options?.allowDropExcessRefs && !options?.allowFallback) {
+    throw new Error(
+      `${result.reason} Received ${result.receivedCount}. Pass allowDropExcessRefs=true to drop excess references or allowFallback=true to permit fallback.`,
+    );
+  }
+  return result;
+}
+
+export function evaluateMcpTemplateRefBinding(
+  template: Record<string, unknown> | undefined,
+  totalRefs: number,
+): { appliedCount: number; droppedCount: number; reason?: string } {
+  const serialized = JSON.stringify(template) ?? "";
+  if (serialized.includes("{{referencePaths}}") || serialized.includes("{{referenceImages}}")) {
+    return { appliedCount: totalRefs, droppedCount: 0 };
+  }
+  if (serialized.includes("{{primaryReferencePath}}")) {
+    const droppedCount = Math.max(0, totalRefs - 1);
+    return {
+      appliedCount: Math.min(1, totalRefs),
+      droppedCount,
+      ...(droppedCount > 0
+        ? { reason: "MCP args template binds only {{primaryReferencePath}}." }
+        : {}),
+    };
+  }
+  return {
+    appliedCount: 0,
+    droppedCount: totalRefs,
+    ...(totalRefs > 0 ? { reason: "MCP args template has no reference image binding." } : {}),
+  };
+}
 
 export function resolveImageProviderBinary(command: string | undefined): string | undefined {
   const trimmed = command?.trim();
@@ -102,9 +193,15 @@ export function writeBase64ImageFile(
   const bytes = Buffer.from(encoded, "base64");
   if (!bytes.length) throw new Error("Provider returned empty base64 image data");
   const ext = detectImageExtension(bytes, mimeType ?? dataUrl?.[1]) ?? ".png";
+  return writeImageBytes(outputPath, bytes, ext);
+}
+
+function writeImageBytes(outputPath: string, bytes: Buffer, ext: string | undefined): string {
   const parsed = path.parse(outputPath);
   const target =
-    parsed.ext.toLowerCase() === ext ? outputPath : path.join(parsed.dir, `${parsed.name}${ext}`);
+    !ext || parsed.ext.toLowerCase() === ext
+      ? outputPath
+      : path.join(parsed.dir, `${parsed.name}${ext}`);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, bytes, { flag: "wx" });
   return target;
@@ -198,6 +295,9 @@ export async function runOpenAiCompatibleImageGeneration(input: {
   prompt: string;
   width: number;
   height: number;
+  stage?: ImageGenerationStage;
+  resolutionTier?: ImageResolutionTier;
+  quality?: ImageQuality;
   model?: string;
   sizeOverride?: string;
   outputPath: string;
@@ -226,9 +326,15 @@ export async function runOpenAiCompatibleImageGeneration(input: {
   const timeoutSignal = AbortSignal.timeout(provider.timeoutSec * 1000);
   const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
   const { width, height, prompt } = input;
-  const size =
-    input.sizeOverride ??
-    (width === height ? "1024x1024" : width > height ? "1536x1024" : "1024x1536");
+  const resolved = resolveImageRequestResolution(provider, {
+    width,
+    height,
+    stage: input.stage,
+    resolutionTier: input.resolutionTier,
+    quality: input.quality,
+    sizeOverride: input.sizeOverride,
+  });
+  const size = resolved.size;
   const base = normalizeApiBaseUrl(baseUrl.replace(/\/chat\/completions\/*$/i, ""));
 
   const suppliedReferences = input.referenceImages ?? [];
@@ -322,9 +428,9 @@ export async function runOpenAiCompatibleImageGeneration(input: {
     const download = await fetch(image.url, { signal });
     if (!download.ok) throw new Error(`Image download failed (HTTP ${download.status})`);
     mimeType = download.headers.get("content-type") ?? undefined;
-    fs.mkdirSync(path.dirname(input.outputPath), { recursive: true });
-    fs.writeFileSync(input.outputPath, Buffer.from(await download.arrayBuffer()), { flag: "wx" });
-    downloadedPath = input.outputPath;
+    const bytes = Buffer.from(await download.arrayBuffer());
+    const ext = detectImageExtension(bytes, mimeType);
+    downloadedPath = writeImageBytes(input.outputPath, bytes, ext);
   }
   return {
     model,

@@ -117,6 +117,141 @@ export const MotionDesignBibleSchema = z.object({
 });
 export type MotionDesignBible = z.infer<typeof MotionDesignBibleSchema>;
 
+export const ShotRoleSchema = normalizedEnum(
+  [
+    "establishing",
+    "hero_action",
+    "detail_insert",
+    "reaction_closeup",
+    "memory_flashback",
+    "spatial_bridge",
+    "diegetic_ui_beat",
+    "motif_callback",
+  ],
+  {
+    insert: "detail_insert",
+    closeup_insert: "detail_insert",
+    macro_insert: "detail_insert",
+    reaction: "reaction_closeup",
+    flashback: "memory_flashback",
+    memory: "memory_flashback",
+    bridge: "spatial_bridge",
+    ui_beat: "diegetic_ui_beat",
+    hud_beat: "diegetic_ui_beat",
+    callback: "motif_callback",
+  },
+);
+export type ShotRole = z.infer<typeof ShotRoleSchema>;
+
+export const FramingDeviceSchema = normalizedEnum(
+  [
+    "none",
+    "frame_within_frame",
+    "window_interior",
+    "archway_portal",
+    "foreground_foliage",
+    "split_reflection",
+    "polaroid_card",
+    "moon_gate",
+    "overworld_map",
+  ],
+  {
+    window: "window_interior",
+    train_window: "window_interior",
+    archway: "archway_portal",
+    foliage: "foreground_foliage",
+    puddle_reflection: "split_reflection",
+    reflection: "split_reflection",
+    polaroid: "polaroid_card",
+    photo_card: "polaroid_card",
+    map: "overworld_map",
+  },
+);
+export type FramingDevice = z.infer<typeof FramingDeviceSchema>;
+
+export const MatchCutAxisSchema = normalizedEnum(
+  [
+    "none",
+    "walk_direction",
+    "eye_line",
+    "prop_shape",
+    "color_flash",
+    "scale_zoom",
+    "ripple_portal",
+  ],
+  {
+    walk: "walk_direction",
+    eyeline: "eye_line",
+    prop: "prop_shape",
+    flash: "color_flash",
+    zoom: "scale_zoom",
+    ripple: "ripple_portal",
+  },
+);
+export type MatchCutAxis = z.infer<typeof MatchCutAxisSchema>;
+
+export const PromptCameraAngleSchema = normalizedEnum(
+  [
+    "eye_level",
+    "low_angle",
+    "high_angle",
+    "dutch",
+    "over_shoulder",
+    "birds_eye",
+    "first_person_pov",
+    "back_silhouette",
+    "worms_eye",
+    "top_down",
+  ],
+  {
+    pov: "first_person_pov",
+    first_person: "first_person_pov",
+    interior_pov: "first_person_pov",
+    back: "back_silhouette",
+    back_view: "back_silhouette",
+    over_back: "back_silhouette",
+    overhead: "top_down",
+    flat_lay: "top_down",
+    topdown: "top_down",
+    worm_eye: "worms_eye",
+    ots: "over_shoulder",
+  },
+);
+export type PromptCameraAngle = z.infer<typeof PromptCameraAngleSchema>;
+
+export const ScenePaletteEntrySchema = z.object({
+  sceneId: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(100),
+  role: z
+    .enum([
+      "primary_world",
+      "contrast_world",
+      "intimate_interior",
+      "memory_space",
+      "abstract_void",
+      "macro_tabletop",
+      "map_overview",
+    ])
+    .default("primary_world"),
+  lightingAndPalette: z.string().trim().min(2).max(200),
+  signatureProps: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
+  revisitIntent: z.string().trim().max(160).optional(),
+});
+export type ScenePaletteEntry = z.infer<typeof ScenePaletteEntrySchema>;
+
+export const StoryScriptBeatSchema = z.object({
+  beatId: z.string().trim().min(1).max(40),
+  timeRangeHintSec: z.tuple([z.number().nonnegative(), z.number().positive()]).optional(),
+  musicalSectionRole: z.string().trim().max(32).optional(),
+  lyricOrLineAnchor: z.string().trim().max(200).optional(),
+  dramaticAction: z.string().trim().min(4).max(280),
+  visualMetaphorOrGag: z.string().trim().max(200).optional(),
+  preferredShotRoles: z.array(ShotRoleSchema).max(4).optional(),
+  sceneId: z.string().trim().max(64).optional(),
+  diegeticCue: z.string().trim().max(160).optional(),
+});
+export type StoryScriptBeat = z.infer<typeof StoryScriptBeatSchema>;
+
 export const StoryMotifStateArcSchema = z.object({
   motif: z.string().trim().min(1).max(80),
   states: z.array(z.string().trim().min(1).max(160)).min(2).max(8),
@@ -131,8 +266,31 @@ export const StoryBlueprintSchema = z.object({
   turningPoint: z.string().trim().min(4).max(320),
   bookendCallback: z.string().trim().min(4).max(320),
   motifStateArc: z.array(StoryMotifStateArcSchema).max(8).optional(),
+  scenePalette: z.array(ScenePaletteEntrySchema).max(12).optional(),
+  scriptBeats: z.array(StoryScriptBeatSchema).max(24).optional(),
+  externalHookNote: z.string().trim().max(240).optional(),
 });
 export type StoryBlueprint = z.infer<typeof StoryBlueprintSchema>;
+
+export const WorldEngineSceneModuleSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1).max(100),
+  drawRole: z.string().trim().min(2).max(200),
+  defaultPalette: z.array(z.string().trim().min(1).max(40)).max(6).optional(),
+});
+export type WorldEngineSceneModule = z.infer<typeof WorldEngineSceneModuleSchema>;
+
+export const WorldEnginePerspectiveRigSchema = z.enum([
+  "side_parallax",
+  "low_angle_up",
+  "high_angle_iso",
+  "top_down_flat",
+  "first_person_pov",
+  "macro_ecu_insert",
+  "frame_within_frame",
+  "exponential_pullout",
+]);
+export type WorldEnginePerspectiveRig = z.infer<typeof WorldEnginePerspectiveRigSchema>;
 
 export const WorldEngineSpecSchema = z.object({
   sharedModuleName: z
@@ -153,6 +311,8 @@ export const WorldEngineSpecSchema = z.object({
   lightingMode: z.string().trim().min(2).max(200),
   proceduralTextures: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
   transitionBrush: z.string().trim().min(2).max(160).optional(),
+  sceneModules: z.array(WorldEngineSceneModuleSchema).max(10).optional(),
+  cameraPerspectiveRigs: z.array(WorldEnginePerspectiveRigSchema).max(8).optional(),
 });
 export type WorldEngineSpec = z.infer<typeof WorldEngineSpecSchema>;
 
@@ -407,6 +567,9 @@ export const ShotHandoffSchema = z.object({
       "whip_pan",
       "flash_cut",
       "wipe_ink",
+      "occlusion_wipe",
+      "scroll_wipe",
+      "pixel_blinds",
       "curtain",
       "iris",
       "steam_cloud",
@@ -422,6 +585,14 @@ export const ShotHandoffSchema = z.object({
       crossfade: "fade",
       cross_dissolve: "fade",
       wipe: "wipe_ink",
+      occlusion: "occlusion_wipe",
+      wall_wipe: "occlusion_wipe",
+      pass_through: "occlusion_wipe",
+      scroll: "scroll_wipe",
+      scroll_unroll: "scroll_wipe",
+      blinds: "pixel_blinds",
+      blinds_wipe: "pixel_blinds",
+      pixel_wipe: "pixel_blinds",
       curtain_wipe: "curtain",
       circle_iris: "iris",
       iris_wipe: "iris",
@@ -469,9 +640,7 @@ export type ColorDirection = z.infer<typeof ColorDirectionSchema>;
 
 export const CameraDirectionSchema = z.object({
   shotScale: PromptShotScaleSchema.optional(),
-  cameraAngle: z
-    .enum(["eye_level", "low_angle", "high_angle", "dutch", "over_shoulder", "birds_eye"])
-    .optional(),
+  cameraAngle: PromptCameraAngleSchema.optional(),
   cameraMove: VideoCameraMoveSchema.optional(),
   lensMm: z.number().int().min(8).max(400).optional(),
   depthOfField: z.enum(["deep", "medium", "shallow", "macro_tilt"]).optional(),
@@ -628,12 +797,14 @@ export const ShotPromptSpecSchema = z.object({
   sectionRole: MusicSectionRoleSchema.optional(),
   beatEvents: z.array(BeatSyncEventSchema).max(64).optional(),
   shotScale: PromptShotScaleSchema.optional(),
-  cameraAngle: z
-    .enum(["eye_level", "low_angle", "high_angle", "dutch", "over_shoulder", "birds_eye"])
-    .optional(),
+  cameraAngle: PromptCameraAngleSchema.optional(),
   cameraMove: VideoCameraMoveSchema.optional(),
   cameraRule: z.string().max(500).optional(),
   cameraDirection: CameraDirectionSchema.optional(),
+  shotRole: ShotRoleSchema.optional(),
+  framingDevice: FramingDeviceSchema.optional(),
+  matchCutAxis: MatchCutAxisSchema.optional(),
+  diegeticHudHint: z.string().trim().max(200).optional(),
   blocking: z.string().max(400).optional(),
   eyeline: z.string().max(160).optional(),
   layerPlan: ShotLayerIntentSchema.optional(),
@@ -728,14 +899,25 @@ export const ModelingAssetRouteSchema = z.enum([
 ]);
 export type ModelingAssetRoute = z.infer<typeof ModelingAssetRouteSchema>;
 
+export const ModelingAnimationBeatSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  startFrame: z.number().int().min(0),
+  endFrame: z.number().int().min(1),
+  camera: z.string().trim().min(1).max(600).optional(),
+  subjectActions: z.array(z.string().trim().min(1).max(300)).max(12).optional(),
+  environmentActions: z.array(z.string().trim().min(1).max(300)).max(12).optional(),
+});
+export type ModelingAnimationBeat = z.infer<typeof ModelingAnimationBeatSchema>;
+
 export const ModelingAnimationPlanSchema = z.object({
   durationSec: z.number().positive().max(600).optional(),
   fps: z.number().int().min(12).max(120).optional(),
   frameStart: z.number().int().min(0).optional(),
   frameEnd: z.number().int().min(1).optional(),
-  cameraMotion: z.string().max(320).optional(),
-  subjectActions: z.array(z.string().min(1).max(200)).max(12).optional(),
-  windOrPhysics: z.string().max(240).optional(),
+  cameraMotion: z.string().max(1200).optional(),
+  subjectActions: z.array(z.string().min(1).max(320)).max(16).optional(),
+  windOrPhysics: z.string().max(480).optional(),
+  beats: z.array(ModelingAnimationBeatSchema).max(24).optional(),
 });
 export type ModelingAnimationPlan = z.infer<typeof ModelingAnimationPlanSchema>;
 
@@ -751,11 +933,310 @@ export const ModelingBakePolicySchema = z.object({
   required: z.boolean().default(false),
   resolution: z.number().int().positive().max(8192).optional(),
   maps: z
-    .array(z.enum(["baseColor", "normal", "roughness", "metallic", "ao"]))
-    .max(5)
+    .array(
+      z.enum([
+        "baseColor",
+        "normal",
+        "roughness",
+        "metallic",
+        "ao",
+        "emissive",
+        "clearcoat",
+        "opacity",
+      ]),
+    )
+    .max(8)
     .optional(),
 });
 export type ModelingBakePolicy = z.infer<typeof ModelingBakePolicySchema>;
+
+export const ModelingAssemblyModuleOutputSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  relativePath: z.string().trim().min(1).max(260),
+  kind: z.string().trim().min(1).max(64).optional(),
+});
+export type ModelingAssemblyModuleOutput = z.infer<typeof ModelingAssemblyModuleOutputSchema>;
+
+export const ModelingAssemblyModuleSchema = z.object({
+  moduleId: z.string().trim().min(1).max(64),
+  role: z.string().trim().min(1).max(200),
+  specialty: z.enum(["hero", "environment", "lookdev", "integration"]).optional(),
+  polycountBudget: z.number().int().positive().max(10_000_000).optional(),
+  ownedParts: z.array(z.string().trim().min(1).max(100)).max(24).optional(),
+  forbiddenParts: z.array(z.string().trim().min(1).max(100)).max(24).optional(),
+  dependsOn: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
+  layerIds: z.array(z.string().trim().min(1).max(64)).max(8).optional(),
+  bindingIds: z.array(z.string().trim().min(1).max(64)).max(24).optional(),
+  outputs: z.array(ModelingAssemblyModuleOutputSchema).max(16).optional(),
+  acceptanceChecks: z.array(z.string().trim().min(1).max(240)).max(16).optional(),
+});
+export type ModelingAssemblyModule = z.infer<typeof ModelingAssemblyModuleSchema>;
+
+export const ModelingAssemblyContractSchema = z.object({
+  forwardAxis: z.enum(["+X", "-X", "+Y", "-Y"]).default("+X"),
+  upAxis: z.enum(["Z", "Y"]).default("Z"),
+  groundDatumZ: z.number().finite().default(0),
+  sharedDatums: z
+    .record(z.string(), z.union([z.number(), z.string(), z.array(z.number())]))
+    .optional(),
+  closureChecklist: z.array(z.string().trim().min(1).max(180)).max(16).optional(),
+  integrationModuleId: z.string().trim().min(1).max(64).optional(),
+  worldOwnerModuleId: z.string().trim().min(1).max(64).optional(),
+  cameraOwnerModuleId: z.string().trim().min(1).max(64).optional(),
+  modules: z.array(ModelingAssemblyModuleSchema).max(16).optional(),
+});
+export type ModelingAssemblyContract = z.infer<typeof ModelingAssemblyContractSchema>;
+
+export const ModelingColorPaletteEntrySchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  role: z.enum(["dominant", "secondary", "accent", "custom"]).default("custom"),
+  color: PromptHexColorSchema,
+  temperature: z.enum(["warm", "cool", "neutral"]).optional(),
+  targetShare: z.number().min(0).max(1).optional(),
+  targets: z.array(z.string().trim().min(1).max(100)).max(24).default([]),
+  intent: z.string().trim().min(1).max(320),
+});
+export type ModelingColorPaletteEntry = z.infer<typeof ModelingColorPaletteEntrySchema>;
+
+export const ModelingPracticalLightSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  source: z.string().trim().min(1).max(160),
+  placement: z.string().trim().min(1).max(240),
+  role: z.string().trim().min(1).max(120),
+  color: PromptHexColorSchema.optional(),
+  temperatureK: z.number().positive().max(25000).optional(),
+  intensityIntent: z.string().trim().min(1).max(240),
+  affectedIds: z.array(z.string().trim().min(1).max(100)).max(24).default([]),
+  expectedCue: z.string().trim().min(1).max(320),
+});
+export type ModelingPracticalLight = z.infer<typeof ModelingPracticalLightSchema>;
+
+export const ModelingColorViewIntentSchema = z.object({
+  viewId: z.string().trim().min(1).max(64),
+  paletteIds: z.array(z.string().trim().min(1).max(64)).max(12).default([]),
+  practicalIds: z.array(z.string().trim().min(1).max(64)).max(12).default([]),
+  valueGrouping: z.string().trim().min(1).max(320),
+  reflectionIntent: z.string().trim().min(1).max(320).optional(),
+});
+export type ModelingColorViewIntent = z.infer<typeof ModelingColorViewIntentSchema>;
+
+export const ModelingColorScriptSchema = z.object({
+  intent: z.string().trim().min(1).max(400),
+  tonalRelationship: z.enum([
+    "warm_cool_contrast",
+    "analogous",
+    "monochrome_intentional",
+    "high_key",
+    "low_key",
+    "custom",
+  ]),
+  palette: z.array(ModelingColorPaletteEntrySchema).min(1).max(16),
+  practicals: z.array(ModelingPracticalLightSchema).max(16).optional(),
+  views: z.array(ModelingColorViewIntentSchema).max(12).optional(),
+});
+export type ModelingColorScript = z.infer<typeof ModelingColorScriptSchema>;
+
+export const ModelingSpatialElementSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  description: z.string().trim().min(1).max(400),
+  placement: z.string().trim().min(1).max(240),
+  moduleId: z.string().trim().min(1).max(64).optional(),
+  bindingIds: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
+});
+export type ModelingSpatialElement = z.infer<typeof ModelingSpatialElementSchema>;
+
+export const ModelingSpatialPlaneSchema = z.object({
+  intent: z.string().trim().min(1).max(400),
+  elements: z.array(ModelingSpatialElementSchema).min(1).max(24),
+  evidenceViews: z.array(z.string().trim().min(1).max(64)).max(12).default([]),
+});
+export type ModelingSpatialPlane = z.infer<typeof ModelingSpatialPlaneSchema>;
+
+export const ModelingHorizonTransitionSchema = z.object({
+  intent: z.string().trim().min(1).max(400),
+  silhouette: z.string().trim().min(1).max(400),
+  terrainOrSkyTransition: z.string().trim().min(1).max(400),
+  aerialPerspective: z.string().trim().min(1).max(320).optional(),
+  reflectionContribution: z.string().trim().min(1).max(320).optional(),
+  evidenceViews: z.array(z.string().trim().min(1).max(64)).max(12).default([]),
+});
+export type ModelingHorizonTransition = z.infer<typeof ModelingHorizonTransitionSchema>;
+
+export const ModelingSpatialLayersSchema = z.object({
+  foreground: ModelingSpatialPlaneSchema,
+  midground: ModelingSpatialPlaneSchema,
+  background: ModelingSpatialPlaneSchema,
+  horizonTransition: ModelingHorizonTransitionSchema,
+});
+export type ModelingSpatialLayers = z.infer<typeof ModelingSpatialLayersSchema>;
+
+export const ModelingSceneBudgetEntrySchema = z.object({
+  profile: z.enum(["beauty", "realtime"]),
+  totalTriangles: z.number().int().nonnegative().max(50_000_000),
+  heroTriangles: z.number().int().nonnegative().max(50_000_000),
+  environmentTriangles: z.number().int().nonnegative().max(50_000_000),
+  reserveTriangles: z.number().int().nonnegative().max(50_000_000).optional(),
+  countBasis: z.enum(["evaluated", "exported"]).default("exported"),
+  rationale: z.string().trim().min(1).max(320),
+});
+export type ModelingSceneBudgetEntry = z.infer<typeof ModelingSceneBudgetEntrySchema>;
+
+export const ModelingCatalogBindingChannelSchema = z.enum([
+  "baseColor",
+  "normal",
+  "roughness",
+  "metallic",
+  "ao",
+  "orm",
+  "height",
+  "emissive",
+  "clearcoat",
+  "opacity",
+  "hdri",
+  "reference",
+  "rig",
+  "model",
+]);
+export type ModelingCatalogBindingChannel = z.infer<typeof ModelingCatalogBindingChannelSchema>;
+
+export const ModelingCatalogBindingFileSchema = z.object({
+  artifactId: z.string().trim().min(1).max(120).optional(),
+  channel: ModelingCatalogBindingChannelSchema,
+  relativePath: z.string().trim().min(1).max(400).optional(),
+  sha256: Sha256Schema.optional(),
+  colorSpace: z.enum(["sRGB", "linear", "Non-Color"]).optional(),
+});
+export type ModelingCatalogBindingFile = z.infer<typeof ModelingCatalogBindingFileSchema>;
+
+export const ModelingCatalogBindingSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  kind: z.enum(["pbr_set", "hdri", "reference_image", "rig", "model"]),
+  source: z.enum(["catalog", "user", "generated"]).default("catalog"),
+  assetId: z.string().trim().min(1).max(120),
+  packId: z.string().trim().min(1).max(120).optional(),
+  usage: z.string().trim().min(1).max(240),
+  license: z.string().trim().min(1).max(120).optional(),
+  provenance: z.string().trim().min(1).max(240).optional(),
+  digest: Sha256Schema.optional(),
+  files: z.array(ModelingCatalogBindingFileSchema).max(16).optional(),
+  application: z
+    .object({
+      rotationDeg: z.number().finite().optional(),
+      exposureEv: z.number().finite().optional(),
+      strength: z.number().finite().optional(),
+      uvScaleMeters: z.number().positive().optional(),
+    })
+    .optional(),
+});
+export type ModelingCatalogBinding = z.infer<typeof ModelingCatalogBindingSchema>;
+
+export const ModelingMaterialSpecSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1).max(140).optional(),
+  targets: z.array(z.string().trim().min(1).max(100)).max(24).default([]),
+  baseColor: z
+    .union([PromptHexColorSchema, z.tuple([z.number(), z.number(), z.number()])])
+    .optional(),
+  roughness: z
+    .union([
+      z.number().min(0).max(1),
+      z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]),
+    ])
+    .optional(),
+  metallic: z.number().min(0).max(1).optional(),
+  ior: z.number().min(1).max(3).optional(),
+  sheen: z.number().min(0).max(1).optional(),
+  clearcoat: z.number().min(0).max(1).optional(),
+  clearcoatRoughness: z.number().min(0).max(1).optional(),
+  subsurface: z.number().min(0).max(1).optional(),
+  uvScaleMeters: z.number().positive().optional(),
+  uvIntent: z.string().trim().min(1).max(240).optional(),
+  channelBindings: z
+    .array(
+      z.object({
+        channel: ModelingCatalogBindingChannelSchema,
+        bindingId: z.string().trim().min(1).max(64),
+      }),
+    )
+    .max(12)
+    .optional(),
+  finishIntent: z.string().trim().min(1).max(360).optional(),
+  proceduralFallback: z
+    .object({
+      reason: z.string().trim().min(1).max(280),
+      instructions: z.string().trim().min(1).max(400),
+    })
+    .optional(),
+});
+export type ModelingMaterialSpec = z.infer<typeof ModelingMaterialSpecSchema>;
+
+export const ModelingGeometryPartSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  description: z.string().trim().min(1).max(600),
+  construction: z.string().trim().min(1).max(400).optional(),
+  constraints: z.array(z.string().trim().min(1).max(240)).max(16).optional(),
+  moduleId: z.string().trim().min(1).max(64).optional(),
+});
+export type ModelingGeometryPart = z.infer<typeof ModelingGeometryPartSchema>;
+
+export const ModelingGeometrySpecSchema = z.object({
+  parts: z.array(ModelingGeometryPartSchema).max(48).default([]),
+});
+export type ModelingGeometrySpec = z.infer<typeof ModelingGeometrySpecSchema>;
+
+export const ModelingOpticalPillarSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  requirement: z.string().trim().min(1).max(600),
+  affectedIds: z.array(z.string().trim().min(1).max(100)).max(24).optional(),
+  evidenceViews: z.array(z.string().trim().min(1).max(64)).max(12).optional(),
+});
+export type ModelingOpticalPillar = z.infer<typeof ModelingOpticalPillarSchema>;
+
+export const ModelingHtmlHudModeSchema = z.enum([
+  "clean_gallery",
+  "minimal_controls",
+  "debug_telemetry",
+]);
+export type ModelingHtmlHudMode = z.infer<typeof ModelingHtmlHudModeSchema>;
+
+export const ModelingHtmlShowcaseSpecSchema = z.object({
+  hudMode: ModelingHtmlHudModeSchema.default("clean_gallery"),
+  cameraPresetIds: z.array(z.string().trim().min(1).max(80)).max(16).optional(),
+  interactions: z.array(z.string().trim().min(1).max(240)).max(16).optional(),
+  environmentBindingIds: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
+  parityChecks: z.array(z.string().trim().min(1).max(280)).max(16).optional(),
+});
+export type ModelingHtmlShowcaseSpec = z.infer<typeof ModelingHtmlShowcaseSpecSchema>;
+
+const ModelingViewSchema = normalizedEnum(
+  ["front", "side", "back", "top", "three_quarter", "exploded"] as const,
+  {
+    rear: "back",
+    behind: "back",
+    "3/4": "three_quarter",
+    "3_4": "three_quarter",
+    "three-quarter": "three_quarter",
+    threequarter: "three_quarter",
+    hero_34: "three_quarter",
+    profile: "side",
+  },
+);
+
+const ModelingDimensionsMmSchema = z.preprocess(
+  (value) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const rec = value as Record<string, unknown>;
+      const a = rec.length ?? rec.x ?? rec.l;
+      const b = rec.width ?? rec.y ?? rec.w;
+      const c = rec.height ?? rec.z ?? rec.h;
+      if (typeof a === "number" && typeof b === "number" && typeof c === "number") {
+        return [a, b, c];
+      }
+    }
+    return value;
+  },
+  z.tuple([z.number().positive(), z.number().positive(), z.number().positive()]),
+);
 
 export const ModelingPromptSpecSchema = z.object({
   domain: z.literal("modeling"),
@@ -769,9 +1250,7 @@ export const ModelingPromptSpecSchema = z.object({
     .default("hard_surface"),
   silhouetteAndCraft: z.string().max(1000).optional(),
   proportions: z.string().max(800).optional(),
-  dimensionsMm: z
-    .tuple([z.number().positive(), z.number().positive(), z.number().positive()])
-    .optional(),
+  dimensionsMm: ModelingDimensionsMmSchema.optional(),
   units: z.enum(["m", "cm", "mm"]).optional(),
   upAxis: z.enum(["Y", "Z"]).optional(),
   pivotOrigin: z.string().max(240).optional(),
@@ -779,13 +1258,19 @@ export const ModelingPromptSpecSchema = z.object({
   toleranceMm: z.number().positive().optional(),
   materials: z.array(z.string().min(1).max(160)).max(24).default([]),
   pbrMaterialSpecs: z.array(z.string().min(1).max(400)).max(24).optional(),
+  materialSpecs: z.array(ModelingMaterialSpecSchema).max(48).optional(),
+  colorScript: ModelingColorScriptSchema.optional(),
+  spatialLayers: ModelingSpatialLayersSchema.optional(),
+  sceneBudget: z.array(ModelingSceneBudgetEntrySchema).max(4).optional(),
+  catalogBindings: z.array(ModelingCatalogBindingSchema).max(48).optional(),
+  geometrySpec: ModelingGeometrySpecSchema.optional(),
+  opticalAndPhysicsPillars: z.array(ModelingOpticalPillarSchema).max(16).optional(),
+  htmlShowcaseSpec: ModelingHtmlShowcaseSpecSchema.optional(),
   uvPolicy: z.string().max(500).optional(),
   bakePolicy: ModelingBakePolicySchema.optional(),
+  assemblyContract: ModelingAssemblyContractSchema.optional(),
   textureResolutionBudget: z.number().int().positive().max(8192).optional(),
-  views: z
-    .array(z.enum(["front", "side", "back", "top", "three_quarter", "exploded"]))
-    .max(6)
-    .default([]),
+  views: z.array(ModelingViewSchema).max(6).default([]),
   polycountBudget: z.number().int().positive().max(10_000_000).optional(),
   lodLevels: z.array(z.number().int().positive().max(10)).max(5).optional(),
   rigAndAnimation: z.string().max(640).optional(),
@@ -888,13 +1373,24 @@ export const ExecutionTokensSchema = z.object({
   }),
   forBlender: z.object({
     colorManagement: z.string().max(240).optional(),
+    paletteTokens: z.array(z.string().min(1).max(160)).max(24).optional(),
     bsdfGuidance: z.array(z.string().min(1).max(240)).max(16).default([]),
-    lightingSetup: z.string().max(800).optional(),
+    lightingSetup: z.string().max(1600).optional(),
     compositorLook: z.string().max(260).optional(),
     assetRoute: z.string().max(120).optional(),
-    animationPlan: z.string().max(480).optional(),
+    animationPlan: z.string().max(2400).optional(),
     clayVsRender: z.string().max(320).optional(),
     bakePolicy: z.string().max(320).optional(),
+    guidanceSections: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1).max(64),
+          sourcePointers: z.array(z.string().trim().min(1).max(120)).max(8).default([]),
+          instructions: z.array(z.string().trim().min(1).max(600)).max(32),
+        }),
+      )
+      .max(16)
+      .optional(),
   }),
   forGodot: z.object({
     worldEnvironment: z.string().max(280).optional(),
@@ -911,6 +1407,17 @@ export const ExecutionTokensSchema = z.object({
     semanticColorPairs: z.array(z.string().min(1).max(120)).max(16).optional(),
   }),
   forVisualReviewer: z.array(z.string().min(1).max(320)).max(20).default([]),
+  forVisualReviewerChecks: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(80),
+        requirement: z.string().trim().min(1).max(480),
+        sourcePointer: z.string().trim().min(1).max(120).optional(),
+        evidenceViews: z.array(z.string().trim().min(1).max(64)).max(12).optional(),
+      }),
+    )
+    .max(32)
+    .optional(),
 });
 export type ExecutionTokens = z.infer<typeof ExecutionTokensSchema>;
 

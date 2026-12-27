@@ -34,6 +34,7 @@ import type {
 import { resolveContainedPath } from "../shared/paths.js";
 import { videoPromptSpecToCinematicBlueprint } from "../shared/promptBridge.js";
 import { compilePromptBlueprint } from "../shared/promptCompiler/index.js";
+import { highestSupportedResolution } from "./diffusionDefaults.js";
 import {
   computeDiffusionCacheKey,
   type DiffusionJobLedger,
@@ -451,6 +452,27 @@ export function extractCompiledShotDiffusionParams(
   return Object.keys(params).length > 0 ? params : undefined;
 }
 
+interface ProjectDiffusionState {
+  visualBibleLock?: VisualBibleLock;
+  storyboard?: {
+    visualBibleLock?: VisualBibleLock;
+    diffusionDefaults?: DiffusionReusableParams;
+    shots?: Array<{ id: string; entityIds?: string[]; diffusionParams?: DiffusionReusableParams }>;
+  };
+}
+
+function readProjectDiffusionState(projectDir: string): ProjectDiffusionState | undefined {
+  try {
+    const statePath = resolveContainedPath(projectDir, "state.json");
+    if (fs.statSync(statePath, { throwIfNoEntry: false })?.isFile()) {
+      return JSON.parse(fs.readFileSync(statePath, "utf8")) as ProjectDiffusionState;
+    }
+  } catch {
+    // Project-specific defaults are optional for standalone diffusion calls.
+  }
+  return undefined;
+}
+
 export function readProjectDiffusionParams(
   projectDir: string | undefined,
   shotId: string | undefined,
@@ -458,27 +480,15 @@ export function readProjectDiffusionParams(
   storyboardDefaults?: DiffusionReusableParams;
   shotParams?: DiffusionReusableParams;
 } {
-  if (!projectDir) return {};
-  try {
-    const statePath = resolveContainedPath(projectDir, "state.json");
-    if (!fs.statSync(statePath, { throwIfNoEntry: false })?.isFile()) return {};
-    const state = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
-      storyboard?: {
-        diffusionDefaults?: DiffusionReusableParams;
-        shots?: Array<{ id?: string; diffusionParams?: DiffusionReusableParams }>;
-      };
-    };
-    const sbDefaults = state.storyboard?.diffusionDefaults;
-    const shotObj = shotId
-      ? state.storyboard?.shots?.find((entry) => entry.id === shotId)
-      : undefined;
-    return {
-      ...(sbDefaults ? { storyboardDefaults: sbDefaults } : {}),
-      ...(shotObj?.diffusionParams ? { shotParams: shotObj.diffusionParams } : {}),
-    };
-  } catch {
-    return {};
-  }
+  const storyboard = projectDir ? readProjectDiffusionState(projectDir)?.storyboard : undefined;
+  const storyboardDefaults = storyboard?.diffusionDefaults;
+  const shotParams = shotId
+    ? storyboard?.shots?.find((entry) => entry.id === shotId)?.diffusionParams
+    : undefined;
+  return {
+    ...(storyboardDefaults ? { storyboardDefaults } : {}),
+    ...(shotParams ? { shotParams } : {}),
+  };
 }
 
 interface CompiledDiffusionPromptFile {
@@ -569,7 +579,7 @@ export function readCompiledShotPromptInfo(
   return undefined;
 }
 
-type VisualBibleLock = ProjectVisualBibleLock & {
+type VisualBibleLock = Omit<ProjectVisualBibleLock, "antiDriftNegatives"> & {
   identityAnchorPrompt?: string;
   styleAnchorPrompt?: string;
   antiDriftNegatives?: readonly string[];
@@ -580,9 +590,19 @@ export function applyVisualBibleToDiffusionPrompt(
   basePrompt: string,
   visualBibleLock?: VisualBibleLock,
   negativePrompt?: string,
+  options?: {
+    provider?: Pick<VideoProviderPlugin, "promptCharLimit" | "negativeCharLimit">;
+    shotEntityIds?: readonly string[];
+  },
 ): { prompt: string; negativePrompt?: string; injected: boolean } {
+  const { provider, shotEntityIds } = options ?? {};
+  const inlineNegatives = provider?.negativeCharLimit === 0;
   if (visualBibleLock?.locked !== true) {
-    return { prompt: basePrompt, negativePrompt, injected: false };
+    return {
+      prompt: basePrompt,
+      negativePrompt: inlineNegatives ? undefined : negativePrompt,
+      injected: false,
+    };
   }
 
   const uniqueTerms = (values: readonly (string | undefined)[], existing = ""): string[] => {
@@ -597,32 +617,71 @@ export function applyVisualBibleToDiffusionPrompt(
   };
 
   const normalizedBase = basePrompt.toLowerCase();
+  const entityTruths = visualBibleLock.entityTruths ?? [];
+  const shotTruths =
+    shotEntityIds === undefined
+      ? entityTruths
+      : entityTruths.filter(({ entityId }) => shotEntityIds.includes(entityId));
+  // A project-wide description can name the whole cast. Use per-entity locks on scoped shots.
+  const characterDescription =
+    shotEntityIds !== undefined && entityTruths.length
+      ? undefined
+      : visualBibleLock.characterDescription?.trim() || visualBibleLock.identityAnchorPrompt;
   const anchors = uniqueTerms(
     [
-      visualBibleLock.identityAnchorPrompt?.trim() || visualBibleLock.characterDescription,
-      visualBibleLock.styleAnchorPrompt?.trim() || visualBibleLock.worldStyleNotes,
+      ...shotTruths.map(({ appearanceLock }) => appearanceLock),
+      characterDescription,
+      visualBibleLock.worldStyleNotes?.trim() || visualBibleLock.styleAnchorPrompt,
     ],
     normalizedBase,
   );
   const colors = uniqueTerms(visualBibleLock.colorPaletteHex ?? [], normalizedBase);
-  const maxSuffixLength = 420;
+  const appearanceBans = uniqueTerms([
+    ...shotTruths.flatMap(({ negativeDriftBans }) => negativeDriftBans ?? []),
+    ...(visualBibleLock.antiDriftNegatives ?? []),
+  ]);
+  const promptLimit = provider?.promptCharLimit ?? 8000;
+  const maxSuffixLength = Math.min(
+    1800,
+    Math.max(420, Math.floor(promptLimit * 0.25)),
+    provider?.promptCharLimit === undefined
+      ? Infinity
+      : Math.max(0, promptLimit - basePrompt.length),
+  );
   const separator = " | ";
   const paletteLabel = "Color palette lock: ";
-  const paletteBudget = colors.length
+  const paletteLength = colors.length
     ? separator.length + paletteLabel.length + colors.join(", ").length
     : 0;
+  const paletteBudget = paletteLength <= maxSuffixLength ? paletteLength : 0;
+  const constraintsLabel = "Strictly preserve: ";
+  const bans: string[] = [];
+  if (inlineNegatives) {
+    let remaining = maxSuffixLength - separator.length - constraintsLabel.length;
+    for (const ban of appearanceBans.slice(0, 6)) {
+      const constraint = /^(no|avoid|without)\s/i.test(ban) ? ban : `no ${ban}`;
+      if (normalizedBase.includes(constraint.toLowerCase())) continue;
+      const cost = constraint.length + (bans.length ? 2 : 0);
+      if (cost > remaining) continue;
+      bans.push(constraint);
+      remaining -= cost;
+    }
+  }
+  const constraints = bans.length ? constraintsLabel + bans.join(", ") : "";
+  const constraintsBudget = constraints ? separator.length + constraints.length : 0;
+  const reservedPaletteBudget =
+    paletteBudget + constraintsBudget <= maxSuffixLength ? paletteBudget : 0;
   let suffix = "";
   for (const [index, anchor] of anchors.entries()) {
     const prefix = basePrompt || suffix ? separator : "";
-    const remaining = maxSuffixLength - suffix.length - prefix.length - paletteBudget;
+    const remaining =
+      maxSuffixLength - suffix.length - prefix.length - reservedPaletteBudget - constraintsBudget;
     if (remaining <= 0) break;
 
-    // Leave room for the other anchor when both need to share the character budget.
-    const nextAnchor = anchors[index + 1];
-    const reserved = nextAnchor
-      ? Math.min(nextAnchor.length + separator.length, Math.floor(remaining / 2))
-      : 0;
-    const budget = remaining - reserved;
+    // Leave room for all remaining entity and style locks.
+    const anchorsLeft = anchors.length - index;
+    const budget = Math.floor((remaining - (anchorsLeft - 1) * separator.length) / anchorsLeft);
+    if (budget <= 0) break;
     const clipped =
       anchor.length > budget
         ? anchor
@@ -640,19 +699,19 @@ export function applyVisualBibleToDiffusionPrompt(
   if (missingColors.length) {
     const prefix = basePrompt || suffix ? separator : "";
     const palette = `${prefix}${paletteLabel}${missingColors.join(", ")}`;
-    if (suffix.length + palette.length <= maxSuffixLength) {
+    if (suffix.length + palette.length + constraintsBudget <= maxSuffixLength) {
       suffix += palette;
     }
   }
 
+  if (constraints) suffix += (basePrompt || suffix ? separator : "") + constraints;
+
   const negatives = uniqueTerms(
-    [negativePrompt, ...(visualBibleLock.antiDriftNegatives ?? [])].flatMap(
-      (entry) => entry?.split(",") ?? [],
-    ),
+    [negativePrompt, ...appearanceBans].flatMap((entry) => entry?.split(",") ?? []),
   );
   return {
     prompt: basePrompt + suffix,
-    negativePrompt: negatives.length ? negatives.join(", ") : undefined,
+    negativePrompt: !inlineNegatives && negatives.length ? negatives.join(", ") : undefined,
     injected: true,
   };
 }
@@ -668,6 +727,7 @@ export interface ResolveDiffusionPromptInput {
   repoRoot: string;
   projectDir?: string;
   shotId?: string;
+  shotEntityIds?: readonly string[];
   provider?: VideoProviderPlugin;
 }
 
@@ -762,16 +822,23 @@ export function resolveDiffusionPromptPackage(input: ResolveDiffusionPromptInput
     }
   }
 
+  const state =
+    input.projectDir && (!input.visualBibleLock || (input.shotId && !input.shotEntityIds))
+      ? readProjectDiffusionState(input.projectDir)
+      : undefined;
+  const shot = input.shotId
+    ? state?.storyboard?.shots?.find(({ id }) => id === input.shotId)
+    : undefined;
   const lockedPrompt = applyVisualBibleToDiffusionPrompt(
     positivePrompt,
-    input.visualBibleLock,
+    input.visualBibleLock ?? state?.visualBibleLock ?? state?.storyboard?.visualBibleLock,
     negativePrompt,
+    { provider: input.provider, shotEntityIds: input.shotEntityIds ?? shot?.entityIds },
   );
 
   return {
     positivePrompt: lockedPrompt.prompt,
-    negativePrompt:
-      input.provider?.negativeCharLimit === 0 ? undefined : lockedPrompt.negativePrompt,
+    negativePrompt: lockedPrompt.negativePrompt,
     inheritedProviderId,
     inheritedMode,
     inheritedParams,
@@ -860,6 +927,8 @@ export function tryWritebackDiffusionDefaults(input: {
   resolvedSeed?: number;
   writebackContext?: DiffusionWritebackContext;
   allowDowngradeDefault?: boolean;
+  minFinalResolution?: VideoResolution;
+  provider?: VideoProviderPlugin;
 }): DiffusionDefaultsWritebackResult {
   const ctx = input.writebackContext ?? input.job.writebackContext;
   if (!ctx) {
@@ -907,6 +976,13 @@ export function tryWritebackDiffusionDefaults(input: {
       isDraftToFinal: ctx.isDraftToFinal,
       persistSeed: ctx.persistSeed,
       allowDowngradeDefault: input.allowDowngradeDefault === true,
+      minFinalResolution:
+        input.minFinalResolution ??
+        (input.provider
+          ? (highestSupportedResolution(input.provider) ??
+            input.provider.defaultFinalResolution ??
+            "1080p")
+          : undefined),
     });
   } catch (error) {
     return {

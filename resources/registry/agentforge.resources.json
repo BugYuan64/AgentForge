@@ -92,16 +92,18 @@
       "model": "deterministic-local",
       "modelFamily": "deterministic",
       "tier": "balanced",
-      "notes": ""
+      "notes": "Returns a fixed JSON marker for workflows that accept a deterministic local fallback.",
+      "purpose": "Return a fixed structured response for deterministic local fallback paths and contract checks.",
+      "setupHint": "Use the bundled deterministic-local executor. Enable it through registry configuration where disabled."
     }
   },
   "resources": [
     {
       "id": "external-brain-image-gen",
-      "name": "External Brain Built-in Image Model (Default)",
+      "name": "External Brain Built-in Image Model (Delegated Fallback)",
       "adapterId": "external_brain_image",
       "enabled": true,
-      "isDefault": true,
+      "isDefault": false,
       "tags": [
         "category:image_provider",
         "capability:t2i",
@@ -120,9 +122,11 @@
           "image",
           "video"
         ],
-        "timeoutSec": 120
+        "timeoutSec": 120,
+        "supportsReferenceImages": true,
+        "referenceMode": "delegated"
       },
-      "notes": "Default path: uses the external Brain's built-in image generation agent (e.g. Antigravity Nano Banana / Claude / Codex image tool), then registers the file via `import_reference`."
+      "notes": "Use the external Brain's image tool and import the generated file. Reference handling depends on the host tool."
     },
     {
       "id": "agy-image",
@@ -149,9 +153,14 @@
         "mediaKinds": [
           "image"
         ],
-        "timeoutSec": 360
+        "timeoutSec": 360,
+        "purpose": "Generate artwork and reference frames with the Antigravity CLI image tool.",
+        "whenToUse": "Use for independent image generation with local references staged for Antigravity.",
+        "setupHint": "Install and authenticate the Antigravity CLI, then make agy available to the worker.",
+        "supportsReferenceImages": true,
+        "referenceMode": "multi_attachment"
       },
-      "notes": ""
+      "notes": "The CLI generates one image per request and receives local references in an isolated working directory."
     },
     {
       "id": "codex-image",
@@ -179,9 +188,59 @@
         "mediaKinds": [
           "image"
         ],
-        "timeoutSec": 600
+        "timeoutSec": 600,
+        "resolutionProfiles": [
+          {
+            "tier": "1K",
+            "aspect": "1:1",
+            "width": 1254,
+            "height": 1254,
+            "format": "png"
+          },
+          {
+            "tier": "2K",
+            "aspect": "1:1",
+            "width": 2048,
+            "height": 2048,
+            "format": "png"
+          },
+          {
+            "tier": "2K",
+            "aspect": "16:9",
+            "width": 2048,
+            "height": 1152,
+            "format": "png"
+          },
+          {
+            "tier": "4K",
+            "aspect": "1:1",
+            "width": 2880,
+            "height": 2880,
+            "format": "png"
+          },
+          {
+            "tier": "4K",
+            "aspect": "16:9",
+            "width": 3840,
+            "height": 2160,
+            "format": "png"
+          }
+        ],
+        "maxLongEdge": 3840,
+        "defaultDraftTier": "2K",
+        "defaultFinalTier": "4K",
+        "defaultDraftResolution": "2048x2048",
+        "defaultFinalResolution": "3840x2160",
+        "outputFormats": [
+          "png"
+        ],
+        "supportsReferenceImages": true,
+        "maxReferenceImages": 8,
+        "referenceMode": "multi_attachment",
+        "purpose": "Generate PNG artwork with the Codex CLI image tool, using Sunburst 2.6 resolution profiles and up to eight reference images.",
+        "setupHint": "Install and authenticate the Codex CLI with image generation access. Enable this provider through Option B where disabled."
       },
-      "notes": "Uses the local Codex CLI image generation tool. Legacy alias: openai-compatible-image."
+      "notes": "Sunburst 2.6 profiles reach 2880x2880 for square and 3840x2160 for widescreen. Legacy alias: openai-compatible-image."
     },
     {
       "id": "comfyui-mcp",
@@ -226,22 +285,22 @@
           "product_promo",
           "motion_poster",
           "tech_explainer"
-        ]
+        ],
+        "setupHint": "Configure a ComfyUI backend and the comfy-mcp companion. Enable the image provider through Option B."
       },
-      "notes": ""
+      "notes": "Image dimensions and reference inputs depend on the selected workflow and MCP argument template."
     },
     {
       "id": "muse-image",
       "name": "Muse Image HTTP API (OpenAI-compatible)",
       "adapterId": "openai_compat_http_image",
-      "enabled": false,
-      "isDefault": false,
+      "enabled": true,
+      "isDefault": true,
       "tags": [
         "category:image_provider",
         "capability:t2i",
         "domain:image",
-        "transport:http_api",
-        "governance:opt_in_disabled"
+        "transport:http_api"
       ],
       "binding": {
         "kind": "http_api",
@@ -257,16 +316,66 @@
         "mediaKinds": [
           "image"
         ],
-        "defaultModel": "muse-image",
+        "defaultModel": "muse/muse-image-2.0",
         "timeoutSec": 120,
-        "purpose": "Generate images via OpenAI-compatible POST /v1/images/generations using MUSE_BASE_URL and MUSE_API_KEY.",
+        "purpose": "Generate Muse Image 2.0 artwork at up to 4096 px or edit one reference image.",
         "recommendedFor": [
           "product_promo",
           "motion_poster",
           "tech_explainer"
-        ]
+        ],
+        "resolutionProfiles": [
+          {
+            "tier": "1K",
+            "aspect": "1:1",
+            "width": 1600,
+            "height": 1600,
+            "format": "webp"
+          },
+          {
+            "tier": "2K",
+            "aspect": "1:1",
+            "width": 2048,
+            "height": 2048,
+            "format": "webp"
+          },
+          {
+            "tier": "2K",
+            "aspect": "16:9",
+            "width": 2048,
+            "height": 1152,
+            "format": "webp"
+          },
+          {
+            "tier": "4K",
+            "aspect": "1:1",
+            "width": 4096,
+            "height": 4096,
+            "format": "png"
+          },
+          {
+            "tier": "4K",
+            "aspect": "16:9",
+            "width": 4096,
+            "height": 2304,
+            "format": "png"
+          }
+        ],
+        "maxLongEdge": 4096,
+        "defaultDraftTier": "2K",
+        "defaultFinalTier": "4K",
+        "defaultDraftResolution": "2048x2048",
+        "defaultFinalResolution": "4096x4096",
+        "outputFormats": [
+          "png",
+          "webp"
+        ],
+        "supportsReferenceImages": true,
+        "maxReferenceImages": 1,
+        "referenceMode": "single_edit",
+        "setupHint": "Set MUSE_BASE_URL and MUSE_API_KEY. MUSE_IMAGE_MODEL is an optional override."
       },
-      "notes": "Disabled by default. Set MUSE_BASE_URL, MUSE_API_KEY, and optional MUSE_IMAGE_MODEL in gitignored .env, then request user approval to enable."
+      "notes": "1K and 2K profiles return WebP. 4K profiles return PNG. /images/edits accepts one image."
     },
     {
       "id": "kling-cli",
@@ -442,6 +551,7 @@
         "minDurationSec": 4,
         "supportsSeed": false,
         "supportsFirstFrameDataUrl": true,
+        "supportsLastFrameDataUrl": false,
         "promptCharLimit": 8000,
         "negativeCharLimit": 2000,
         "defaultModel": "muse-video2",
@@ -515,9 +625,10 @@
           "tech_explainer",
           "motion_poster"
         ],
-        "licenseNote": "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)"
+        "licenseNote": "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)",
+        "setupHint": "Configure sculta-mcp as an external companion process and enable it through Option B where disabled."
       },
-      "notes": ""
+      "notes": "Use parametric modeling for hard-surface parts and technical illustrations."
     },
     {
       "id": "chromium",
@@ -1475,6 +1586,23 @@
         "description": "Ensure Blender procedural Cycles materials survive GLB export to Three.js WebGL, HTML 360° showcases, and Godot 4 by enforcing clean TEXCOORD_0 UVs and PBR texture baking."
       },
       {
+        "id": "3d-webgl-html-showcase",
+        "name": "3d-webgl-html-showcase",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/modeling/skills/domain/3d-webgl-html-showcase/SKILL.md",
+        "tags": [
+          "3d",
+          "webgl",
+          "html",
+          "showcase",
+          "modeling",
+          "domain",
+          "workflow"
+        ],
+        "description": "Author offline single-file Three.js WebGL2 interactive 3D showcases (dynamic water ripples, shaders, lighting, camera presets, HUD) from baked GLB assets inside an isolated modeling worker sandbox."
+      },
+      {
         "id": "audio-tts-captions",
         "name": "audio-tts-captions",
         "enabled": true,
@@ -2157,6 +2285,20 @@
           "modeling"
         ],
         "description": "Craft photorealistic outdoor nature dioramas with sunlit foliage translucency, dappled canopy light, reflective water, tactile fur/dewdrop micro-detail, and natural AgX color grading."
+      },
+      {
+        "id": "style-pixel-cinema-hd2d",
+        "name": "style-pixel-cinema-hd2d",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/video/skills/styles/style-pixel-cinema-hd2d/SKILL.md",
+        "tags": [
+          "style",
+          "pixel",
+          "hd-2d",
+          "video"
+        ],
+        "description": "Author crisp HD-2D pixel-art cinema and music videos in VideoCreator video-code with integer-scaled Canvas 2D pixel buffers, Bayer 4x4 dithering, low-res bloom, pixel character acting, and pure-black cinema letterbox framing."
       },
       {
         "id": "style-product-studio-keylight",

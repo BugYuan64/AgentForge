@@ -512,6 +512,7 @@ describe("P0 PromptBridge Hardening & Reference Forwarding", () => {
           action: "generate",
           projectId: "mcp-fwd",
           scope: "project",
+          providerId: "external-brain-image-gen",
           promptSpec: {
             domain: "image",
             subjectTruth: "Pop-up cardstock harbor pier with folded paper waves",

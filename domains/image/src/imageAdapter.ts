@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { chromium } from "playwright-core";
 import { loadDomainSliceRegistry } from "../../../platform/config/registryKernel.js";
 import type {
   AdapterEnvironmentProbe,
@@ -19,15 +18,13 @@ import type {
   StagedOutputFile,
 } from "../../../platform/contracts/index.js";
 import { allImageProviders, EntityIdSchema } from "../../../platform/contracts/index.js";
+import { sha256FileStream } from "../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../platform/core/workspaceRegistry.js";
-import {
-  getChromiumLaunchFlags,
-  resolveChromiumExecutable,
-} from "../../../platform/drivers/chromiumDriver.js";
+import { resolveChromiumExecutable } from "../../../platform/drivers/chromiumDriver.js";
 import { runFfmpeg, runFfmpegSync } from "../../../platform/drivers/ffmpegDriver.js";
 import {
   computeImagePairAlignmentMetrics,
@@ -35,8 +32,21 @@ import {
   probeImageDimensions,
 } from "../../../platform/media-utils/imageMetrics.js";
 import { defaultToolDriverRegistry } from "../../../platform/plugins/toolDriver.js";
+import {
+  fitAspectImage,
+  ImageFitAspectOptionsSchema,
+  ImageRemoveBackgroundOptionsSchema,
+  removeBackgroundImage,
+  renderHtmlToImage,
+} from "./imageEdit.js";
 import { detectCornerBlackBorders, detectImageAlphaChannel } from "./imageQc.js";
-import { listImageFonts, listImageTemplates, listStyleAnchors } from "./imageTemplates.js";
+import { ImageRenderTemplateOptionsSchema, renderImageTemplateAsset } from "./imageTemplates.js";
+import {
+  type ImageAssetRecord,
+  type ImageImportOptions,
+  type ImageProjectState,
+  ImageWorkspace,
+} from "./imageWorkspace.js";
 import {
   generateImageWithProvider,
   ImageFitModeSchema,
@@ -57,26 +67,73 @@ function safeFilename(raw: unknown, fallback: string): string {
   return value;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+// Shared image operations write into staging so the control plane can commit the workspace patch.
+class StagedImageWorkspace extends ImageWorkspace {
+  constructor(
+    dataRoot: string,
+    repoRoot: string,
+    private readonly projectId: string,
+    private readonly stagingDir: string,
+    private readonly filename: string,
+    private readonly sourcePath?: string,
+  ) {
+    super(dataRoot, repoRoot);
+  }
 
-function fileToDataUri(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  const mime =
-    ext === ".jpg" || ext === ".jpeg"
-      ? "image/jpeg"
-      : ext === ".webp"
-        ? "image/webp"
-        : ext === ".svg"
-          ? "image/svg+xml"
-          : "image/png";
-  return `data:${mime};base64,${fs.readFileSync(filePath).toString("base64")}`;
+  override getProjectPaths(): ReturnType<ImageWorkspace["getProjectPaths"]> {
+    const resolve = (relativePath: string) =>
+      resolveContainedPlatformPath(this.stagingDir, relativePath);
+    return {
+      projectDir: this.stagingDir,
+      projectFile: resolve("project.json"),
+      assetsDir: resolve("assets"),
+      derivedDir: resolve("assets/derived"),
+      sheetsDir: resolve("sheets"),
+      promptsDir: resolve("prompts"),
+      proposalsDir: resolve("proposals"),
+      jobsDir: resolve("jobs"),
+      qcDir: resolve("qc"),
+      reportsDir: resolve("reports"),
+      handoffsDir: resolve("handoffs"),
+    };
+  }
+
+  override loadProject(): ImageProjectState {
+    const timestamp = new Date().toISOString();
+    return {
+      schemaVersion: 1,
+      projectId: this.projectId,
+      title: this.projectId,
+      projectDir: this.stagingDir,
+      width: 1080,
+      height: 1080,
+      aspectRatio: "1:1",
+      revision: 1,
+      assets: [],
+      reviews: [],
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+  }
+
+  override resolveAssetPath(): string {
+    if (!this.sourcePath) throw new Error("This image operation requires a staged source image");
+    return this.sourcePath;
+  }
+
+  override importDerivedImageAsset(
+    _projectId: string,
+    input: ImageImportOptions,
+  ): ImageAssetRecord {
+    const dest = resolveContainedPlatformPath(this.stagingDir, this.filename);
+    fs.copyFileSync(input.sourcePath, dest, fs.constants.COPYFILE_EXCL);
+    return {
+      assetId: input.assetId ?? "staged-output",
+      relativePath: this.filename,
+      ...sha256FileStream(dest),
+      createdAt: new Date().toISOString(),
+    };
+  }
 }
 
 function evaluateArtifactQc(
@@ -380,6 +437,15 @@ export class ImageDomainAdapter implements DomainAdapter {
     let filename: string;
     let mimeType = "image/png";
     let metadata: Record<string, unknown> = {};
+    const stagedWorkspace = (outputFilename: string, sourcePath?: string) =>
+      new StagedImageWorkspace(
+        this.deps.dataRoot,
+        this.deps.repoRoot,
+        context.project.id,
+        root,
+        outputFilename,
+        sourcePath,
+      );
 
     switch (capability) {
       case "image.generate": {
@@ -516,6 +582,13 @@ export class ImageDomainAdapter implements DomainAdapter {
           const rows = Math.ceil(sheetInputs.length / columns);
           const tileWidth = positiveInt(parameters.tileWidth, 320);
           const tileHeight = positiveInt(parameters.tileHeight, 180);
+          const sheetWidth = columns * (tileWidth + 8) + 8;
+          const sheetHeight = rows * (tileHeight + 8) + 8;
+          if (sheetWidth * sheetHeight > 64_000_000) {
+            throw new Error(
+              "Contact sheet would exceed the 64 MP safety cap. Reduce tile size or columns.",
+            );
+          }
           filename = safeFilename(parameters.outputFilename, "contact-sheet.png");
           const dest = resolveContainedPlatformPath(root, filename);
           const tileTemp = fs.mkdtempSync(path.join(root, ".tiles-"));
@@ -582,8 +655,56 @@ export class ImageDomainAdapter implements DomainAdapter {
         }
 
         if (!primaryInput) throw new Error(`image.edit(${operation}) requires a source image`);
+        if (operation === "fit_aspect") {
+          const requestedFilename = safeFilename(parameters.outputFilename, "fit_aspect.png");
+          const extension = path.extname(requestedFilename).slice(1).toLowerCase();
+          const formatSchema = ImageFitAspectOptionsSchema.shape.format;
+          const format =
+            parameters.format === undefined
+              ? (formatSchema.safeParse(extension).data ?? "png")
+              : formatSchema.parse(parameters.format);
+          const ext = format === "jpeg" ? "jpg" : format;
+          const jpegExtensionMatches = ext === "jpg" && extension === "jpeg";
+          filename =
+            parameters.format === undefined || ext === extension || jpegExtensionMatches
+              ? requestedFilename
+              : `${path.parse(requestedFilename).name}.${ext}`;
+          mimeType = ext === "jpg" ? "image/jpeg" : `image/${ext}`;
+          const options = ImageFitAspectOptionsSchema.parse({
+            ...parameters,
+            sourceAssetId: "staged-input",
+            width: positiveInt(parameters.width, 1024),
+            height: positiveInt(parameters.height, 1024),
+            format,
+          });
+          await fitAspectImage(
+            stagedWorkspace(filename, primaryInput),
+            context.project.id,
+            options,
+            context.signal,
+          );
+          metadata = {
+            operation,
+            tokens: extractPlatformImageVisualTokens(resolveContainedPlatformPath(root, filename)),
+          };
+          break;
+        }
         filename = safeFilename(parameters.outputFilename, `${operation}.png`);
         const dest = resolveContainedPlatformPath(root, filename);
+        if (operation === "remove_background") {
+          const options = ImageRemoveBackgroundOptionsSchema.parse({
+            ...parameters,
+            sourceAssetId: "staged-input",
+          });
+          await removeBackgroundImage(
+            stagedWorkspace(filename, primaryInput),
+            context.project.id,
+            options,
+            context.signal,
+          );
+          metadata = { operation, tokens: extractPlatformImageVisualTokens(dest) };
+          break;
+        }
 
         if (operation === "composite") {
           const overlayInput =
@@ -640,31 +761,7 @@ export class ImageDomainAdapter implements DomainAdapter {
         }
 
         const filters: string[] = [];
-        if (operation === "fit_aspect") {
-          const width = positiveInt(parameters.width, 1024);
-          const height = positiveInt(parameters.height, 1024);
-          const mode = typeof parameters.mode === "string" ? parameters.mode : "cover_crop";
-          const padColor =
-            typeof parameters.padColor === "string"
-              ? parameters.padColor.replace(/^#/, "")
-              : "00000000";
-          if (mode === "contain_pad") {
-            filters.push(
-              `scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos`,
-              "format=rgba",
-              `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x${padColor}`,
-              "setsar=1",
-            );
-          } else if (mode === "stretch") {
-            filters.push(`scale=${width}:${height}:flags=lanczos`, "setsar=1");
-          } else {
-            filters.push(
-              `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos`,
-              `crop=${width}:${height}:(iw-${width})/2:(ih-${height})/2:exact=1`,
-              "setsar=1",
-            );
-          }
-        } else if (operation === "trim_border") {
+        if (operation === "trim_border") {
           const limit = typeof parameters.limit === "number" ? parameters.limit : 24;
           const round = typeof parameters.round === "number" ? parameters.round : 2;
           const dims = probeImageDimensions(primaryInput);
@@ -697,15 +794,6 @@ export class ImageDomainAdapter implements DomainAdapter {
               filters.push(`crop=${cw}:${ch}:${cx}:${cy}:exact=1`);
             }
           }
-        } else if (operation === "remove_background") {
-          const hex =
-            typeof parameters.keyColor === "string"
-              ? parameters.keyColor.replace(/^#/, "").toUpperCase()
-              : "FFFFFF";
-          const similarity =
-            typeof parameters.similarity === "number" ? parameters.similarity : 0.12;
-          const blend = typeof parameters.blend === "number" ? parameters.blend : 0.05;
-          filters.push("format=rgba", `colorkey=0x${hex}:${similarity}:${blend}`);
         } else {
           const cropRect = parameters.cropRect as
             | { x?: number; y?: number; width?: number; height?: number }
@@ -758,11 +846,7 @@ export class ImageDomainAdapter implements DomainAdapter {
           typeof parameters.htmlContent === "string" ? parameters.htmlContent : undefined;
         const url = typeof parameters.url === "string" ? parameters.url : undefined;
         if (!htmlContent && !url) throw new Error("image.render_html requires htmlContent or url");
-        const executablePath = resolveChromiumExecutable();
-        if (!executablePath)
-          throw new Error("Chromium executable is unavailable for image.render_html");
         filename = safeFilename(parameters.outputFilename, "html-capture.png");
-        const dest = resolveContainedPlatformPath(root, filename);
         const deviceScaleFactor =
           typeof parameters.deviceScaleFactor === "number" &&
           parameters.deviceScaleFactor >= 1 &&
@@ -770,37 +854,27 @@ export class ImageDomainAdapter implements DomainAdapter {
             ? parameters.deviceScaleFactor
             : 1;
         const omitBackground = parameters.omitBackground === true;
-        const browser = await chromium.launch({
-          executablePath,
-          args: getChromiumLaunchFlags(),
-          headless: true,
-        });
-        try {
-          const page = await browser.newPage({
-            viewport: {
-              width: positiveInt(parameters.width, 1080),
-              height: positiveInt(parameters.height, 1080),
-            },
+        await renderHtmlToImage(
+          stagedWorkspace(filename),
+          context.project.id,
+          {
+            htmlContent: url ? undefined : htmlContent,
+            url,
+            width: positiveInt(parameters.width, 1080),
+            height: positiveInt(parameters.height, 1080),
             deviceScaleFactor,
-          });
-          if (url) await page.goto(url, { waitUntil: "load" });
-          else await page.setContent(htmlContent!, { waitUntil: "load" });
-          if (typeof parameters.waitMs === "number" && parameters.waitMs > 0) {
-            await page.waitForTimeout(Math.min(parameters.waitMs, 60_000));
-          }
-          await page.screenshot({
-            path: dest,
-            type: "png",
             omitBackground,
-            animations: "disabled",
-          });
-        } finally {
-          await browser.close();
-        }
+            waitMs:
+              typeof parameters.waitMs === "number" && parameters.waitMs > 0
+                ? Math.min(Math.trunc(parameters.waitMs), 60_000)
+                : undefined,
+          },
+          context.signal,
+        );
         metadata = {
           deviceScaleFactor,
           omitBackground,
-          tokens: extractPlatformImageVisualTokens(dest),
+          tokens: extractPlatformImageVisualTokens(resolveContainedPlatformPath(root, filename)),
         };
         break;
       }
@@ -808,96 +882,35 @@ export class ImageDomainAdapter implements DomainAdapter {
       case "image.render_template": {
         const presetId = typeof parameters.presetId === "string" ? parameters.presetId.trim() : "";
         if (!presetId) throw new Error("image.render_template requires presetId");
-        const template = listImageTemplates(this.deps.repoRoot).find((t) => t.id === presetId);
-        if (!template) throw new Error(`Unknown image template '${presetId}'`);
-        const executablePath = resolveChromiumExecutable();
-        if (!executablePath)
-          throw new Error("Chromium executable is unavailable for image.render_template");
-        const propsInput =
-          parameters.props &&
-          typeof parameters.props === "object" &&
-          !Array.isArray(parameters.props)
-            ? (parameters.props as Record<string, unknown>)
-            : {};
-        const mergedProps: Record<string, string> = { ...template.defaultProps };
-        for (const [k, v] of Object.entries(propsInput)) {
-          if (typeof v === "string") mergedProps[k] = v;
-        }
         const stagedInput = Object.values(context.inputArtifacts).find((item) =>
-          /\.(png|jpe?g|webp)$/i.test(item.filename),
+          /.(png|jpe?g|webp)$/i.test(item.filename),
         );
-        const explicitImagePath =
-          typeof parameters.imagePath === "string" ? path.resolve(parameters.imagePath) : undefined;
-        let imageDataUri = "";
-        if (explicitImagePath || stagedInput) {
-          imageDataUri = fileToDataUri(explicitImagePath ?? stagedInput!.stagedInputPath);
-        } else if (template.defaultImageId) {
-          const anchor = listStyleAnchors(this.deps.repoRoot).find(
-            (a) => a.id === template.defaultImageId,
-          );
-          if (anchor) imageDataUri = fileToDataUri(anchor.absolutePath);
-        }
-        let fontFaceCss = "";
-        const fontId =
-          typeof parameters.fontId === "string" ? parameters.fontId : template.defaultFontId;
-        if (fontId) {
-          const font = listImageFonts(this.deps.repoRoot).find((f) => f.id === fontId);
-          if (font) {
-            const data = fs.readFileSync(font.absolutePath).toString("base64");
-            const ext = path.extname(font.absolutePath).toLowerCase();
-            const fmt = ext === ".ttf" ? "truetype" : ext === ".woff2" ? "woff2" : "opentype";
-            const mime = ext === ".ttf" ? "font/ttf" : ext === ".woff2" ? "font/woff2" : "font/otf";
-            fontFaceCss = `@font-face { font-family: "PresetFont"; src: url("data:${mime};base64,${data}") format("${fmt}"); }`;
-          }
-        }
-        let html = fs.readFileSync(template.absolutePath, "utf8");
-        html = html.replaceAll("{{fontFace}}", fontFaceCss).replaceAll("{{image}}", imageDataUri);
-        for (const [k, v] of Object.entries(mergedProps)) {
-          html = html.replaceAll(`{{${k}}}`, escapeHtml(v));
-        }
-        filename = safeFilename(parameters.outputFilename, `${template.id}.png`);
-        const dest = resolveContainedPlatformPath(root, filename);
-        const browser = await chromium.launch({
-          executablePath,
-          args: getChromiumLaunchFlags(),
-          headless: true,
+        const imagePath =
+          (typeof parameters.imagePath === "string"
+            ? path.resolve(parameters.imagePath)
+            : undefined) ?? stagedInput?.stagedInputPath;
+        const options = ImageRenderTemplateOptionsSchema.parse({
+          presetId,
+          props: parameters.props,
+          imageAssetId: imagePath ? "staged-input" : undefined,
+          fontId: parameters.fontId,
+          width: positiveInt(parameters.width, 0) || undefined,
+          height: positiveInt(parameters.height, 0) || undefined,
+          deviceScaleFactor: parameters.deviceScaleFactor,
+          omitBackground: parameters.omitBackground === true,
         });
-        try {
-          const page = await browser.newPage({
-            viewport: {
-              width: positiveInt(parameters.width, template.width),
-              height: positiveInt(parameters.height, template.height),
-            },
-            deviceScaleFactor:
-              typeof parameters.deviceScaleFactor === "number" ? parameters.deviceScaleFactor : 1,
-          });
-          await page.setContent(html, { waitUntil: "load" });
-          await page.evaluate(async () => {
-            if (document.fonts?.ready) await document.fonts.ready;
-            for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-fit]"))) {
-              let size = Number.parseFloat(window.getComputedStyle(el).fontSize) || 24;
-              while (
-                size > 12 &&
-                (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
-              ) {
-                size = size > 18 ? Math.max(12, Math.floor(size * 0.92)) : size - 1;
-                el.style.fontSize = `${size}px`;
-              }
-            }
-          });
-          await page.screenshot({
-            path: dest,
-            type: "png",
-            omitBackground: parameters.omitBackground === true,
-            animations: "disabled",
-          });
-        } finally {
-          await browser.close();
-        }
+        filename = safeFilename(parameters.outputFilename, `${presetId}.png`);
+        const rendered = await renderImageTemplateAsset(
+          stagedWorkspace(filename, imagePath),
+          this.deps.repoRoot,
+          context.project.id,
+          options,
+          context.signal,
+        );
         metadata = {
-          presetId: template.id,
-          fontId,
-          tokens: extractPlatformImageVisualTokens(dest),
+          presetId: rendered.template.id,
+          fontId: rendered.usedFontId,
+          tokens: extractPlatformImageVisualTokens(resolveContainedPlatformPath(root, filename)),
         };
         break;
       }

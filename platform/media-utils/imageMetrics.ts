@@ -360,3 +360,108 @@ export function computeImagePairAlignmentMetrics(
     overallScore,
   };
 }
+
+/** A row-major difference hash from eight rows of nine area-averaged luma samples. */
+export function computeDhash64(grid: ImagePixelGrid64): string {
+  const rows = 8;
+  const columns = 9;
+  const rowHeight = SIDE / rows;
+  let hash = 0n;
+  for (let row = 0; row < rows; row++) {
+    // Center luma around a shared value so uniform rows compare exactly equal.
+    const reference = grid.luma[row * rowHeight * SIDE]!;
+    let previousMean = 0;
+    for (let column = 0; column < columns; column++) {
+      const left = Math.floor((column * SIDE) / columns);
+      const right = Math.floor(((column + 1) * SIDE) / columns);
+      let sum = 0;
+      for (let y = row * rowHeight; y < (row + 1) * rowHeight; y++) {
+        for (let x = left; x < right; x++) {
+          sum += grid.luma[y * SIDE + x]! - reference;
+        }
+      }
+      const mean = sum / ((right - left) * rowHeight);
+      if (column > 0) hash = (hash << 1n) | (previousMean > mean ? 1n : 0n);
+      previousMean = mean;
+    }
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+/** Returns Infinity for invalid hex or unequal lengths. Hex digits are case-insensitive. */
+export function hammingDistanceHex(a: string, b: string): number {
+  if (a.length !== b.length || /[^0-9a-f]/i.test(a) || /[^0-9a-f]/i.test(b)) return Infinity;
+
+  const bitCounts = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+  let distance = 0;
+  for (let i = 0; i < a.length; i++) {
+    const differingBits = Number.parseInt(a[i]!, 16) ^ Number.parseInt(b[i]!, 16);
+    distance += bitCounts[differingBits]!;
+  }
+  return distance;
+}
+
+function meanSobelEdgeStrength(luma: Float64Array): number {
+  let sum = 0;
+  for (let y = 0; y < SIDE; y++) {
+    const top = Math.max(0, y - 1) * SIDE;
+    const middle = y * SIDE;
+    const bottom = Math.min(SIDE - 1, y + 1) * SIDE;
+    for (let x = 0; x < SIDE; x++) {
+      const left = Math.max(0, x - 1);
+      const right = Math.min(SIDE - 1, x + 1);
+      const dx =
+        luma[top + right]! -
+        luma[top + left]! +
+        2 * (luma[middle + right]! - luma[middle + left]!) +
+        (luma[bottom + right]! - luma[bottom + left]!);
+      const dy =
+        luma[bottom + left]! -
+        luma[top + left]! +
+        2 * (luma[bottom + x]! - luma[top + x]!) +
+        (luma[bottom + right]! - luma[top + right]!);
+      sum += Math.hypot(dx, dy);
+    }
+  }
+  return sum / PIXELS;
+}
+
+export function measureEdgeDensityAndDominantRatio(grid: ImagePixelGrid64): {
+  meanEdgeStrength: number;
+  dominantBinRatio: number;
+} {
+  const histogram = new Uint16Array(64);
+  let dominantCount = 0;
+  for (let i = 0; i < grid.rgb.length; i += 3) {
+    const r = grid.rgb[i]! >> 6;
+    const g = grid.rgb[i + 1]! >> 6;
+    const b = grid.rgb[i + 2]! >> 6;
+    const bin = (r << 4) | (g << 2) | b;
+    dominantCount = Math.max(dominantCount, ++histogram[bin]!);
+  }
+  return {
+    meanEdgeStrength: meanSobelEdgeStrength(grid.luma),
+    dominantBinRatio: dominantCount / PIXELS,
+  };
+}
+
+export function detectOccluderWipeFrame(
+  candidate: ImagePixelGrid64,
+  neighbors: readonly ImagePixelGrid64[],
+): { isWipe: boolean; edgeDropRatio: number; dominantBinRatio: number; reason?: string } {
+  const { meanEdgeStrength, dominantBinRatio } = measureEdgeDensityAndDominantRatio(candidate);
+  const neighborMeanEdge =
+    neighbors.length === 0
+      ? 0
+      : neighbors.reduce((sum, grid) => sum + meanSobelEdgeStrength(grid.luma), 0) /
+        neighbors.length;
+  const edgeDropRatio =
+    neighborMeanEdge > 0 ? Math.max(0, 1 - meanEdgeStrength / neighborMeanEdge) : 0;
+  const isWipe = meanEdgeStrength < neighborMeanEdge * 0.35 && dominantBinRatio > 0.55;
+  const result = { isWipe, edgeDropRatio, dominantBinRatio };
+  if (!isWipe) return result;
+  return {
+    ...result,
+    reason: "Edge strength dropped by over 65% and one color bin covers over 55% of the frame",
+  };
+}

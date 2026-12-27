@@ -408,21 +408,24 @@ export async function removeBackgroundImage(
 ) {
   const { sourceAssetId, method, keyColor, similarity, blend, featherPx, assetId } =
     ImageRemoveBackgroundOptionsSchema.parse(input);
+  signal?.throwIfAborted();
   const source = workspace.resolveAssetPath(projectId, sourceAssetId);
+  const matteDisabled = isToolDisabled("matte-cutout");
 
-  if (method === "matte_cutout" && isToolDisabled("matte-cutout")) {
+  if (method === "matte_cutout" && matteDisabled) {
     throw new ResourceDisabledError("mediaTools", "matte-cutout");
   }
 
   return withImageTemp(workspace, projectId, async (temp) => {
     let usedMethod: "matte_cutout" | "colorkey" = "colorkey";
     let outputPath = path.join(temp, "cutout.png");
+    let warning: string | undefined;
 
-    const tryMatteCutout =
-      method === "matte_cutout" ||
-      (method === "auto" && !keyColor && !isToolDisabled("matte-cutout"));
+    const tryMatteCutout = method === "matte_cutout" || (method === "auto" && !keyColor);
 
-    if (tryMatteCutout) {
+    if (tryMatteCutout && matteDisabled) {
+      warning = "matte-cutout is disabled. Used colorkey instead.";
+    } else if (tryMatteCutout) {
       try {
         const result = await invokeImageTool(
           workspace,
@@ -440,14 +443,27 @@ export async function removeBackgroundImage(
           temp,
           path.relative(temp, path.resolve(temp, fgCandidate)),
         );
-        if (!fs.statSync(resolvedFg).isFile()) {
+        if (!fs.statSync(resolvedFg, { throwIfNoEntry: false })?.isFile()) {
           throw new Error("matte-cutout foreground output is missing");
         }
         outputPath = resolvedFg;
         usedMethod = "matte_cutout";
       } catch (error) {
-        if (method === "matte_cutout") throw error;
-        usedMethod = "colorkey";
+        const failure = error as (NodeJS.ErrnoException & { stderr?: string }) | undefined;
+        if (method === "matte_cutout" || signal?.aborted || failure?.name === "AbortError") {
+          throw error;
+        }
+        const detail = error instanceof Error ? error.message : String(error);
+        const unavailable =
+          error instanceof ResourceDisabledError ||
+          failure?.code === "RESOURCE_DISABLED" ||
+          failure?.code === "ENOENT" ||
+          /\b(?:unavailable|disabled|not installed|ENOENT)\b|Python 3 executable not found|Local matte cutout script .* not found|No ToolDriverPlugin registered for 'matte-cutout'/i.test(
+            detail,
+          ) ||
+          /^matte-cutout requires Pillow, NumPy, and SciPy:/m.test(failure?.stderr ?? "");
+        if (!unavailable) throw error;
+        warning = "matte-cutout is unavailable. Used colorkey instead.";
       }
     }
 
@@ -472,6 +488,7 @@ export async function removeBackgroundImage(
       editParams: {
         method: usedMethod,
         ...(usedMethod === "colorkey" ? { keyColor: cleanHex, similarity, blend } : { featherPx }),
+        ...(warning ? { warning } : {}),
       },
       notes: `Background removal (${usedMethod}) of ${sourceAssetId}`,
     });
@@ -639,7 +656,7 @@ export async function composeContactSheet(
         "-start_number",
         "0",
         "-i",
-        path.join(temp, "%d.png"),
+        path.join(temp.replace(/%/g, "%%"), "%d.png"),
         "-vf",
         "tile=" +
           columns +

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveCommandOnPath } from "../../config/envCheck.js";
@@ -10,8 +11,10 @@ export interface PrepareVisionAttachmentOptions {
   maxEdge?: number;
   /** JPEG quality 60..95 (default 85). */
   quality?: number;
-  /** Skip compression when source file is already JPEG/WebP under this byte budget (default 350 KB). */
+  /** Skip re-encoding JPEGs and preserved alpha PNGs under this byte budget (default 350 KB). */
   maxBytesWithoutReencode?: number;
+  /** Keep PNG transparency when staging the attachment (default true). */
+  preserveAlpha?: boolean;
   /** Optional basename stem for the staged file. */
   outputStem?: string;
 }
@@ -30,12 +33,55 @@ function sanitizeStem(raw: string): string {
   return clean || "attachment";
 }
 
+const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+export function pngHasAlpha(filePath: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, "r");
+    try {
+      const { size } = fs.fstatSync(fd);
+      const header = Buffer.alloc(33);
+      if (
+        fs.readSync(fd, header, 0, header.length, 0) !== header.length ||
+        !header.subarray(0, pngSignature.length).equals(pngSignature) ||
+        header.readUInt32BE(8) !== 13 ||
+        header.toString("ascii", 12, 16) !== "IHDR"
+      ) {
+        return false;
+      }
+
+      const colorType = header[25];
+      let hasAlpha = colorType === 4 || colorType === 6;
+      let sawImageData = false;
+      const chunk = Buffer.alloc(8);
+      // Skip payloads so large PNGs only require reading their chunk headers.
+      for (let offset = header.length; offset + 12 <= size; ) {
+        if (fs.readSync(fd, chunk, 0, chunk.length, offset) !== chunk.length) return false;
+        const length = chunk.readUInt32BE(0);
+        offset += chunk.length + length + 4; // Include the CRC.
+        if (offset > size) return false;
+
+        const type = chunk.toString("ascii", 4);
+        if (type === "IEND") return length === 0 && sawImageData && hasAlpha;
+        if (type === "IDAT") sawImageData = true;
+        if (type === "tRNS" && !sawImageData) hasAlpha = true;
+      }
+      return false;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
 function tryCompressWithMagick(
   magickBin: string,
   srcPath: string,
   dstPath: string,
   maxEdge: number,
   quality: number,
+  alphaPng: boolean,
 ): boolean {
   const res = spawnSync(
     magickBin,
@@ -45,8 +91,9 @@ function tryCompressWithMagick(
       "-strip",
       "-resize",
       `${maxEdge}x${maxEdge}>`,
-      "-quality",
-      String(quality),
+      ...(alphaPng
+        ? ["-alpha", "on", "-define", "png:color-type=6"]
+        : ["-quality", String(quality)]),
       dstPath,
     ],
     { windowsHide: true, timeout: 25_000, stdio: "ignore" },
@@ -64,6 +111,7 @@ function tryCompressWithFfmpeg(
   dstPath: string,
   maxEdge: number,
   quality: number,
+  alphaPng: boolean,
 ): boolean {
   // Map JPEG quality 60..95 onto ffmpeg mjpeg qscale 2..9 (lower is better).
   const qv = Math.max(2, Math.min(9, Math.round(((100 - quality) / 40) * 7 + 2)));
@@ -82,8 +130,7 @@ function tryCompressWithFfmpeg(
       "1",
       "-vf",
       scaleFilter,
-      "-q:v",
-      String(qv),
+      ...(alphaPng ? ["-pix_fmt", "rgba"] : ["-q:v", String(qv)]),
       dstPath,
     ],
     { windowsHide: true, timeout: 25_000, stdio: "ignore" },
@@ -96,9 +143,9 @@ function tryCompressWithFfmpeg(
 }
 
 /**
- * Prepares a lightweight JPEG copy of an oversized local image for LLM vision / video-API upload
- * without modifying the original lossless file on disk. Gracefully falls back to copying the
- * original when already small or when neither `magick` nor `ffmpeg` is available.
+ * Prepares a lightweight copy of a local image for LLM vision / video-API upload. Oversized
+ * images are staged as JPEG or as PNG when preserving transparency. Falls back to copying the
+ * source if re-encoding is unavailable or does not reduce its size.
  */
 export function prepareVisionAttachment(
   sourcePath: string,
@@ -116,56 +163,69 @@ export function prepareVisionAttachment(
   fs.mkdirSync(options.stagingDir, { recursive: true });
   const ext = path.extname(resolved).toLowerCase() || ".png";
   const baseStem = sanitizeStem(options.outputStem ?? path.basename(resolved, ext));
-  const alreadyCompactJpeg = (ext === ".jpg" || ext === ".jpeg") && stat.size <= thresholdBytes;
-
-  if (alreadyCompactJpeg || stat.size <= Math.min(thresholdBytes, 180 * 1024)) {
-    const dest = path.join(options.stagingDir, `${baseStem}${ext}`);
-    if (path.resolve(dest) !== resolved) {
-      fs.copyFileSync(resolved, dest);
-    }
-    return {
-      originalPath: resolved,
-      preparedPath: dest,
-      compressed: false,
-      originalBytes: stat.size,
-      preparedBytes: stat.size,
-    };
-  }
-
-  const targetJpg = path.join(options.stagingDir, `${baseStem}.jpg`);
-  const magickBin = resolveCommandOnPath("magick");
-  let engine: "imagemagick" | "ffmpeg" | undefined;
-  let ok = false;
-
-  if (magickBin) {
-    ok = tryCompressWithMagick(magickBin, resolved, targetJpg, maxEdge, quality);
-    if (ok) engine = "imagemagick";
-  }
-  if (!ok) {
-    const ffmpegBin = resolveCommandOnPath("ffmpeg");
-    if (ffmpegBin) {
-      ok = tryCompressWithFfmpeg(ffmpegBin, resolved, targetJpg, maxEdge, quality);
-      if (ok) engine = "ffmpeg";
-    }
-  }
-
-  if (ok) {
-    const outStat = fs.statSync(targetJpg, { throwIfNoEntry: false });
-    if (outStat?.isFile() && outStat.size > 0 && outStat.size < stat.size) {
-      return {
-        originalPath: resolved,
-        preparedPath: targetJpg,
-        compressed: true,
-        originalBytes: stat.size,
-        preparedBytes: outStat.size,
-        engine,
-      };
-    }
-    fs.rmSync(targetJpg, { force: true });
-  }
-
   const fallbackDest = path.join(options.stagingDir, `${baseStem}${ext}`);
-  if (path.resolve(fallbackDest) !== resolved) {
+  const fallbackIsSource = path.relative(resolved, fallbackDest) === "";
+  const alphaPng = ext === ".png" && options.preserveAlpha !== false && pngHasAlpha(resolved);
+  const copyThreshold =
+    alphaPng || ext === ".jpg" || ext === ".jpeg"
+      ? thresholdBytes
+      : Math.min(thresholdBytes, 180 * 1024);
+
+  if (stat.size > copyThreshold) {
+    let destination = path.join(options.stagingDir, `${baseStem}.jpg`);
+    if (alphaPng) {
+      destination = fallbackIsSource
+        ? path.join(options.stagingDir, `${baseStem}.optimized.png`)
+        : fallbackDest;
+    }
+    // Keep an attempted PNG encode separate from the verbatim copy fallback.
+    const target = alphaPng
+      ? path.join(options.stagingDir, `.png-${randomUUID()}.png`)
+      : destination;
+    try {
+      const magickBin = resolveCommandOnPath("magick");
+      let engine: PreparedVisionAttachment["engine"];
+      if (
+        magickBin &&
+        tryCompressWithMagick(magickBin, resolved, target, maxEdge, quality, alphaPng)
+      ) {
+        engine = "imagemagick";
+      } else {
+        const ffmpegBin = resolveCommandOnPath("ffmpeg");
+        if (
+          ffmpegBin &&
+          tryCompressWithFfmpeg(ffmpegBin, resolved, target, maxEdge, quality, alphaPng)
+        ) {
+          engine = "ffmpeg";
+        }
+      }
+
+      if (engine) {
+        const outStat = fs.statSync(target, { throwIfNoEntry: false });
+        if (
+          outStat?.isFile() &&
+          outStat.size > 0 &&
+          outStat.size < stat.size &&
+          (!alphaPng || pngHasAlpha(target))
+        ) {
+          if (alphaPng) fs.renameSync(target, destination);
+          return {
+            originalPath: resolved,
+            preparedPath: destination,
+            compressed: true,
+            originalBytes: stat.size,
+            preparedBytes: outStat.size,
+            engine,
+          };
+        }
+        if (!alphaPng) fs.rmSync(target, { force: true });
+      }
+    } finally {
+      if (alphaPng) fs.rmSync(target, { force: true });
+    }
+  }
+
+  if (!fallbackIsSource) {
     fs.copyFileSync(resolved, fallbackDest);
   }
   return {

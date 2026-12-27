@@ -126,6 +126,7 @@ describe("Standalone Domain, Control, Gateway & Scoped Worker MCP Servers", () =
       expect(ctrlResources.resources.map((r) => r.uri).sort()).toEqual([
         "videocreator://plan-templates",
         "videocreator://platform-capabilities",
+        "videocreator://resource-cards",
         "videocreator://workflow-nodes",
       ]);
     } finally {
@@ -138,6 +139,7 @@ describe("Standalone Domain, Control, Gateway & Scoped Worker MCP Servers", () =
       const uris = resources.resources.map((r) => r.uri).sort();
       expect(uris).toEqual([
         "videocreator://asset-packs",
+        "videocreator://resource-cards",
         "videocreator://resource-library",
         "videocreator://skills",
         "videocreator://tts-voices",

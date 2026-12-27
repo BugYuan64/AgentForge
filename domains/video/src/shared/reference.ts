@@ -5,21 +5,34 @@ import { z } from "zod";
 import {
   type ApprovalCandidate,
   buildApprovalRequiredHint,
+  isToolDisabled,
   ResourceDisabledError,
   ResourceFallbackExhaustedError,
 } from "../../../../platform/config/runtimeContext.js";
+import type {
+  ImageGenerationStage,
+  ImageQuality,
+  ImageResolutionTier,
+} from "../../../../platform/contracts/pluginRegistry.js";
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
   computeComposition3x3,
   extractPaletteFromRgb64,
   readImagePixels64x64,
 } from "../../../../platform/media-utils/imageMetrics.js";
-import { defaultImageProviderRegistry } from "../image/imageProviderRegistry.js";
+import { resolveImageRequestResolution } from "../../../../resources/src/imageProviders/resolution.js";
+import { assertReferenceCapacity } from "../../../../resources/src/imageProviders/shared.js";
+import {
+  defaultImageProviderRegistry,
+  evaluateImageProviderReferenceCapacity,
+  imageProviderReferenceLimits,
+} from "../image/imageProviderRegistry.js";
 import {
   allImageProviders,
   type DiffusionProviderPlugin,
   type PluginRegistryConfig,
   REFERENCE_PROTOCOL_VERSION,
+  ReferenceImageGenerationOptionsSchema,
   type ReferenceProtocolRequest,
   ReferenceProtocolRequestSchema,
   type ReferenceProtocolResponse,
@@ -217,6 +230,7 @@ export interface ImportReferenceInput {
   promoteToAsset?: boolean;
   assetId?: string;
   bindToShotProp?: string;
+  autoBindShot?: boolean;
 }
 
 export interface GenerateReferenceInput extends Omit<ImportReferenceInput, "sourcePath"> {
@@ -224,6 +238,8 @@ export interface GenerateReferenceInput extends Omit<ImportReferenceInput, "sour
   negativePrompt?: string;
   blueprint?: PromptBlueprintInput;
   referenceImages?: ReferenceImageInput[];
+  entityIds?: string[];
+  shotPairId?: string;
   inheritStyleBible?: boolean;
   /** Append project-scoped image references after explicit `referenceImages` (default false). */
   inheritProjectReferences?: boolean;
@@ -235,7 +251,35 @@ export interface GenerateReferenceInput extends Omit<ImportReferenceInput, "sour
   mediaKind?: "image" | "video";
   width?: number;
   height?: number;
+  stage?: ImageGenerationStage;
+  resolutionTier?: ImageResolutionTier;
+  quality?: ImageQuality;
   extra?: Record<string, unknown>;
+}
+
+function resolveReferenceImageRequest(
+  provider: DiffusionProviderPlugin,
+  storyboard: ProjectState["storyboard"],
+  input: GenerateReferenceInput,
+) {
+  const supplied = ReferenceImageGenerationOptionsSchema.parse({
+    stage: input.stage ?? input.extra?.stage,
+    resolutionTier: input.resolutionTier ?? input.extra?.resolutionTier,
+    quality: input.quality ?? input.extra?.quality,
+  });
+  const resolved = resolveImageRequestResolution(provider, {
+    fallbackWidth: storyboard.width,
+    fallbackHeight: storyboard.height,
+    ...supplied,
+  });
+  const useProviderDimensions = input.width === undefined && input.height === undefined;
+  return {
+    width: input.width ?? (useProviderDimensions ? resolved.width : storyboard.width),
+    height: input.height ?? (useProviderDimensions ? resolved.height : storyboard.height),
+    stage: resolved.stage,
+    resolutionTier: supplied.resolutionTier,
+    quality: resolved.quality,
+  };
 }
 
 function loadShotProject(workspace: IVideoWorkspace, projectId: string, shotId: string) {
@@ -423,15 +467,41 @@ function recordMedia(
     createdAt: new Date().toISOString(),
   });
   workspace.recordReference(projectId, artifact);
-  if (input.promoteToAsset) {
-    const targetShotId = shotId ?? (input.shotId?.trim() || undefined);
-    return promoteReferenceToAsset(workspace, projectId, artifact.id, {
-      assetId: input.assetId,
-      bindToShotProp: input.bindToShotProp,
-      targetShotId,
-    }).reference;
+  const targetShotId = shotId ?? (input.shotId?.trim() || undefined);
+  const recorded = input.promoteToAsset
+    ? promoteReferenceToAsset(workspace, projectId, artifact.id, {
+        assetId: input.assetId,
+        bindToShotProp: input.bindToShotProp,
+        targetShotId,
+      }).reference
+    : artifact;
+  if (
+    input.autoBindShot === true &&
+    targetShotId &&
+    (input.role === "first_frame" || input.role === "last_frame")
+  ) {
+    bindShotAnchor(workspace, projectId, targetShotId, recorded.id, input.role);
   }
-  return artifact;
+  return recorded;
+}
+
+function bindShotAnchor(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  shotId: string,
+  referenceId: string,
+  role: "first_frame" | "last_frame",
+): void {
+  const latestTarget = workspace
+    .loadProject(projectId)
+    .storyboard.shots.find((shot) => shot.id === shotId);
+  if (!latestTarget) throw new Error(`Shot '${shotId}' not found in project '${projectId}'.`);
+  workspace.upsertShot(
+    projectId,
+    role === "last_frame"
+      ? { ...latestTarget, endReferenceId: referenceId }
+      : { ...latestTarget, referenceId },
+  );
 }
 
 export function importReference(
@@ -441,6 +511,9 @@ export function importReference(
 ): ReferenceArtifact {
   const { scope, shotId } = resolveReferenceScope(input);
   loadScopedProject(workspace, projectId, scope, shotId);
+  if (input.autoBindShot === true && input.shotId?.trim() && !shotId) {
+    loadShotProject(workspace, projectId, input.shotId.trim());
+  }
   const source = requireFile(path.resolve(input.sourcePath));
   mediaKindOf(source);
   const location = referenceLocation(workspace, projectId, scope, shotId);
@@ -474,6 +547,7 @@ export function listEnabledImageFallbackProviders(
     .filter(
       (provider) =>
         provider.enabled === true &&
+        !isToolDisabled(provider.id) &&
         provider.mediaKinds.includes(mediaKind) &&
         !delegatesToBrain(provider) &&
         provider.protocolVersion === REFERENCE_PROTOCOL_VERSION &&
@@ -635,6 +709,14 @@ function resolvedReferenceFile(
   return undefined;
 }
 
+function clipReferenceNote(raw: string | undefined, maxLen = 280): string | undefined {
+  const note = raw?.trim();
+  if (!note || note.length <= maxLen) return note || undefined;
+  const lastCodeUnit = note.charCodeAt(maxLen - 1);
+  const end = lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff ? maxLen - 1 : maxLen;
+  return note.slice(0, end).trimEnd() || undefined;
+}
+
 export function prepareReferenceGeneration(
   workspace: IVideoWorkspace,
   projectId: string,
@@ -664,57 +746,90 @@ export function prepareReferenceGeneration(
   const overflowDropped: DroppedReference[] = [];
   const bibleLock = project.visualBibleLock ?? project.storyboard.visualBibleLock;
   const isShotGeneration = input.scope === "shot" || Boolean(input.shotId);
+  let bibleCueParts: string[] = [];
+  let bibleNegatives: string[] = [];
+  let hasSelectedEntities = false;
   if (bibleLock?.locked && isShotGeneration && input.inheritProjectReferences !== false) {
-    const projectDir = workspace.getProjectPaths(projectId).projectDir;
+    const entityIds = new Set(
+      input.entityIds ??
+        project.storyboard.shots.find((shot) => shot.id === input.shotId)?.entityIds,
+    );
+    const entities =
+      bibleLock.entityTruths?.filter((entity) => entityIds.has(entity.entityId)) ?? [];
+    hasSelectedEntities = entities.length > 0;
     const lockedEntries: ReferenceImageInput[] = [];
-    const existingRoles = new Set(baseReferenceImages.map((entry) => entry.role));
     const pushLockedRef = (
       refId: string | undefined,
       role: ReferenceImageRole,
       fallbackNote: string,
+      label?: string,
     ) => {
-      if (!refId || existingRoles.has(role)) return;
-      const found = project.references.find((ref) => ref.id === refId && ref.mediaKind === "image");
-      if (!found) return;
-      try {
-        const resolved = resolveContainedPath(
-          projectDir,
-          found.previewImageRelativePath || found.relativePath,
-        );
-        existingRoles.add(role);
-        lockedEntries.push({
-          sourcePath: resolved,
-          role,
-          referenceId: found.id,
-          notes: fallbackNote,
-        });
-      } catch {
-        // Ignore unresolvable locked reference paths.
-      }
+      if (
+        !refId ||
+        [...lockedEntries, ...baseReferenceImages].some(
+          (entry) => entry.role === role && entry.referenceId === refId,
+        )
+      )
+        return;
+      const notes = clipReferenceNote(fallbackNote);
+      lockedEntries.push({
+        role,
+        referenceId: refId,
+        ...(label ? { label } : {}),
+        ...(notes ? { notes } : {}),
+      });
     };
-    pushLockedRef(
-      bibleLock.identityTruthRefId,
-      "identity_truth",
-      bibleLock.characterDescription || "Locked project character identity truth",
-    );
-    pushLockedRef(
-      bibleLock.styleReferenceRefId,
-      "style_reference",
-      bibleLock.worldStyleNotes || "Locked project world style reference",
-    );
+    for (const entity of entities) {
+      pushLockedRef(
+        entity.refId,
+        "identity_truth",
+        entity.appearanceLock || "Locked project entity identity truth",
+        clipReferenceNote(entity.label ?? entity.entityId, 80),
+      );
+    }
+    if (
+      !hasSelectedEntities &&
+      !baseReferenceImages.some((entry) => entry.role === "identity_truth")
+    ) {
+      pushLockedRef(
+        bibleLock.identityTruthRefId,
+        "identity_truth",
+        bibleLock.characterDescription || "Locked project character identity truth",
+      );
+    }
+    if (!baseReferenceImages.some((entry) => entry.role === "style_reference")) {
+      pushLockedRef(
+        bibleLock.styleReferenceRefId,
+        "style_reference",
+        bibleLock.worldStyleNotes || "Locked project world style reference",
+      );
+    }
     if (lockedEntries.length > 0) {
       referenceImages = [...lockedEntries, ...referenceImages];
     }
-    const bibleCueParts = [
-      bibleLock.characterDescription ? `Character lock: ${bibleLock.characterDescription}` : "",
+    bibleCueParts = [
+      !hasSelectedEntities && bibleLock.characterDescription
+        ? `Character lock: ${bibleLock.characterDescription}`
+        : "",
+      ...entities.flatMap((entity) =>
+        entity.appearanceLock
+          ? [`Entity lock (${entity.label ?? entity.entityId}): ${entity.appearanceLock}`]
+          : [],
+      ),
       bibleLock.worldStyleNotes ? `World style lock: ${bibleLock.worldStyleNotes}` : "",
       bibleLock.colorPaletteHex?.length
         ? `Palette lock: ${bibleLock.colorPaletteHex.join(", ")}`
         : "",
     ].filter(Boolean);
-    if (bibleCueParts.length > 0 && prompt && !prompt.includes("[VisualBibleLock]")) {
-      prompt = `${prompt}\n[VisualBibleLock] ${bibleCueParts.join("; ")}`;
-    }
+    bibleNegatives = [
+      ...(bibleLock.antiDriftNegatives ?? []),
+      ...entities.flatMap((entity) => entity.negativeDriftBans ?? []),
+    ];
+  }
+  if (referenceImages.length > MAX_MERGED_REFERENCES) {
+    throw new Error(
+      `At most ${MAX_MERGED_REFERENCES} explicit and locked image references can be attached to a generation request. Received ${referenceImages.length}.`,
+    );
   }
   if (input.inheritProjectReferences) {
     const explicitPaths = new Set(
@@ -732,6 +847,7 @@ export function prepareReferenceGeneration(
       if (ref.mediaKind !== "image") continue;
       const role = canonicalPromptRole(ref.role);
       if (!role || !INHERITABLE_PROJECT_ANCHOR_ROLES.has(role)) continue;
+      if (hasSelectedEntities && role === "identity_truth") continue;
       let resolved: string;
       try {
         resolved = resolveContainedPath(
@@ -743,11 +859,12 @@ export function prepareReferenceGeneration(
       }
       if (explicitPaths.has(path.resolve(resolved))) continue;
       explicitPaths.add(path.resolve(resolved));
+      const notes = clipReferenceNote(ref.notes);
       inherited.push({
         sourcePath: resolved,
         role,
         referenceId: ref.id,
-        ...(ref.notes ? { notes: ref.notes } : {}),
+        ...(notes ? { notes } : {}),
       });
     }
     const merged = [...referenceImages, ...inherited];
@@ -794,6 +911,11 @@ export function prepareReferenceGeneration(
     targetModelMode = compiled.targetModelMode;
   }
   if (!prompt) throw new Error("prompt is required unless blueprint is provided");
+  const newBibleCues = bibleCueParts.filter((cue) => !prompt.includes(cue));
+  if (newBibleCues.length > 0) {
+    prompt = `${prompt}\n[VisualBibleLock] ${newBibleCues.join("; ")}`;
+  }
+  negativePrompt = [...new Set([negativePrompt, ...bibleNegatives].filter(Boolean))].join(", ");
 
   const errorIssues = lintIssues.filter((issue) => issue.severity === "error");
   if (errorIssues.length > 0 && input.allowLintErrors !== true) {
@@ -861,7 +983,11 @@ function providerReferenceReport(
     : [];
   const dropped = parsedDropped.success ? parsedDropped.data : [];
   if (!parsedApplied.success) {
-    if (provider.kind === "cli_agent" || provider.kind === "http_protocol") {
+    if (
+      provider.kind === "cli_agent" ||
+      provider.kind === "http_protocol" ||
+      provider.kind === "mcp_tool"
+    ) {
       return {
         appliedReferences: resolvedReferences.map((entry) => ({
           role: entry.role,
@@ -870,61 +996,6 @@ function providerReferenceReport(
           ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
         })),
         droppedReferences: [...unresolvedDropped, ...dropped],
-      };
-    }
-    if (provider.kind === "mcp_tool") {
-      const template = JSON.stringify(provider.mcpArgsTemplate ?? {});
-      const forwardsAll = template.includes("{{referenceImages}}");
-      const forwardsPrimary = template.includes("{{primaryReferencePath}}");
-      if (forwardsAll) {
-        return {
-          appliedReferences: resolvedReferences.map((entry) => ({
-            role: entry.role,
-            resolvedPath: path.resolve(entry.sourcePath ?? ""),
-            ...(entry.label ? { label: entry.label } : {}),
-            ...(entry.gridCell ? { gridCell: entry.gridCell } : {}),
-          })),
-          droppedReferences: [...unresolvedDropped, ...dropped],
-        };
-      }
-      if (forwardsPrimary && resolvedReferences[0]?.sourcePath) {
-        const primary = resolvedReferences[0];
-        return {
-          appliedReferences: [
-            {
-              role: primary.role,
-              resolvedPath: path.resolve(primary.sourcePath ?? ""),
-              ...(primary.label ? { label: primary.label } : {}),
-              ...(primary.gridCell ? { gridCell: primary.gridCell } : {}),
-            },
-          ],
-          droppedReferences: [
-            ...unresolvedDropped,
-            ...resolvedReferences.slice(1).map(
-              (entry): DroppedReference => ({
-                role: entry.role,
-                ...(entry.label ? { label: entry.label } : {}),
-                reason: "mcp_tool template only forwards primaryReferencePath",
-              }),
-            ),
-            ...dropped,
-          ],
-        };
-      }
-      return {
-        appliedReferences: [],
-        droppedReferences: [
-          ...unresolvedDropped,
-          ...resolvedReferences.map(
-            (entry): DroppedReference => ({
-              role: entry.role,
-              ...(entry.label ? { label: entry.label } : {}),
-              reason:
-                "mcp_tool arguments template does not include {{referenceImages}} or {{primaryReferencePath}}",
-            }),
-          ),
-          ...dropped,
-        ],
       };
     }
   }
@@ -952,20 +1023,49 @@ export async function executeReferenceGenerationNode(
   const project = loadScopedProject(workspace, projectId, owner.scope, owner.shotId);
   const { storyboard } = project;
   const provider = resolveActiveDiffusionProvider(registry, input);
+  if (input.autoBindShot === true && input.shotId?.trim() && !owner.shotId) {
+    loadShotProject(workspace, projectId, input.shotId.trim());
+  }
   const mediaKind = input.mediaKind ?? "image";
   const fallbackProviders = listEnabledImageFallbackProviders(registry, mediaKind, [provider.id]);
+  const canFallback =
+    input.allowFallback === true ||
+    (input.allowFallback !== false && input.providerId === undefined);
   if (delegatesToBrain(provider)) {
     const prepared = prepareReferenceGeneration(workspace, projectId, project, input, repoRoot);
+    const referenceCount = prepared.resolvedReferenceImages.length;
+    const capacity = assertReferenceCapacity(
+      imageProviderReferenceLimits(provider),
+      referenceCount,
+      {
+        allowFallback: canFallback,
+      },
+    );
+    const capableFallbacks = fallbackProviders.filter((providerId) => {
+      const candidate = resolveActiveDiffusionProvider(registry, { providerId, mediaKind });
+      return evaluateImageProviderReferenceCapacity(candidate, referenceCount).ok;
+    });
+    if (!capacity.ok) {
+      return executeProviderReference(
+        workspace,
+        registry,
+        projectId,
+        input,
+        repoRoot,
+        provider,
+        capableFallbacks,
+        [{ providerId: provider.id, ok: false, error: capacity.reason }],
+      );
+    }
+    const imageRequest = resolveReferenceImageRequest(provider, storyboard, input);
     const { shotId } = owner;
     const delegatedRole = input.role ?? "style_anchor";
     const disabledApprovalCandidates =
-      fallbackProviders.length === 0
-        ? listDisabledImageApprovalCandidates(registry, mediaKind)
-        : [];
+      capableFallbacks.length === 0 ? listDisabledImageApprovalCandidates(registry, mediaKind) : [];
     let instruction =
       "Use the external Brain's built-in image generation model/agent to generate this image, then call import_reference with the saved file path.";
-    if (fallbackProviders.length > 0) {
-      instruction += ` If the external Brain image tool is unavailable or hits quota/capacity limits (429/503), call reference_manage(action="generate") with an enabled fallback provider (${fallbackProviders.join(", ")}).`;
+    if (capableFallbacks.length > 0) {
+      instruction += ` If the external Brain image tool is unavailable or hits quota/capacity limits (429/503), call reference_manage(action="generate") with an enabled fallback provider (${capableFallbacks.join(", ")}).`;
     } else {
       instruction += ` If the external Brain image tool fails, ${buildApprovalRequiredHint("imageProviders", disabledApprovalCandidates)}`;
     }
@@ -973,7 +1073,7 @@ export async function executeReferenceGenerationNode(
       status: "delegate_to_brain",
       path: "brain_builtin_agent",
       providerId: provider.id,
-      ...(fallbackProviders.length > 0 ? { fallbackProviders } : {}),
+      ...(capableFallbacks.length > 0 ? { fallbackProviders: capableFallbacks } : {}),
       scope: owner.scope,
       shotId,
       instruction,
@@ -981,8 +1081,8 @@ export async function executeReferenceGenerationNode(
         prompt: prepared.prompt,
         negativePrompt: prepared.negativePrompt || undefined,
         role: delegatedRole,
-        width: input.width ?? storyboard.width,
-        height: input.height ?? storyboard.height,
+        ...(input.shotPairId ? { shotPairId: input.shotPairId } : {}),
+        ...imageRequest,
         model: input.model,
         seed: input.seed,
         referenceImages: prepared.resolvedReferenceImages,
@@ -1001,6 +1101,7 @@ export async function executeReferenceGenerationNode(
         role: delegatedRole,
         prompt: prepared.prompt,
         promoteToAsset: input.promoteToAsset ?? false,
+        ...(input.autoBindShot === true ? { autoBindShot: true } : {}),
         ...(input.assetId ? { assetId: input.assetId } : {}),
         ...(input.bindToShotProp ? { bindToShotProp: input.bindToShotProp } : {}),
         ...(shotId ? { targetShotId: shotId } : {}),
@@ -1012,18 +1113,31 @@ export async function executeReferenceGenerationNode(
     };
   }
 
-  const canFallback =
-    input.allowFallback === true ||
-    (input.allowFallback !== false && input.providerId === undefined);
-  const attempts: ReferenceGenerationAttempt[] = [];
-  for (const providerId of [provider.id, ...(canFallback ? fallbackProviders : [])]) {
+  return executeProviderReference(workspace, registry, projectId, input, repoRoot, provider, [
+    provider.id,
+    ...(canFallback ? fallbackProviders : []),
+  ]);
+}
+
+async function executeProviderReference(
+  workspace: IVideoWorkspace,
+  registry: PluginRegistryConfig,
+  projectId: string,
+  input: GenerateReferenceInput,
+  repoRoot: string,
+  provider: DiffusionProviderPlugin,
+  providerIds: string[],
+  attempts: ReferenceGenerationAttempt[] = [],
+): Promise<ReferenceNodeResult> {
+  const canFallback = input.allowFallback ?? input.providerId === undefined;
+  for (const providerId of providerIds) {
     const usedFallback = providerId !== provider.id;
     const attemptInput = { ...input, providerId };
     let reference: ReferenceArtifact;
     try {
       reference = await generateReference(workspace, registry, projectId, attemptInput, repoRoot);
     } catch (error) {
-      if (shouldSkipFallback(error) || (!canFallback && fallbackProviders.length > 0)) throw error;
+      if (shouldSkipFallback(error) || !canFallback) throw error;
       const message = error instanceof Error ? error.message : String(error);
       attempts.push({ providerId, ok: false, error: message });
       continue;
@@ -1054,7 +1168,7 @@ export async function executeReferenceGenerationNode(
   throw new ResourceFallbackExhaustedError(
     "imageProviders",
     attempts.map((attempt) => ({ id: attempt.providerId, error: attempt.error ?? "failed" })),
-    listDisabledImageApprovalCandidates(registry, mediaKind),
+    listDisabledImageApprovalCandidates(registry, input.mediaKind ?? "image"),
   );
 }
 
@@ -1128,11 +1242,19 @@ export async function generateReference(
     throw new Error(`Provider '${provider.id}' does not support video.`);
   }
   const prepared = prepareReferenceGeneration(workspace, projectId, project, input, repoRoot);
+  assertReferenceCapacity(
+    imageProviderReferenceLimits(provider),
+    prepared.resolvedReferenceImages.length,
+  );
   const location = referenceLocation(workspace, projectId, owner.scope, owner.shotId);
   const outputPath = resolveContainedPath(
     location.directory,
     input.mediaKind === "video" ? "source.mp4" : "source.png",
   );
+  const { width, height, ...imageOptions } =
+    input.mediaKind === "video"
+      ? { width: input.width ?? storyboard.width, height: input.height ?? storyboard.height }
+      : resolveReferenceImageRequest(provider, storyboard, input);
   const request = ReferenceProtocolRequestSchema.parse({
     ...input,
     scope: owner.scope,
@@ -1144,8 +1266,13 @@ export async function generateReference(
     projectId,
     ...(owner.shotId ? { shotId: owner.shotId } : {}),
     outputPath,
-    width: input.width ?? storyboard.width,
-    height: input.height ?? storyboard.height,
+    width,
+    height,
+    extra: {
+      ...input.extra,
+      ...imageOptions,
+      ...(input.shotPairId ? { shotPairId: input.shotPairId } : {}),
+    },
     model:
       input.model ??
       (provider.kind === "agy_cli" || provider.kind === "codex_cli"
@@ -1434,6 +1561,8 @@ export function lockVisualBible(
   options?: {
     identityTruthRefId?: string;
     styleReferenceRefId?: string;
+    entityTruths?: VisualBibleLock["entityTruths"];
+    antiDriftNegatives?: VisualBibleLock["antiDriftNegatives"];
     characterDescription?: string;
     worldStyleNotes?: string;
     colorPaletteHex?: string[];
@@ -1449,9 +1578,10 @@ export function lockVisualBible(
   };
 } {
   const project = workspace.loadProject(projectId);
+  const previousLock = project.visualBibleLock ?? project.storyboard.visualBibleLock;
   if (options?.locked === false) {
     const unlocked = VisualBibleLockSchema.parse({
-      ...(project.visualBibleLock ?? project.storyboard.visualBibleLock ?? {}),
+      ...previousLock,
       locked: false,
       allowUnanchoredT2v: options.allowUnanchoredT2v ?? false,
     });
@@ -1479,31 +1609,48 @@ export function lockVisualBible(
 
   const identityTruth = options?.identityTruthRefId?.trim()
     ? findRef(options.identityTruthRefId.trim(), "identityTruthRefId")
-    : [...project.references]
+    : (project.references.find(
+        (ref) => ref.id === previousLock?.identityTruthRefId && ref.mediaKind === "image",
+      ) ??
+      [...project.references]
         .reverse()
         .find(
           (item) =>
             item.mediaKind === "image" &&
             item.scope === "project" &&
             item.role === "identity_truth",
-        );
+        ));
 
   const styleReference = options?.styleReferenceRefId?.trim()
     ? findRef(options.styleReferenceRefId.trim(), "styleReferenceRefId")
-    : [...project.references]
+    : (project.references.find(
+        (ref) => ref.id === previousLock?.styleReferenceRefId && ref.mediaKind === "image",
+      ) ??
+      [...project.references]
         .reverse()
         .find(
           (item) =>
             item.mediaKind === "image" &&
             item.scope === "project" &&
             (item.role === "style_reference" || item.role === "style_anchor"),
-        );
+        ));
 
   const characterDescription = options?.characterDescription?.trim() || undefined;
   const worldStyleNotes = options?.worldStyleNotes?.trim() || undefined;
-  if (!identityTruth && !styleReference && !characterDescription && !worldStyleNotes) {
+  const { entityTruths, antiDriftNegatives } = VisualBibleLockSchema.parse({
+    entityTruths: options?.entityTruths ?? previousLock?.entityTruths,
+    antiDriftNegatives: options?.antiDriftNegatives ?? previousLock?.antiDriftNegatives,
+  });
+  for (const entity of entityTruths ?? []) findRef(entity.refId, "entityTruths.refId");
+  if (
+    !identityTruth &&
+    !styleReference &&
+    !characterDescription &&
+    !worldStyleNotes &&
+    !entityTruths?.length
+  ) {
     throw new Error(
-      "lockVisualBible requires at least one of identityTruthRefId, styleReferenceRefId (or imported project-scoped identity_truth/style_reference), characterDescription, or worldStyleNotes.",
+      "lockVisualBible requires at least one of entityTruths, identityTruthRefId, styleReferenceRefId (or imported project-scoped identity_truth/style_reference), characterDescription, or worldStyleNotes.",
     );
   }
 
@@ -1515,6 +1662,8 @@ export function lockVisualBible(
     locked: true,
     ...(identityTruth ? { identityTruthRefId: identityTruth.id } : {}),
     ...(styleReference ? { styleReferenceRefId: styleReference.id } : {}),
+    ...(entityTruths ? { entityTruths } : {}),
+    ...(antiDriftNegatives ? { antiDriftNegatives } : {}),
     ...(characterDescription ? { characterDescription } : {}),
     ...(worldStyleNotes ? { worldStyleNotes } : {}),
     ...(colorPaletteHex?.length ? { colorPaletteHex } : {}),
@@ -1633,11 +1782,13 @@ export async function chainShotAnchor(
   });
 
   if (options.bindToTargetShot !== false) {
-    const latest = workspace.loadProject(projectId);
-    const latestTarget = latest.storyboard.shots.find((s) => s.id === targetShot.id);
-    if (latestTarget) {
-      workspace.upsertShot(projectId, { ...latestTarget, referenceId: reference.id });
-    }
+    bindShotAnchor(
+      workspace,
+      projectId,
+      targetShot.id,
+      reference.id,
+      options.role === "last_frame" ? "last_frame" : "first_frame",
+    );
   }
 
   return {

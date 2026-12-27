@@ -30,6 +30,9 @@ import {
   type ExternalMcpPlugin,
   ExternalMcpPluginSchema,
   findDomainTool,
+  ImageGenerationStageSchema,
+  ImageQualitySchema,
+  ImageResolutionTierSchema,
   isUnadaptedL0ToolId,
   type PendingEnableApproval,
   PendingEnableApprovalSchema,
@@ -99,6 +102,9 @@ export {
   type ExternalMcpPlugin,
   ExternalMcpPluginSchema,
   findDomainTool,
+  ImageGenerationStageSchema,
+  ImageQualitySchema,
+  ImageResolutionTierSchema,
   isUnadaptedL0ToolId,
   type PendingEnableApproval,
   PendingEnableApprovalSchema,
@@ -133,6 +139,12 @@ export {
   WorkersSlotsSchema,
 };
 
+export const ReferenceImageGenerationOptionsSchema = z.object({
+  stage: ImageGenerationStageSchema.optional(),
+  resolutionTier: ImageResolutionTierSchema.optional(),
+  quality: ImageQualitySchema.optional(),
+});
+
 /** Protocol contract sent to pluggable CLI / HTTP diffusion reference providers. */
 export const ReferenceProtocolRequestSchema = z.object({
   protocol: z.literal(REFERENCE_PROTOCOL_VERSION).default(REFERENCE_PROTOCOL_VERSION),
@@ -142,8 +154,8 @@ export const ReferenceProtocolRequestSchema = z.object({
   negativePrompt: z.string().max(2500).optional(),
   role: ReferenceRoleSchema.default("style_anchor"),
   mediaKind: z.enum(["image", "video"]).default("image"),
-  width: z.number().int().min(256).max(3840).default(1280),
-  height: z.number().int().min(256).max(3840).default(720),
+  width: z.number().int().min(256).max(16384).default(1280),
+  height: z.number().int().min(256).max(16384).default(720),
   outputPath: z.string().min(1),
   model: z.string().max(120).optional(),
   seed: z.number().int().optional(),

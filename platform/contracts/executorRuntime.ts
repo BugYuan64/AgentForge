@@ -14,6 +14,19 @@ import {
 export type ExecutorKind = ExtensibleExecutorKind;
 export type WorkerRole = WorkerRoleId;
 
+export const UPSTREAM_STREAM_ERROR_CODE = "UPSTREAM_STREAM_ERROR" as const;
+
+export interface StreamLineInspection {
+  /** True only when the line represents meaningful forward progress (should reset idle watchdog). */
+  isProgress: boolean;
+  /** True when the line represents a transient/internal error event (must NOT reset idle watchdog). */
+  softError?: boolean;
+  /** Non-empty string triggers immediate abort + fast failover with this reason. */
+  fatalError?: string;
+  /** Optional normalized error code (e.g. "UPSTREAM_STREAM_ERROR"). */
+  errorCode?: string;
+}
+
 export const EffectiveValueSourceSchema = z.enum([
   "call_override",
   "plugin_config",
@@ -42,7 +55,7 @@ export const ExecutorDefinitionSchema = z.object({
   effort: ExecutorEffortSchema.optional(),
   tier: ExecutorTierSchema.default("balanced"),
   /** @deprecated Concurrency belongs to roles (`roles.*`), not underlying executor resources (unlimited when omitted). */
-  maxConcurrency: z.number().int().min(1).max(64).optional(),
+  maxConcurrency: z.number().int().min(1).optional(),
   capabilities: z.array(z.string().min(1)).default([]),
   recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().max(240).default(""),
@@ -64,7 +77,7 @@ export const ResolvedWorkerRuntimeSchema = z.object({
   effectiveEffortSource: EffectiveValueSourceSchema,
   availableModels: z.array(z.string().min(1)).default([]),
   /** Optional legacy resource cap; omitted means concurrency is governed solely by role configuration. */
-  maxConcurrency: z.number().int().min(1).max(64).optional(),
+  maxConcurrency: z.number().int().min(1).optional(),
   capabilities: z.array(z.string().min(1)).default([]),
   recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
   notes: z.string().default(""),

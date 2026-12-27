@@ -636,6 +636,11 @@ export function pluginRegistryToUnifiedResources(
   for (const pool of toolPools) {
     for (const tool of config[pool]) {
       const { adapterId, binding, tags } = adapterAndBindingForTool(pool, tool);
+      // Bindings without probeArgs keep them in config, including an explicit empty array.
+      const probeArgsConfig =
+        binding.kind === "binary" || binding.kind === "script_runtime"
+          ? {}
+          : { probeArgs: tool.probeArgs };
       resources.push(
         ResourcePoolEntrySchema.parse({
           id: tool.id,
@@ -646,24 +651,27 @@ export function pluginRegistryToUnifiedResources(
           parentResourceId: tool.parentToolId,
           tags: dedupeTags(tags),
           binding,
-          config: compactConfig(tool as unknown as Record<string, unknown>, [
-            "id",
-            "name",
-            "enabled",
-            "required",
-            "parentToolId",
-            "notes",
-            "command",
-            "args",
-            "probeArgs",
-            "transport",
-            "url",
-            "env",
-            "passEnv",
-            "baseUrlEnv",
-            "apiKeyEnv",
-            "modelEnv",
-          ]),
+          config: {
+            ...compactConfig(tool as unknown as Record<string, unknown>, [
+              "id",
+              "name",
+              "enabled",
+              "required",
+              "parentToolId",
+              "notes",
+              "command",
+              "args",
+              "probeArgs",
+              "transport",
+              "url",
+              "env",
+              "passEnv",
+              "baseUrlEnv",
+              "apiKeyEnv",
+              "modelEnv",
+            ]),
+            ...probeArgsConfig,
+          },
           notes: tool.notes ?? "",
         }),
       );
@@ -793,8 +801,16 @@ function projectToolchain(
 ): ToolchainPlugin {
   const base = configFields(entry);
   const binding = entry.binding;
+  const configProbeArgs = entry.config?.probeArgs ?? base.probeArgs;
+  const resolvedProbeArgs =
+    binding.kind === "binary" || binding.kind === "script_runtime"
+      ? binding.probeArgs.length
+        ? binding.probeArgs
+        : (configProbeArgs ?? [])
+      : configProbeArgs;
   return ToolchainPluginSchema.parse({
     ...base,
+    ...(resolvedProbeArgs !== undefined ? { probeArgs: resolvedProbeArgs } : {}),
     id: entry.id,
     name: entry.name,
     category: (base.category as ToolchainPlugin["category"] | undefined) ?? fallbackCategory,
@@ -805,9 +821,6 @@ function projectToolchain(
       ? {
           command: binding.command ?? (base.command as string | undefined),
           args: binding.args.length ? binding.args : ((base.args as string[] | undefined) ?? []),
-          probeArgs: binding.probeArgs.length
-            ? binding.probeArgs
-            : ((base.probeArgs as string[] | undefined) ?? []),
           env: Object.keys(binding.env).length
             ? binding.env
             : (base.env as Record<string, string> | undefined),
@@ -1111,14 +1124,9 @@ export function unifiedResourcesToPluginRegistryConfig(
   }
 
   const brains = parsed.roles?.brain?.entries ?? [];
-  const workersSlots: Record<string, unknown> = {
-    ...(parsed.roles?.workers?.slots ?? {}),
-  };
-  if (parsed.roles?.director) workersSlots.director = parsed.roles.director;
-  if (parsed.roles?.visualReviewer) workersSlots.visual_reviewer = parsed.roles.visualReviewer;
-
   return PluginRegistryConfigSchema.parse({
-    schemaVersion: 3,
+    // The projected shape uses v4, which gives top-level roles the same precedence as v5.
+    schemaVersion: 4,
     mode: parsed.mode,
     brains,
     executors,
@@ -1136,7 +1144,6 @@ export function unifiedResourcesToPluginRegistryConfig(
     workers: {
       enabled: parsed.roles?.workers?.enabled ?? false,
       executors,
-      slots: workersSlots,
       ...(parsed.roles?.workers?.notes ? { notes: parsed.roles.workers.notes } : {}),
     },
   });
@@ -1156,8 +1163,9 @@ export function isUnifiedResourceRegistryOverride(
   const { schemaVersion, resources, executors } = value as Record<string, unknown>;
   return (
     schemaVersion === 5 ||
-    Array.isArray(resources) ||
-    (typeof executors === "object" && executors !== null && !Array.isArray(executors))
+    (schemaVersion === undefined &&
+      (Array.isArray(resources) ||
+        (typeof executors === "object" && executors !== null && !Array.isArray(executors))))
   );
 }
 

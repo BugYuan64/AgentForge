@@ -7,6 +7,7 @@ import {
   bindDomainToolsToMcpServer,
   type DomainToolSpec,
 } from "../../../../platform/mcp/domainCliRunner.js";
+import { buildResourceCardsFromConfig } from "../../../../platform/resources/resourceCard.js";
 import { PersistedWorkerJobManager } from "../../../../platform/workers/index.js";
 import "../drivers/index.js";
 import "../../../../resources/src/index.js";
@@ -29,6 +30,7 @@ import {
   type MediaHandlerContext,
   type MediaServerOptions,
   type MediaToolOutcome,
+  resourceCardProbesByKey,
   summarizeLegacyRegistry,
 } from "./handlers/context.js";
 import { createEnvAndCatalogHandlers } from "./handlers/envAndCatalogHandlers.js";
@@ -215,6 +217,17 @@ export function createMediaMcpServer(options: MediaServerOptions) {
   );
 
   const mediaResources: Record<string, () => unknown> = {
+    "resource-cards": () => {
+      const snapshot = ctx.readLegacySnapshot(false);
+      return {
+        schemaVersion: 1,
+        domain: "video",
+        cards: buildResourceCardsFromConfig(snapshot.config, {
+          domain: "video",
+          probesByKey: resourceCardProbesByKey(snapshot),
+        }),
+      };
+    },
     skills: () => {
       const snapshot = ctx.readLegacySnapshot(false);
       const probeById = new Map(

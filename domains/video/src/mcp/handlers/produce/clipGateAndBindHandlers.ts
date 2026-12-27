@@ -118,12 +118,18 @@ export function createProduceClipGateAndBindHandlers(
         expectedHeight: typeof args.expectedHeight === "number" ? args.expectedHeight : undefined,
         expectedFps,
         requireAudio: args.requireAudio === true,
-        strictFirstFrameAnchor: args.strictFirstFrameAnchor === true,
+        requireSingleTake:
+          typeof args.requireSingleTake === "boolean" ? args.requireSingleTake : undefined,
+        strictFirstFrameAnchor:
+          targetJob?.stage === "final" ||
+          args.stage === "final" ||
+          args.strictFirstFrameAnchor === true,
         firstFrameRefPath: resolveOptionalRef(args.firstFrameRefPath, "first_frame"),
         lastFrameRefPath: resolveOptionalRef(args.lastFrameRefPath, "last_frame"),
         outputDir: path.join(outDir, "verify-strips"),
         skipStrip: args.skipStrip === true,
       });
+      let resolutionDowngraded = false;
       if (targetJob?.resolution && typeof args.expectedHeight !== "number") {
         const resHeightMap: Record<string, number> = {
           "480p": 480,
@@ -134,9 +140,17 @@ export function createProduceClipGateAndBindHandlers(
         };
         const reqMinH = resHeightMap[targetJob.resolution.toLowerCase()];
         if (reqMinH && report.probe.height > 0 && report.probe.height < Math.round(reqMinH * 0.9)) {
-          report.warnings.push(
-            `Provider returned ${report.probe.width}×${report.probe.height} despite requested resolution '${targetJob.resolution}' (not native ${targetJob.resolution}).`,
-          );
+          resolutionDowngraded = true;
+          const message = `Provider returned ${report.probe.width}×${report.probe.height} despite requested resolution '${targetJob.resolution}' (not native ${targetJob.resolution}).`;
+          if (
+            (targetJob.stage === "final" && args.strictResolution !== false) ||
+            args.strictResolution === true
+          ) {
+            report.blockingIssues.push(message);
+            report.passed = false;
+          } else {
+            report.warnings.push(message);
+          }
         }
       }
       if (targetJob) {
@@ -167,6 +181,7 @@ export function createProduceClipGateAndBindHandlers(
           blockingIssues: report.blockingIssues,
           report,
           ...(targetJob ? { jobId: targetJob.jobId } : {}),
+          ...(resolutionDowngraded ? { resolutionDowngraded: true } : {}),
         },
         ...(args.returnImage !== false && report.stripPath
           ? { inlineImages: [{ path: report.stripPath }] }
@@ -228,33 +243,53 @@ export function createProduceClipGateAndBindHandlers(
       return { data: { job: updated } };
     },
     bind_clip: async (projectId, args) => {
-      const clipPath = path.resolve(String(args.clipPath ?? ""));
-      if (!fs.statSync(clipPath, { throwIfNoEntry: false })?.isFile()) {
-        throw new Error(`bind_clip clip file not found: '${clipPath}'.`);
-      }
-      const actualClipSha256 = sha256FileStream(clipPath).sha256;
-      const explicitJobId = typeof args.jobId === "string" ? args.jobId.trim() : "";
-      const shotId = String(args.shotId ?? platformShortId("clip"));
-      const allowUnverified = args.allowUnverified === true;
       const registeredDir =
         projectId && workspace.projectExists(projectId)
           ? workspace.getProjectPaths(projectId).projectDir
           : undefined;
+      const explicitJobId = typeof args.jobId === "string" ? args.jobId.trim() : "";
+      const explicitClipPath =
+        typeof args.clipPath === "string" && args.clipPath.trim()
+          ? path.resolve(args.clipPath.trim())
+          : undefined;
+      const diffDir = registeredDir
+        ? path.join(registeredDir, "diffusion")
+        : !explicitClipPath && explicitJobId
+          ? resolveDomainOutputRoot({
+              dataRoot,
+              repoRoot,
+              toolName: "media_produce(bind_clip)",
+              projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+              outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+              subDir: "diffusion",
+            }).rootDir
+          : undefined;
+      const ledger =
+        diffDir && fs.statSync(path.join(diffDir, "jobs.json"), { throwIfNoEntry: false })?.isFile()
+          ? new DiffusionJobLedger(diffDir)
+          : undefined;
+      const explicitJob = explicitJobId ? ledger?.get(explicitJobId) : undefined;
+      const clipPath =
+        explicitClipPath ?? (explicitJob?.outputPath && path.resolve(explicitJob.outputPath));
+      if (!clipPath) {
+        throw new Error("bind_clip requires 'clipPath' or a 'jobId' with an existing outputPath.");
+      }
+      if (!fs.statSync(clipPath, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`bind_clip clip file not found: '${clipPath}'.`);
+      }
+      const actualClipSha256 = sha256FileStream(clipPath).sha256;
+      const shotId = String(args.shotId ?? platformShortId("clip"));
+      const allowUnverified = args.allowUnverified === true;
       let diffusionProvenance: Record<string, unknown> | undefined;
-      if (registeredDir) {
-        const diffDir = path.join(registeredDir, "diffusion");
-        const ledgerExists = fs
-          .statSync(path.join(diffDir, "jobs.json"), { throwIfNoEntry: false })
-          ?.isFile();
-        if (explicitJobId && !ledgerExists) {
+      if (diffDir) {
+        if (explicitJobId && !ledger) {
           throw new Error(
             `bind_clip could not find diffusion/jobs.json for job '${explicitJobId}'.`,
           );
         }
-        if (ledgerExists) {
-          const ledger = new DiffusionJobLedger(diffDir);
+        if (ledger) {
           const matchedJob = explicitJobId
-            ? ledger.get(explicitJobId)
+            ? explicitJob
             : ledger
                 .list()
                 .find(
@@ -364,6 +399,9 @@ export function createProduceClipGateAndBindHandlers(
             title: typeof args.title === "string" ? args.title : undefined,
             durationInFrames:
               typeof args.durationInFrames === "number" ? args.durationInFrames : undefined,
+            ...(typeof args.preserveShotTiming === "boolean"
+              ? { preserveShotTiming: args.preserveShotTiming }
+              : {}),
             props:
               args.props && typeof args.props === "object"
                 ? (args.props as Record<string, unknown>)

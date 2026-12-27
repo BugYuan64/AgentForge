@@ -44,12 +44,14 @@ const FORBIDDEN_25D_PATTERN =
   /\b(?:LayeredParallaxScene|ParallaxStage|PlateMotionStage|CodeMvPlateStage)\b|<Img\b/;
 
 const PROCEDURAL_CRAFT_PATTERN =
-  /from\s+["']\.\/_shared\/|<canvas\b|getContext\(\s*["']2d["']\s*\)|getContext\(\s*["']webgl|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D|createProceduralTexturePattern|drawParticleGlyphs|drawProceduralTransitionMask)\b|<svg\b/i;
+  /from\s+["']\.\/_shared\/|<canvas\b|getContext\(\s*["']2d["']\s*\)|getContext\(\s*["']webgl|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D|CinematicFramingMask|DiegeticStoryHud|createProceduralTexturePattern|drawParticleGlyphs|drawProceduralTransitionMask)\b|<svg\b/i;
 
 export type VideoWorkerInstanceId =
   | "video_world_architect"
   | "video_shot_coder"
   | "video_template_filler";
+
+export const RECOMMENDED_MAX_SHOTS_PER_CODER_SHARD = 4;
 
 export const VideoWorkerTaskInputSchema = z.object({
   id: z.string().min(1),
@@ -74,6 +76,7 @@ export interface VideoWorkerItemResult {
   roleInstance: VideoWorkerInstanceId;
   shotId?: string;
   shotIds?: string[];
+  shardAdvisory?: string;
   moduleName?: string;
   ok: boolean;
   applied: boolean;
@@ -144,6 +147,25 @@ function buildStoryboardSnapshot(project: ProjectState, targetShotIds: string[])
           durationInFrames: s.durationInFrames,
           transition: s.transition,
           visualDriver: s.visualDriver,
+          sceneGroup: s.sceneGroup,
+          place: s.place,
+          view: s.view,
+          shotScale: s.shotScale,
+          cameraAngle: s.cameraAngle,
+          cameraMove: s.cameraMove,
+          cameraDirection: s.cameraDirection,
+          shotRole: s.shotRole,
+          framingDevice: s.framingDevice,
+          matchCutAxis: s.matchCutAxis,
+          diegeticHudHint: s.diegeticHudHint,
+          continuityProps: s.continuityProps,
+          colorDirection: s.colorDirection,
+          beatIntent: s.beatIntent,
+          beatEvents: s.beatEvents,
+          impactProfile: s.impactProfile,
+          sideAnnotation: s.sideAnnotation,
+          endingMaskOverlay: s.endingMaskOverlay,
+          diffusionStaging: s.diffusionStaging,
           rhythmIntent: s.rhythmIntent,
           internalPhases: s.internalPhases,
           narrativeSpec: s.narrativeSpec,
@@ -316,6 +338,18 @@ function prepareVideoWorkerBatch(input: VideoWorkerBatchInput) {
       "",
       "## Objective",
       task.objective,
+      ...(isWorldArchitect
+        ? [
+            `Implement every declared worldEngineSpec.sceneModules environment renderer and every declared worldEngineSpec.cameraPerspectiveRigs helper in shots/_shared/${moduleName}.tsx. Author distinct perspectives including wide side-parallax, low-angle, top-down/flat-lay, first-person POV, macro ECU detail, and frame-within-frame as declared. A single static eye-level backdrop cannot satisfy the world spec.`,
+          ]
+        : []),
+      ...(isShotCoder
+        ? [
+            "Honor each target shot's shotScale, cameraAngle, cameraMove, cameraDirection, sceneGroup, framingDevice, shotRole, matchCutAxis, and diegeticHudHint.",
+            'Draw genuine magnified macro or detail framing for closeup, extreme_closeup, and detail_insert. Build the detail at its intended scale rather than CSS-zooming a wide card. Use CinematicFramingMask for non-none framingDevice cues, choosing a supported kind that matches the staging. Use ProceduralCamera2D with zoomCurve="exponential" for dramatic pulls and perspectivePx / tiltXDeg for angle tilts.',
+            "Use DiegeticStoryHud whenever diegeticHudHint is present or shotRole is diegetic_ui_beat, matching the project's palette and aesthetic.",
+          ]
+        : []),
       "",
       "## Staged Context",
       "- `context/storyboard.snapshot.json` (full storyBlueprint, worldEngineSpec, motionDesignBible, pacingBlueprint, and neighbor shot causal states)",
@@ -343,7 +377,7 @@ function prepareVideoWorkerBatch(input: VideoWorkerBatchInput) {
       styleSkills: task.styleSkills,
       autoMatchStyles: task.styleSkills === undefined,
       skillSearchRoots: [...VIDEO_SKILL_SEARCH_ROOTS],
-      timeoutSec: task.timeoutSec ?? (isWorldArchitect ? 420 : 300),
+      timeoutSec: task.timeoutSec ?? (isWorldArchitect ? 360 : isShotCoder ? 240 : 180),
       metadata: {
         roleInstance: input.roleInstance,
         shotId: shotIds.length === 1 ? shotIds[0] : undefined,
@@ -646,11 +680,17 @@ export async function dispatchVideoWorkerBatch(
       item,
       runId,
     );
+    const shotCount = metadata.shotIds.length;
+    const shardAdvisory =
+      input.roleInstance === "video_shot_coder" && shotCount > RECOMMENDED_MAX_SHOTS_PER_CODER_SHARD
+        ? `Shard contains ${shotCount} shots (> ${RECOMMENDED_MAX_SHOTS_PER_CODER_SHARD} recommended); prefer 2–4 shots per video_shot_coder shard at effort='medium' to avoid timeouts.`
+        : undefined;
     results.push({
       taskId: item.taskId,
       roleInstance: input.roleInstance,
       ...(metadata.shotId ? { shotId: metadata.shotId } : {}),
       ...(metadata.sharded ? { shotIds: metadata.shotIds } : {}),
+      ...(shardAdvisory ? { shardAdvisory } : {}),
       ...(task.moduleName ? { moduleName: task.moduleName } : {}),
       ok: item.ok && !applyError,
       applied,

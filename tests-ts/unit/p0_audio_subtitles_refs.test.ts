@@ -181,6 +181,7 @@ describe("P0 Subtitle Markup, Pre-Import References, Audio Beats, Multi-Voice TT
     const firstShotId = ws.loadProject("pre-ref-proj").storyboard.shots[0]!.id;
     const delegation = await executeReferenceGenerationNode(ws, registry, "pre-ref-proj", {
       shotId: firstShotId,
+      providerId: "external-brain-image-gen",
       blueprint: {
         track: "static_visual",
         subjectTruth: "ancient Egyptian sun dial resting on sandstone ledge",

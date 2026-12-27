@@ -2,12 +2,23 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { z } from "zod";
 import { EntityIdSchema, Sha256Schema } from "../../../platform/contracts/ids.js";
+import {
+  type ImageGenerationStage,
+  ImageGenerationStageSchema,
+  type ImageQuality,
+  type ImageResolutionTier,
+} from "../../../platform/contracts/pluginRegistry.js";
 import { platformShortId, sha256FileStream } from "../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
-import { ImageAppliedReferenceSchema, ImageDroppedReferenceSchema } from "./imageWorkspace.js";
+import {
+  ImageAppliedReferenceSchema,
+  ImageDroppedReferenceSchema,
+  withWriteLock,
+  withWriteLockAsync,
+} from "./imageWorkspace.js";
 
 export const ImageJobStatusSchema = z.enum([
   "queued",
@@ -62,16 +73,40 @@ export const ImageDefaultsRecordSchema = z.object({
   model: z.string().max(160).optional(),
   width: z.number().int().positive().max(16384).optional(),
   height: z.number().int().positive().max(16384).optional(),
+  draftWidth: z.number().int().positive().max(16384).optional(),
+  draftHeight: z.number().int().positive().max(16384).optional(),
+  finalWidth: z.number().int().positive().max(16384).optional(),
+  finalHeight: z.number().int().positive().max(16384).optional(),
+  lastStage: ImageGenerationStageSchema.optional(),
   fitMode: z.enum(["preserve", "exact_resize", "exact_crop"]).optional(),
   updatedAt: z.string(),
 });
 export type ImageDefaultsRecord = z.infer<typeof ImageDefaultsRecordSchema>;
+
+const ImageDefaultsFileSchema = ImageDefaultsRecordSchema.partial({ updatedAt: true }).extend({
+  projects: z.record(z.string(), ImageDefaultsRecordSchema).optional(),
+});
+type ImageDefaultsFile = z.infer<typeof ImageDefaultsFileSchema>;
+
+function selectImageDefaults(
+  file: ImageDefaultsFile | undefined,
+  projectId?: string,
+): ImageDefaultsRecord | undefined {
+  if (!file) return undefined;
+  if (projectId === undefined) return ImageDefaultsRecordSchema.safeParse(file).data;
+  return file.projects && Object.hasOwn(file.projects, projectId)
+    ? file.projects[projectId]
+    : undefined;
+}
 
 export function computeImageCacheKey(input: {
   prompt: string;
   negativePrompt?: string;
   width: number;
   height: number;
+  stage?: ImageGenerationStage;
+  resolutionTier?: ImageResolutionTier;
+  quality?: ImageQuality;
   seed?: number;
   providerId?: string;
   model?: string;
@@ -108,6 +143,9 @@ export function computeImageCacheKey(input: {
         negativePrompt: input.negativePrompt?.trim() ?? "",
         width: input.width,
         height: input.height,
+        stage: input.stage,
+        resolutionTier: input.resolutionTier,
+        quality: input.quality,
         seed: input.seed ?? null,
         providerId: input.providerId ?? "",
         model: input.model ?? "",
@@ -129,26 +167,19 @@ function ledgerPaths(projectDir: string) {
 
 function withLedgerLock<T>(projectDir: string, run: () => T): T {
   const { jobsDir, lockFile } = ledgerPaths(projectDir);
-  fs.mkdirSync(jobsDir, { recursive: true });
-  const deadline = Date.now() + 10_000;
-  let fd: number | undefined;
-  while (fd === undefined) {
-    try {
-      fd = fs.openSync(lockFile, "wx");
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code !== "EEXIST" || Date.now() >= deadline) {
-        throw error;
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-    }
-  }
-  try {
-    return run();
-  } finally {
-    fs.closeSync(fd);
-    fs.rmSync(lockFile, { force: true });
-  }
+  return withLockFile(jobsDir, lockFile, run);
+}
+
+function withLockFile<T>(dir: string, lockFile: string, run: () => T): T {
+  return withWriteLock(dir, lockFile, run);
+}
+
+export function withLockFileAsync<T>(
+  dir: string,
+  lockFile: string,
+  run: () => Promise<T> | T,
+): Promise<T> {
+  return withWriteLockAsync(dir, lockFile, run);
 }
 
 function readLedgerUnlocked(projectDir: string, projectId: string): ImageJobsLedgerFile {
@@ -302,15 +333,22 @@ export class ImageJobLedger {
     if (!input.promptHash && !input.jobId) return undefined;
     return withLedgerLock(projectDir, () => {
       const ledger = readLedgerUnlocked(projectDir, projectId);
-      const idx = ledger.jobs.findIndex((job) => {
+      const matches = ledger.jobs.filter((job) => {
         if (job.status !== "delegated_pending") return false;
         if (input.jobId) return job.jobId === input.jobId;
-        return Boolean(input.promptHash && job.promptHash === input.promptHash);
+        return job.promptHash === input.promptHash;
       });
-      if (idx === -1) return undefined;
+      if (!input.jobId && matches.length > 1) {
+        const jobIds = matches.map((job) => job.jobId).join(", ");
+        throw new Error(
+          `Ambiguous delegated image import matches jobs ${jobIds}. Pass jobId explicitly.`,
+        );
+      }
+      const job = matches[0];
+      if (!job) return undefined;
       const now = new Date().toISOString();
       const updated = ImageJobRecordSchema.parse({
-        ...ledger.jobs[idx]!,
+        ...job,
         status: "completed",
         assetId: input.assetId,
         outputPath: input.outputPath,
@@ -318,7 +356,7 @@ export class ImageJobLedger {
         updatedAt: now,
         completedAt: now,
       });
-      ledger.jobs[idx] = updated;
+      ledger.jobs[ledger.jobs.indexOf(job)] = updated;
       writeLedgerUnlocked(projectDir, ledger);
       return updated;
     });
@@ -327,35 +365,82 @@ export class ImageJobLedger {
 
 export class ImageDefaultsStore {
   private readonly filePath: string;
+  private readonly lockPath: string;
 
   constructor(private readonly dataRoot: string) {
     this.filePath = resolveContainedPlatformPath(dataRoot, "image-defaults.json");
+    this.lockPath = resolveContainedPlatformPath(dataRoot, ".image-defaults.lock");
   }
 
-  read(): ImageDefaultsRecord | undefined {
+  private readFile(): ImageDefaultsFile | undefined {
     if (!fs.lstatSync(this.filePath, { throwIfNoEntry: false })?.isFile()) return undefined;
     try {
-      return ImageDefaultsRecordSchema.parse(JSON.parse(fs.readFileSync(this.filePath, "utf8")));
+      return ImageDefaultsFileSchema.parse(JSON.parse(fs.readFileSync(this.filePath, "utf8")));
     } catch {
       return undefined;
     }
   }
 
+  read(projectId?: string): ImageDefaultsRecord | undefined {
+    return selectImageDefaults(this.readFile(), projectId);
+  }
+
   write(
     patch: Partial<Omit<ImageDefaultsRecord, "schemaVersion" | "updatedAt">>,
+    options?: { stage?: ImageGenerationStage; allowDowngradeDefault?: boolean; projectId?: string },
   ): ImageDefaultsRecord {
-    const prev = this.read();
-    const next = ImageDefaultsRecordSchema.parse({
-      schemaVersion: 1,
-      providerId: patch.providerId ?? prev?.providerId,
-      model: patch.model ?? prev?.model,
-      width: patch.width ?? prev?.width,
-      height: patch.height ?? prev?.height,
-      fitMode: patch.fitMode ?? prev?.fitMode,
-      updatedAt: new Date().toISOString(),
+    return withLockFile(this.dataRoot, this.lockPath, () => {
+      const file = this.readFile();
+      const projectId = options?.projectId;
+      const prev = selectImageDefaults(file, projectId);
+      const stage = options?.stage ?? "final";
+      const next = ImageDefaultsRecordSchema.parse({
+        ...prev,
+        schemaVersion: 1,
+        providerId: patch.providerId ?? prev?.providerId,
+        model: patch.model ?? prev?.model,
+        fitMode: patch.fitMode ?? prev?.fitMode,
+        lastStage: stage,
+        updatedAt: new Date().toISOString(),
+        ...(stage === "draft"
+          ? {
+              draftWidth: patch.draftWidth ?? patch.width ?? prev?.draftWidth,
+              draftHeight: patch.draftHeight ?? patch.height ?? prev?.draftHeight,
+            }
+          : finalDefaultDimensions(prev, patch, options?.allowDowngradeDefault === true)),
+      });
+      const updatedFile: ImageDefaultsFile =
+        projectId === undefined
+          ? { ...next, projects: file?.projects }
+          : { ...file, schemaVersion: 1, projects: { ...file?.projects, [projectId]: next } };
+      atomicWritePlatformFile(
+        this.dataRoot,
+        this.filePath,
+        `${JSON.stringify(updatedFile, null, 2)}\n`,
+      );
+      return next;
     });
-    fs.mkdirSync(this.dataRoot, { recursive: true });
-    atomicWritePlatformFile(this.dataRoot, this.filePath, `${JSON.stringify(next, null, 2)}\n`);
-    return next;
   }
+}
+
+function finalDefaultDimensions(
+  prev: ImageDefaultsRecord | undefined,
+  patch: Partial<ImageDefaultsRecord>,
+  allowDowngrade: boolean,
+): Partial<ImageDefaultsRecord> {
+  const previousWidth = prev?.finalWidth ?? prev?.width;
+  const previousHeight = prev?.finalHeight ?? prev?.height;
+  const width = patch.finalWidth ?? patch.width ?? previousWidth;
+  const height = patch.finalHeight ?? patch.height ?? previousHeight;
+  if (
+    !allowDowngrade &&
+    previousWidth !== undefined &&
+    previousHeight !== undefined &&
+    width !== undefined &&
+    height !== undefined &&
+    width * height < previousWidth * previousHeight
+  ) {
+    return {};
+  }
+  return { width, height, finalWidth: width, finalHeight: height };
 }

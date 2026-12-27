@@ -21,6 +21,7 @@ import {
   COMPONENT_PROP_SCHEMAS,
   computeShotTimeline,
   DEFAULT_EMPHASIS_PALETTE,
+  type LyricStylePreset,
   parseSubtitleMarkup,
   type Shot,
   type Storyboard,
@@ -74,7 +75,11 @@ function resolveAsset(
   return assets && id && Object.hasOwn(assets, id) ? assets[id] : undefined;
 }
 
-type StyledCaption = Caption & { tone?: string; color?: string };
+type StyledCaption = Caption & {
+  tone?: string;
+  color?: string;
+  position?: SubtitleCue["position"];
+};
 
 function decodeCaptionPayload(uri: string | undefined): StyledCaption[] {
   if (!uri || !/^data:application\/json(?:;[^,]*)?,/i.test(uri)) return [];
@@ -110,9 +115,12 @@ function decodeCaptionPayload(uri: string | undefined): StyledCaption[] {
           typeof (item as Caption).endMs === "number",
       )
       .map((item) => {
-        const raw = item as StyledCaption;
+        const { position, ...raw } = item;
         return {
-          ...item,
+          ...raw,
+          ...(position === "top" || position === "bottom" || position === "center"
+            ? { position }
+            : {}),
           ...(typeof raw.tone === "string" && raw.tone.length > 0 ? { tone: raw.tone } : {}),
           ...(typeof raw.color === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.color)
             ? { color: raw.color }
@@ -247,6 +255,164 @@ function wipeInkPresentation(): TransitionPresentation<Record<string, never>> {
   return { component: WipeInkTransitionComponent, props: {} };
 }
 
+const OcclusionWipeOverlay: React.FC<{
+  children: React.ReactNode;
+  isEntering: boolean;
+  progress: number;
+  coverExit?: boolean;
+}> = ({ children, isEntering, progress, coverExit = false }) => {
+  if (!isEntering && !coverExit) {
+    return <AbsoluteFill>{children}</AbsoluteFill>;
+  }
+
+  const wallWidth = 24;
+  const wallLeft = interpolate(progress, [0, 1], [100, -wallWidth], clamp);
+  // Put the shot boundary beneath the solid part of the passing wall.
+  const seam = Math.min(100, Math.max(0, wallLeft + wallWidth / 2));
+  const clipPath = isEntering ? `inset(0 0 0 ${seam}%)` : `inset(0 ${100 - seam}% 0 0)`;
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      <AbsoluteFill style={{ clipPath }}>{children}</AbsoluteFill>
+      <AbsoluteFill
+        style={{
+          left: `${wallLeft}%`,
+          width: `${wallWidth}%`,
+          background: "linear-gradient(to right, transparent, #0b0d12 25% 75%, transparent)",
+          pointerEvents: "none",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+const OcclusionWipeTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => (
+  <OcclusionWipeOverlay
+    isEntering={presentationDirection === "entering"}
+    progress={presentationProgress}
+  >
+    {children}
+  </OcclusionWipeOverlay>
+);
+
+function occlusionWipePresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: OcclusionWipeTransitionComponent, props: {} };
+}
+
+const ScrollWipeOverlay: React.FC<{
+  children: React.ReactNode;
+  isEntering: boolean;
+  progress: number;
+  coverExit?: boolean;
+}> = ({ children, isEntering, progress, coverExit = false }) => {
+  if (!isEntering && !coverExit) {
+    return <AbsoluteFill>{children}</AbsoluteFill>;
+  }
+
+  const rollerHeight = 4;
+  const rollerCenter = interpolate(progress, [0, 1], [-rollerHeight, 100 + rollerHeight], clamp);
+  const seam = Math.min(100, Math.max(0, rollerCenter));
+  const clipPath = isEntering ? `inset(0 0 ${100 - seam}% 0)` : `inset(${seam}% 0 0 0)`;
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      <AbsoluteFill style={{ clipPath }}>{children}</AbsoluteFill>
+      <div
+        style={{
+          position: "absolute",
+          top: `${rollerCenter - rollerHeight / 2}%`,
+          left: 0,
+          right: 0,
+          height: `${rollerHeight}%`,
+          background: "linear-gradient(#56301f, #d1a36b 22%, #9a603c 46%, #3b2018 95%)",
+          boxShadow: "inset 0 2px rgba(255, 232, 184, 0.45), 0 4px 10px rgba(30, 16, 10, 0.5)",
+          pointerEvents: "none",
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+const ScrollWipeTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => (
+  <ScrollWipeOverlay
+    isEntering={presentationDirection === "entering"}
+    progress={interpolate(presentationProgress, [0, 1], [0, 1], easeOut)}
+  >
+    {children}
+  </ScrollWipeOverlay>
+);
+
+function scrollWipePresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: ScrollWipeTransitionComponent, props: {} };
+}
+
+const PixelBlindsOverlay: React.FC<{
+  children: React.ReactNode;
+  isEntering: boolean;
+  progress: number;
+  coverExit?: boolean;
+}> = ({ children, isEntering, progress, coverExit = false }) => {
+  if (!isEntering && !coverExit) {
+    return <AbsoluteFill>{children}</AbsoluteFill>;
+  }
+
+  const slatCount = 8;
+  const slatHeight = 100 / slatCount;
+  const stepCount = 24;
+  const stagger = 0.32;
+  const slats = Array.from({ length: slatCount }, (_, index) => {
+    const delay = (index / (slatCount - 1)) * stagger;
+    const reveal = interpolate(progress, [delay, 1 - (stagger - delay)], [0, stepCount], clamp);
+    return { top: index * slatHeight, edge: (Math.floor(reveal) / stepCount) * 100 };
+  });
+  const fixedEdge = isEntering ? 0 : 100;
+  const slatPoints = slats
+    .map(({ top, edge }) => `${edge}% ${top}%, ${edge}% ${top + slatHeight}%`)
+    .join(", ");
+  const clipPath = `polygon(${fixedEdge}% 0%, ${slatPoints}, ${fixedEdge}% 100%)`;
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      <AbsoluteFill style={{ clipPath }}>{children}</AbsoluteFill>
+      {slats.map(
+        ({ top, edge }) =>
+          edge > 0 &&
+          edge < 100 && (
+            <div
+              key={top}
+              style={{
+                position: "absolute",
+                top: `${top}%`,
+                left: `${edge}%`,
+                height: `${slatHeight}%`,
+                width: "0.45%",
+                transform: "translateX(-50%)",
+                background: "linear-gradient(to right, #eee4cc 50%, #191722 50%)",
+                pointerEvents: "none",
+              }}
+            />
+          ),
+      )}
+    </AbsoluteFill>
+  );
+};
+
+const PixelBlindsTransitionComponent: React.FC<
+  TransitionPresentationComponentProps<Record<string, never>>
+> = ({ children, presentationDirection, presentationProgress }) => (
+  <PixelBlindsOverlay
+    isEntering={presentationDirection === "entering"}
+    progress={presentationProgress}
+  >
+    {children}
+  </PixelBlindsOverlay>
+);
+
+function pixelBlindsPresentation(): TransitionPresentation<Record<string, never>> {
+  return { component: PixelBlindsTransitionComponent, props: {} };
+}
+
 const CurtainTransitionComponent: React.FC<
   TransitionPresentationComponentProps<Record<string, never>>
 > = ({ children, presentationDirection, presentationProgress }) => {
@@ -367,6 +533,12 @@ function getTransitionPresentation(
       return flashCutPresentation();
     case "wipe_ink":
       return wipeInkPresentation();
+    case "occlusion_wipe":
+      return occlusionWipePresentation();
+    case "scroll_wipe":
+      return scrollWipePresentation();
+    case "pixel_blinds":
+      return pixelBlindsPresentation();
     case "curtain":
       return curtainPresentation();
     case "iris":
@@ -616,6 +788,31 @@ const ShotTransition: React.FC<
               pointerEvents: "none",
             }}
           />
+        );
+      }
+      break;
+    }
+    case "occlusion_wipe":
+    case "scroll_wipe":
+    case "pixel_blinds": {
+      if (visibility < 1) {
+        const isEntering = enter < 1;
+        const progress =
+          transition === "pixel_blinds"
+            ? interpolate(isEntering ? frame : edge - (lastFrame - frame), [0, edge], [0, 1], clamp)
+            : isEntering
+              ? enter
+              : 1 - exit;
+        const Overlay =
+          transition === "scroll_wipe"
+            ? ScrollWipeOverlay
+            : transition === "pixel_blinds"
+              ? PixelBlindsOverlay
+              : OcclusionWipeOverlay;
+        return (
+          <Overlay isEntering={isEntering} progress={progress} coverExit>
+            {children}
+          </Overlay>
         );
       }
       break;
@@ -1403,6 +1600,22 @@ const ShotFrame: React.FC<
   const captionBody =
     currentContent ?? (hasSubtitleCues ? null : captions.length > 0 ? "\u00a0" : subtitle);
 
+  const ann = shot.sideAnnotation;
+  const annotationStart = ann?.startFrame ?? 0;
+  const annotationEnd = ann?.endFrame ?? shot.durationInFrames;
+  const mask = shot.endingMaskOverlay;
+  const progress = frame / Math.max(1, shot.durationInFrames - 1);
+  const maskProgress = mask
+    ? mask.solidAtFraction <= mask.startFraction
+      ? 1
+      : interpolate(progress, [mask.startFraction, mask.solidAtFraction], [0, 1], {
+          ...clamp,
+          easing: Easing.inOut(Easing.quad),
+        })
+    : 0;
+  const maskColor = mask?.color ?? "#FFFFFF";
+  const maskFill = interpolate(maskProgress, [0.5, 1], [0, 100], clamp);
+
   return (
     <AbsoluteFill
       style={{
@@ -1420,6 +1633,59 @@ const ShotFrame: React.FC<
           skipExitEdge={skipExitEdge}
         >
           <CinematicImpactLayer shot={shot}>{children}</CinematicImpactLayer>
+          {ann && frame >= annotationStart && frame < annotationEnd && (
+            <div
+              style={{
+                position: "absolute",
+                top: "4%",
+                ...(ann.position === "top_right" ? { right: "4%" } : { left: "4%" }),
+                writingMode: ann.orientation === "vertical" ? "vertical-rl" : "horizontal-tb",
+                display: "flex",
+                flexDirection: ann.orientation === "vertical" ? "column" : "row",
+                alignItems: "flex-start",
+                gap: 8 * scale,
+                maxWidth: "92%",
+                maxHeight: "92%",
+                overflowWrap: "anywhere",
+                opacity: Math.min(1, (frame - annotationStart) / 4, (annotationEnd - frame) / 4),
+                color: ann.accentColor ?? "#E84A4A",
+                fontFamily: theme.fontDisplay,
+                fontSize: 28 * scale,
+                fontWeight: 700,
+                textShadow: "0 1px 2px #0b0d12, 0 2px 6px #0b0d12",
+                pointerEvents: "none",
+              }}
+            >
+              <span>{ann.text}</span>
+              {ann.secondaryText && <span style={{ fontSize: "0.7em" }}>{ann.secondaryText}</span>}
+            </div>
+          )}
+          {mask && progress >= mask.startFraction && (
+            <AbsoluteFill
+              style={{
+                justifyContent: "center",
+                alignItems: "center",
+                pointerEvents: "none",
+                opacity: interpolate(maskProgress, [0, 0.5, 1], [0, 0.45, 1], clamp),
+              }}
+            >
+              <div
+                style={{
+                  maxWidth: "90%",
+                  textAlign: "center",
+                  overflowWrap: "anywhere",
+                  fontFamily: theme.fontDisplay,
+                  fontSize: 112 * scale,
+                  fontWeight: 900,
+                  color: `color-mix(in srgb, transparent, ${maskColor} ${maskFill}%)`,
+                  WebkitTextStroke: `${Math.max(1, 2 * scale)}px ${maskColor}`,
+                  textShadow: `0 0 ${18 * scale}px ${maskColor}`,
+                }}
+              >
+                {mask.text}
+              </div>
+            </AbsoluteFill>
+          )}
         </ShotTransition>
         {showOverlay && (
           <div
@@ -1552,35 +1818,33 @@ function useProjectFont(
   return id ? `"${family}", ` : "";
 }
 
-const AutoKineticLyricsLayer: React.FC<{
-  captionsUri?: string;
-  preset?: "paper_ticket" | "karaoke_poster" | "verse_clean" | "cinema_letterbox";
+const LyricCaption: React.FC<{
+  caption: StyledCaption;
+  preset?: LyricStylePreset;
   theme: ThemeTokens;
   fps: number;
-  hiddenRanges?: ReadonlyArray<{ startFrame: number; endFrame: number }>;
-}> = ({ captionsUri, preset, theme, fps, hiddenRanges }) => {
-  const frame = useCurrentFrame();
-  const { height } = useVideoConfig();
-  const captions = useMemo(() => decodeCaptionPayload(captionsUri), [captionsUri]);
-  if (captions.length === 0) return null;
-  if (hiddenRanges?.some((r) => frame >= r.startFrame && frame < r.endFrame)) return null;
-  const nowMs = (frame / Math.max(1, fps)) * 1000;
-  const active = captions.find((c) => nowMs >= c.startMs && nowMs < c.endMs);
-  if (!active?.text.trim()) return null;
-  const startFrame = Math.floor((active.startMs / 1000) * fps);
-  const endFrame = Math.max(startFrame + 1, Math.ceil((active.endMs / 1000) * fps));
-  if (preset === "cinema_letterbox") {
-    const scale = height / 1080;
-    const fadeIn = Math.min(1, Math.max(0, (frame - startFrame) / 4));
-    const fadeOut = Math.min(1, Math.max(0, (endFrame - frame) / 4));
+  scale: number;
+  effectiveFrame: number;
+  frameOffset: number;
+  positioned?: boolean;
+}> = ({ caption, preset, theme, fps, scale, effectiveFrame, frameOffset, positioned = false }) => {
+  const text = caption.text.trim();
+  const startFrame = Math.floor((caption.startMs / 1000) * fps);
+  const endFrame = Math.max(startFrame + 1, Math.ceil((caption.endMs / 1000) * fps));
+  const topVoice = caption.position === "top";
+  const Container = positioned ? "div" : AbsoluteFill;
+  if (!topVoice && preset === "cinema_letterbox") {
+    const fadeIn = Math.min(1, Math.max(0, (effectiveFrame - startFrame) / 4));
+    const fadeOut = Math.min(1, Math.max(0, (endFrame - effectiveFrame) / 4));
     const alpha = Math.min(fadeIn, fadeOut);
     return (
-      <AbsoluteFill
+      <Container
         style={{
           pointerEvents: "none",
           zIndex: 35,
           justifyContent: "flex-end",
           alignItems: "center",
+          ...(positioned ? { width: "100%", maxHeight: "100%", overflow: "hidden" } : {}),
         }}
       >
         <div
@@ -1606,33 +1870,182 @@ const AutoKineticLyricsLayer: React.FC<{
               textAlign: "center",
               opacity: alpha,
               textShadow: "0 2px 6px rgba(0,0,0,0.85)",
+              ...(positioned ? { whiteSpace: "pre-line", overflowWrap: "anywhere" } : {}),
             }}
           >
-            {active.text.trim()}
+            {positioned ? text.replaceAll("||", "\n") : text}
           </div>
         </div>
-      </AbsoluteFill>
+      </Container>
+    );
+  }
+  if (positioned || preset === "paper_ticket" || preset === "bilingual_anime") {
+    const [secondaryLine, primaryLine] =
+      positioned || preset === "bilingual_anime"
+        ? text.split(/\r?\n|\|\|/, 2).map((line) => line.trim())
+        : [text];
+    const outlinedText: React.CSSProperties = {
+      WebkitTextStroke: `${Math.max(1, 3 * scale)}px #080a10`,
+      paintOrder: "stroke fill",
+      textShadow: "0 2px 4px rgba(8, 10, 16, 0.95)",
+    };
+    return (
+      <Container
+        style={{
+          pointerEvents: "none",
+          zIndex: 35,
+          alignItems: "center",
+          ...(positioned
+            ? {
+                display: "flex",
+                justifyContent: "center",
+              }
+            : {
+                justifyContent: "flex-end",
+                paddingBottom: Math.round(52 * scale),
+              }),
+          fontFamily: theme.fontDisplay,
+          textAlign: "center",
+        }}
+      >
+        {!topVoice && preset === "paper_ticket" ? (
+          <div
+            style={{
+              maxWidth: "88%",
+              background: "rgba(16, 20, 30, 0.78)",
+              border: "1px solid rgba(255, 247, 230, 0.36)",
+              borderRadius: Math.round(10 * scale),
+              padding: `${Math.round(10 * scale)}px ${Math.round(28 * scale)}px`,
+              backdropFilter: "blur(6px)",
+              color: "#FFF7E6",
+              fontSize: 38 * scale,
+              fontWeight: 700,
+              lineHeight: 1.2,
+              textShadow: "0 2px 6px rgba(0, 0, 0, 0.85)",
+              overflowWrap: "anywhere",
+              ...(positioned ? { whiteSpace: "pre-line" } : {}),
+            }}
+          >
+            {positioned ? text.replaceAll("||", "\n") : text}
+          </div>
+        ) : (
+          <div style={{ maxWidth: "88%", overflowWrap: "anywhere", lineHeight: 1.2 }}>
+            {primaryLine && (
+              <div
+                style={{
+                  ...outlinedText,
+                  ...(topVoice ? { fontFamily: "Georgia, serif", fontStyle: "italic" } : {}),
+                  fontSize: 22 * scale,
+                  letterSpacing: "0.08em",
+                  color: "#EAE6DC",
+                }}
+              >
+                {secondaryLine}
+              </div>
+            )}
+            <div
+              style={{
+                ...outlinedText,
+                ...(topVoice ? { fontFamily: theme.fontSans } : {}),
+                fontSize: 38 * scale,
+                fontWeight: 700,
+                color: "#FFFFFF",
+              }}
+            >
+              {primaryLine || secondaryLine}
+            </div>
+          </div>
+        )}
+      </Container>
     );
   }
   const mode = preset === "karaoke_poster" ? "drop" : "verse";
-  const ticketStyle: React.CSSProperties =
-    preset === "paper_ticket"
-      ? {
-          zIndex: 35,
-          filter: "drop-shadow(0 6px 18px rgba(10, 14, 24, 0.55))",
-        }
-      : { zIndex: 35 };
   return (
     <KineticLyricStage
-      text={active.text.trim()}
-      startFrame={startFrame}
-      endFrame={endFrame}
+      text={text}
+      startFrame={startFrame - frameOffset}
+      endFrame={endFrame - frameOffset}
       fontFamily={theme.fontDisplay}
       accentColor={theme.accent}
-      baseColor={preset === "paper_ticket" ? "#FFF7E6" : theme.text}
+      baseColor={theme.text}
       forceMode={mode}
-      style={ticketStyle}
+      style={{ zIndex: 35 }}
     />
+  );
+};
+
+const AutoKineticLyricsLayer: React.FC<{
+  captionsUri?: string;
+  preset?: LyricStylePreset;
+  theme: ThemeTokens;
+  fps: number;
+  hiddenRanges?: ReadonlyArray<{ startFrame: number; endFrame: number }>;
+  frameOffset?: number;
+}> = ({ captionsUri, preset, theme, fps, hiddenRanges, frameOffset = 0 }) => {
+  const frame = useCurrentFrame();
+  const { height } = useVideoConfig();
+  const captions = useMemo(() => decodeCaptionPayload(captionsUri), [captionsUri]);
+  const effectiveFrame = frame + frameOffset;
+  if (hiddenRanges?.some((r) => effectiveFrame >= r.startFrame && effectiveFrame < r.endFrame))
+    return null;
+  const nowMs = (effectiveFrame / Math.max(1, fps)) * 1000;
+  const activeList = captions.filter((c) => nowMs >= c.startMs && nowMs < c.endMs && c.text.trim());
+  const voices = activeList.flatMap<StyledCaption & { inlineSplit?: boolean }>((caption) => {
+    const delimiter = caption.position === undefined ? caption.text.indexOf("@@@") : -1;
+    if (delimiter === -1) return [caption];
+    const split: (StyledCaption & { inlineSplit: boolean })[] = [
+      {
+        ...caption,
+        text: caption.text.slice(0, delimiter).trim(),
+        position: "top",
+        inlineSplit: true,
+      },
+      {
+        ...caption,
+        text: caption.text.slice(delimiter + 3).trim(),
+        position: "bottom",
+        inlineSplit: true,
+      },
+    ];
+    return split.filter((voice) => voice.text);
+  });
+  const top = voices.find((voice) => voice.position === "top");
+  const center = voices.find((voice) => voice.position === "center");
+  const bottom =
+    voices.find((voice) => voice.position === "bottom") ?? voices.find((voice) => !voice.position);
+  if (!top && !center && !bottom) return null;
+
+  const scale = height / 1080;
+  const captionProps = { preset, theme, fps, scale, effectiveFrame, frameOffset };
+  if (!top && !center && bottom && !bottom.inlineSplit) {
+    return <LyricCaption caption={bottom} {...captionProps} />;
+  }
+
+  return (
+    <AbsoluteFill
+      style={{
+        display: "grid",
+        height: "auto",
+        gridTemplateRows: center ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))",
+        top: Math.round((top?.inlineSplit ? 48 : 44) * scale),
+        bottom: bottom?.inlineSplit ? 0 : Math.round(48 * scale),
+        paddingBottom: bottom?.inlineSplit ? Math.round(52 * scale) : undefined,
+        pointerEvents: "none",
+        zIndex: 35,
+      }}
+    >
+      <div style={{ display: "grid", alignItems: "start", overflow: "hidden" }}>
+        {top && <LyricCaption caption={top} {...captionProps} positioned />}
+      </div>
+      {center && (
+        <div style={{ display: "grid", alignItems: "center", overflow: "hidden" }}>
+          <LyricCaption caption={center} {...captionProps} positioned />
+        </div>
+      )}
+      <div style={{ display: "grid", alignItems: "end", overflow: "hidden" }}>
+        {bottom && <LyricCaption caption={bottom} {...captionProps} positioned />}
+      </div>
+    </AbsoluteFill>
   );
 };
 
@@ -1659,8 +2072,24 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
   const lookLayer = storyboard.lookPreset && storyboard.lookPreset !== "none" && (
     <UnifiedLookLayer preset={storyboard.lookPreset} intensity={storyboard.lookIntensity} />
   );
+  const effectiveShowProgressBar =
+    storyboard.showProgressBar ?? storyboard.lyricStylePreset !== "cinema_letterbox";
+  const timeline = computeShotTimeline(storyboard);
+  const globalLyricsUri = storyboard.lyricsAssetId
+    ? resolveAsset(assetDataUris, storyboard.lyricsAssetId)
+    : undefined;
+  const showGlobalLyrics = Boolean(
+    globalLyricsUri && (storyboard.lyricStylePreset || storyboard.subtitleStyle?.mode !== "hidden"),
+  );
+  const hiddenLyricRanges = timeline
+    .filter(({ shot }) => shot.subtitlePolicy === "hidden")
+    .map(({ shot, startFrame }) => ({
+      startFrame,
+      endFrame: startFrame + shot.durationInFrames,
+    }));
 
   if (activeShot) {
+    const activeEntry = timeline.find((entry) => entry.shot.id === activeShot.id);
     return (
       <AbsoluteFill style={{ background: theme.bg }}>
         <Sequence
@@ -1684,9 +2113,10 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
               theme={theme}
               from={0}
               total={activeShot.durationInFrames}
-              showProgressBar={storyboard.showProgressBar !== false}
+              showProgressBar={effectiveShowProgressBar}
               subtitleStyle={storyboard.subtitleStyle}
               resolvedCaptionsUri={resolveAsset(assetDataUris, activeShot.captionAssetId)}
+              suppressSubtitleCues={showGlobalLyrics}
             >
               <ShotContent
                 shot={activeShot}
@@ -1697,26 +2127,23 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
             </ShotFrame>
           </BeatGridProvider>
         </Sequence>
+        {showGlobalLyrics && (
+          <AutoKineticLyricsLayer
+            captionsUri={globalLyricsUri}
+            preset={storyboard.lyricStylePreset}
+            theme={theme}
+            fps={storyboard.fps}
+            hiddenRanges={hiddenLyricRanges}
+            frameOffset={activeEntry?.startFrame ?? 0}
+          />
+        )}
         {lookLayer}
       </AbsoluteFill>
     );
   }
 
-  const timeline = computeShotTimeline(storyboard);
   const total = totalStoryboardFrames(storyboard);
   const useCrossShotTransitions = timeline.some((entry) => entry.overlapWithPrev > 0);
-  const globalLyricsUri = storyboard.lyricsAssetId
-    ? resolveAsset(assetDataUris, storyboard.lyricsAssetId)
-    : undefined;
-  const showGlobalLyrics = Boolean(
-    globalLyricsUri && (storyboard.lyricStylePreset || storyboard.subtitleStyle?.mode !== "hidden"),
-  );
-  const hiddenLyricRanges = timeline
-    .filter(({ shot }) => shot.subtitlePolicy === "hidden")
-    .map(({ shot, startFrame }) => ({
-      startFrame,
-      endFrame: startFrame + shot.durationInFrames,
-    }));
 
   if (useCrossShotTransitions) {
     return (
@@ -1752,7 +2179,7 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
                       theme={theme}
                       from={startFrame}
                       total={total}
-                      showProgressBar={storyboard.showProgressBar !== false}
+                      showProgressBar={effectiveShowProgressBar}
                       subtitleStyle={storyboard.subtitleStyle}
                       resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
                       suppressSubtitleCues={showGlobalLyrics}
@@ -1822,7 +2249,7 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
               theme={theme}
               from={startFrame}
               total={total}
-              showProgressBar={storyboard.showProgressBar !== false}
+              showProgressBar={effectiveShowProgressBar}
               subtitleStyle={storyboard.subtitleStyle}
               resolvedCaptionsUri={resolveAsset(assetDataUris, shot.captionAssetId)}
               suppressSubtitleCues={showGlobalLyrics}

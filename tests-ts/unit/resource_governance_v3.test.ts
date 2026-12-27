@@ -497,6 +497,6 @@ describe("Domain-first v3 plugin registry governance", () => {
     ).toThrow(ResourceDisabledError);
     const autoPicked = resolveActiveDiffusionProvider(cfg, { mediaKind: "image" });
     expect(autoPicked.enabled).toBe(true);
-    expect(autoPicked.id).toBe("external-brain-image-gen");
+    expect(autoPicked.id).toBe("muse-image");
   });
 });

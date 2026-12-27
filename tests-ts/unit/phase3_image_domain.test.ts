@@ -227,13 +227,14 @@ describe("Phase 3: Standalone Image Studio 4th Domain", () => {
         arguments: { action: "create", projectId: "img-b", title: "Beta", projectDir: projectDirB },
       });
 
-      // Default external-brain-image-gen delegates cleanly
+      // Explicit external-brain-image-gen delegates cleanly (muse-image is now the default provider)
       const genDelegate = parseToolJson(
         await client.callTool({
           name: "image_generate",
           arguments: {
             action: "generate",
             projectId: "img-a",
+            providerId: "external-brain-image-gen",
             prompt: "Minimalist ceramic lantern on dark slate studio table",
             role: "hero_keyframe",
             seed: 42,

@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { PlatformImageScorecardSchema } from "../../../platform/contracts/expertSlots.js";
 import {
   CreationModeSchema,
   type CreationProject,
@@ -29,13 +31,7 @@ export const IMAGE_REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.ur
 const dimensions = z.number().int().positive().max(16384);
 const visualBibleSchema = z.record(z.string(), z.unknown());
 const reviewSchema = z.record(z.string(), z.unknown());
-export const ImageReviewAxesSchema = z.object({
-  framingAspect: z.number().finite(),
-  typographyAccuracy: z.number().finite(),
-  materialLighting: z.number().finite(),
-  seriesContinuity: z.number().finite(),
-  cutoutCleanliness: z.number().finite(),
-});
+export const ImageReviewAxesSchema = PlatformImageScorecardSchema;
 const assetLocation = z.string().refine((value) => {
   try {
     return value.startsWith("assets/") && normalizePlatformRelativePath(value) === value;
@@ -324,15 +320,145 @@ function updateState(
   return next;
 }
 
-function withWriteLock<T>(root: string, name: string, run: () => T): T {
+const IMAGE_LOCK_TIMEOUT_MS = 10_000;
+const IMAGE_LOCK_STALE_MS = 30_000;
+const IMAGE_LOCK_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function prepareImageLock(root: string, name: string): string {
   fs.mkdirSync(root, { recursive: true });
-  const filename = resolveContainedPlatformPath(root, name);
-  const fd = fs.openSync(filename, "wx");
+  return resolveContainedPlatformPath(
+    root,
+    path.isAbsolute(name) ? path.relative(root, name) : name,
+  );
+}
+
+function isSameLock(left: fs.BigIntStats, right: fs.BigIntStats | undefined): boolean {
+  return right?.isFile() === true && left.dev === right.dev && left.ino === right.ino;
+}
+
+function unlinkOwnedLock(filename: string, owner: fs.BigIntStats): void {
+  if (!isSameLock(owner, fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false }))) return;
+  try {
+    fs.unlinkSync(filename);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+function isStaleImageLock(fd: number, owner: fs.BigIntStats): boolean {
+  const now = Date.now();
+  if (now - Number(owner.mtimeMs) > IMAGE_LOCK_STALE_MS) return true;
+  // Lock metadata is small. An empty or malformed record can still expire by mtime.
+  const buffer = Buffer.alloc(128);
+  const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
+  let metadata: { pid?: number; createdAtMs?: number } | null;
+  try {
+    metadata = JSON.parse(buffer.toString("utf8", 0, length));
+  } catch {
+    return false;
+  }
+  const createdAtMs = metadata?.createdAtMs;
+  if (typeof createdAtMs === "number" && Number.isFinite(createdAtMs)) {
+    if (now - createdAtMs > IMAGE_LOCK_STALE_MS) return true;
+  }
+  const pid = metadata?.pid;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+function recoverImageLock(filename: string): void {
+  const observed = fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false });
+  if (!observed?.isFile()) return;
+  let fd: number;
+  try {
+    fd = fs.openSync(
+      filename,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ELOOP") return;
+    throw error;
+  }
+  try {
+    const owner = fs.fstatSync(fd, { bigint: true });
+    if (isSameLock(observed, owner) && isStaleImageLock(fd, owner)) {
+      unlinkOwnedLock(filename, owner);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function tryAcquireImageLock(filename: string): (() => void) | undefined {
+  let fd: number;
+  try {
+    fd = fs.openSync(filename, "wx");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    recoverImageLock(filename);
+    return undefined;
+  }
+  const release = () => {
+    try {
+      unlinkOwnedLock(filename, fs.fstatSync(fd, { bigint: true }));
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+  try {
+    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAtMs: Date.now() }));
+    return release;
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+function imageLockRetryDelay(filename: string, deadline: number): number {
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) throw new Error(`Timed out waiting for image write lock: ${filename}`);
+  return Math.min(remaining, 15 + Math.random() * 25);
+}
+
+export function withWriteLock<T>(root: string, name: string, run: () => T): T {
+  const filename = prepareImageLock(root, name);
+  const deadline = performance.now() + IMAGE_LOCK_TIMEOUT_MS;
+  let release = tryAcquireImageLock(filename);
+  while (!release) {
+    Atomics.wait(IMAGE_LOCK_WAIT_BUFFER, 0, 0, imageLockRetryDelay(filename, deadline));
+    release = tryAcquireImageLock(filename);
+  }
   try {
     return run();
   } finally {
-    fs.closeSync(fd);
-    fs.unlinkSync(filename);
+    release();
+  }
+}
+
+export async function withWriteLockAsync<T>(
+  root: string,
+  name: string,
+  run: () => Promise<T> | T,
+): Promise<T> {
+  const filename = prepareImageLock(root, name);
+  const deadline = performance.now() + IMAGE_LOCK_TIMEOUT_MS;
+  let release = tryAcquireImageLock(filename);
+  while (!release) {
+    await delay(imageLockRetryDelay(filename, deadline));
+    release = tryAcquireImageLock(filename);
+  }
+  try {
+    return await run();
+  } finally {
+    release();
   }
 }
 
@@ -923,12 +1049,17 @@ export class ImageWorkspace {
       deliveryGateStatus = "pending_visual_review";
     } else if (
       latestReviewVerdict === "revise" ||
+      latestReviewVerdict === "rejected" ||
       hasBlockingIssues ||
       (latestImageScorecard && !latestImageScorecard.passedFloor)
     ) {
       deliveryGateStatus = "visual_review_failed";
-    } else {
+    } else if (latestReviewVerdict === "approve" && latestImageScorecard?.passedFloor) {
       deliveryGateStatus = "delivery_approved";
+    } else if (latestReviewVerdict === "pending") {
+      deliveryGateStatus = "pending_visual_review";
+    } else {
+      deliveryGateStatus = "visual_review_failed";
     }
 
     const assets = state.assets.map((asset) => ({

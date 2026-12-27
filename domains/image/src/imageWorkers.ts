@@ -69,6 +69,12 @@ function extractHtmlDocument(raw: string): string {
   return trimmed;
 }
 
+const externalUrl = /^\s*https?:\/\//i;
+const externalSrcset = /(?:^|,)\s*https?:\/\//i;
+const externalCssUrl = /(?:\burl\(\s*["']?|@import\s+["'])\s*https?:\/\//i;
+const externalFetch = /\bfetch\s*\(\s*["'`]\s*https?:\/\//i;
+const externalXhrOpen = /\.\s*open\s*\(\s*["'`][\w!#$%&*+.^_|~-]+["'`]\s*,\s*["'`]\s*https?:\/\//i;
+
 function validateSelfContainedHtml(html: string): string[] {
   const issues: string[] = [];
   if (!html.trim()) {
@@ -78,15 +84,58 @@ function validateSelfContainedHtml(html: string): string[] {
   if (!/<(?:!doctype\s+html|html|div|svg|section|main|body)\b/i.test(html)) {
     issues.push("Output does not appear to contain valid HTML/SVG markup.");
   }
-  if (/<script\b[^>]*\bsrc\s*=\s*["']https?:\/\//i.test(html)) {
+  const css: string[] = [];
+  const scripts: string[] = [];
+  let hasExternalScript = false;
+  let hasExternalLink = false;
+  let hasExternalImage = false;
+  const markup = html.replace(/<!--[\s\S]*?-->/g, "");
+  const tags =
+    /<(?:(script|style)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/\1\s*>|([a-z][\w:-]*)((?:[^"'<>]|"[^"]*"|'[^']*')*)>)/gi;
+  const attributes = /([^\s=/'"<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s<>]+))/g;
+  for (const [, rawName, rawAttrs, content, tagName, tagAttrs] of markup.matchAll(tags)) {
+    const name = (rawName ?? tagName)?.toLowerCase();
+    if (name === "style" && content) css.push(content);
+    if (name === "script" && content) scripts.push(content);
+    const attrs = rawAttrs ?? tagAttrs ?? "";
+    for (const [, attrName, doubleQuoted, singleQuoted, bare] of attrs.matchAll(attributes)) {
+      const attr = attrName?.toLowerCase();
+      const value = doubleQuoted ?? singleQuoted ?? bare ?? "";
+      if (attr === "style") css.push(value);
+      if (attr?.startsWith("on")) scripts.push(value);
+      if (name === "script" && attr === "src") hasExternalScript ||= externalUrl.test(value);
+      if (name === "link" && attr === "href") hasExternalLink ||= externalUrl.test(value);
+      if (name === "img" || name === "source") {
+        if (attr === "src") hasExternalImage ||= externalUrl.test(value);
+        if (attr === "srcset") hasExternalImage ||= externalSrcset.test(value);
+      }
+      if (name === "image" && (attr === "href" || attr === "xlink:href")) {
+        hasExternalImage ||= externalUrl.test(value);
+      }
+    }
+  }
+  if (hasExternalScript) {
     issues.push(
       "External network <script src='http(s)://...'> is forbidden in deterministic templates.",
     );
   }
-  if (/<link\b[^>]*\bhref\s*=\s*["']https?:\/\//i.test(html)) {
+  if (hasExternalLink) {
     issues.push(
       "External network <link href='http(s)://...'> is forbidden in deterministic templates.",
     );
+  }
+  if (hasExternalImage) {
+    issues.push("External network image sources are forbidden in deterministic templates.");
+  }
+  if (css.some((source) => externalCssUrl.test(source.replace(/\/\*[\s\S]*?\*\//g, "")))) {
+    issues.push("External network CSS URLs are forbidden in deterministic templates.");
+  }
+  const script = scripts.join("\n");
+  if (
+    externalFetch.test(script) ||
+    (/\bXMLHttpRequest\b/.test(script) && externalXhrOpen.test(script))
+  ) {
+    issues.push("External network requests are forbidden in deterministic templates.");
   }
   return issues;
 }

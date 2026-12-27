@@ -411,6 +411,7 @@ describe("Batch 2: TtsProviderRegistry, ModelingProviderRegistry & Symmetric Res
       const imageSet = setById.get(IMAGE_REFERENCE_RESOURCE_SET_ID);
       expect(imageSet).toBeDefined();
       expect(Object.fromEntries(imageSet!.providers.map((p) => [p.id, p.enabled]))).toEqual({
+        "muse-image": false,
         "external-brain-image-gen": true,
         "agy-image": true,
         "codex-image": false,

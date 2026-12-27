@@ -1,5 +1,6 @@
 ﻿import {
   type AdapterEnvironmentProbe,
+  type AdapterProbeOptions,
   type CapabilityDeclaration,
   CapabilityNameSchema,
   type CreationProject,
@@ -109,10 +110,10 @@ export class AdapterRegistry {
     );
   }
 
-  probeAll(): AdapterEnvironmentProbe[] {
+  probeAll(options?: AdapterProbeOptions): AdapterEnvironmentProbe[] {
     return Array.from(this.adapters.values(), ({ adapter, capabilities }) => {
       try {
-        return adapter.probe();
+        return adapter.probe(options);
       } catch (error) {
         return {
           adapterId: adapter.id,

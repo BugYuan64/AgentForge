@@ -19,6 +19,10 @@ Start with the concept, storyboard `motionDesignBible` (for pure-code motion des
 - `"reference_guided_code"` (**opt-in**): when an explicit visual mockup/diagram reference is supplied to match layout proportions, implemented in pure procedural code (never `<Img>` slideshow) and verified with `compare_with_reference`.
 Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
 
+## Worker sharding
+
+For `video_shot_coder`, prefer 2–4 shots per shard at `effort: "medium"` (`RECOMMENDED_MAX_SHOTS_PER_CODER_SHARD = 4`). Split batches of five or more shots before running at `high` or `max` effort.
+
 ## Visual Craft Redline & Pure-Code Motion Design First
 
 Never degrade `video-code` into a static-image Ken Burns slideshow (`<Img>` + gentle zoom/pan), and never hand-draw crude flat SVG stick figures to imitate realistic illustration. Play to code's native strengths:
@@ -43,11 +47,20 @@ Reserve `y = 24..108` for top chrome and keep content in `x = 88..1832`, `y = 12
 
 Before adding glow, grain, or particles, establish object structure and contact. Ground characters with planted feet, held objects with a hand or cradle, and props with a visible surface. Anchors must continue across frames; camera movement does not excuse foot sliding or floating props.
 
+## Declarative Remotion overlays and transitions
+
+Use these storyboard controls during Remotion assembly for both `code_motion` and `diffusion_cinema`.
+
+- `transition: "occlusion_wipe"` bridges cuts at a foreground occlusion.
+- `lyricStylePreset: "cinema_letterbox" | "bilingual_anime" | "paper_ticket"` selects the lyric overlay. `cinema_letterbox` automatically hides the bottom progress bar hairline.
+- `shot.sideAnnotation` adds a vertical poetic insert. `shot.endingMaskOverlay` adds a silhouette-to-solid ending mask.
+
 ## Fast visual loop
 
 1. Stage `output/shot.tsx` in a worker or submit directly with `write_custom_shot({ projectId, shotId, tsxCode })`. Use `write_custom_shots_batch` for shared TypeScript program validation and atomic saves across shots.
-2. Inspect opening, focal, and settled frames with `render_shot_still({ projectId, shotId, frame })`. Fix geometry and copy before adding decorative effects.
+2. Inspect opening, focal, and settled frames with `render_shot_still({ projectId, shotId, frame })`. Fix geometry and copy before adding decorative effects. With `shotId` omitted, `render_media(action="still", frame=...)` renders a global frame on the assembled timeline.
 3. If a style reference exists, call `compare_with_reference({ projectId, shotId, referenceId, frame })` and judge composition, palette, focal weight, and contrast separately.
 4. Run `render_shot_preview({ projectId, shotId })` when motion or transitions matter. The Brain or Orchestrator owns `render_final` and `verify_qc`.
+5. For long videos, use `render_media(action="preview_sheet", async=true)` and `qc_and_report(action="visual_review", async=true)` to keep MCP calls responsive.
 
 For deterministic Remotion, Three and media patterns, open `read_skill({ skillId: "custom-shot-authoring", relativePath: "references/remotion-sandbox-idioms.md" })`.

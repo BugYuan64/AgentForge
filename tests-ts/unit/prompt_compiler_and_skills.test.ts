@@ -285,6 +285,7 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
 
     const delegation = await executeReferenceGenerationNode(ws, registry, "ref-proj", {
       shotId: ws.loadProject("ref-proj").storyboard.shots[0]!.id,
+      providerId: "external-brain-image-gen",
       blueprint: {
         track: "static_visual",
         subjectTruth: "sculpted anodized aluminum headphones on warm travertine plinth",

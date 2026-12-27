@@ -10,6 +10,7 @@ import { shortId } from "../../shared/hash.js";
 import { resolveContainedPath } from "../../shared/paths.js";
 import { runBatchRender } from "../../video-code/batch.js";
 import { cleanupProjectBuild } from "../../video-code/cleanup.js";
+import type { PreviewSheetOptions } from "../../video-code/renderer.js";
 import { DiffusionJobLedger } from "../../video-diffusion/jobLedger.js";
 import {
   getReadyRoleExecutors,
@@ -27,7 +28,8 @@ export function createRenderAndQcHandlers(
       const action = String(args.action ?? "still");
       const projectId = String(args.projectId ?? "");
       if (action === "still") {
-        const rendered = await renderer.renderShotStill(projectId, String(args.shotId ?? ""), {
+        const shotId = String(args.shotId ?? "").trim();
+        const rendered = await renderer.renderShotStill(projectId, shotId, {
           repoRoot,
           frame: typeof args.frame === "number" ? args.frame : undefined,
           scale: typeof args.scale === "number" ? args.scale : undefined,
@@ -42,7 +44,7 @@ export function createRenderAndQcHandlers(
         };
       }
       if (action === "preview_sheet") {
-        const rendered = await renderer.renderStoryboardPreviewSheet(projectId, {
+        const previewOpts: PreviewSheetOptions = {
           repoRoot,
           scale: typeof args.scale === "number" ? args.scale : 0.45,
           sampleMode:
@@ -53,7 +55,13 @@ export function createRenderAndQcHandlers(
           maxShots: typeof args.maxShots === "number" ? args.maxShots : undefined,
           lutId: typeof args.lutId === "string" ? args.lutId : undefined,
           force: args.force === true,
-        });
+        };
+        if (args.async === true) {
+          return {
+            data: { async: true, job: renderer.startPreviewSheetJob(projectId, previewOpts) },
+          };
+        }
+        const rendered = await renderer.renderStoryboardPreviewSheet(projectId, previewOpts);
         return {
           data: rendered,
           inlineImages:
@@ -137,13 +145,21 @@ export function createRenderAndQcHandlers(
       throw new Error(`Unknown render_media action '${action}'`);
     },
 
-    qc_and_report: async (args) => {
+    qc_and_report: async function handleQcAndReport(
+      args: Record<string, unknown>,
+      signal?: AbortSignal,
+    ): Promise<MediaToolOutcome> {
       const action = String(args.action ?? "verify_qc");
       const projectId = String(args.projectId ?? "");
       if (action === "verify_qc") {
+        const includeTripleSheets =
+          args.includeTripleSheets !== false &&
+          (args.includeTripleSheets === true ||
+            args.strictDelivery === true ||
+            workspace.loadProject(projectId).storyboard.productionTrack === "diffusion_cinema");
         const report = qcVerifier.verifyProject(projectId, {
           sampleMode: (args.sampleMode as any) ?? "per_shot",
-          includeTripleSheets: args.includeTripleSheets === true,
+          includeTripleSheets,
           requireAudio: typeof args.requireAudio === "boolean" ? args.requireAudio : undefined,
           strictDelivery:
             typeof args.strictDelivery === "boolean" ? args.strictDelivery : undefined,
@@ -408,8 +424,22 @@ export function createRenderAndQcHandlers(
         return { data: reportBuilder.showReport(projectId) };
       }
       if (action === "visual_review") {
+        if (args.async === true && args.dryRun !== true) {
+          const queued = ctx.jobManager.createJob({
+            projectId,
+            domain: "media",
+            role: "visual_reviewer",
+            executorId: typeof args.executorId === "string" ? args.executorId : "auto",
+          });
+          const job = ctx.jobManager.startJob(queued, async (signal) => {
+            const { data } = await handleQcAndReport({ ...args, async: false }, signal);
+            return { outputMeta: { result: data } };
+          });
+          return { data: { async: true, job } };
+        }
         const project = workspace.loadProject(projectId);
         const dir = workspace.getProjectPaths(projectId).projectDir;
+        const visualBibleLock = project.visualBibleLock ?? project.storyboard.visualBibleLock;
         const defaultImages: Array<{ path: string; kind: "contact_sheet" | "keyframe" }> = [];
         let defaultQcPassed: boolean | undefined;
         try {
@@ -499,13 +529,35 @@ export function createRenderAndQcHandlers(
             // Optional compiled-spec.json enrichment for visual reviewer.
           }
         }
+        const suppliedEvidence = (args.evidence as Record<string, unknown> | undefined) ?? {};
+        const referenceImagePaths = new Set<string>();
+        if (suppliedEvidence.referenceImagePaths === undefined && visualBibleLock) {
+          const refIds = [
+            visualBibleLock.identityTruthRefId,
+            visualBibleLock.styleReferenceRefId,
+            ...(visualBibleLock.entityTruths?.map(({ refId }) => refId) ?? []),
+          ];
+          for (const refId of new Set(refIds)) {
+            if (!refId) continue;
+            const ref = project.references.find(
+              ({ id, mediaKind }) => id === refId && mediaKind === "image",
+            );
+            if (!ref) continue;
+            const refPath = resolveContainedPath(dir, ref.relativePath);
+            if (fs.statSync(refPath, { throwIfNoEntry: false })?.isFile()) {
+              referenceImagePaths.add(refPath);
+              if (referenceImagePaths.size === 6) break;
+            }
+          }
+        }
         const evidence = PlatformVisualEvidenceBundleSchema.parse({
           domain: "media",
           projectId,
           evidenceImages: defaultImages,
           qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : defaultQcPassed,
           styleFidelityChecks,
-          ...((args.evidence as Record<string, unknown> | undefined) ?? {}),
+          ...suppliedEvidence,
+          ...(referenceImagePaths.size ? { referenceImagePaths: [...referenceImagePaths] } : {}),
         });
         const storyReviewBrief = {
           projectId,
@@ -515,6 +567,9 @@ export function createRenderAndQcHandlers(
           fps: project.storyboard.fps,
           width: project.storyboard.width,
           height: project.storyboard.height,
+          visualBibleLock,
+          styleBible: project.storyboard.styleBible,
+          openingPlan: project.storyboard.openingPlan,
           ...(project.storyboard.storyBlueprint
             ? { storyBlueprint: project.storyboard.storyBlueprint }
             : {}),
@@ -537,6 +592,17 @@ export function createRenderAndQcHandlers(
             ),
             visualDriver: shot.visualDriver,
             transition: shot.transition,
+            entityIds: shot.entityIds,
+            shotScale: shot.shotScale,
+            cameraAngle: shot.cameraAngle,
+            cameraMove: shot.cameraMove,
+            shotRole: shot.shotRole,
+            framingDevice: shot.framingDevice,
+            matchCutAxis: shot.matchCutAxis,
+            sceneGroup: shot.sceneGroup,
+            continuityProps: shot.continuityProps,
+            internalPhases: shot.internalPhases,
+            diffusionStaging: shot.diffusionStaging,
             ...(shot.rhythmIntent ? { rhythmIntent: shot.rhythmIntent } : {}),
             ...(shot.narrativeSpec ? { narrativeSpec: shot.narrativeSpec } : {}),
             ...(shot.sceneDetail ? { sceneDetail: shot.sceneDetail } : {}),
@@ -567,6 +633,7 @@ export function createRenderAndQcHandlers(
             : undefined,
           dryRun: args.dryRun === true,
         });
+        signal?.throwIfAborted();
         const report = reviewResult.mode === "executed" ? reviewResult.report : undefined;
         const roleProvenance = report
           ? defaultBrainGatePort.evaluateRoleDispatchGate({
@@ -605,13 +672,13 @@ export function createRenderAndQcHandlers(
             contentHash: workspace.computeLiveContentHash(projectId),
             verdict: rpt.verdict,
             ...(rpt.aestheticScorecard ? { aestheticScorecard: rpt.aestheticScorecard } : {}),
-            summary: rpt.summary.slice(0, 600),
+            summary: rpt.summary.slice(0, 2000),
             issues: rpt.issues.map((iss) => ({
               shotId: iss.targetId || "project",
               severity: iss.severity,
               category: mappedCategory(iss.category),
-              message: iss.message.slice(0, 300),
-              suggestedFix: iss.suggestedFix.slice(0, 300),
+              message: iss.message.slice(0, 2000),
+              suggestedFix: iss.suggestedFix.slice(0, 2000),
             })),
             affectedShotIds: rpt.affectedTargetIds,
             createdAt: rpt.createdAt,

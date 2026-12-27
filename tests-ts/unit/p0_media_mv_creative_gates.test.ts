@@ -311,7 +311,7 @@ describe("P0 Media Creative Quality Gates, Audio-First MV Engine & Strict Visual
       audioMasteringMode: "music_preserve",
     });
     const filterArg = muxArgs[muxArgs.indexOf("-filter_complex") + 1]!;
-    expect(filterArg).toContain("alimiter=limit=0.89:attack=2:release=40[audio]");
+    expect(filterArg).toContain("alimiter=limit=0.84:attack=2:release=40:level=disabled[audio]");
     expect(filterArg).not.toContain("loudnorm=I=-14");
   });
 

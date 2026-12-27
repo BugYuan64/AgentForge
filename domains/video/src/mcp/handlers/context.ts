@@ -11,6 +11,16 @@ import {
   evaluateMetaPromptEnrichment,
   evaluatePromptGate,
 } from "../../../../../platform/prompt/methodology.js";
+import {
+  type BuildResourceCardInput,
+  buildCardInputFromAssetPack,
+  buildCardInputFromEngine,
+  buildCardInputFromImageProvider,
+  buildCardInputFromToolchain,
+  buildCardInputFromVideoProvider,
+  buildResourceCardSummary,
+  type ResourceCardProbeSummary,
+} from "../../../../../platform/resources/resourceCard.js";
 import type { PersistedWorkerJobManager } from "../../../../../platform/workers/index.js";
 import {
   allImageProviders,
@@ -18,6 +28,7 @@ import {
   type ProjectState,
   type ReferenceImageInput,
   ReferenceImageRoleSchema,
+  type ToolchainPlugin,
 } from "../../shared/contracts/index.js";
 import type { loadOrCreatePluginRegistry } from "../../shared/pluginRegistry.js";
 import { compileStoryboardShotPrompts } from "../../shared/promptBridge.js";
@@ -360,14 +371,34 @@ export function createPromptGateEvaluator(workspace: VideoWorkspace) {
   };
 }
 
+export function resourceCardProbesByKey(
+  snapshot: LegacyPluginSnapshot,
+): ReadonlyMap<string, ResourceCardProbeSummary> {
+  return new Map(
+    snapshot.probes.map(({ category, id, available, status, detail }) => [
+      `${category}:${id}`,
+      { available, status, detail: detail.slice(0, 400) },
+    ]),
+  );
+}
+
 export function summarizeLegacyRegistry(snapshot: LegacyPluginSnapshot): Record<string, unknown> {
   const { config } = snapshot;
   const imageProviders = allImageProviders(config);
-  const probeStatusMap = new Map<string, string>(
-    snapshot.probes.map((probe) => [`${probe.category}:${probe.id}`, probe.status]),
-  );
-  const statusOf = (category: string, id: string, enabled: boolean) =>
-    probeStatusMap.get(`${category}:${id}`) ?? (enabled ? "ready" : "disabled");
+  const probesByKey = resourceCardProbesByKey(snapshot);
+  const summarizeCard = (category: string, input: BuildResourceCardInput) => {
+    const { id, enabled, status, name, summary, quickCapabilities, setupHint } =
+      buildResourceCardSummary({ ...input, probe: probesByKey.get(`${category}:${input.id}`) });
+    return {
+      id,
+      enabled,
+      status,
+      name,
+      summary,
+      quickCapabilities,
+      ...(setupHint ? { setupHint } : {}),
+    };
+  };
   const disabledResources: Array<{ category: string; id: string }> = [];
   const pools: Record<string, ReadonlyArray<{ id: string; enabled: boolean }>> = {
     brains: config.brains,
@@ -390,15 +421,8 @@ export function summarizeLegacyRegistry(snapshot: LegacyPluginSnapshot): Record<
       if (item.enabled === false) disabledResources.push({ category, id: item.id });
     }
   }
-  const summarizeTools = (
-    category: string,
-    items: ReadonlyArray<{ id: string; enabled: boolean }>,
-  ) =>
-    items.map((item) => ({
-      id: item.id,
-      enabled: item.enabled,
-      status: statusOf(category, item.id, item.enabled),
-    }));
+  const summarizeTools = (category: string, items: readonly ToolchainPlugin[]) =>
+    items.map((item) => summarizeCard(category, buildCardInputFromToolchain(category, item)));
   return {
     mode: config.mode,
     schemaVersion: config.schemaVersion,
@@ -410,17 +434,13 @@ export function summarizeLegacyRegistry(snapshot: LegacyPluginSnapshot): Record<
     workerRuntimes: snapshot.workerRuntimes,
     modelRoutingAdvisory: snapshot.modelRoutingAdvisory,
     imageProviders: imageProviders.map((p) => ({
-      id: p.id,
-      enabled: p.enabled,
-      status: statusOf("imageProviders", p.id, p.enabled),
+      ...summarizeCard("imageProviders", buildCardInputFromImageProvider(p)),
       isDefault: p.isDefault,
       kind: p.kind,
       modes: p.mediaKinds,
     })),
     videoProviders: config.videoProviders.map((p) => ({
-      id: p.id,
-      enabled: p.enabled,
-      status: statusOf("videoProviders", p.id, p.enabled),
+      ...summarizeCard("videoProviders", buildCardInputFromVideoProvider(p)),
       isDefault: p.isDefault,
       kind: p.kind,
       ...(p.region ? { region: p.region } : {}),
@@ -440,9 +460,9 @@ export function summarizeLegacyRegistry(snapshot: LegacyPluginSnapshot): Record<
     mediaTools: summarizeTools("mediaTools", config.mediaTools),
     modelingTools: summarizeTools("modelingTools", config.modelingTools),
     gameTools: summarizeTools("gameTools", config.gameTools),
+    engines: config.engines.map((p) => summarizeCard("engines", buildCardInputFromEngine(p))),
     assetPacks: config.assetPacks.map((p) => ({
-      id: p.id,
-      enabled: p.enabled,
+      ...summarizeCard("assetPacks", buildCardInputFromAssetPack(p)),
       priority: p.priority,
       categories: p.categories,
     })),
@@ -450,6 +470,7 @@ export function summarizeLegacyRegistry(snapshot: LegacyPluginSnapshot): Record<
     totalSkillCount: config.skills.length,
     disabledSkillIds: config.skills.filter((s) => !s.enabled).map((s) => s.id),
     disabledResources,
-    detailHint: "Pass detail='full' for raw config and full availability probes.",
+    detailHint:
+      "Pass action='describe_resource' with resourceId for the full resource card, or detail='full' for raw config and full availability probes.",
   };
 }

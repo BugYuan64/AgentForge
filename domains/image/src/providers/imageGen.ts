@@ -12,6 +12,13 @@ import {
 import {
   type DiffusionProviderPlugin,
   DiffusionProviderPluginSchema,
+  type ImageGenerationStage,
+  ImageGenerationStageSchema,
+  type ImageQuality,
+  ImageQualitySchema,
+  type ImageResolutionProfile,
+  type ImageResolutionTier,
+  ImageResolutionTierSchema,
 } from "../../../../platform/contracts/pluginRegistry.js";
 import { runFfmpeg } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
@@ -20,11 +27,19 @@ import {
 } from "../../../../platform/executors/circuitBreaker.js";
 import { probeImageDimensions } from "../../../../platform/media-utils/imageMetrics.js";
 import {
+  buildCardInputFromImageProvider,
+  buildResourceCardDetail,
+  buildResourceCardSummary,
+  type ResourceCardDetail,
+} from "../../../../platform/resources/resourceCard.js";
+import {
   type AppliedImageReferenceRecord,
   type DroppedImageReferenceRecord,
   type ImageReferenceEntryLike,
   resolveImageProviderBinary,
   resolveImageProviderEnvCredentials,
+  resolveProviderImageProfiles,
+  resolveProviderMaxLongEdge,
   runAgyCliImageGeneration,
   runCliAgentImageGeneration,
   runCodexCliImageGeneration,
@@ -34,6 +49,11 @@ import {
   verifyLocalImageFile,
   writeBase64ImageFile,
 } from "../../../../resources/src/imageProviders/index.js";
+import {
+  assertReferenceCapacity,
+  evaluateMcpTemplateRefBinding,
+  evaluateReferenceCapacity,
+} from "../../../../resources/src/imageProviders/shared.js";
 
 export function normalizeImageProviders(
   providers: readonly Record<string, unknown>[],
@@ -53,6 +73,15 @@ export interface ImageProviderProbeStatus {
   detail: string;
   circuitOpen?: boolean;
   circuitCooldownUntil?: string;
+  defaultModel?: string;
+  summary: string;
+  maxLongEdge?: number;
+  defaultDraftTier?: ImageResolutionTier;
+  defaultFinalTier?: ImageResolutionTier;
+  resolutionProfiles?: ImageResolutionProfile[];
+  referenceMode?: string;
+  outputFormats?: string[];
+  setupHint?: string;
 }
 
 export const ImageReferenceInputSchema = z.object({
@@ -87,6 +116,10 @@ export const ImageGenerateRequestSchema = z.object({
   providerId: z.string().min(1).optional(),
   width: z.number().int().positive().max(16384),
   height: z.number().int().positive().max(16384),
+  stage: ImageGenerationStageSchema.default("final"),
+  resolutionTier: ImageResolutionTierSchema.optional(),
+  quality: ImageQualitySchema.optional(),
+  sizeOverride: z.string().min(3).max(32).optional(),
   model: z.string().min(1).optional(),
   seed: z.number().int().optional(),
   role: z.string().min(1).max(64).optional(),
@@ -95,6 +128,7 @@ export const ImageGenerateRequestSchema = z.object({
   referencePaths: z.array(z.string().min(1)).max(8).optional(),
   references: z.array(ImageReferenceInputSchema).max(16).optional(),
   allowFallback: z.boolean().default(false),
+  allowDropExcessRefs: z.boolean().optional(),
   fitMode: ImageFitModeSchema.default("preserve"),
   outputPath: z.string().min(1),
 });
@@ -105,6 +139,9 @@ export type ImageGenerateResult =
       status: "delegate_to_brain";
       providerId: string;
       promptHash: string;
+      stage?: ImageGenerationStage;
+      resolutionTier?: ImageResolutionTier;
+      quality?: ImageQuality;
       instruction: string;
       fallbackProviders: string[];
       request: {
@@ -129,6 +166,9 @@ export type ImageGenerateResult =
       kind: DiffusionProviderPlugin["kind"];
       outputPath: string;
       promptHash: string;
+      stage?: ImageGenerationStage;
+      resolutionTier?: ImageResolutionTier;
+      quality?: ImageQuality;
       model?: string;
       seed?: number;
       revisedPrompt?: string;
@@ -189,105 +229,129 @@ export function probeImageProviders(
   circuitBreaker: WorkerCircuitBreaker = defaultWorkerCircuitBreaker,
 ): ImageProviderProbeStatus[] {
   const providers = normalizeImageProviders(rawProviders);
-  return providers.map((provider): ImageProviderProbeStatus => {
-    const enabled = provider.enabled && !isToolDisabled(provider.id);
-    if (!enabled) {
+  return providers.map((provider) => {
+    const probe = probeImageProvider(provider, env, circuitBreaker);
+    const cardInput = buildImageProviderCardInput(provider, probe);
+    const { summary, setupHint } = buildResourceCardSummary(cardInput);
+    const { resolutionProfiles, maxLongEdge } = cardInput.capabilities;
+    return {
+      ...probe,
+      summary,
+      maxLongEdge,
+      resolutionProfiles,
+      defaultModel: provider.defaultModel,
+      defaultDraftTier: provider.defaultDraftTier,
+      defaultFinalTier: provider.defaultFinalTier,
+      referenceMode: provider.referenceMode,
+      outputFormats: provider.outputFormats,
+      ...(setupHint ? { setupHint } : {}),
+    };
+  });
+}
+
+type ImageProviderProbe = Pick<
+  ImageProviderProbeStatus,
+  "enabled" | "available" | "status" | "resolvedCommand" | "detail"
+>;
+
+export function buildImageProviderCardInput(
+  provider: DiffusionProviderPlugin,
+  probe: ImageProviderProbe,
+) {
+  const cardInput = buildCardInputFromImageProvider(
+    { ...provider, enabled: probe.enabled },
+    {
+      available: probe.available,
+      status: probe.status,
+      resolvedPath: probe.resolvedCommand?.slice(0, 500),
+      detail: probe.detail.slice(0, 400),
+    },
+  );
+  const maxLongEdge = resolveProviderMaxLongEdge(provider);
+  const resolutionProfiles = [...resolveProviderImageProfiles(provider)];
+  return {
+    ...cardInput,
+    quickCapabilities: { ...cardInput.quickCapabilities, maxLongEdge },
+    capabilities: { ...cardInput.capabilities, maxLongEdge, resolutionProfiles },
+  };
+}
+
+export function describeImageProviderCard(
+  provider: DiffusionProviderPlugin,
+  probe: ImageProviderProbeStatus,
+): ResourceCardDetail {
+  return buildResourceCardDetail(buildImageProviderCardInput(provider, probe));
+}
+
+function probeImageProvider(
+  provider: DiffusionProviderPlugin,
+  env: NodeJS.ProcessEnv,
+  circuitBreaker: WorkerCircuitBreaker,
+): ImageProviderProbe &
+  Pick<
+    ImageProviderProbeStatus,
+    "providerId" | "name" | "kind" | "isDefault" | "circuitOpen" | "circuitCooldownUntil"
+  > {
+  const enabled = provider.enabled && !isToolDisabled(provider.id);
+  if (!enabled) {
+    return {
+      providerId: provider.id,
+      name: provider.name,
+      kind: provider.kind,
+      enabled: false,
+      isDefault: provider.isDefault,
+      available: false,
+      status: "disabled",
+      detail: `Image provider '${provider.id}' is disabled (enabled=false).`,
+    };
+  }
+  const circuit = circuitBreaker.check(provider.id, provider.defaultModel);
+  const circuitMeta = circuit.open
+    ? { circuitOpen: true, circuitCooldownUntil: circuit.cooldownUntil }
+    : { circuitOpen: false };
+
+  switch (provider.kind) {
+    case "external_brain_agent":
+    case "external_agent_import":
       return {
         providerId: provider.id,
         name: provider.name,
         kind: provider.kind,
-        enabled: false,
+        enabled: true,
         isDefault: provider.isDefault,
-        available: false,
-        status: "disabled",
-        detail: `Image provider '${provider.id}' is disabled (enabled=false).`,
+        available: true,
+        status: "ready",
+        ...circuitMeta,
+        detail:
+          "Delegates image generation to external Brain / local import (zero local dependencies).",
+      };
+    case "agy_cli":
+    case "codex_cli":
+    case "cli_agent": {
+      const defaultCmd =
+        provider.kind === "agy_cli" ? "agy" : provider.kind === "codex_cli" ? "codex" : "";
+      const cmd = provider.command?.trim() || defaultCmd;
+      const resolved = resolveImageProviderBinary(cmd);
+      return {
+        providerId: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        enabled: true,
+        isDefault: provider.isDefault,
+        available: Boolean(resolved) && !circuit.open,
+        status: resolved && !circuit.open ? "ready" : "blocked",
+        resolvedCommand: resolved,
+        ...circuitMeta,
+        detail: circuit.open
+          ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
+          : resolved
+            ? `CLI command resolved at ${resolved}`
+            : `CLI command '${cmd || "(unset)"}' not found on PATH.`,
       };
     }
-    const circuit = circuitBreaker.check(provider.id, provider.defaultModel);
-    const circuitMeta = circuit.open
-      ? { circuitOpen: true, circuitCooldownUntil: circuit.cooldownUntil }
-      : { circuitOpen: false };
-
-    switch (provider.kind) {
-      case "external_brain_agent":
-      case "external_agent_import":
-        return {
-          providerId: provider.id,
-          name: provider.name,
-          kind: provider.kind,
-          enabled: true,
-          isDefault: provider.isDefault,
-          available: true,
-          status: "ready",
-          ...circuitMeta,
-          detail:
-            "Delegates image generation to external Brain / local import (zero local dependencies).",
-        };
-      case "agy_cli":
-      case "codex_cli":
-      case "cli_agent": {
-        const defaultCmd =
-          provider.kind === "agy_cli" ? "agy" : provider.kind === "codex_cli" ? "codex" : "";
-        const cmd = provider.command?.trim() || defaultCmd;
-        const resolved = resolveImageProviderBinary(cmd);
-        return {
-          providerId: provider.id,
-          name: provider.name,
-          kind: provider.kind,
-          enabled: true,
-          isDefault: provider.isDefault,
-          available: Boolean(resolved) && !circuit.open,
-          status: resolved && !circuit.open ? "ready" : "blocked",
-          resolvedCommand: resolved,
-          ...circuitMeta,
-          detail: circuit.open
-            ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
-            : resolved
-              ? `CLI command resolved at ${resolved}`
-              : `CLI command '${cmd || "(unset)"}' not found on PATH.`,
-        };
-      }
-      case "mcp_tool": {
-        if (provider.transport === "http") {
-          const ok = Boolean(provider.url && /^https?:\/\//i.test(provider.url));
-          return {
-            providerId: provider.id,
-            name: provider.name,
-            kind: provider.kind,
-            enabled: true,
-            isDefault: provider.isDefault,
-            available: ok && !circuit.open,
-            status: ok && !circuit.open ? "ready" : "blocked",
-            resolvedCommand: provider.url,
-            ...circuitMeta,
-            detail: circuit.open
-              ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
-              : ok
-                ? `HTTP companion MCP configured (${provider.url}).`
-                : "Missing or invalid HTTP MCP URL.",
-          };
-        }
-        const resolved = resolveImageProviderBinary(provider.command);
-        return {
-          providerId: provider.id,
-          name: provider.name,
-          kind: provider.kind,
-          enabled: true,
-          isDefault: provider.isDefault,
-          available: Boolean(resolved) && !circuit.open,
-          status: resolved && !circuit.open ? "ready" : "blocked",
-          resolvedCommand: resolved,
-          ...circuitMeta,
-          detail: circuit.open
-            ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
-            : resolved
-              ? `Stdio MCP command resolved at ${resolved}`
-              : `Stdio MCP command '${provider.command || "(unset)"}' not found on PATH.`,
-        };
-      }
-      case "openai_compatible_image": {
-        const { baseUrl, apiKey, model } = resolveImageProviderEnvCredentials(provider, env);
-        const ok = Boolean(baseUrl && apiKey && model);
+    case "mcp_tool": {
+      if (provider.transport === "http") {
+        const ok = Boolean(provider.url && /^https?:\/\//i.test(provider.url));
         return {
           providerId: provider.id,
           name: provider.name,
@@ -296,47 +360,84 @@ export function probeImageProviders(
           isDefault: provider.isDefault,
           available: ok && !circuit.open,
           status: ok && !circuit.open ? "ready" : "blocked",
+          resolvedCommand: provider.url,
           ...circuitMeta,
           detail: circuit.open
             ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
             : ok
-              ? `OpenAI-compatible image endpoint configured (${provider.baseUrlEnv ?? "default"}).`
-              : `Missing env vars (${[provider.baseUrlEnv, provider.apiKeyEnv, provider.modelEnv].filter(Boolean).join(", ")}).`,
+              ? `HTTP companion MCP configured (${provider.url}).`
+              : "Missing or invalid HTTP MCP URL.",
         };
       }
-      case "http_protocol": {
-        const ok = Boolean(provider.endpointUrl && /^https?:\/\//i.test(provider.endpointUrl));
-        return {
-          providerId: provider.id,
-          name: provider.name,
-          kind: provider.kind,
-          enabled: true,
-          isDefault: provider.isDefault,
-          available: ok && !circuit.open,
-          status: ok && !circuit.open ? "ready" : "blocked",
-          resolvedCommand: provider.endpointUrl,
-          ...circuitMeta,
-          detail: circuit.open
-            ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
-            : ok
-              ? `HTTP reference protocol endpoint (${provider.endpointUrl}).`
-              : "Missing or invalid endpointUrl.",
-        };
-      }
-      default:
-        return {
-          providerId: provider.id,
-          name: provider.name,
-          kind: provider.kind,
-          enabled: true,
-          isDefault: provider.isDefault,
-          available: false,
-          status: "blocked",
-          ...circuitMeta,
-          detail: `Unsupported image provider kind '${String(provider.kind)}'.`,
-        };
+      const resolved = resolveImageProviderBinary(provider.command);
+      return {
+        providerId: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        enabled: true,
+        isDefault: provider.isDefault,
+        available: Boolean(resolved) && !circuit.open,
+        status: resolved && !circuit.open ? "ready" : "blocked",
+        resolvedCommand: resolved,
+        ...circuitMeta,
+        detail: circuit.open
+          ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
+          : resolved
+            ? `Stdio MCP command resolved at ${resolved}`
+            : `Stdio MCP command '${provider.command || "(unset)"}' not found on PATH.`,
+      };
     }
-  });
+    case "openai_compatible_image": {
+      const { baseUrl, apiKey, model } = resolveImageProviderEnvCredentials(provider, env);
+      const ok = Boolean(baseUrl && apiKey && model);
+      return {
+        providerId: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        enabled: true,
+        isDefault: provider.isDefault,
+        available: ok && !circuit.open,
+        status: ok && !circuit.open ? "ready" : "blocked",
+        ...circuitMeta,
+        detail: circuit.open
+          ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
+          : ok
+            ? `OpenAI-compatible image endpoint configured (${provider.baseUrlEnv ?? "default"}).`
+            : `Missing env vars (${[provider.baseUrlEnv, provider.apiKeyEnv, provider.modelEnv].filter(Boolean).join(", ")}).`,
+      };
+    }
+    case "http_protocol": {
+      const ok = Boolean(provider.endpointUrl && /^https?:\/\//i.test(provider.endpointUrl));
+      return {
+        providerId: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        enabled: true,
+        isDefault: provider.isDefault,
+        available: ok && !circuit.open,
+        status: ok && !circuit.open ? "ready" : "blocked",
+        resolvedCommand: provider.endpointUrl,
+        ...circuitMeta,
+        detail: circuit.open
+          ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
+          : ok
+            ? `HTTP reference protocol endpoint (${provider.endpointUrl}).`
+            : "Missing or invalid endpointUrl.",
+      };
+    }
+    default:
+      return {
+        providerId: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        enabled: true,
+        isDefault: provider.isDefault,
+        available: false,
+        status: "blocked",
+        ...circuitMeta,
+        detail: `Unsupported image provider kind '${String(provider.kind)}'.`,
+      };
+  }
 }
 
 function selectProvider(
@@ -425,9 +526,38 @@ function normalizeReferences(input: ImageGenerateRequest): {
   return { validReferences, validRefPaths, structuredRequests, initialDropped };
 }
 
-function templateUsesReferenceVars(template: unknown): boolean {
-  const serialized = JSON.stringify(template ?? {});
-  return /\{\{\s*(?:referencePaths|primaryReferencePath|referenceImages)\s*\}\}/.test(serialized);
+function getReferenceLimits(provider: DiffusionProviderPlugin, referenceCount: number) {
+  const capacity = evaluateReferenceCapacity(provider, referenceCount);
+  const bounded = {
+    capacity,
+    effective: capacity.maxAllowed,
+    reason:
+      (provider.supportsReferenceImages === false ? capacity.reason : undefined) ??
+      `Provider '${provider.id}' supports at most ${capacity.maxAllowed} reference image(s) (referenceMode='${provider.referenceMode ?? "bounded"}').`,
+  };
+  if (provider.kind === "openai_compatible_image" && capacity.maxAllowed > 1) {
+    return {
+      ...bounded,
+      effective: 1,
+      reason: `Provider '${provider.id}' /images/edits accepts a single primary image.`,
+    };
+  }
+  if (provider.kind !== "mcp_tool") return bounded;
+
+  // The template expander substitutes placeholders in values only, without whitespace.
+  const templateValues = JSON.stringify(provider.mcpArgsTemplate, (_key, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value) ? Object.values(value) : value,
+  );
+  const binding = evaluateMcpTemplateRefBinding({ values: templateValues }, capacity.maxAllowed);
+  if (binding.droppedCount === 0) return bounded;
+  return {
+    ...bounded,
+    effective: binding.appliedCount,
+    reason:
+      binding.appliedCount === 1
+        ? `MCP provider '${provider.id}' args template binds only primaryReferencePath.`
+        : `MCP provider '${provider.id}' args template does not bind reference images.`,
+  };
 }
 
 function readPngHeaderDimensions(filePath: string): { width: number; height: number } | undefined {
@@ -554,12 +684,20 @@ async function invokeSingleAutomatedProvider(
     fs.rmSync(outputPath, { force: true });
   }
 
+  const resolutionOptions = {
+    stage: input.stage,
+    resolutionTier: input.resolutionTier,
+    quality: input.quality,
+    sizeOverride: input.sizeOverride,
+  };
+
   if (provider.kind === "openai_compatible_image") {
     const result = await runOpenAiCompatibleImageGeneration({
       provider,
       prompt: input.prompt,
       width: input.width,
       height: input.height,
+      ...resolutionOptions,
       model: input.model,
       outputPath,
       referenceImages: validReferences,
@@ -629,7 +767,6 @@ async function invokeSingleAutomatedProvider(
     if (!provider.transport || !provider.mcpToolName?.trim()) {
       throw new Error(`MCP image provider '${provider.id}' requires transport and mcpToolName.`);
     }
-    const usesRefs = templateUsesReferenceVars(provider.mcpArgsTemplate);
     const parsed = await runMcpToolImageGeneration({
       provider,
       mcpTransport: {
@@ -665,23 +802,13 @@ async function invokeSingleAutomatedProvider(
       outputPath: finalPath,
       model: parsed.model ?? input.model,
       seed: input.seed,
-      appliedReferences: usesRefs
-        ? validReferences
-            .filter((ref) => Boolean(ref.sourcePath))
-            .map((ref) => ({
-              role: ref.role,
-              resolvedPath: ref.sourcePath!,
-              ...(ref.label ? { label: ref.label } : {}),
-              ...(ref.gridCell ? { gridCell: ref.gridCell } : {}),
-            }))
-        : [],
-      droppedReferences: usesRefs
-        ? []
-        : validReferences.map((ref) => ({
-            role: ref.role,
-            ...(ref.label ? { label: ref.label } : {}),
-            reason: `MCP provider '${provider.id}' args template does not bind referenceImages/referencePaths.`,
-          })),
+      appliedReferences: validReferences.map((ref) => ({
+        role: ref.role,
+        resolvedPath: ref.sourcePath!,
+        ...(ref.label ? { label: ref.label } : {}),
+        ...(ref.gridCell ? { gridCell: ref.gridCell } : {}),
+      })),
+      droppedReferences: [],
     };
   }
 
@@ -734,6 +861,7 @@ async function invokeSingleAutomatedProvider(
       negativePrompt: input.negativePrompt,
       width: input.width,
       height: input.height,
+      ...resolutionOptions,
       model: input.model ?? provider.defaultModel,
       seed: input.seed,
       outputPath,
@@ -775,6 +903,11 @@ export async function generateImageWithProvider(
 ): Promise<ImageGenerateResult> {
   const providers = normalizeImageProviders(rawProviders);
   const input = ImageGenerateRequestSchema.parse(rawInput);
+  const generationOptions = {
+    stage: input.stage,
+    resolutionTier: input.resolutionTier,
+    quality: input.quality,
+  };
   const env = options?.env ?? process.env;
   const breaker = options?.circuitBreaker ?? defaultWorkerCircuitBreaker;
   const primary = selectProvider(providers, input.providerId);
@@ -802,6 +935,7 @@ export async function generateImageWithProvider(
     status: "delegate_to_brain",
     providerId: provider.id,
     promptHash,
+    ...generationOptions,
     fallbackProviders: otherEnabled.filter((p) => p.id !== provider.id).map((p) => p.id),
     instruction:
       "Use the external Brain's built-in image generation tool to create this image, then call image_generate(action='import') with the generated file path.",
@@ -852,15 +986,42 @@ export async function generateImageWithProvider(
     }
   }
 
-  const candidateChain: DiffusionProviderPlugin[] = isDelegatedKind(primary.kind)
+  const candidates = isDelegatedKind(primary.kind)
     ? [...otherEnabledAutomated]
     : input.allowFallback
       ? [primary, ...otherEnabledAutomated]
       : [primary];
+  const candidateChain = candidates.map((candidate) => {
+    const referenceProvider =
+      candidate.referenceMode === "none"
+        ? { ...candidate, supportsReferenceImages: false }
+        : candidate;
+    return {
+      candidate,
+      referenceProvider,
+      limits: getReferenceLimits(referenceProvider, validReferences.length),
+    };
+  });
+  if (input.allowFallback && validReferences.length > 0) {
+    const fits = (limit: number) => Number(limit >= validReferences.length);
+    candidateChain.sort((a, b) => fits(b.limits.effective) - fits(a.limits.effective));
+  }
 
   const attemptedEnabled: AttemptedEnabledResource[] = [];
 
-  for (const candidate of candidateChain) {
+  for (const { candidate, referenceProvider, limits } of candidateChain) {
+    options?.signal?.throwIfAborted();
+    if (!limits.capacity.ok && candidateChain.length === 1) {
+      try {
+        assertReferenceCapacity(referenceProvider, validReferences.length, input);
+      } catch {
+        const { maxAllowed, receivedCount, reason } = limits.capacity;
+        if (referenceProvider.supportsReferenceImages === false) throw new Error(reason);
+        throw new Error(
+          `Provider '${candidate.id}' supports at most ${maxAllowed} reference image(s) (referenceMode='${candidate.referenceMode ?? "bounded"}'), received ${receivedCount}. Pass allowFallback=true to route to a multi-reference provider or allowDropExcessRefs=true to proceed with only the first ${maxAllowed}.`,
+        );
+      }
+    }
     const effectiveModel = input.model ?? candidate.defaultModel;
     const circuit = breaker.check(candidate.id, effectiveModel);
     if (circuit.open) {
@@ -877,13 +1038,20 @@ export async function generateImageWithProvider(
       continue;
     }
 
+    const acceptedReferences = validReferences.slice(0, limits.effective);
+    const acceptedRefPaths = validRefPaths.slice(0, limits.effective);
+    const excessReferences = validReferences.slice(limits.effective).map((ref) => ({
+      role: ref.role,
+      ...(ref.label ? { label: ref.label } : {}),
+      reason: limits.reason,
+    }));
     try {
       const invoked = options?.invokeProvider
         ? await options.invokeProvider(candidate, {
             request: input,
             outputPath: input.outputPath,
-            validReferences,
-            validRefPaths,
+            validReferences: acceptedReferences,
+            validRefPaths: acceptedRefPaths,
             signal: options.signal,
             env,
           })
@@ -891,12 +1059,12 @@ export async function generateImageWithProvider(
             candidate,
             input,
             input.outputPath,
-            validReferences,
-            validRefPaths,
+            acceptedReferences,
+            acceptedRefPaths,
             options?.signal,
             env,
           );
-      breaker.recordSuccess(candidate.id, effectiveModel);
+      options?.signal?.throwIfAborted();
       const aligned = await alignGeneratedResolution(
         invoked.outputPath,
         input.width,
@@ -904,22 +1072,37 @@ export async function generateImageWithProvider(
         input.fitMode,
         options?.signal,
       );
+      options?.signal?.throwIfAborted();
+      breaker.recordSuccess(candidate.id, effectiveModel);
       return {
         status: "completed",
         providerId: candidate.id,
         kind: candidate.kind,
         outputPath: invoked.outputPath,
         promptHash,
+        ...generationOptions,
         model: invoked.model,
         seed: invoked.seed ?? input.seed,
         revisedPrompt: invoked.revisedPrompt,
         appliedReferences: invoked.appliedReferences,
-        droppedReferences: [...initialDropped, ...invoked.droppedReferences],
+        droppedReferences: [...initialDropped, ...excessReferences, ...invoked.droppedReferences],
         fallbackTrail,
         ...aligned,
       };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        options?.signal?.aborted ||
+        (error as Error | undefined)?.name === "AbortError" ||
+        error instanceof ResourceDisabledError ||
+        code === "RESOURCE_DISABLED" ||
+        code === "EEXIST" ||
+        code === "CONTENT_FILTERED" ||
+        /\b(?:CONTENT_FILTERED|EEXIST)\b/.test(detail)
+      ) {
+        throw error;
+      }
       breaker.recordFailure(candidate.id, detail, effectiveModel);
       fallbackTrail.push({
         providerId: candidate.id,

@@ -41,11 +41,15 @@ export const RoleBypassSeveritySchema = z.enum([
 ]);
 export type RoleBypassSeverity = z.infer<typeof RoleBypassSeveritySchema>;
 
+export const RoleExecutionOutcomeSchema = z.enum(["succeeded", "failed", "timed_out", "cancelled"]);
+export type RoleExecutionOutcome = z.infer<typeof RoleExecutionOutcomeSchema>;
+
 export const RoleProvenanceEntrySchema = z.object({
   role: BuiltinPlatformRoleIdSchema,
   roleInstance: z.string().trim().min(1).max(96).optional(),
   action: z.string().trim().min(1).max(120),
   authoredBy: RoleAuthoredBySchema,
+  outcome: RoleExecutionOutcomeSchema.optional(),
   executorId: z.string().trim().min(1).max(96).optional(),
   model: z.string().trim().min(1).max(160).optional(),
   runId: z.string().trim().min(1).max(120).optional(),
@@ -59,6 +63,7 @@ export type RoleProvenanceEntry = z.infer<typeof RoleProvenanceEntrySchema>;
 export const RoleProvenanceSummarySchema = z.object({
   totalEntries: z.number().int().nonnegative(),
   platformRoleCount: z.number().int().nonnegative(),
+  failedPlatformRoleCount: z.number().int().nonnegative().default(0),
   justifiedFallbackCount: z.number().int().nonnegative(),
   unjustifiedBypassCount: z.number().int().nonnegative(),
   bypassedRoles: z.array(BuiltinPlatformRoleIdSchema),
@@ -87,6 +92,7 @@ export interface RoleAttemptTraceEntry {
   idleTimedOut?: boolean;
   streamLogPath?: string;
   error?: string;
+  readonly errorCode?: string;
 }
 
 export interface RoleValidationOutcome<TArtifact = unknown> {
@@ -187,6 +193,7 @@ export interface RoleDispatchGateInput {
   roleEnabled: boolean;
   readyExecutorIds: readonly string[];
   usedPlatformRole: boolean;
+  outcome?: RoleExecutionOutcome;
   executorId?: string;
   model?: string;
   runId?: string;
@@ -232,6 +239,7 @@ export interface DomainDirectorProfile {
   readonly domain: PlatformExpertDomain;
   readonly aliases?: readonly PlatformExpertDomain[];
   readonly supportedModes?: readonly DirectorMode[];
+  readonly defaultMaxRepairAttempts?: number | ((mode: DirectorMode) => number | undefined);
   resolveRoleInstance?(ctx: {
     domain: PlatformExpertDomain;
     mode: DirectorMode;
@@ -377,6 +385,7 @@ export interface WorkerBatchItemResult<TArtifact = unknown> {
   attempts: number;
   durationMs: number;
   streamLogPaths?: string[];
+  attemptTrace?: RoleAttemptTraceEntry[];
   artifact?: TArtifact;
   audit?: WorkerAuditSummary;
   validationIssues?: string[];
@@ -401,6 +410,10 @@ export interface WorkerBatchRunRequest<TArtifact = unknown> {
   maxConcurrencyOverride?: number;
   requireWorkersEnabled?: boolean;
   maxRepairAttempts?: number;
+  /** Maximum number of single-compute fallback hops after a task's primary executor fails (default 2). */
+  maxFallbackHops?: number;
+  /** Total wall-clock failover budget per task in seconds before skipping remaining fallback hops. */
+  failoverBudgetSec?: number;
   allowedWritePrefixes?: readonly string[];
   useCircuitBreaker?: boolean;
   dryRun?: boolean;

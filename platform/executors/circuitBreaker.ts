@@ -34,6 +34,14 @@ const HTTP_429_PATTERN =
 
 export function classifyUpstreamWorkerFailure(errorText: string): UpstreamFailureClassification {
   const normalized = errorText.trim();
+  if (/\bUPSTREAM_STREAM_ERROR\b|consecutive upstream error_message/i.test(normalized)) {
+    return {
+      kind: "transient",
+      shouldTripCircuit: true,
+      cooldownMs: 45_000,
+      reason: "Upstream reasoning stream emitted consecutive internal errors",
+    };
+  }
   if (HTTP_403_PATTERN.test(normalized)) {
     return {
       kind: "http_403_auth",
@@ -68,8 +76,8 @@ export function classifyUpstreamWorkerFailure(errorText: string): UpstreamFailur
 
 /**
  * In-memory per-(executorId, model) circuit breaker that prevents blind retries on
- * HTTP 403 client rejections and HTTP 429 rate-limit/quota stalls, enabling instant
- * fallback routing.
+ * upstream stream failures, HTTP 403 client rejections, and HTTP 429 rate-limit/quota stalls,
+ * enabling instant fallback routing.
  */
 export class WorkerCircuitBreaker {
   private readonly openCircuits = new Map<string, CircuitRecord>();

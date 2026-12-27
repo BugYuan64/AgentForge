@@ -67,6 +67,7 @@ describe("Two-Path Optional Image Workflow Node E2E (Path A: Default Brain Image
     const defaultRegistry = buildDefaultPluginRegistry(process.cwd());
     const delegated = await executeReferenceGenerationNode(ws, defaultRegistry, "path-a-brain", {
       shotId: "intro",
+      providerId: "external-brain-image-gen",
       prompt: "Obsidian dark slate backdrop with glowing cyan geometric beam",
       role: "backdrop_candidate",
       promoteToAsset: true,

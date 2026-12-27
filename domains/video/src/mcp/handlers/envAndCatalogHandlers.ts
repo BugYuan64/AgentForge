@@ -11,6 +11,7 @@ import {
   ResourceDisabledError,
 } from "../../../../../platform/config/runtimeContext.js";
 import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
+import { describeResourceFromConfig } from "../../../../../platform/resources/resourceCard.js";
 import {
   discoverDomainSkills,
   groupSkillsByTier,
@@ -43,6 +44,7 @@ import {
   MAX_SKILL_BYTES,
   type MediaHandlerContext,
   type MediaToolOutcome,
+  resourceCardProbesByKey,
 } from "./context.js";
 
 async function checkVideoProviderAccount(
@@ -157,6 +159,18 @@ export function createEnvAndCatalogHandlers(
         if (args.detail === "full") return { data: snapshot };
         const summary = summarizeLegacyRegistry(snapshot);
         return { data: args.scope === "domain" ? { domain: "media", ...summary } : summary };
+      }
+      if (action === "describe_resource") {
+        const resourceId = typeof args.resourceId === "string" ? args.resourceId.trim() : "";
+        if (!resourceId) throw new Error("media_env(describe_resource) requires 'resourceId'.");
+        const snapshot = readLegacySnapshot(false);
+        const card = describeResourceFromConfig(
+          snapshot.config,
+          resourceId,
+          resourceCardProbesByKey(snapshot),
+        );
+        if (!card) throw new Error(`Resource '${resourceId}' was not found in the media registry.`);
+        return { data: card };
       }
       if (action === "preflight") {
         const preflight = await runPreflightCheck({

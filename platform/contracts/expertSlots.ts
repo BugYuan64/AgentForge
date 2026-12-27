@@ -43,8 +43,8 @@ export const WorkerRoleSlotDescriptorSchema = z.object({
   domain: PlatformExpertDomainSchema,
   description: z.string().min(1).max(300),
   defaultSkills: z.array(z.string().min(1).max(80)).default([]),
-  defaultMaxConcurrency: z.number().int().min(1).max(64).default(4),
-  defaultTimeoutSec: z.number().int().min(10).max(900).default(180),
+  defaultMaxConcurrency: z.number().int().min(1).default(4),
+  defaultTimeoutSec: z.number().int().min(10).max(1800).default(180),
 });
 export type WorkerRoleSlotDescriptor = z.infer<typeof WorkerRoleSlotDescriptorSchema>;
 
@@ -174,7 +174,7 @@ export const RoleAdapterSelectionSchema = z.object({
 export type RoleAdapterSelection = z.infer<typeof RoleAdapterSelectionSchema>;
 
 export const WorkerAllocationSlotSchema = z.object({
-  slotIndex: z.number().int().min(0).max(63),
+  slotIndex: z.number().int().min(0),
   adapterId: z.string().min(1).max(64),
   candidateId: z.string().min(1).max(96).optional(),
   model: z.string().min(1).max(160).nullable().optional(),
@@ -182,11 +182,25 @@ export const WorkerAllocationSlotSchema = z.object({
 });
 export type WorkerAllocationSlot = z.infer<typeof WorkerAllocationSlotSchema>;
 
-export const WorkerLastUsedSelectionSchema = z.object({
-  concurrency: z.number().int().min(1).max(64).default(4),
-  allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(64),
-  updatedAt: z.string().optional(),
-});
+export const WorkerLastUsedSelectionSchema = z
+  .object({
+    adapterId: z.string().min(1).max(64).optional(),
+    candidateId: z.string().min(1).max(96).optional(),
+    model: z.string().min(1).max(160).nullable().optional(),
+    effort: PlatformExecutorEffortSchema.nullable().optional(),
+    concurrency: z.number().int().min(1).optional(),
+    allocationSet: z.array(WorkerAllocationSlotSchema).min(1).optional(),
+    updatedAt: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.adapterId?.trim() && (!data.allocationSet || data.allocationSet.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["adapterId"],
+        message: "Either adapterId or a non-empty allocationSet is required.",
+      });
+    }
+  });
 export type WorkerLastUsedSelection = z.infer<typeof WorkerLastUsedSelectionSchema>;
 
 export const RoleModelSwitchScopeSchema = z.enum([
@@ -206,7 +220,7 @@ export const RoleModelSwitchRequestSchema = z
     model: z.string().trim().min(1).max(160).optional(),
     effort: PlatformExecutorEffortSchema.optional(),
     setAsLastUsed: z.boolean().optional(),
-    allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(64).optional(),
+    allocationSet: z.array(WorkerAllocationSlotSchema).min(1).optional(),
     note: z.string().max(400).optional(),
   })
   .superRefine((data, ctx) => {
@@ -265,8 +279,8 @@ export const PlatformExpertSlotConfigSchema = z.object({
     .enum(["warn_same_family", "strict_heterogeneous"])
     .default("warn_same_family"),
   zeroMcpDefault: z.boolean().default(true),
-  timeoutSec: z.number().int().min(10).max(900).default(180),
-  idleTimeoutSec: z.number().int().min(0).max(900).optional(),
+  timeoutSec: z.number().int().min(10).max(1800).default(180),
+  idleTimeoutSec: z.number().int().min(0).max(1800).optional(),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
   mcps: z.array(z.string().min(1)).default([]),
@@ -302,6 +316,26 @@ export const VisualEvidenceImageSchema = z.object({
 });
 export type VisualEvidenceImage = z.infer<typeof VisualEvidenceImageSchema>;
 
+export const PlatformOpenFindingSchema = z.object({
+  findingId: z.string().trim().min(1).max(80),
+  targetId: z.string().trim().min(1).max(120),
+  severity: z.enum(["blocking", "partial", "suggestion"]).default("blocking"),
+  category: z.string().trim().min(1).max(64).default("style_fidelity"),
+  message: z.string().trim().min(1).max(600),
+  round: z.number().int().min(1),
+  source: z.enum(["issue", "finding", "caller"]).default("issue"),
+  evidenceRef: z.string().trim().min(1).max(240).optional(),
+});
+export type PlatformOpenFinding = z.infer<typeof PlatformOpenFindingSchema>;
+
+export const PlatformFindingResolutionSchema = z.object({
+  findingId: z.string().trim().min(1).max(80),
+  status: z.enum(["resolved", "still_open", "waived"]),
+  evidenceRef: z.string().trim().min(1).max(240).optional(),
+  note: z.string().trim().min(1).max(400).optional(),
+});
+export type PlatformFindingResolution = z.infer<typeof PlatformFindingResolutionSchema>;
+
 export const PlatformVisualEvidenceBundleSchema = z.object({
   domain: PlatformExpertDomainSchema,
   projectId: EntityIdSchema,
@@ -313,7 +347,8 @@ export const PlatformVisualEvidenceBundleSchema = z.object({
   qcPassed: z.boolean().optional(),
   graphicalSessionAvailable: z.boolean().optional(),
   styleFidelityChecks: z.array(z.string().min(1).max(240)).max(16).default([]),
-  previousIssues: z.array(z.string().min(1).max(300)).max(24).default([]),
+  previousIssues: z.array(z.string().min(1).max(600)).max(24).default([]),
+  openFindings: z.array(PlatformOpenFindingSchema).max(32).optional(),
   notes: z.string().max(1200).optional(),
 });
 export type PlatformVisualEvidenceBundle = z.infer<typeof PlatformVisualEvidenceBundleSchema>;
@@ -333,8 +368,8 @@ export const PlatformVisualReviewIssueSchema = z.object({
     "graphics_unavailable",
     "other",
   ]),
-  message: z.string().min(1).max(320),
-  suggestedFix: z.string().min(1).max(320),
+  message: z.string().min(1).max(2000),
+  suggestedFix: z.string().min(1).max(2000),
 });
 export type PlatformVisualReviewIssue = z.infer<typeof PlatformVisualReviewIssueSchema>;
 
@@ -390,9 +425,11 @@ export const PlatformVisualReviewReportSchema = z.object({
   modelingScorecard: PlatformModelingScorecardSchema.optional(),
   imageScorecard: PlatformImageScorecardSchema.optional(),
   gameScorecard: PlatformGameScorecardSchema.optional(),
-  summary: z.string().min(1).max(800),
+  summary: z.string().min(1).max(2000),
   styleFidelityFindings: z.array(z.string().min(1).max(280)).max(16).default([]),
   issues: z.array(PlatformVisualReviewIssueSchema).default([]),
+  findingResolutions: z.array(PlatformFindingResolutionSchema).max(32).optional(),
+  domainAssessment: z.record(z.string(), z.unknown()).optional(),
   affectedTargetIds: z.array(z.string().min(1).max(120)).default([]),
   evidenceImagePaths: z.array(z.string().min(1).max(600)).default([]),
   createdAt: z.string(),

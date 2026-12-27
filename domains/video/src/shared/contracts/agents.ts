@@ -194,8 +194,8 @@ export const VisualReviewIssueSchema = z.object({
   shotId: z.string().min(1),
   severity: z.enum(["blocking", "suggestion"]),
   category: z.enum(["layout", "legibility", "timing", "brand", "content", "other"]),
-  message: z.string().min(1).max(300),
-  suggestedFix: z.string().min(1).max(300),
+  message: z.string().min(1).max(2000),
+  suggestedFix: z.string().min(1).max(2000),
 });
 export type VisualReviewIssue = z.infer<typeof VisualReviewIssueSchema>;
 
@@ -220,7 +220,7 @@ export const VisualReviewReportSchema = z.object({
   multimodalVerified: z.boolean().optional(),
   evidencePaths: z.array(z.string().min(1)).optional(),
   aestheticScorecard: AestheticScorecardSchema.optional(),
-  summary: z.string().min(1).max(600),
+  summary: z.string().min(1).max(2000),
   issues: z.array(VisualReviewIssueSchema),
   affectedShotIds: z.array(z.string()),
   createdAt: z.string(),

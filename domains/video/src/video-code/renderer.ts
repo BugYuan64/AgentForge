@@ -310,6 +310,7 @@ export interface PreviewSheetOptions {
   force?: boolean;
   browserExecutablePath?: string;
   repoRoot?: string;
+  cancelSignal?: CancelSignal;
 }
 
 interface PreviewSheetTarget {
@@ -384,8 +385,10 @@ export function planPreviewSheetTargets(
 interface PreviewSheetResult {
   absolutePath: string;
   relativePath: string;
+  inputHash: string;
   width: number;
   height: number;
+  fps: number;
   columns: number;
   rows: number;
   tiles: PreviewSheetTarget[];
@@ -1102,10 +1105,10 @@ export function buildMuxAudioArgs(params: {
       `apad=whole_dur=${fmtNum(durationSec)}`,
       `atrim=duration=${fmtNum(durationSec)}`,
       useMusicPreserve
-        ? "alimiter=limit=0.89:attack=2:release=40[audio]"
+        ? "alimiter=limit=0.84:attack=2:release=40:level=disabled[audio]"
         : normalizeLoudness
           ? `${loudness}[audio]`
-          : "alimiter=limit=0.95[audio]",
+          : "alimiter=limit=0.92:level=disabled[audio]",
     ].join(",");
     if (mixLabels.length === 1) {
       filters.push(`${mixLabels[0]}${masterFilters}`);
@@ -1633,6 +1636,89 @@ export class VideoRenderer {
     return this.startRenderJob(projectId, "shot_preview", shotId, options);
   }
 
+  startPreviewSheetJob(projectId: string, options?: PreviewSheetOptions): RenderJob {
+    const now = new Date().toISOString();
+    const jobId = shortId("rjob");
+    const { cancelSignal, cancel } = makeCancelSignal();
+    const entry: ActiveRenderJobEntry = {
+      job: RenderJobSchema.parse({
+        jobId,
+        pid: process.pid,
+        projectId,
+        kind: "preview_sheet",
+        status: "queued",
+        phase: "queued",
+        progress: 0,
+        renderedFrames: 0,
+        totalFrames: 0,
+        startedAt: now,
+        updatedAt: now,
+      }),
+      cancel,
+      cancelled: false,
+      formatKey: "",
+    };
+    this.persistJob(entry.job);
+    this.jobs.set(jobId, entry);
+
+    void Promise.resolve()
+      .then(async () => {
+        if (entry.cancelled) return;
+        entry.job = {
+          ...entry.job,
+          status: "running",
+          phase: "rendering",
+          updatedAt: new Date().toISOString(),
+        };
+        this.persistJob(entry.job);
+        const result = await this.renderStoryboardPreviewSheet(projectId, {
+          ...options,
+          cancelSignal,
+        });
+        if (entry.cancelled) return;
+        const completedAt = new Date().toISOString();
+        entry.job = RenderJobSchema.parse({
+          ...entry.job,
+          status: "completed",
+          phase: "completed",
+          progress: 1,
+          renderedFrames: result.tiles.length,
+          totalFrames: result.tiles.length,
+          updatedAt: completedAt,
+          completedAt,
+          absolutePath: result.absolutePath,
+          artifact: {
+            kind: "preview_sheet",
+            renderId: shortId("render"),
+            relativePath: result.relativePath,
+            ...sha256File(result.absolutePath),
+            durationMs: result.durationMs,
+            cacheHit: result.cacheHit,
+            inputHash: result.inputHash,
+            width: result.width,
+            height: result.height,
+            fps: result.fps,
+            createdAt: completedAt,
+          },
+        });
+        this.persistJob(entry.job);
+      })
+      .catch((error: unknown) => {
+        if (entry.cancelled) return;
+        const completedAt = new Date().toISOString();
+        entry.job = {
+          ...entry.job,
+          status: "failed",
+          phase: "failed",
+          updatedAt: completedAt,
+          completedAt,
+          error: error instanceof Error ? error.message : String(error),
+        };
+        this.persistJob(entry.job);
+      });
+    return { ...entry.job };
+  }
+
   private get jobsDir(): string {
     return resolveContainedPath(this.workspace.dataRoot, "render-jobs");
   }
@@ -1928,14 +2014,29 @@ export class VideoRenderer {
     options?: RenderStillOptions,
   ): Promise<{ artifact: RenderArtifactRecord; absolutePath: string; frames: ShotStill[] }> {
     const project = this.workspace.loadProject(projectId);
-    const shot = project.storyboard.shots.find((item) => item.id === shotId);
+    const { storyboard } = project;
+    let shot = storyboard.shots.find((item) => item.id === shotId);
+    let frame = options?.frame;
+    let requestedFrames = options?.frames;
+    if (!shotId.trim() && frame !== undefined && storyboard.shots.length > 0) {
+      const globalFrame = Math.max(0, Math.round(frame));
+      const timeline = computeShotTimeline(storyboard);
+      const entry =
+        timeline.find(
+          ({ shot, startFrame }) =>
+            globalFrame >= startFrame && globalFrame < startFrame + shot.durationInFrames,
+        ) ?? timeline[timeline.length - 1]!;
+      shot = entry.shot;
+      frame = Math.max(0, Math.min(shot.durationInFrames - 1, globalFrame - entry.startFrame));
+      requestedFrames = undefined;
+    }
     if (!shot) throw new Error(`Shot ${shotId} does not exist in project ${projectId}`);
     const scale = renderScale(options?.scale);
     const imageFormat = options?.imageFormat ?? "png";
     const stillFormat = imageFormat === "webp" ? "png" : imageFormat;
     const transparent = options?.transparent && stillFormat === "png" ? true : undefined;
     const midpoint = Math.floor(shot.durationInFrames / 2);
-    const requested = options?.frames?.length ? options.frames : [options?.frame ?? midpoint];
+    const requested = requestedFrames?.length ? requestedFrames : [frame ?? midpoint];
     const targets = new Set(
       requested.map((frame) =>
         Math.min(
@@ -2052,6 +2153,8 @@ export class VideoRenderer {
     projectId: string,
     options?: PreviewSheetOptions,
   ): Promise<PreviewSheetResult> {
+    const controller = new AbortController();
+    options?.cancelSignal?.(() => controller.abort());
     return withRenderLock(
       {
         lockName: "preview_render",
@@ -2059,14 +2162,16 @@ export class VideoRenderer {
         repoRoot: this.resolveRepoRoot(options),
         label: `preview_sheet:${projectId}:${options?.sampleMode ?? "mid"}`,
       },
-      () => this.renderStoryboardPreviewSheetUnlocked(projectId, options),
+      () => this.renderStoryboardPreviewSheetUnlocked(projectId, options, controller.signal),
     );
   }
 
   private async renderStoryboardPreviewSheetUnlocked(
     projectId: string,
-    options?: PreviewSheetOptions,
+    options: PreviewSheetOptions | undefined,
+    signal: AbortSignal,
   ): Promise<PreviewSheetResult> {
+    signal.throwIfAborted();
     const started = Date.now();
     const project = this.workspace.loadProject(projectId);
     const { storyboard } = project;
@@ -2124,8 +2229,10 @@ export class VideoRenderer {
     const result = (cacheHit: boolean): PreviewSheetResult => ({
       absolutePath,
       relativePath,
+      inputHash,
       width,
       height,
+      fps: storyboard.fps,
       columns,
       rows,
       tiles,
@@ -2175,6 +2282,7 @@ export class VideoRenderer {
         browser,
       );
       for (const [i, { globalFrame }] of tiles.entries()) {
+        signal.throwIfAborted();
         await renderStill({
           ...setup,
           frame: globalFrame,
@@ -2211,8 +2319,9 @@ export class VideoRenderer {
           "1",
           staged,
         ],
-        { cwd: tempDir, windowsHide: true },
+        { cwd: tempDir, windowsHide: true, signal },
       );
+      signal.throwIfAborted();
       if (this.workspace.computeLiveContentHash(projectId) !== contentHash) {
         throw new Error(`Project ${projectId} changed during rendering`);
       }
@@ -2945,6 +3054,7 @@ export class VideoRenderer {
           scale,
           chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
           codec,
+          ...(codec === "h264" && { crf: 14, jpegQuality: 96, pixelFormat: "yuv420p" }),
           ...(codec === "vp9" && { audioCodec: "opus" }),
           ...(codec === "vp9" && transparent && { imageFormat: "png", pixelFormat: "yuva420p" }),
           ...(codec === "prores" && { proResProfile: "4444", audioCodec: "pcm-16" }),

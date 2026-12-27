@@ -1,6 +1,13 @@
 import { interpolatePath } from "@remotion/paths";
-import { type CSSProperties, type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
-import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { type CSSProperties, type ReactNode, useId, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  AbsoluteFill,
+  Easing,
+  interpolate,
+  spring,
+  useCurrentFrame,
+  useVideoConfig,
+} from "remotion";
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -660,6 +667,10 @@ export interface ProceduralCamera2DProps {
   panX?: [number, number];
   panY?: [number, number];
   zoom?: [number, number];
+  zoomCurve?: "linear" | "exponential";
+  perspectivePx?: number;
+  tiltXDeg?: [number, number];
+  tiltYDeg?: [number, number];
   rotateDeg?: [number, number];
   focusX?: number;
   focusY?: number;
@@ -673,6 +684,10 @@ export function ProceduralCamera2D({
   panX = [0, 0],
   panY = [0, 0],
   zoom = [1, 1.06],
+  zoomCurve = "linear",
+  perspectivePx,
+  tiltXDeg,
+  tiltYDeg,
   rotateDeg = [0, 0],
   focusX = 50,
   focusY = 50,
@@ -692,19 +707,477 @@ export function ProceduralCamera2D({
   const shakeY = shakeAmplitude > 0 ? Math.cos(frame * 2.19) * shakeAmplitude * 0.75 : 0;
   const tx = panX[0] + (panX[1] - panX[0]) * t + shakeX;
   const ty = panY[0] + (panY[1] - panY[0]) * t + shakeY;
-  const sc = zoom[0] + (zoom[1] - zoom[0]) * t;
+  const sc =
+    zoomCurve === "exponential" && zoom[0] > 0 && zoom[1] > 0
+      ? zoom[0] * (zoom[1] / zoom[0]) ** t
+      : zoom[0] + (zoom[1] - zoom[0]) * t;
   const rot = rotateDeg[0] + (rotateDeg[1] - rotateDeg[0]) * t;
+  let perspectiveTransform = "";
+  if (perspectivePx !== undefined || tiltXDeg || tiltYDeg) {
+    const [startX, endX] = tiltXDeg ?? [0, 0];
+    const [startY, endY] = tiltYDeg ?? [0, 0];
+    const rx = startX + (endX - startX) * t;
+    const ry = startY + (endY - startY) * t;
+    perspectiveTransform = ` perspective(${perspectivePx ?? 1100}px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+  }
 
   return (
     <AbsoluteFill style={{ overflow: "hidden", ...style }}>
       <AbsoluteFill
         style={{
           transformOrigin: `${focusX}% ${focusY}%`,
-          transform: `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`,
+          transform: `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)${perspectiveTransform}`,
         }}
       >
         {children}
       </AbsoluteFill>
     </AbsoluteFill>
+  );
+}
+
+export type CinematicFramingKind =
+  | "window_interior"
+  | "moon_gate"
+  | "archway_portal"
+  | "foreground_foliage"
+  | "polaroid_card"
+  | "puddle_ripple_portal"
+  | "frame_within_frame";
+
+export interface CinematicFramingMaskProps {
+  kind: CinematicFramingKind;
+  color?: string;
+  accentColor?: string;
+  opacity?: number;
+  parallaxPx?: number;
+  insetPct?: number;
+  seed?: number;
+  style?: CSSProperties;
+  children?: ReactNode;
+}
+
+/** Foreground geometry in units of one percent of the composition height. */
+export function CinematicFramingMask({
+  kind,
+  color = "#17191c",
+  accentColor = kind === "polaroid_card" ? "#f1e4cf" : "#c2c9cc",
+  opacity = 1,
+  parallaxPx = 6,
+  insetPct = 9,
+  seed = 42,
+  style,
+  children,
+}: CinematicFramingMaskProps) {
+  const frame = useCurrentFrame();
+  const { width, height, durationInFrames } = useVideoConfig();
+  const apertureId = useId();
+  const progress = clamp01(frame / Math.max(1, durationInFrames - 1));
+  const sway = (Math.sin(progress * Math.PI * 2) * parallaxPx * 100) / height;
+  const halfWidth = (50 * width) / height;
+  const inset = Math.max(2, Math.min(32, insetPct));
+  const x = halfWidth * (1 - inset / 50);
+  const y = 50 - inset;
+  const extent = 2 * (halfWidth + 50) + Math.abs(sway);
+  const outerPath = `M${-extent} ${-extent} H${extent} V${extent} H${-extent} Z`;
+  let aperture = "";
+  let detail: ReactNode;
+
+  switch (kind) {
+    case "window_interior": {
+      aperture = `M${-x} ${-y} H${x} V${y - 4} H${-x} Z`;
+      detail = (
+        <g clipPath={`url(#${apertureId})`}>
+          <path
+            d={`M${-x * 0.23} ${-y} L${-x * 0.17} ${y} H${-x * 0.08} L${-x * 0.14} ${-y} Z`}
+            fill={accentColor}
+            opacity={0.1}
+          />
+          <path
+            d={`M${-x * 0.55} ${-y} l-2 10 M${x * 0.24} ${-y * 0.8} l-3 14 M${x * 0.65} ${y * 0.1} l-2 9`}
+            stroke={accentColor}
+            opacity={0.22}
+            strokeWidth={0.3}
+          />
+          <path d={`M0 ${-y} V${y} M${-x} ${-y * 0.55} H${x}`} stroke={color} strokeWidth={2.2} />
+          <path d={`M${-x} ${y - 4.5} H${x}`} stroke={accentColor} opacity={0.45} />
+        </g>
+      );
+      break;
+    }
+    case "moon_gate": {
+      const radius = Math.min(x, y);
+      aperture = `M${-radius} 0 a${radius} ${radius} 0 1 0 ${2 * radius} 0 a${radius} ${radius} 0 1 0 ${-2 * radius} 0 Z`;
+      detail = (
+        <circle
+          cy={0}
+          r={radius + 1.6}
+          fill="none"
+          stroke={accentColor}
+          strokeWidth={0.25}
+          opacity={0.45}
+        />
+      );
+      break;
+    }
+    case "archway_portal": {
+      const arch = (side: number, top: number, bottom: number) =>
+        `M${-side} ${bottom} V${-top * 0.1} Q${-side} ${-top * 0.66} 0 ${-top} Q${side} ${-top * 0.66} ${side} ${-top * 0.1} V${bottom} Z`;
+      const side = Math.min(x, y * 1.35);
+      aperture = arch(side, y, y + 3);
+      detail = (
+        <g fill="none" stroke={accentColor} opacity={0.4}>
+          <path d={arch(side + 2, y + 2, y + 6)} strokeWidth={0.45} />
+          <path
+            d={`M0 ${-y - 2} v-3 M${-side - 2} 0 h-4 M${side + 2} 0 h4 M${-side - 2} ${y / 2} h-4 M${side + 2} ${y / 2} h4`}
+            strokeWidth={0.55}
+          />
+        </g>
+      );
+      break;
+    }
+    case "foreground_foliage": {
+      const random = mulberry32(seed);
+      detail = [1, -1].map((side) => (
+        <g key={side} transform={`translate(${-side * halfWidth} -50) scale(${side} 1)`}>
+          <path d="M-5 39 Q8 23 34 2 Q22 21 -5 44 Z" fill={color} />
+          {Array.from({ length: 16 }, (_, index) => {
+            const leafX = index * 2;
+            const leafY = 34 - index * 1.9;
+            const angle = (index % 2 === 0 ? -80 : 24) + random() * 46;
+            const length = 5 + random() * 12;
+            return (
+              <path
+                key={leafX}
+                d={`M0 0 Q${length * 0.35} -5 ${length} 0 Q${length * 0.48} 5 0 0 Z`}
+                transform={`translate(${leafX} ${leafY}) rotate(${angle})`}
+                fill={color}
+                stroke={accentColor}
+                strokeOpacity={0.16}
+                strokeWidth={0.2}
+              />
+            );
+          })}
+        </g>
+      ));
+      break;
+    }
+    case "polaroid_card": {
+      const photoX = Math.min(x * 0.86, y * 1.12);
+      const photoY = y * 0.76;
+      aperture = `M${-photoX} ${-photoY - 3} H${photoX} V${photoY - 3} H${-photoX} Z`;
+      detail = (
+        <path
+          d={`M${-photoX - 3} ${-photoY - 6} H${photoX + 3} V${photoY + 5} H${-photoX - 3} Z ${aperture}`}
+          fill={accentColor}
+          fillRule="evenodd"
+        />
+      );
+      break;
+    }
+    case "puddle_ripple_portal": {
+      const poolX = Math.min(x, y * 2.4);
+      const poolY = y * 0.64;
+      aperture = `M${-poolX} 3 C${-poolX * 0.94} ${-poolY * 1.2} ${-poolX * 0.3} ${-poolY * 0.55} 0 ${-poolY} S${poolX * 1.05} ${-poolY * 0.75} ${poolX} 3 S${poolX * 0.18} ${poolY * 1.35} 0 ${poolY} S${-poolX * 1.08} ${poolY * 0.8} ${-poolX} 3 Z`;
+      detail = (
+        <g clipPath={`url(#${apertureId})`} fill="none" stroke={accentColor}>
+          {[0, 0.25, 0.5, 0.75].map((offset) => {
+            const phase = (progress + offset) % 1;
+            return (
+              <ellipse
+                key={offset}
+                rx={poolX * (0.12 + phase)}
+                ry={poolY * (0.12 + phase)}
+                opacity={Math.sin(phase * Math.PI) * 0.43}
+                strokeWidth={0.42}
+              />
+            );
+          })}
+        </g>
+      );
+      break;
+    }
+    case "frame_within_frame": {
+      aperture = `M${-x} ${-y} H${x} V${y} H${-x} Z`;
+      detail = (
+        <g fill="none" stroke={accentColor} opacity={0.5}>
+          <rect x={-x - 1.5} y={-y - 1.5} width={2 * x + 3} height={2 * y + 3} strokeWidth={0.28} />
+          <path
+            d={`M${-x + 4} ${-y - 3} h-7 v7 M${x - 4} ${-y - 3} h7 v7 M${-x + 4} ${y + 3} h-7 v-7 M${x - 4} ${y + 3} h7 v-7`}
+            strokeWidth={0.65}
+          />
+        </g>
+      );
+      break;
+    }
+  }
+
+  return (
+    <AbsoluteFill style={{ overflow: "hidden", ...style }}>
+      {children}
+      <svg
+        aria-hidden="true"
+        viewBox={`${-halfWidth} -50 ${halfWidth * 2} 100`}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          pointerEvents: "none",
+        }}
+      >
+        <g
+          opacity={clamp01(opacity)}
+          transform={`translate(${sway} 0) rotate(${kind === "polaroid_card" ? -5 + sway * 0.2 : 0})`}
+        >
+          {aperture && (
+            <>
+              <defs>
+                <clipPath id={apertureId}>
+                  <path d={aperture} />
+                </clipPath>
+              </defs>
+              <path
+                d={`${outerPath} ${aperture}`}
+                fill={color}
+                fillRule="evenodd"
+                opacity={kind === "polaroid_card" ? 0.85 : 1}
+              />
+              {kind !== "polaroid_card" && (
+                <path d={aperture} fill="none" stroke={accentColor} strokeWidth={0.65} />
+              )}
+            </>
+          )}
+          {detail}
+        </g>
+      </svg>
+    </AbsoluteFill>
+  );
+}
+
+export type DiegeticStoryHudKind =
+  | "gauge"
+  | "counter"
+  | "choice_box"
+  | "status_badge"
+  | "speech_box";
+
+export type DiegeticStoryHudVariant =
+  | "pixel_rpg"
+  | "editorial_minimal"
+  | "cinema_hud"
+  | "handwritten_note";
+
+export interface DiegeticStoryHudProps {
+  kind: DiegeticStoryHudKind;
+  variant?: DiegeticStoryHudVariant;
+  label?: string;
+  value?: number;
+  fromValue?: number;
+  toValue?: number;
+  unit?: string;
+  options?: readonly string[];
+  selectedIndex?: number;
+  text?: string;
+  position?: "top_left" | "top_right" | "bottom_left" | "bottom_right" | "top_center" | "center";
+  startFrame?: number;
+  endFrame?: number;
+  bgColor?: string;
+  borderColor?: string;
+  textColor?: string;
+  accentColor?: string;
+  fontFamily?: string;
+  style?: CSSProperties;
+}
+
+const hudPositions: Record<NonNullable<DiegeticStoryHudProps["position"]>, CSSProperties> = {
+  top_left: { top: "6%", left: "5%" },
+  top_right: { top: "6%", right: "5%" },
+  bottom_left: { bottom: "6%", left: "5%" },
+  bottom_right: { bottom: "6%", right: "5%" },
+  top_center: { top: "6%", left: "50%", translate: "-50% 0" },
+  center: { top: "50%", left: "50%", translate: "-50% -50%" },
+};
+
+const hudVariants: Record<DiegeticStoryHudVariant, CSSProperties> = {
+  editorial_minimal: { fontFamily: "system-ui, sans-serif", borderRadius: 8 },
+  cinema_hud: { fontFamily: "monospace", borderRadius: 2, letterSpacing: "0.07em" },
+  handwritten_note: { fontFamily: "cursive", borderRadius: 3, rotate: "-2deg" },
+  pixel_rpg: { fontFamily: "monospace", borderWidth: 3, borderStyle: "double" },
+};
+
+/** Palette-driven story overlay. Gauge values are normalized, and counters use raw units. */
+export function DiegeticStoryHud({
+  kind,
+  variant = "editorial_minimal",
+  label,
+  value,
+  fromValue,
+  toValue,
+  unit,
+  options = [],
+  selectedIndex = 0,
+  text,
+  position = "bottom_left",
+  startFrame = 0,
+  endFrame,
+  bgColor = "rgba(16, 16, 16, 0.88)",
+  borderColor = "rgba(255, 255, 255, 0.42)",
+  textColor = "#f5f5f5",
+  accentColor = textColor,
+  fontFamily,
+  style,
+}: DiegeticStoryHudProps) {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const elapsed = frame - startFrame;
+  if (elapsed < 0 || (endFrame !== undefined && frame > endFrame)) return null;
+
+  const entry = spring({ frame: elapsed, fps, config: { damping: 17, stiffness: 190 } });
+  const fadeFrames = Math.max(1, Math.min(fps * 0.18, ((endFrame ?? Infinity) - startFrame) / 3));
+  const fadeIn = clamp01((elapsed + 1) / fadeFrames);
+  const fadeOut = endFrame === undefined ? 1 : clamp01((endFrame - frame + 1) / fadeFrames);
+  const valueFrames = Math.max(1, Math.min(fps * 0.7, (endFrame ?? Infinity) - startFrame));
+  const target = toValue ?? value ?? fromValue ?? 0;
+  const initial = fromValue ?? value ?? (toValue === undefined ? target : 0);
+  const current = interpolate(elapsed, [0, valueFrames], [initial, target], {
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
+  const size = Math.max(12, Math.min(width, height) * 0.024);
+  let content: ReactNode;
+
+  switch (kind) {
+    case "gauge": {
+      const fill = clamp01(current);
+      content = (
+        <>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: "1em" }}>
+            {label && <span>{label}</span>}
+            <span style={{ fontVariantNumeric: "tabular-nums" }}>
+              {Math.round(fill * 100)}
+              {unit ?? "%"}
+            </span>
+          </div>
+          <div style={{ width: "100%", height: "0.35em", background: borderColor }}>
+            <div style={{ width: `${fill * 100}%`, height: "100%", background: accentColor }} />
+          </div>
+        </>
+      );
+      break;
+    }
+    case "counter":
+      content = (
+        <>
+          {label && <div>{label}</div>}
+          <strong
+            style={{ color: accentColor, fontSize: "1.5em", fontVariantNumeric: "tabular-nums" }}
+          >
+            {Math.round(current)}
+            {unit && ` ${unit}`}
+          </strong>
+        </>
+      );
+      break;
+    case "choice_box": {
+      const cursorVisible = Math.floor(elapsed / Math.max(1, fps * 0.32)) % 2 === 0;
+      content = (
+        <>
+          {label && <strong>{label}</strong>}
+          {options.map((option, index) => {
+            const selected = index === selectedIndex;
+            return (
+              <div
+                key={`${index}:${option}`}
+                style={{
+                  display: "flex",
+                  gap: "0.45em",
+                  color: selected ? accentColor : textColor,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: "1em",
+                    flexShrink: 0,
+                    opacity: selected && cursorVisible ? 1 : 0,
+                  }}
+                >
+                  ▸
+                </span>
+                <span>{option}</span>
+              </div>
+            );
+          })}
+        </>
+      );
+      break;
+    }
+    case "status_badge":
+      content = (
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5em" }}>
+          <span
+            aria-hidden="true"
+            style={{
+              width: "0.45em",
+              height: "0.45em",
+              flexShrink: 0,
+              background: accentColor,
+              borderRadius: "50%",
+            }}
+          />
+          {label && <strong>{label}</strong>}
+          {text && <span>{text}</span>}
+        </div>
+      );
+      break;
+    case "speech_box": {
+      const speech = text ?? "";
+      const words = Array.from(speech.matchAll(/\S+/g));
+      const revealFrames = Math.max(
+        1,
+        Math.min((words.length - 1) * fps * 0.12, (endFrame ?? Infinity) - startFrame),
+      );
+      const wordIndex = Math.floor(clamp01(elapsed / revealFrames) * Math.max(0, words.length - 1));
+      const word = words[wordIndex];
+      const visibleLength = word ? word.index + word[0].length : speech.length;
+      content = (
+        <>
+          {label && <strong style={{ color: accentColor }}>{label}</strong>}
+          <div style={{ whiteSpace: "pre-wrap" }}>
+            {speech.slice(0, visibleLength)}
+            <span style={{ visibility: "hidden" }}>{speech.slice(visibleLength)}</span>
+          </div>
+        </>
+      );
+      break;
+    }
+  }
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        ...hudPositions[position],
+        display: "grid",
+        gap: "0.35em",
+        minWidth: kind === "gauge" ? "10em" : undefined,
+        maxWidth: "60%",
+        boxSizing: "border-box",
+        overflowWrap: "anywhere",
+        padding: "0.55em 0.8em",
+        fontSize: size,
+        lineHeight: 1.3,
+        background: bgColor,
+        color: textColor,
+        border: `1px solid ${borderColor}`,
+        ...hudVariants[variant],
+        fontFamily: fontFamily ?? hudVariants[variant].fontFamily,
+        transform: `translateY(${(1 - entry) * size * 0.45}px) scale(${0.92 + entry * 0.08})`,
+        opacity: fadeIn * fadeOut,
+        ...style,
+      }}
+    >
+      {content}
+    </div>
   );
 }

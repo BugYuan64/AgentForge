@@ -4,14 +4,14 @@ import type {
   ResourceProvider,
   ResourceSet,
 } from "../../../platform/contracts/index.js";
-import {
-  allImageProviders,
-  REFERENCE_PROTOCOL_VERSION,
-} from "../../../platform/contracts/pluginRegistry.js";
+import { allImageProviders } from "../../../platform/contracts/pluginRegistry.js";
 import {
   buildResourceProviderFromMeta,
   buildResourceSetFromProviders,
 } from "../../../platform/plugins/capabilityProvider.js";
+import { buildCardInputFromImageProvider } from "../../../platform/resources/resourceCard.js";
+import { buildDefaultImageProviders } from "../../../resources/src/catalogDefaults.js";
+import { resolveProviderMaxLongEdge } from "../../../resources/src/imageProviders/resolution.js";
 
 export const IMAGE_RESOURCE_SET_IDS = {
   generate: "image.generate",
@@ -22,27 +22,25 @@ export const IMAGE_RESOURCE_SET_IDS = {
   verifyQc: "image.verify_qc",
 } as const;
 
-const DEFAULT_IMAGE_PROVIDERS: DiffusionProviderPlugin[] = [
-  {
-    id: "external-brain-image-gen",
-    name: "External Brain Built-in Image Model (Default)",
-    kind: "external_brain_agent",
-    enabled: true,
-    isDefault: true,
-    optional: true,
-    protocolVersion: REFERENCE_PROTOCOL_VERSION,
-    mediaKinds: ["image"],
-    args: [],
-    env: {},
-    timeoutSec: 120,
-    notes:
-      "Delegates image generation to external Brain and imports via image_generate(action='import').",
-  },
-];
+const DEFAULT_IMAGE_PROVIDERS: DiffusionProviderPlugin[] = buildDefaultImageProviders()
+  .filter((entry) => entry.mediaKinds.includes("image"))
+  .map((entry) =>
+    entry.kind === "external_brain_agent"
+      ? {
+          ...entry,
+          // Image Studio gives this shared provider its own timeout and media scope.
+          mediaKinds: ["image"],
+          timeoutSec: 120,
+          notes:
+            "Delegates image generation to external Brain and imports via image_generate(action='import').",
+        }
+      : entry,
+  );
 
 export function imageGenerateResourceSet(config?: PluginRegistryConfig): ResourceSet {
   const entries = config ? allImageProviders(config) : DEFAULT_IMAGE_PROVIDERS;
   const providers: ResourceProvider[] = entries.map((entry, index) => {
+    const card = buildCardInputFromImageProvider(entry);
     const requiredTools =
       entry.kind === "external_brain_agent" || entry.kind === "external_agent_import"
         ? []
@@ -66,6 +64,11 @@ export function imageGenerateResourceSet(config?: PluginRegistryConfig): Resourc
         estimatedCost: entry.kind === "mcp_tool" ? "medium" : "low",
         toolId: entry.id,
         notes: entry.notes,
+        setupHint: card.setupHint,
+        quickCapabilities: {
+          ...card.quickCapabilities,
+          maxLongEdge: resolveProviderMaxLongEdge(entry),
+        },
       },
       entry.enabled,
     );

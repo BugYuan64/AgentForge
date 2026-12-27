@@ -298,6 +298,7 @@ describe("Image Studio Lifecycle & Capability Closure (Phases 1-3)", () => {
           arguments: {
             action: "generate",
             projectId: "lc-proj",
+            providerId: "external-brain-image-gen",
             prompt: "Vibrant neo-pop 3:4 fisheye manga portrait",
             role: "hero_keyframe",
             seed: 77,
@@ -317,6 +318,7 @@ describe("Image Studio Lifecycle & Capability Closure (Phases 1-3)", () => {
           arguments: {
             action: "generate",
             projectId: "lc-proj",
+            providerId: "external-brain-image-gen",
             prompt: "Draft to cancel",
           },
         }),
@@ -484,9 +486,15 @@ describe("Image Studio Lifecycle & Capability Closure (Phases 1-3)", () => {
             action: "submit_review",
             projectId: "lc-proj",
             assetId: "hero-01",
-            verdict: "passed",
+            verdict: "approve",
             summary: "10/10 visual acceptance",
-            scores: { aesthetic: 10, legibility: 10 },
+            imageScorecard: {
+              framingAspect: 10,
+              typographyAccuracy: 10,
+              materialLighting: 10,
+              seriesContinuity: 10,
+              cutoutCleanliness: 10,
+            },
           },
         }),
       );
@@ -537,7 +545,7 @@ describe("Image Studio Lifecycle & Capability Closure (Phases 1-3)", () => {
           arguments: { action: "show_report", projectId: "lc-proj" },
         }),
       );
-      expect(shownReport.data.report.latestReviewVerdict).toBe("passed");
+      expect(shownReport.data.report.latestReviewVerdict).toBe("approve");
 
       const dryCleanup = parseToolJson(
         await client.callTool({

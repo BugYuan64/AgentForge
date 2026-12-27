@@ -2448,7 +2448,10 @@ export function extractAudioStructureFromSamples(
   };
 }
 
-function measureTrackIntegratedLufs(audioPath: string): number | undefined {
+function measureTrackLoudnessStats(audioPath: string): {
+  integratedLufs?: number;
+  truePeakDbtp?: number;
+} {
   try {
     const result = spawnSync(
       resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
@@ -2458,7 +2461,7 @@ function measureTrackIntegratedLufs(audioPath: string): number | undefined {
         "-i",
         audioPath,
         "-af",
-        "ebur128=framelog=quiet",
+        "ebur128=peak=true:framelog=quiet",
         "-f",
         "null",
         "-",
@@ -2473,12 +2476,19 @@ function measureTrackIntegratedLufs(audioPath: string): number | undefined {
     );
     const stderr = typeof result.stderr === "string" ? result.stderr : "";
     const summaryStart = stderr.lastIndexOf("Summary:");
-    if (summaryStart < 0) return undefined;
-    const match = /I:\s*([-+\d.]+)\s*LUFS/.exec(stderr.slice(summaryStart));
-    const val = match ? Number(match[1]) : Number.NaN;
-    return Number.isFinite(val) && val > -70 ? Math.round(val * 10) / 10 : undefined;
+    if (summaryStart < 0) return {};
+    const summary = stderr.slice(summaryStart);
+    const integratedLufs = Number(/I:\s*([-+\d.]+)\s*LUFS/.exec(summary)?.[1]);
+    const truePeakDbtp = Number(/Peak:\s*([-+\d.]+)\s*dBFS/.exec(summary)?.[1]);
+    return {
+      integratedLufs:
+        Number.isFinite(integratedLufs) && integratedLufs > -70
+          ? Math.round(integratedLufs * 10) / 10
+          : undefined,
+      truePeakDbtp: Number.isFinite(truePeakDbtp) ? truePeakDbtp : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -2495,12 +2505,18 @@ function measureTrackIntegratedLufs(audioPath: string): number | undefined {
 export function computeRecommendedMusicVolume(
   integratedLufs: number | undefined,
   targetLufs = -13.8,
+  truePeakDbtp?: number,
 ): number {
-  if (integratedLufs === undefined || !Number.isFinite(integratedLufs)) {
-    return 0.65;
+  const lufsGain =
+    integratedLufs !== undefined && Number.isFinite(integratedLufs)
+      ? 10 ** ((targetLufs - integratedLufs) / 20)
+      : 0.65;
+  let gain = lufsGain;
+  if (truePeakDbtp !== undefined && Number.isFinite(truePeakDbtp)) {
+    const peakSafeGain = 10 ** ((-1.2 - truePeakDbtp) / 20);
+    gain = Math.min(lufsGain, peakSafeGain);
   }
-  const linear = 10 ** ((targetLufs - integratedLufs) / 20);
-  const clamped = Math.max(0.35, Math.min(1, linear));
+  const clamped = Math.max(0.35, Math.min(1, gain));
   return Math.round(clamped * 100) / 100;
 }
 
@@ -2529,12 +2545,17 @@ export function analyzeAudioTrack(
   const tempo = estimateTempoFromSamples(samples, ANALYSIS_SAMPLE_RATE, fps, sensitivity);
   const structure = extractAudioStructureFromSamples(samples, ANALYSIS_SAMPLE_RATE, fps, tempo);
   const silenceRanges = detectSilenceRanges(audioPath, fps, durationSec);
-  const integratedLufs = measureTrackIntegratedLufs(audioPath) ?? structure.estimatedRmsLufs;
+  const { integratedLufs: measuredLufs, truePeakDbtp } = measureTrackLoudnessStats(audioPath);
+  const integratedLufs = measuredLufs ?? structure.estimatedRmsLufs;
   const audioMasteringRecommendation: "broadcast_lufs14" | "music_preserve" =
     integratedLufs !== undefined && integratedLufs >= -12.5 && integratedLufs <= -6.0
       ? "music_preserve"
       : "broadcast_lufs14";
-  const recommendedBackgroundVolume = computeRecommendedMusicVolume(integratedLufs);
+  const recommendedBackgroundVolume = computeRecommendedMusicVolume(
+    integratedLufs,
+    undefined,
+    truePeakDbtp,
+  );
 
   const safeAssetId = sanitizeAssetFileStem(assetId);
   const analysisRelativePath = `audio-analysis/${safeAssetId}.json`;
@@ -2555,6 +2576,7 @@ export function analyzeAudioTrack(
       ? { frameEnergyEnvelope: structure.frameEnergyEnvelope }
       : {}),
     ...(integratedLufs !== undefined ? { integratedLufs } : {}),
+    ...(truePeakDbtp !== undefined ? { truePeakDbtp } : {}),
     audioMasteringRecommendation,
     recommendedBackgroundVolume,
     silenceRanges,

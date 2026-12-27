@@ -23,7 +23,9 @@ export const ResourceProviderSchema = z.object({
   priority: z.number().int().min(0).max(1000).default(100),
   estimatedCost: ResourceProviderCostSchema.default("medium"),
   enabled: z.boolean().default(true),
-  notes: z.string().max(300).default(""),
+  notes: z.string().max(600).default(""),
+  setupHint: z.string().max(400).optional(),
+  quickCapabilities: z.record(z.string(), z.unknown()).optional(),
 });
 export type ResourceProvider = z.infer<typeof ResourceProviderSchema>;
 

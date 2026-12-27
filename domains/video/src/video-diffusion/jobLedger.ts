@@ -32,6 +32,12 @@ export const DiffusionVerifySummarySchema = z.object({
   warnings: z.array(z.string()),
   jitterAlert: z.boolean().optional(),
   flickerAlert: z.boolean().optional(),
+  resolutionDowngraded: z.boolean().optional(),
+  frozenFrameAlert: z.boolean().optional(),
+  anchorDropped: z.boolean().optional(),
+  blankFrames: z.boolean().optional(),
+  corruptClip: z.boolean().optional(),
+  retryable: z.boolean().optional(),
   stripPath: z.string().optional(),
   clipSha256: z
     .string()
@@ -92,6 +98,8 @@ export const DiffusionJobRecordSchema = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
   submittedAtMs: z.number().int().nonnegative().optional(),
+  generationFinishedAt: z.string().optional(),
+  verifiedAt: z.string().optional(),
   writebackContext: DiffusionWritebackContextSchema.optional(),
   defaultsWriteback: DiffusionDefaultsWritebackResultSchema.optional(),
   sourceDraftJobId: z.string().optional(),

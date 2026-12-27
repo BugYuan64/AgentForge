@@ -71,10 +71,15 @@ export const RegistryExecutorDefinitionSchema = z.object({
   effort: RegistryExecutorEffortSchema.optional(),
   tier: RegistryExecutorTierSchema.default("balanced"),
   /** @deprecated Concurrency belongs to roles (`roles.*`), not underlying executor resources (unlimited when omitted). */
-  maxConcurrency: z.number().int().min(1).max(64).optional(),
+  maxConcurrency: z.number().int().min(1).optional(),
   capabilities: z.array(z.string().min(1)).default([]),
   recommendedRoles: z.array(WorkerRoleIdSchema).default([]),
-  notes: z.string().max(240).default(""),
+  purpose: z.string().max(240).optional(),
+  whenToUse: z.string().max(320).optional(),
+  notFor: z.array(z.string().min(1).max(160)).max(8).optional(),
+  caveats: z.array(z.string().min(1).max(240)).max(8).optional(),
+  setupHint: z.string().max(400).optional(),
+  notes: z.string().max(400).default(""),
 });
 export type RegistryExecutorDefinition = z.infer<typeof RegistryExecutorDefinitionSchema>;
 
@@ -89,11 +94,11 @@ export const RegistryRoleBindingSchema = z.object({
   candidates: z.array(PlatformExpertSlotCandidateSchema).optional(),
   /** Last-used adapter selection recorded on the role interface (default for next run). */
   lastUsed: RoleAdapterSelectionSchema.optional(),
-  maxConcurrency: z.number().int().min(1).max(64).optional(),
+  maxConcurrency: z.number().int().min(1).optional(),
   requiresMultimodal: z.boolean().optional(),
   heterogeneousPolicy: z.enum(["warn_same_family", "strict_heterogeneous"]).optional(),
-  timeoutSec: z.number().int().min(10).max(900).default(180),
-  idleTimeoutSec: z.number().int().min(0).max(900).optional(),
+  timeoutSec: z.number().int().min(10).max(1800).default(180),
+  idleTimeoutSec: z.number().int().min(0).max(1800).optional(),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
   mcps: z.array(z.string().min(1)).default([]),
@@ -107,6 +112,8 @@ export const ExternalBrainPluginSchema = z.object({
   enabled: z.boolean().default(true),
   preferred: z.boolean().default(false),
   hostHint: z.string().max(120).default("antigravity / claude-code / codex / cursor"),
+  purpose: z.string().max(240).optional(),
+  setupHint: z.string().max(400).optional(),
   notes: z.string().max(400).default(""),
 });
 export type ExternalBrainPlugin = z.infer<typeof ExternalBrainPluginSchema>;
@@ -122,6 +129,33 @@ export const DiffusionProviderKindSchema = z.enum([
   "http_protocol",
 ]);
 export type DiffusionProviderKind = z.infer<typeof DiffusionProviderKindSchema>;
+
+export const ImageResolutionTierSchema = z.enum(["1K", "2K", "4K"]);
+export type ImageResolutionTier = z.infer<typeof ImageResolutionTierSchema>;
+
+export const ImageGenerationStageSchema = z.enum(["draft", "final"]);
+export type ImageGenerationStage = z.infer<typeof ImageGenerationStageSchema>;
+
+export const ImageQualitySchema = z.enum(["standard", "high"]);
+export type ImageQuality = z.infer<typeof ImageQualitySchema>;
+
+export const ImageReferenceModeSchema = z.enum([
+  "none",
+  "single_edit",
+  "multi_attachment",
+  "mcp_template",
+  "delegated",
+]);
+export type ImageReferenceMode = z.infer<typeof ImageReferenceModeSchema>;
+
+export const ImageResolutionProfileSchema = z.object({
+  tier: ImageResolutionTierSchema,
+  aspect: z.string().min(1).max(16),
+  width: z.number().int().positive().max(16384),
+  height: z.number().int().positive().max(16384),
+  format: z.enum(["png", "webp", "jpeg"]).optional(),
+});
+export type ImageResolutionProfile = z.infer<typeof ImageResolutionProfileSchema>;
 
 export const DiffusionProviderPluginSchema = z.object({
   id: z.string().min(1).max(64),
@@ -150,7 +184,25 @@ export const DiffusionProviderPluginSchema = z.object({
   defaultModel: z.string().max(120).optional(),
   endpointUrl: z.string().optional(),
   timeoutSec: z.number().int().min(5).max(600).default(120),
+  resolutionProfiles: z.array(ImageResolutionProfileSchema).max(32).optional(),
+  maxLongEdge: z.number().int().positive().max(16384).optional(),
+  defaultDraftTier: ImageResolutionTierSchema.optional(),
+  defaultFinalTier: ImageResolutionTierSchema.optional(),
+  defaultDraftResolution: z.string().max(32).optional(),
+  defaultFinalResolution: z.string().max(32).optional(),
+  outputFormats: z
+    .array(z.enum(["png", "webp", "jpeg"]))
+    .max(6)
+    .optional(),
+  supportsReferenceImages: z.boolean().optional(),
+  maxReferenceImages: z.number().int().min(0).max(16).optional(),
+  referenceMode: ImageReferenceModeSchema.optional(),
+  supportsSeed: z.boolean().optional(),
   purpose: z.string().max(240).optional(),
+  whenToUse: z.string().max(320).optional(),
+  notFor: z.array(z.string().min(1).max(160)).max(8).optional(),
+  caveats: z.array(z.string().min(1).max(240)).max(8).optional(),
+  setupHint: z.string().max(400).optional(),
   recommendedFor: z.array(z.string().min(1)).optional(),
   licenseNote: z.string().max(160).optional(),
   notes: z.string().max(400).default(""),
@@ -190,6 +242,8 @@ export const VideoProviderPluginSchema = z.object({
   supportsSeed: z.boolean().optional(),
   supportsFirstFrameDataUrl: z.boolean().optional(),
   supportsLastFrameDataUrl: z.boolean().optional(),
+  /** Explicit override indicating whether the upstream endpoint genuinely honors first-frame image anchoring (false if known to ignore input_reference and degrade to T2V). */
+  effectiveI2vAnchor: z.boolean().optional(),
   accountProbeHint: z.string().max(240).optional(),
   promptCharLimit: z.number().int().positive().max(64000).default(8000),
   negativeCharLimit: z.number().int().nonnegative().max(16000).default(2500),
@@ -218,16 +272,25 @@ export const VideoProviderPluginSchema = z.object({
   supportsMotionControl: z.boolean().optional(),
   supportsWatermarkFree: z.boolean().optional(),
   supportsBatchPoll: z.boolean().optional(),
+  supportsRemoteCancel: z.boolean().optional(),
   /** Wire format for HTTP video submission: standard OpenAI `/v1/videos` multipart or JSON body. */
   requestFormat: z.enum(["json", "multipart"]).optional(),
   /** JSON key(s) used when embedding `first_frame` as a data URL in `json` mode (default: `input_reference`). */
   firstFrameField: z.enum(["input_reference", "first_frame_image", "both"]).optional(),
+  lastFrameField: z.enum(["last_frame_image", "end_frame_image", "last_frame"]).optional(),
   /** Maximum concurrent remote jobs allowed for this provider in `diffusion_batch`. */
   maxConcurrency: z.number().int().min(1).max(16).optional(),
   /** Abort polling with UPSTREAM_QUEUE_STALLED if a job remains queued with zero progress past this threshold (seconds). */
   queueStallTimeoutSec: z.number().int().min(60).max(3600).optional(),
   timeoutSec: z.number().int().min(10).max(1800).default(300),
+  submitTimeoutSec: z.number().int().min(10).max(600).optional(),
+  queueTimeoutSec: z.number().int().min(30).max(3600).optional(),
+  renderTimeoutSec: z.number().int().min(30).max(3600).optional(),
   purpose: z.string().max(240).optional(),
+  whenToUse: z.string().max(320).optional(),
+  notFor: z.array(z.string().min(1).max(160)).max(8).optional(),
+  caveats: z.array(z.string().min(1).max(240)).max(8).optional(),
+  setupHint: z.string().max(400).optional(),
   recommendedFor: z.array(z.string().min(1)).optional(),
   licenseNote: z.string().max(160).optional(),
   notes: z.string().max(400).default(""),
@@ -281,7 +344,12 @@ export const EngineLibraryPluginSchema = z.object({
   args: z.array(z.string()).default([]),
   supportedAssetKinds: z.array(z.string().min(1)).default([]),
   allowedCustomShotImports: z.array(z.string().min(1)).default([]),
-  notes: z.string().max(300).default(""),
+  purpose: z.string().max(240).optional(),
+  whenToUse: z.string().max(320).optional(),
+  notFor: z.array(z.string().min(1).max(160)).max(8).optional(),
+  caveats: z.array(z.string().min(1).max(240)).max(8).optional(),
+  setupHint: z.string().max(400).optional(),
+  notes: z.string().max(400).default(""),
 });
 export type EngineLibraryPlugin = z.infer<typeof EngineLibraryPluginSchema>;
 
@@ -326,6 +394,10 @@ export const ToolchainPluginSchema = z.object({
   supportsInstructions: z.boolean().optional(),
   voices: z.array(z.string().min(1).max(80)).max(64).optional(),
   purpose: z.string().max(240).optional(),
+  whenToUse: z.string().max(320).optional(),
+  notFor: z.array(z.string().min(1).max(160)).max(8).optional(),
+  caveats: z.array(z.string().min(1).max(240)).max(8).optional(),
+  setupHint: z.string().max(400).optional(),
   recommendedFor: z.array(z.string().min(1)).optional(),
   licenseNote: z.string().max(160).optional(),
   notes: z.string().max(400).default(""),
@@ -368,6 +440,11 @@ export const AssetPackPluginSchema = z.object({
   rootPath: z.string().min(1).max(300),
   categories: z.array(AssetPackCategorySchema).min(1).default(["*"]),
   priority: z.number().int().min(0).max(1000).default(100),
+  purpose: z.string().max(240).optional(),
+  whenToUse: z.string().max(320).optional(),
+  notFor: z.array(z.string().min(1).max(160)).max(8).optional(),
+  caveats: z.array(z.string().min(1).max(240)).max(8).optional(),
+  setupHint: z.string().max(400).optional(),
   licenseNote: z.string().max(160).optional(),
   notes: z.string().max(400).default(""),
 });
@@ -465,9 +542,17 @@ export const RolesWorkersSectionSchema = z.object({
     .default(
       "Optional parallel coding workers (built-in and domain-registered slots). Independent from director and visualReviewer.",
     ),
+  /** Default single-compute primary executor inherited by worker slots that do not override it. */
+  primary: z.string().min(1).optional(),
+  primaryCandidateId: z.string().min(1).max(96).optional(),
+  /** Default single-compute fallback executor inherited by worker slots that do not override it. */
+  fallback: z.string().min(1).optional(),
+  fallbackCandidateId: z.string().min(1).max(96).optional(),
+  /** Optional concurrency cap for workers (unlimited when omitted). */
+  maxConcurrency: z.number().int().min(1).optional(),
   /** Unified role-level adapter registry shared across parallel worker slots. */
   adapters: z.array(PlatformExpertSlotCandidateSchema).optional(),
-  /** Last-used parallel dispatch allocation set recorded on the Worker role interface. */
+  /** Last-used default compute selection (or explicit allocationSet) recorded on the Worker role interface. */
   lastUsed: WorkerLastUsedSelectionSchema.optional(),
   slots: CoderWorkerSlotsSchema.optional(),
 });

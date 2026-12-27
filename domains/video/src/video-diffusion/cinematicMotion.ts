@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { DiffusionShotStaging } from "../shared/contracts/project.js";
 import type {
   CinematicMotionBlueprint,
   CinematicShotSegment,
@@ -922,6 +923,49 @@ function lintMissingEnvironmentFeedback(
       suggestedFix: "补充地面沟痕、径向尘环、空气腔位移、玻璃碎裂或不可逆地形损伤等物理环境反馈。",
     });
   });
+}
+
+export function formatDiffusionStagingDirectives(staging?: DiffusionShotStaging): string[] {
+  if (!staging) return [];
+
+  const directives: string[] = [];
+  const occlusionEntry = nonEmpty(staging.occlusionEntry);
+  const occlusionExit = nonEmpty(staging.occlusionExit);
+  const foregroundAnchorProp = nonEmpty(staging.foregroundAnchorProp);
+  if (occlusionEntry) {
+    directives.push(
+      `Opening frame enters occluded behind ${occlusionEntry} before clearing into the subject`,
+    );
+  }
+  if (occlusionExit) {
+    directives.push(
+      `End of shot passes cleanly into full occlusion behind ${occlusionExit} for an occlusion-wipe cut`,
+    );
+  }
+  if (foregroundAnchorProp) {
+    directives.push(
+      `Anchor lower foreground with static ${foregroundAnchorProp} to stabilize wide/orbit perspective and prevent hand/body drift`,
+    );
+  }
+  if (staging.minimalMotionActing === true) {
+    directives.push(
+      "Restrained minimal-motion acting: keep character posture and hands calm while shifting environmental light and subtle micro-expressions carry the emotion",
+    );
+  }
+  switch (staging.lensGrammar) {
+    case "ultra_wide_fisheye":
+      directives.push(
+        "Ultra-wide fisheye lens perspective with pronounced edge curvature and strong foreground depth",
+      );
+      break;
+    case "macro_detail":
+      directives.push("Shallow-DOF macro close-up focusing on tactile micro-motion");
+      break;
+    case "telephoto_compressed":
+      directives.push("Telephoto compressed depth with soft background bokeh separation");
+      break;
+  }
+  return directives;
 }
 
 export function compileCinematicMotionBlueprint(

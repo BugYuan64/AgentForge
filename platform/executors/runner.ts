@@ -1,13 +1,21 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import {
+  type StreamLineInspection,
+  UPSTREAM_STREAM_ERROR_CODE,
+} from "../contracts/executorRuntime.js";
+import { BuiltinExecutorKindSchema } from "../contracts/pluginRegistry.js";
 import {
   auditWorkerRun,
   diffWorkDirFiles,
   snapshotWorkDirFiles,
   type WorkerAuditSummary,
 } from "./audit.js";
+import { defaultRoleExecutorRegistry } from "./builtin/index.js";
 import {
+  classifyUpstreamWorkerFailure,
   defaultWorkerCircuitBreaker,
   type UpstreamFailureClassification,
   type WorkerCircuitBreaker,
@@ -40,29 +48,36 @@ export interface RunRoleExecutorOptions {
   directMetadata?: Record<string, unknown>;
 }
 
+type StreamAwareExecutorPlugin = RoleExecutorPlugin & {
+  nonStreamingReasoning?: boolean;
+  inspectStreamLine?(line: string, state: Record<string, unknown>): StreamLineInspection;
+};
+
+type RoleExecutorRunResult = UnifiedWorkerRunResult & { errorCode?: string; retryable?: boolean };
+
 const DEFAULT_IDLE_TIMEOUT_SEC = 240;
-const NON_STREAMING_REASONING_KINDS = new Set(["codex_cli", "agy_cli"]);
 const HEAVY_EFFORT_LEVELS = new Set(["high", "xhigh", "max", "ultra"]);
 
 /**
  * Computes the effective idle-stall watchdog timeout.
- * Non-token-streaming CLIs (`codex_cli`, `agy_cli`) emit zero stdout bytes during long
- * high/xhigh/max reasoning turns, so scaling idle budget with wall timeout prevents
- * premature kills while keeping fast detection for streaming CLIs (`claude_cli`).
+ * Non-token-streaming CLIs can stay quiet during long reasoning turns. Scale
+ * their idle budget with the wall timeout for heavy reasoning efforts.
  */
 export function resolveEffectiveIdleTimeoutSec(options: {
   kind: string;
   effort?: string;
   timeoutSec: number;
   idleTimeoutSec?: number;
+  nonStreamingReasoning?: boolean;
 }): number {
   if (options.idleTimeoutSec !== undefined) return options.idleTimeoutSec;
   const normalizedEffort = options.effort?.trim().toLowerCase();
-  if (
-    NON_STREAMING_REASONING_KINDS.has(options.kind) &&
-    normalizedEffort &&
-    HEAVY_EFFORT_LEVELS.has(normalizedEffort)
-  ) {
+  const builtin = defaultRoleExecutorRegistry.get(options.kind) as
+    | StreamAwareExecutorPlugin
+    | undefined;
+  const nonStreamingReasoning =
+    options.nonStreamingReasoning ?? builtin?.nonStreamingReasoning ?? options.kind === "codex_cli";
+  if (nonStreamingReasoning && normalizedEffort && HEAVY_EFFORT_LEVELS.has(normalizedEffort)) {
     return Math.min(
       options.timeoutSec,
       Math.max(DEFAULT_IDLE_TIMEOUT_SEC, Math.round(options.timeoutSec * 0.75)),
@@ -103,16 +118,9 @@ function buildAuditSummary(input: {
   changedFiles: string[];
   allowedWritePrefixes?: string[];
 }): WorkerAuditSummary {
-  const knownKind =
-    input.plugin.kind === "codex_cli" ||
-    input.plugin.kind === "claude_cli" ||
-    input.plugin.kind === "agy_cli" ||
-    input.plugin.kind === "builtin_api" ||
-    input.plugin.kind === "deterministic_local"
-      ? input.plugin.kind
-      : "deterministic_local";
+  const knownKind = BuiltinExecutorKindSchema.safeParse(input.plugin.kind);
   const base = auditWorkerRun({
-    kind: knownKind,
+    kind: knownKind.success ? knownKind.data : "deterministic_local",
     stdout: input.stdout,
     stderr: input.stderr,
     exitCode: input.exitCode,
@@ -132,9 +140,9 @@ function buildAuditSummary(input: {
  */
 export async function runRoleExecutor(
   options: RunRoleExecutorOptions,
-): Promise<UnifiedWorkerRunResult> {
+): Promise<RoleExecutorRunResult> {
   const { registry, request } = options;
-  const plugin = registry.require(request.def.kind);
+  const plugin = registry.require(request.def.kind) as StreamAwareExecutorPlugin;
   const breaker = options.circuitBreaker ?? defaultWorkerCircuitBreaker;
   const useBreaker = options.useCircuitBreaker === true;
   const modelKey = request.model ?? request.def.model;
@@ -263,6 +271,7 @@ export async function runRoleExecutor(
     effort: request.effort ?? request.def.currentEffort ?? request.def.effort ?? undefined,
     timeoutSec: effectiveTimeoutSec,
     idleTimeoutSec: options.idleTimeoutSec,
+    nonStreamingReasoning: plugin.nonStreamingReasoning,
   });
   const idleTimeoutMs = idleTimeoutSec > 0 ? Math.max(50, Math.round(idleTimeoutSec * 1_000)) : 0;
   let streamLog: fs.WriteStream | undefined;
@@ -304,6 +313,7 @@ export async function runRoleExecutor(
       idleTimedOut: boolean;
       aborted: boolean;
       spawnError?: string;
+      streamAbort?: { errorCode: string; reason: string };
     }>((resolve) => {
       const child = spawn(invocation.command, invocation.args, {
         cwd: request.workDir,
@@ -321,7 +331,10 @@ export async function runRoleExecutor(
       let timedOut = false;
       let idleTimedOut = false;
       let aborted = false;
+      let streamAbort: { errorCode: string; reason: string } | undefined;
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      const lineState: Record<string, unknown> = {};
+      const pendingLines = { stdout: "", stderr: "" };
 
       const clearTimers = () => {
         clearTimeout(wallTimer);
@@ -386,23 +399,70 @@ export async function runRoleExecutor(
         clearTimers();
         options.signal?.removeEventListener("abort", onAbort);
         options.onSpawn?.(undefined);
-        resolve({ stdout, stderr, exitCode, timedOut, idleTimedOut, aborted, spawnError });
+        resolve({
+          stdout,
+          stderr,
+          exitCode,
+          timedOut,
+          idleTimedOut,
+          aborted,
+          spawnError,
+          streamAbort,
+        });
       };
 
-      child.stdout?.on("data", (chunk: Buffer) => {
-        const text = chunk.toString("utf8");
-        stdout += text;
+      const inspectChunk = (source: keyof typeof pendingLines, text: string) => {
+        const inspectStreamLine = plugin.inspectStreamLine;
+        if (!inspectStreamLine) {
+          resetIdleTimer();
+          return;
+        }
+        if (timedOut || idleTimedOut || aborted) return;
+
+        const lines = (pendingLines[source] + text).split("\n");
+        pendingLines[source] = lines.pop() ?? "";
+        for (const rawLine of lines) {
+          const inspection = inspectStreamLine.call(plugin, rawLine.replace(/\r$/, ""), lineState);
+          if (inspection.fatalError) {
+            streamAbort = {
+              errorCode: inspection.errorCode ?? UPSTREAM_STREAM_ERROR_CODE,
+              reason: inspection.fatalError,
+            };
+            streamLog?.write(
+              (text.endsWith("\n") ? "" : "\n") +
+                JSON.stringify({
+                  event: "agentforge.runner.stream_abort",
+                  ts: new Date().toISOString(),
+                  source,
+                  ...streamAbort,
+                }) +
+                "\n",
+            );
+            killChild();
+            finish(null);
+            return;
+          }
+          if (inspection.isProgress === true && !inspection.softError) resetIdleTimer();
+        }
+      };
+
+      const onData = (source: keyof typeof pendingLines, text: string) => {
+        if (settled) return;
+        if (source === "stdout") stdout += text;
+        else stderr += text;
         streamLog?.write(text);
         options.onActivity?.();
-        resetIdleTimer();
-      });
-      child.stderr?.on("data", (chunk: Buffer) => {
-        const text = chunk.toString("utf8");
-        stderr += text;
-        streamLog?.write(text);
-        options.onActivity?.();
-        resetIdleTimer();
-      });
+        inspectChunk(source, text);
+      };
+      for (const source of ["stdout", "stderr"] as const) {
+        const stream = child[source];
+        const decoder = new StringDecoder("utf8");
+        stream?.on("data", (chunk: Buffer) => onData(source, decoder.write(chunk)));
+        stream?.once("end", () => {
+          const tail = decoder.end();
+          if (tail) onData(source, tail);
+        });
+      }
       child.once("error", (err) => {
         finish(null, err.message);
       });
@@ -434,51 +494,65 @@ export async function runRoleExecutor(
       changedFiles,
       allowedWritePrefixes: options.allowedWritePrefixes,
     });
-    const parsed = plugin.parseOutput({
-      stdout: execOutcome.stdout,
-      stderr: execOutcome.stderr,
-      exitCode: execOutcome.exitCode,
-      lastMessagePath: request.outputLastMessagePath,
-    });
+    const { streamAbort } = execOutcome;
+    const streamFailure = streamAbort && `${streamAbort.errorCode}: ${streamAbort.reason}`;
+    const streamBreakerFailure =
+      streamAbort && `${UPSTREAM_STREAM_ERROR_CODE}: ${streamAbort.reason}`;
+    const parsed = streamAbort
+      ? { rawStdout: execOutcome.stdout }
+      : plugin.parseOutput({
+          stdout: execOutcome.stdout,
+          stderr: execOutcome.stderr,
+          exitCode: execOutcome.exitCode,
+          lastMessagePath: request.outputLastMessagePath,
+        });
     const ok =
       !execOutcome.spawnError &&
       !execOutcome.timedOut &&
       !execOutcome.idleTimedOut &&
       !execOutcome.aborted &&
+      !streamAbort &&
       execOutcome.exitCode === 0;
-    const failureClassification: UpstreamFailureClassification | null = ok
-      ? null
-      : plugin.classifyError({
-          stdout: execOutcome.stdout,
-          stderr: execOutcome.stderr || execOutcome.spawnError || "",
-          exitCode: execOutcome.exitCode,
-        });
+    const failureClassification: UpstreamFailureClassification | null = streamBreakerFailure
+      ? classifyUpstreamWorkerFailure(streamBreakerFailure)
+      : ok
+        ? null
+        : plugin.classifyError({
+            stdout: execOutcome.stdout,
+            stderr: execOutcome.stderr || execOutcome.spawnError || "",
+            exitCode: execOutcome.exitCode,
+          });
 
     if (useBreaker) {
       if (ok) breaker.recordSuccess(request.executorId, modelKey);
       else if (failureClassification) {
         breaker.recordFailure(
           request.executorId,
-          execOutcome.stderr || execOutcome.spawnError || failureClassification.reason,
+          streamBreakerFailure ||
+            execOutcome.stderr ||
+            execOutcome.spawnError ||
+            failureClassification.reason,
           modelKey,
           failureClassification.cooldownMs,
         );
       }
     }
 
-    const error = ok
-      ? undefined
-      : execOutcome.spawnError
-        ? `Failed to spawn '${prepared.binary}': ${execOutcome.spawnError}`
-        : execOutcome.aborted
-          ? `Executor '${request.executorId}' aborted by caller signal.`
-          : execOutcome.idleTimedOut
-            ? `Executor '${request.executorId}' hit idle timeout after ${idleTimeoutSec}s without output.`
-            : execOutcome.timedOut
-              ? `Executor '${request.executorId}' timed out after ${options.timeoutSec ?? 300}s.`
-              : execOutcome.stderr.trim() ||
-                execOutcome.stdout.trim().slice(-500) ||
-                `Executor '${request.executorId}' exited with code ${execOutcome.exitCode}`;
+    const error =
+      streamFailure ??
+      (ok
+        ? undefined
+        : execOutcome.spawnError
+          ? `Failed to spawn '${prepared.binary}': ${execOutcome.spawnError}`
+          : execOutcome.aborted
+            ? `Executor '${request.executorId}' aborted by caller signal.`
+            : execOutcome.idleTimedOut
+              ? `Executor '${request.executorId}' hit idle timeout after ${idleTimeoutSec}s without output.`
+              : execOutcome.timedOut
+                ? `Executor '${request.executorId}' timed out after ${options.timeoutSec ?? 300}s.`
+                : execOutcome.stderr.trim() ||
+                  execOutcome.stdout.trim().slice(-500) ||
+                  `Executor '${request.executorId}' exited with code ${execOutcome.exitCode}`);
 
     return {
       ok,
@@ -496,6 +570,7 @@ export async function runRoleExecutor(
       profileName: prepared.profileName,
       ...(resolvedStreamLogPath ? { streamLogPath: resolvedStreamLogPath } : {}),
       failureClassification,
+      ...(streamAbort ? { errorCode: streamAbort.errorCode, retryable: true } : {}),
       error,
     };
   } finally {

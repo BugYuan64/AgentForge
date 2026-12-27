@@ -1,9 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  readDiffusionDefaults,
+  recordObservedServerIgnoredFirstFrame,
+  resolveDiffusionDefaultsPath,
+} from "../../../../../../platform/config/diffusionDefaultsStore.js";
 import { isToolDisabled } from "../../../../../../platform/config/runtimeContext.js";
 import type { DiffusionDefaultsWritebackResult } from "../../../../../../platform/contracts/index.js";
 import { sha256FileStream } from "../../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../../platform/core/projectRoots.js";
+import {
+  buildCardInputFromVideoProvider,
+  buildResourceCardDetail,
+} from "../../../../../../platform/resources/resourceCard.js";
+import { highestSupportedResolution } from "../../../video-diffusion/diffusionDefaults.js";
 import {
   computeDraftFinalConsistencySummary,
   tryWritebackDiffusionDefaults,
@@ -14,6 +24,7 @@ import {
   type VideoProviderAssetKind,
 } from "../../../video-diffusion/videoGenRegistry.js";
 import type { MediaToolOutcome } from "../context.js";
+import { updateDiffusionCompletionEvidence } from "./diffusionRunHandlers.js";
 import type { MediaProduceHandlerContext } from "./shared.js";
 
 export function createProduceDiffusionQueryHandlers(
@@ -27,6 +38,17 @@ export function createProduceDiffusionQueryHandlers(
     readLegacyConfig,
     activeDiffusionControllers,
   } = ctx;
+  const recordIgnoredFirstFrame = (providerId: string): void => {
+    try {
+      recordObservedServerIgnoredFirstFrame(
+        resolveDiffusionDefaultsPath(dataRoot),
+        providerId,
+        true,
+      );
+    } catch {
+      // Polling can continue if the observation cannot be persisted.
+    }
+  };
   return {
     diffusion_list: async (projectId, args) => {
       const registeredDir =
@@ -70,9 +92,45 @@ export function createProduceDiffusionQueryHandlers(
       }
       const mod = providerRegistry.resolveForProvider(target);
       const probe = providerRegistry.probeProvider(target);
+      const enabled = target.enabled && !isToolDisabled(target.id);
+      const resourceCard = buildResourceCardDetail(
+        buildCardInputFromVideoProvider(
+          { ...target, enabled },
+          {
+            available: probe.available,
+            status: probe.status,
+            detail: probe.detail.slice(0, 400),
+            resolvedPath: probe.resolvedCommand?.slice(0, 500),
+          },
+        ),
+      );
+      let stored: ReturnType<typeof readDiffusionDefaults> | undefined;
+      try {
+        stored = readDiffusionDefaults(dataRoot, resolveDiffusionDefaultsPath(dataRoot));
+      } catch {
+        // Use the registry configuration if stored observations are unavailable.
+      }
+      const observedIgnored =
+        stored?.videoProviders?.[target.id]?.observedServerIgnoredFirstFrame === true;
+      const effectiveI2vAnchor =
+        target.effectiveI2vAnchor ?? (observedIgnored ? false : target.modes.includes("i2v"));
       const capabilityMetadata = {
         modes: target.modes,
+        effectiveI2vAnchor,
+        observedServerIgnoredFirstFrame: observedIgnored,
+        ...(effectiveI2vAnchor === false && target.modes.includes("i2v")
+          ? {
+              i2vAnchorAdvisory:
+                "Upstream provider ignores supplied first-frame images and falls back to T2V. Skip generating per-shot first-frame plates for this provider and embed full character/scene identity directly in every prompt, or switch to a provider with effectiveI2vAnchor=true.",
+            }
+          : {}),
         supportedResolutions: target.supportedResolutions,
+        recommendedWorkflow:
+          target.supportsDraftToFinal === true ? "draft_then_upscale" : "direct_final",
+        defaultDraftResolution: target.defaultDraftResolution,
+        defaultFinalResolution: target.defaultFinalResolution,
+        highestResolution: highestSupportedResolution(target) ?? target.defaultFinalResolution,
+        resourceCard,
         durationRangeSec: target.durationRangeSec,
         ...(target.minDurationSec !== undefined ? { minDurationSec: target.minDurationSec } : {}),
         ...(target.supportedDurations?.length
@@ -91,7 +149,7 @@ export function createProduceDiffusionQueryHandlers(
           : {}),
         ...(target.notes ? { notes: target.notes } : {}),
       };
-      if (!target.enabled || isToolDisabled(target.id)) {
+      if (!enabled) {
         return {
           data: {
             providerId: target.id,
@@ -178,6 +236,11 @@ export function createProduceDiffusionQueryHandlers(
       return { data: { ...listed, supported: true } };
     },
     diffusion_status: async (projectId, args) => {
+      const pollTimeoutSec =
+        typeof args.pollTimeoutSec === "number" && Number.isFinite(args.pollTimeoutSec)
+          ? Math.min(600, Math.max(1, Math.trunc(args.pollTimeoutSec)))
+          : 120;
+      const timeoutMs = pollTimeoutSec * 1000;
       const registeredDir =
         projectId && workspace.projectExists(projectId)
           ? workspace.getProjectPaths(projectId).projectDir
@@ -217,6 +280,7 @@ export function createProduceDiffusionQueryHandlers(
             ? await mod.pollBatchStatus(provider, providerIds, process.env, {
                 outputDir: outDir,
                 noWatermark: args.noWatermark === true,
+                timeoutMs,
               })
             : mod.pollStatus
               ? await Promise.all(
@@ -225,11 +289,15 @@ export function createProduceDiffusionQueryHandlers(
                       r.outputPath ?? r.targetOutputPath ?? path.join(outDir, `${r.jobId}.mp4`);
                     return mod.pollStatus!(provider, r.providerJobId!, process.env, targetPath, {
                       noWatermark: args.noWatermark === true || r.noWatermark === true,
+                      timeoutMs,
                     });
                   }),
                 )
               : [];
           for (const resItem of results) {
+            if (resItem.serverIgnoredFirstFrame === true) {
+              recordIgnoredFirstFrame(provider.id);
+            }
             const matched = recs.find((r) => r.providerJobId === resItem.jobId) ?? recs[0];
             if (!matched) continue;
             const nextStatus =
@@ -245,6 +313,7 @@ export function createProduceDiffusionQueryHandlers(
               fs.statSync(resItem.outputPath, { throwIfNoEntry: false })?.isFile()
                 ? resItem.outputPath
                 : undefined;
+            const generationFinishedAt = fileReady ? new Date().toISOString() : undefined;
             const outputSha256 = fileReady ? sha256FileStream(fileReady).sha256 : undefined;
             const resolvedModel = resItem.model ?? matched.model;
             const approvedDraft =
@@ -290,11 +359,19 @@ export function createProduceDiffusionQueryHandlers(
                   });
             let finalJob = pollResult.job;
             if (!pollResult.skippedBecauseCancelled && nextStatus === "completed" && fileReady) {
+              finalJob = updateDiffusionCompletionEvidence(
+                ledger,
+                finalJob,
+                { generationFinishedAt },
+                resItem.serverIgnoredFirstFrame,
+              );
               const wb = tryWritebackDiffusionDefaults({
                 dataRoot,
                 job: finalJob,
+                provider,
                 resolvedModel,
                 resolvedSeed: resItem.seed ?? finalJob.seed,
+                allowDowngradeDefault: args.allowDowngradeDefault === true,
               });
               finalJob = ledger.attachDefaultsWriteback(matched.jobId, wb);
             }
@@ -353,9 +430,12 @@ export function createProduceDiffusionQueryHandlers(
             targetOutputPath,
             {
               noWatermark: args.noWatermark === true || record.noWatermark === true,
-              timeoutMs: 60_000,
+              timeoutMs,
             },
           );
+          if (queried.serverIgnoredFirstFrame === true) {
+            recordIgnoredFirstFrame(provider.id);
+          }
           const nextStatus =
             queried.status === "succeeded"
               ? "completed"
@@ -369,6 +449,7 @@ export function createProduceDiffusionQueryHandlers(
             fs.statSync(queried.outputPath, { throwIfNoEntry: false })?.isFile()
               ? queried.outputPath
               : undefined;
+          const generationFinishedAt = fileReady ? new Date().toISOString() : undefined;
           const outputSha256 = fileReady ? sha256FileStream(fileReady).sha256 : undefined;
           const resolvedModel = queried.model ?? record.model;
           const approvedDraft =
@@ -415,11 +496,19 @@ export function createProduceDiffusionQueryHandlers(
           let finalJob = pollResult.job;
           let defaultsWriteback: DiffusionDefaultsWritebackResult | undefined;
           if (!pollResult.skippedBecauseCancelled && nextStatus === "completed" && fileReady) {
+            finalJob = updateDiffusionCompletionEvidence(
+              ledger,
+              finalJob,
+              { generationFinishedAt },
+              queried.serverIgnoredFirstFrame,
+            );
             defaultsWriteback = tryWritebackDiffusionDefaults({
               dataRoot,
               job: finalJob,
+              provider,
               resolvedModel,
               resolvedSeed: queried.seed ?? finalJob.seed,
+              allowDowngradeDefault: args.allowDowngradeDefault === true,
             });
             finalJob = ledger.attachDefaultsWriteback(record.jobId, defaultsWriteback);
           }

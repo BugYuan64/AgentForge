@@ -2,9 +2,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { loadRootPluginRegistry } from "../config/registryKernel.js";
-import { ResourceDisabledError } from "../config/runtimeContext.js";
+import { loadRootPluginRegistry, PluginRegistryError } from "../config/registryKernel.js";
+import { isToolDisabled, ResourceDisabledError } from "../config/runtimeContext.js";
 import {
+  type AdapterEnvironmentProbe,
   ArtifactSchema,
   ArtifactStatusSchema,
   CheckResultSchema,
@@ -45,6 +46,12 @@ import { resolveUserProjectDir } from "../core/projectRoots.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
 import type { PlatformRuntime } from "../orchestration/index.js";
 import {
+  buildResourceCardsFromConfig,
+  type ConfigResourceCardOptions,
+  describeResourceFromConfig,
+  type ResourceCardProbeSummary,
+} from "../resources/resourceCard.js";
+import {
   defaultBrainGatePort,
   defaultDirectorRolePort,
   defaultVisualReviewerRolePort,
@@ -66,6 +73,24 @@ const objectRecord = z.record(z.string(), z.unknown());
 function required<T>(value: T | undefined, field: string): T {
   if (value === undefined) throw new Error(`'${field}' is required for this action`);
   return value;
+}
+
+function collectPlatformResourceProbes(probeSnapshot: readonly AdapterEnvironmentProbe[]) {
+  const probesByKey = new Map<string, ResourceCardProbeSummary>();
+  for (const adapter of probeSnapshot) {
+    for (const tool of adapter.tools) {
+      const disabled =
+        isToolDisabled(tool.toolId) ||
+        (!tool.available && /(?:^disabled\b|\bis disabled\b)/i.test(tool.detail));
+      probesByKey.set(tool.toolId, {
+        available: tool.available && !disabled,
+        status: disabled ? "disabled" : tool.available ? "ready" : "blocked",
+        resolvedPath: tool.resolvedPath?.slice(0, 500),
+        detail: tool.detail.slice(0, 400),
+      });
+    }
+  }
+  return probesByKey;
 }
 
 async function respond(
@@ -122,6 +147,52 @@ export function registerPlatformControlTools(
     workspaces,
   } = runtime;
 
+  const loadResourceRegistry = () =>
+    loadRootPluginRegistry(runtime.repoRoot, {
+      configPath: options?.pluginsConfigPath,
+      hydrateContext: false,
+    });
+
+  function listResourceCards(
+    filters: Omit<ConfigResourceCardOptions, "probesByKey">,
+    probeSnapshot?: readonly AdapterEnvironmentProbe[],
+  ) {
+    const { config } = loadResourceRegistry();
+    const probes =
+      probeSnapshot ??
+      (filters.domain
+        ? adapters
+            .listAdapters()
+            .filter(
+              (a) =>
+                a.workspaceKind === filters.domain ||
+                (filters.domain === "video" && a.workspaceKind === "image"),
+            )
+            .map((a) => a.probe())
+        : adapters.probeAll());
+    return buildResourceCardsFromConfig(config, {
+      ...filters,
+      probesByKey: collectPlatformResourceProbes(probes),
+    });
+  }
+
+  function inspectResourceCards(
+    workspaceKind?: WorkspaceKind,
+    probeSnapshot?: readonly AdapterEnvironmentProbe[],
+  ) {
+    try {
+      return listResourceCards({ domain: workspaceKind }, probeSnapshot);
+    } catch (error) {
+      if (
+        error instanceof PluginRegistryError &&
+        error.message.startsWith("Root plugin registry file not found:")
+      ) {
+        return [];
+      }
+      throw error;
+    }
+  }
+
   function capabilities(workspaceKind?: WorkspaceKind, includeWorkflowNodes = false) {
     const probeSnapshot = adapters.probeAll();
     const matches = (entry: { workspaceKind?: WorkspaceKind }) =>
@@ -130,6 +201,7 @@ export function registerPlatformControlTools(
       adapters: probeSnapshot.filter(matches),
       capabilities: adapters.listCapabilities().filter(matches),
       resourceSets: resourceSets.describe(probeSnapshot).filter(matches),
+      resourceCards: inspectResourceCards(workspaceKind, probeSnapshot),
       checkers: checks.listRegisteredCheckers(),
       workspaceKinds: workspaces
         .listRegisteredKinds()
@@ -154,15 +226,13 @@ export function registerPlatformControlTools(
         }),
         workers: (() => {
           let configSlots: Record<string, unknown> | undefined;
-          let legacySlots: Record<string, unknown> | undefined;
           try {
             const loaded = loadRootPluginRegistry(runtime.repoRoot, { hydrateContext: false });
             configSlots = loaded.config.roles?.workers?.slots;
-            legacySlots = loaded.config.workers.slots;
           } catch {
             // Optional registry file in isolated temp-dir tests.
           }
-          const ids = collectWorkerSlotIds(configSlots, legacySlots);
+          const ids = collectWorkerSlotIds(configSlots);
           return Object.fromEntries(
             ids.map((roleId) => [
               roleId,
@@ -275,6 +345,11 @@ export function registerPlatformControlTools(
         "videocreator://platform-capabilities",
         () => capabilities(undefined, true),
       ],
+      [
+        "control-resource-cards",
+        "videocreator://resource-cards",
+        () => ({ schemaVersion: 1, domain: "control", cards: inspectResourceCards() }),
+      ],
       ["workflow-nodes", "videocreator://workflow-nodes", workflowCatalog],
       [
         "plan-templates",
@@ -293,15 +368,19 @@ export function registerPlatformControlTools(
 
   register(
     PLATFORM_CONTROL_TOOLS[0],
-    "Inspect supported workspace capabilities, adapter probes, role/executor model catalogs, or explicitly probe-and-switch a role/executor model.",
+    "Inspect workspace capabilities and adapter probes, list or describe resources, or manage role and executor models.",
     {
       action: z
-        .enum(["inspect", "list_models", "switch_model"])
+        .enum(["inspect", "list_models", "switch_model", "list_resources", "describe_resource"])
         .optional()
         .describe(
-          "Default 'inspect'; 'list_models' queries live Layer-1 model catalogs; 'switch_model' probes then persists currentModel.",
+          "Default 'inspect'. Use 'list_resources' for summaries and 'describe_resource' for details. 'list_models' queries live catalogs. 'switch_model' probes then persists currentModel.",
         ),
       workspaceKind: WorkspaceKindSchema.optional().describe("Filter by workspace kind."),
+      resourceId: z.string().min(1).max(80).optional(),
+      category: z.string().min(1).max(64).optional(),
+      onlyEnabled: z.boolean().optional(),
+      includeExecutors: z.boolean().optional(),
       includeTemplates: z.boolean().optional().describe("Include reusable plan templates."),
       includeWorkflowNodes: z
         .boolean()
@@ -314,7 +393,7 @@ export function registerPlatformControlTools(
       model: z.string().optional(),
       effort: z.enum(["low", "medium", "high", "xhigh", "max", "ultra"]).optional(),
       setAsLastUsed: z.boolean().optional(),
-      allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+      allocationSet: z.array(WorkerAllocationSlotSchema).min(1).optional(),
       target: z.enum(["auto", "local", "base"]).optional(),
       note: z.string().optional(),
       probeMode: z.enum(["fast", "live"]).optional(),
@@ -322,6 +401,10 @@ export function registerPlatformControlTools(
     async ({
       action,
       workspaceKind,
+      resourceId,
+      category,
+      onlyEnabled,
+      includeExecutors,
       includeTemplates,
       includeWorkflowNodes,
       scope,
@@ -336,6 +419,25 @@ export function registerPlatformControlTools(
       note,
       probeMode,
     }) => {
+      if (action === "list_resources") {
+        const cards = listResourceCards({
+          domain: workspaceKind,
+          category,
+          onlyEnabled,
+          includeExecutors,
+        });
+        return { count: cards.length, cards };
+      }
+      if (action === "describe_resource") {
+        const id = required(resourceId?.trim() || undefined, "resourceId");
+        const { config } = loadResourceRegistry();
+        const probesByKey = collectPlatformResourceProbes(
+          adapters.probeAll({ requiredTools: [id] }),
+        );
+        const card = describeResourceFromConfig(config, id, probesByKey);
+        if (!card) throw new PlatformNotFoundError(`Resource '${id}' was not found`);
+        return card;
+      }
       if (action === "list_models") {
         return listRoleModelCatalog({
           repoRoot: runtime.repoRoot,

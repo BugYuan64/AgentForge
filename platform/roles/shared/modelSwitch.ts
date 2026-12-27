@@ -1,7 +1,9 @@
 import {
   loadRootPluginRegistry,
   type PluginSaveTarget,
+  resolveRegistryRoleBinding,
   saveRootPluginRegistry,
+  setRegistryRoleBinding,
 } from "../../config/registryKernel.js";
 import { ResourceDisabledError } from "../../config/runtimeContext.js";
 import {
@@ -182,14 +184,6 @@ export async function switchRoleModel(options: {
   const config = structuredClone(loaded.config);
   const allExecutors = config.executors ?? config.workers.executors;
 
-  const getRoleBinding = (role: PlatformSlotRole): RegistryRoleBinding | undefined => {
-    if (role === "director") return config.roles?.director ?? config.workers.slots?.director;
-    if (role === "visual_reviewer") {
-      return config.roles?.visualReviewer ?? config.workers.slots?.visual_reviewer;
-    }
-    return config.roles?.workers?.slots?.[role] ?? config.workers.slots?.[role];
-  };
-
   // Scope: worker_allocation_set — probe EVERY slot's adapter + model + effort before writing!
   if (req.scope === "worker_allocation_set") {
     const rawSlots = req.allocationSet ?? [];
@@ -343,16 +337,17 @@ export async function switchRoleModel(options: {
       config.roles.workers = { enabled: config.workers.enabled, notes: config.workers.notes };
     }
     config.roles.workers.lastUsed = nextWorkerLastUsed;
-    // Mirror primary & concurrency onto all registered and configured worker sub-slots cleanly
+    // Apply primary and concurrency to configured worker sub-slots.
     const subRoleIds = collectWorkerSlotIds(config.roles.workers.slots, config.workers.slots);
     for (const subRole of subRoleIds) {
-      const subSlot = config.roles.workers.slots?.[subRole] ?? config.workers.slots?.[subRole];
+      const subSlot = resolveRegistryRoleBinding(config, subRole);
       if (!subSlot) continue;
-      subSlot.primary = firstExecutorId;
-      subSlot.primaryCandidateId = validatedSlots[0]?.candidateId ?? firstExecutorId;
-      subSlot.maxConcurrency = validatedSlots.length;
-      if (config.roles.workers.slots) config.roles.workers.slots[subRole] = subSlot;
-      if (config.workers.slots) config.workers.slots[subRole] = subSlot;
+      setRegistryRoleBinding(config, subRole, {
+        ...subSlot,
+        primary: firstExecutorId,
+        primaryCandidateId: validatedSlots[0]?.candidateId ?? firstExecutorId,
+        maxConcurrency: validatedSlots.length,
+      });
     }
 
     const saved = saveRootPluginRegistry(options.repoRoot, loaded.configPath, config, {
@@ -385,7 +380,8 @@ export async function switchRoleModel(options: {
     if (!targetRole) {
       throw new Error(`role is required when scope='${req.scope}'.`);
     }
-    targetBinding = getRoleBinding(targetRole);
+    const binding = resolveRegistryRoleBinding(config, targetRole);
+    targetBinding = binding && structuredClone(binding);
     if (!targetBinding) {
       throw new Error(`Role slot '${targetRole}' is not configured in registry.`);
     }
@@ -599,17 +595,7 @@ export async function switchRoleModel(options: {
       };
       lastUsedUpdated = true;
     }
-    // Mirror back onto both top-level roles and legacy workers.slots before saving
-    if (targetRole === "director") {
-      if (config.roles) config.roles.director = targetBinding;
-      if (config.workers.slots) config.workers.slots.director = targetBinding;
-    } else if (targetRole === "visual_reviewer") {
-      if (config.roles) config.roles.visualReviewer = targetBinding;
-      if (config.workers.slots) config.workers.slots.visual_reviewer = targetBinding;
-    } else if (targetRole) {
-      if (config.roles?.workers?.slots) config.roles.workers.slots[targetRole] = targetBinding;
-      if (config.workers.slots) config.workers.slots[targetRole] = targetBinding;
-    }
+    if (targetRole) setRegistryRoleBinding(config, targetRole, targetBinding);
   }
 
   const saved = saveRootPluginRegistry(options.repoRoot, loaded.configPath, config, {

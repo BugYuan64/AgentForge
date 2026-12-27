@@ -70,6 +70,7 @@ export const chromiumToolDriver: ToolDriverPlugin<ChromiumCompatProfile> = {
   id: "chromium",
   pool: "browserCapture",
   licenseBoundary: "standard",
+  workerSkillRefs: [{ skillId: "precision-html-typography" }, { skillId: "web-ui-capture-demo" }],
 
   probe(slot): ToolProbeReport<ChromiumCompatProfile> {
     if (slot?.enabled === false || isToolDisabled("chromium")) {

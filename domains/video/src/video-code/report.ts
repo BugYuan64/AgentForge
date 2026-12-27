@@ -361,18 +361,23 @@ export class ReportBuilder {
     const inventory = (
       relativePath: string,
       kind: ReviewReportPackage["changes"][number]["kind"],
+      required = true,
     ) => {
       const filename = resolveContainedPath(projectDir, relativePath);
       if (fileExists(filename))
         changes.push({ path: relativePath, kind, ...hashArtifact(filename) });
-      else unverifiedItems.add(`Missing ${kind} inventory file ${relativePath}`);
+      else if (required) unverifiedItems.add(`Missing ${kind} inventory file ${relativePath}`);
     };
 
     inventory(projectRelativePath(projectDir, storyboardFile), "storyboard");
     if (fileExists(storyboardFile)) collectEvidence("storyboard.json", storyboardFile);
     else writeSnapshot("storyboard.json", project.storyboard);
-    for (const shot of Object.values(project.customShots))
-      inventory(shot.relativePath, "custom_shot");
+    const referencedCustomShotIds = new Set(
+      project.storyboard.shots.filter((shot) => shot.kind === "custom").map((shot) => shot.id),
+    );
+    for (const [shotId, shot] of Object.entries(project.customShots)) {
+      inventory(shot.relativePath, "custom_shot", referencedCustomShotIds.has(shotId));
+    }
     for (const asset of project.assets) inventory(asset.relativePath, "asset");
     if (project.latestFinalRender) {
       const relative = project.latestFinalRender.relativePath;

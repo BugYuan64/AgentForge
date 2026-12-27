@@ -5,7 +5,10 @@ import { resolveLocalPluginOverridePath } from "../../config/registryCore.js";
 import {
   loadRootPluginRegistry,
   type PluginSaveTarget,
+  prefersTopLevelRoles,
+  resolveRegistryRoleBinding,
   saveRootPluginRegistry,
+  setRegistryRoleBinding,
 } from "../../config/registryKernel.js";
 import { ResourceDisabledError } from "../../config/runtimeContext.js";
 import {
@@ -25,6 +28,7 @@ import {
   type WorkerLastUsedSelection,
   WorkerLastUsedSelectionSchema,
 } from "../../contracts/expertSlots.js";
+import { PluginRegistryConfigSchema } from "../../contracts/pluginRegistry.js";
 import { defaultRoleExecutorRegistry } from "../../executors/builtin/index.js";
 import {
   normalizeExecutorEffort,
@@ -135,6 +139,7 @@ export interface ResolvedPlatformRoleSlot {
 
 const ExpertRegistrySchema = z.object({
   schemaVersion: z.number().optional(),
+  mergeStrategy: z.string().optional(),
   executors: z.record(z.unknown()).optional(),
   roles: z
     .object({
@@ -143,6 +148,11 @@ const ExpertRegistrySchema = z.object({
       workers: z
         .object({
           enabled: z.boolean().optional(),
+          primary: z.string().min(1).optional(),
+          primaryCandidateId: z.string().min(1).max(96).optional(),
+          fallback: z.string().min(1).optional(),
+          fallbackCandidateId: z.string().min(1).max(96).optional(),
+          maxConcurrency: z.number().int().min(1).optional(),
           adapters: z.array(z.unknown()).optional(),
           lastUsed: z.unknown().optional(),
           slots: z.record(z.unknown()).optional(),
@@ -163,19 +173,27 @@ const RegistryEntrySchema = z.record(z.unknown());
 
 interface NormalizedRoleRegistryView {
   workersEnabled?: boolean;
+  workersPrimary?: string;
+  workersPrimaryCandidateId?: string;
+  workersFallback?: string;
+  workersFallbackCandidateId?: string;
+  workersMaxConcurrency?: number;
   workersAdapters?: unknown[];
   workersLastUsed?: WorkerLastUsedSelection;
   executors: Record<string, unknown>;
   slots: Record<string, unknown>;
 }
 
-function readExpertRegistry(filename: string, optional: boolean): NormalizedRoleRegistryView {
+function readExpertRegistry(
+  filename: string,
+  optional: boolean,
+): { raw: unknown; data: z.infer<typeof ExpertRegistrySchema> } | undefined {
   let content: string;
   try {
     content = fs.readFileSync(filename, "utf8");
   } catch (error) {
     if (optional && (error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { executors: {}, slots: {} };
+      return undefined;
     }
     throw error;
   }
@@ -187,16 +205,22 @@ function readExpertRegistry(filename: string, optional: boolean): NormalizedRole
   }
   const parsed = ExpertRegistrySchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Invalid expert worker registry structure in ${filename}.`);
-  const data = parsed.data;
-  const preferTopLevelRoles = data.schemaVersion === 4;
+  return { raw, data: parsed.data };
+}
+
+function normalizeExpertRegistry(
+  data: z.input<typeof ExpertRegistrySchema>,
+  baseSchemaVersion?: number,
+): NormalizedRoleRegistryView {
+  const preferTopLevelRoles = prefersTopLevelRoles(data.schemaVersion ?? baseSchemaVersion);
   const executors: Record<string, unknown> = preferTopLevelRoles
     ? {
-        ...(data.workers.executors ?? {}),
+        ...(data.workers?.executors ?? {}),
         ...(data.executors ?? {}),
       }
     : {
         ...(data.executors ?? {}),
-        ...(data.workers.executors ?? {}),
+        ...(data.workers?.executors ?? {}),
       };
   const topLevelSlots: Record<string, unknown> = {
     ...(data.roles?.workers?.slots ?? {}),
@@ -205,22 +229,27 @@ function readExpertRegistry(filename: string, optional: boolean): NormalizedRole
   };
   const slots: Record<string, unknown> = preferTopLevelRoles
     ? {
-        ...(data.workers.slots ?? {}),
+        ...(data.workers?.slots ?? {}),
         ...topLevelSlots,
       }
     : {
         ...topLevelSlots,
-        ...(data.workers.slots ?? {}),
+        ...(data.workers?.slots ?? {}),
       };
   const workersEnabled = preferTopLevelRoles
-    ? (data.roles?.workers?.enabled ?? data.workers.enabled)
-    : (data.workers.enabled ?? data.roles?.workers?.enabled);
+    ? (data.roles?.workers?.enabled ?? data.workers?.enabled)
+    : (data.workers?.enabled ?? data.roles?.workers?.enabled);
   const parsedWorkersLastUsed =
     data.roles?.workers?.lastUsed !== undefined
       ? WorkerLastUsedSelectionSchema.safeParse(data.roles.workers.lastUsed)
       : undefined;
   return {
     workersEnabled,
+    workersPrimary: data.roles?.workers?.primary,
+    workersPrimaryCandidateId: data.roles?.workers?.primaryCandidateId,
+    workersFallback: data.roles?.workers?.fallback,
+    workersFallbackCandidateId: data.roles?.workers?.fallbackCandidateId,
+    workersMaxConcurrency: data.roles?.workers?.maxConcurrency,
     workersAdapters: data.roles?.workers?.adapters,
     workersLastUsed: parsedWorkersLastUsed?.success ? parsedWorkersLastUsed.data : undefined,
     executors,
@@ -275,11 +304,28 @@ interface ExpertRegistryPair {
 
 function loadExpertRegistryPair(repoRoot: string, configPath?: string): ExpertRegistryPair {
   const filename = path.resolve(repoRoot, configPath ?? "agentforge.plugins.json");
-  const base = readExpertRegistry(filename, configPath === undefined);
   const localPath = resolveLocalPluginOverridePath(filename);
-  const local =
-    localPath === filename ? { executors: {}, slots: {} } : readExpertRegistry(localPath, true);
-  return { filename, base, local };
+  const base = readExpertRegistry(filename, configPath === undefined);
+  const local = localPath === filename ? undefined : readExpertRegistry(localPath, true);
+  const empty = { executors: {}, slots: {} };
+  if (
+    base?.data.schemaVersion === 5 ||
+    local?.data.schemaVersion === 5 ||
+    (base && PluginRegistryConfigSchema.safeParse(base.raw).success)
+  ) {
+    const config = loadRootPluginRegistry(repoRoot, { configPath, hydrateContext: false }).config;
+    return { filename, base: normalizeExpertRegistry(config), local: empty };
+  }
+  const baseVersion = base?.data.schemaVersion;
+  const localView = local ? normalizeExpertRegistry(local.data, baseVersion) : empty;
+  if (local?.data.mergeStrategy === "replace") {
+    return { filename, base: localView, local: empty };
+  }
+  return {
+    filename,
+    base: base ? normalizeExpertRegistry(base.data) : empty,
+    local: localView,
+  };
 }
 
 function resolveDefaultWorkerSlotRole(
@@ -354,20 +400,31 @@ function loadPlatformRoleSlotConfigFromPair(
       ? RoleAdapterSelectionSchema.safeParse(binding.lastUsed)
       : undefined;
   const workersLastUsed = local.workersLastUsed ?? base.workersLastUsed;
-  const workerFirstSlot = !isSingleInstance ? workersLastUsed?.allocationSet?.[0] : undefined;
+  const workerDefaultSlot = !isSingleInstance
+    ? workersLastUsed?.adapterId
+      ? {
+          adapterId: workersLastUsed.adapterId,
+          candidateId: workersLastUsed.candidateId,
+          model: workersLastUsed.model,
+          effort: workersLastUsed.effort,
+        }
+      : workersLastUsed?.allocationSet?.[0]
+    : undefined;
   const bindingExplicitPrimary =
     typeof binding.primary === "string" && binding.primary.trim()
       ? binding.primary.trim()
-      : undefined;
+      : !isSingleInstance
+        ? (local.workersPrimary ?? base.workersPrimary)
+        : undefined;
   const effectiveLastUsed: RoleAdapterSelection | undefined = parsedBindingLastUsed?.success
     ? parsedBindingLastUsed.data
-    : workerFirstSlot &&
-        (!bindingExplicitPrimary || bindingExplicitPrimary === workerFirstSlot.adapterId)
+    : workerDefaultSlot &&
+        (!bindingExplicitPrimary || bindingExplicitPrimary === workerDefaultSlot.adapterId)
       ? {
-          adapterId: workerFirstSlot.adapterId,
-          candidateId: workerFirstSlot.candidateId,
-          model: workerFirstSlot.model,
-          effort: workerFirstSlot.effort,
+          adapterId: workerDefaultSlot.adapterId,
+          candidateId: workerDefaultSlot.candidateId,
+          model: workerDefaultSlot.model,
+          effort: workerDefaultSlot.effort,
           updatedAt: workersLastUsed?.updatedAt,
         }
       : undefined;
@@ -377,13 +434,19 @@ function loadPlatformRoleSlotConfigFromPair(
     bindingExplicitPrimary ??
     options.defaultPrimary ??
     "deterministic-local";
+  const inheritedWorkerFallback = !isSingleInstance
+    ? (local.workersFallback ?? base.workersFallback)
+    : undefined;
+  const inheritedWorkerFallbackCandidateId = !isSingleInstance
+    ? (local.workersFallbackCandidateId ?? base.workersFallbackCandidateId)
+    : undefined;
   const rawFallback =
     options.fallbackOverride === null
       ? undefined
       : (options.fallbackOverride ??
         (typeof binding.fallback === "string" && binding.fallback.trim()
           ? binding.fallback.trim()
-          : undefined));
+          : inheritedWorkerFallback));
   const rawSkills =
     options.skillsOverride ??
     (Array.isArray(binding.skills)
@@ -395,22 +458,29 @@ function loadPlatformRoleSlotConfigFromPair(
   const timeoutSec =
     options.timeoutSecOverride ??
     (typeof binding.timeoutSec === "number" && Number.isFinite(binding.timeoutSec)
-      ? Math.max(10, Math.min(900, Math.round(binding.timeoutSec)))
-      : (registeredDesc?.defaultTimeoutSec ?? 180));
+      ? Math.max(10, Math.min(1800, Math.round(binding.timeoutSec)))
+      : isSingleInstance
+        ? 420
+        : (registeredDesc?.defaultTimeoutSec ?? 180));
   const idleTimeoutSec =
     options.idleTimeoutSecOverride ??
     (typeof binding.idleTimeoutSec === "number" && Number.isFinite(binding.idleTimeoutSec)
-      ? Math.max(0, Math.min(900, Math.round(binding.idleTimeoutSec)))
+      ? Math.max(0, Math.min(1800, Math.round(binding.idleTimeoutSec)))
       : undefined);
   const maxRetries =
     typeof binding.maxRetries === "number" && Number.isFinite(binding.maxRetries)
       ? Math.max(0, Math.min(3, Math.round(binding.maxRetries)))
       : 1;
+  const inheritedWorkerMaxConcurrency = !isSingleInstance
+    ? (local.workersMaxConcurrency ?? base.workersMaxConcurrency)
+    : undefined;
   const maxConcurrency = isSingleInstance
     ? 1
     : typeof binding.maxConcurrency === "number" && Number.isFinite(binding.maxConcurrency)
-      ? Math.max(1, Math.min(64, Math.round(binding.maxConcurrency)))
-      : (options.defaultMaxConcurrency ?? registeredDesc?.defaultMaxConcurrency ?? 4);
+      ? Math.max(1, Math.round(binding.maxConcurrency))
+      : inheritedWorkerMaxConcurrency !== undefined
+        ? Math.max(1, Math.round(inheritedWorkerMaxConcurrency))
+        : (options.defaultMaxConcurrency ?? registeredDesc?.defaultMaxConcurrency ?? 4);
 
   if (isSingleInstance) {
     const validated = PlatformExpertSlotConfigSchema.safeParse({
@@ -544,13 +614,17 @@ function loadPlatformRoleSlotConfigFromPair(
     effectiveLastUsed?.candidateId ??
     (typeof binding.primaryCandidateId === "string" && binding.primaryCandidateId.trim()
       ? binding.primaryCandidateId.trim()
-      : undefined);
+      : !isSingleInstance && !(typeof binding.primary === "string" && binding.primary.trim())
+        ? (local.workersPrimaryCandidateId ?? base.workersPrimaryCandidateId)
+        : undefined);
   const rawFallbackCandidateId =
     options.fallbackOverride === null
       ? undefined
       : typeof binding.fallbackCandidateId === "string" && binding.fallbackCandidateId.trim()
         ? binding.fallbackCandidateId.trim()
-        : undefined;
+        : typeof binding.fallback === "string" && binding.fallback.trim()
+          ? undefined
+          : inheritedWorkerFallbackCandidateId;
 
   let selectionSource: RoleSelectionSource =
     options.executorOverride || options.candidateIdOverride
@@ -752,6 +826,9 @@ export interface RoleExecutionRoster {
   };
   workers: {
     enabled: boolean;
+    primary?: string;
+    fallback?: string;
+    fallbackCandidateId?: string;
     registeredAdapters: RoleRosterAdapterSummary[];
     lastUsed: WorkerLastUsedSelection;
     allocationSummary: string;
@@ -759,10 +836,23 @@ export interface RoleExecutionRoster {
   userPromptHint: string;
 }
 
+function isHomogeneousAllocationSet(slots: WorkerAllocationSlot[]): boolean {
+  if (slots.length === 0) return false;
+  const first = slots[0]!;
+  return slots.every(
+    (s) =>
+      s.adapterId === first.adapterId &&
+      (s.candidateId ?? "") === (first.candidateId ?? "") &&
+      (s.model ?? null) === (first.model ?? null) &&
+      (s.effort ?? null) === (first.effort ?? null),
+  );
+}
+
 /**
  * Resolves the concrete Worker concurrent allocation set (each slot bound to a specific
- * adapter + annotated model + reasoning effort) from the Worker role interface's `lastUsed`
- * or an explicit per-run override.
+ * adapter + annotated model + reasoning effort) from the Worker role interface's single-compute
+ * default (scaling cleanly to `maxConcurrencyOverride` / `taskCount` without artificial caps),
+ * a legacy `allocationSet`, or an explicit per-run override.
  */
 export function resolveWorkerAllocationSet(options: {
   repoRoot: string;
@@ -770,6 +860,7 @@ export function resolveWorkerAllocationSet(options: {
   role?: PlatformSlotRole;
   allocationOverride?: WorkerAllocationSlot[];
   maxConcurrencyOverride?: number;
+  taskCount?: number;
   requireWorkersEnabled?: boolean;
   registry?: RoleExecutorRegistry;
 }): {
@@ -790,63 +881,57 @@ export function resolveWorkerAllocationSet(options: {
     role,
     registry,
   });
+  const baseBinding = registryEntry(base.slots, role);
+  const localBinding = registryEntry(local.slots, role);
+  const explicitBindingMaxConcurrency =
+    typeof localBinding.maxConcurrency === "number" && Number.isFinite(localBinding.maxConcurrency)
+      ? Math.max(1, Math.round(localBinding.maxConcurrency))
+      : typeof baseBinding.maxConcurrency === "number" &&
+          Number.isFinite(baseBinding.maxConcurrency)
+        ? Math.max(1, Math.round(baseBinding.maxConcurrency))
+        : (local.workersMaxConcurrency ?? base.workersMaxConcurrency);
   const workersLastUsed = local.workersLastUsed ?? base.workersLastUsed;
   const rawAdapters = mergeSlotCandidates(base.workersAdapters, local.workersAdapters);
   const parsedRoleAdapters = z.array(PlatformExpertSlotCandidateSchema).safeParse(rawAdapters);
   const roleAdapters = parsedRoleAdapters.success ? parsedRoleAdapters.data : [];
 
-  let source: "call_override" | "role_last_used" | "slot_default" = "slot_default";
-  let rawSet: WorkerAllocationSlot[];
-  if (options.allocationOverride && options.allocationOverride.length > 0) {
-    source = "call_override";
-    rawSet = options.allocationOverride.map((entry, idx) =>
-      WorkerAllocationSlotSchema.parse({ ...entry, slotIndex: idx }),
-    );
-  } else if (workersLastUsed?.allocationSet?.length) {
-    source = "role_last_used";
-    rawSet = workersLastUsed.allocationSet;
-  } else {
-    const count = Math.max(1, Math.min(64, options.maxConcurrencyOverride ?? slot.maxConcurrency));
-    rawSet = Array.from({ length: count }, (_, idx) => ({
-      slotIndex: idx,
-      adapterId: slot.primary,
-      candidateId: slot.primaryCandidateId,
-      model: slot.effectiveModel ?? null,
-      effort: (slot.effectiveEffort as PlatformExecutorEffort | undefined) ?? null,
-    }));
-  }
-
-  const effectiveLimit =
-    options.maxConcurrencyOverride !== undefined
-      ? Math.max(1, Math.min(64, Math.round(options.maxConcurrencyOverride)))
-      : rawSet.length;
-  const sliced = rawSet.slice(0, effectiveLimit);
-
-  const resolved: ResolvedWorkerAllocationSlot[] = sliced.map((entry, idx) => {
+  const isAdapterEnabled = (
+    adapterId: string,
+    candidateId?: string,
+  ): {
+    enabled: boolean;
+    execRaw: Record<string, unknown>;
+    roleAdapter?: PlatformExpertSlotCandidate;
+  } => {
     const execRaw = {
-      ...registryEntry(base.executors, entry.adapterId),
-      ...registryEntry(local.executors, entry.adapterId),
+      ...registryEntry(base.executors, adapterId),
+      ...registryEntry(local.executors, adapterId),
     };
+    const execEnabled = execRaw.enabled !== false;
+    const roleAdapter =
+      roleAdapters.find(
+        (a) =>
+          (candidateId && (a.candidateId ?? a.executorId) === candidateId) ||
+          a.executorId === adapterId,
+      ) ??
+      slot.candidates.find(
+        (c) => (candidateId && c.candidateId === candidateId) || c.executorId === adapterId,
+      );
+    const adapterEnabled = roleAdapter ? roleAdapter.enabled !== false : true;
+    return { enabled: execEnabled && adapterEnabled, execRaw, roleAdapter };
+  };
+
+  const resolveSingleEntry = (
+    entry: WorkerAllocationSlot,
+    idx: number,
+  ): ResolvedWorkerAllocationSlot => {
+    const { enabled, execRaw, roleAdapter } = isAdapterEnabled(entry.adapterId, entry.candidateId);
     const kindParsed = PlatformExecutorKindSchema.safeParse(
       typeof execRaw.kind === "string" ? execRaw.kind : entry.adapterId.replaceAll("-", "_"),
     );
     if (!kindParsed.success) {
       throw new Error(`Unknown executor kind for worker allocation adapter '${entry.adapterId}'.`);
     }
-    const execEnabled = execRaw.enabled !== false;
-    const roleAdapter =
-      roleAdapters.find(
-        (a) =>
-          (entry.candidateId && (a.candidateId ?? a.executorId) === entry.candidateId) ||
-          a.executorId === entry.adapterId,
-      ) ??
-      slot.candidates.find(
-        (c) =>
-          (entry.candidateId && c.candidateId === entry.candidateId) ||
-          c.executorId === entry.adapterId,
-      );
-    const adapterEnabled = roleAdapter ? roleAdapter.enabled !== false : true;
-    const enabled = execEnabled && adapterEnabled;
     if (!enabled) {
       throw new ResourceDisabledError("roles.workers.allocationSet", entry.adapterId);
     }
@@ -893,7 +978,110 @@ export function resolveWorkerAllocationSet(options: {
       apiBaseUrl: typeof execRaw.apiBaseUrl === "string" ? execRaw.apiBaseUrl : undefined,
       apiKeyEnv: typeof execRaw.apiKeyEnv === "string" ? execRaw.apiKeyEnv : undefined,
     };
-  });
+  };
+
+  const pickEnabledDefaultEntry = (preferred: WorkerAllocationSlot): WorkerAllocationSlot => {
+    if (isAdapterEnabled(preferred.adapterId, preferred.candidateId).enabled) {
+      return preferred;
+    }
+    const candidatesToTry: Array<{ adapterId: string; candidateId?: string }> = [];
+    const fallbackExec = slot.fallback ?? local.workersFallback ?? base.workersFallback;
+    const fallbackCid =
+      slot.fallbackCandidateId ??
+      local.workersFallbackCandidateId ??
+      base.workersFallbackCandidateId;
+    if (fallbackExec && fallbackExec !== "deterministic-local") {
+      candidatesToTry.push({ adapterId: fallbackExec, candidateId: fallbackCid });
+    }
+    for (const a of roleAdapters) {
+      if (a.executorId === "deterministic-local") continue;
+      candidatesToTry.push({ adapterId: a.executorId, candidateId: a.candidateId });
+    }
+    for (const c of slot.candidates) {
+      if (c.executorId === "deterministic-local") continue;
+      candidatesToTry.push({ adapterId: c.executorId, candidateId: c.candidateId });
+    }
+    for (const cand of candidatesToTry) {
+      if (isAdapterEnabled(cand.adapterId, cand.candidateId).enabled) {
+        return {
+          slotIndex: 0,
+          adapterId: cand.adapterId,
+          ...(cand.candidateId ? { candidateId: cand.candidateId } : {}),
+        };
+      }
+    }
+    throw new ResourceDisabledError("roles.workers.allocationSet", preferred.adapterId);
+  };
+
+  let source: "call_override" | "role_last_used" | "slot_default" = "slot_default";
+  let rawSet: WorkerAllocationSlot[];
+  if (options.allocationOverride && options.allocationOverride.length > 0) {
+    source = "call_override";
+    const parsedOverride = options.allocationOverride.map((entry, idx) =>
+      WorkerAllocationSlotSchema.parse({ ...entry, slotIndex: idx }),
+    );
+    const effectiveLimit =
+      options.maxConcurrencyOverride !== undefined
+        ? Math.max(1, Math.round(options.maxConcurrencyOverride))
+        : parsedOverride.length;
+    rawSet = parsedOverride.slice(0, effectiveLimit);
+  } else if (workersLastUsed?.allocationSet?.length) {
+    source = "role_last_used";
+    if (
+      isHomogeneousAllocationSet(workersLastUsed.allocationSet) &&
+      options.maxConcurrencyOverride !== undefined
+    ) {
+      const targetCount = Math.max(1, Math.round(options.maxConcurrencyOverride));
+      const defaultEntry = pickEnabledDefaultEntry(workersLastUsed.allocationSet[0]!);
+      rawSet = Array.from({ length: targetCount }, (_, idx) => ({
+        ...defaultEntry,
+        slotIndex: idx,
+      }));
+    } else {
+      const effectiveLimit =
+        options.maxConcurrencyOverride !== undefined
+          ? Math.max(1, Math.round(options.maxConcurrencyOverride))
+          : workersLastUsed.allocationSet.length;
+      rawSet = workersLastUsed.allocationSet.slice(0, effectiveLimit);
+    }
+  } else {
+    const preferredAdapterId =
+      workersLastUsed?.adapterId ?? local.workersPrimary ?? base.workersPrimary ?? slot.primary;
+    const isFromLastUsed = Boolean(workersLastUsed?.adapterId);
+    source = isFromLastUsed ? "role_last_used" : "slot_default";
+    const preferredEntry: WorkerAllocationSlot = {
+      slotIndex: 0,
+      adapterId: preferredAdapterId,
+      candidateId: isFromLastUsed
+        ? workersLastUsed?.candidateId
+        : (local.workersPrimaryCandidateId ??
+          base.workersPrimaryCandidateId ??
+          slot.primaryCandidateId),
+      model: isFromLastUsed ? (workersLastUsed?.model ?? null) : (slot.effectiveModel ?? null),
+      effort: isFromLastUsed
+        ? ((workersLastUsed?.effort as PlatformExecutorEffort | null | undefined) ?? null)
+        : ((slot.effectiveEffort as PlatformExecutorEffort | undefined) ?? null),
+    };
+    const defaultEntry = pickEnabledDefaultEntry(preferredEntry);
+    const targetCount =
+      options.maxConcurrencyOverride !== undefined
+        ? Math.max(1, Math.round(options.maxConcurrencyOverride))
+        : workersLastUsed?.concurrency !== undefined
+          ? Math.max(1, Math.round(workersLastUsed.concurrency))
+          : explicitBindingMaxConcurrency !== undefined
+            ? explicitBindingMaxConcurrency
+            : options.taskCount !== undefined && options.taskCount > 0
+              ? Math.max(1, Math.round(options.taskCount))
+              : 1;
+    rawSet = Array.from({ length: targetCount }, (_, idx) => ({
+      ...defaultEntry,
+      slotIndex: idx,
+    }));
+  }
+
+  const resolved: ResolvedWorkerAllocationSlot[] = rawSet.map((entry, idx) =>
+    resolveSingleEntry(entry, idx),
+  );
 
   return {
     workersEnabled,
@@ -990,24 +1178,33 @@ export function buildRoleExecutionRoster(options: {
 
   const workersLastUsedRaw = local.workersLastUsed ?? base.workersLastUsed;
   const workerLastUsed: WorkerLastUsedSelection = workersLastUsedRaw ?? {
-    concurrency: defaultWorkerSlot.maxConcurrency,
-    allocationSet: Array.from({ length: defaultWorkerSlot.maxConcurrency }, (_, idx) => ({
-      slotIndex: idx,
-      adapterId: defaultWorkerSlot.primary,
-      candidateId: defaultWorkerSlot.primaryCandidateId,
-      model: defaultWorkerSlot.effectiveModel ?? null,
-      effort: (defaultWorkerSlot.effectiveEffort as PlatformExecutorEffort | undefined) ?? null,
-    })),
+    adapterId: local.workersPrimary ?? base.workersPrimary ?? defaultWorkerSlot.primary,
+    candidateId:
+      local.workersPrimaryCandidateId ??
+      base.workersPrimaryCandidateId ??
+      defaultWorkerSlot.primaryCandidateId,
+    model: defaultWorkerSlot.effectiveModel ?? null,
+    effort: (defaultWorkerSlot.effectiveEffort as PlatformExecutorEffort | undefined) ?? null,
   };
 
-  const countBySpec = new Map<string, number>();
-  for (const s of workerLastUsed.allocationSet) {
-    const label = `${s.adapterId} (${s.model ?? "adapter-default"} / ${s.effort ?? "default"})`;
-    countBySpec.set(label, (countBySpec.get(label) ?? 0) + 1);
+  let allocationSummary: string;
+  if (workerLastUsed.allocationSet?.length) {
+    const countBySpec = new Map<string, number>();
+    for (const s of workerLastUsed.allocationSet) {
+      const label = `${s.adapterId} (${s.model ?? "adapter-default"} / ${s.effort ?? "default"})`;
+      countBySpec.set(label, (countBySpec.get(label) ?? 0) + 1);
+    }
+    allocationSummary = [...countBySpec.entries()]
+      .map(([label, n]) => `${n} × ${label}`)
+      .join(" + ");
+  } else {
+    const adapterId = workerLastUsed.adapterId ?? defaultWorkerSlot.primary;
+    const model = workerLastUsed.model ?? defaultWorkerSlot.effectiveModel ?? "adapter-default";
+    const effort = workerLastUsed.effort ?? defaultWorkerSlot.effectiveEffort ?? "default";
+    const concurrencyLabel =
+      workerLastUsed.concurrency !== undefined ? `× ${workerLastUsed.concurrency}` : "× auto";
+    allocationSummary = `${adapterId} (${model} / ${effort}) ${concurrencyLabel}`;
   }
-  const allocationSummary = [...countBySpec.entries()]
-    .map(([label, n]) => `${n} × ${label}`)
-    .join(" + ");
 
   const directorLastUsed: RoleAdapterSelection = directorSlot.lastUsed ?? {
     adapterId: directorSlot.primary,
@@ -1041,12 +1238,24 @@ export function buildRoleExecutionRoster(options: {
     },
     workers: {
       enabled: local.workersEnabled ?? base.workersEnabled ?? false,
+      ...((workerLastUsed.adapterId ?? local.workersPrimary ?? base.workersPrimary)
+        ? { primary: workerLastUsed.adapterId ?? local.workersPrimary ?? base.workersPrimary }
+        : {}),
+      ...((local.workersFallback ?? base.workersFallback)
+        ? { fallback: local.workersFallback ?? base.workersFallback }
+        : {}),
+      ...((local.workersFallbackCandidateId ?? base.workersFallbackCandidateId)
+        ? {
+            fallbackCandidateId:
+              local.workersFallbackCandidateId ?? base.workersFallbackCandidateId,
+          }
+        : {}),
       registeredAdapters: workerAdapterSummaries,
       lastUsed: workerLastUsed,
       allocationSummary,
     },
     userPromptHint:
-      "当前内置三角色默认沿用上次使用选择（不按平台比重重选）：Director / Visual Reviewer 沿用各自 lastUsed，Worker 按 lastUsed.allocationSet 并发分配集执行；如需本次切换任意角色适配器、模型、思考强度或并发分配集，请直接指定。",
+      "当前内置三角色默认沿用上次使用选择（不按平台比重重选）：Director / Visual Reviewer 沿用各自 lastUsed，Worker 默认使用单一算力并按任务并发弹性扩展，单并发不可用时自动按已启用备选降级（若显式配置了 allocationSet 则按分配集执行）；如需本次切换任意角色适配器、模型、思考强度或并发数，请直接指定。",
   };
 }
 
@@ -1071,32 +1280,27 @@ export function recordRoleLastUsed(options: {
   if (options.role === "workers" && options.workerSelection) {
     const parsed = WorkerLastUsedSelectionSchema.parse({
       ...options.workerSelection,
-      concurrency: options.workerSelection.allocationSet.length,
+      ...(options.workerSelection.allocationSet?.length
+        ? { concurrency: options.workerSelection.allocationSet.length }
+        : {}),
       updatedAt: options.workerSelection.updatedAt ?? now,
     });
     if (config.roles?.workers) {
       config.roles.workers.lastUsed = parsed;
     }
-  } else if (options.selection) {
+  } else if (options.role !== "workers" && options.selection) {
     const parsed = RoleAdapterSelectionSchema.parse({
       ...options.selection,
       updatedAt: options.selection.updatedAt ?? now,
     });
-    const binding =
-      options.role === "director"
-        ? (config.roles?.director ?? config.workers.slots?.director)
-        : (config.roles?.visualReviewer ?? config.workers.slots?.visual_reviewer);
+    const binding = resolveRegistryRoleBinding(config, options.role);
     if (binding) {
-      binding.primary = parsed.adapterId;
-      binding.primaryCandidateId = parsed.candidateId ?? parsed.adapterId;
-      binding.lastUsed = parsed;
-      if (options.role === "director") {
-        if (config.roles) config.roles.director = binding;
-        if (config.workers.slots) config.workers.slots.director = binding;
-      } else {
-        if (config.roles) config.roles.visualReviewer = binding;
-        if (config.workers.slots) config.workers.slots.visual_reviewer = binding;
-      }
+      setRegistryRoleBinding(config, options.role, {
+        ...binding,
+        primary: parsed.adapterId,
+        primaryCandidateId: parsed.candidateId ?? parsed.adapterId,
+        lastUsed: parsed,
+      });
     }
   }
   const saved = saveRootPluginRegistry(options.repoRoot, loaded.configPath, config, {

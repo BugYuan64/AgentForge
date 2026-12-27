@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   readDiffusionDefaults,
   resolveDiffusionDefaultsPath,
@@ -17,6 +18,10 @@ import {
   type VideoProviderLastUsedEntry,
 } from "../../../../platform/contracts/diffusionDefaults.js";
 import type { VideoGenMode, VideoResolution } from "../../../../platform/contracts/index.js";
+import {
+  buildCardInputFromVideoProvider,
+  buildResourceCardSummary,
+} from "../../../../platform/resources/resourceCard.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
 
 const DIFFUSION_RES_RANK: Record<string, number> = {
@@ -26,6 +31,13 @@ const DIFFUSION_RES_RANK: Record<string, number> = {
   "2k": 1440,
   "4k": 2160,
 };
+
+const fallbackProviderScope = new AsyncLocalStorage<string>();
+
+// The diffusion adapter resolves task parameters again. Scope the fallback policy to that attempt.
+export function withDiffusionProviderFallback<T>(providerId: string, run: () => T): T {
+  return fallbackProviderScope.run(providerId, run);
+}
 
 export function highestSupportedResolution(
   provider: VideoProviderPlugin,
@@ -177,6 +189,7 @@ export function resolvePreferredProviderId(input: {
 export interface ResolveEffectiveDiffusionParamsInput {
   provider: VideoProviderPlugin;
   defaults?: DiffusionDefaultsStoreData;
+  useProviderModelDefaults?: boolean;
   env?: NodeJS.ProcessEnv;
   explicit?: DiffusionReusableParams;
   approvedDraft?: DiffusionReusableParams;
@@ -230,8 +243,12 @@ export function resolveEffectiveDiffusionParams(
 ): ResolvedEffectiveDiffusionParams {
   const env = input.env ?? process.env;
   const { provider } = input;
+  // Persisted defaults belong to their record key. The active ID only controls provider selection.
+  const entries = input.defaults?.videoProviders;
   const entry: VideoProviderLastUsedEntry | undefined =
-    input.defaults?.videoProviders?.[provider.id];
+    entries && Object.hasOwn(entries, provider.id) ? entries[provider.id] : undefined;
+  const useProviderModelDefaults =
+    input.useProviderModelDefaults === true || fallbackProviderScope.getStore() === provider.id;
 
   const paramSources: ParamSourceMap = {};
   const effective: DiffusionReusableParams = { providerId: provider.id };
@@ -254,7 +271,6 @@ export function resolveEffectiveDiffusionParams(
     [input.compiled?.stage, "shot"],
     [input.storyboard?.stage, "storyboard"],
     [input.proposal?.stage, "proposal"],
-    [entry?.lastStage, "last_used"],
   ];
   let resolvedStage: DiffusionStage = "final";
   let stageSource: DiffusionParamSource = "plugin_default";
@@ -264,6 +280,13 @@ export function resolveEffectiveDiffusionParams(
       stageSource = src;
       break;
     }
+  }
+  // Older ComfyUI registry entries omit supportsDraftToFinal.
+  const supportsDraftToFinal =
+    provider.supportsDraftToFinal ?? (provider.id === "comfyui-video-mcp" ? false : undefined);
+  if (resolvedStage === "draft" && stageSource !== "explicit" && supportsDraftToFinal === false) {
+    resolvedStage = "final";
+    stageSource = "plugin_default";
   }
   effective.stage = resolvedStage;
   paramSources.stage = stageSource;
@@ -292,15 +315,27 @@ export function resolveEffectiveDiffusionParams(
   ] as const;
 
   for (const key of scalarKeys) {
+    const providerSpecific = key === "model" || key === "workflowId";
     for (const [layer, source] of layers) {
       if (!layer) continue;
+      if (
+        providerSpecific &&
+        ((layer.providerId && layer.providerId !== provider.id) ||
+          (useProviderModelDefaults && source !== "explicit"))
+      ) {
+        continue;
+      }
       const val = layer[key];
       if (val !== undefined) {
         assignIfUnset(key, val as never, source);
         break;
       }
     }
-    if (effective[key] === undefined && entry?.params) {
+    if (
+      effective[key] === undefined &&
+      entry?.params &&
+      !(providerSpecific && useProviderModelDefaults)
+    ) {
       const storedVal = entry.params[key as keyof typeof entry.params];
       if (storedVal !== undefined) {
         assignIfUnset(key, storedVal as never, "last_used");
@@ -308,7 +343,9 @@ export function resolveEffectiveDiffusionParams(
     }
   }
 
-  // Resolution is split by stage so 480p draft runs never overwrite 1080p final defaults.
+  const highestRes =
+    highestSupportedResolution(provider) ?? provider.defaultFinalResolution ?? "1080p";
+  // Keep draft defaults and provider-quality final defaults separate.
   for (const [layer, source] of layers) {
     if (layer?.resolution !== undefined) {
       assignIfUnset("resolution", layer.resolution, source);
@@ -318,13 +355,21 @@ export function resolveEffectiveDiffusionParams(
   if (effective.resolution === undefined) {
     const storedRes: VideoResolution | undefined =
       resolvedStage === "draft" ? entry?.draftResolution : entry?.finalResolution;
-    if (storedRes !== undefined) {
+    if (
+      storedRes !== undefined &&
+      (resolvedStage === "draft" ||
+        ((DIFFUSION_RES_RANK[storedRes] ?? 0) >= (DIFFUSION_RES_RANK[highestRes] ?? 0) &&
+          (provider.supportedResolutions?.includes(storedRes) ?? true)))
+    ) {
       assignIfUnset("resolution", storedRes, "last_used");
     }
   }
 
   // Env fallback (only used when no higher layer or last_used provided a value).
-  const envModel = provider.modelEnv?.trim() ? env[provider.modelEnv.trim()]?.trim() : undefined;
+  const envModel =
+    !useProviderModelDefaults && provider.modelEnv?.trim()
+      ? env[provider.modelEnv.trim()]?.trim()
+      : undefined;
   let envOverrideHint: string | undefined;
   if (effective.model === undefined && envModel) {
     assignIfUnset("model", envModel, "env");
@@ -343,12 +388,8 @@ export function resolveEffectiveDiffusionParams(
   }
   if (effective.resolution === undefined) {
     const defaultRes =
-      resolvedStage === "draft"
-        ? (provider.defaultDraftResolution ?? "480p")
-        : (provider.defaultFinalResolution ?? highestSupportedResolution(provider) ?? "1080p");
-    if (defaultRes) {
-      assignIfUnset("resolution", defaultRes, "plugin_default");
-    }
+      resolvedStage === "draft" ? (provider.defaultDraftResolution ?? "480p") : highestRes;
+    assignIfUnset("resolution", defaultRes, "plugin_default");
   }
 
   // Validate mode compatibility with available references when caller permits fallback.
@@ -400,6 +441,7 @@ export function resolveEffectiveDiffusionParams(
   const includeField = <K extends keyof DiffusionWritebackContext["patch"]>(key: K) => {
     const val = effective[key];
     if (val === undefined) return;
+    if (key === "stage" && val === "draft") return;
     if (key === "mode" && modeFallbackReason) return;
     const src = paramSources[key];
     if (
@@ -502,6 +544,11 @@ export function buildDiffusionProviderRoster(options: {
       enabled: isProviderCurrentlyEnabled(provider),
       isDefault: provider.isDefault,
       isActiveDefault: selected.provider?.id === provider.id,
+      summary: buildResourceCardSummary(buildCardInputFromVideoProvider(provider)).summary,
+      recommendedWorkflow:
+        provider.supportsDraftToFinal === true ? "draft_then_upscale" : "direct_final",
+      defaultDraftResolution: provider.defaultDraftResolution,
+      defaultFinalResolution: provider.defaultFinalResolution,
       ...accounts.get(provider.id),
       modes: [...provider.modes],
       ...(provider.supportedResolutions
@@ -542,6 +589,6 @@ export function buildDiffusionProviderRoster(options: {
     activeSelectionSource: selected.source,
     providers: summaries,
     userPromptHint:
-      "当前扩散视频资源与参数默认沿用上次成功使用值（last_used > env > plugin_default）；修改方案时仅更新方案本身，成功调用生产视频后自动写回默认值（含 seed；draft/final 分辨率分档保存）。",
+      "当前扩散视频资源与可复用参数优先沿用上次成功使用值（last_used > env > plugin_default）。修改方案时仅更新方案本身，生成成功后才写回默认值。草稿和低分辨率成片不会降低后续成片默认值。无需草稿升级的服务默认直接生成其最高分辨率成片。",
   };
 }

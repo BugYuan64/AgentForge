@@ -8,6 +8,7 @@ import { PromptSpecInputSchema } from "../../../../../platform/contracts/index.j
 import { compilePromptSpec } from "../../../../../platform/prompt/compiler.js";
 import { captureUiPage, recordWebScene } from "../../image/capture.js";
 import type { ReferenceImageInput } from "../../shared/contracts/index.js";
+import { VisualBibleLockSchema } from "../../shared/contracts/project.js";
 import { probeMedia } from "../../shared/mediaProbe.js";
 import { resolveContainedPath } from "../../shared/paths.js";
 import { findPreset, resolvePresetFile } from "../../shared/presetCatalog.js";
@@ -76,128 +77,123 @@ export function createVisualAndCaptureHandlers(
   ctx: MediaHandlerContext,
 ): Record<string, (args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
   const { repoRoot, store, workspace, renderer, readLegacyConfig, evaluateProjectPromptGate } = ctx;
+  function prepareGenerationInput(projectId: string, args: Record<string, unknown>) {
+    let prompt = typeof args.prompt === "string" ? args.prompt : undefined;
+    let negativePrompt = typeof args.negativePrompt === "string" ? args.negativePrompt : undefined;
+    let referenceImages = Array.isArray(args.referenceImages)
+      ? (args.referenceImages as ReferenceImageInput[])
+      : undefined;
+    if (!prompt && !args.blueprint && (args.promptSpec || typeof args.promptSpecId === "string")) {
+      const saved =
+        typeof args.promptSpecId === "string" ? store.getPromptSpec(args.promptSpecId) : undefined;
+      if (typeof args.promptSpecId === "string" && !saved) {
+        throw new Error(`Unknown prompt spec '${args.promptSpecId}'.`);
+      }
+      const rawSpec = args.promptSpec ? PromptSpecInputSchema.parse(args.promptSpec) : saved!.spec;
+      const project = workspace.loadProject(projectId);
+      const effectiveBible =
+        saved?.bible ??
+        (args.inheritStyleBible !== false
+          ? styleBibleToProjectBible(project.storyboard.styleBible, {
+              category: project.storyboard.category,
+            })
+          : undefined);
+      const compiled = compilePromptSpec(rawSpec, { bible: effectiveBible });
+      const errors = compiled.lintIssues.filter((issue) => issue.severity === "error");
+      if (errors.length > 0 && args.allowLintErrors !== true) {
+        throw new Error(
+          `PromptSpec validation failed with ${errors.length} error(s): ${errors
+            .map((issue) => `[${issue.code}] ${issue.message}`)
+            .join("; ")} (fix the issue or pass allowLintErrors=true to override).`,
+        );
+      }
+      const diffusionDirectives =
+        compiled.executionTokens?.forDiffusion?.conciseStyleDirectives?.filter(Boolean) ?? [];
+      prompt =
+        diffusionDirectives.length > 0 && !compiled.positivePrompt.includes(diffusionDirectives[0]!)
+          ? `${compiled.positivePrompt}\nStyle directives: ${diffusionDirectives.join(", ")}`
+          : compiled.positivePrompt;
+      const mergedNegatives = [
+        ...new Set(
+          [
+            negativePrompt,
+            compiled.negativePrompt,
+            ...(compiled.executionTokens?.forDiffusion?.antiDriftNegatives ?? []),
+          ]
+            .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+            .flatMap((s) =>
+              s
+                .split(",")
+                .map((p) => p.trim())
+                .filter(Boolean),
+            ),
+        ),
+      ];
+      negativePrompt = mergedNegatives.length > 0 ? mergedNegatives.join(", ") : undefined;
+      if (referenceImages === undefined) {
+        const mapped = mapCompiledReferenceBindings(compiled.referenceBindings, rawSpec);
+        if (mapped.length > 0) referenceImages = mapped;
+      }
+    }
+    if (!prompt && !args.blueprint && typeof args.shotId === "string" && args.shotId.trim()) {
+      try {
+        const compiledSbPath = resolveContainedPath(
+          workspace.getProjectPaths(projectId).projectDir,
+          "prompts/compiled-storyboard.json",
+        );
+        if (fs.statSync(compiledSbPath, { throwIfNoEntry: false })?.isFile()) {
+          const compiledSb = JSON.parse(fs.readFileSync(compiledSbPath, "utf8")) as {
+            antiDriftNegatives?: string[];
+            executionTokens?: { forDiffusion?: { conciseStyleDirectives?: string[] } };
+            shots?: Record<
+              string,
+              {
+                positivePrompt?: string;
+                negativePrompt?: string;
+                executionTokens?: { forDiffusion?: { conciseStyleDirectives?: string[] } };
+              }
+            >;
+          };
+          const shotEntry = compiledSb.shots?.[args.shotId.trim()];
+          if (shotEntry?.positivePrompt) {
+            const directives =
+              shotEntry.executionTokens?.forDiffusion?.conciseStyleDirectives ??
+              compiledSb.executionTokens?.forDiffusion?.conciseStyleDirectives ??
+              [];
+            prompt =
+              directives.length > 0
+                ? `${shotEntry.positivePrompt}\nStyle directives: ${directives.join(", ")}`
+                : shotEntry.positivePrompt;
+            const mergedNeg = [
+              ...new Set(
+                [
+                  negativePrompt,
+                  shotEntry.negativePrompt,
+                  ...(compiledSb.antiDriftNegatives ?? []),
+                ].filter((s): s is string => typeof s === "string" && s.trim().length > 0),
+              ),
+            ];
+            negativePrompt = mergedNeg.length > 0 ? mergedNeg.join(", ") : undefined;
+          }
+        }
+      } catch {
+        // Optional fallback to compiled storyboard shot prompt.
+      }
+    }
+    if (!prompt && !args.blueprint) {
+      throw new Error(
+        "reference_manage(generate) requires 'prompt', 'blueprint', 'promptSpec', or 'promptSpecId'.",
+      );
+    }
+    return { ...args, prompt, negativePrompt, ...(referenceImages ? { referenceImages } : {}) };
+  }
+
   return {
     reference_manage: async (args) => {
       const action = String(args.action ?? "inspect");
       const projectId = String(args.projectId ?? "");
       if (action === "generate") {
-        let prompt = typeof args.prompt === "string" ? args.prompt : undefined;
-        let negativePrompt =
-          typeof args.negativePrompt === "string" ? args.negativePrompt : undefined;
-        let referenceImages = Array.isArray(args.referenceImages)
-          ? (args.referenceImages as ReferenceImageInput[])
-          : undefined;
-        if (
-          !prompt &&
-          !args.blueprint &&
-          (args.promptSpec || typeof args.promptSpecId === "string")
-        ) {
-          const saved =
-            typeof args.promptSpecId === "string"
-              ? store.getPromptSpec(args.promptSpecId)
-              : undefined;
-          if (typeof args.promptSpecId === "string" && !saved) {
-            throw new Error(`Unknown prompt spec '${args.promptSpecId}'.`);
-          }
-          const rawSpec = args.promptSpec
-            ? PromptSpecInputSchema.parse(args.promptSpec)
-            : saved!.spec;
-          const project = workspace.loadProject(projectId);
-          const effectiveBible =
-            saved?.bible ??
-            (args.inheritStyleBible !== false
-              ? styleBibleToProjectBible(project.storyboard.styleBible, {
-                  category: project.storyboard.category,
-                })
-              : undefined);
-          const compiled = compilePromptSpec(rawSpec, { bible: effectiveBible });
-          const errors = compiled.lintIssues.filter((issue) => issue.severity === "error");
-          if (errors.length > 0 && args.allowLintErrors !== true) {
-            throw new Error(
-              `PromptSpec validation failed with ${errors.length} error(s): ${errors
-                .map((issue) => `[${issue.code}] ${issue.message}`)
-                .join("; ")} (fix the issue or pass allowLintErrors=true to override).`,
-            );
-          }
-          const diffusionDirectives =
-            compiled.executionTokens?.forDiffusion?.conciseStyleDirectives?.filter(Boolean) ?? [];
-          prompt =
-            diffusionDirectives.length > 0 &&
-            !compiled.positivePrompt.includes(diffusionDirectives[0]!)
-              ? `${compiled.positivePrompt}\nStyle directives: ${diffusionDirectives.join(", ")}`
-              : compiled.positivePrompt;
-          const mergedNegatives = [
-            ...new Set(
-              [
-                negativePrompt,
-                compiled.negativePrompt,
-                ...(compiled.executionTokens?.forDiffusion?.antiDriftNegatives ?? []),
-              ]
-                .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-                .flatMap((s) =>
-                  s
-                    .split(",")
-                    .map((p) => p.trim())
-                    .filter(Boolean),
-                ),
-            ),
-          ];
-          negativePrompt = mergedNegatives.length > 0 ? mergedNegatives.join(", ") : undefined;
-          if (referenceImages === undefined) {
-            const mapped = mapCompiledReferenceBindings(compiled.referenceBindings, rawSpec);
-            if (mapped.length > 0) referenceImages = mapped;
-          }
-        }
-        if (!prompt && !args.blueprint && typeof args.shotId === "string" && args.shotId.trim()) {
-          try {
-            const compiledSbPath = resolveContainedPath(
-              workspace.getProjectPaths(projectId).projectDir,
-              "prompts/compiled-storyboard.json",
-            );
-            if (fs.statSync(compiledSbPath, { throwIfNoEntry: false })?.isFile()) {
-              const compiledSb = JSON.parse(fs.readFileSync(compiledSbPath, "utf8")) as {
-                antiDriftNegatives?: string[];
-                executionTokens?: { forDiffusion?: { conciseStyleDirectives?: string[] } };
-                shots?: Record<
-                  string,
-                  {
-                    positivePrompt?: string;
-                    negativePrompt?: string;
-                    executionTokens?: { forDiffusion?: { conciseStyleDirectives?: string[] } };
-                  }
-                >;
-              };
-              const shotEntry = compiledSb.shots?.[args.shotId.trim()];
-              if (shotEntry?.positivePrompt) {
-                const directives =
-                  shotEntry.executionTokens?.forDiffusion?.conciseStyleDirectives ??
-                  compiledSb.executionTokens?.forDiffusion?.conciseStyleDirectives ??
-                  [];
-                prompt =
-                  directives.length > 0
-                    ? `${shotEntry.positivePrompt}\nStyle directives: ${directives.join(", ")}`
-                    : shotEntry.positivePrompt;
-                const mergedNeg = [
-                  ...new Set(
-                    [
-                      negativePrompt,
-                      shotEntry.negativePrompt,
-                      ...(compiledSb.antiDriftNegatives ?? []),
-                    ].filter((s): s is string => typeof s === "string" && s.trim().length > 0),
-                  ),
-                ];
-                negativePrompt = mergedNeg.length > 0 ? mergedNeg.join(", ") : undefined;
-              }
-            }
-          } catch {
-            // Optional fallback to compiled storyboard shot prompt.
-          }
-        }
-        if (!prompt && !args.blueprint) {
-          throw new Error(
-            "reference_manage(generate) requires 'prompt', 'blueprint', 'promptSpec', or 'promptSpecId'.",
-          );
-        }
+        const effectiveInput = prepareGenerationInput(projectId, args);
         const promptGate =
           args.promptGateMode === "strict" || args.promptGateMode === "advisory"
             ? evaluateProjectPromptGate(
@@ -206,12 +202,6 @@ export function createVisualAndCaptureHandlers(
                 args.allowGateOverride === true,
               )
             : undefined;
-        const effectiveInput = {
-          ...(args as Record<string, unknown>),
-          prompt,
-          negativePrompt,
-          ...(referenceImages ? { referenceImages } : {}),
-        };
         const outcome = await executeReferenceGenerationNode(
           workspace,
           readLegacyConfig(),
@@ -292,6 +282,13 @@ export function createVisualAndCaptureHandlers(
               height: args.height,
               role: args.role ?? "first_frame",
               promoteToAsset: args.promoteToAsset,
+              inheritProjectReferences: args.inheritProjectReferences,
+              inheritStyleBible: args.inheritStyleBible,
+              blueprint: args.blueprint,
+              promptSpec: args.promptSpec,
+              promptSpecId: args.promptSpecId,
+              autoBindShot: args.autoBindShot,
+              // Item overrides include cast IDs, pair ID, frame role, and binding preference.
               ...item,
             };
             let lastErr: unknown;
@@ -303,7 +300,7 @@ export function createVisualAndCaptureHandlers(
                   workspace,
                   readLegacyConfig(),
                   projectId,
-                  mergedInput as any,
+                  prepareGenerationInput(projectId, mergedInput) as any,
                   repoRoot,
                 );
                 const ref = out.status !== "delegate_to_brain" ? out.reference : undefined;
@@ -412,6 +409,7 @@ export function createVisualAndCaptureHandlers(
           notes: typeof args.notes === "string" ? args.notes : undefined,
           promoteToAsset:
             typeof args.promoteToAsset === "boolean" ? args.promoteToAsset : undefined,
+          autoBindShot: args.autoBindShot === true,
           assetId: typeof args.assetId === "string" ? args.assetId : undefined,
           bindToShotProp: typeof args.bindToShotProp === "string" ? args.bindToShotProp : undefined,
         });
@@ -495,6 +493,10 @@ export function createVisualAndCaptureHandlers(
         };
       }
       if (action === "lock_bible") {
+        const { entityTruths, antiDriftNegatives } = VisualBibleLockSchema.parse({
+          entityTruths: args.entityTruths,
+          antiDriftNegatives: args.antiDriftNegatives,
+        });
         const locked = lockVisualBible(workspace, projectId, {
           identityTruthRefId:
             typeof args.identityTruthRefId === "string" ? args.identityTruthRefId : undefined,
@@ -507,6 +509,8 @@ export function createVisualAndCaptureHandlers(
           colorPaletteHex: Array.isArray(args.colorPaletteHex)
             ? args.colorPaletteHex.filter((c): c is string => typeof c === "string")
             : undefined,
+          entityTruths,
+          antiDriftNegatives,
           allowUnanchoredT2v:
             typeof args.allowUnanchoredT2v === "boolean" ? args.allowUnanchoredT2v : undefined,
           locked: args.unlocked !== true,

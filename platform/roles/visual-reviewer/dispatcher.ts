@@ -64,6 +64,7 @@ export interface PlatformVisualReviewerExecResult {
   output?: unknown;
   rawText?: string;
   error?: string;
+  errorCode?: string;
   audit?: WorkerAuditSummary;
   durationMs?: number;
 }
@@ -146,6 +147,7 @@ const FALLBACK_REVIEWER_CHARTER = [
   "# Platform Role Charter: Visual Reviewer (Single-Instance Multimodal Critic, Zero-MCP)",
   "",
   "Inspect EVERY attached visual evidence image in attachments/ alongside context/evidence.manifest.json and all staged context files under context/.",
+  "- Inspect every staged image attachment directly using read_file; NEVER execute shell, bash, or python commands to crop, resize, or measure attachments.",
   "Write valid PlatformVisualReviewReport JSON to output/review.json.",
   "Never return verdict='approve' if qcPassed===false, any blocking issue exists, or graphical evidence is missing.",
   "Do NOT edit project files, call MCP servers, or read MEMORY.md.",
@@ -225,12 +227,12 @@ function normalizeIssue(rawItem: unknown, fallbackTargetId: string) {
     item.message ?? item.description ?? item.detail ?? item.issue ?? "Visual review finding",
   )
     .trim()
-    .slice(0, 320);
+    .slice(0, 2000);
   const suggestedFix = String(
     item.suggestedFix ?? item.fix ?? item.recommendation ?? (message || "Refine the visuals"),
   )
     .trim()
-    .slice(0, 320);
+    .slice(0, 2000);
   return {
     targetId: targetId || fallbackTargetId,
     severity,
@@ -284,6 +286,7 @@ async function runMultimodalReviewerViaPlugin(options: {
   effort?: string;
 }): Promise<
   RoleAttemptExecutionResult & {
+    errorCode?: string;
     timedOut?: boolean;
     idleTimedOut?: boolean;
     streamLogPath?: string;
@@ -326,6 +329,7 @@ async function runMultimodalReviewerViaPlugin(options: {
     parsedJson: run.parsed.json,
     rawText: run.parsed.text ?? run.stdout,
     error: run.error,
+    errorCode: run.errorCode,
     audit: run.audit,
     durationMs: run.durationMs,
     timedOut: run.timedOut,
@@ -548,12 +552,21 @@ export async function dispatchPlatformVisualReview(
           ...(evidence.machineChecksSummary
             ? [`## Machine Checks Summary\n${evidence.machineChecksSummary}`]
             : []),
-          ...(evidence.previousIssues.length > 0
+          ...(evidence.openFindings && evidence.openFindings.length > 0
             ? [
-                "## Previous Round Issues (Verify Each Resolution Explicitly)",
-                ...evidence.previousIssues.map((issue) => `- ${issue}`),
+                "## Open Findings From Prior Rounds (Explicit Resolution Required)",
+                ...evidence.openFindings.map(
+                  (f) =>
+                    `- [${f.findingId}] (round=${f.round}, severity=${f.severity}, target=${f.targetId}): ${f.message}`,
+                ),
+                '- Include `findingResolutions` array with `{ "findingId", "status": "resolved"|"still_open"|"waived", "evidenceRef", "note" }` for EVERY listed `findingId`. Omitting a finding leaves it open.',
               ]
-            : []),
+            : evidence.previousIssues.length > 0
+              ? [
+                  "## Previous Round Issues (Verify Each Resolution Explicitly)",
+                  ...evidence.previousIssues.map((issue) => `- ${issue}`),
+                ]
+              : []),
           ...(stagedReferencePaths.length > 0
             ? [
                 "## Reference Anchors vs Rendered Candidates",
@@ -562,6 +575,7 @@ export async function dispatchPlatformVisualReview(
               ]
             : []),
           "## Visual Evidence",
+          "- Inspect every staged image attachment directly using read_file; NEVER execute shell, bash, or python commands to crop, resize, or measure attachments.",
           ...(profile?.evidencePromptHints?.length
             ? profile.evidencePromptHints
             : [
@@ -775,11 +789,16 @@ export async function dispatchPlatformVisualReview(
     let stickyTarget: AttemptTarget | undefined;
     const attemptTrace: RoleAttemptTraceEntry[] = [];
     const streamLogPaths: string[] = [];
-    const maxFallbackHops = Math.max(0, Math.floor(options.maxFallbackHops ?? 1));
+    const maxFallbackHops = Math.max(0, Math.floor(options.maxFallbackHops ?? 2));
+    const effectiveTimeoutSec =
+      options.timeoutSec === undefined && !options.executorOverride
+        ? Math.max(slot.timeoutSec, 420)
+        : slot.timeoutSec;
     const failoverBudgetMs =
       Math.max(
-        slot.timeoutSec,
-        options.failoverBudgetSec ?? Math.min(Math.round(slot.timeoutSec * 1.5), 480),
+        effectiveTimeoutSec,
+        options.failoverBudgetSec ??
+          Math.min(Math.round(effectiveTimeoutSec * (1 + Math.min(2, maxFallbackHops))), 2700),
       ) * 1_000;
     const dispatchStartedMs = performance.now();
 
@@ -816,6 +835,7 @@ export async function dispatchPlatformVisualReview(
             ok: overridden.ok,
             durationMs: overridden.durationMs ?? 0,
             error: overridden.error,
+            ...(overridden.errorCode !== undefined ? { errorCode: overridden.errorCode } : {}),
           });
           return {
             ok: overridden.ok,
@@ -878,8 +898,8 @@ export async function dispatchPlatformVisualReview(
           resolvedModelFamily = candidateSlot.modelFamily;
           const attemptTimeoutSec =
             targetIndex === 0
-              ? slot.timeoutSec
-              : Math.max(15, Math.min(slot.timeoutSec, remainingBudgetSec));
+              ? effectiveTimeoutSec
+              : Math.min(effectiveTimeoutSec, remainingBudgetSec);
           const streamLogPath = buildRoleStreamLogPath(
             bundle.workerDir,
             attempt,
@@ -939,6 +959,7 @@ export async function dispatchPlatformVisualReview(
             idleTimedOut: execRes.idleTimedOut,
             streamLogPath: execRes.streamLogPath ?? streamLogPath,
             error: execRes.error,
+            ...(execRes.errorCode !== undefined ? { errorCode: execRes.errorCode } : {}),
           });
           if (execRes.ok) {
             emitRoleProgress("visual_reviewer", "done", {
@@ -1050,7 +1071,7 @@ export async function dispatchPlatformVisualReview(
                 : "Visual review requested revisions."),
           )
             .trim()
-            .slice(0, 800);
+            .slice(0, 2000);
           const normalizedFindings = Array.isArray(body.styleFidelityFindings)
             ? body.styleFidelityFindings
                 .map((item) =>
@@ -1067,6 +1088,47 @@ export async function dispatchPlatformVisualReview(
                 .filter(Boolean)
                 .slice(0, 64)
             : [...new Set(normalizedIssues.map((i) => i.targetId))];
+          const normalizedFindingResolutions = Array.isArray(body.findingResolutions)
+            ? body.findingResolutions
+                .filter(
+                  (item): item is Record<string, unknown> =>
+                    Boolean(item) && typeof item === "object" && !Array.isArray(item),
+                )
+                .map((item) => {
+                  const findingId = String(item.findingId ?? "")
+                    .trim()
+                    .slice(0, 80);
+                  const rawStatus = String(item.status ?? "still_open")
+                    .trim()
+                    .toLowerCase();
+                  const status =
+                    rawStatus === "resolved" || rawStatus === "waived" ? rawStatus : "still_open";
+                  const evidenceRef =
+                    typeof item.evidenceRef === "string" && item.evidenceRef.trim()
+                      ? item.evidenceRef.trim().slice(0, 240)
+                      : undefined;
+                  const note =
+                    typeof item.note === "string" && item.note.trim()
+                      ? item.note.trim().slice(0, 400)
+                      : undefined;
+                  return findingId
+                    ? {
+                        findingId,
+                        status,
+                        ...(evidenceRef ? { evidenceRef } : {}),
+                        ...(note ? { note } : {}),
+                      }
+                    : null;
+                })
+                .filter((x): x is NonNullable<typeof x> => Boolean(x))
+                .slice(0, 32)
+            : undefined;
+          const normalizedDomainAssessment =
+            body.domainAssessment &&
+            typeof body.domainAssessment === "object" &&
+            !Array.isArray(body.domainAssessment)
+              ? (body.domainAssessment as Record<string, unknown>)
+              : undefined;
 
           const parsedReport = PlatformVisualReviewReportSchema.safeParse({
             ...body,
@@ -1081,6 +1143,10 @@ export async function dispatchPlatformVisualReview(
             summary: normalizedSummary,
             styleFidelityFindings: normalizedFindings,
             issues: normalizedIssues,
+            ...(normalizedFindingResolutions
+              ? { findingResolutions: normalizedFindingResolutions }
+              : {}),
+            ...(normalizedDomainAssessment ? { domainAssessment: normalizedDomainAssessment } : {}),
             affectedTargetIds: normalizedAffected,
             evidenceImagePaths,
             createdAt: typeof body.createdAt === "string" ? body.createdAt : now,

@@ -316,6 +316,8 @@ export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConf
           enabled: true,
           currentModel: "deterministic-local",
           modelFamily: "deterministic",
+          notes:
+            "Runs deterministic template and validation tasks locally without a model service.",
           extraArgs: [],
         },
       },

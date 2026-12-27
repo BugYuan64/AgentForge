@@ -261,6 +261,18 @@ export const ffmpegToolDriver: ToolDriverPlugin<FfmpegCompatProfile> = {
   id: "ffmpeg",
   pool: "mediaTools",
   licenseBoundary: "standard",
+  workerSkillRefs: [{ skillId: "image-editing-and-qc" }, { skillId: "video-domain-orchestration" }],
+
+  getCompatProfile(probe): FfmpegCompatProfile {
+    if (probe.compat) return probe.compat;
+    const filterComplexFileFlag = probe.resolvedPath
+      ? resolveFilterComplexFileFlag(probe.resolvedPath)
+      : "-/filter_complex";
+    return {
+      ...(probe.version ? { version: probe.version } : {}),
+      filterComplexFileFlag,
+    };
+  },
 
   probe(slot, ctx): ToolProbeReport<FfmpegCompatProfile> {
     const check = probeBinary("ffmpeg", slot, ctx);

@@ -1,6 +1,10 @@
 import { isToolDisabled } from "../config/runtimeContext.js";
 import type { ResourceProvider, ResourceSet } from "../contracts/index.js";
 import type { ResourcePoolKey } from "../contracts/pluginRegistry.js";
+import {
+  defaultResourceCardCatalog,
+  splitNotesIntoUsageAndSetup,
+} from "../resources/resourceCard.js";
 
 export type CapabilityProviderCost = "low" | "medium" | "high";
 
@@ -20,6 +24,8 @@ export interface CapabilityProviderMeta {
   readonly estimatedCost: CapabilityProviderCost;
   readonly toolId?: string;
   readonly notes?: string;
+  readonly setupHint?: string;
+  readonly quickCapabilities?: Record<string, unknown>;
 }
 
 export interface CapabilityProviderProbeResult {
@@ -41,11 +47,29 @@ export function buildResourceProviderFromMeta(
   meta: CapabilityProviderMeta,
   enabled: boolean,
 ): ResourceProvider {
+  const effectiveEnabled = enabled && !isToolDisabled(meta.toolId ?? meta.id);
+  const catalog = defaultResourceCardCatalog.get(meta.toolId ?? meta.id);
+  const split = splitNotesIntoUsageAndSetup(meta.notes);
+  const cleanDescription = (
+    catalog?.summary ||
+    meta.description?.trim() ||
+    split.usage ||
+    meta.name
+  ).slice(0, 500);
+  const setupHint = (meta.setupHint?.trim() || catalog?.setupHint || split.setupHint)?.slice(
+    0,
+    400,
+  );
+  const cleanNotes = (split.usage || meta.notes || "").slice(0, 600);
+  const quickCapabilities =
+    meta.quickCapabilities || catalog?.quickCapabilities
+      ? { ...(catalog?.quickCapabilities ?? {}), ...(meta.quickCapabilities ?? {}) }
+      : undefined;
   return {
     id: meta.id,
     resourceSetId: meta.resourceSetId,
     name: meta.name,
-    description: meta.description,
+    description: cleanDescription,
     kind: "adapter",
     adapterId: meta.adapterId,
     features: [...meta.features],
@@ -54,8 +78,12 @@ export function buildResourceProviderFromMeta(
     optionalTools: [...(meta.optionalTools ?? [])],
     priority: meta.priority,
     estimatedCost: meta.estimatedCost,
-    enabled: enabled && !isToolDisabled(meta.toolId ?? meta.id),
-    notes: (meta.notes ?? "").slice(0, 300),
+    enabled: effectiveEnabled,
+    notes: cleanNotes,
+    ...(!effectiveEnabled && setupHint ? { setupHint } : {}),
+    ...(quickCapabilities && Object.keys(quickCapabilities).length > 0
+      ? { quickCapabilities }
+      : {}),
   };
 }
 
