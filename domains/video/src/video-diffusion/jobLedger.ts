@@ -107,6 +107,7 @@ export const DiffusionJobRecordSchema = z.object({
   draftVerdict: DiffusionDraftVerdictSchema.optional(),
   draftVerdictNotes: z.string().optional(),
   draftVerdictAt: z.string().optional(),
+  keyframeReviewRef: DiffusionVisualReviewRefSchema.optional(),
   visualReviewRef: DiffusionVisualReviewRefSchema.optional(),
   verifySummary: DiffusionVerifySummarySchema.optional(),
   consistencySummary: DiffusionConsistencySummarySchema.optional(),

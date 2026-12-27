@@ -202,7 +202,7 @@ describe("Domain-first v3 plugin registry governance", () => {
     const baseRaw = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
     ) as Record<string, unknown>;
-    expect(baseRaw.schemaVersion).toBe(3);
+    expect(baseRaw.schemaVersion).toBe(4);
     expect(baseRaw.mcps).toBeUndefined();
     expect(baseRaw.diffusionProviders).toBeUndefined();
     expect(baseRaw.tools).toBeUndefined();
@@ -211,7 +211,7 @@ describe("Domain-first v3 plugin registry governance", () => {
     const isolatedCfg = path.join(tmpCfgRoot, "agentforge.plugins.json");
     fs.copyFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), isolatedCfg);
     const snapshot = loadOrCreatePluginRegistry(tmpCfgRoot, isolatedCfg, { skipProbes: true });
-    expect(snapshot.config.schemaVersion).toBe(3);
+    expect(snapshot.config.schemaVersion).toBe(4);
     expect(snapshot.config.imageProviders.map((p) => p.id)).toEqual([
       "external-brain-image-gen",
       "agy-image",

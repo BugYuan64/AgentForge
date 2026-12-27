@@ -71,7 +71,7 @@ describe("Pluggable Resource Registry & Optional Diffusion Reference Protocol", 
   it("builds, probes, saves, and computes custom-shot import allowlists cleanly", () => {
     const root = makeTempRoot();
     const defaults = buildDefaultPluginRegistry(process.cwd());
-    expect(defaults.schemaVersion).toBe(3);
+    expect(defaults.schemaVersion).toBe(4);
     expect(defaults.mode).toBe("headless_pluggable");
     expect(defaults.workers.enabled).toBe(false);
     expect(defaults.imageProviders.every((p) => p.optional === true)).toBe(true);

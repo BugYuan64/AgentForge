@@ -665,6 +665,7 @@ describe("Diffusion last-used defaults, proposal edits, async poll download & LW
         prompt: "Desert drift test",
         aspectRatio: "9:16",
         draftOnly: true,
+        skipVerify: true,
       });
       expect((syncRes.data as any).defaultsWriteback.ok).toBe(true);
       expect(bodies.at(-1)?.durationSec ?? bodies.at(-1)?.seconds).toBe(8);
@@ -690,6 +691,7 @@ describe("Diffusion last-used defaults, proposal edits, async poll download & LW
         aspectRatio: "1:1",
         durationSec: 4,
         persistDefaults: false,
+        skipVerify: true,
       });
       expect(
         readDiffusionDefaults(dataRoot).videoProviders["muse-video2"]?.params.aspectRatio,

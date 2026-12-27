@@ -150,7 +150,7 @@ const DEFAULT_KOKORO_TOOL: ToolchainPlugin = DEFAULT_KOKORO_TTS_TOOL;
 export function buildDefaultPluginRegistry(repoRoot: string): PluginRegistryConfig {
   const presetSkills = discoverPresetSkills(repoRoot);
   return validatePluginRegistryConfig({
-    schemaVersion: 3,
+    schemaVersion: 4,
     mode: "headless_pluggable",
     ...buildDefaultCrossDomainPools(),
     videoProviders: structuredClone(BUILT_IN_VIDEO_PROVIDER_TEMPLATES),

@@ -322,6 +322,9 @@ describe("Wave 3 — Long-Form Render Resilience, Diffusion Industrialization, C
       fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
     ) as Record<string, any>;
     rawPlugins.videoProviders = [provider];
+    if (rawPlugins.roles?.visualReviewer) {
+      rawPlugins.roles.visualReviewer.enabled = false;
+    }
     fs.writeFileSync(pluginsPath, `${JSON.stringify(rawPlugins, null, 2)}\n`, "utf8");
 
     const ctx = createMediaHandlers({
@@ -465,6 +468,9 @@ describe("Wave 3 — Long-Form Render Resilience, Diffusion Industrialization, C
       fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
     ) as Record<string, any>;
     rawPlugins.videoProviders = [provider];
+    if (rawPlugins.roles?.visualReviewer) {
+      rawPlugins.roles.visualReviewer.enabled = false;
+    }
     fs.writeFileSync(pluginsPath, `${JSON.stringify(rawPlugins, null, 2)}\n`, "utf8");
 
     const ctx = createMediaHandlers({
@@ -504,6 +510,9 @@ describe("Wave 3 — Long-Form Render Resilience, Diffusion Industrialization, C
         manifestPath,
         registerAsAsset: true,
         allowUnanchoredT2v: true,
+        skipVerify: true,
+        enableClipVisualCritic: false,
+        enableKeyframeVisualCritic: false,
         shots: [
           { shotId: "s2", dependsOnShotId: "s1", prompt: "Shot 2 continuation" },
           { shotId: "s1", mode: "t2v", prompt: "Shot 1 opening" },
@@ -527,6 +536,9 @@ describe("Wave 3 — Long-Form Render Resilience, Diffusion Industrialization, C
         providerId: "mock-batch-http",
         manifestPath,
         resume: true,
+        skipVerify: true,
+        enableClipVisualCritic: false,
+        enableKeyframeVisualCritic: false,
         shots: [
           { shotId: "s2", dependsOnShotId: "s1", prompt: "Shot 2 continuation" },
           { shotId: "s1", mode: "t2v", prompt: "Shot 1 opening" },

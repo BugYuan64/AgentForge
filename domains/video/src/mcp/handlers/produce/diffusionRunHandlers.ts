@@ -42,6 +42,13 @@ import { styleBibleToProjectBible } from "../../../shared/promptBridge.js";
 import { withProjectDirLock } from "../../../shared/workspace.js";
 import { runThreeStageDiffusionBatch } from "../../../video-diffusion/batchScheduler.js";
 import {
+  type DiffusionCriticGateResult,
+  runClipVisualCriticGate,
+  runKeyframeVisualCriticGate,
+  shouldRunClipVisualCritic,
+  shouldRunKeyframeVisualCritic,
+} from "../../../video-diffusion/criticGate.js";
+import {
   resolveEffectiveDiffusionParams,
   resolvePreferredProviderId,
   withDiffusionProviderFallback,
@@ -196,7 +203,14 @@ function compareCandidates(a: QualityVerifySummary, b: QualityVerifySummary): nu
 export function updateDiffusionCompletionEvidence(
   ledger: DiffusionJobLedger,
   job: DiffusionJobRecord,
-  evidence: Pick<DiffusionJobRecord, "generationFinishedAt" | "verifySummary" | "verifiedAt">,
+  evidence: Pick<
+    DiffusionJobRecord,
+    | "generationFinishedAt"
+    | "verifySummary"
+    | "verifiedAt"
+    | "visualReviewRef"
+    | "keyframeReviewRef"
+  >,
   serverIgnoredFirstFrame?: boolean,
 ): DiffusionJobRecord {
   for (let attempt = 0; ; attempt += 1) {
@@ -847,14 +861,7 @@ export function createProduceDiffusionRunHandlers(
         clipPath: string,
         serverIgnoredFirstFrame?: boolean,
       ) => {
-        if (
-          job.stage !== "final" &&
-          maxQualityRetriesFor(args) === 0 &&
-          args.strictResolution !== true &&
-          args.requireSingleTake !== true &&
-          typeof args.expectedHeight !== "number"
-        )
-          return { job };
+        if (args.skipVerify === true) return { job };
         const anchored = job.mode !== "t2v";
         const ignoredFirstFrame =
           anchored &&
@@ -921,6 +928,52 @@ export function createProduceDiffusionRunHandlers(
         referenceUrls: normalizedRefUrls,
         sourceWorkRef: effectiveWorkRef,
       });
+      const runClipCriticIfEnabled = async (
+        job: DiffusionJobRecord,
+        verifySummary: QualityVerifySummary | undefined,
+        keyframeReviewRef?: DiffusionJobRecord["keyframeReviewRef"],
+      ): Promise<{ job: DiffusionJobRecord; clipCritic?: DiffusionCriticGateResult }> => {
+        if (!shouldRunClipVisualCritic(args)) {
+          return {
+            job: keyframeReviewRef
+              ? updateDiffusionCompletionEvidence(ledger, job, { keyframeReviewRef })
+              : job,
+            clipCritic: {
+              status: "skipped_disabled",
+              roleInstance: "video_clip_critic",
+              skippedReason: "enableClipVisualCritic=false",
+            },
+          };
+        }
+        const clipCritic = await runClipVisualCriticGate({
+          repoRoot,
+          dataRoot,
+          workspace,
+          projectId,
+          projectDir: registeredProjectDir,
+          readLegacyConfig,
+          shot: targetShot,
+          shotId: job.shotId,
+          prompt: effectiveDiffPrompt,
+          job,
+          stripPath: verifySummary?.stripPath,
+          anchorPaths: [
+            (inputArtifacts.first_frame ?? inputArtifacts.subject_image)?.stagedInputPath,
+            inputArtifacts.last_frame?.stagedInputPath,
+          ],
+          qcPassed: verifySummary?.passed,
+        });
+        const nextJob =
+          clipCritic.visualReviewRef || keyframeReviewRef
+            ? updateDiffusionCompletionEvidence(ledger, job, {
+                ...(clipCritic.visualReviewRef
+                  ? { visualReviewRef: clipCritic.visualReviewRef }
+                  : {}),
+                ...(keyframeReviewRef ? { keyframeReviewRef } : {}),
+              })
+            : job;
+        return { job: nextJob, clipCritic };
+      };
       if (args.skipCache !== true && !runState.resume) {
         const cached = ledger.findCachedCompleted(cacheKey);
         if (
@@ -929,7 +982,20 @@ export function createProduceDiffusionRunHandlers(
             maxQualityRetriesFor(args) > 0 ||
             cached.verifySummary?.passed !== false)
         ) {
-          const checked = await verifyCompletedClip(cached, cached.outputPath);
+          const shouldReverifyCache =
+            args.skipVerify !== true &&
+            (!cached.verifySummary ||
+              cached.stage === "final" ||
+              maxQualityRetriesFor(args) > 0 ||
+              args.strictResolution === true ||
+              args.requireSingleTake === true ||
+              typeof args.expectedHeight === "number");
+          const checked = shouldReverifyCache
+            ? await verifyCompletedClip(cached, cached.outputPath)
+            : {
+                job: cached,
+                lastVerifySummary: cached.verifySummary as QualityVerifySummary | undefined,
+              };
           return deferCandidateAcceptance(
             {
               data: {
@@ -1112,19 +1178,28 @@ export function createProduceDiffusionRunHandlers(
                 fileReady,
                 queried.serverIgnoredFirstFrame,
               );
+              const critiqued = await runClipCriticIfEnabled(
+                checked.job,
+                checked.lastVerifySummary,
+              );
+              const clipBlocked =
+                checked.lastVerifySummary?.passed === false ||
+                critiqued.clipCritic?.verdict === "revise";
               const candidate = {
                 data: {
                   ...checked,
+                  job: critiqued.job,
+                  ...(critiqued.clipCritic ? { clipCritic: critiqued.clipCritic } : {}),
                   cacheHit: false,
                   resumedInFlight: true,
-                  jobId: checked.job.jobId,
-                  providerJobId: checked.job.providerJobId,
+                  jobId: critiqued.job.jobId,
+                  providerJobId: critiqued.job.providerJobId,
                   outputPath: fileReady,
                   ...(consistencySummary ? { consistencySummary } : {}),
                 },
               };
               return deferCandidateAcceptance(candidate, () => {
-                let finalJob = checked.job;
+                let finalJob = critiqued.job;
                 const wb = tryWritebackDiffusionDefaults({
                   dataRoot,
                   job: finalJob,
@@ -1132,23 +1207,22 @@ export function createProduceDiffusionRunHandlers(
                   resolvedModel,
                   resolvedSeed: queried.seed ?? finalJob.seed,
                   writebackContext:
-                    checked.lastVerifySummary?.passed === false && finalJob.writebackContext
+                    clipBlocked && finalJob.writebackContext
                       ? { ...finalJob.writebackContext, persistDefaults: false }
                       : undefined,
                   allowDowngradeDefault: args.allowDowngradeDefault === true,
                 });
                 finalJob = ledger.attachDefaultsWriteback(existing.jobId, wb);
-                const resumedBound =
-                  checked.lastVerifySummary?.passed === false
-                    ? {}
-                    : registerAndBindDiffusionClip(
-                        projectId,
-                        registeredProjectDir,
-                        fileReady,
-                        finalJob.jobId,
-                        finalJob.durationSec,
-                        args,
-                      );
+                const resumedBound = clipBlocked
+                  ? {}
+                  : registerAndBindDiffusionClip(
+                      projectId,
+                      registeredProjectDir,
+                      fileReady,
+                      finalJob.jobId,
+                      finalJob.durationSec,
+                      args,
+                    );
                 return {
                   ...(resumedBound.asset
                     ? { asset: resumedBound.asset, linkedMode: resumedBound.linkedMode }
@@ -1224,6 +1298,45 @@ export function createProduceDiffusionRunHandlers(
         durationSec: effectiveDurationSec,
         budget,
       });
+
+      const keyframeDecision = shouldRunKeyframeVisualCritic(
+        args,
+        targetShot,
+        loadedProject?.storyboard,
+      );
+      let keyframeCritic: DiffusionCriticGateResult | undefined;
+      if (keyframeDecision.run && !runState.repairPrompt) {
+        keyframeCritic = await runKeyframeVisualCriticGate({
+          repoRoot,
+          dataRoot,
+          workspace,
+          projectId,
+          projectDir: registeredProjectDir,
+          readLegacyConfig,
+          shot: targetShot,
+          shotId,
+          prompt: effectiveDiffPrompt,
+          keyShotReasons: keyframeDecision.keyShotReasons,
+          anchorPaths: [
+            (inputArtifacts.first_frame ?? inputArtifacts.subject_image)?.stagedInputPath,
+            inputArtifacts.last_frame?.stagedInputPath,
+          ],
+        });
+        if (
+          keyframeCritic.status === "executed" &&
+          keyframeCritic.verdict === "revise" &&
+          args.allowUnapprovedKeyframe !== true
+        ) {
+          return {
+            data: {
+              blocked: true,
+              keyframeGateBlocked: true,
+              keyShotReasons: keyframeDecision.keyShotReasons,
+              keyframeCritic,
+            },
+          };
+        }
+      }
 
       const outputFilename =
         typeof args.outputFilename === "string" && args.outputFilename.trim()
@@ -1623,10 +1736,20 @@ export function createProduceDiffusionRunHandlers(
         finalPath,
         outMeta.serverIgnoredFirstFrame === true,
       );
+      const critiqued = await runClipCriticIfEnabled(
+        checked.job,
+        checked.lastVerifySummary,
+        keyframeCritic?.visualReviewRef,
+      );
+      const clipBlocked =
+        checked.lastVerifySummary?.passed === false || critiqued.clipCritic?.verdict === "revise";
       const candidate: MediaToolOutcome = {
         data: {
           ...checked,
-          jobId: checked.job.jobId,
+          job: critiqued.job,
+          ...(keyframeCritic ? { keyframeCritic } : {}),
+          ...(critiqued.clipCritic ? { clipCritic: critiqued.clipCritic } : {}),
+          jobId: critiqued.job.jobId,
           outputPath: finalPath,
           cacheHit: false,
           ...(fallbackFromProviderId
@@ -1649,35 +1772,34 @@ export function createProduceDiffusionRunHandlers(
       };
       return deferCandidateAcceptance(candidate, () => {
         const writebackContext =
-          checked.job.providerId === resolvedProvider.id
+          critiqued.job.providerId === resolvedProvider.id
             ? resolvedParams.writebackContext
-            : checked.job.writebackContext;
+            : critiqued.job.writebackContext;
         const defaultsWriteback = tryWritebackDiffusionDefaults({
           dataRoot,
-          job: checked.job,
+          job: critiqued.job,
           provider: configuredVideoProviders.find(
             (provider) => provider.id === committed.job.providerId,
           ),
           resolvedModel,
           resolvedSeed,
           writebackContext:
-            checked.lastVerifySummary?.passed === false && writebackContext
+            clipBlocked && writebackContext
               ? { ...writebackContext, persistDefaults: false }
               : writebackContext,
           allowDowngradeDefault: args.allowDowngradeDefault === true,
         });
         const completedRecord = ledger.attachDefaultsWriteback(internalJobId, defaultsWriteback);
-        const { asset: registeredAsset, linkedMode } =
-          checked.lastVerifySummary?.passed === false
-            ? {}
-            : registerAndBindDiffusionClip(
-                projectId,
-                registeredProjectDir,
-                finalPath,
-                completedRecord.jobId,
-                completedRecord.durationSec,
-                args,
-              );
+        const { asset: registeredAsset, linkedMode } = clipBlocked
+          ? {}
+          : registerAndBindDiffusionClip(
+              projectId,
+              registeredProjectDir,
+              finalPath,
+              completedRecord.jobId,
+              completedRecord.durationSec,
+              args,
+            );
         return {
           ...(registeredAsset ? { asset: registeredAsset, linkedMode } : {}),
           defaultsWriteback,
@@ -2113,6 +2235,11 @@ export function createProduceDiffusionRunHandlers(
               maxQualityRetries: args.maxQualityRetries,
               strictResolution: args.strictResolution,
               requireSingleTake: args.requireSingleTake,
+              skipVerify: args.skipVerify,
+              enableClipVisualCritic: args.enableClipVisualCritic,
+              enableKeyframeVisualCritic: args.enableKeyframeVisualCritic,
+              allowUnapprovedKeyframe: args.allowUnapprovedKeyframe,
+              shotRole: args.shotRole,
               budget: args.budget,
               forceResubmit: args.forceResubmit,
               ...item,
