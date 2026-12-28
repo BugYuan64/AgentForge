@@ -365,6 +365,9 @@ export interface VideoGenJobResult {
   warnings?: string[];
   serverIgnoredFirstFrame?: boolean;
   queueElapsedSec?: number;
+  actualWidth?: number;
+  actualHeight?: number;
+  resolutionDowngraded?: boolean;
   logs?: string;
 }
 
@@ -398,6 +401,8 @@ export interface VideoGenProviderModule {
       signal?: AbortSignal;
       mode?: VideoGenMode;
       hasFirstFrame?: boolean;
+      submittedAtMs?: number;
+      requestedResolution?: VideoResolution;
     },
   ): Promise<VideoGenJobResult>;
   pollBatchStatus?(

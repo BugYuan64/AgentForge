@@ -469,7 +469,13 @@ export function createProjectAndIdeationHandlers(
         };
       }
       if (action === "get") {
-        const project = workspace.loadProject(String(args.projectId ?? ""));
+        const rawProjectId = typeof args.projectId === "string" ? args.projectId.trim() : "";
+        if (!rawProjectId) {
+          throw new Error(
+            "media_project(get) requires 'projectId' (projectDir alone is not sufficient for action='get').",
+          );
+        }
+        const project = workspace.loadProject(rawProjectId);
         if (typeof args.shotId === "string" && args.shotId.trim()) {
           const shot = project.storyboard.shots.find((s) => s.id === args.shotId);
           if (!shot) throw new Error(`Unknown shot '${args.shotId}' in project '${project.id}'.`);

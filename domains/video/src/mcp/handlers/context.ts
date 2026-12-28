@@ -106,6 +106,26 @@ export function compactProjectEnvelope(
   };
 }
 
+/**
+ * Compact mutation summary for callers passing `detail: "summary"` to avoid echoing 50-100KB
+ * project envelopes on storyboard, shot_code, asset, or reference updates.
+ */
+export function summarizeProjectMutation(
+  project: ProjectState,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    ok: true,
+    projectId: project.id,
+    revision: project.revision,
+    contentHash: project.contentHash,
+    shotCount: project.storyboard.shots.length,
+    assetCount: project.assets.length,
+    referenceCount: project.references.length,
+    ...extra,
+  };
+}
+
 interface RoleExecutorEntryShape {
   id?: string;
   enabled?: boolean;

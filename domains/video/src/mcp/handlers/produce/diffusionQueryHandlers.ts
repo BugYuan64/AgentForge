@@ -4,6 +4,7 @@ import {
   readDiffusionDefaults,
   recordObservedServerIgnoredFirstFrame,
   resolveDiffusionDefaultsPath,
+  resolveProjectDiffusionDefaultsPath,
 } from "../../../../../../platform/config/diffusionDefaultsStore.js";
 import { isToolDisabled } from "../../../../../../platform/config/runtimeContext.js";
 import type {
@@ -118,10 +119,12 @@ export function createProduceDiffusionQueryHandlers(
     readLegacyConfig,
     activeDiffusionControllers,
   } = ctx;
-  const recordIgnoredFirstFrame = (providerId: string): void => {
+  const recordIgnoredFirstFrame = (providerId: string, projectDir?: string): void => {
     try {
       recordObservedServerIgnoredFirstFrame(
-        resolveDiffusionDefaultsPath(dataRoot),
+        projectDir
+          ? resolveProjectDiffusionDefaultsPath(projectDir)
+          : resolveDiffusionDefaultsPath(dataRoot),
         providerId,
         true,
       );
@@ -347,7 +350,15 @@ export function createProduceDiffusionQueryHandlers(
         clipCritic?: Awaited<ReturnType<typeof runClipVisualCriticGate>>;
         defaultsWriteback?: DiffusionDefaultsWritebackResult;
       }> => {
-        if (queried.serverIgnoredFirstFrame === true) recordIgnoredFirstFrame(provider.id);
+        if (queried.serverIgnoredFirstFrame === true) {
+          const observedProjectDir =
+            projectDir ??
+            ((projectId || record.sourceProjectId) &&
+            workspace.projectExists(projectId || record.sourceProjectId!)
+              ? workspace.getProjectPaths(projectId || record.sourceProjectId!).projectDir
+              : undefined);
+          recordIgnoredFirstFrame(provider.id, observedProjectDir);
+        }
         const status =
           queried.status === "succeeded"
             ? "completed"
@@ -567,6 +578,12 @@ export function createProduceDiffusionQueryHandlers(
                       timeoutMs,
                       signal,
                       mode: r.mode,
+                      submittedAtMs:
+                        r.submittedAtMs ??
+                        (Number.isFinite(Date.parse(r.createdAt))
+                          ? Date.parse(r.createdAt)
+                          : undefined),
+                      requestedResolution: r.resolution,
                       hasFirstFrame: Boolean(
                         r.firstFrameRefPath || r.refHashes.first_frame || r.refHashes.subject_image,
                       ),
@@ -639,6 +656,12 @@ export function createProduceDiffusionQueryHandlers(
               timeoutMs,
               signal,
               mode: record.mode,
+              submittedAtMs:
+                record.submittedAtMs ??
+                (Number.isFinite(Date.parse(record.createdAt))
+                  ? Date.parse(record.createdAt)
+                  : undefined),
+              requestedResolution: record.resolution,
               hasFirstFrame: Boolean(
                 record.firstFrameRefPath ||
                   record.refHashes.first_frame ||

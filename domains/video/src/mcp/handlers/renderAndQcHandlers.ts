@@ -378,8 +378,21 @@ export function createRenderAndQcHandlers(
           args.review && typeof args.review === "object" && !Array.isArray(args.review)
             ? { ...args, ...args.review }
             : args;
+        const requestedScope =
+          targetedReviewScope(raw.roleInstance) ??
+          (raw.reviewScope === "keyframe" ||
+          raw.reviewScope === "clip" ||
+          raw.reviewScope === "final"
+            ? raw.reviewScope
+            : "final");
+        const requestedTargetId = reviewText(raw.targetId) ?? reviewText(args.targetId);
         const existingMaxRound = workspace
           .listVisualReviews(projectId)
+          .filter((item) => {
+            const itemScope = item.reviewScope ?? "final";
+            if (itemScope !== requestedScope) return false;
+            return requestedScope === "final" || item.targetId === requestedTargetId;
+          })
           .reduce((max, item) => Math.max(max, item.round), 0);
         const reviewInput = normalizeVisualReviewPayload(raw, {
           projectId,
@@ -390,7 +403,7 @@ export function createRenderAndQcHandlers(
               : workspace.computeLiveContentHash(projectId),
         });
         const reviewScope =
-          targetedReviewScope(raw.roleInstance) ?? reviewInput.reviewScope ?? "final";
+          targetedReviewScope(raw.roleInstance) ?? reviewInput.reviewScope ?? requestedScope;
         const review = VisualReviewReportSchema.parse({
           ...reviewInput,
           reviewId: reviewInput.reviewId ?? shortId("review"),
@@ -662,6 +675,17 @@ export function createRenderAndQcHandlers(
         const targetScope = targetedReviewScope(args.roleInstance);
         const reviewScope =
           targetScope ?? configuredScope ?? (reviewText(args.jobId) ? "clip" : "final");
+        const effectiveTargetId =
+          reviewText(args.targetId) ?? suppliedEvidence.targetId ?? reviewText(args.jobId);
+        const existingScopedMaxRound = workspace
+          .listVisualReviews(projectId)
+          .filter((item) => {
+            const itemScope = item.reviewScope ?? "final";
+            if (itemScope !== reviewScope) return false;
+            return reviewScope === "final" || item.targetId === effectiveTargetId;
+          })
+          .reduce((max, item) => Math.max(max, item.round), 0);
+        const nextRound = existingScopedMaxRound + 1;
         const evidence = PlatformVisualEvidenceBundleSchema.parse({
           domain: "video",
           projectId,
@@ -673,8 +697,11 @@ export function createRenderAndQcHandlers(
           ...(referenceImagePaths.size ? { referenceImagePaths: [...referenceImagePaths] } : {}),
           contentHash,
           reviewScope,
-          targetId:
-            reviewText(args.targetId) ?? suppliedEvidence.targetId ?? reviewText(args.jobId),
+          round:
+            typeof suppliedEvidence.round === "number" && suppliedEvidence.round >= 1
+              ? suppliedEvidence.round
+              : nextRound,
+          targetId: effectiveTargetId,
           videoSha256:
             reviewScope === "final"
               ? project.latestFinalRender?.sha256
@@ -797,6 +824,12 @@ export function createRenderAndQcHandlers(
                   syncJob.updatedAt = new Date().toISOString();
                   syncJob.lastActivityAt = syncJob.updatedAt;
                 })),
+            onHeartbeat:
+              syncJob &&
+              (() => {
+                syncJob.updatedAt = new Date().toISOString();
+                syncJob.lastHeartbeatAt = syncJob.updatedAt;
+              }),
           })
           .finally(() => {
             if (syncJob) activeSyncReviews.delete(syncJob.jobId);
@@ -821,21 +854,26 @@ export function createRenderAndQcHandlers(
           : undefined;
         let mediaReview: ReturnType<typeof workspace.saveVisualReview> | undefined;
         if (args.autoSubmit !== false && report?.multimodalVerified) {
-          const existingMaxRound = workspace
-            .listVisualReviews(projectId)
-            .reduce((max, item) => Math.max(max, item.round), 0);
           const savedScope =
             targetedReviewScope(reviewResult.roleInstance) ??
             (report.reviewScope === "clip" || report.reviewScope === "keyframe"
               ? report.reviewScope
               : evidence.reviewScope);
+          const existingMaxRound = workspace
+            .listVisualReviews(projectId)
+            .filter((item) => {
+              const itemScope = item.reviewScope ?? "final";
+              if (itemScope !== savedScope) return false;
+              return savedScope === "final" || item.targetId === evidence.targetId;
+            })
+            .reduce((max, item) => Math.max(max, item.round), 0);
           mediaReview = VisualReviewReportSchema.parse(
             normalizeVisualReviewPayload(
               {
                 ...report,
                 projectId,
                 contentHash,
-                round: Math.max(report.round, existingMaxRound + 1),
+                round: existingMaxRound + 1,
                 rawRunId: report.reviewId,
                 reviewScope: savedScope,
                 targetId: evidence.targetId,

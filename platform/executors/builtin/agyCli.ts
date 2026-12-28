@@ -157,10 +157,11 @@ function inspectAgyModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginProbe
   return { catalog, resolvedPath };
 }
 
-function buildAgyStdinPayload(
+export function buildAgyStdinPayload(
   prompt: string,
   attachments?: string[],
   sandbox?: "read-only" | "workspace-write",
+  workerDir?: string,
 ): string {
   const validImages = (attachments ?? [])
     .map((file) => path.resolve(file))
@@ -172,11 +173,26 @@ function buildAgyStdinPayload(
   const attachmentBlock = validImages.length
     ? `\n\n## Attached Evidence Images (Inspect EVERY file via read_file before deciding)\n${validImages.map((file) => `- ${file}`).join("\n")}`
     : "";
+  let stagedListing = "";
+  if (workerDir) {
+    try {
+      const entries = fs
+        .readdirSync(workerDir, { withFileTypes: true })
+        .map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name))
+        .sort()
+        .slice(0, 40);
+      if (entries.length > 0) {
+        stagedListing = `\n\n## Staged Workspace Entries (read_file only)\n${entries.map((name) => `- ${name}`).join("\n")}`;
+      }
+    } catch {
+      // Optional listing only.
+    }
+  }
   const sandboxNote =
     sandbox === "workspace-write"
-      ? "\nNote: Workspace file writes are enabled inside this isolated directory via write_file. If a file write fails, return ONLY the complete requested JSON object directly in your final response."
-      : "\nNote: If file writes (write_file) are disabled in this sandbox, return ONLY the complete requested JSON object directly in your final response.";
-  const combinedPrompt = prompt + attachmentBlock + sandboxNote;
+      ? "\nNote: Shell/run_command is disabled in this sandbox; inspect files with read_file only. Workspace file writes are enabled inside this isolated directory via write_file. If a file write fails, return ONLY the complete requested JSON object directly in your final response."
+      : "\nNote: Shell/run_command is disabled in this sandbox (do NOT call run_command/Get-ChildItem/ls); inspect staged files with read_file only. If file writes (write_file) are disabled in this sandbox, return ONLY the complete requested JSON object directly in your final response.";
+  const combinedPrompt = prompt + attachmentBlock + stagedListing + sandboxNote;
   return `${JSON.stringify({ event: "user", message: { content: combinedPrompt } })}\n`;
 }
 
@@ -328,7 +344,7 @@ export const agyCliExecutorPlugin: RoleExecutorPlugin & {
     return {
       binary,
       args: iso.args,
-      stdin: buildAgyStdinPayload(req.prompt, req.attachments, req.sandbox),
+      stdin: buildAgyStdinPayload(req.prompt, req.attachments, req.sandbox, req.workDir),
       env: { VIDEOCREATOR_AGY_CHILD: "1" },
       passEnv: req.def.passEnv,
       allowedMcpIds: [],

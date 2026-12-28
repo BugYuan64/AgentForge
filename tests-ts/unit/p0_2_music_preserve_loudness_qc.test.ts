@@ -3,13 +3,27 @@ import { evaluateLoudnessCheck } from "../../domains/video/src/video-code/qc.js"
 import { decideMusicPreserveMastering } from "../../domains/video/src/video-code/renderer.js";
 
 describe("decideMusicPreserveMastering", () => {
-  it("boosts the quiet -23.4 LUFS Zhao Yun mix", () => {
+  it("boosts the quiet -23.4 LUFS Zhao Yun mix only when allowQuietBoost is true", () => {
     expect(
-      decideMusicPreserveMastering({ requestedMode: "music_preserve", measuredInputI: -23.4 }),
+      decideMusicPreserveMastering({
+        requestedMode: "music_preserve",
+        measuredInputI: -23.4,
+        allowQuietBoost: true,
+      }),
     ).toEqual({
       effectiveMode: "music_preserve_boosted",
       normalizeLoudness: true,
       reason: "quiet_music_preserve_boosted_to_lufs14",
+    });
+  });
+
+  it("keeps quiet music_preserve tracks unboosted by default", () => {
+    expect(
+      decideMusicPreserveMastering({ requestedMode: "music_preserve", measuredInputI: -23.4 }),
+    ).toEqual({
+      effectiveMode: "music_preserve",
+      normalizeLoudness: false,
+      reason: "music_preserve_limiter_only",
     });
   });
 
@@ -103,7 +117,7 @@ describe("evaluateLoudnessCheck", () => {
       severity: "blocking",
     });
     expect(check.message).toMatch(
-      /re-render.*quiet-track auto-boost.*music_preserve_boosted.*broadcast_lufs14/,
+      /allowQuietBoost=true.*music_preserve.*music_preserve_boosted.*broadcast_lufs14/,
     );
   });
 

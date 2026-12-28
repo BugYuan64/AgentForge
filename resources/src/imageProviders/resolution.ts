@@ -51,6 +51,8 @@ export interface ImageResolutionResolveInput {
   quality?: ImageQuality;
   /** Explicit WxH size string override (e.g. "4096x2304"). */
   sizeOverride?: string;
+  /** When true, snaps non-profile explicit dimensions to the nearest same-aspect provider profile. */
+  snapToProfile?: boolean;
 }
 
 export interface ResolvedImageRequestResolution {
@@ -63,6 +65,9 @@ export interface ResolvedImageRequestResolution {
   format?: "png" | "webp" | "jpeg";
   maxLongEdge: number;
   source: "explicit_size" | "explicit_dimensions" | "explicit_tier" | "provider_stage_default";
+  snappedFrom?: string;
+  recommendedProfileSize?: string;
+  warning?: string;
 }
 
 export function formatPixelSize(width: number, height: number): string {
@@ -113,11 +118,14 @@ export function resolveProviderImageProfiles(
   if (provider.resolutionProfiles?.length) {
     return provider.resolutionProfiles;
   }
-  if (provider.id === "muse-image" || /\bmuse\b/i.test(provider.defaultModel ?? "")) {
+  if (
+    /^muse-image(?:[-_]|$)/i.test(provider.id) ||
+    /\bmuse\b/i.test(provider.defaultModel ?? "")
+  ) {
     return MUSE_IMAGE_2_PROFILES;
   }
   if (
-    provider.id === "codex-image" ||
+    /^codex-image(?:[-_]|$)/i.test(provider.id) ||
     provider.kind === "codex_cli" ||
     /sunburst/i.test(provider.defaultModel ?? "")
   ) {
@@ -204,15 +212,61 @@ export function resolveImageRequestResolution(
   ) {
     const w = Math.round(input.width);
     const h = Math.round(input.height);
+    const rawSize = formatPixelSize(w, h);
+    let recommended: ImageResolutionProfile | undefined;
+    if (profiles.length > 0) {
+      const exactMatch = profiles.find((p) => p.width === w && p.height === h);
+      if (!exactMatch) {
+        const targetRatio = w / h;
+        const candidates = profiles
+          .flatMap((p) => {
+            const pRatio = p.width / p.height;
+            if (Math.abs(pRatio - targetRatio) / Math.max(pRatio, targetRatio) <= 0.03) {
+              return [p];
+            }
+            const tRatio = p.height / p.width;
+            if (Math.abs(tRatio - targetRatio) / Math.max(tRatio, targetRatio) <= 0.03) {
+              return [{ ...p, width: p.height, height: p.width }];
+            }
+            return [];
+          })
+          .sort((a, b) => {
+            const aGe = a.width >= w && a.height >= h ? 0 : 1;
+            const bGe = b.width >= w && b.height >= h ? 0 : 1;
+            return aGe - bGe || Math.abs(a.width - w) - Math.abs(b.width - w);
+          });
+        recommended = candidates[0];
+      }
+    }
+    if (input.snapToProfile === true && recommended) {
+      return {
+        width: recommended.width,
+        height: recommended.height,
+        size: formatPixelSize(recommended.width, recommended.height),
+        stage,
+        tier: recommended.tier,
+        quality,
+        format: recommended.format,
+        maxLongEdge,
+        source: "explicit_dimensions",
+        snappedFrom: rawSize,
+      };
+    }
     return {
       width: w,
       height: h,
-      size: formatPixelSize(w, h),
+      size: rawSize,
       stage,
       tier: inferTierFromDimensions(w, h),
       quality,
       maxLongEdge,
       source: "explicit_dimensions",
+      ...(recommended
+        ? {
+            recommendedProfileSize: formatPixelSize(recommended.width, recommended.height),
+            warning: `Requested ${rawSize} is not a native profile for '${provider.id}'; nearest same-aspect profile is ${formatPixelSize(recommended.width, recommended.height)} (${recommended.tier}). Non-profile sizes may stall or time out.`,
+          }
+        : {}),
     };
   }
 

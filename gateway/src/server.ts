@@ -464,11 +464,20 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           parsedJsonArgs = decoded as Record<string, unknown>;
         }
         const mergedArgs: Record<string, unknown> = { ...(args ?? {}), ...parsedJsonArgs };
-        for (const key of ["tasks", "allocationSet", "items", "shots"]) {
+        for (const key of [
+          "tasks",
+          "allocationSet",
+          "items",
+          "shots",
+          "referenceImages",
+          "speedSegments",
+          "slices",
+          "silenceRanges",
+        ]) {
           const val = mergedArgs[key];
-          if (Array.isArray(val) && val.some((el) => el === null)) {
+          if (Array.isArray(val) && val.some((el) => el === null || typeof el !== "object")) {
             throw new Error(
-              `Argument '${key}' contains null entries (common when an MCP host drops nested objects inside arrays). Retry passing the full JSON object via 'argsJson' instead of 'args'.`,
+              `Argument '${key}' contains null or non-object entries (common when an MCP host drops or coerces nested objects inside arrays). Retry passing the full JSON object via 'argsJson' instead of 'args'.`,
             );
           }
         }

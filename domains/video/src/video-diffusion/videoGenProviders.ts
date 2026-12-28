@@ -229,8 +229,17 @@ export interface ShotVisualRouteDecision {
   resolvedDriver: Exclude<VideoVisualDriver, "auto">;
   providerId?: string;
   videoMode?: VideoGenMode;
+  executionMode?: "subclip_burst";
+  masterGroupId?: string;
   requireAnchorStill: boolean;
   reason: string;
+}
+
+export interface ShotMasterRouteContext {
+  masterId: string;
+  durationSec?: number;
+  mode?: string;
+  providerId?: string;
 }
 
 const diffusionModes = {
@@ -246,6 +255,7 @@ export function routeShotVisualDriver(
     "id" | "visualDriver" | "requireAnchorStill" | "durationSec" | "references" | "audioIntent"
   >,
   providers: readonly VideoProviderPlugin[],
+  masterContext?: ShotMasterRouteContext,
 ): ShotVisualRouteDecision {
   const { id: shotId, visualDriver: requestedDriver = "auto", durationSec, references = [] } = shot;
   if (
@@ -273,27 +283,61 @@ export function routeShotVisualDriver(
     drivers.push(requestedDriver);
   }
 
-  const available = providers.filter((provider) => {
-    if (!provider.enabled || isToolDisabled(provider.id)) return false;
-    if (!provider.durationRangeSec || durationSec === undefined) return true;
-    const [min, max] = provider.durationRangeSec;
-    return durationSec >= min && durationSec <= max;
-  });
-  for (const resolvedDriver of drivers) {
-    const videoMode = diffusionModes[resolvedDriver];
-    const compatible = available.filter((entry) => localAnchorModes(entry).includes(videoMode));
-    const provider = compatible.find((entry) => entry.isDefault) ?? compatible[0];
-    if (!provider) continue;
-    return {
-      shotId,
-      requestedDriver,
-      resolvedDriver,
-      providerId: provider.id,
-      videoMode,
-      requireAnchorStill:
-        requestedDriver === "auto" || (shot.requireAnchorStill ?? videoMode !== "t2v"),
-      reason: `Provider '${provider.id}' supports ${videoMode} for this shot.`,
-    };
+  const effectiveDurationSec = durationSec;
+  const masterDurationSec = masterContext?.durationSec;
+  const matchProviders = (targetDur: number | undefined) =>
+    providers.filter((provider) => {
+      if (!provider.enabled || isToolDisabled(provider.id)) return false;
+      if (!provider.durationRangeSec || targetDur === undefined) return true;
+      const [min, max] = provider.durationRangeSec;
+      return targetDur >= min && targetDur <= max;
+    });
+
+  const pickRoute = (
+    available: readonly VideoProviderPlugin[],
+    viaMaster: boolean,
+  ): ShotVisualRouteDecision | undefined => {
+    for (const resolvedDriver of drivers) {
+      const videoMode = diffusionModes[resolvedDriver];
+      const compatible = available.filter((entry) => localAnchorModes(entry).includes(videoMode));
+      const preferredMaster =
+        viaMaster && masterContext?.providerId
+          ? compatible.find((entry) => entry.id === masterContext.providerId)
+          : undefined;
+      const provider =
+        preferredMaster ?? compatible.find((entry) => entry.isDefault) ?? compatible[0];
+      if (!provider) continue;
+      return {
+        shotId,
+        requestedDriver,
+        resolvedDriver,
+        providerId: provider.id,
+        videoMode,
+        ...(viaMaster && masterContext
+          ? { executionMode: "subclip_burst" as const, masterGroupId: masterContext.masterId }
+          : {}),
+        requireAnchorStill:
+          requestedDriver === "auto" || (shot.requireAnchorStill ?? videoMode !== "t2v"),
+        reason:
+          viaMaster && masterContext
+            ? `Provider '${provider.id}' supports ${videoMode} via masterPlan '${masterContext.masterId}' (${masterDurationSec}s subclip_burst).`
+            : `Provider '${provider.id}' supports ${videoMode} for this shot.`,
+      };
+    }
+    return undefined;
+  };
+
+  const direct = pickRoute(matchProviders(effectiveDurationSec), false);
+  if (direct) return direct;
+
+  if (
+    masterContext &&
+    masterDurationSec !== undefined &&
+    effectiveDurationSec !== undefined &&
+    effectiveDurationSec < masterDurationSec
+  ) {
+    const viaMaster = pickRoute(matchProviders(masterDurationSec), true);
+    if (viaMaster) return viaMaster;
   }
 
   const duration = durationSec === undefined ? "" : ` at ${durationSec}s`;

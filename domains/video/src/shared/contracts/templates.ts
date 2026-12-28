@@ -256,6 +256,38 @@ export const VideoBeatImpactSchema = z.object({
 });
 export type VideoBeatImpact = z.infer<typeof VideoBeatImpactSchema>;
 
+export const VideoClipLetterboxAspectSchema = z.enum(["2.39:1", "2.35:1", "2.00:1"]);
+export type VideoClipLetterboxAspect = z.infer<typeof VideoClipLetterboxAspectSchema>;
+
+export const VideoClipTimecodeStampSchema = z.object({
+  text: z.string().min(1).max(120),
+  fadeInStartFrame: z.number().int().nonnegative().optional(),
+  fadeInEndFrame: z.number().int().nonnegative().optional(),
+  fadeOutStartFrame: z.number().int().nonnegative().optional(),
+  fadeOutEndFrame: z.number().int().nonnegative().optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
+  fontSizePx: z.number().min(10).max(64).optional(),
+});
+
+export const VideoClipEndTitleCardSchema = z.object({
+  title: z.string().min(1).max(100),
+  subtitle: z.string().max(120).optional(),
+  fadeInStartFrame: z.number().int().nonnegative().optional(),
+  fadeInEndFrame: z.number().int().nonnegative().optional(),
+  fadeOutStartFrame: z.number().int().nonnegative().optional(),
+  fadeOutEndFrame: z.number().int().nonnegative().optional(),
+  holdToEnd: z.boolean().optional(),
+});
+
+export const VideoClipPanCropSchema = z.object({
+  scale: z.number().min(1).max(4),
+  startXY: z.tuple([z.number().finite(), z.number().finite()]),
+  endXY: z.tuple([z.number().finite(), z.number().finite()]).optional(),
+});
+
 export const VideoClipPropsSchema = z.object({
   kicker: z.string().max(60).optional(),
   title: z.string().max(100).optional(),
@@ -275,6 +307,16 @@ export const VideoClipPropsSchema = z.object({
   zoom: z.number().min(0.5).max(4).optional(),
   panX: z.number().min(-1).max(1).optional(),
   panY: z.number().min(-1).max(1).optional(),
+  letterboxAspect: VideoClipLetterboxAspectSchema.optional(),
+  timecodeStamp: VideoClipTimecodeStampSchema.optional(),
+  endTitleCard: VideoClipEndTitleCardSchema.optional(),
+  filmGrainOpacity: z.number().min(0).max(0.3).optional(),
+  panCrop: VideoClipPanCropSchema.optional(),
+  audioSilenceWindow: z
+    .tuple([z.number().min(0).max(3600), z.number().positive().max(3600)])
+    .refine(([s0, s1]) => s1 > s0, { message: "audioSilenceWindow end must exceed start" })
+    .optional(),
+  silenceFadeSec: z.number().min(0.01).max(5).optional(),
   playbackRate: z.number().min(0.25).max(4).default(1),
   subclips: z.array(VideoSubclipSchema).max(32).optional(),
   beatImpact: VideoBeatImpactSchema.optional(),

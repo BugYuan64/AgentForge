@@ -59,12 +59,14 @@ import {
   resolvePreferredProviderId,
   validateDiffusionParamsForProvider,
 } from "../../video-diffusion/diffusionDefaults.js";
+import { DiffusionJobLedger } from "../../video-diffusion/jobLedger.js";
 import {
   compactProjectEnvelope,
   getReadyRoleExecutors,
   loadJsonArg,
   type MediaHandlerContext,
   type MediaToolOutcome,
+  summarizeProjectMutation,
 } from "./context.js";
 
 const LYRIC_STYLE_PRESETS = new Set([
@@ -140,6 +142,9 @@ export function createTimelineHandlers(
     storyboard_manage: async (args) => {
       const action = String(args.action ?? "get");
       const projectId = String(args.projectId ?? "");
+      if (action === "schema") {
+        return { data: buildStoryboardSchemaHints() };
+      }
       if (action === "get") {
         const sb = workspace.loadProject(projectId).storyboard;
         if (args.compact === true && args.includeEnvelope !== true && sb.audioEnergyEnvelope) {
@@ -620,6 +625,10 @@ export function createTimelineHandlers(
           },
         );
         const result = recordWriteProvenance(batchOut);
+        if (args.detail === "summary" && result.project) {
+          const { project: proj, ...rest } = result;
+          return { data: { ...rest, ...summarizeProjectMutation(proj) } };
+        }
         return {
           data: result.project
             ? {
@@ -643,6 +652,16 @@ export function createTimelineHandlers(
               : undefined,
           allowedImports,
         });
+        if (
+          args.detail === "summary" &&
+          presetOut &&
+          typeof presetOut === "object" &&
+          "project" in presetOut &&
+          presetOut.project
+        ) {
+          const { project: proj, ...rest } = presetOut as Record<string, unknown>;
+          return { data: { ...rest, ...summarizeProjectMutation(proj as any) } };
+        }
         return {
           data:
             presetOut &&
@@ -797,18 +816,107 @@ export function createTimelineHandlers(
             // Optional ffprobe metadata enrichment on import.
           }
         }
-        const { project, ...imported } = workspace.registerAssetFromFile(
-          projectId,
-          resolvedSource,
-          {
-            kind,
-            id: requestedId,
-            filename: typeof args.filename === "string" ? args.filename : undefined,
-            ...(width !== undefined ? { width } : {}),
-            ...(height !== undefined ? { height } : {}),
-            ...(durationSec !== undefined ? { durationSec } : {}),
-          },
-        );
+        const nativeWidthArg =
+          typeof args.nativeWidth === "number" && args.nativeWidth > 0
+            ? Math.round(args.nativeWidth)
+            : undefined;
+        const nativeHeightArg =
+          typeof args.nativeHeight === "number" && args.nativeHeight > 0
+            ? Math.round(args.nativeHeight)
+            : undefined;
+        const derivedFromJobId =
+          typeof args.derivedFromJobId === "string" && args.derivedFromJobId.trim()
+            ? args.derivedFromJobId.trim()
+            : undefined;
+        let importDiffusionProvenance: Record<string, unknown> | undefined;
+        let derivedNativeWidth = nativeWidthArg;
+        let derivedNativeHeight = nativeHeightArg;
+        if (derivedFromJobId && kind === "video") {
+          const { projectDir } = workspace.getProjectPaths(projectId);
+          const ledgerPath = path.join(projectDir, "diffusion", "jobs.json");
+          if (fs.statSync(ledgerPath, { throwIfNoEntry: false })?.isFile()) {
+            const job = new DiffusionJobLedger(path.join(projectDir, "diffusion")).get(
+              derivedFromJobId,
+            );
+            if (job) {
+              importDiffusionProvenance = {
+                jobId: job.jobId,
+                providerId: job.providerId,
+                model: job.model,
+                mode: job.mode,
+                stage: job.stage,
+                resolution: job.resolution,
+                seed: job.seed,
+                workRef: job.workRef,
+                sourceDraftJobId: job.sourceDraftJobId,
+                clipSha256: job.outputSha256,
+                verifyPassed: job.verifySummary?.passed,
+              };
+              if (
+                job.outputPath &&
+                fs.statSync(job.outputPath, { throwIfNoEntry: false })?.isFile()
+              ) {
+                try {
+                  const srcProbe = probeMedia(job.outputPath);
+                  if (!derivedNativeWidth && srcProbe.width > 0)
+                    derivedNativeWidth = srcProbe.width;
+                  if (!derivedNativeHeight && srcProbe.height > 0) {
+                    derivedNativeHeight = srcProbe.height;
+                  }
+                } catch {
+                  // Optional probe on source diffusion clip.
+                }
+              }
+            }
+          }
+        }
+        const upscaledFromResolution =
+          derivedNativeWidth &&
+          derivedNativeHeight &&
+          height !== undefined &&
+          height > Math.round(derivedNativeHeight * 1.1)
+            ? `${derivedNativeWidth}x${derivedNativeHeight}`
+            : undefined;
+        const importedBase = workspace.registerAssetFromFile(projectId, resolvedSource, {
+          kind,
+          id: requestedId,
+          filename: typeof args.filename === "string" ? args.filename : undefined,
+          ...(width !== undefined ? { width } : {}),
+          ...(height !== undefined ? { height } : {}),
+          ...(durationSec !== undefined ? { durationSec } : {}),
+        });
+        let project = importedBase.project;
+        let asset = importedBase.asset;
+        if (
+          importDiffusionProvenance ||
+          derivedNativeWidth ||
+          derivedNativeHeight ||
+          upscaledFromResolution
+        ) {
+          const { projectDir } = workspace.getProjectPaths(projectId);
+          const enriched = withProjectDirLock(projectDir, () => {
+            const current = workspace.loadProject(projectId);
+            const nextAsset = {
+              ...asset,
+              ...(importDiffusionProvenance
+                ? { diffusionProvenance: importDiffusionProvenance }
+                : {}),
+              ...(derivedNativeWidth ? { nativeWidth: derivedNativeWidth } : {}),
+              ...(derivedNativeHeight ? { nativeHeight: derivedNativeHeight } : {}),
+              ...(upscaledFromResolution ? { upscaledFromResolution } : {}),
+            };
+            const saved = workspace.saveProject({
+              ...current,
+              assets: current.assets.map((entry) =>
+                entry.id === nextAsset.id ? nextAsset : entry,
+              ),
+            });
+            return { project: saved, asset: nextAsset };
+          });
+          project = enriched.project;
+          asset = enriched.asset;
+        }
+        const imported = { asset };
         return {
           data: {
             ...imported,

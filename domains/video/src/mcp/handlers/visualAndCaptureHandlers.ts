@@ -31,6 +31,7 @@ import {
   type MediaHandlerContext,
   type MediaToolOutcome,
   mapCompiledReferenceBindings,
+  summarizeProjectMutation,
 } from "./context.js";
 
 function computeResolutionAdequacy(
@@ -485,6 +486,10 @@ export function createVisualAndCaptureHandlers(
             targetShotId: typeof args.targetShotId === "string" ? args.targetShotId : undefined,
           },
         );
+        if (args.detail === "summary") {
+          const { project: proj, ...rest } = promoted;
+          return { data: { ...rest, ...summarizeProjectMutation(proj) } };
+        }
         return {
           data: {
             ...promoted,
@@ -515,6 +520,10 @@ export function createVisualAndCaptureHandlers(
             typeof args.allowUnanchoredT2v === "boolean" ? args.allowUnanchoredT2v : undefined,
           locked: args.unlocked !== true,
         });
+        if (args.detail === "summary") {
+          const { project: proj, ...rest } = locked;
+          return { data: { ...rest, ...summarizeProjectMutation(proj) } };
+        }
         return {
           data: {
             ...locked,

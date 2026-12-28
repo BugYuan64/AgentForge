@@ -6,6 +6,7 @@ import {
 import {
   BeatIntentSchema,
   CustomShotSchema,
+  MusicSectionRoleSchema,
   SegmentRhythmIntentSchema,
   ShotNarrativeSpecSchema,
   ShotRoleSchema,
@@ -179,6 +180,7 @@ export function buildStoryboardSchemaHints() {
     cameraMove: VideoCameraMoveSchema.options,
     shotRole: ShotRoleSchema.options,
     beatIntent: BeatIntentSchema.options,
+    sectionRole: MusicSectionRoleSchema.options,
     narrativeFunction: ShotNarrativeSpecSchema.shape.narrativeFunction.options,
     framingDevice: enumOptions(template.framingDevice),
     matchCutAxis: enumOptions(template.matchCutAxis),

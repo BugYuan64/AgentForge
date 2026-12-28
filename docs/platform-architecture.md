@@ -47,6 +47,7 @@ All four domain delivery reports (`domains/video/src/video-code/report.ts`, `dom
 - `pending_visual_review` (machine QC passed, but no valid current multimodal review recorded or `needs_brain_visual_review`) -> blocked.
 - `visual_review_failed` (`revise`, blocking issues, or any scorecard axis `< 6/10`) -> blocked.
 - `delivery_approved` (machine QC passed AND current multimodal review `approve` with zero blocking issues and all scorecard axes `>= 6/10`) -> eligible for final handoff/delivery.
+- `approved_with_role_bypass_warning` (same approval outcome as `delivery_approved`, but `roleProvenance.downgraded === true` because one or more platform role dispatches were bypassed without a valid `justified_fallback`; surfaced explicitly in `report.md` and `unverifiedItems` for transparent audit).
 
 Core platform invariants:
 1. **SQLite and execution leases.** `control-plane.sqlite` is the source of truth for control-plane state (17 tables). Each data root has a singleton coordinator lease (`adapters/daemon.ts`) with `ownerId`, PID, hostname, heartbeat, and expiration. `BEGIN IMMEDIATE` acquires resource claims and executor quota atomically.
@@ -115,4 +116,4 @@ All platform extensions keep `platform/` strictly domain-agnostic:
 
 - `domains/video/src/image/imageProviderRegistry.ts` still contains video-side MCP image orchestration helpers (while `agyImage.ts` and `codexImage.ts` already delegate to `resources/src/imageProviders/`).
 - `handoff_bundle` default action differs between Modeling (`"export"`) and Game (`"import"`), and Game exposes `game_skills` without `game_project`.
-- Monolithic file concentration (`renderer.ts`, `audio.ts`, `modeling/src/mcp/server.ts`, `orchestrator.ts`) remains a future modularity refactor target.
+- Monolithic file concentration (`renderer.ts`, `audio.ts`, `diffusionRunHandlers.ts`, `videoAdapter.ts`, `modeling/src/mcp/server.ts`, `orchestrator.ts`) remains a future modularity refactor target.

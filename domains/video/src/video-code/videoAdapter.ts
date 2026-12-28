@@ -24,11 +24,13 @@ import {
   type CheckResult,
   type CheckScope,
   type CreationProject,
+  DiffusionStageSchema,
   type DomainAdapter,
   type DomainPatchOperation,
   EntityIdSchema,
   type PlanTaskRecord,
   type StagedOutputFile,
+  VideoResolutionSchema,
   WorkerSubmissionSchema,
 } from "../../../../platform/contracts/index.js";
 import {
@@ -1587,12 +1589,41 @@ export class VideoDomainAdapter implements DomainAdapter {
       probed.durationSec > 0 &&
       typeof existingTrimStartSec === "number" &&
       existingTrimStartSec >= probed.durationSec - 0.1;
+    const parsedProvenanceResolution = VideoResolutionSchema.safeParse(
+      params.diffusionProvenance?.resolution,
+    );
+    const parsedProvenanceStage = DiffusionStageSchema.safeParse(params.diffusionProvenance?.stage);
+    const parsedProvenanceProviderId =
+      typeof params.diffusionProvenance?.providerId === "string"
+        ? params.diffusionProvenance.providerId.trim()
+        : "";
+    const parsedProvenanceModel =
+      typeof params.diffusionProvenance?.model === "string"
+        ? params.diffusionProvenance.model.trim()
+        : "";
+    const provenancePatch: NonNullable<Shot["diffusionParams"]> = {
+      ...(parsedProvenanceProviderId.length > 0 && parsedProvenanceProviderId.length <= 64
+        ? { providerId: parsedProvenanceProviderId }
+        : {}),
+      ...(parsedProvenanceModel.length > 0 && parsedProvenanceModel.length <= 160
+        ? { model: parsedProvenanceModel }
+        : {}),
+      ...(parsedProvenanceResolution.success
+        ? { resolution: parsedProvenanceResolution.data }
+        : {}),
+      ...(parsedProvenanceStage.success ? { stage: parsedProvenanceStage.data } : {}),
+    };
+    const syncedDiffusionParams: Shot["diffusionParams"] =
+      Object.keys(provenancePatch).length > 0
+        ? { ...existing?.diffusionParams, ...provenancePatch }
+        : existing?.diffusionParams;
     const shot: Shot =
       existing?.kind === "custom"
         ? {
             ...existing,
             title,
             durationInFrames,
+            ...(syncedDiffusionParams ? { diffusionParams: syncedDiffusionParams } : {}),
             props: {
               ...existing.props,
               ...params.props,
@@ -1606,6 +1637,7 @@ export class VideoDomainAdapter implements DomainAdapter {
             kind: "template",
             componentId: "video_clip",
             durationInFrames,
+            ...(syncedDiffusionParams ? { diffusionParams: syncedDiffusionParams } : {}),
             props: VideoClipPropsSchema.parse({
               ...existingClipProps,
               ...(probed && probed.durationSec > 0

@@ -294,7 +294,7 @@ export function evaluateLoudnessCheck(input: {
     expected: `${minLufs} to ${maxLufs} LUFS, true peak ≤ ${maxPeak} dBTP`,
     actual: loudnessLufs === undefined ? "Unavailable" : `${loudnessLufs} LUFS${peak}`,
     message: quietMusicPreserve
-      ? "For strict delivery, re-render the quiet music_preserve track to apply quiet-track auto-boost (music_preserve_boosted), or choose broadcast_lufs14 and re-render."
+      ? "For strict delivery, set allowQuietBoost=true with music_preserve to apply quiet-track boost (music_preserve_boosted), or choose broadcast_lufs14 and re-render."
       : (loudnessError ?? "Measured using FFmpeg ebur128 with true peak detection"),
     severity: strictDelivery ? "blocking" : "warning",
   };
@@ -946,15 +946,13 @@ function extractSheetAtTimestamps(
   }
 }
 
-function findClimaxFrameRange(
+export function findClimaxFrameRange(
   storyboard: Storyboard,
   fps: number,
-): { startFrame: number; endFrame: number } | undefined {
+): { startFrame: number; endFrame: number; shotId?: string } | undefined {
   const timeline = computeShotTimeline(storyboard);
   const musicSections = storyboard.musicSections ?? [];
-  const dropShots = timeline.flatMap(({ shot, startFrame }, index) => {
-    if (shot.beatIntent !== "drop") return [];
-    const endFrame = startFrame + shot.durationInFrames;
+  const scoreSectionOverlap = (startFrame: number, endFrame: number) => {
     let meanRmsDb = -Infinity;
     let targetEnergy = 0;
     for (const section of musicSections) {
@@ -962,13 +960,53 @@ function findClimaxFrameRange(
       meanRmsDb = Math.max(meanRmsDb, section.meanRmsDb ?? -Infinity);
       targetEnergy = Math.max(targetEnergy, section.targetEnergy ?? 0);
     }
-    return [{ index, startFrame, endFrame, meanRmsDb, targetEnergy }];
+    return { meanRmsDb, targetEnergy };
+  };
+  const dropShots = timeline.flatMap(({ shot, startFrame }, index) => {
+    if (shot.beatIntent !== "drop") return [];
+    const endFrame = startFrame + shot.durationInFrames;
+    const { meanRmsDb, targetEnergy } = scoreSectionOverlap(startFrame, endFrame);
+    return [{ index, shotId: shot.id, startFrame, endFrame, meanRmsDb, targetEnergy }];
   });
   const drop = dropShots.sort((a, b) =>
     a.meanRmsDb === b.meanRmsDb
       ? b.targetEnergy - a.targetEnergy || b.startFrame - a.startFrame
       : b.meanRmsDb - a.meanRmsDb,
   )[0];
+
+  const sectionDropShots = timeline
+    .flatMap(({ shot, startFrame }) => {
+      if (shot.sectionRole !== "drop") return [];
+      const endFrame = startFrame + shot.durationInFrames;
+      const { meanRmsDb, targetEnergy } = scoreSectionOverlap(startFrame, endFrame);
+      const isClimaxRelease = shot.narrativeSpec?.narrativeFunction === "climax_release" ? 1 : 0;
+      return [
+        {
+          shotId: shot.id,
+          startFrame,
+          endFrame,
+          duration: shot.durationInFrames,
+          meanRmsDb,
+          targetEnergy,
+          isClimaxRelease,
+        },
+      ];
+    })
+    .sort((a, b) =>
+      a.meanRmsDb === b.meanRmsDb
+        ? b.targetEnergy - a.targetEnergy ||
+          b.isClimaxRelease - a.isClimaxRelease ||
+          b.duration - a.duration ||
+          b.startFrame - a.startFrame
+        : b.meanRmsDb - a.meanRmsDb,
+    );
+  const sectionDrop = sectionDropShots[0];
+
+  const climaxReleaseShot = timeline
+    .filter(({ shot }) => shot.narrativeSpec?.narrativeFunction === "climax_release")
+    .sort(
+      (a, b) => b.shot.durationInFrames - a.shot.durationInFrames || b.startFrame - a.startFrame,
+    )[0];
 
   const climaxSection = musicSections
     .filter(({ role }) => role === "drop" || role === "chorus")
@@ -979,7 +1017,10 @@ function findClimaxFrameRange(
         (b.lowBandMean ?? 0) - (a.lowBandMean ?? 0),
     )[0];
   const plannedDropStart =
-    drop?.startFrame ?? (climaxSection?.role === "drop" ? climaxSection.startFrame : undefined);
+    drop?.startFrame ??
+    sectionDrop?.startFrame ??
+    climaxReleaseShot?.startFrame ??
+    (climaxSection?.role === "drop" ? climaxSection.startFrame : undefined);
   const totalFrames = totalStoryboardFrames(storyboard);
   const duckingCue = storyboard.audioDuckingCues
     ?.filter(
@@ -1014,16 +1055,29 @@ function findClimaxFrameRange(
       if (shot.beatIntent !== "drop" || nextEnd - startFrame > maxSpanFrames) break;
       endFrame = nextEnd;
     }
-    return { startFrame, endFrame };
+    return { startFrame, endFrame, shotId: drop.shotId };
+  }
+  if (sectionDrop) {
+    return {
+      startFrame: sectionDrop.startFrame,
+      endFrame: sectionDrop.endFrame,
+      shotId: sectionDrop.shotId,
+    };
+  }
+  if (climaxReleaseShot) {
+    return {
+      startFrame: climaxReleaseShot.startFrame,
+      endFrame: climaxReleaseShot.startFrame + climaxReleaseShot.shot.durationInFrames,
+      shotId: climaxReleaseShot.shot.id,
+    };
   }
   if (climaxSection) return climaxSection;
 
-  const climaxEntry = timeline.find(
-    ({ shot }) => shot.beatIntent === "payoff" || shot.beatIntent === "escalation",
-  );
+  const payoffEntry = timeline.find(({ shot }) => shot.beatIntent === "payoff");
+  const climaxEntry = payoffEntry ?? timeline.find(({ shot }) => shot.beatIntent === "escalation");
   if (!climaxEntry) return undefined;
   const { startFrame, shot } = climaxEntry;
-  return { startFrame, endFrame: startFrame + shot.durationInFrames };
+  return { startFrame, endFrame: startFrame + shot.durationInFrames, shotId: shot.id };
 }
 
 export function extractTripleReviewSheets(
@@ -1406,10 +1460,20 @@ export class QcVerifier {
         if (width === undefined || height === undefined) {
           ({ width, height } = probeMedia(absPath));
         }
-        if (!(height > 0)) continue;
+        const effectiveWidth = asset.nativeWidth ?? width;
+        const effectiveHeight = asset.nativeHeight ?? height;
+        if (!(effectiveHeight > 0)) continue;
         inspectedCount++;
         const minHeight = asset.kind === "video" ? minVideoHeight : minImageHeight;
-        if (height < minHeight) upscaledItems.push(`${asset.id} (${width}×${height})`);
+        if (effectiveHeight < minHeight) {
+          const upscaleNote =
+            asset.upscaledFromResolution || (height !== undefined && height > effectiveHeight)
+              ? ` [native before upscale to ${width}×${height}]`
+              : "";
+          upscaledItems.push(`${asset.id} (${effectiveWidth}×${effectiveHeight}${upscaleNote})`);
+        } else if (asset.upscaledFromResolution) {
+          upscaledItems.push(`${asset.id} (upscaled from ${asset.upscaledFromResolution})`);
+        }
       } catch {
         // Continue QC when a source cannot be resolved or probed.
       }

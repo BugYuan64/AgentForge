@@ -610,20 +610,32 @@ function renderFormat(options?: RenderOptions) {
   };
 }
 
-function isUnmutedVideoClip(shot: Shot): boolean {
-  return shot.kind === "template" && shot.componentId === "video_clip" && shot.props.muted !== true;
+export function isUnmutedVideoClip(shot: Shot): boolean {
+  if (shot.props.muted === true) return false;
+  if (shot.kind === "template" && shot.componentId === "video_clip") return true;
+  return (
+    shot.kind === "custom" &&
+    typeof shot.props.videoAssetId === "string" &&
+    shot.props.videoAssetId.trim().length > 0
+  );
 }
 
 function isVideoClipAudioUnmuted(shot: Shot, diffusionTrack: boolean): boolean {
   return isUnmutedVideoClip(shot) && (diffusionTrack || shot.props.muted === false);
 }
 
-function resolveCompositionAudio(storyboard: Storyboard, codec: VideoCodec): boolean {
+export function resolveCompositionAudio(storyboard: Storyboard, codec: VideoCodec): boolean {
   return (
     codec !== "gif" &&
     (storyboard.enableCompositionAudio ??
       (storyboard.productionTrack === "diffusion_cinema" &&
-        storyboard.shots.some(isUnmutedVideoClip)))
+        storyboard.shots.some(
+          (shot) =>
+            isUnmutedVideoClip(shot) ||
+            (shot.kind === "custom" &&
+              shot.visualDriver?.startsWith("diffusion_") === true &&
+              shot.props.muted !== true),
+        )))
   );
 }
 
@@ -1002,6 +1014,7 @@ export function buildMuxAudioArgs(params: {
   codec?: keyof typeof MUX_AUDIO_CODECS;
   normalizeLoudness?: boolean;
   audioMasteringMode?: AudioMasteringMode;
+  allowQuietBoost?: boolean;
   isMusicDriven?: boolean;
   lutPath?: string;
   filterScriptPath?: string;
@@ -1225,8 +1238,9 @@ export function decideMusicPreserveMastering(input: {
   measuredInputI: number | undefined;
   isMusicDriven?: boolean;
   hasNarration?: boolean;
+  allowQuietBoost?: boolean;
 }): { effectiveMode: EffectiveMasteringMode; normalizeLoudness: boolean; reason: string } {
-  const { requestedMode, measuredInputI, isMusicDriven, hasNarration } = input;
+  const { requestedMode, measuredInputI, isMusicDriven, hasNarration, allowQuietBoost } = input;
   if (requestedMode === "broadcast_lufs14") {
     return {
       effectiveMode: "broadcast_lufs14",
@@ -1236,7 +1250,7 @@ export function decideMusicPreserveMastering(input: {
   }
   const hasMeasurement = measuredInputI !== undefined && Number.isFinite(measuredInputI);
   if (requestedMode === "music_preserve") {
-    if (hasMeasurement && measuredInputI < -16.5) {
+    if (allowQuietBoost === true && hasMeasurement && measuredInputI < -16.5) {
       return {
         effectiveMode: "music_preserve_boosted",
         normalizeLoudness: true,
@@ -1340,6 +1354,7 @@ async function finishVideo(
         measuredInputI: values?.inputI,
         isMusicDriven: params.isMusicDriven,
         hasNarration: params.clips.some((clip) => clip.kind === "narration"),
+        allowQuietBoost: params.allowQuietBoost,
       });
       effectiveParams = {
         ...params,
@@ -3112,6 +3127,7 @@ export class VideoRenderer {
       transparent: transparent || undefined,
       normalizeLoudness: normalizeLoudness ? "ebu-r128-two-pass" : undefined,
       audioMasteringMode: codec === "gif" ? undefined : explicitMasteringMode,
+      allowQuietBoost: codec === "gif" || !storyboard.allowQuietBoost ? undefined : true,
     };
     const inputs = shot
       ? this.shotInputs(project, shot, scale, sources, clips, sharedModulesHash)
@@ -3298,6 +3314,7 @@ export class VideoRenderer {
               codec,
               normalizeLoudness,
               audioMasteringMode: storyboard.audioMasteringMode,
+              allowQuietBoost: storyboard.allowQuietBoost,
               isMusicDriven:
                 storyboard.category === "music_video" || storyboard.timingMode === "music_beats",
               lutPath,

@@ -335,9 +335,7 @@ export function storyboardToVideoPromptSpec(
       const locks = [
         [
           "Identity lock",
-          shot.entityIds && bibleLock.entityTruths?.length
-            ? undefined
-            : bibleLock.characterDescription,
+          shot.entityIds && shot.entityIds.length > 0 ? undefined : bibleLock.characterDescription,
           450,
         ],
         ["Style lock", bibleLock.worldStyleNotes, 360],

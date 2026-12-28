@@ -985,11 +985,14 @@ export async function dispatchPlatformDirector(
     const attemptTrace: RoleAttemptTraceEntry[] = [];
     const streamLogPaths: string[] = [];
     const maxFallbackHops = Math.max(0, Math.floor(options.maxFallbackHops ?? 1));
+    const hasFallbackTarget = maxFallbackHops > 0 && attemptTargets.length > 1;
+    const minFallbackReserveSec = hasFallbackTarget ? Math.min(180, slot.timeoutSec) : 0;
+    const defaultFailoverBudgetSec = Math.min(
+      Math.max(Math.round(slot.timeoutSec * 1.5), slot.timeoutSec + minFallbackReserveSec),
+      2700,
+    );
     const failoverBudgetMs =
-      Math.max(
-        slot.timeoutSec,
-        options.failoverBudgetSec ?? Math.min(Math.round(slot.timeoutSec * 1.5), 2700),
-      ) * 1_000;
+      Math.max(slot.timeoutSec, options.failoverBudgetSec ?? defaultFailoverBudgetSec) * 1_000;
     const dispatchStartedMs = performance.now();
     let priorDraft: string | undefined;
 

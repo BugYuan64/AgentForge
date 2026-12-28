@@ -285,6 +285,67 @@ export function createProduceClipGateAndBindHandlers(
       const updated = ledger.updateDraftVerdict(jobId, verdict, notes, visualReviewRef);
       return { data: { job: updated } };
     },
+    approve_final: async (projectId, args) => {
+      const registeredDir =
+        projectId && workspace.projectExists(projectId)
+          ? workspace.getProjectPaths(projectId).projectDir
+          : undefined;
+      const outDir = resolveDomainOutputRoot({
+        dataRoot,
+        repoRoot,
+        toolName: "media_produce(approve_final)",
+        projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+        outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+        registeredProjectDir: registeredDir,
+        subDir: "diffusion",
+      }).rootDir;
+      const ledger = new DiffusionJobLedger(outDir);
+      const jobId = typeof args.jobId === "string" ? args.jobId.trim() : "";
+      if (!jobId) throw new Error("approve_final requires 'jobId'.");
+      if (
+        args.verdict !== "approved" &&
+        args.verdict !== "rejected" &&
+        args.verdict !== "pending"
+      ) {
+        throw new Error(
+          "approve_final requires explicit 'verdict' ('approved', 'rejected', or 'pending').",
+        );
+      }
+      const existingJob = ledger.get(jobId);
+      const notes = typeof args.notes === "string" ? args.notes : undefined;
+      const waiverReason =
+        typeof args.waiverReason === "string" ? args.waiverReason.trim() || undefined : undefined;
+      let stripSha256 =
+        typeof args.stripSha256 === "string" && /^[a-f0-9]{64}$/i.test(args.stripSha256)
+          ? args.stripSha256.toLowerCase()
+          : undefined;
+      if (
+        !stripSha256 &&
+        existingJob?.verifySummary?.stripPath &&
+        fs.statSync(existingJob.verifySummary.stripPath, { throwIfNoEntry: false })?.isFile()
+      ) {
+        stripSha256 = sha256FileStream(existingJob.verifySummary.stripPath).sha256;
+      }
+      const visualReviewRef =
+        typeof args.visualReviewId === "string" || stripSha256
+          ? {
+              ...(typeof args.visualReviewId === "string" && args.visualReviewId.trim()
+                ? { reviewId: args.visualReviewId.trim() }
+                : {}),
+              ...(stripSha256 ? { stripSha256 } : {}),
+              ...(notes ? { notes } : {}),
+              reviewedAt: new Date().toISOString(),
+            }
+          : undefined;
+      const updated = ledger.updateFinalApproval(jobId, {
+        verdict: args.verdict,
+        notes,
+        waiverReason,
+        userApproved: args.userApproved === true,
+        visualReviewRef,
+      });
+      return { data: { job: updated } };
+    },
     bind_clip: async (projectId, args) => {
       assertNoMisplacedBindClipProps(args);
       const registeredDir =
@@ -386,10 +447,11 @@ export function createProduceClipGateAndBindHandlers(
               if (
                 matchedJob.stage === "final" &&
                 matchedJob.consistencySummary &&
-                !matchedJob.consistencySummary.consistent
+                !matchedJob.consistencySummary.consistent &&
+                matchedJob.finalVerdict !== "approved"
               ) {
                 throw new Error(
-                  `Refusing to bind inconsistent final diffusion clip '${matchedJob.jobId}' (${matchedJob.consistencySummary.blockingIssues.join("; ")}). Pass allowUnverified=true to override.`,
+                  `Refusing to bind inconsistent final diffusion clip '${matchedJob.jobId}' (${matchedJob.consistencySummary.blockingIssues.join("; ")}). Pass allowUnverified=true or approve via approve_final to override.`,
                 );
               }
             }
@@ -406,6 +468,10 @@ export function createProduceClipGateAndBindHandlers(
               clipSha256: actualClipSha256,
               verifyPassed: matchedJob.verifySummary?.passed,
               consistent: matchedJob.consistencySummary?.consistent,
+              ...(matchedJob.finalVerdict ? { finalVerdict: matchedJob.finalVerdict } : {}),
+              ...(matchedJob.finalWaiverReason
+                ? { finalWaiverReason: matchedJob.finalWaiverReason }
+                : {}),
             };
           }
         }

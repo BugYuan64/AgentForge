@@ -1274,6 +1274,12 @@ export function createProduceDiffusionRunHandlers(
                     timeoutMs:
                       Math.min(600, Math.max(1, optionalCount(pollTimeoutSecVal, 120))) * 1000,
                     mode: existing.mode,
+                    submittedAtMs:
+                      existing.submittedAtMs ??
+                      (Number.isFinite(Date.parse(existing.createdAt))
+                        ? Date.parse(existing.createdAt)
+                        : undefined),
+                    requestedResolution: existing.resolution,
                     hasFirstFrame:
                       availableRefRoles.includes("first_frame") ||
                       availableRefRoles.includes("subject_image"),
@@ -1515,6 +1521,7 @@ export function createProduceDiffusionRunHandlers(
         targetShot,
         loadedProject?.storyboard,
       );
+      const cachedOnlyKeyframe = args.keyframeCriticMode === "cached_only";
       const keyframeCritic: DiffusionCriticGateResult =
         keyframeDecision.run && !runState.repairPrompt
           ? await runKeyframeVisualCriticGate({
@@ -1528,6 +1535,7 @@ export function createProduceDiffusionRunHandlers(
               shotId,
               prompt: effectiveDiffPrompt,
               keyShotReasons: keyframeDecision.keyShotReasons,
+              cachedOnly: cachedOnlyKeyframe,
               anchorPaths: [
                 (inputArtifacts.first_frame ?? inputArtifacts.subject_image)?.stagedInputPath,
                 inputArtifacts.last_frame?.stagedInputPath,
@@ -1542,6 +1550,10 @@ export function createProduceDiffusionRunHandlers(
       const keyframeCriticSummary = {
         status: keyframeCritic.status,
         reviewId: keyframeCritic.reviewId,
+        ...(keyframeCritic.cacheHit !== undefined ? { cacheHit: keyframeCritic.cacheHit } : {}),
+        ...(keyframeCritic.durationMs !== undefined
+          ? { durationMs: keyframeCritic.durationMs }
+          : {}),
         verdict: keyframeCritic.verdict,
         keyShotReasons: keyframeDecision.keyShotReasons,
         error: keyframeCritic.error?.slice(0, 1000),

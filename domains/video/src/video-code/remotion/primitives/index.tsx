@@ -1858,6 +1858,14 @@ export function ProceduralBorderFrame({
 }
 
 export {
+  type CinemaLetterboxAspect,
+  type CinemaPanCropSpec,
+  computeAudioSilenceGain,
+  computeFrameEnvelopeOpacity,
+  computeLetterboxBarPx,
+  computePanCropTransform,
+} from "./cinemaPost.js";
+export {
   BeatImpactStack,
   type BeatImpactStackProps,
   KineticLyricStage,

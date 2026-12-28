@@ -1280,8 +1280,21 @@ export async function generateReference(
         : resolveDiffusionEnvCredentials(provider).model),
   });
   fs.mkdirSync(location.directory, { recursive: true });
-  const response = await callProvider(registry, provider, request);
-  const filename = providerOutput(request, response);
+  let response: ReferenceProtocolResponse;
+  let filename: string;
+  try {
+    response = await callProvider(registry, provider, request);
+    filename = providerOutput(request, response);
+  } catch (error) {
+    try {
+      if (fs.readdirSync(location.directory).length === 0) {
+        fs.rmdirSync(location.directory);
+      }
+    } catch {
+      // Best-effort cleanup of empty orphan directory on failure.
+    }
+    throw error;
+  }
   const providerReport = providerReferenceReport(
     provider,
     request,
@@ -1311,8 +1324,14 @@ export function inspectReference(
   absolutePath: string;
   previewAbsolutePath: string;
 } {
-  const reference = workspace.listReferences(projectId).find((item) => item.id === referenceId);
-  if (!reference) throw new Error(`Reference '${referenceId}' not found in project '${projectId}'`);
+  const id = referenceId.trim();
+  if (!id) {
+    throw new Error(
+      "reference_manage(inspect) requires a non-empty 'referenceId'. Use action='sheet' or media_project(get) to list references.",
+    );
+  }
+  const reference = workspace.listReferences(projectId).find((item) => item.id === id);
+  if (!reference) throw new Error(`Reference '${id}' not found in project '${projectId}'`);
   const { projectDir } = workspace.getProjectPaths(projectId);
   return {
     reference,
@@ -1348,6 +1367,7 @@ export interface RenderReferenceSheetResult {
     relativePath: string;
   }>;
   missingShotIds: string[];
+  sharedMasterShots?: string[];
 }
 
 export function renderReferenceSheet(
@@ -1371,12 +1391,28 @@ export function renderReferenceSheet(
       else imagesByShot.set(ref.shotId, [ref]);
     }
   }
-  const missingShotIds = shots
-    .filter(
-      (shot) =>
-        shot.visualDriver !== "code_only" && !shot.referenceId && !imagesByShot.has(shot.id),
-    )
-    .map(({ id }) => id);
+  const masterGroupByShotId = new Map<string, string[]>();
+  for (const master of project.storyboard.masterPlan ?? []) {
+    const memberIds = (master.cuts ?? []).map((cut) => cut.shotId);
+    for (const id of memberIds) {
+      masterGroupByShotId.set(id, memberIds);
+    }
+  }
+  const shotHasOwnAnchor = (shotId: string) => {
+    const shotObj = shots.find((s) => s.id === shotId);
+    return Boolean(shotObj?.referenceId || imagesByShot.has(shotId));
+  };
+  const missingShotIds: string[] = [];
+  const sharedMasterShots: string[] = [];
+  for (const shot of shots) {
+    if (shot.visualDriver === "code_only" || shotHasOwnAnchor(shot.id)) continue;
+    const siblings = masterGroupByShotId.get(shot.id);
+    if (siblings?.some((sid) => sid !== shot.id && shotHasOwnAnchor(sid))) {
+      sharedMasterShots.push(shot.id);
+    } else {
+      missingShotIds.push(shot.id);
+    }
+  }
   const references = scope === "shot" ? [] : projectImages;
   if (scope !== "project") {
     for (const { id } of shots) {
@@ -1479,6 +1515,7 @@ export function renderReferenceSheet(
     totalReferences,
     items,
     missingShotIds,
+    ...(sharedMasterShots.length > 0 ? { sharedMasterShots } : {}),
   };
 }
 
@@ -1576,6 +1613,7 @@ export function lockVisualBible(
     identityTruth?: ReferenceArtifact;
     styleReference?: ReferenceArtifact;
   };
+  warnings?: string[];
 } {
   const project = workspace.loadProject(projectId);
   const previousLock = project.visualBibleLock ?? project.storyboard.visualBibleLock;
@@ -1671,6 +1709,14 @@ export function lockVisualBible(
     lockedAt: new Date().toISOString(),
   });
 
+  const warnings: string[] = [];
+  const styleEntityCount = project.storyboard.styleBible?.entityTruths?.length ?? 0;
+  if (styleEntityCount > 0 && !entityTruths?.length) {
+    warnings.push(
+      `storyboard.styleBible.entityTruths defines ${styleEntityCount} entity/entities without visualBibleLock.entityTruths bindings (refId required). Shots declaring entityIds will suppress unscoped characterDescription to prevent cross-shot leakage; bind entityTruths with refId or remove entity-specific spoilers from characterDescription.`,
+    );
+  }
+
   const saved = workspace.saveProject(
     {
       ...project,
@@ -1686,6 +1732,7 @@ export function lockVisualBible(
       ...(identityTruth ? { identityTruth } : {}),
       ...(styleReference ? { styleReference } : {}),
     },
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 

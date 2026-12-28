@@ -594,7 +594,7 @@ export function applyVisualBibleToDiffusionPrompt(
     provider?: Pick<VideoProviderPlugin, "promptCharLimit" | "negativeCharLimit">;
     shotEntityIds?: readonly string[];
   },
-): { prompt: string; negativePrompt?: string; injected: boolean } {
+): { prompt: string; negativePrompt?: string; injected: boolean; warning?: string } {
   const { provider, shotEntityIds } = options ?? {};
   const inlineNegatives = provider?.negativeCharLimit === 0;
   if (visualBibleLock?.locked !== true) {
@@ -622,11 +622,18 @@ export function applyVisualBibleToDiffusionPrompt(
     shotEntityIds === undefined
       ? entityTruths
       : entityTruths.filter(({ entityId }) => shotEntityIds.includes(entityId));
-  // A project-wide description can name the whole cast. Use per-entity locks on scoped shots.
-  const characterDescription =
-    shotEntityIds !== undefined && entityTruths.length
-      ? undefined
-      : visualBibleLock.characterDescription?.trim() || visualBibleLock.identityAnchorPrompt;
+  // A project-wide description can name the whole cast or late-act anomalies.
+  // When a shot explicitly declares entityIds, suppress unscoped characterDescription
+  // even if visualBibleLock.entityTruths has not been bound yet.
+  const hasScopedShotEntities = Boolean(shotEntityIds && shotEntityIds.length > 0);
+  const rawProjectCharacterDesc =
+    visualBibleLock.characterDescription?.trim() || visualBibleLock.identityAnchorPrompt;
+  const suppressedUnscopedCharacterDesc =
+    hasScopedShotEntities && entityTruths.length === 0 && Boolean(rawProjectCharacterDesc);
+  const characterDescription = hasScopedShotEntities ? undefined : rawProjectCharacterDesc;
+  const warning = suppressedUnscopedCharacterDesc
+    ? "Suppressed unscoped visualBibleLock.characterDescription because shot declares entityIds without visualBibleLock.entityTruths bindings."
+    : undefined;
   const anchors = uniqueTerms(
     [
       ...shotTruths.map(({ appearanceLock }) => appearanceLock),
@@ -713,6 +720,7 @@ export function applyVisualBibleToDiffusionPrompt(
     prompt: basePrompt + suffix,
     negativePrompt: !inlineNegatives && negatives.length ? negatives.join(", ") : undefined,
     injected: true,
+    ...(warning ? { warning } : {}),
   };
 }
 
@@ -738,6 +746,7 @@ export function resolveDiffusionPromptPackage(input: ResolveDiffusionPromptInput
   inheritedMode?: VideoGenMode;
   inheritedParams?: DiffusionReusableParams;
   referenceBindings?: Record<string, string>;
+  bibleWarning?: string;
 } {
   const diffTarget = input.provider ? describeVideoProviderCapabilities(input.provider) : undefined;
   let positivePrompt = typeof input.prompt === "string" ? input.prompt : "";
@@ -843,6 +852,7 @@ export function resolveDiffusionPromptPackage(input: ResolveDiffusionPromptInput
     inheritedMode,
     inheritedParams,
     referenceBindings,
+    ...(lockedPrompt.warning ? { bibleWarning: lockedPrompt.warning } : {}),
   };
 }
 

@@ -219,6 +219,26 @@ function renderMarkdown(
     const shotEndFrame = startFrame + shot.durationInFrames;
     const audioLabels: string[] = [];
     if (shot.audioAssetId) audioLabels.push(shot.audioAssetId);
+    const hasVideoSource =
+      (shot.kind === "template" && shot.componentId === "video_clip") ||
+      (typeof shot.props.videoAssetId === "string" && shot.props.videoAssetId.trim().length > 0);
+    if (hasVideoSource) {
+      if (shot.props.muted === true) {
+        audioLabels.push("native:muted");
+      } else {
+        const vol = typeof shot.props.volume === "number" ? shot.props.volume : 1;
+        audioLabels.push(`native(${vol.toFixed(2)})`);
+      }
+    }
+    const silenceWindow = shot.props.audioSilenceWindow;
+    if (
+      Array.isArray(silenceWindow) &&
+      silenceWindow.length === 2 &&
+      typeof silenceWindow[0] === "number" &&
+      typeof silenceWindow[1] === "number"
+    ) {
+      audioLabels.push(`silence[${silenceWindow[0]}-${silenceWindow[1]}s]`);
+    }
     if (project.storyboard.backgroundAudioAssetId) {
       audioLabels.push(`bgm:${project.storyboard.backgroundAudioAssetId}`);
     }

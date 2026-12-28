@@ -119,6 +119,8 @@ export interface RecordVideoDiffusionLastUsedOptions {
   patch: DiffusionReusableParams;
   isDraftToFinal?: boolean;
   persistSeed?: boolean;
+  persistDurationDefault?: boolean;
+  skipActiveProviderUpdate?: boolean;
   allowDowngradeDefault?: boolean;
   /** Minimum resolution floor for persisting `finalResolution` (typically the provider's highest supported resolution, e.g. "1080p" / "4k"). */
   minFinalResolution?: string;
@@ -342,10 +344,11 @@ export class DiffusionDefaultsStore {
           }
         };
 
+        const persistDurationDefault = options.persistDurationDefault !== false;
         const directKeys = [
           "model",
           "mode",
-          "durationSec",
+          ...(persistDurationDefault ? ["durationSec"] : []),
           "aspectRatio",
           "enableAudio",
           "noWatermark",
@@ -362,6 +365,9 @@ export class DiffusionDefaultsStore {
           applyMetaField(key, () => {
             nextParams[key] = val;
           });
+        }
+        if (!persistDurationDefault && parsedPatch.durationSec !== undefined) {
+          skippedFields.push("durationSec:persist_disabled");
         }
         if (!persistSeed && parsedPatch.seed !== undefined) {
           skippedFields.push("seed:persist_disabled");
@@ -416,7 +422,9 @@ export class DiffusionDefaultsStore {
 
         let nextActiveProviderId = current.activeVideoProviderId;
         let nextActiveMeta = current.activeVideoProviderMeta;
-        if (shouldReplaceField(nextActiveMeta, submittedAtMs, options.jobId)) {
+        if (options.skipActiveProviderUpdate === true) {
+          skippedFields.push("activeVideoProviderId:persist_disabled");
+        } else if (shouldReplaceField(nextActiveMeta, submittedAtMs, options.jobId)) {
           nextActiveProviderId = providerId;
           nextActiveMeta = meta;
           updatedFields.push("activeVideoProviderId");

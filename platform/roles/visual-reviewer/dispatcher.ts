@@ -110,6 +110,7 @@ export interface DispatchPlatformVisualReviewOptions {
   signal?: AbortSignal;
   onSpawn?: (pid: number | undefined) => void;
   onActivity?: () => void;
+  onHeartbeat?: () => void;
   executorOverride?: PlatformVisualReviewerExecutor;
   executorRegistry?: RoleExecutorRegistry;
   profileRegistry?: VisualReviewProfileRegistry;
@@ -292,6 +293,7 @@ async function runMultimodalReviewerViaPlugin(options: {
   signal?: AbortSignal;
   onSpawn?: (pid: number | undefined) => void;
   onActivity?: () => void;
+  onHeartbeat?: () => void;
 }): Promise<
   RoleAttemptExecutionResult & {
     errorCode?: string;
@@ -332,6 +334,7 @@ async function runMultimodalReviewerViaPlugin(options: {
     signal: options.signal,
     onSpawn: options.onSpawn,
     onActivity: options.onActivity,
+    onHeartbeat: options.onHeartbeat,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
   });
@@ -967,6 +970,7 @@ export async function dispatchPlatformVisualReview(
               signal,
               onSpawn: options.onSpawn,
               onActivity: options.onActivity,
+              onHeartbeat: options.onHeartbeat,
             });
           } finally {
             stopHeartbeat();

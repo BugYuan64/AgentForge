@@ -16,6 +16,7 @@ import {
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { prepareVisionAttachment } from "../../../../platform/roles/shared/imageAttachmentPrep.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
+import { probeMedia } from "../shared/mediaProbe.js";
 import {
   classifyVideoProviderFailure,
   VideoGenExecutionError,
@@ -803,6 +804,70 @@ function assertProviderReady(
   return { baseUrl: normalizedBase, apiKey: creds.apiKey, model: creds.model };
 }
 
+const RESOLUTION_MIN_HEIGHT: Record<string, number> = {
+  "480p": 480,
+  "720p": 720,
+  "1080p": 1080,
+  "2k": 1440,
+  "4k": 2160,
+};
+
+export function evaluateQueueStall(input: {
+  status: VideoGenJobResult["status"];
+  submittedAtMs?: number;
+  nowMs?: number;
+  upstreamQueueElapsedSec?: number;
+  queueTimeoutSec: number;
+}): { stalled: boolean; queueElapsedSec?: number } {
+  const localElapsedSec =
+    input.submittedAtMs !== undefined && Number.isFinite(input.submittedAtMs)
+      ? Math.max(0, Math.round(((input.nowMs ?? Date.now()) - input.submittedAtMs) / 1000))
+      : undefined;
+  const queueElapsedSec =
+    input.upstreamQueueElapsedSec !== undefined && input.upstreamQueueElapsedSec > 0
+      ? input.upstreamQueueElapsedSec
+      : (localElapsedSec ?? input.upstreamQueueElapsedSec);
+  const stalled =
+    input.status === "queued" &&
+    queueElapsedSec !== undefined &&
+    queueElapsedSec > input.queueTimeoutSec;
+  return { stalled, queueElapsedSec };
+}
+
+function probeDownloadedResolution(
+  outputPath: string,
+  requestedResolution?: string,
+): {
+  actualWidth?: number;
+  actualHeight?: number;
+  resolutionDowngraded?: boolean;
+  warnings?: string[];
+} {
+  try {
+    const probed = probeMedia(outputPath);
+    if (!(probed.width > 0 && probed.height > 0)) return {};
+    const targetH = requestedResolution
+      ? RESOLUTION_MIN_HEIGHT[requestedResolution.toLowerCase()]
+      : undefined;
+    const resolutionDowngraded = targetH !== undefined && probed.height < Math.round(targetH * 0.9);
+    return {
+      actualWidth: probed.width,
+      actualHeight: probed.height,
+      ...(resolutionDowngraded
+        ? {
+            resolutionDowngraded: true,
+            warnings: [
+              `Provider returned ${probed.width}x${probed.height} despite requested resolution '${requestedResolution}'.`,
+            ],
+          }
+        : {}),
+    };
+  } catch {
+    // Non-fatal: synthetic unit test fixtures may write minimal headers without decodable streams.
+    return {};
+  }
+}
+
 export function createHttpApiVideoProviderModule(
   options: { id?: string; pollIntervalMs?: number } = {},
 ): HttpVideoProviderModule {
@@ -975,6 +1040,8 @@ export function createHttpApiVideoProviderModule(
             signal: opts?.createDownloadSignal?.() ?? signal,
           });
         }
+        const probedRes = probeDownloadedResolution(outputPath, opts?.requestedResolution);
+        const warnings = [...(anchorWarning.warnings ?? []), ...(probedRes.warnings ?? [])];
         return {
           providerId: provider.id,
           jobId: envMeta.jobId ?? jobId,
@@ -984,7 +1051,11 @@ export function createHttpApiVideoProviderModule(
           ...(envMeta.videoUrl ? { videoUrl: envMeta.videoUrl } : {}),
           ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
           ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
-          ...anchorWarning,
+          ...(probedRes.actualWidth !== undefined ? { actualWidth: probedRes.actualWidth } : {}),
+          ...(probedRes.actualHeight !== undefined ? { actualHeight: probedRes.actualHeight } : {}),
+          ...(probedRes.resolutionDowngraded ? { resolutionDowngraded: true } : {}),
+          ...(anchorWarning.serverIgnoredFirstFrame ? { serverIgnoredFirstFrame: true } : {}),
+          ...(warnings.length ? { warnings } : {}),
         };
       }
 
@@ -995,6 +1066,27 @@ export function createHttpApiVideoProviderModule(
         : done
           ? "succeeded"
           : "running";
+      const queueTimeoutSec = provider.queueTimeoutSec ?? provider.queueStallTimeoutSec ?? 480;
+      const stallCheck = evaluateQueueStall({
+        status,
+        submittedAtMs: opts?.submittedAtMs,
+        upstreamQueueElapsedSec: envMeta.queueElapsed,
+        queueTimeoutSec,
+      });
+      if (stallCheck.stalled) {
+        throw new VideoGenExecutionError(
+          `[UPSTREAM_QUEUE_STALLED] HTTP video provider '${provider.id}' job '${envMeta.jobId ?? jobId}' remained queued for ${stallCheck.queueElapsedSec}s (limit ${queueTimeoutSec}s).`,
+          {
+            providerId: provider.id,
+            jobId: envMeta.jobId ?? jobId,
+            errorCode: "TIMEOUT",
+            providerStatus: "queued",
+            needsReconcile: true,
+            retryable: false,
+            retryableOnPoll: false,
+          },
+        );
+      }
       const retryAfterMs = parseRetryAfterMs(
         "retryAfter" in polled.data ? polled.data.retryAfter : undefined,
       );
@@ -1005,7 +1097,9 @@ export function createHttpApiVideoProviderModule(
         ...(envMeta.workRef ? { workRef: envMeta.workRef } : {}),
         ...(envMeta.videoUrl ? { videoUrl: envMeta.videoUrl } : {}),
         ...(envMeta.seed !== undefined ? { seed: envMeta.seed } : {}),
-        ...(envMeta.queueElapsed !== undefined ? { queueElapsedSec: envMeta.queueElapsed } : {}),
+        ...(stallCheck.queueElapsedSec !== undefined
+          ? { queueElapsedSec: stallCheck.queueElapsedSec }
+          : {}),
         ...(envMeta.progress !== undefined ? { progress: envMeta.progress } : {}),
         ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
         ...anchorWarning,

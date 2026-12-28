@@ -76,20 +76,37 @@ function registerDerivedVideoAsset(
   outputPath: string,
   sourceAsset: AssetRecord,
   options: Parameters<IVideoWorkspace["registerAssetFromFile"]>[2],
+  nativeDims?: { width?: number; height?: number },
 ) {
   const provenance = sourceAsset.kind === "video" ? sourceAsset.diffusionProvenance : undefined;
+  const nativeWidth =
+    sourceAsset.nativeWidth ?? sourceAsset.width ?? (nativeDims?.width || undefined);
+  const nativeHeight =
+    sourceAsset.nativeHeight ?? sourceAsset.height ?? (nativeDims?.height || undefined);
+  const upscaledFromResolution =
+    sourceAsset.upscaledFromResolution ??
+    (nativeWidth &&
+    nativeHeight &&
+    options.height !== undefined &&
+    options.height > Math.round(nativeHeight * 1.1)
+      ? `${nativeWidth}x${nativeHeight}`
+      : undefined);
   const assetOptions = { ...options, derivedFromAssetId: sourceAsset.id };
-  if (!provenance) return workspace.registerAssetFromFile(projectId, outputPath, assetOptions);
+  const hasExtraMeta = Boolean(provenance || nativeWidth || nativeHeight || upscaledFromResolution);
+  if (!hasExtraMeta) return workspace.registerAssetFromFile(projectId, outputPath, assetOptions);
 
   const { projectDir } = workspace.getProjectPaths(projectId);
   return withProjectDirLock(projectDir, () => {
-    const registrationOptions = { ...assetOptions, diffusionProvenance: provenance };
-    const result = workspace.registerAssetFromFile(projectId, outputPath, registrationOptions);
-    if (result.asset.diffusionProvenance) return result;
-
-    // The workspace registration API stores base metadata. Save provenance under
-    // the same project lock and registration revision.
-    const asset = { ...result.asset, diffusionProvenance: provenance };
+    const result = workspace.registerAssetFromFile(projectId, outputPath, assetOptions);
+    // The workspace registration API stores base metadata. Persist provenance and native
+    // source dimensions under the same project lock and registration revision.
+    const asset: AssetRecord = {
+      ...result.asset,
+      ...(provenance ? { diffusionProvenance: provenance } : {}),
+      ...(nativeWidth ? { nativeWidth } : {}),
+      ...(nativeHeight ? { nativeHeight } : {}),
+      ...(upscaledFromResolution ? { upscaledFromResolution } : {}),
+    };
     const project = workspace.saveProject({
       ...result.project,
       assets: result.project.assets.map((entry) => (entry.id === asset.id ? asset : entry)),
@@ -267,16 +284,23 @@ export async function trimVideoAsset(
       sourceSha: sourceAsset.sha256,
       editParams,
     });
-    const result = registerDerivedVideoAsset(workspace, projectId, tmpOut, sourceAsset, {
-      id: options.assetId,
-      kind: "video",
-      filename,
-      durationSec: outProbe.durationSec,
-      width: outProbe.width,
-      height: outProbe.height,
-      editOperation: "trim_video",
-      editParams,
-    });
+    const result = registerDerivedVideoAsset(
+      workspace,
+      projectId,
+      tmpOut,
+      sourceAsset,
+      {
+        id: options.assetId,
+        kind: "video",
+        filename,
+        durationSec: outProbe.durationSec,
+        width: outProbe.width,
+        height: outProbe.height,
+        editOperation: "trim_video",
+        editParams,
+      },
+      { width: probe.width, height: probe.height },
+    );
     return {
       ...result,
       absolutePath: workspace.resolveAssetAbsolutePath(projectId, result.asset.id),

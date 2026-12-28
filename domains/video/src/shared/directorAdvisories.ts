@@ -942,15 +942,23 @@ export function analyzeStoryboardDirection(
     }
   }
 
+  const hasAnyWords = shots.some(
+    (shot) =>
+      Boolean(shot.narrationText?.trim()) ||
+      Boolean(shot.subtitle?.trim()) ||
+      Boolean(shot.subtitleCues?.length),
+  );
   if (
     narrative &&
+    hasAnyWords &&
     shots.length >= 8 &&
     !shots.some(
       (shot) =>
         shot.subtitlePolicy === "hidden" ||
         shot.beatIntent === "breathe" ||
         shot.beatIntent === "silence" ||
-        shot.beatIntent === "freeze",
+        shot.beatIntent === "freeze" ||
+        shot.narrativeSpec?.narrativeFunction === "quiet_before_drop",
     )
   ) {
     advisories.push({
@@ -973,13 +981,26 @@ export function analyzeStoryboardDirection(
         )
         .map(({ shotId }) => shotId),
     );
+    const hasOwnAnchor = (shot: Shot) =>
+      Boolean(shot.referenceId && knownIds.has(shot.referenceId)) || shotsWithImages.has(shot.id);
+    const masterMembersByShotId = new Map<string, Shot[]>();
+    for (const master of storyboard.masterPlan ?? []) {
+      const members = (master.cuts ?? [])
+        .map((cut) => shots.find((s) => s.id === cut.shotId))
+        .filter((s): s is Shot => Boolean(s));
+      for (const member of members) {
+        masterMembersByShotId.set(member.id, members);
+      }
+    }
     const missingIds = shots
       .filter(
         (shot) =>
           !isCodeMotionShot(shot, storyboard) &&
           shot.visualDriver !== "diffusion_t2v" &&
-          (!shot.referenceId || !knownIds.has(shot.referenceId)) &&
-          !shotsWithImages.has(shot.id),
+          !hasOwnAnchor(shot) &&
+          !masterMembersByShotId
+            .get(shot.id)
+            ?.some((sib) => sib.id !== shot.id && hasOwnAnchor(sib)),
       )
       .map(({ id }) => id);
     if (missingIds.length > 0) {
@@ -1140,8 +1161,22 @@ export function analyzeStoryboardDirection(
   }
 
   if (shots.length >= 4) {
+    const hasExplicitEnergy = shots.some((shot) => shot.impactProfile?.energy !== undefined);
+    const distinctSectionRoles = new Set(
+      shots
+        .map((shot) => shot.sectionRole)
+        .filter((role): role is NonNullable<typeof role> => Boolean(role)),
+    );
+    const distinctNarrativeFunctions = new Set(
+      shots
+        .map((shot) => shot.narrativeSpec?.narrativeFunction)
+        .filter((fn): fn is NonNullable<typeof fn> => Boolean(fn)),
+    );
+    const hasDeclaredArc =
+      !hasExplicitEnergy &&
+      (distinctSectionRoles.size >= 2 || distinctNarrativeFunctions.size >= 3);
     const energies = new Set(shots.map((shot) => shot.impactProfile?.energy ?? 3));
-    if (energies.size === 1) {
+    if (energies.size === 1 && !hasDeclaredArc) {
       const only = [...energies][0];
       advisories.push({
         code: "flat_energy_curve",

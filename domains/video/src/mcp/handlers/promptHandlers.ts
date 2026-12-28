@@ -220,8 +220,22 @@ export function createPromptHandlers(
               : undefined,
           target: storyboardTarget,
         });
+        const masterByShotId = new Map<
+          string,
+          { masterId: string; durationSec?: number; mode?: string; providerId?: string }
+        >();
+        for (const master of project.storyboard.masterPlan ?? []) {
+          for (const cut of master.cuts ?? []) {
+            masterByShotId.set(cut.shotId, {
+              masterId: master.masterId,
+              durationSec: master.durationSec,
+              mode: master.mode,
+              providerId: master.providerId,
+            });
+          }
+        }
         const routing = compiled.spec.shots.map((shot) =>
-          routeShotVisualDriver(shot, videoProviders),
+          routeShotVisualDriver(shot, videoProviders, masterByShotId.get(shot.id)),
         );
         const routeByShotId = new Map(routing.map((item) => [item.shotId, item]));
         const enrichmentAudit = evaluateMetaPromptEnrichment(compiled.spec, compiled.bible, {

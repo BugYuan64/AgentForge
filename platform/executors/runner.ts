@@ -45,6 +45,8 @@ export interface RunRoleExecutorOptions {
   useCircuitBreaker?: boolean;
   onSpawn?: (pid: number | undefined) => void;
   onActivity?: () => void;
+  /** Fired periodically while the child process is alive without touching idle-stall `lastOutputAt`. */
+  onHeartbeat?: () => void;
   directMetadata?: Record<string, unknown>;
 }
 
@@ -392,7 +394,9 @@ export async function runRoleExecutor(
       }, timeoutMs);
       wallTimer.unref?.();
       const heartbeatTimer = setInterval(() => {
-        if (!streamLog || settled) return;
+        if (settled) return;
+        options.onHeartbeat?.();
+        if (!streamLog) return;
         const now = Date.now();
         streamLog.write(
           `${streamLogNeedsNewline ? "\n" : ""}${JSON.stringify({
@@ -403,7 +407,7 @@ export async function runRoleExecutor(
           })}\n`,
         );
         streamLogNeedsNewline = false;
-      }, 60_000);
+      }, 15_000);
       heartbeatTimer.unref();
       resetIdleTimer();
 

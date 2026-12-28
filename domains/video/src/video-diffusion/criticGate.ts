@@ -21,6 +21,7 @@ import {
 } from "../shared/contracts/index.js";
 import type { VideoWorkspace } from "../shared/workspace.js";
 import type { DiffusionJobRecord, DiffusionVisualReviewRef } from "./jobLedger.js";
+import { hashText } from "./jobLedger.js";
 
 export type KeyCriticalShotReason = "opening" | "closing" | "hero_action";
 
@@ -41,6 +42,8 @@ export interface DiffusionCriticGateResult {
   keyShotReasons?: KeyCriticalShotReason[];
   reviewId?: string;
   stripSha256?: string;
+  cacheHit?: boolean;
+  durationMs?: number;
   verdict?: PlatformVisualReviewReport["verdict"];
   summary?: string;
   blockingIssueCount?: number;
@@ -272,10 +275,75 @@ interface CommonCriticParams {
   signal?: AbortSignal;
 }
 
+interface KeyframeCriticCacheEntry {
+  cacheKey: string;
+  reviewId: string;
+  verdict: PlatformVisualReviewReport["verdict"];
+  summary: string;
+  blockingIssueCount: number;
+  issues: PlatformVisualReviewReport["issues"];
+  visualReviewRef?: DiffusionVisualReviewRef;
+  cachedAt: string;
+}
+
+function keyframeCriticCachePath(projectDir: string): string {
+  return path.join(projectDir, "diffusion", "keyframe-critic-cache.json");
+}
+
+function computeKeyframeCriticCacheKey(input: {
+  anchorImages: string[];
+  entityTruthsContext?: Record<string, unknown>;
+  prompt?: string;
+  shotId?: string;
+}): string {
+  const anchorHashes = input.anchorImages.map((filePath) => sha256FileStream(filePath).sha256);
+  const bibleHash = hashText(JSON.stringify(input.entityTruthsContext ?? {}));
+  const promptHash = hashText(input.prompt?.trim() ?? "");
+  return hashText(JSON.stringify({ anchorHashes, bibleHash, promptHash, shotId: input.shotId }));
+}
+
+function readKeyframeCriticCache(projectDir: string | undefined, cacheKey: string) {
+  if (!projectDir) return undefined;
+  const cacheFile = keyframeCriticCachePath(projectDir);
+  if (!fs.statSync(cacheFile, { throwIfNoEntry: false })?.isFile()) return undefined;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cacheFile, "utf8")) as Record<
+      string,
+      KeyframeCriticCacheEntry
+    >;
+    return parsed[cacheKey];
+  } catch {
+    return undefined;
+  }
+}
+
+function writeKeyframeCriticCache(
+  projectDir: string | undefined,
+  entry: KeyframeCriticCacheEntry,
+): void {
+  if (!projectDir) return;
+  const cacheFile = keyframeCriticCachePath(projectDir);
+  try {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    let existing: Record<string, KeyframeCriticCacheEntry> = {};
+    if (fs.statSync(cacheFile, { throwIfNoEntry: false })?.isFile()) {
+      existing = JSON.parse(fs.readFileSync(cacheFile, "utf8")) as Record<
+        string,
+        KeyframeCriticCacheEntry
+      >;
+    }
+    existing[entry.cacheKey] = entry;
+    fs.writeFileSync(cacheFile, `${JSON.stringify(existing, null, 2)}\n`, "utf8");
+  } catch {
+    // Non-fatal cache write failure.
+  }
+}
+
 export async function runKeyframeVisualCriticGate(
   params: CommonCriticParams & {
     anchorPaths: Array<string | undefined>;
     keyShotReasons: KeyCriticalShotReason[];
+    cachedOnly?: boolean;
   },
 ): Promise<DiffusionCriticGateResult> {
   const roleInstance = "video_keyframe_critic" as const;
@@ -297,6 +365,43 @@ export async function runKeyframeVisualCriticGate(
       skippedReason: "No pre-video anchor frame image was staged for keyframe critique.",
     };
   }
+  const { referencePaths, entityTruthsContext } = collectEntityTruthReferencePaths(
+    params.projectDir,
+    params.workspace,
+    params.projectId,
+    params.shot,
+  );
+  const cacheKey = computeKeyframeCriticCacheKey({
+    anchorImages,
+    entityTruthsContext,
+    prompt: params.prompt,
+    shotId,
+  });
+  const cached = readKeyframeCriticCache(params.projectDir, cacheKey);
+  if (cached) {
+    return {
+      status: "executed",
+      roleInstance,
+      keyShotReasons: params.keyShotReasons,
+      reviewId: cached.reviewId,
+      cacheHit: true,
+      durationMs: 0,
+      verdict: cached.verdict,
+      summary: cached.summary,
+      blockingIssueCount: cached.blockingIssueCount,
+      issues: cached.issues,
+      visualReviewRef: cached.visualReviewRef,
+    };
+  }
+  if (params.cachedOnly) {
+    return {
+      status: "skipped_disabled",
+      roleInstance,
+      keyShotReasons: params.keyShotReasons,
+      durationMs: 0,
+      skippedReason: "keyframeCriticMode='cached_only' and no matching anchor SHA cache hit.",
+    };
+  }
   if (!params.executorOverride) {
     const reviewerState = getReadyRoleExecutors(params.readLegacyConfig(), "visualReviewer");
     if (!reviewerState.enabled || reviewerState.readyExecutorIds.length === 0) {
@@ -310,12 +415,6 @@ export async function runKeyframeVisualCriticGate(
       };
     }
   }
-  const { referencePaths, entityTruthsContext } = collectEntityTruthReferencePaths(
-    params.projectDir,
-    params.workspace,
-    params.projectId,
-    params.shot,
-  );
   const evidence: PlatformVisualEvidenceBundle = {
     domain: "video",
     projectId: params.projectId || "diffusion-keyframe",
@@ -339,7 +438,8 @@ export async function runKeyframeVisualCriticGate(
   };
   try {
     params.signal?.throwIfAborted();
-    const startedAt = new Date().toISOString();
+    const startedAtMs = Date.now();
+    const startedAt = new Date(startedAtMs).toISOString();
     const result = await defaultVisualReviewerRolePort.review({
       repoRoot: params.repoRoot,
       dataRoot: params.dataRoot,
@@ -367,13 +467,16 @@ export async function runKeyframeVisualCriticGate(
       brief: `Pre-video keyframe audit for shot '${shotId ?? "unknown"}' (${params.keyShotReasons.join(", ") || "explicit"}). Inspect staged anchor frames against entityTruths before spending video generation credits.`,
     });
     params.signal?.throwIfAborted();
-    const completedAt = new Date().toISOString();
+    const completedAtMs = Date.now();
+    const completedAt = new Date(completedAtMs).toISOString();
+    const durationMs = Math.max(0, completedAtMs - startedAtMs);
     const report = result.mode === "executed" ? result.report : undefined;
     if (!report) {
       return {
         status: "skipped_unavailable",
         roleInstance,
         keyShotReasons: params.keyShotReasons,
+        durationMs,
         skippedReason: "Keyframe critic returned dry_run without report.",
       };
     }
@@ -389,14 +492,27 @@ export async function runKeyframeVisualCriticGate(
       selectedExecutorId: result.selectedExecutorId,
       effectiveModel: result.effectiveModel,
     });
+    const blockingIssueCount = report.issues.filter((i) => i.severity === "blocking").length;
+    writeKeyframeCriticCache(params.projectDir, {
+      cacheKey,
+      reviewId: report.reviewId,
+      verdict: report.verdict,
+      summary: report.summary,
+      blockingIssueCount,
+      issues: report.issues,
+      visualReviewRef,
+      cachedAt: completedAt,
+    });
     return {
       status: "executed",
       roleInstance,
       keyShotReasons: params.keyShotReasons,
       reviewId: report.reviewId,
+      cacheHit: false,
+      durationMs,
       verdict: report.verdict,
       summary: report.summary,
-      blockingIssueCount: report.issues.filter((i) => i.severity === "blocking").length,
+      blockingIssueCount,
       issues: report.issues,
       visualReviewRef,
     };
@@ -473,7 +589,8 @@ export async function runClipVisualCriticGate(
   };
   try {
     params.signal?.throwIfAborted();
-    const startedAt = new Date().toISOString();
+    const startedAtMs = Date.now();
+    const startedAt = new Date(startedAtMs).toISOString();
     const result = await defaultVisualReviewerRolePort.review({
       repoRoot: params.repoRoot,
       dataRoot: params.dataRoot,

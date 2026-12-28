@@ -1,4 +1,5 @@
 import type { CSSProperties, FC } from "react";
+import { useMemo } from "react";
 import {
   AbsoluteFill,
   Freeze,
@@ -9,6 +10,12 @@ import {
   useVideoConfig,
 } from "remotion";
 import type { VideoClipProps } from "../../../shared/contracts/index.js";
+import {
+  computeAudioSilenceGain,
+  computeFrameEnvelopeOpacity,
+  computeLetterboxBarPx,
+  computePanCropTransform,
+} from "../primitives/cinemaPost.js";
 import { BeatImpactStack, KineticText, MotionStage, useSpringMotion } from "../primitives/index.js";
 import type { ThemeTokens } from "../themes.js";
 
@@ -200,6 +207,49 @@ export const VideoClipShot: FC<{
   const device = props.frameStyle === "device";
   const framed = cinema || device;
   const filter = buildColorGradeFilter(props.colorGrade);
+  const letterboxBarPx = computeLetterboxBarPx(width, height, props.letterboxAspect);
+  const panCropTransform = computePanCropTransform(
+    frame,
+    durationInFrames,
+    letterboxBarPx,
+    props.panCrop,
+  );
+  const volumeProp = useMemo(() => {
+    if (!props.audioSilenceWindow) return props.volume;
+    return (f: number) =>
+      computeAudioSilenceGain(
+        f,
+        fps,
+        props.volume,
+        props.muted,
+        props.audioSilenceWindow,
+        props.silenceFadeSec,
+      );
+  }, [props.audioSilenceWindow, props.volume, props.muted, props.silenceFadeSec, fps]);
+  const tcOpacity = props.timecodeStamp
+    ? computeFrameEnvelopeOpacity(
+        frame,
+        durationInFrames,
+        0.9,
+        props.timecodeStamp.fadeInStartFrame ?? 18,
+        props.timecodeStamp.fadeInEndFrame ?? 42,
+        props.timecodeStamp.fadeOutStartFrame ?? Math.max(42, durationInFrames - 42),
+        props.timecodeStamp.fadeOutEndFrame ?? Math.max(43, durationInFrames - 12),
+      )
+    : 0;
+  const endTitleOpacity = props.endTitleCard
+    ? computeFrameEnvelopeOpacity(
+        frame,
+        durationInFrames,
+        0.95,
+        props.endTitleCard.fadeInStartFrame ?? Math.max(0, Math.round(durationInFrames * 0.35)),
+        props.endTitleCard.fadeInEndFrame ?? Math.max(1, Math.round(durationInFrames * 0.52)),
+        props.endTitleCard.fadeOutStartFrame,
+        props.endTitleCard.fadeOutEndFrame,
+        props.endTitleCard.holdToEnd !== false,
+      )
+    : 0;
+  const grainOpacity = props.filmGrainOpacity ?? 0;
 
   const renderVideoLayer = () => {
     if (!src) {
@@ -281,8 +331,22 @@ export const VideoClipShot: FC<{
         endAt={endAt}
         playbackRate={playbackRate}
         muted={props.muted}
-        volume={props.volume}
-        style={videoStyle}
+        volume={volumeProp}
+        style={
+          panCropTransform
+            ? {
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: "100%",
+                height: "100%",
+                objectFit: props.fit,
+                transformOrigin: "0 0",
+                transform: panCropTransform,
+                ...(filter ? { filter } : {}),
+              }
+            : videoStyle
+        }
       />
     );
 
@@ -434,6 +498,120 @@ export const VideoClipShot: FC<{
               }}
             >
               {renderVideoLayer()}
+              {grainOpacity > 0.001 && (
+                <svg
+                  aria-hidden
+                  viewBox="0 0 256 256"
+                  preserveAspectRatio="none"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    opacity: grainOpacity,
+                    mixBlendMode: "overlay",
+                    pointerEvents: "none",
+                  }}
+                >
+                  <filter id={`vc-grain-${frame % 12}`}>
+                    <feTurbulence
+                      type="fractalNoise"
+                      baseFrequency="0.85"
+                      numOctaves="2"
+                      seed={(frame % 12) + 1}
+                    />
+                    <feColorMatrix type="saturate" values="0" />
+                  </filter>
+                  <rect width="100%" height="100%" filter={`url(#vc-grain-${frame % 12})`} />
+                </svg>
+              )}
+              {letterboxBarPx > 0 && (
+                <>
+                  <div
+                    aria-hidden
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: letterboxBarPx,
+                      background: "#000000",
+                      pointerEvents: "none",
+                    }}
+                  />
+                  <div
+                    aria-hidden
+                    style={{
+                      position: "absolute",
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: letterboxBarPx,
+                      background: "#000000",
+                      pointerEvents: "none",
+                    }}
+                  />
+                </>
+              )}
+              {props.timecodeStamp && tcOpacity > 0.005 && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: Math.round(48 * scale),
+                    bottom: letterboxBarPx + Math.round(28 * scale),
+                    color: props.timecodeStamp.color ?? "#E8ECF0",
+                    fontFamily: theme.fontMono,
+                    fontSize: Math.round((props.timecodeStamp.fontSizePx ?? 22) * scale),
+                    letterSpacing: "0.08em",
+                    opacity: tcOpacity,
+                    textShadow: "0 1px 6px rgba(0,0,0,0.7)",
+                    pointerEvents: "none",
+                  }}
+                >
+                  {props.timecodeStamp.text}
+                </div>
+              )}
+              {props.endTitleCard && endTitleOpacity > 0.005 && (
+                <AbsoluteFill
+                  style={{
+                    alignItems: "center",
+                    justifyContent: "center",
+                    pointerEvents: "none",
+                    opacity: endTitleOpacity,
+                    background:
+                      "radial-gradient(circle at 50% 50%, rgba(0,0,0,0.28), transparent 62%)",
+                  }}
+                >
+                  <div
+                    style={{ display: "grid", gap: Math.round(14 * scale), textAlign: "center" }}
+                  >
+                    <div
+                      style={{
+                        color: "#F2F5F7",
+                        fontFamily: theme.fontDisplay,
+                        fontSize: Math.round(68 * scale),
+                        letterSpacing: "0.18em",
+                        textShadow: "0 2px 18px rgba(0,0,0,0.65)",
+                      }}
+                    >
+                      {props.endTitleCard.title}
+                    </div>
+                    {props.endTitleCard.subtitle && (
+                      <div
+                        style={{
+                          color: "#D8E0E6",
+                          fontFamily: theme.fontMono,
+                          fontSize: Math.round(22 * scale),
+                          letterSpacing: "0.12em",
+                          textShadow: "0 1px 8px rgba(0,0,0,0.75)",
+                        }}
+                      >
+                        {props.endTitleCard.subtitle}
+                      </div>
+                    )}
+                  </div>
+                </AbsoluteFill>
+              )}
               {src && <VideoOverlay props={props} theme={theme} />}
             </div>
           </div>

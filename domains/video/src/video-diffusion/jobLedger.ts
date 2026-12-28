@@ -113,6 +113,10 @@ export const DiffusionJobRecordSchema = z.object({
   draftVerdict: DiffusionDraftVerdictSchema.optional(),
   draftVerdictNotes: z.string().optional(),
   draftVerdictAt: z.string().optional(),
+  finalVerdict: DiffusionDraftVerdictSchema.optional(),
+  finalVerdictNotes: z.string().optional(),
+  finalWaiverReason: z.string().optional(),
+  finalVerdictAt: z.string().optional(),
   keyframeReviewRef: DiffusionVisualReviewRefSchema.optional(),
   keyframeCriticSummary: z
     .object({
@@ -624,6 +628,65 @@ export class DiffusionJobLedger {
           ? { visualReviewRef: DiffusionVisualReviewRefSchema.parse(visualReviewRef) }
           : {}),
         draftVerdictAt: now,
+        updatedAt: now,
+      };
+    });
+  }
+
+  updateFinalApproval(
+    jobId: string,
+    input: {
+      verdict: DiffusionDraftVerdict;
+      notes?: string;
+      waiverReason?: string;
+      userApproved?: boolean;
+      visualReviewRef?: DiffusionVisualReviewRef;
+    },
+  ): DiffusionJobRecord {
+    return this.mutate(jobId, (current, now) => {
+      if (current.stage !== "final") {
+        throw new Error(`Job '${jobId}' is stage '${current.stage}', not 'final'.`);
+      }
+      if (input.verdict === "approved") {
+        if (current.status !== "completed") {
+          throw new Error(
+            `Cannot approve final job '${jobId}' with status '${current.status}'; expected 'completed'.`,
+          );
+        }
+        const effectiveReviewRef = input.visualReviewRef ?? current.visualReviewRef;
+        const hasReviewEvidence = Boolean(
+          effectiveReviewRef?.reviewId?.trim() || effectiveReviewRef?.stripSha256,
+        );
+        if (!hasReviewEvidence) {
+          throw new Error(
+            `Cannot approve final job '${jobId}' without visualReviewRef (provide visualReviewId or stripSha256).`,
+          );
+        }
+        const hasBlockingFailure =
+          current.verifySummary?.passed === false ||
+          (current.consistencySummary !== undefined && !current.consistencySummary.consistent);
+        if (hasBlockingFailure) {
+          if (!input.waiverReason?.trim()) {
+            throw new Error(
+              `Final job '${jobId}' failed verification/consistency checks; approving requires an explicit 'waiverReason'.`,
+            );
+          }
+          if (input.userApproved !== true) {
+            throw new Error(
+              `Final job '${jobId}' failed verification/consistency checks; waiving requires explicit userApproved=true.`,
+            );
+          }
+        }
+      }
+      return {
+        ...current,
+        finalVerdict: input.verdict,
+        ...(input.notes !== undefined ? { finalVerdictNotes: input.notes } : {}),
+        ...(input.waiverReason !== undefined ? { finalWaiverReason: input.waiverReason } : {}),
+        ...(input.visualReviewRef !== undefined
+          ? { visualReviewRef: DiffusionVisualReviewRefSchema.parse(input.visualReviewRef) }
+          : {}),
+        finalVerdictAt: now,
         updatedAt: now,
       };
     });
