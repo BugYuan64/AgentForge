@@ -76,8 +76,9 @@ afterEach(() => {
 describe("P2 Dual-Track Acceptance, Cross-Shot Style Drift, Triple Review Sheets & 4 Recipes", () => {
   it("loads all 4 built-in recipe blueprints via media_catalog(action='recipes')", async () => {
     const dir = makeTempDir("vc-p2-recipes-");
-    const cfgFile = path.join(dir, "plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), cfgFile);
+    const cfgFile = path.join(dir, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), cfgFile);
     const { server } = createMediaMcpServer({
       repoRoot,
       dataRoot: path.join(dir, "data"),

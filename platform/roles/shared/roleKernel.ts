@@ -17,11 +17,13 @@ export interface ExecutePlatformRoleTaskOptions<TTask, TArtifact> {
   basePrompt: string;
   initialAttachments: readonly string[];
   maxRepairAttempts?: number;
+  signal?: AbortSignal;
   executeAttempt(ctx: {
     attempt: number;
     maxAttempts: number;
     prompt: string;
     attachments: string[];
+    signal?: AbortSignal;
   }): Promise<RoleAttemptExecutionResult>;
   validator?: {
     validate(ctx: {
@@ -71,11 +73,24 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
   let lastValidationIssues: string[] = [];
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (options.signal?.aborted) {
+      return {
+        ok: false,
+        attempts: attempt - 1,
+        durationMs: Math.round(performance.now() - started),
+        rawText: lastRawText,
+        parsedJson: lastParsedJson,
+        audit: lastAudit,
+        validationIssues: lastValidationIssues,
+        error: "Role task cancelled.",
+      };
+    }
     const exec = await options.executeAttempt({
       attempt,
       maxAttempts,
       prompt,
       attachments,
+      signal: options.signal,
     });
     lastAudit = exec.audit ?? lastAudit;
     lastRawText = exec.rawText;

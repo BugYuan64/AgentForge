@@ -169,6 +169,7 @@ export function buildModelingReport(options: {
     [".glb", "model_glb"],
     [".blend", "blender_scene"],
     [".html", "interactive_html_showcase"],
+    [".mp4", "render_video"],
   ]);
   for (const name of readArtifactDirectory(path.join(root, "outputs"))) {
     const kind = outputKinds.get(path.extname(name).toLowerCase());
@@ -421,11 +422,13 @@ export function buildModelingReport(options: {
   }
 
   if (roleProvenance && roleProvenance.entries.length > 0) {
+    const failedPlatformRoles = roleProvenance.failedPlatformRoleCount ?? 0;
     mdLines.push(
       "",
       "## Role Provenance",
       "",
-      `- Total events: ${roleProvenance.totalEntries} · platform role: ${roleProvenance.platformRoleCount} · justified fallback: ${roleProvenance.justifiedFallbackCount} · unjustified bypass: ${roleProvenance.unjustifiedBypassCount}`,
+      `- Total events: ${roleProvenance.totalEntries} · platform role: ${roleProvenance.platformRoleCount} · justified fallback: ${roleProvenance.justifiedFallbackCount} · unjustified bypass: ${roleProvenance.unjustifiedBypassCount}` +
+        (failedPlatformRoles > 0 ? ` · failed platform role: ${failedPlatformRoles}` : ""),
       "",
       "| Role | Instance | Action | Authored by | Executor / Model | Run / Failed Run | Bypass status |",
       "| --- | --- | --- | --- | --- | --- | --- |",
@@ -437,7 +440,7 @@ export function buildModelingReport(options: {
         entry.role,
         entry.roleInstance ?? "—",
         entry.action,
-        entry.authoredBy,
+        entry.outcome ? `${entry.authoredBy} (${entry.outcome})` : entry.authoredBy,
         executorAndModel || "—",
         runIds || "—",
         entry.bypassSeverity,

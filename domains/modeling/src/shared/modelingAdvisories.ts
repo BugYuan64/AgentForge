@@ -14,6 +14,12 @@ export const MODELING_IDEATION_RULES = [
   "- Produce **3 to 4** genuinely distinct proposals in `output/proposals.json`. Do NOT search the workspace for TypeScript schemas; follow the exact JSON keys below.",
   '- Required top-level keys: `{ "schemaVersion": 1, "domain": "modeling", "briefSummary": string, "userIntentAnchor": { "corePremise": string, "preservedConstraints": string[], "mandatoryCopy"?: string[], "explicitStyleCues"?: string[], "explicitProhibitions"?: string[] }, "recommendedProposalId": string, "comparisonSummary": string, "openQuestions"?: [{ "id": string, "question": string, "whyItMatters": string, "defaultChoice"?: string, "options"?: string[] }], "proposals": [...] }`.',
   '- Every item in `proposals[]` MUST include: `id` (slug e.g. `"opt-a"`), `title`, `thematicLens`, `recommendedTheme` (`"obsidian-editorial"` | `"ivory-press"` | `"cobalt-tech"` | `"emerald-pulse"` | `"amber-studio"`), `styleDirection` (distinct 8..1000 chars), `flowStructure` (2..16 string beats), `differentiators` (2..8 strings), `toolingAndAssets` (1..12 strings), `tradeoffs` (<= 500 chars), `preservedUserConstraints` (string[]), `creativeExpansions` (string[]), `lookAndCraft` (`{ microSurface, lightingArchitecture, colorArc, antiDriftNegatives }`), `roleModelPlan` (`[{ role, executorId, currentModel, effort?, rationale? }]` grounded in `context/role-roster.json`), PLUS modeling fields: `purposeMode` (`"cad_precision"` | `"hero_prop_asset"` | `"3d_scene_env"`), `targetDelivery` (`"blender_still"` | `"blender_turntable"` | `"blender_animation_video"` | `"clay_vs_render_video"` | `"web_threejs"` | `"godot_game"` | `"interactive_html_showcase"` | `"cad_print"`), `assetRoute` (`"cad_sculta"` | `"procedural_bpy"` | `"hybrid_gen3d_plus_blender"` | `"imported_asset_kitbash"`), optional `animationPlan` (`{ durationSec, fps, frameStart, frameEnd, cameraMotion, subjectActions, windOrPhysics }`), optional `clayVsRenderSpec` (`{ mode, clayDurationSec?, beautyDurationSec?, flatClayWater? }`), and `bakePolicy` (`{ required, resolution?, maps? }`) whenever real-time GLB/WebGL/HTML delivery is requested.',
+  "- For a 3d_scene_env proposal, use lookAndCraft.colorArc to specify a deliberate color script with warm-cool contrast and motivated practical lights by default. If the brief calls for monochrome, describe the intended value hierarchy. Carry this intent into colorScript during refinement.",
+  "- For a 3d_scene_env proposal, start four flowStructure beats with foreground:, midground:, background:, and horizonTransition: and describe the staging intent for each. Carry all four into spatialLayers during refinement.",
+  "- Explain the hero-vs-environment triangle allocation in tradeoffs for 3d_scene_env, with separate beauty and real-time budgets when both are delivered. Carry those allocations into sceneBudget.",
+  "- In toolingAndAssets and lookAndCraft.lightingArchitecture, prioritize catalog PBR sets and photographic HDRI for 3d_scene_env. Use a toolingAndAssets entry starting with lightingProvenance: to name the HDRI asset or fallback source. Carry asset bindings into catalogBindings during refinement.",
+  "- For 3d_scene_env with an empty reference list, recommend generating or importing one 2D concept or palette anchor as REF_01 by default. Record the recommendation in toolingAndAssets and preserve any user restrictions on references.",
+  "- For a 3d_scene_env interactive_html_showcase, add a toolingAndAssets entry such as hudMode: clean_gallery and carry the mode into htmlShowcaseSpec. Use clean_gallery by default.",
 ].join("\n");
 
 /** Registers the Phase-1 fallback used when no Director profile supplies mode rules. */
@@ -21,7 +27,18 @@ export function ensureModelingIdeationRulesRegistered(): void {
   registerDomainIdeationRules("modeling", () => MODELING_IDEATION_RULES);
 }
 
-export function evaluateModelingAdvisories(spec: Partial<ModelingPromptSpec>): ModelingAdvisory[] {
+type ModelingAdvisoryInput = Partial<
+  Omit<ModelingPromptSpec, "colorScript" | "spatialLayers" | "htmlShowcaseSpec">
+> & {
+  colorScript?: Partial<NonNullable<ModelingPromptSpec["colorScript"]>>;
+  spatialLayers?: Partial<NonNullable<ModelingPromptSpec["spatialLayers"]>>;
+  htmlShowcaseSpec?: Partial<NonNullable<ModelingPromptSpec["htmlShowcaseSpec"]>>;
+  lookAndCraft?: { colorArc?: string };
+  flowStructure?: string[];
+  toolingAndAssets?: string[];
+};
+
+export function evaluateModelingAdvisories(spec: ModelingAdvisoryInput): ModelingAdvisory[] {
   const advisories: ModelingAdvisory[] = [];
   if (spec.purposeMode === "cad_precision" && (!spec.views || spec.views.length < 3)) {
     advisories.push({
@@ -59,6 +76,78 @@ export function evaluateModelingAdvisories(spec: Partial<ModelingPromptSpec>): M
       suggestedAction:
         "Specify HDRI / 3-point lighting mood and color management (AgX Medium High Contrast).",
     });
+  }
+  if (spec.purposeMode === "3d_scene_env") {
+    const layers = spec.spatialLayers;
+    const hasSpatialLayers = layers
+      ? Boolean(
+          layers.foreground && layers.midground && layers.background && layers.horizonTransition,
+        )
+      : ["foreground", "midground", "background", "horizonTransition"].every((plane) =>
+          spec.flowStructure?.some((beat) => {
+            const [label, ...intent] = beat.split(":");
+            return label?.trim().toLowerCase() === plane.toLowerCase() && intent.join(":").trim();
+          }),
+        );
+    if (!hasSpatialLayers) {
+      advisories.push({
+        code: "MODELING_ENV_MISSING_SPATIAL_LAYERS",
+        severity: "warning",
+        message:
+          "Environment staging needs a foreground, midground, background, and horizon transition.",
+        suggestedAction:
+          "Describe each plane and how the landscape, silhouettes, or sky meet at the horizon.",
+      });
+    }
+    const hasColorScript = spec.colorScript
+      ? Boolean(spec.colorScript.intent?.trim() && spec.colorScript.tonalRelationship)
+      : Boolean(spec.lookAndCraft?.colorArc?.trim());
+    if (!hasColorScript) {
+      advisories.push({
+        code: "MODELING_ENV_MISSING_COLOR_SCRIPT",
+        severity: "warning",
+        message: "The environment has no declared color script or tonal relationship.",
+        suggestedAction:
+          "Record the palette, value hierarchy, and any motivated practical lights in colorScript.",
+      });
+    }
+    const declaresLightingSource =
+      spec.catalogBindings?.some((binding) => binding.kind === "hdri" && binding.assetId.trim()) ||
+      spec.toolingAndAssets?.some((asset) => /^lightingProvenance\s*:\s*\S/iu.test(asset.trim()));
+    if (!declaresLightingSource) {
+      advisories.push({
+        code: "MODELING_ENV_UNDECLARED_LIGHTING_PROVENANCE",
+        severity: "info",
+        message: "The environment has no declared lighting source or HDRI asset binding.",
+        suggestedAction:
+          "Record the HDRI and PBR assets in catalogBindings, or document the lighting fallback.",
+      });
+    }
+    if (spec.references?.length === 0) {
+      advisories.push({
+        code: "MODELING_ENV_RECOMMEND_CONCEPT_ANCHOR",
+        severity: "info",
+        message: "The environment has an empty reference list.",
+        suggestedAction:
+          "Generate or import one 2D concept or palette anchor as REF_01 when the brief allows references.",
+      });
+    }
+    const declaresHudMode =
+      spec.htmlShowcaseSpec?.hudMode ||
+      spec.toolingAndAssets?.some((asset) =>
+        /^hudMode\s*:\s*(?:clean_gallery|minimal_controls|debug_telemetry)\s*$/iu.test(
+          asset.trim(),
+        ),
+      );
+    if (spec.targetDelivery === "interactive_html_showcase" && !declaresHudMode) {
+      advisories.push({
+        code: "MODELING_HTML_UNSPECIFIED_HUD_MODE",
+        severity: "info",
+        message: "The environment's interactive showcase has no declared HUD mode.",
+        suggestedAction:
+          "Set htmlShowcaseSpec.hudMode to the intended mode, using clean_gallery by default.",
+      });
+    }
   }
   if (spec.watertight && !spec.dimensionsMm && !spec.proportions) {
     advisories.push({

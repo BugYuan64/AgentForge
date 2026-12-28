@@ -72,7 +72,7 @@ const directorDeliverables = {
     filename: "plan-draft.json",
     field: "planDraft",
     instructions:
-      "Create a PlanDraftSchema-compliant DAG draft with title, goal, domains (media, modeling, or game), sharedFoundation, styleFidelityChecks, reviewGates, tasks, and up to 5 openQuestions. Give each task a unique id, title, capability, objective, and explicit dependsOn IDs.",
+      "Create a PlanDraftSchema-compliant DAG draft with title, goal, domains (video, modeling, or game), sharedFoundation, styleFidelityChecks, reviewGates, tasks, and up to 5 openQuestions. Give each task a unique id, title, capability, objective, and explicit dependsOn IDs.",
   },
 } as const;
 

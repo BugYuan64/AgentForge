@@ -2,14 +2,7 @@ import { z } from "zod";
 import { EntityIdSchema } from "./ids.js";
 import { CreationModeSchema } from "./workflowNode.js";
 
-export const WorkspaceKindSchema = z.enum([
-  "video",
-  "image",
-  "media",
-  "modeling",
-  "game",
-  "custom",
-]);
+export const WorkspaceKindSchema = z.enum(["video", "image", "modeling", "game", "custom"]);
 export type WorkspaceKind = z.infer<typeof WorkspaceKindSchema>;
 
 export const CreationProjectStatusSchema = z.enum(["active", "paused", "completed", "archived"]);

@@ -131,11 +131,17 @@ const blenderInfoOptionsSchema = z.object({
   inputPath: z.string().trim().min(1),
 });
 
+const blenderGlbImageOptions = {
+  glbImageFormat: z.enum(["AUTO", "JPEG", "WEBP"]).optional(),
+  glbImageQuality: z.number().int().min(1).max(100).optional(),
+};
+
 const blenderConvertOptionsSchema = z.object({
   inputPath: z.string().trim().min(1),
   outputPath: z.string().trim().min(1),
   center: z.boolean().optional(),
   draco: z.boolean().optional(),
+  ...blenderGlbImageOptions,
 });
 
 const blenderTurntableOptionsSchema = z.object({
@@ -168,9 +174,48 @@ const blenderRenderSceneOptionsSchema = z.object({
   cameras: z.union([z.literal("all"), z.array(z.string().min(1))]).optional(),
   clayPass: z.boolean().optional(),
   exportGlbPath: z.string().trim().min(1).optional(),
+  exportParityPath: z.string().trim().min(1).optional(),
   saveBlendPath: z.string().trim().min(1).optional(),
   rigsDir: z.string().optional(),
+  resume: z.boolean().optional(),
+  ...blenderGlbImageOptions,
 });
+
+const blenderRenderSequenceOptionsSchema = z
+  .object({
+    scriptPath: z.string().trim().min(1).optional(),
+    blendPath: z.string().trim().min(1).optional(),
+    outDir: z.string().trim().min(1),
+    frameStart: z.number().int().optional(),
+    frameEnd: z.number().int().optional(),
+    step: z.number().int().positive().optional(),
+    width: z.number().int().nonnegative().optional(),
+    height: z.number().int().nonnegative().optional(),
+    samples: z.number().int().nonnegative().optional(),
+    engine: z.enum(["EEVEE", "CYCLES"]).optional(),
+    device: z.enum(["auto", "gpu", "cpu"]).optional(),
+    adaptiveThreshold: z.number().finite().optional(),
+    maxBounces: z.number().int().nonnegative().optional(),
+    persistentData: z.boolean().optional(),
+    resume: z.boolean().optional(),
+    hdriPath: z.string().optional(),
+    transparent: z.boolean().optional(),
+    bloom: z.boolean().optional(),
+    rigsDir: z.string().optional(),
+  })
+  .refine(({ scriptPath, blendPath }) => scriptPath || blendPath, {
+    message: "render_sequence requires scriptPath or blendPath.",
+  });
+
+function blenderGlbImageArgs({
+  glbImageFormat,
+  glbImageQuality,
+}: z.infer<typeof blenderConvertOptionsSchema> | z.infer<typeof blenderRenderSceneOptionsSchema>) {
+  return [
+    ...(glbImageFormat !== undefined ? ["--glb-image-format", glbImageFormat] : []),
+    ...(glbImageQuality !== undefined ? ["--glb-image-quality", String(glbImageQuality)] : []),
+  ];
+}
 
 const blenderProcessOptionsSchema = z.object({
   cwd: z.string().min(1).optional(),
@@ -429,7 +474,8 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
       req.action === "info" ||
       req.action === "convert" ||
       req.action === "turntable" ||
-      req.action === "render_scene"
+      req.action === "render_scene" ||
+      req.action === "render_sequence"
     ) {
       const command = resolveBlenderCommand(slot);
       const helperPath = resolveBlenderHelperPath(req.repoRoot);
@@ -454,6 +500,7 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
           path.resolve(opts.outputPath),
           ...(opts.center ? ["--center"] : []),
           ...(opts.draco ? ["--draco"] : []),
+          ...blenderGlbImageArgs(opts),
         ];
         outputPaths = [path.resolve(opts.outputPath)];
       } else if (req.action === "turntable") {
@@ -483,6 +530,36 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
           ...(opts.bloom ? ["--bloom"] : []),
         ];
         lockName = opts.engine === "CYCLES" ? "gpu_render" : "preview_render";
+      } else if (req.action === "render_sequence") {
+        const opts = blenderRenderSequenceOptionsSchema.parse(req.args ?? {});
+        if (opts.rigsDir) extraEnv.AGENTFORGE_BLENDER_RIGS_DIR = path.resolve(opts.rigsDir);
+        helperSubArgs = [
+          "render-sequence",
+          ...(opts.blendPath ? ["--blend", path.resolve(opts.blendPath)] : []),
+          ...(opts.scriptPath ? ["--script", path.resolve(opts.scriptPath)] : []),
+          "--out-dir",
+          path.resolve(opts.outDir),
+          ...(opts.frameStart !== undefined ? ["--frame-start", String(opts.frameStart)] : []),
+          ...(opts.frameEnd !== undefined ? ["--frame-end", String(opts.frameEnd)] : []),
+          ...(opts.step !== undefined ? ["--step", String(opts.step)] : []),
+          ...(opts.width !== undefined ? ["--width", String(opts.width)] : []),
+          ...(opts.height !== undefined ? ["--height", String(opts.height)] : []),
+          ...(opts.samples !== undefined ? ["--samples", String(opts.samples)] : []),
+          ...(opts.engine ? ["--engine", opts.engine] : []),
+          ...(opts.device ? ["--device", opts.device] : []),
+          ...(opts.adaptiveThreshold !== undefined
+            ? ["--adaptive-threshold", String(opts.adaptiveThreshold)]
+            : []),
+          ...(opts.maxBounces !== undefined ? ["--max-bounces", String(opts.maxBounces)] : []),
+          ...(opts.persistentData ? ["--persistent-data"] : []),
+          ...(opts.resume ? ["--resume"] : []),
+          ...(opts.hdriPath ? ["--hdri", path.resolve(opts.hdriPath)] : []),
+          ...(opts.transparent ? ["--transparent"] : []),
+          ...(opts.bloom ? ["--bloom"] : []),
+          ...(opts.rigsDir ? ["--rigs-dir", path.resolve(opts.rigsDir)] : []),
+        ];
+        lockName =
+          opts.engine === "EEVEE" && (opts.width ?? 0) < 1280 ? "preview_render" : "gpu_render";
       } else {
         const opts = blenderRenderSceneOptionsSchema.parse(req.args ?? {});
         if (opts.rigsDir) extraEnv.AGENTFORGE_BLENDER_RIGS_DIR = path.resolve(opts.rigsDir);
@@ -507,6 +584,11 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
             : []),
           ...(opts.clayPass ? ["--clay-pass"] : []),
           ...(opts.exportGlbPath ? ["--export-glb", path.resolve(opts.exportGlbPath)] : []),
+          ...(opts.exportParityPath
+            ? ["--export-parity", path.resolve(opts.exportParityPath)]
+            : []),
+          ...blenderGlbImageArgs(opts),
+          ...(opts.resume ? ["--resume"] : []),
           ...(opts.saveBlendPath ? ["--save-blend", path.resolve(opts.saveBlendPath)] : []),
           ...(opts.rigsDir ? ["--rigs-dir", path.resolve(opts.rigsDir)] : []),
         ];
@@ -534,7 +616,7 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
           cwd: req.cwd ?? req.repoRoot,
           windowsHide: true,
           windowsVerbatimArguments: inv.windowsVerbatimArguments,
-          timeout: req.timeoutMs ?? 600_000,
+          timeout: req.timeoutMs ?? (req.action === "render_sequence" ? 3_600_000 : 600_000),
           env: sanitizeWorkerEnv(extraEnv, { baseEnv: req.env, passEnv: slot?.passEnv }),
           signal: req.signal,
           maxBuffer: 16 * 1024 * 1024,

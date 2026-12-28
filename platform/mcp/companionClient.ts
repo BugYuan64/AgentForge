@@ -3,7 +3,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import { ResourceDisabledError } from "../config/runtimeContext.js";
-import { sanitizeWorkerEnv } from "../workers/processUtils.js";
+import { sanitizeWorkerEnv } from "../executors/processUtils.js";
 
 export const CompanionMcpEndpointSchema = z.object({
   id: z.string().min(1).max(80),

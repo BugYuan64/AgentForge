@@ -31,19 +31,19 @@ import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/inj
 import { PipelineOrchestrator } from "../../domains/video/src/workers/orchestrator.js";
 import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
+import {
+  auditWorkerRun,
+  diffWorkDirFiles,
+  snapshotWorkDirFiles,
+  syncCodexWorkerProfile,
+} from "../../platform/executors/index.js";
 import { buildTaskAttemptBundle } from "../../platform/orchestration/bundleBuilder.js";
 import {
   buildDefaultCliWorkerCommand,
   createCliWorkerExecutor,
 } from "../../platform/orchestration/cliWorkerExecutor.js";
 import { DagScheduler } from "../../platform/orchestration/scheduler.js";
-import {
-  auditWorkerRun,
-  diffWorkDirFiles,
-  PersistedWorkerJobManager,
-  snapshotWorkDirFiles,
-  syncCodexWorkerProfile,
-} from "../../platform/workers/index.js";
+import { PersistedWorkerJobManager } from "../../platform/roles/shared/index.js";
 
 const tempDirs: string[] = [];
 
@@ -677,8 +677,11 @@ describe("A++ Batch 1 & Batch 2 — Unified Worker Engine, Pipeline Fixes & Segm
     expect(done.jobs.every((j) => j.audit !== undefined)).toBe(true);
 
     // Preflight probe on deterministic-local + ffmpeg against isolated portable base config
-    const isolatedPreflightCfg = path.join(dataRoot, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(process.cwd(), "agentforge.plugins.json"), isolatedPreflightCfg);
+    const isolatedPreflightCfg = path.join(dataRoot, "agentforge.resources.json");
+    fs.copyFileSync(
+      path.join(process.cwd(), "resources/registry/agentforge.resources.json"),
+      isolatedPreflightCfg,
+    );
     const preflight = await runPreflightCheck({
       repoRoot: process.cwd(),
       pluginsConfigPath: isolatedPreflightCfg,

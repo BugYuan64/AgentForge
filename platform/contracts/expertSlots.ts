@@ -3,7 +3,7 @@ import { EntityIdSchema } from "./ids.js";
 
 /**
  * Platform-level single-instance expert slots (`director`, `visual_reviewer`) shared across
- * media, modeling, game, and cross-domain control-plane orchestration.
+ * video, modeling, game, and cross-domain control-plane orchestration.
  * Strictly free of domain-specific imports.
  */
 
@@ -31,7 +31,6 @@ export type PlatformSlotRole = (typeof BUILTIN_CORE_SLOT_ROLES)[number] | (strin
 export const PlatformExpertDomainSchema = z.enum([
   "image",
   "video",
-  "media",
   "modeling",
   "game",
   "cross_domain",
@@ -353,21 +352,73 @@ export const PlatformVisualEvidenceBundleSchema = z.object({
 });
 export type PlatformVisualEvidenceBundle = z.infer<typeof PlatformVisualEvidenceBundleSchema>;
 
+export const PlatformVisualReviewIssueCategorySchema = z.enum([
+  "style_fidelity",
+  "layout",
+  "legibility",
+  "lighting_material",
+  "geometry_topology",
+  "continuity",
+  "timing",
+  "readability_hud",
+  "graphics_unavailable",
+  "brand",
+  "content",
+  "motion",
+  "other",
+]);
+export type PlatformVisualReviewIssueCategory = z.infer<
+  typeof PlatformVisualReviewIssueCategorySchema
+>;
+
+export const ReviewOutcomeClassSchema = z.enum([
+  "approved",
+  "creative_revision",
+  "blocking_defect",
+]);
+export type ReviewOutcomeClass = z.infer<typeof ReviewOutcomeClassSchema>;
+
+const TECHNICAL_BLOCKING_REVIEW_CATEGORIES = new Set<string>([
+  "layout",
+  "legibility",
+  "brand",
+  "content",
+  "timing",
+  "readability_hud",
+  "graphics_unavailable",
+]);
+
+/**
+ * Shared four-domain classifier distinguishing technical/presentation defects
+ * from subjective or creative diffusion/story revisions while preserving
+ * `deliveryGateStatus`.
+ */
+export function classifyReviewOutcome(input: {
+  deliveryGateStatus?: string;
+  issues?: ReadonlyArray<{ severity: "blocking" | "suggestion"; category: string }>;
+}): ReviewOutcomeClass | undefined {
+  if (
+    input.deliveryGateStatus === "delivery_approved" ||
+    input.deliveryGateStatus === "approved_with_role_bypass_warning"
+  ) {
+    return "approved";
+  }
+  if (input.deliveryGateStatus !== "visual_review_failed" || !input.issues) {
+    return undefined;
+  }
+  const hasBlockingDefect = input.issues.some(
+    (issue) =>
+      issue.severity === "blocking" && TECHNICAL_BLOCKING_REVIEW_CATEGORIES.has(issue.category),
+  );
+  return hasBlockingDefect ? "blocking_defect" : "creative_revision";
+}
+
 export const PlatformVisualReviewIssueSchema = z.object({
   targetId: z.string().min(1).max(120),
   severity: z.enum(["blocking", "suggestion"]),
-  category: z.enum([
-    "style_fidelity",
-    "layout",
-    "legibility",
-    "lighting_material",
-    "geometry_topology",
-    "continuity",
-    "timing",
-    "readability_hud",
-    "graphics_unavailable",
-    "other",
-  ]),
+  category: PlatformVisualReviewIssueCategorySchema,
+  sourceCategory: z.string().min(1).max(80).optional(),
+  targetScope: z.enum(["shot", "project"]).optional(),
   message: z.string().min(1).max(2000),
   suggestedFix: z.string().min(1).max(2000),
 });
@@ -414,6 +465,7 @@ export type PlatformGameScorecard = z.infer<typeof PlatformGameScorecardSchema>;
 
 export const PlatformVisualReviewReportSchema = z.object({
   reviewId: z.string().min(1),
+  rawRunId: z.string().min(1).max(120).optional(),
   domain: PlatformExpertDomainSchema,
   projectId: EntityIdSchema,
   round: z.number().int().min(1),

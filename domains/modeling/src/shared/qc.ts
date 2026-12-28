@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import type { ModelingPromptSpec } from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { runFfprobeSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { inspectGlbFile, validateSvgBlueprint } from "./glbInspect.js";
 import { analyzeModelingFrame, composeModelingPreviewStrip } from "./previewInspect.js";
 import { loadCompiledModelingSpec } from "./promptBridge.js";
@@ -19,11 +21,25 @@ export const ModelingQcCheckSchema = z.object({
 });
 export type ModelingQcCheck = z.infer<typeof ModelingQcCheckSchema>;
 
+const ModelingLightingProvenanceSchema = z.object({
+  sourceType: z.enum([
+    "photographic_hdri",
+    "procedural_hdri",
+    "procedural_sky",
+    "studio_lights",
+    "unknown",
+  ]),
+  assetId: z.string().optional(),
+  sha256: z.string().optional(),
+});
+
 export const ModelingQcReportSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   qcId: z.string().min(1),
   projectId: z.string().min(1),
   contentHash: z.string().min(1),
+  compiledSpecHash: z.string().optional(),
+  lightingProvenance: ModelingLightingProvenanceSchema.optional(),
   state: z.enum(["passed", "failed"]),
   checks: z.array(ModelingQcCheckSchema),
   glbPath: z.string().optional(),
@@ -32,6 +48,8 @@ export const ModelingQcReportSchema = z.object({
   blueprintSvgSha256: z.string().optional(),
   contactSheetPath: z.string().optional(),
   contactSheetSha256: z.string().optional(),
+  videoPath: z.string().optional(),
+  videoSha256: z.string().optional(),
   framePaths: z.array(z.string()).default([]),
   unverifiedItems: z.array(z.string()).default([]),
   createdAt: z.string(),
@@ -40,10 +58,131 @@ export type ModelingQcReport = z.infer<typeof ModelingQcReportSchema>;
 
 export const MODELING_QC_LATEST_REL = "qc/latest.json" as const;
 
-export function runModelingQc(options: {
+interface VideoQcExpectations {
+  expectedDurationSec?: number;
+  expectedFps?: number;
+  durationToleranceSec?: number;
+}
+
+function parseProbeNumber(value: unknown): number | undefined {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) {
+    return undefined;
+  }
+  const number = Number(value);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function checkRenderedVideo(
+  absVideo: string,
+  { expectedDurationSec, expectedFps, durationToleranceSec = 0.08 }: VideoQcExpectations,
+): ModelingQcCheck {
+  const probe = runFfprobeSync([
+    "-v",
+    "error",
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,duration,codec_name,pix_fmt",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "json",
+    absVideo,
+  ]);
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0) {
+    throw new Error(probe.stderr?.trim() || "ffprobe exited unsuccessfully.");
+  }
+  const metadata = JSON.parse(probe.stdout) as {
+    streams?: Record<string, unknown>[];
+    format?: { duration?: unknown };
+  };
+  const stream = metadata.streams?.[0];
+  if (!stream) throw new Error("No video stream found.");
+
+  const width = parseProbeNumber(stream.width);
+  const height = parseProbeNumber(stream.height);
+  const rate = typeof stream.r_frame_rate === "string" ? stream.r_frame_rate.split("/") : [];
+  const numerator = parseProbeNumber(rate[0]);
+  const denominator = parseProbeNumber(rate[1]);
+  const fps =
+    numerator !== undefined && numerator > 0 && denominator !== undefined && denominator > 0
+      ? parseProbeNumber(numerator / denominator)
+      : undefined;
+  const duration = parseProbeNumber(stream.duration) ?? parseProbeNumber(metadata.format?.duration);
+  const reportedFrames = parseProbeNumber(stream.nb_frames);
+  const nbFrames =
+    reportedFrames ??
+    (duration !== undefined && fps !== undefined ? Math.round(duration * fps) : undefined);
+  const warnings: string[] = [];
+  if (reportedFrames === undefined) {
+    warnings.push(
+      nbFrames === undefined
+        ? "ffprobe did not report nb_frames and the frame count could not be estimated."
+        : "ffprobe did not report nb_frames. The frame count was estimated from duration and fps.",
+    );
+  }
+
+  const expectedFrames =
+    expectedDurationSec !== undefined && expectedFps !== undefined
+      ? Math.round(expectedDurationSec * expectedFps)
+      : undefined;
+  const issues: string[] = [];
+  if (width === undefined || width <= 0 || height === undefined || height <= 0) {
+    issues.push("Video stream must have positive width and height.");
+  }
+  if (
+    expectedFrames !== undefined &&
+    reportedFrames !== undefined &&
+    reportedFrames !== expectedFrames
+  ) {
+    issues.push(`Video has ${reportedFrames} frames. Expected ${expectedFrames}.`);
+  }
+  if (expectedDurationSec !== undefined) {
+    if (duration === undefined) {
+      issues.push("ffprobe did not report a video duration.");
+    } else if (Math.abs(duration - expectedDurationSec) > durationToleranceSec) {
+      issues.push("Video duration is outside the expected tolerance.");
+    }
+  }
+
+  return {
+    id: "rendered_video_qc",
+    verdict: issues.length ? "failed" : "passed",
+    blocking: true,
+    summary: issues.length ? issues.join(" ") : "Verified rendered video metadata.",
+    details: {
+      width,
+      height,
+      fps,
+      nbFrames,
+      duration,
+      codecName: stream.codec_name,
+      pixFmt: stream.pix_fmt,
+      expectedFrames,
+      expectedDurationSec,
+      warnings,
+    },
+  };
+}
+
+export interface RunModelingQcOptions extends VideoQcExpectations {
   projectDir?: string;
   projectId: string;
   contentHash?: string;
+  compiledSpecPath?: string;
+  compiledSpecHash?: string;
+  purposeMode?: ModelingPromptSpec["purposeMode"];
+  targetDelivery?: ModelingPromptSpec["targetDelivery"];
+  requireRealTimeParity?: boolean;
+  lightingProvenance?: z.infer<typeof ModelingLightingProvenanceSchema>;
+  htmlHudAudit?: {
+    expectedMode?: string;
+    overlayAreaRatio?: number;
+    overlapsHeroCenter?: boolean;
+    telemetryTextMatches?: string[];
+    cleanGalleryPassed?: boolean;
+  };
   glbPath?: string;
   blueprintSvgPath?: string;
   framePaths?: string[];
@@ -53,12 +192,26 @@ export function runModelingQc(options: {
   requireTextures?: boolean;
   requireBlueprintSvg?: boolean;
   composeContactSheet?: boolean;
-}): ModelingQcReport {
+  expectedGroundZ?: number;
+  groundTolerance?: number;
+  videoPath?: string;
+}
+
+export function runModelingQc(options: RunModelingQcOptions): ModelingQcReport {
   const checks: ModelingQcCheck[] = [];
+  const compiled = loadCompiledModelingSpec(options.compiledSpecPath ?? options.projectDir);
+  const spec = compiled?.spec;
+  const compiledSpecHash =
+    options.compiledSpecHash ?? (compiled ? sha256FileStream(compiled.path).sha256 : undefined);
+  const purposeMode = options.purposeMode ?? spec?.purposeMode;
+  const targetDelivery = options.targetDelivery ?? spec?.targetDelivery;
+  const { lightingProvenance, htmlHudAudit } = options;
   let glbSha256: string | undefined;
   let blueprintSvgSha256: string | undefined;
   let contactSheetPath: string | undefined;
   let contactSheetSha256: string | undefined;
+  const videoPath = options.videoPath === undefined ? undefined : path.resolve(options.videoPath);
+  let videoSha256: string | undefined;
 
   if (options.glbPath) {
     const abs = path.resolve(options.glbPath);
@@ -70,11 +223,10 @@ export function runModelingQc(options: {
         summary: `GLB file not found: ${abs}`,
       });
     } else {
-      const spec = loadCompiledModelingSpec(options.projectDir)?.spec;
       const requiresBake =
-        spec?.targetDelivery === "web_threejs" ||
-        spec?.targetDelivery === "godot_game" ||
-        spec?.targetDelivery === "interactive_html_showcase" ||
+        targetDelivery === "web_threejs" ||
+        targetDelivery === "godot_game" ||
+        targetDelivery === "interactive_html_showcase" ||
         spec?.bakePolicy?.required === true;
       const effectiveRequireUv = options.requireUv ?? requiresBake;
       const effectiveRequireTextures =
@@ -95,6 +247,59 @@ export function runModelingQc(options: {
           : report.errors.join("; "),
         details: { ...report },
       });
+      const scene = report.sceneDiagnostics;
+      if (scene) {
+        const missingBindings = scene.missingUvBindingsCount;
+        const requiresParity =
+          options.requireRealTimeParity === true ||
+          targetDelivery === "web_threejs" ||
+          targetDelivery === "interactive_html_showcase";
+        checks.push({
+          id: "glb_uv_channel_bindings",
+          verdict: missingBindings === 0 ? "passed" : requiresParity ? "failed" : "warning",
+          blocking: requiresParity,
+          summary:
+            missingBindings === 0
+              ? "Active GLB primitives provide the UV sets referenced by their materials."
+              : `Active GLB primitives have ${missingBindings} missing material UV binding(s).`,
+          details: {
+            missingUvBindingsCount: missingBindings,
+            materialCoverage: scene.materialCoverage.filter(
+              (material) => material.missingReferencedUvSets.length > 0,
+            ),
+          },
+        });
+        if (purposeMode === "3d_scene_env") {
+          const { distinctUsedMaterialCount, distinctUsedImageCount } = scene;
+          const sparseTextures = distinctUsedMaterialCount >= 4 && distinctUsedImageCount <= 1;
+          checks.push({
+            id: "glb_material_texture_diversity",
+            verdict: sparseTextures ? "warning" : "passed",
+            blocking: false,
+            summary: sparseTextures
+              ? "Four or more active materials reference at most one image. Review whether the GLB preserves the intended surface variation."
+              : "Recorded texture image coverage for active scene materials.",
+            details: { distinctUsedMaterialCount, distinctUsedImageCount },
+          });
+        }
+      }
+      const groundingBounds = report.worldBounds ?? report.bounds;
+      if (groundingBounds && options.expectedGroundZ !== undefined) {
+        const { expectedGroundZ } = options;
+        const measuredMinY = groundingBounds.min[1];
+        const delta = Math.abs(measuredMinY - expectedGroundZ);
+        const tol = Math.max(0, options.groundTolerance ?? 0.02);
+        const grounded = delta <= tol;
+        checks.push({
+          id: "glb_grounding_check",
+          verdict: grounded ? "passed" : "failed",
+          blocking: true,
+          summary: grounded
+            ? "GLB minimum Y is within the ground tolerance."
+            : "GLB minimum Y is outside the ground tolerance.",
+          details: { measuredMinY, expectedGroundZ, delta, groundTolerance: tol },
+        });
+      }
       if (effectiveRequireTextures && report.textureCount === 0) {
         checks.push({
           id: "glb_baked_textures_required",
@@ -167,15 +372,20 @@ export function runModelingQc(options: {
           : strip.blockingIssues.join("; "),
         details: {
           frozenFrameAlert: strip.frozenFrameAlert,
-          warnings: strip.warnings,
+          warnings: [
+            ...strip.warnings,
+            ...strip.frames.flatMap((frame) => frame.visualSignals?.advisoryHints ?? []),
+          ],
+          frames: strip.frames,
         },
       });
     } else {
       const issues: string[] = [];
-      for (const f of existingFrames) {
-        const { metrics } = analyzeModelingFrame(f);
-        if (metrics.isNearBlack) issues.push(`Near-black: ${path.basename(f)}`);
-        if (metrics.isNearWhite) issues.push(`Near-white: ${path.basename(f)}`);
+      const frames = existingFrames.map((frame) => analyzeModelingFrame(frame).metrics);
+      for (const frame of frames) {
+        if (!frame.decoded) issues.push(...frame.warnings);
+        if (frame.isNearBlack) issues.push(`Near-black: ${path.basename(frame.path)}`);
+        if (frame.isNearWhite) issues.push(`Near-white: ${path.basename(frame.path)}`);
       }
       checks.push({
         id: "rendered_frames_qc",
@@ -185,8 +395,49 @@ export function runModelingQc(options: {
           issues.length === 0
             ? `Verified ${existingFrames.length} rendered frame(s)`
             : issues.join("; "),
+        details: {
+          frames,
+          warnings: frames.flatMap((frame) => [
+            ...frame.warnings,
+            ...(frame.visualSignals?.advisoryHints ?? []),
+          ]),
+        },
       });
     }
+  }
+
+  if (videoPath !== undefined) {
+    try {
+      if (!fs.statSync(videoPath, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error(`Rendered video file not found at ${videoPath}.`);
+      }
+      videoSha256 = sha256FileStream(videoPath).sha256;
+      checks.push(checkRenderedVideo(videoPath, options));
+    } catch (error) {
+      const operation = videoSha256
+        ? "ffprobe failed for rendered video"
+        : "Cannot read rendered video";
+      checks.push({
+        id: "rendered_video_qc",
+        verdict: "failed",
+        blocking: true,
+        summary: `${operation}: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }
+
+  if (htmlHudAudit) {
+    const failed =
+      htmlHudAudit.expectedMode === "clean_gallery" && htmlHudAudit.cleanGalleryPassed === false;
+    checks.push({
+      id: "html_clean_gallery_hud",
+      verdict: failed ? "failed" : "passed",
+      blocking: failed,
+      summary: failed
+        ? "The clean-gallery HUD audit failed. Review telemetry overlays and hero occlusion."
+        : "Recorded the supplied HTML HUD audit.",
+      details: { ...htmlHudAudit },
+    });
   }
 
   if (checks.length === 0) {
@@ -198,12 +449,30 @@ export function runModelingQc(options: {
     });
   }
 
+  if (lightingProvenance) {
+    const reviewLighting =
+      purposeMode === "3d_scene_env" &&
+      (lightingProvenance.sourceType === "procedural_sky" ||
+        lightingProvenance.sourceType === "unknown");
+    checks.push({
+      id: "lighting_provenance_audit",
+      verdict: reviewLighting ? "warning" : "passed",
+      blocking: false,
+      summary: reviewLighting
+        ? "Review sky and reflection realism for the declared lighting source."
+        : "Recorded the declared lighting provenance.",
+      details: { ...lightingProvenance },
+    });
+  }
+
   const failedBlocking = checks.some((c) => c.blocking && c.verdict === "failed");
   const report = ModelingQcReportSchema.parse({
     schemaVersion: 1,
     qcId: platformShortId("mqc"),
     projectId: options.projectId,
     contentHash: options.contentHash ?? "direct",
+    compiledSpecHash,
+    lightingProvenance,
     state: failedBlocking ? "failed" : "passed",
     checks,
     glbPath: options.glbPath ? path.resolve(options.glbPath) : undefined,
@@ -212,6 +481,8 @@ export function runModelingQc(options: {
     blueprintSvgSha256,
     contactSheetPath,
     contactSheetSha256,
+    videoPath,
+    videoSha256,
     framePaths: existingFrames,
     unverifiedItems: [
       "Subjective silhouette elegance, art direction, and PBR visual appeal require multimodal visual_review or human acceptance.",
@@ -265,6 +536,13 @@ export function showModelingQc(
       sha256FileStream(report.contactSheetPath).sha256 !== report.contactSheetSha256)
   ) {
     staleReason = "Contact sheet changed or missing since QC.";
+  } else if (
+    report.videoPath &&
+    report.videoSha256 &&
+    (!fs.statSync(report.videoPath, { throwIfNoEntry: false })?.isFile() ||
+      sha256FileStream(report.videoPath).sha256 !== report.videoSha256)
+  ) {
+    staleReason = "Rendered video artifact changed or missing since QC.";
   }
   return {
     report,

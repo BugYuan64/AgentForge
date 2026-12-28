@@ -13,16 +13,16 @@ import {
 import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
 import { describeResourceFromConfig } from "../../../../../platform/resources/resourceCard.js";
 import {
+  listRoleModelCatalog,
+  switchRoleModel,
+} from "../../../../../platform/roles/shared/modelSwitch.js";
+import { buildRoleExecutionRoster } from "../../../../../platform/roles/shared/slotConfig.js";
+import {
   discoverDomainSkills,
   groupSkillsByTier,
   readDomainSkill,
 } from "../../../../../platform/skills/loader.js";
 import { matchDomainStyleSkills } from "../../../../../platform/skills/resolver.js";
-import {
-  buildRoleExecutionRoster,
-  listRoleModelCatalog,
-  switchRoleModel,
-} from "../../../../../platform/workers/index.js";
 import {
   allImageProviders,
   COMPONENT_CATALOG,
@@ -124,10 +124,10 @@ export function createEnvAndCatalogHandlers(
         const roleHealthWarnings = collectRoleHealthWarnings(readLegacyConfig());
         return {
           data: {
-            domain: "media",
+            domain: "video",
             subdomains: ["image", "video-code", "video-diffusion"],
-            server: "agentforge-media",
-            name: "agentforge-media",
+            server: "agentforge-video",
+            name: "agentforge-video",
             version: serverVersion,
             pid: process.pid,
             startedAt,
@@ -149,7 +149,7 @@ export function createEnvAndCatalogHandlers(
           return {
             data: loadDomainSliceRegistry({
               repoRoot,
-              domain: "media",
+              domain: "video",
               rootConfigPath: options.legacyPluginsConfigPath,
               fallbackDomainConfigPath: configPath,
             }),
@@ -158,7 +158,7 @@ export function createEnvAndCatalogHandlers(
         const snapshot = readLegacySnapshot(false);
         if (args.detail === "full") return { data: snapshot };
         const summary = summarizeLegacyRegistry(snapshot);
-        return { data: args.scope === "domain" ? { domain: "media", ...summary } : summary };
+        return { data: args.scope === "domain" ? { domain: "video", ...summary } : summary };
       }
       if (action === "describe_resource") {
         const resourceId = typeof args.resourceId === "string" ? args.resourceId.trim() : "";
@@ -221,6 +221,7 @@ export function createEnvAndCatalogHandlers(
                   account,
                 ),
                 maxConcurrency: provider.maxConcurrency ?? null,
+                failoverGroup: provider.failoverGroup ?? null,
                 defaultFinalResolution: provider.defaultFinalResolution ?? null,
                 supportsDraftToFinal: provider.supportsDraftToFinal ?? false,
               };
@@ -364,7 +365,7 @@ export function createEnvAndCatalogHandlers(
         return {
           data: saveDomainSliceRegistry({
             repoRoot,
-            domain: "media",
+            domain: "video",
             nextConfig,
             rootConfigPath: options.legacyPluginsConfigPath,
             fallbackDomainConfigPath: configPath,

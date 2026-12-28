@@ -13,13 +13,13 @@ Activate whenever `targetDelivery` includes `web_threejs`, `godot_game`, or `int
 
 ## 1. Why Procedural Cycles Shaders Fail in GLB / WebGL / Godot
 
-glTF 2.0 / `.glb` ONLY exports standard PBR scalar values and **image textures mapped via `TEXCOORD_0` UV coordinates**. Blender procedural node trees (`ShaderNodeTexNoise`, `Voronoi`, `ColorRamp`, `ShaderNodeMix`, `ShaderNodeBsdfHairPrincipled`, Geometry Nodes attributes) are **silently dropped** on glTF export unless baked into image textures first.
+glTF 2.0 / `.glb` carries standard PBR values, image textures bound to UV sets through `textureInfo.texCoord` (default `0`), and vertex colors such as `COLOR_0`. Bake Cycles procedural shading into standard PBR maps and bake surface masks into image textures or vertex colors for export.
 
 ## 2. Mandatory UV & Bake Workflow Before GLB Export
 
-1. **Non-Overlapping Hero UVs (`TEXCOORD_0`)**:
-   - Unwrap every exported hero mesh cleanly (`smart_project` with `island_margin >= 0.02`, or explicit seam unwraps for organic/character meshes).
-   - Verify every exported mesh primitive contains `TEXCOORD_0` before saving `.glb`.
+1. **Material and Bake UV Sets.**
+   - Use `TEXCOORD_0` for material UVs. Project tileable architectural and ground materials at their physical meters per repeat. Repeats and overlap are valid for tiled maps. Use padded, non-overlapping islands for unique hero material textures (`smart_project` with `island_margin >= 0.02` or explicit seams for organic meshes).
+   - Where a separate unique bake is required, use `TEXCOORD_1` for bake, AO, and lightmap UVs. Pack non-overlapping islands within `[0, 1]` with padding sized for the bake resolution and mip levels. Bind each baked texture to the set used to produce it.
 2. **Bake Procedural Shaders to Standard PBR Maps**:
    - Use Cycles Bake (`1024px` or `2048px` per `bakePolicy.resolution`) to bake procedural materials into packed PNG/JPEG image textures:
      - `BaseColor` (`DIFFUSE` with direct/indirect lighting disabled, color pass only, `sRGB`)
@@ -27,7 +27,18 @@ glTF 2.0 / `.glb` ONLY exports standard PBR scalar values and **image textures m
      - `Normal` (`NORMAL`, tangent space, `Non-Color`)
      - Optional `AO` (`AO`) and `Metallic` maps
    - Wire baked `ShaderNodeTexImage` nodes directly into a clean `Principled BSDF` (zero procedural nodes left upstream of the exported material!).
-3. **Real-Time Proxy Separation for Heavy Cycles Effects**:
+   - For Class-A clearcoat on sheetmetal, keep the base normal strength near `0.0` and apply micro-droplet or fine-grain normals only to `Coat Normal` in Blender and `clearcoatNormalMap` in Three.js. This keeps base reflections smooth.
+3. **Compact 2K Texture Packing.** Use `export_image_format="JPEG", export_image_quality=92` for opaque baked PBR maps that tolerate lossy compression, or WebP on compatible targets. Keep the full `2048px` resolution. For cutouts, use RGBA PNG or alpha-preserving WebP on compatible targets and verify the exported alpha channel, `alphaMode: "MASK"`, and intended `alphaCutoff`.
+4. **Vertex Color Mask & Parity Export.**
+   - For procedural alpha or shoreline masks baked to vertex colors, make the mask layer active and use `export_vertex_color="ACTIVE"` and `export_all_vertex_colors=True`. Verify the mask exports as `COLOR_0`.
+   - Export `parity.json` alongside the `.glb` via `--export-parity` so Three.js can match the Cycles camera vertical FOV and HDRI azimuth 1:1.
+5. **Real-Time Proxy Separation for Heavy Cycles Effects**:
    - Particle hair, 70k individual grass blades, and heavy path-traced caustics cannot export 1:1 into WebGL. Bake clean surface detail onto hero meshes, convert key foliage/fur silhouettes into lightweight cards/proxies if needed, and keep total real-time GLB within `polycountBudget`.
-4. **QC Verification Gate**:
+6. **QC Verification Gate**:
    - Run `inspect_glb(action="qc", projectDir=..., glbPath=...)`: real-time targets require `hasUv === true`, `textureCount > 0` (when materials are declared), `degenerateTriangleCount === 0`, and valid bounding dimensions/pivot grounding.
+   - Inspect every active primitive's material texture bindings. Resolve each `textureInfo.texCoord` (including any `KHR_texture_transform.texCoord` override), then verify that the primitive supplies the referenced `TEXCOORD_n` with one UV per vertex. Check the loaded Three.js geometry and texture channel for any HTML lightmap. Inspect masked foliage at multiple distances and confirm shadows follow its cutout silhouette.
+
+## 3. Portable AO and Optional Showcase GI
+
+- Export portable ambient occlusion as glTF `occlusionTexture` (Three.js `aoMap`), with linear AO in the red channel. Set `texCoord: 1` when the AO was baked on the second UV set and use `occlusionTexture.strength` or `aoMapIntensity` to tune its contribution to indirect lighting.
+- For an optional HTML-only indirect GI bake, embed `window.__AGENTFORGE_LIGHTMAP_BASE64__` and attach it as a Three.js `lightMap` to the matching receivers. Select `texture.channel = 1` for `TEXCOORD_1` and use the bake's color encoding. Keep the direct sun and its cast shadows live in the viewer. Check GI and AO in combination and reduce AO strength when the GI already contains the same contact occlusion. Calibrate ambient intensity to account for any shared contribution from GI and HDRI lighting.

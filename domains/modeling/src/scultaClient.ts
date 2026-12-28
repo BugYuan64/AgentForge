@@ -13,7 +13,7 @@ export type ScultaMcpAction = "eval" | "inspect" | "export" | "tx";
 
 /**
  * Resolves the internalized `sculta-mcp` companion configuration from the
- * Plan A single-source root registry (`agentforge.plugins.json` + `.local.json`),
+ * root registry (`resources/registry/agentforge.resources.json` and its local override),
  * falling back to `domains/modeling/modeling.plugins.json` in standalone deployments
  * or when an explicit domain configPath is passed.
  * Invokes Sculta strictly across an OS process boundary (stdio MCP) to stay

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadRootPluginRegistry } from "../config/registryKernel.js";
+import { loadRootPluginRegistry, resolveRootPluginConfigPath } from "../config/registryKernel.js";
 import { isSkillDisabled, ResourceDisabledError } from "../config/runtimeContext.js";
 import type { PlatformExpertDomain } from "../contracts/expertSlots.js";
 import type { RoleInstanceTarget } from "../contracts/roles.js";
@@ -109,7 +109,7 @@ function collectDisabledSkillSet(options: {
   for (const entry of options.skillCatalog ?? []) {
     if (entry.enabled === false) disabled.add(entry.id);
   }
-  const rootPath = path.resolve(options.repoRoot, options.configPath ?? "agentforge.plugins.json");
+  const rootPath = resolveRootPluginConfigPath(options.repoRoot, options.configPath);
   if (fs.statSync(rootPath, { throwIfNoEntry: false })?.isFile()) {
     try {
       const loaded = loadRootPluginRegistry(options.repoRoot, {
@@ -129,19 +129,9 @@ function collectDisabledSkillSet(options: {
 function matchesDomain(entry: DomainSkillEntry, domain: string | undefined): boolean {
   if (!domain) return false;
   const normDomain = domain.trim().toLowerCase();
-  const aliasSet = new Set<string>([normDomain]);
-  if (normDomain === "media") aliasSet.add("video");
-  if (normDomain === "video") aliasSet.add("media");
-  const entryDomains = new Set<string>(
-    [entry.domain, ...(entry.domains ?? [])]
-      .filter((d): d is string => Boolean(d))
-      .map((d) => d.trim().toLowerCase()),
+  return [entry.domain, ...(entry.domains ?? [])].some(
+    (entryDomain) => entryDomain?.trim().toLowerCase() === normDomain,
   );
-  if (entryDomains.size === 0) return false;
-  for (const d of aliasSet) {
-    if (entryDomains.has(d)) return true;
-  }
-  return false;
 }
 
 function parseRoleTarget(role: string): {
@@ -183,9 +173,7 @@ function escapeRegExp(value: string): string {
 
 function defaultSearchRootsForDomain(domain: string): string[] {
   const norm = domain.trim().toLowerCase();
-  const profile =
-    defaultDirectorProfileRegistry.get(norm as PlatformExpertDomain) ??
-    (norm === "video" ? defaultDirectorProfileRegistry.get("media") : undefined);
+  const profile = defaultDirectorProfileRegistry.get(norm as PlatformExpertDomain);
   return profile?.defaultSkillSearchRoots?.() ?? [];
 }
 

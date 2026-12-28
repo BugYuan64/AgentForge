@@ -10,7 +10,11 @@ import { z } from "zod";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
 import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
-import { createGatewayMcpServer, type GatewayDomain } from "../../gateway/src/server.js";
+import {
+  createGatewayMcpServer,
+  type GatewayDomain,
+  GatewayDomainSchema,
+} from "../../gateway/src/server.js";
 import {
   loadDomainSliceRegistry,
   saveDomainSliceRegistry,
@@ -42,7 +46,7 @@ afterEach(() => {
 });
 
 describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway", () => {
-  it("Gateway exposes exactly 4 tools under 800 tokens, routes media/modeling/game/control, forwards PNGs & resources, and supports evict", async () => {
+  it("Gateway exposes exactly 4 tools under 800 tokens, routes video/modeling/game/control, forwards PNGs & resources, and supports evict", async () => {
     const fakePngBase64 = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
     ]).toString("base64");
@@ -119,16 +123,9 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       ]);
       expect(spawnCount).toBe(0);
 
-      // 2. Discover tools inside media alias -> canonicalizes to video, spawns once and caches warm child
-      const mediaDisc = await client.callTool({
-        name: "domain_discover",
-        arguments: { domain: "media" },
-      });
-      const mediaDiscJson = JSON.parse((mediaDisc.content as Array<{ text: string }>)[0]!.text);
-      expect(mediaDiscJson.toolCount).toBe(1);
-      expect(spawnCount).toBe(1);
+      expect(GatewayDomainSchema.safeParse("media").success).toBe(false);
 
-      // 2b. Discover tools inside canonical video -> reuses the exact same warm child without double-spawning!
+      // 2. Discover video tools and warm the child once.
       const videoDisc = await client.callTool({
         name: "domain_discover",
         arguments: { domain: "video" },
@@ -140,7 +137,7 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       // 3. Call tool -> reuses warm child AND forwards native inline ImageContent PNG verbatim!
       const callRes = await client.callTool({
         name: "domain_call",
-        arguments: { domain: "media", tool: "render_preview", args: { label: "hero-still" } },
+        arguments: { domain: "video", tool: "render_preview", args: { label: "hero-still" } },
       });
       expect(spawnCount).toBe(1);
       const blocks = callRes.content as Array<{ type: string; data?: string; mimeType?: string }>;
@@ -193,8 +190,12 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
 
   it("projects Plan A single-source root registry slices per domain, hydrates PlatformConfigContext, and enforces Option B approval", () => {
     const tmp = makeTmpDir("af-plan-a-slice-");
-    const rootCfgPath = path.join(tmp, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), rootCfgPath);
+    const rootCfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(rootCfgPath), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      rootCfgPath,
+    );
 
     const modSlice = loadDomainSliceRegistry({ repoRoot: tmp, domain: "modeling" });
     expect(modSlice.sourceMode).toBe("root_single_source");
@@ -215,7 +216,7 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       }),
     ).toThrow(ResourceEnableApprovalError);
 
-    // Approved toggle writes to root agentforge.plugins.local.json, logs audit, and hydrates context
+    // Approved toggle writes the v5 local override, logs audit, and hydrates context.
     const saved = saveDomainSliceRegistry({
       repoRoot: tmp,
       domain: "modeling",
@@ -225,12 +226,14 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       auditDir: tmp,
     });
     expect(saved.sourceMode).toBe("root_single_source");
-    expect(saved.savedPath).toBe(path.join(tmp, "agentforge.plugins.local.json"));
+    expect(saved.savedPath).toBe(
+      path.join(tmp, "resources/registry/agentforge.resources.local.json"),
+    );
     expect(defaultPlatformConfigContext.isToolDisabled("sculta-mcp")).toBe(false);
     expect(fs.existsSync(path.join(tmp, "registry-audit.jsonl"))).toBe(true);
   });
 
-  it("runs end-to-end Modeling -> Handoff Bundle -> Game & Media across 3 independent domain MCP servers with low token overhead", async () => {
+  it("runs end-to-end Modeling -> Handoff Bundle -> Game & Video across 3 independent domain MCP servers with low token overhead", async () => {
     const modelingData = makeTmpDir("af-mod-mcp-");
     const gameData = makeTmpDir("af-game-mcp-");
     const mediaData = makeTmpDir("af-media-mcp-");
@@ -327,7 +330,7 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       const impGameJson = JSON.parse((impGameRes.content as Array<{ text: string }>)[0]!.text);
       expect(impGameJson.lint.verdict).toBe("passed");
 
-      // 3. Media: create pure image project + import Modeling handoff bundle + evaluate prompt
+      // 3. Video: create an image project and import the Modeling handoff bundle.
       const mediaProjRes = await mediaClient.callTool({
         name: "media_project",
         arguments: {

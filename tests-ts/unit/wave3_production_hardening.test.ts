@@ -47,6 +47,7 @@ import { PlatformVisualEvidenceBundleSchema } from "../../platform/contracts/ind
 import { runFfmpegSync } from "../../platform/drivers/ffmpegDriver.js";
 import { dispatchPlatformVisualReview } from "../../platform/orchestration/index.js";
 import { defaultToolDriverRegistry } from "../../platform/plugins/toolDriver.js";
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const tmpDirs: string[] = [];
@@ -109,7 +110,7 @@ afterEach(() => {
 });
 
 describe("Wave 3 — Real-production hardening across all 13 verified gaps", () => {
-  it("#1 accepts tsxCode/code aliases, rejects empty custom shot source, and media CLI exits non-zero on ok:false", async () => {
+  it("#1 accepts tsxCode/code aliases, rejects empty custom shot source, and video CLI exits non-zero on ok:false", async () => {
     const dataRoot = makeTmpDir("af-w3-shot-data-");
     const projectDir = makeTmpDir("af-w3-shot-proj-");
     const media = createMediaHandlers({ repoRoot: REPO_ROOT, dataRoot });
@@ -376,13 +377,17 @@ describe("Wave 3 — Real-production hardening across all 13 verified gaps", () 
 
   it("#4 enforces 6-axis aestheticScorecard floor in visualReview and reports roleHealthWarnings for missing binaries", async () => {
     const tmp = makeTmpDir("af-w3-vrev-");
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "agentforge.resources.json");
     const defaults = buildDefaultPluginRegistry(REPO_ROOT);
     const customCfg = structuredClone(defaults);
     if (customCfg.executors?.["agy-cli"]) {
       customCfg.executors["agy-cli"].binary = "definitely-missing-agy-binary-xyz";
     }
-    fs.writeFileSync(cfgPath, JSON.stringify(customCfg, null, 2), "utf8");
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify(pluginRegistryToUnifiedResources(customCfg), null, 2),
+      "utf8",
+    );
 
     const warnings = collectRoleHealthWarnings(customCfg);
     expect(warnings.some((w) => w.includes("visualReviewer") && w.includes("agy-cli"))).toBe(true);
@@ -390,7 +395,7 @@ describe("Wave 3 — Real-production hardening across all 13 verified gaps", () 
     // Visual reviewer auto-downgrades verdict from approve -> revise when any aestheticScorecard axis < 6
     const imgPath = makeSyntheticImagePng(path.join(tmp, "sheet.png"), 320, 180);
     const evidence = PlatformVisualEvidenceBundleSchema.parse({
-      domain: "media",
+      domain: "video",
       projectId: "proj-vrev",
       evidenceImages: [{ path: imgPath, kind: "contact_sheet" }],
       qcPassed: true,

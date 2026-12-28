@@ -812,10 +812,9 @@ function collectConfigCardInputs(
 
 function matchesDomainFilter(cardDomain: string, filterDomain: string | undefined): boolean {
   if (!filterDomain) return true;
-  const norm = filterDomain === "media" ? "video" : filterDomain;
-  if (cardDomain === "shared" || cardDomain === norm) return true;
+  if (cardDomain === "shared" || cardDomain === filterDomain) return true;
   // Video domain also consumes image providers for reference plates.
-  if (norm === "video" && cardDomain === "image") return true;
+  if (filterDomain === "video" && cardDomain === "image") return true;
   return false;
 }
 

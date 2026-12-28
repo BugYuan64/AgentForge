@@ -286,10 +286,7 @@ export class DomainSubscriptionRegistry {
   }
 
   get(domain: string): DomainResourceSubscription | undefined {
-    const exact = this.subscriptions.get(domain);
-    if (exact) return exact;
-    if (domain === "media") return this.subscriptions.get("video");
-    return undefined;
+    return this.subscriptions.get(domain);
   }
 
   has(domain: string): boolean {

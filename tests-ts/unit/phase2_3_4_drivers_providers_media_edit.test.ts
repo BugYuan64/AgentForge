@@ -65,10 +65,10 @@ import {
   resolveFilterComplexFileFlag,
   runFfmpeg,
 } from "../../platform/drivers/index.js";
+import { claudeCliExecutorPlugin } from "../../platform/executors/builtin/claudeCli.js";
 import { ResourceSelectionError } from "../../platform/orchestration/resourceSetRegistry.js";
 import { defaultToolDriverRegistry } from "../../platform/plugins/toolDriver.js";
-import { assembleWorkerBundle } from "../../platform/workers/bundleAssembler.js";
-import { claudeCliExecutorPlugin } from "../../platform/workers/executors/claudeCli.js";
+import { assembleWorkerBundle } from "../../platform/roles/shared/bundleAssembler.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TEMP_DIRS: string[] = [];

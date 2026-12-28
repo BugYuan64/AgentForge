@@ -36,8 +36,8 @@ import {
   ResourceDisabledError,
   ResourceFallbackExhaustedError,
 } from "../../platform/config/runtimeContext.js";
+import { buildCodexProfileExecArgs } from "../../platform/executors/isolation.js";
 import { formatMcpErrorEnvelope } from "../../platform/mcp/errorEnvelope.js";
-import { buildCodexProfileExecArgs } from "../../platform/workers/isolation.js";
 
 const tempDirs: string[] = [];
 

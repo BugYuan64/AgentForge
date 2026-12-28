@@ -14,6 +14,8 @@ import {
   scaffoldResourceEntry,
   validateResourceLibrary,
 } from "../../domains/video/src/shared/resourceValidator.js";
+import { PluginRegistryConfigSchema } from "../../platform/contracts/pluginRegistry.js";
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const fixtures: string[] = [];
@@ -355,9 +357,20 @@ describe("resource ingestion gates", () => {
     write(packRoot, "audio/pulse.wav", "fixture audio");
     write(packRoot, "audio/cover.png", "fixture image");
     const pack = external(packRoot);
-    json(root, "agentforge.plugins.local.json", {
-      assetPacks: [pack, { ...pack, id: "disabled", rootPath: "missing", enabled: false }],
+    const basePath = json(root, "resources/registry/agentforge.resources.json", {
+      schemaVersion: 5,
     });
+    const { resources } = pluginRegistryToUnifiedResources(
+      PluginRegistryConfigSchema.parse({
+        assetPacks: [pack, { ...pack, id: "disabled", rootPath: "missing", enabled: false }],
+      }),
+    );
+    const overridePath = json(root, "resources/registry/agentforge.resources.local.json", {
+      schemaVersion: 5,
+      resources,
+    });
+    const baseBefore = fs.readFileSync(basePath, "utf8");
+    const overrideBefore = fs.readFileSync(overridePath, "utf8");
     const report = validateResourceLibrary(root, { packId: pack.id });
     expect(ResourceValidationReportSchema.parse(report)).toMatchObject({
       ok: true,
@@ -369,7 +382,8 @@ describe("resource ingestion gates", () => {
       warningCount: 0,
       issues: [],
     });
-    expect(fs.existsSync(path.join(root, "agentforge.plugins.json"))).toBe(false);
+    expect(fs.readFileSync(basePath, "utf8")).toBe(baseBefore);
+    expect(fs.readFileSync(overridePath, "utf8")).toBe(overrideBefore);
   });
 
   it("reports every gate, redacts matched secrets, and downgrades only configurable issues", () => {

@@ -5,7 +5,12 @@ import {
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
 } from "../../../../../platform/roles/index.js";
-import { totalStoryboardFrames, VisualReviewReportSchema } from "../../shared/contracts/index.js";
+import { handleAsyncRoleJobAction } from "../../../../../platform/roles/shared/asyncJobs.js";
+import {
+  totalStoryboardFrames,
+  VisualReviewIssueSchema,
+  VisualReviewReportSchema,
+} from "../../shared/contracts/index.js";
 import { shortId } from "../../shared/hash.js";
 import { resolveContainedPath } from "../../shared/paths.js";
 import { runBatchRender } from "../../video-code/batch.js";
@@ -18,11 +23,104 @@ import {
   type MediaToolOutcome,
 } from "./context.js";
 
+function reviewText(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
+export function normalizeVisualReviewPayload(
+  raw: Record<string, unknown>,
+  defaults: { projectId: string; round: number; contentHash: string },
+) {
+  const rawVerdict = String(raw.verdict ?? "approve")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  let verdict = raw.verdict;
+  if (["approve", "approved", "pass", "passed", "ok"].includes(rawVerdict)) {
+    verdict = "approve";
+  } else if (
+    ["revise", "fail", "failed", "reject", "rejected", "changes_requested"].includes(rawVerdict)
+  ) {
+    verdict = "revise";
+  }
+
+  const issues = Array.isArray(raw.issues)
+    ? raw.issues.map((entry) => {
+        const item =
+          entry && typeof entry === "object" && !Array.isArray(entry)
+            ? (entry as Record<string, unknown>)
+            : { message: String(entry ?? "") };
+        const message =
+          String(item.message ?? item.description ?? "")
+            .trim()
+            .slice(0, 2000) || "Visual issue noted";
+        const rawSeverity = reviewText(item.severity)?.toLowerCase() ?? "suggestion";
+        const severity = ["blocking", "error", "critical"].includes(rawSeverity)
+          ? "blocking"
+          : "suggestion";
+        const parsedCategory = VisualReviewIssueSchema.shape.category.safeParse(
+          reviewText(item.category)?.toLowerCase(),
+        );
+        const category = parsedCategory.success ? parsedCategory.data : "other";
+        const sourceCategory =
+          typeof item.category === "string" && item.category && item.category !== category
+            ? item.category.slice(0, 80)
+            : reviewText(item.sourceCategory);
+        const shotId = reviewText(item.shotId) ?? reviewText(item.targetId) ?? "project";
+        const targetScope = shotId === "project" ? "project" : item.targetScope;
+        const suggestedFix =
+          String(item.suggestedFix ?? item.fix ?? message)
+            .trim()
+            .slice(0, 2000) || "Adjust shot framing or styling";
+        return { shotId, severity, category, sourceCategory, targetScope, message, suggestedFix };
+      })
+    : [];
+  const suppliedTargets = raw.affectedShotIds ?? raw.affectedTargetIds;
+  const affectedShotIds = Array.isArray(suppliedTargets)
+    ? suppliedTargets.map((id) => String(id).trim()).filter(Boolean)
+    : [...new Set(issues.map((issue) => issue.shotId).filter((id) => id !== "project"))];
+
+  return {
+    reviewId: reviewText(raw.reviewId),
+    rawRunId: reviewText(raw.rawRunId) ?? reviewText(raw.runId) ?? reviewText(raw.reviewRunId),
+    projectId: reviewText(raw.projectId) ?? defaults.projectId,
+    round:
+      typeof raw.round === "number" && Number.isInteger(raw.round) && raw.round >= 1
+        ? raw.round
+        : defaults.round,
+    reviewerExecutor:
+      reviewText(raw.reviewerExecutor) ?? reviewText(raw.reviewer) ?? "external_brain",
+    contentHash:
+      typeof raw.contentHash === "string" && raw.contentHash.length === 64
+        ? raw.contentHash
+        : defaults.contentHash,
+    verdict,
+    aestheticScorecard:
+      raw.aestheticScorecard && typeof raw.aestheticScorecard === "object"
+        ? raw.aestheticScorecard
+        : undefined,
+    summary:
+      reviewText(raw.summary)?.slice(0, 2000) ??
+      (verdict === "approve" ? "Visual review approved." : "Visual review requested revisions."),
+    issues,
+    affectedShotIds,
+    createdAt: reviewText(raw.createdAt),
+  };
+}
+
 export function createRenderAndQcHandlers(
   ctx: MediaHandlerContext,
 ): Record<string, (args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
-  const { repoRoot, dataRoot, workspace, renderer, qcVerifier, reportBuilder, readLegacyConfig } =
-    ctx;
+  const {
+    repoRoot,
+    dataRoot,
+    workspace,
+    renderer,
+    qcVerifier,
+    reportBuilder,
+    readLegacyConfig,
+    jobManager,
+  } = ctx;
   return {
     render_media: async (args) => {
       const action = String(args.action ?? "still");
@@ -148,9 +246,27 @@ export function createRenderAndQcHandlers(
     qc_and_report: async function handleQcAndReport(
       args: Record<string, unknown>,
       signal?: AbortSignal,
+      ensureReviewJobRunning?: () => void,
     ): Promise<MediaToolOutcome> {
       const action = String(args.action ?? "verify_qc");
-      const projectId = String(args.projectId ?? "");
+      const projectId = reviewText(args.projectId);
+      if (action === "review_status" || action === "review_wait" || action === "review_cancel") {
+        const asyncAction =
+          action === "review_wait" ? "wait" : action === "review_cancel" ? "cancel" : "status";
+        return {
+          data: await handleAsyncRoleJobAction(jobManager, {
+            action: asyncAction,
+            domain: "video",
+            role: "visual_reviewer",
+            projectId,
+            jobId: reviewText(args.jobId),
+            jobIds: Array.isArray(args.jobIds) ? args.jobIds.map(String) : undefined,
+            timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
+            label: "visual review",
+          }),
+        };
+      }
+      if (!projectId) throw new Error(`qc_and_report(${action}) requires a projectId`);
       if (action === "verify_qc") {
         const includeTripleSheets =
           args.includeTripleSheets !== false &&
@@ -218,126 +334,24 @@ export function createRenderAndQcHandlers(
       if (action === "submit_review") {
         const raw =
           args.review && typeof args.review === "object" && !Array.isArray(args.review)
-            ? (args.review as Record<string, unknown>)
-            : (args as Record<string, unknown>);
-        const rawVerdict = String(raw.verdict ?? "approve")
-          .trim()
-          .toLowerCase()
-          .replace(/[\s-]+/g, "_");
-        const normalizedVerdict =
-          rawVerdict === "approve" ||
-          rawVerdict === "approved" ||
-          rawVerdict === "pass" ||
-          rawVerdict === "passed" ||
-          rawVerdict === "ok"
-            ? "approve"
-            : rawVerdict === "revise" ||
-                rawVerdict === "fail" ||
-                rawVerdict === "failed" ||
-                rawVerdict === "reject" ||
-                rawVerdict === "rejected" ||
-                rawVerdict === "changes_requested"
-              ? "revise"
-              : raw.verdict;
-        const existingReviews = workspace.listVisualReviews(projectId);
-        const existingMaxRound = existingReviews.reduce(
-          (max, item) => Math.max(max, item.round),
-          0,
-        );
-        const rawAffected = Array.isArray(raw.affectedShotIds)
-          ? raw.affectedShotIds.map((id) => String(id).trim()).filter(Boolean)
-          : undefined;
-        const validCategories = new Set([
-          "layout",
-          "legibility",
-          "timing",
-          "brand",
-          "content",
-          "other",
-        ]);
-        const normalizedIssues = Array.isArray(raw.issues)
-          ? raw.issues.map((entry) => {
-              const item =
-                entry && typeof entry === "object" && !Array.isArray(entry)
-                  ? (entry as Record<string, unknown>)
-                  : { message: String(entry ?? "") };
-              const msg = String(item.message ?? item.description ?? "Visual issue noted")
-                .trim()
-                .slice(0, 300);
-              const rawSev = String(item.severity ?? "suggestion")
-                .trim()
-                .toLowerCase();
-              const severity =
-                rawSev === "blocking" || rawSev === "error" || rawSev === "critical"
-                  ? "blocking"
-                  : "suggestion";
-              const rawCat = String(item.category ?? "other")
-                .trim()
-                .toLowerCase();
-              const category = validCategories.has(rawCat) ? rawCat : "other";
-              const shotId =
-                typeof item.shotId === "string" && item.shotId.trim()
-                  ? item.shotId.trim()
-                  : (rawAffected?.[0] ?? "project");
-              const suggestedFix = String(
-                item.suggestedFix ?? item.fix ?? (msg || "Adjust shot framing or styling"),
-              )
-                .trim()
-                .slice(0, 300);
-              return {
-                shotId,
-                severity,
-                category,
-                message: msg || "Visual issue noted",
-                suggestedFix: suggestedFix || "Adjust shot framing or styling",
-              };
-            })
-          : [];
-        const derivedAffectedShotIds = rawAffected ?? [
-          ...new Set(normalizedIssues.map((i) => i.shotId).filter((id) => id !== "project")),
-        ];
-        const summaryText =
-          typeof raw.summary === "string" && raw.summary.trim()
-            ? raw.summary.trim().slice(0, 600)
-            : normalizedVerdict === "approve"
-              ? "Visual review approved."
-              : "Visual review requested revisions.";
-        const reviewInput = {
-          reviewId:
-            typeof raw.reviewId === "string" && raw.reviewId.trim()
-              ? raw.reviewId.trim()
-              : shortId("review"),
-          projectId:
-            typeof raw.projectId === "string" && raw.projectId.trim()
-              ? raw.projectId.trim()
-              : projectId,
-          round:
-            typeof raw.round === "number" && Number.isInteger(raw.round) && raw.round >= 1
-              ? raw.round
-              : existingMaxRound + 1,
-          reviewerExecutor:
-            typeof raw.reviewerExecutor === "string" && raw.reviewerExecutor.trim()
-              ? raw.reviewerExecutor.trim()
-              : typeof raw.reviewer === "string" && raw.reviewer.trim()
-                ? raw.reviewer.trim()
-                : "external_brain",
+            ? { ...args, ...args.review }
+            : args;
+        const existingMaxRound = workspace
+          .listVisualReviews(projectId)
+          .reduce((max, item) => Math.max(max, item.round), 0);
+        const reviewInput = normalizeVisualReviewPayload(raw, {
+          projectId,
+          round: existingMaxRound + 1,
           contentHash:
             typeof raw.contentHash === "string" && raw.contentHash.length === 64
               ? raw.contentHash
               : workspace.computeLiveContentHash(projectId),
-          verdict: normalizedVerdict,
-          ...(raw.aestheticScorecard && typeof raw.aestheticScorecard === "object"
-            ? { aestheticScorecard: raw.aestheticScorecard }
-            : {}),
-          summary: summaryText,
-          issues: normalizedIssues,
-          affectedShotIds: derivedAffectedShotIds,
-          createdAt:
-            typeof raw.createdAt === "string" && raw.createdAt.trim()
-              ? raw.createdAt.trim()
-              : new Date().toISOString(),
-        };
-        const review = VisualReviewReportSchema.parse(reviewInput);
+        });
+        const review = VisualReviewReportSchema.parse({
+          ...reviewInput,
+          reviewId: reviewInput.reviewId ?? shortId("review"),
+          createdAt: reviewInput.createdAt ?? new Date().toISOString(),
+        });
         const externalBrain = review.reviewerExecutor === "external_brain";
         const reviewerState = externalBrain
           ? getReadyRoleExecutors(readLegacyConfig(), "visualReviewer")
@@ -385,7 +399,8 @@ export function createRenderAndQcHandlers(
               issues: [
                 ...review.issues,
                 {
-                  shotId: derivedAffectedShotIds[0] ?? "project",
+                  shotId: "project",
+                  targetScope: "project",
                   severity: "blocking" as const,
                   category: "other" as const,
                   message: `Aesthetic scorecard below floor (<6/10): ${lowAxes.join(", ")}.`,
@@ -425,14 +440,18 @@ export function createRenderAndQcHandlers(
       }
       if (action === "visual_review") {
         if (args.async === true && args.dryRun !== true) {
-          const queued = ctx.jobManager.createJob({
+          const queued = jobManager.createJob({
             projectId,
-            domain: "media",
+            domain: "video",
             role: "visual_reviewer",
             executorId: typeof args.executorId === "string" ? args.executorId : "auto",
           });
-          const job = ctx.jobManager.startJob(queued, async (signal) => {
-            const { data } = await handleQcAndReport({ ...args, async: false }, signal);
+          const job = jobManager.startJob(queued, async (jobSignal) => {
+            const { data } = await handleQcAndReport({ ...args, async: false }, jobSignal, () => {
+              if (jobManager.getJob(queued.jobId)?.status !== "running") {
+                throw new Error("Visual review job is no longer running");
+              }
+            });
             return { outputMeta: { result: data } };
           });
           return { data: { async: true, job } };
@@ -551,7 +570,7 @@ export function createRenderAndQcHandlers(
           }
         }
         const evidence = PlatformVisualEvidenceBundleSchema.parse({
-          domain: "media",
+          domain: "video",
           projectId,
           evidenceImages: defaultImages,
           qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : defaultQcPassed,
@@ -632,8 +651,10 @@ export function createRenderAndQcHandlers(
             ? args.styleSkills.filter((s): s is string => typeof s === "string")
             : undefined,
           dryRun: args.dryRun === true,
+          signal,
         });
         signal?.throwIfAborted();
+        ensureReviewJobRunning?.();
         const report = reviewResult.mode === "executed" ? reviewResult.report : undefined;
         const roleProvenance = report
           ? defaultBrainGatePort.evaluateRoleDispatchGate({
@@ -652,37 +673,24 @@ export function createRenderAndQcHandlers(
           : undefined;
         let savedVisualReview: ReturnType<typeof workspace.saveVisualReview> | undefined;
         if (args.autoSubmit !== false && report?.multimodalVerified) {
-          const rpt = report;
-          const mappedCategory = (cat: string) =>
-            cat === "layout" ||
-            cat === "legibility" ||
-            cat === "timing" ||
-            cat === "brand" ||
-            cat === "content"
-              ? cat
-              : "other";
           const existingMaxRound = workspace
             .listVisualReviews(projectId)
             .reduce((max, item) => Math.max(max, item.round), 0);
-          const mediaReview = VisualReviewReportSchema.parse({
-            reviewId: rpt.reviewId,
-            projectId,
-            round: Math.max(rpt.round, existingMaxRound + 1),
-            reviewerExecutor: rpt.reviewerExecutor,
-            contentHash: workspace.computeLiveContentHash(projectId),
-            verdict: rpt.verdict,
-            ...(rpt.aestheticScorecard ? { aestheticScorecard: rpt.aestheticScorecard } : {}),
-            summary: rpt.summary.slice(0, 2000),
-            issues: rpt.issues.map((iss) => ({
-              shotId: iss.targetId || "project",
-              severity: iss.severity,
-              category: mappedCategory(iss.category),
-              message: iss.message.slice(0, 2000),
-              suggestedFix: iss.suggestedFix.slice(0, 2000),
-            })),
-            affectedShotIds: rpt.affectedTargetIds,
-            createdAt: rpt.createdAt,
-          });
+          const mediaReview = VisualReviewReportSchema.parse(
+            normalizeVisualReviewPayload(
+              {
+                ...report,
+                projectId,
+                round: Math.max(report.round, existingMaxRound + 1),
+                rawRunId: report.reviewId,
+              },
+              {
+                projectId,
+                round: existingMaxRound + 1,
+                contentHash: workspace.computeLiveContentHash(projectId),
+              },
+            ),
+          );
           savedVisualReview = workspace.saveVisualReview(projectId, mediaReview);
         }
         if (roleProvenance) {

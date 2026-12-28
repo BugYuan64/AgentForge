@@ -27,7 +27,9 @@ import {
   searchResourceLibrary,
 } from "../../domains/video/src/shared/resourceLibrary.js";
 import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
+import { PluginRegistryConfigSchema } from "../../platform/contracts/pluginRegistry.js";
 import { createStandaloneWorkerMcpServer } from "../../platform/mcp/workerCli.js";
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
 
 const tempRoot = fs.realpathSync(os.tmpdir());
 const tempDirs: string[] = [];
@@ -63,9 +65,9 @@ afterEach(() => {
 
 function registryFixture() {
   const root = makeTempRoot();
-  const configPath = path.join(root, "plugins.json");
-  const localPath = path.join(root, "plugins.local.json");
-  const config = {
+  const configPath = path.join(root, "resources/registry/agentforge.resources.json");
+  const localPath = path.join(path.dirname(configPath), "agentforge.resources.local.json");
+  const config = PluginRegistryConfigSchema.parse({
     mediaTools: [
       { id: "ffmpeg", name: "Fixture FFmpeg", category: "media_processor", enabled: false },
       { id: "ffprobe", name: "Fixture FFprobe", category: "media_probe", enabled: false },
@@ -75,13 +77,10 @@ function registryFixture() {
       { id: "legacy", name: "Legacy", path: "skills/legacy/SKILL.md" },
     ],
     assetPacks: buildDefaultAssetPacks(),
-    workers: {
-      enabled: false,
-      notes: "Base worker notes",
-      executors: { base: { kind: "deterministic_local", enabled: true } },
-    },
-  };
-  writeJson(configPath, config);
+    executors: { base: { kind: "deterministic_local", enabled: true } },
+    roles: { workers: { enabled: false, notes: "Base worker notes" } },
+  });
+  writeJson(configPath, pluginRegistryToUnifiedResources(config));
   return { root, configPath, localPath, baseBytes: fs.readFileSync(configPath) };
 }
 
@@ -96,23 +95,19 @@ describe("local plugin registry overrides", () => {
     });
 
     const override = {
-      mediaTools: [
-        { id: "ffmpeg", command: "fixture-ffmpeg" },
+      schemaVersion: 5,
+      resources: [
+        { id: "ffmpeg", binding: { command: "fixture-ffmpeg" } },
         { id: "ffprobe", $remove: true },
-      ],
-      skills: [
-        { id: "platform", enabled: false },
-        { id: "legacy", $remove: true },
-        { id: "local-skill", name: "Local skill", path: "skills/local/SKILL.md" },
-      ],
-      assetPacks: [
-        { id: "builtin-production-presets", priority: 175 },
+        { id: "builtin-production-presets", config: { priority: 175 } },
         { id: "builtin-library-top40", $remove: true },
       ],
-      workers: {
-        enabled: true,
-        executors: { local: { kind: "deterministic_local", enabled: true } },
-      },
+      skills: [
+        { id: "platform", name: "Platform", path: "skills/platform/SKILL.md", enabled: false },
+        { id: "local-skill", name: "Local skill", path: "skills/local/SKILL.md" },
+      ],
+      executors: { local: { kind: "deterministic_local", enabled: true } },
+      roles: { workers: { enabled: true, notes: "Base worker notes" } },
     };
     writeJson(localPath, override);
     const merged = loadOrCreatePluginRegistry(root, configPath);
@@ -159,10 +154,11 @@ describe("local plugin registry overrides", () => {
     });
 
     writeJson(localPath, {
-      mediaTools: [{ id: "ffmpeg", apiKeyEnv: "sk-fixture-fake-value-00000000" }],
+      schemaVersion: 5,
+      resources: [{ id: "ffmpeg", config: { apiKeyEnv: "sk-fixture-fake-value-00000000" } }],
     });
     expect(() => loadOrCreatePluginRegistry(root, configPath)).toThrow(
-      /Refusing plaintext secret in 'mediaTools\.ffmpeg\.apiKeyEnv'/,
+      /Refusing plaintext secret in 'unifiedResources\.local\.resources\.ffmpeg\.config\.apiKeyEnv'/,
     );
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
   });
@@ -177,10 +173,11 @@ describe("local plugin registry overrides", () => {
       { target: "local" },
     );
     expect(created).toMatchObject({ hasLocalOverride: true, effectiveWritePath: localPath });
-    expect(JSON.parse(fs.readFileSync(localPath, "utf8"))).toMatchObject({
-      mergeStrategy: "replace",
-      mediaTools: [],
-    });
+    const savedOverride = JSON.parse(fs.readFileSync(localPath, "utf8"));
+    expect(savedOverride).toMatchObject({ schemaVersion: 5, mergeStrategy: "replace" });
+    expect(savedOverride.resources).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: "ffmpeg" })]),
+    );
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
 
     savePluginRegistry(root, configPath, { ...created.config, skills: [] }, { target: "auto" });
@@ -289,8 +286,11 @@ function assetPackFixture() {
     priority: 300,
   };
   const assetPacks = [...buildDefaultAssetPacks(), multiPack, priorityPack];
-  const configPath = path.join(root, "plugins.json");
-  writeJson(configPath, { assetPacks });
+  const configPath = path.join(root, "resources/registry/agentforge.resources.json");
+  writeJson(
+    configPath,
+    pluginRegistryToUnifiedResources(PluginRegistryConfigSchema.parse({ assetPacks })),
+  );
   return { root, configPath, multiPack, priorityPack, preview, priorityModel, glb };
 }
 
@@ -439,7 +439,9 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
   it("exposes MCP instructions, videocreator://skills, videocreator://asset-packs, and media_catalog(read_skill)", async () => {
     const dataRoot = makeTempRoot();
     const pluginsDir = makeTempRoot();
-    const pluginsConfigPath = path.join(pluginsDir, "plugins.json");
+    const registryPath = "resources/registry/agentforge.resources.json";
+    const pluginsConfigPath = path.join(pluginsDir, registryPath);
+    writeFixture(pluginsConfigPath, fs.readFileSync(path.join(repoRoot, registryPath)));
     const conn = await connectMediaMcp({
       dataRoot,
       repoRoot,
@@ -586,7 +588,7 @@ describe("MCP self-description, skill discovery & repo portability hygiene", () 
       "domains/game/skills/styles",
     ];
     const trackedFiles = [
-      path.join(repoRoot, "agentforge.plugins.json"),
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
       path.join(repoRoot, ".env.example"),
       ...skillRoots.flatMap((rel) => {
         const dir = path.join(repoRoot, rel);

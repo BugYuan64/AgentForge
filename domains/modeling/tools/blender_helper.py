@@ -20,6 +20,9 @@ Commands:
              [--samples 8] [--engine EEVEE|CYCLES] [--device auto|gpu|cpu]
              [--shadow-pool-size 512] [--shadow-resolution-scale 0.75]
                                                       Execute a custom bpy scene script and render smoke/full frames
+  render-sequence (--blend <scene.blend> | --script <scene.py>) --out-dir <dir>
+             [--frame-start 1] [--frame-end 100] [--step 1] [--resume]
+                                                      Render a resumable PNG sequence from an authored scene
 """
 import argparse
 import json
@@ -28,9 +31,53 @@ import os
 import re
 import runpy
 import sys
+import tempfile
+from datetime import datetime, timezone
 
 import bpy
 from mathutils import Vector
+
+
+def _build_gltf_export_kwargs(
+    filepath, *, draco=False, export_apply=True, export_extras=True,
+    image_format="", image_quality=92, export_animations=True,
+):
+    try:
+        supported = {prop.identifier for prop in bpy.ops.export_scene.gltf.get_rna_type().properties}
+    except Exception:
+        supported = set()
+    kwargs = {
+        "filepath": filepath,
+        "export_format": "GLB",
+        "export_texcoords": True,
+        "export_normals": True,
+        "export_materials": "EXPORT",
+        "export_extras": export_extras,
+        "export_apply": export_apply,
+        "export_animations": export_animations,
+    }
+    if "export_vertex_color" in supported:
+        kwargs["export_vertex_color"] = "ACTIVE"
+    if "export_all_vertex_colors" in supported:
+        kwargs["export_all_vertex_colors"] = True
+    if image_format:
+        if "export_image_format" in supported:
+            kwargs["export_image_format"] = image_format
+        if "export_image_quality" in supported:
+            kwargs["export_image_quality"] = max(1, min(100, int(image_quality)))
+    if draco:
+        kwargs["export_draco_mesh_compression_enable"] = bool(draco)
+    return kwargs
+
+
+def _is_valid_completed_png(filepath, min_bytes=10240):
+    try:
+        if not os.path.isfile(filepath) or os.path.getsize(filepath) < min_bytes:
+            return False
+        with open(filepath, "rb") as png:
+            return png.read(8) == b"\x89PNG\r\n\x1a\n"
+    except OSError:
+        return False
 
 
 def _resolve_enum_item(rna_prop, candidates):
@@ -278,6 +325,26 @@ def setup_compositor_glare(
     }
 
 
+def _add_gltf_image_args(parser):
+    parser.add_argument("--glb-image-format", choices=["", "AUTO", "JPEG", "WEBP"], default="")
+    parser.add_argument("--glb-image-quality", type=int, default=92)
+
+
+def _add_scene_render_args(parser):
+    parser.add_argument("--width", type=int, default=0)
+    parser.add_argument("--height", type=int, default=0)
+    parser.add_argument("--samples", type=int, default=0)
+    parser.add_argument("--engine", choices=["", "EEVEE", "CYCLES"], default="")
+    parser.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto")
+    parser.add_argument("--shadow-pool-size", default="512")
+    parser.add_argument("--shadow-resolution-scale", type=float, default=0.75)
+    parser.add_argument("--bloom", action="store_true")
+    parser.add_argument("--hdri", default="")
+    parser.add_argument("--transparent", action="store_true")
+    parser.add_argument("--rigs-dir", default="")
+    parser.add_argument("--resume", action="store_true")
+
+
 def parse_args():
     argv = sys.argv
     if "--" in argv:
@@ -296,6 +363,7 @@ def parse_args():
     p_conv.add_argument("--output", required=True)
     p_conv.add_argument("--center", action="store_true")
     p_conv.add_argument("--draco", action="store_true")
+    _add_gltf_image_args(p_conv)
 
     p_ren = sub.add_parser("render")
     p_ren.add_argument("--input", required=True)
@@ -337,21 +405,25 @@ def parse_args():
     p_run.add_argument("--script", required=True)
     p_run.add_argument("--out-dir", required=True)
     p_run.add_argument("--frames", default="")
-    p_run.add_argument("--width", type=int, default=0)
-    p_run.add_argument("--height", type=int, default=0)
-    p_run.add_argument("--samples", type=int, default=0)
-    p_run.add_argument("--engine", choices=["", "EEVEE", "CYCLES"], default="")
-    p_run.add_argument("--device", choices=["auto", "gpu", "cpu"], default="auto")
-    p_run.add_argument("--shadow-pool-size", default="512")
-    p_run.add_argument("--shadow-resolution-scale", type=float, default=0.75)
-    p_run.add_argument("--bloom", action="store_true")
-    p_run.add_argument("--hdri", default="")
-    p_run.add_argument("--transparent", action="store_true")
-    p_run.add_argument("--rigs-dir", default="")
+    _add_scene_render_args(p_run)
     p_run.add_argument("--cameras", default="")
     p_run.add_argument("--clay-pass", action="store_true")
     p_run.add_argument("--export-glb", default="")
+    p_run.add_argument("--export-parity", default="")
     p_run.add_argument("--save-blend", default="")
+    _add_gltf_image_args(p_run)
+
+    p_seq = sub.add_parser("render-sequence")
+    p_seq.add_argument("--blend", default="")
+    p_seq.add_argument("--script", default="")
+    p_seq.add_argument("--out-dir", required=True)
+    p_seq.add_argument("--frame-start", type=int, default=0)
+    p_seq.add_argument("--frame-end", type=int, default=0)
+    p_seq.add_argument("--step", type=int, default=1)
+    p_seq.add_argument("--adaptive-threshold", type=float, default=-1.0)
+    p_seq.add_argument("--max-bounces", type=int, default=0)
+    p_seq.add_argument("--persistent-data", action="store_true")
+    _add_scene_render_args(p_seq)
 
     return parser.parse_args(argv)
 
@@ -385,8 +457,11 @@ def load_input(input_path: str):
         raise ValueError(f"Unsupported 3D input extension: {ext}")
 
 
-def compute_mesh_bounds():
-    meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+def compute_mesh_bounds(meshes=None):
+    if meshes is None:
+        meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    else:
+        meshes = list(meshes)
     if not meshes:
         return Vector((0, 0, 0)), Vector((1, 1, 1)), 1.0
     xs, ys, zs = [], [], []
@@ -402,6 +477,320 @@ def compute_mesh_bounds():
     size = bmax - bmin
     radius = max(size.length * 0.5, 1e-4)
     return center, size, radius
+
+
+def _visible_meshes(scene):
+    return (
+        obj for obj in scene.objects
+        if obj.type == "MESH" and not obj.hide_render and obj.visible_get()
+    )
+
+
+def _world_mesh_vertices(obj, depsgraph):
+    evaluated = obj.evaluated_get(depsgraph)
+    return (evaluated.matrix_world @ vertex.co for vertex in evaluated.data.vertices)
+
+
+def compute_scene_min_z(scene):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    min_z = min(
+        (
+            point.z
+            for obj in _visible_meshes(scene)
+            if obj.display_type != "WIRE" and not obj.name.startswith("CyclesRain_")
+            for point in _world_mesh_vertices(obj, depsgraph)
+        ),
+        default=None,
+    )
+    return round(min_z, 6) if min_z is not None else None
+
+
+def detect_scene_perf_warnings(scene):
+    if scene.render.engine != "CYCLES":
+        return []
+
+    def has_volume_scatter(tree, seen):
+        if tree is None or tree in seen:
+            return False
+        seen.add(tree)
+        return any(
+            node.bl_idname == "ShaderNodeVolumeScatter" or node.type == "VOLUME_SCATTER"
+            or has_volume_scatter(getattr(node, "node_tree", None), seen)
+            for node in tree.nodes
+        )
+
+    warnings = []
+    if scene.world and has_volume_scatter(scene.world.node_tree, set()):
+        warnings.append("[CYCLES_VOLUME_SCATTER_PERF_RISK] World uses a Volume Scatter node.")
+    materials = dict.fromkeys(
+        slot.material for obj in _visible_meshes(scene) for slot in obj.material_slots
+        if slot.material is not None
+    )
+    for material in materials:
+        if has_volume_scatter(material.node_tree, set()):
+            warnings.append(
+                f"[CYCLES_VOLUME_SCATTER_PERF_RISK] Material {material.name!r} uses a Volume Scatter node."
+            )
+    return warnings
+
+
+def _upstream_shader_node(socket, node_type):
+    pending = [link.from_node for link in socket.links]
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if node.bl_idname == node_type:
+            return node
+        if node in seen:
+            continue
+        seen.add(node)
+        pending.extend(link.from_node for input_socket in node.inputs for link in input_socket.links)
+    return None
+
+
+def _parity_world(world):
+    settings = {"hdriPath": None, "strength": 1.0, "rotationDegZ": 0.0,
+                "hdriRotationRad": 0.0, "backgroundRotationY": 0.0}
+    if world is None or world.node_tree is None:
+        return settings
+    nodes = world.node_tree.nodes
+    output = next((node for node in nodes if node.type == "OUTPUT_WORLD" and node.is_active_output), None)
+    background = (
+        _upstream_shader_node(output.inputs["Surface"], "ShaderNodeBackground")
+        if output else next((node for node in nodes if node.type == "BACKGROUND"), None)
+    )
+    if background is None:
+        return settings
+    settings["strength"] = float(background.inputs["Strength"].default_value)
+    environment = _upstream_shader_node(background.inputs["Color"], "ShaderNodeTexEnvironment")
+    if environment is not None:
+        if environment.image and environment.image.filepath:
+            settings["hdriPath"] = bpy.path.abspath(environment.image.filepath, library=environment.image.library)
+        mapping = _upstream_shader_node(environment.inputs["Vector"], "ShaderNodeMapping")
+        if mapping is not None:
+            rotation = float(mapping.inputs["Rotation"].default_value[2])
+            settings["rotationDegZ"] = math.degrees(rotation)
+            # Blender rotates the lookup direction. Three rotates the environment itself.
+            settings["hdriRotationRad"] = settings["backgroundRotationY"] = -rotation
+    return settings
+
+
+def _to_three(vector):
+    return [round(vector.x, 5), round(vector.z, 5), round(-vector.y, 5)]
+
+
+def _parity_color_hex(color, fallback):
+    if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        return color.lower()
+    try:
+        channels = [float(color[index]) for index in range(3)]
+    except (TypeError, ValueError, IndexError, KeyError):
+        return fallback
+    if not all(math.isfinite(channel) for channel in channels):
+        return fallback
+    # Blender light and world colors are linear. Three.js reads hex colors as sRGB.
+    rgb = [min(1.0, max(0.0, channel)) for channel in channels]
+    srgb = [12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in rgb]
+    return "#" + "".join(f"{round(255 * c):02x}" for c in srgb)
+
+
+def _parity_key_light(scene, depsgraph):
+    lights = [obj.evaluated_get(depsgraph) for obj in scene.objects
+              if obj.type == "LIGHT" and not obj.hide_render and obj.visible_get()]
+    key = max((obj for obj in lights if obj.data.type in {"SUN", "AREA", "SPOT"} and obj.data.energy > 0),
+              key=lambda obj: (obj.data.type == "SUN", obj.data.energy), default=None)
+    if key is None:
+        return None
+    # The light emits along local -Z, so local +Z points toward the source.
+    toward_light = (key.matrix_world.to_quaternion() @ Vector((0, 0, 1))).normalized()
+    _, _, radius = compute_mesh_bounds(_visible_meshes(scene))
+    return {
+        "name": key.name,
+        "type": "directional",
+        "directionThree": _to_three(toward_light),
+        "positionThree": _to_three(key.matrix_world.translation),
+        "colorHex": _parity_color_hex(key.data.color, "#fff1e0"),
+        "intensity": min(8.0, max(0.5, float(key.data.energy))),
+        "castShadow": True,
+        "shadowMapSize": 2048,
+        "shadowExtent": min(45.0, max(4.0, radius)),
+        "shadowBias": -0.0002,
+        "shadowNormalBias": 0.02,
+    }
+
+
+def _parity_atmosphere(scene):
+    color = scene.get("agentforge_fog_color")
+    density = scene.get("agentforge_fog_density")
+    mist = scene.world.mist_settings if scene.world else None
+    uses_mist = mist is not None and any(layer.use_pass_mist for layer in scene.view_layers)
+    if color is None and density is None and not uses_mist:
+        return None
+    if not isinstance(density, (int, float)) or not math.isfinite(density):
+        density = 1.0 / max(1.0, mist.start + mist.depth) if uses_mist else 0.008
+    return {
+        "fogType": "exp2",
+        "colorHex": _parity_color_hex(color, "#c8d6df"),
+        "density": min(1.0, max(0.0, float(density))),
+    }
+
+
+def _parity_indirect_lighting(scene):
+    lightmap_path = scene.get("agentforge_lightmap_path")
+    intensity = scene.get("agentforge_lightmap_intensity")
+    lightmap_path = lightmap_path if isinstance(lightmap_path, str) and lightmap_path.strip() else None
+    has_lightmap = bool(lightmap_path) or intensity is not None
+    meshes = list(_visible_meshes(scene))
+    has_second_uv = any(len(obj.data.uv_layers) > 1 or obj.data.uv_layers.get("TEXCOORD_1")
+                        for obj in meshes)
+    materials = dict.fromkeys(slot.material for obj in meshes for slot in obj.material_slots if slot.material)
+    has_baked_ao = any(
+        node.type == "TEX_IMAGE" and node.image and re.search(
+            r"(?:^|[^a-z])(?:ao|occlusion|ambient[ _-]*occlusion)(?:[^a-z]|$)",
+            f"{node.label} {node.image.name}", re.IGNORECASE,
+        )
+        for material in materials if material.node_tree for node in material.node_tree.nodes
+    )
+    if not (has_lightmap or has_second_uv or has_baked_ao):
+        return None
+    if not isinstance(intensity, (int, float)) or not math.isfinite(intensity):
+        intensity = 1.0
+    result = {
+        "mode": "light_map" if has_lightmap else "ao_map",
+        "uvChannel": 1,
+        "intensity": min(4.0, max(0.0, float(intensity))),
+    }
+    if lightmap_path:
+        result["path"] = bpy.path.abspath(lightmap_path) if lightmap_path.startswith("//") else lightmap_path
+    return result
+
+
+def _parity_camera_pose(cam, aspect):
+    pos = cam.matrix_world.translation
+    tracked = next((constraint.target for constraint in cam.constraints
+                    if constraint.type == "TRACK_TO" and constraint.target is not None), None)
+    if tracked is not None:
+        target = tracked.matrix_world.translation
+    else:
+        forward = cam.matrix_world.to_quaternion() @ Vector((0, 0, -1))
+        target = pos + forward * max(1.0, float(cam.data.dof.focus_distance or 5.0))
+    sensor_h = cam.data.sensor_height if cam.data.sensor_fit == "VERTICAL" else cam.data.sensor_width / aspect
+    vfov = math.degrees(2.0 * math.atan(sensor_h / max(1e-4, 2.0 * cam.data.lens)))
+    return pos, target, round(vfov, 4)
+
+
+def export_parity_manifest(scene, parity_path):
+    render = scene.render
+    width, height = int(render.resolution_x), int(render.resolution_y)
+    aspect = max(1e-4, width / max(1, height))
+    fps = render.fps / max(1e-6, render.fps_base)
+    start, end = int(scene.frame_start), int(scene.frame_end)
+    active_camera = scene.camera
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    cameras = []
+    for obj in scene.objects:
+        if obj.type != "CAMERA":
+            continue
+        cam = obj.evaluated_get(depsgraph)
+        pos, target, vfov = _parity_camera_pose(cam, aspect)
+        cameras.append({
+            "name": obj.name,
+            "active": obj == active_camera,
+            "lensMm": float(cam.data.lens),
+            "sensorWidthMm": float(cam.data.sensor_width),
+            "vFovDeg": vfov,
+            "clipStart": float(cam.data.clip_start),
+            "clipEnd": float(cam.data.clip_end),
+            "positionBlender": [round(value, 5) for value in pos],
+            "positionThree": _to_three(pos),
+            "targetThree": _to_three(target),
+        })
+
+    reflectors = []
+    for obj in _visible_meshes(scene):
+        if not obj.get("planar_reflector"):
+            continue
+        points = list(_world_mesh_vertices(obj, depsgraph))
+        if not points:
+            continue
+        reflector = {
+            "meshName": obj.name,
+            "elevationThreeY": round(sum(point.z for point in points) / len(points), 5),
+            "boundsThree": {
+                "minX": round(min(point.x for point in points), 5),
+                "maxX": round(max(point.x for point in points), 5),
+                "minZ": round(min(-point.y for point in points), 5),
+                "maxZ": round(max(-point.y for point in points), 5),
+            },
+            "hasVertexColorMask": bool(len(obj.data.color_attributes)),
+        }
+        ripple_speed = obj.get("ripple_speed_mps")
+        if isinstance(ripple_speed, (int, float)) and math.isfinite(ripple_speed):
+            reflector["rippleSpeedMps"] = float(ripple_speed)
+        reflectors.append(reflector)
+
+    if active_camera is not None and end > start:
+        trajectory = []
+        original_frame, original_subframe = scene.frame_current, scene.frame_subframe
+        intervals = min(9, end - start)
+        try:
+            for index in range(intervals + 1):
+                frame = start + round((end - start) * index / intervals)
+                scene.frame_set(frame)
+                cam = active_camera.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                pos, target, vfov = _parity_camera_pose(cam, aspect)
+                trajectory.append({
+                    "frame": frame,
+                    "timeSec": round((frame - start) / fps, 6),
+                    "pos": _to_three(pos),
+                    "target": _to_three(target),
+                    "vFovDeg": vfov,
+                })
+        finally:
+            scene.frame_set(original_frame, subframe=original_subframe)
+            scene.camera = active_camera
+        next(camera for camera in cameras if camera["active"])["trajectoryThree"] = trajectory
+
+    hud_mode = scene.get("agentforge_hud_mode", "clean_gallery")
+    if hud_mode not in ("clean_gallery", "minimal_controls", "debug_telemetry"):
+        hud_mode = "clean_gallery"
+    manifest = {
+        "schemaVersion": "agentforge.modeling.parity.v1",
+        "exportedAt": datetime.now(timezone.utc).isoformat(),
+        "blenderVersion": bpy.app.version_string,
+        "upAxis": "Z",
+        "resolution": {"width": width, "height": height},
+        "fps": round(fps, 3),
+        "frameRange": {"start": start, "end": end},
+        "viewSettings": {
+            "viewTransform": str(scene.view_settings.view_transform),
+            "look": str(scene.view_settings.look),
+            "exposure": round(float(scene.view_settings.exposure), 4),
+        },
+        "world": _parity_world(scene.world),
+        "cameras": cameras,
+        "planarReflectors": reflectors,
+        "hudMode": hud_mode,
+    }
+    for name, value in (
+        ("keyLight", _parity_key_light(scene, bpy.context.evaluated_depsgraph_get())),
+        ("atmosphere", _parity_atmosphere(scene)),
+        ("indirectLighting", _parity_indirect_lighting(scene)),
+    ):
+        if value is not None:
+            manifest[name] = value
+    directory = os.path.dirname(os.path.abspath(parity_path))
+    os.makedirs(directory, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as output:
+            temporary_path = output.name
+            json.dump(manifest, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+        os.replace(temporary_path, parity_path)
+    finally:
+        if temporary_path is not None and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
 
 
 def setup_world_and_lights(hdri_path: str, center: Vector, radius: float):
@@ -540,7 +929,8 @@ def position_camera(cam_obj, center: Vector, radius: float, az_deg: float, el_de
 
 def cmd_info(args):
     load_input(args.input)
-    meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    scene = bpy.context.scene
+    meshes = [o for o in scene.objects if o.type == "MESH"]
     center, size, radius = compute_mesh_bounds()
     verts = sum(len(o.data.vertices) for o in meshes)
     faces = sum(len(o.data.polygons) for o in meshes)
@@ -559,6 +949,9 @@ def cmd_info(args):
         "boundsSize": [round(v, 4) for v in size],
         "boundingRadius": round(radius, 4),
     }
+    min_z = compute_scene_min_z(scene)
+    if min_z is not None:
+        payload["minZ"] = min_z
     print("VIDEOCREATOR_BLENDER_JSON:" + json.dumps(payload, ensure_ascii=False))
 
 
@@ -571,15 +964,16 @@ def cmd_convert(args):
                 obj.location -= center
     out_path = os.path.abspath(args.output)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    bpy.ops.export_scene.gltf(
-        filepath=out_path,
-        export_format="GLB",
-        export_texcoords=True,
-        export_normals=True,
-        export_materials="EXPORT",
-        export_animations=True,
-        export_draco_mesh_compression_enable=bool(args.draco),
+    export_kwargs = _build_gltf_export_kwargs(
+        out_path,
+        draco=args.draco,
+        export_apply=False,
+        export_extras=False,
+        image_format=args.glb_image_format,
+        image_quality=args.glb_image_quality,
     )
+    export_kwargs["export_draco_mesh_compression_enable"] = bool(args.draco)
+    bpy.ops.export_scene.gltf(**export_kwargs)
     print(
         "VIDEOCREATOR_BLENDER_JSON:"
         + json.dumps(
@@ -718,25 +1112,23 @@ def cmd_turntable(args):
     )
 
 
-def cmd_run_script(args):
-    script_path = os.path.abspath(args.script)
+def _load_scene_script(script_path, rigs_dir):
     if not os.path.isfile(script_path):
         raise FileNotFoundError(f"Scene script not found: {script_path}")
-    out_dir = os.path.abspath(args.out_dir)
-    os.makedirs(out_dir, exist_ok=True)
 
     clear_scene()
     helper_dir = os.path.dirname(os.path.abspath(__file__))
     script_dir = os.path.dirname(script_path)
-    rigs_dir = _resolve_blender_rigs_dir(getattr(args, "rigs_dir", ""))
+    rigs_dir = _resolve_blender_rigs_dir(rigs_dir)
     for candidate in (helper_dir, script_dir, rigs_dir):
         if os.path.isdir(candidate) and candidate not in sys.path:
             sys.path.insert(0, candidate)
 
     runpy.run_path(script_path, run_name="__main__")
 
-    scene = bpy.context.scene
-    if getattr(args, "hdri", "") and os.path.isfile(args.hdri):
+
+def _configure_authored_render(scene, args, *, sequence=False):
+    if args.hdri and os.path.isfile(args.hdri):
         center, _, radius = compute_mesh_bounds()
         setup_world_and_lights(args.hdri, center, radius)
     if args.width > 0:
@@ -745,19 +1137,19 @@ def cmd_run_script(args):
         scene.render.resolution_y = args.height
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
-    if getattr(args, "transparent", False):
+    if args.transparent:
         scene.render.image_settings.color_mode = "RGBA"
         scene.render.film_transparent = True
 
     engine_details = {}
-    effective_engine = args.engine or ("CYCLES" if scene.render.engine == "CYCLES" else "EEVEE")
+    effective_engine = args.engine or scene.render.engine
     if effective_engine == "CYCLES":
         scene.render.engine = "CYCLES"
         engine_details["cyclesDevice"] = configure_cycles_device(scene, args.device)
         if args.samples > 0:
             scene.cycles.samples = max(4, args.samples)
         engine_details["denoisingEnabled"] = _try_enable_cycles_denoising(scene)
-    else:
+    elif not sequence or effective_engine in ("EEVEE", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
         eevee_samples = args.samples if args.samples > 0 else getattr(scene.eevee, "taa_render_samples", 16)
         engine_details["eevee"] = configure_eevee_safe_defaults(
             scene,
@@ -765,8 +1157,19 @@ def cmd_run_script(args):
             shadow_pool_size=args.shadow_pool_size,
             shadow_resolution_scale=args.shadow_resolution_scale,
         )
-    if getattr(args, "bloom", False):
+    if args.bloom:
         engine_details["compositor"] = setup_compositor_glare(scene)
+    return engine_details
+
+
+def cmd_run_script(args):
+    script_path = os.path.abspath(args.script)
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    _load_scene_script(script_path, args.rigs_dir)
+
+    scene = bpy.context.scene
+    engine_details = _configure_authored_render(scene, args)
 
     if not args.cameras and scene.camera is None:
         center, _, radius = compute_mesh_bounds()
@@ -816,6 +1219,8 @@ def cmd_run_script(args):
         if len({os.path.normcase(prefix) for prefix in prefixes}) != len(prefixes):
             raise ValueError("Selected camera names produce conflicting render filenames")
 
+    skipped_files = []
+
     def render_frames(pass_prefix):
         files = []
         for camera, camera_prefix in camera_views:
@@ -824,6 +1229,9 @@ def cmd_run_script(args):
                 if args.cameras:
                     scene.camera = camera
                 out_file = os.path.join(out_dir, f"{camera_prefix}{pass_prefix}frame-{frame_num:04d}.png")
+                if args.resume and _is_valid_completed_png(out_file):
+                    skipped_files.append(out_file)
+                    continue
                 scene.render.filepath = out_file
                 bpy.ops.render.render(write_still=True)
                 files.append(out_file)
@@ -857,10 +1265,17 @@ def cmd_run_script(args):
     if args.export_glb:
         abs_glb = os.path.abspath(args.export_glb)
         os.makedirs(os.path.dirname(abs_glb), exist_ok=True)
-        result = bpy.ops.export_scene.gltf(filepath=abs_glb, export_format="GLB", export_apply=True)
+        result = bpy.ops.export_scene.gltf(**_build_gltf_export_kwargs(
+            abs_glb, image_format=args.glb_image_format, image_quality=args.glb_image_quality,
+        ))
         if "FINISHED" not in result:
             raise RuntimeError(f"GLB export did not finish: {abs_glb}")
         exported_glb = abs_glb
+
+    exported_parity = ""
+    if args.export_parity:
+        exported_parity = os.path.abspath(args.export_parity)
+        export_parity_manifest(scene, exported_parity)
 
     saved_blend = ""
     if args.save_blend:
@@ -875,6 +1290,8 @@ def cmd_run_script(args):
             raise RuntimeError(f"Blend save did not finish: {abs_blend}")
         saved_blend = abs_blend
 
+    min_z = compute_scene_min_z(scene)
+    perf_warnings = detect_scene_perf_warnings(scene)
     print(
         "VIDEOCREATOR_BLENDER_JSON:"
         + json.dumps(
@@ -885,17 +1302,104 @@ def cmd_run_script(args):
                 "outDir": out_dir,
                 "frames": frame_numbers,
                 "renderedFiles": rendered_files,
+                **({"skippedFiles": skipped_files} if args.resume else {}),
                 **({"clayFiles": clay_files} if clay_files else {}),
                 **({"exportedGlb": exported_glb} if exported_glb else {}),
+                **({"exportedParity": exported_parity} if exported_parity else {}),
                 **({"savedBlend": saved_blend} if saved_blend else {}),
                 "width": scene.render.resolution_x,
                 "height": scene.render.resolution_y,
                 "engine": scene.render.engine,
                 "engineDetails": engine_details,
+                **({"minZ": min_z} if min_z is not None else {}),
+                **({"perfWarnings": perf_warnings} if perf_warnings else {}),
             },
             ensure_ascii=False,
         )
     )
+
+
+def cmd_render_sequence(args):
+    if bool(args.blend) == bool(args.script):
+        raise ValueError("Provide exactly one of --blend or --script")
+    if args.blend:
+        blend_path = os.path.abspath(args.blend)
+        if not os.path.isfile(blend_path):
+            raise FileNotFoundError(f"Blend file not found: {blend_path}")
+        result = bpy.ops.wm.open_mainfile(filepath=blend_path)
+        if "FINISHED" not in result:
+            raise RuntimeError(f"Blend load did not finish: {blend_path}")
+    else:
+        _load_scene_script(os.path.abspath(args.script), args.rigs_dir)
+
+    scene = bpy.context.scene
+    engine_details = _configure_authored_render(scene, args, sequence=True)
+    if scene.render.engine == "CYCLES":
+        cycles = scene.cycles
+        if args.adaptive_threshold >= 0:
+            cycles.use_adaptive_sampling = True
+            cycles.adaptive_threshold = args.adaptive_threshold
+        if args.max_bounces > 0:
+            cycles.max_bounces = args.max_bounces
+        if cycles.use_denoising:
+            if hasattr(cycles, "denoiser"):
+                cycles.denoiser = "OPENIMAGEDENOISE"
+            if hasattr(cycles, "denoising_input_passes"):
+                cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
+    if args.persistent_data and hasattr(scene.render, "use_persistent_data"):
+        scene.render.use_persistent_data = True
+
+    f_start = args.frame_start if args.frame_start > 0 else int(scene.frame_start)
+    f_end = args.frame_end if args.frame_end > 0 else max(f_start, int(scene.frame_end))
+    step = max(1, int(args.step))
+    if f_end < f_start:
+        raise ValueError(f"End frame {f_end} precedes start frame {f_start}")
+    frames = range(f_start, f_end + 1, step)
+
+    out_dir = os.path.abspath(args.out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    rendered_files = []
+    skipped_files = []
+    for completed, frame in enumerate(frames, start=1):
+        scene.frame_set(frame)
+        out_file = os.path.join(out_dir, f"frame-{frame:04d}.png")
+        if args.resume and _is_valid_completed_png(out_file):
+            skipped_files.append(out_file)
+        else:
+            scene.render.filepath = out_file
+            result = bpy.ops.render.render(write_still=True)
+            if "FINISHED" not in result or not _is_valid_completed_png(out_file, min_bytes=8):
+                raise RuntimeError(f"Frame render did not produce a PNG: {out_file}")
+            rendered_files.append(out_file)
+        if completed == 1 or completed % 10 == 0 or completed == len(frames):
+            print("VIDEOCREATOR_PROGRESS:" + json.dumps({
+                "frame": frame,
+                "completedFrames": completed,
+                "totalFrames": len(frames),
+                "renderedFrames": len(rendered_files),
+                "skippedFrames": len(skipped_files),
+            }), flush=True)
+
+    min_z = compute_scene_min_z(scene)
+    perf_warnings = detect_scene_perf_warnings(scene)
+    payload = {
+        "ok": True,
+        "blenderVersion": bpy.app.version_string,
+        "outDir": out_dir,
+        "frameStart": f_start,
+        "frameEnd": f_end,
+        "step": step,
+        "totalFrames": len(frames),
+        "renderedFiles": rendered_files,
+        "skippedFiles": skipped_files,
+        "width": scene.render.resolution_x,
+        "height": scene.render.resolution_y,
+        "engine": scene.render.engine,
+        "engineDetails": engine_details,
+        **({"minZ": min_z} if min_z is not None else {}),
+        **({"perfWarnings": perf_warnings} if perf_warnings else {}),
+    }
+    print("VIDEOCREATOR_BLENDER_JSON:" + json.dumps(payload, ensure_ascii=False), flush=True)
 
 
 def main():
@@ -910,6 +1414,8 @@ def main():
         cmd_turntable(args)
     elif args.command == "run-script":
         cmd_run_script(args)
+    elif args.command == "render-sequence":
+        cmd_render_sequence(args)
 
 
 if __name__ == "__main__":

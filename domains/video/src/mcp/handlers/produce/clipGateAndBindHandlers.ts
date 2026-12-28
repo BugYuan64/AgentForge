@@ -8,14 +8,40 @@ import {
 import { platformShortId, sha256FileStream } from "../../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../../platform/core/projectRoots.js";
 import { verifyClipFile } from "../../../shared/clipVerify.js";
+import { ShotSchema } from "../../../shared/contracts/index.js";
 import { VideoDomainWorkspaceHandler } from "../../../video-code/videoWorkspace.js";
 import { readCompiledShotPromptInfo } from "../../../video-diffusion/diffusionService.js";
 import { DiffusionJobLedger } from "../../../video-diffusion/jobLedger.js";
 import type { MediaToolOutcome } from "../context.js";
 import type { MediaProduceHandlerContext } from "./shared.js";
 
+export const BIND_CLIP_NESTED_PROP_KEYS = [
+  "trimStartSec",
+  "trimEndSec",
+  "playbackRate",
+  "muted",
+  "volume",
+  "subclips",
+] as const;
+
+export function assertNoMisplacedBindClipProps(args: Record<string, unknown>): void {
+  const misplaced = BIND_CLIP_NESTED_PROP_KEYS.filter(
+    (key) => Object.hasOwn(args, key) && args[key] !== undefined,
+  );
+  if (misplaced.length > 0) {
+    throw new Error(
+      misplaced
+        .map(
+          (key) =>
+            `bind_clip received top-level '${key}' which would be ignored. Pass it inside 'props' (e.g. props: { ${key}: ... }).`,
+        )
+        .join(" "),
+    );
+  }
+}
+
 export function createProduceClipGateAndBindHandlers(
-  ctx: MediaProduceHandlerContext,
+  ctx: Pick<MediaProduceHandlerContext, "repoRoot" | "dataRoot" | "workspace" | "videoAdapter">,
 ): Record<string, (projectId: string, args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
   const { repoRoot, dataRoot, workspace, videoAdapter } = ctx;
   return {
@@ -243,6 +269,7 @@ export function createProduceClipGateAndBindHandlers(
       return { data: { job: updated } };
     },
     bind_clip: async (projectId, args) => {
+      assertNoMisplacedBindClipProps(args);
       const registeredDir =
         projectId && workspace.projectExists(projectId)
           ? workspace.getProjectPaths(projectId).projectDir
@@ -459,10 +486,16 @@ export function createProduceClipGateAndBindHandlers(
           const applied = await handler.applyPatch(project, patch);
           if (!applied.ok) throw new Error(applied.conflict.message);
         }
+        const bindPatch = res.submission.patches.find(
+          (patch) => patch.patchKind === "attach_asset_and_upsert_shot_patch",
+        );
+        const shot = ShotSchema.parse(bindPatch?.payload.shot);
         return {
           data: {
             bound: true,
             shotId,
+            effectiveDurationInFrames: shot.durationInFrames,
+            effectiveProps: shot.props,
             ...(diffusionProvenance ? { diffusionProvenance } : {}),
             submission: res.submission,
           },

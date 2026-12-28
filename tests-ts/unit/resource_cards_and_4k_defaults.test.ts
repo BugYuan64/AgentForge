@@ -95,23 +95,17 @@ describe("Muse default, 1K/2K/4K resolution tables, 4K Remotion, diffusion anti-
     expect(codex?.maxLongEdge).toBe(3840);
     expect(codex?.resolutionProfiles).toEqual(SUNBURST_26_PROFILES);
 
-    // Verify root v3, v5, and domain slices all agree on muse-image default
-    const v3 = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"));
-    const v3Muse = v3.imageProviders.find((p: { id: string }) => p.id === "muse-image");
-    const v3Brain = v3.imageProviders.find(
-      (p: { id: string }) => p.id === "external-brain-image-gen",
-    );
-    expect(v3Muse.enabled).toBe(true);
-    expect(v3Muse.isDefault).toBe(true);
-    expect(v3Brain.isDefault).toBe(false);
-
+    // Verify the canonical registry and domain slices agree on the default provider.
     const v5 = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     );
     const v5Muse = v5.resources.find((r: { id: string }) => r.id === "muse-image");
+    const v5Brain = v5.resources.find((r: { id: string }) => r.id === "external-brain-image-gen");
+    expect(v5.schemaVersion).toBe(5);
     expect(v5Muse.enabled).toBe(true);
     expect(v5Muse.isDefault).toBe(true);
     expect(v5Muse.tags).not.toContain("governance:opt_in_disabled");
+    expect(v5Brain.isDefault ?? false).toBe(false);
 
     for (const rel of ["domains/image/image.plugins.json", "domains/video/video.plugins.json"]) {
       const slice = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, rel), "utf8"));

@@ -7,8 +7,8 @@ import {
 } from "./pluginRegistry.js";
 
 /**
- * Pure, browser-safe executor runtime Zod schemas shared between `platform/workers/`
- * and Remotion-sandboxed contracts (strictly zero `node:*` imports).
+ * Pure, browser-safe executor runtime Zod schemas shared by `platform/executors/`,
+ * `platform/roles/`, and Remotion-sandboxed contracts (strictly zero `node:*` imports).
  */
 
 export type ExecutorKind = ExtensibleExecutorKind;

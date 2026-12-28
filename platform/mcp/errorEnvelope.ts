@@ -9,7 +9,7 @@ import {
 import { ResourceEnableApprovalError } from "../contracts/pluginRegistry.js";
 import { WorkflowNodeEnableApprovalError } from "../contracts/workflowNode.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
-import { ExpertSlotConcurrencyError } from "../workers/roleSlots.js";
+import { ExpertSlotConcurrencyError } from "../roles/shared/singleInstanceLock.js";
 import { PlatformScopeError } from "./policy.js";
 
 const STRUCTURED_PROVIDER_ERROR_CODES = new Set([

@@ -30,6 +30,18 @@ import {
 import { platformShortId, sha256FileStream } from "../../../../../../platform/core/hash.js";
 import { computeFullJitterBackoffMs } from "../../../../../../platform/core/httpResilience.js";
 import { resolveDomainOutputRoot } from "../../../../../../platform/core/projectRoots.js";
+import {
+  acquireSharedProviderSlot,
+  classifyProviderNodeFailure,
+  getSharedProviderInFlight,
+  isSharedProviderDegraded,
+  isUpstreamMissingJobError,
+  markSharedProviderDegraded,
+  markSharedProviderHealthy,
+  type ProviderPoolNode,
+  ProviderPoolTracker,
+  selectLeastUtilizedProvider,
+} from "../../../../../../platform/core/providerPool.js";
 import { PersistedWorkerJobManager } from "../../../../../../platform/roles/shared/asyncJobs.js";
 import { verifyClipFile } from "../../../shared/clipVerify.js";
 import {
@@ -69,7 +81,11 @@ import {
   stageDiffusionReferences,
   tryWritebackDiffusionDefaults,
 } from "../../../video-diffusion/diffusionService.js";
-import { DiffusionJobLedger, type DiffusionJobRecord } from "../../../video-diffusion/jobLedger.js";
+import {
+  DiffusionJobLedger,
+  type DiffusionJobRecord,
+  isDiffusionJobCacheEligible,
+} from "../../../video-diffusion/jobLedger.js";
 import {
   classifyVideoProviderFailure,
   defaultVideoGenProviderRegistry,
@@ -85,6 +101,7 @@ const RESOLUTION_HEIGHT: Record<VideoResolution, number> = {
   "1080p": 1080,
   "4k": 2160,
 };
+const STALE_ORPHAN_MS = 120_000;
 
 type QualityVerifySummary = NonNullable<DiffusionJobRecord["verifySummary"]> & {
   resolutionDowngraded?: boolean;
@@ -121,6 +138,8 @@ function isDiffusionInFlight(data: DiffusionRunData): boolean {
       status === "running")
   );
 }
+
+export { isUpstreamMissingJobError };
 
 type DiffusionRunState = {
   attempts: number;
@@ -206,6 +225,7 @@ export function updateDiffusionCompletionEvidence(
   evidence: Pick<
     DiffusionJobRecord,
     | "generationFinishedAt"
+    | "cacheEligible"
     | "verifySummary"
     | "verifiedAt"
     | "visualReviewRef"
@@ -893,6 +913,7 @@ export function createProduceDiffusionRunHandlers(
             {
               verifySummary: summary,
               verifiedAt: summary.checkedAt,
+              ...(!summary.passed || summary.resolutionDowngraded ? { cacheEligible: false } : {}),
             },
             ignoredFirstFrame,
           ),
@@ -974,14 +995,10 @@ export function createProduceDiffusionRunHandlers(
             : job;
         return { job: nextJob, clipCritic };
       };
-      if (args.skipCache !== true && !runState.resume) {
+      if (args.skipCache !== true && args.forceResubmit !== true && !runState.resume) {
         const cached = ledger.findCachedCompleted(cacheKey);
-        if (
-          cached?.outputPath &&
-          (cached.stage === "final" ||
-            maxQualityRetriesFor(args) > 0 ||
-            cached.verifySummary?.passed !== false)
-        ) {
+        const cachedPath = cached?.outputPath;
+        if (cached && cachedPath && isDiffusionJobCacheEligible(cached)) {
           const shouldReverifyCache =
             args.skipVerify !== true &&
             (!cached.verifySummary ||
@@ -991,45 +1008,44 @@ export function createProduceDiffusionRunHandlers(
               args.requireSingleTake === true ||
               typeof args.expectedHeight === "number");
           const checked = shouldReverifyCache
-            ? await verifyCompletedClip(cached, cached.outputPath)
+            ? await verifyCompletedClip(cached, cachedPath)
             : {
                 job: cached,
                 lastVerifySummary: cached.verifySummary as QualityVerifySummary | undefined,
               };
-          return deferCandidateAcceptance(
-            {
-              data: {
-                cacheHit: true,
-                jobId: cached.jobId,
-                outputPath: cached.outputPath,
-                defaultsWriteback: {
-                  ok: true,
-                  providerId: cached.providerId,
-                  updatedFields: [],
-                  skippedFields: [],
-                  skippedReason: "cache_hit",
+          if (isDiffusionJobCacheEligible(checked.job)) {
+            return deferCandidateAcceptance(
+              {
+                data: {
+                  cacheHit: true,
+                  jobId: cached.jobId,
+                  outputPath: cachedPath,
+                  defaultsWriteback: {
+                    ok: true,
+                    providerId: cached.providerId,
+                    updatedFields: [],
+                    skippedFields: [],
+                    skippedReason: "cache_hit",
+                  },
+                  ...checked,
                 },
-                ...checked,
               },
-            },
-            () =>
-              checked.lastVerifySummary?.passed === false
-                ? {}
-                : registerAndBindDiffusionClip(
-                    projectId,
-                    registeredProjectDir,
-                    cached.outputPath,
-                    cached.jobId,
-                    cached.durationSec,
-                    args,
-                  ),
-          );
+              () =>
+                registerAndBindDiffusionClip(
+                  projectId,
+                  registeredProjectDir,
+                  cachedPath,
+                  cached.jobId,
+                  cached.durationSec,
+                  args,
+                ),
+            );
+          }
         }
       }
 
       {
         // Pass 1: Reap stale local orphans only after ruling out ambiguous remote submissions.
-        const STALE_ORPHAN_MS = 120_000;
         const resumeRecord = runState.resume && ledger.get(runState.resume.jobId);
         const activeMatches = runState.resume
           ? resumeRecord
@@ -1086,7 +1102,11 @@ export function createProduceDiffusionRunHandlers(
             };
           }
 
-          if (!runState.resume && (deferPolling || args.poll === false)) {
+          if (
+            !runState.resume &&
+            args.forceResubmit !== true &&
+            (deferPolling || args.poll === false)
+          ) {
             return {
               data: {
                 resumedInFlight: true,
@@ -1112,24 +1132,37 @@ export function createProduceDiffusionRunHandlers(
             existing.targetOutputPath ??
             path.join(outDir, `${existing.jobId}.mp4`);
           if (runState.resume || (existingProvider && existingMod?.pollStatus)) {
-            const queried =
-              runState.resume?.queried ??
-              (await existingMod!.pollStatus!(
-                existingProvider!,
-                existing.providerJobId,
-                process.env,
-                resumeTargetPath,
-                {
-                  noWatermark: effectiveNoWatermark === true || existing.noWatermark === true,
-                  signal,
-                  timeoutMs:
-                    Math.min(600, Math.max(1, optionalCount(pollTimeoutSecVal, 120))) * 1000,
-                  mode: existing.mode,
-                  hasFirstFrame:
-                    availableRefRoles.includes("first_frame") ||
-                    availableRefRoles.includes("subject_image"),
-                },
-              ));
+            let queried: VideoGenJobResult;
+            try {
+              queried =
+                runState.resume?.queried ??
+                (await existingMod!.pollStatus!(
+                  existingProvider!,
+                  existing.providerJobId,
+                  process.env,
+                  resumeTargetPath,
+                  {
+                    noWatermark: effectiveNoWatermark === true || existing.noWatermark === true,
+                    signal,
+                    timeoutMs:
+                      Math.min(600, Math.max(1, optionalCount(pollTimeoutSecVal, 120))) * 1000,
+                    mode: existing.mode,
+                    hasFirstFrame:
+                      availableRefRoles.includes("first_frame") ||
+                      availableRefRoles.includes("subject_image"),
+                  },
+                ));
+            } catch (error) {
+              signal.throwIfAborted();
+              if (!isUpstreamMissingJobError(error)) throw error;
+              const message = error instanceof Error ? error.message : String(error);
+              ledger.updateFromPoll(existing.jobId, {
+                status: "failed",
+                needsReconcile: false,
+                error: `Upstream job missing/expired (404): ${message}`,
+              });
+              continue;
+            }
             if (queried.serverIgnoredFirstFrame === true) {
               recordIgnoredFirstFrame(existing.providerId);
             }
@@ -1213,6 +1246,11 @@ export function createProduceDiffusionRunHandlers(
                   allowDowngradeDefault: args.allowDowngradeDefault === true,
                 });
                 finalJob = ledger.attachDefaultsWriteback(existing.jobId, wb);
+                if (finalJob.shotId && !clipBlocked && isDiffusionJobCacheEligible(finalJob)) {
+                  ledger.supersedeOlderActiveJobs(finalJob.shotId, finalJob.jobId, {
+                    minAgeMs: STALE_ORPHAN_MS,
+                  });
+                }
                 const resumedBound = clipBlocked
                   ? {}
                   : registerAndBindDiffusionClip(
@@ -1233,17 +1271,18 @@ export function createProduceDiffusionRunHandlers(
               });
             }
             if (queried.status === "failed") {
+              const needsReconcile = args.forceResubmit !== true && queried.needsReconcile === true;
               ledger.updateFromPoll(existing.jobId, {
                 status: "failed",
-                needsReconcile: queried.needsReconcile ?? false,
+                needsReconcile,
                 error: queried.logs ?? "Remote provider job failed during in-flight resume poll.",
               });
-              if (runState.resume || queried.needsReconcile) {
+              if (runState.resume || needsReconcile) {
                 throw new VideoGenExecutionError(queried.logs ?? "Remote diffusion job failed.", {
                   providerId: existing.providerId,
                   jobId: existing.providerJobId,
                   providerStatus: "failed",
-                  needsReconcile: queried.needsReconcile,
+                  needsReconcile,
                 });
               }
               continue;
@@ -1790,6 +1829,15 @@ export function createProduceDiffusionRunHandlers(
           allowDowngradeDefault: args.allowDowngradeDefault === true,
         });
         const completedRecord = ledger.attachDefaultsWriteback(internalJobId, defaultsWriteback);
+        if (
+          completedRecord.shotId &&
+          !clipBlocked &&
+          isDiffusionJobCacheEligible(completedRecord)
+        ) {
+          ledger.supersedeOlderActiveJobs(completedRecord.shotId, completedRecord.jobId, {
+            minAgeMs: STALE_ORPHAN_MS,
+          });
+        }
         const { asset: registeredAsset, linkedMode } = clipBlocked
           ? {}
           : registerAndBindDiffusionClip(
@@ -1928,8 +1976,117 @@ export function createProduceDiffusionRunHandlers(
     (projectId: string, args: Record<string, unknown>) => Promise<MediaToolOutcome>
   > = {
     diffusion_video: async (projectId, args) => {
-      const run = (signal?: AbortSignal) =>
-        withQualityRepair(projectId, args, createRunState(args, signal));
+      const run = async (signal?: AbortSignal): Promise<MediaToolOutcome> => {
+        const configuredProviders = readLegacyConfig().videoProviders;
+        const explicitProviderId =
+          typeof args.providerId === "string" && args.providerId.trim()
+            ? args.providerId.trim()
+            : undefined;
+        const preferredId =
+          explicitProviderId ?? readDiffusionDefaults(dataRoot).activeVideoProviderId;
+        const primary = preferredId
+          ? configuredProviders.find((entry) => entry.id === preferredId)
+          : configuredProviders.find((entry) => entry.enabled && !isToolDisabled(entry.id));
+        const poolMembers = primary?.failoverGroup
+          ? configuredProviders.filter(
+              (entry) =>
+                entry.enabled &&
+                !isToolDisabled(entry.id) &&
+                entry.failoverGroup === primary.failoverGroup,
+            )
+          : [];
+        const poolNodes: ProviderPoolNode[] = poolMembers.map((entry) => ({
+          id: entry.id,
+          maxConcurrency: entry.maxConcurrency ?? (entry.kind === "http_api" ? 2 : 8),
+          isDefault: entry.isDefault,
+          failoverGroup: entry.failoverGroup,
+        }));
+        const canPoolFailover = poolNodes.length > 1 && args.allowFallback !== false;
+        if (!canPoolFailover) {
+          return withQualityRepair(projectId, args, createRunState(args, signal));
+        }
+
+        const tracker = new ProviderPoolTracker(poolNodes);
+        const tried = new Set<string>();
+        let lastError: unknown;
+        while (tried.size < poolNodes.length) {
+          signal?.throwIfAborted();
+          const eligible = poolNodes.filter((n) => !tried.has(n.id));
+          let chosen: ProviderPoolNode | undefined;
+          if (tried.size === 0 && explicitProviderId) {
+            chosen = eligible.find((n) => n.id === explicitProviderId);
+          } else {
+            chosen =
+              selectLeastUtilizedProvider(eligible, {
+                getInFlight: (id) => getSharedProviderInFlight("video", id),
+                isDegraded: (id) => isSharedProviderDegraded("video", id).degraded,
+                requireCapacity: false,
+              }) ?? eligible[0];
+          }
+          if (!chosen) break;
+          tried.add(chosen.id);
+          const releaseSlot = acquireSharedProviderSlot("video", chosen.id);
+          tracker.recordAttempt(chosen.id);
+          const attemptArgs: Record<string, unknown> = {
+            ...args,
+            providerId: chosen.id,
+            ...(explicitProviderId && chosen.id !== explicitProviderId ? { model: undefined } : {}),
+            allowFallback: false,
+          };
+          try {
+            const outcome = await withQualityRepair(
+              projectId,
+              attemptArgs,
+              createRunState(attemptArgs, signal),
+            );
+            markSharedProviderHealthy("video", chosen.id);
+            tracker.recordSuccess(chosen.id);
+            if (!tracker.hasFailoverOrDegradation()) return outcome;
+            return {
+              ...outcome,
+              data: {
+                ...(outcome.data as Record<string, unknown>),
+                ...tracker.buildSummary(),
+              },
+            };
+          } catch (error) {
+            lastError = error;
+            if (signal?.aborted || error instanceof ResourceDisabledError) throw error;
+            const nodeFailure = classifyProviderNodeFailure(error);
+            const canRetryOnPeer = nodeFailure.isNodeFailure && !isAmbiguousDiffusionError(error);
+            if (nodeFailure.isNodeFailure) {
+              markSharedProviderDegraded(
+                "video",
+                chosen.id,
+                nodeFailure.reason,
+                nodeFailure.cooldownMs,
+              );
+            }
+            tracker.recordFailure(chosen.id, nodeFailure.reason, nodeFailure.isNodeFailure);
+            const remaining = poolNodes.filter((n) => !tried.has(n.id));
+            if (!canRetryOnPeer || remaining.length === 0) throw error;
+            const peer =
+              selectLeastUtilizedProvider(remaining, {
+                getInFlight: (id) => getSharedProviderInFlight("video", id),
+                isDegraded: (id) => isSharedProviderDegraded("video", id).degraded,
+                requireCapacity: false,
+              }) ?? remaining[0]!;
+            tracker.recordFailover({
+              itemKey:
+                typeof args.shotId === "string" && args.shotId.trim()
+                  ? args.shotId.trim()
+                  : "diffusion_video",
+              fromProviderId: chosen.id,
+              toProviderId: peer.id,
+              reason: nodeFailure.reason,
+              stage: "submit",
+            });
+          } finally {
+            releaseSlot();
+          }
+        }
+        throw lastError ?? new Error("All video providers in failoverGroup failed.");
+      };
       return args.async === true ? startAsync("diffusion_video", projectId, args, run) : run();
     },
 
@@ -1944,23 +2101,66 @@ export function createProduceDiffusionRunHandlers(
         projectId && workspace.projectExists(projectId)
           ? workspace.getProjectPaths(projectId).projectDir
           : undefined;
-      const requestedConcurrency = Math.max(
-        1,
-        Math.min(8, typeof args.concurrency === "number" ? Math.floor(args.concurrency) : 5),
-      );
       const configuredProviders = readLegacyConfig().videoProviders;
-      const targetProviderId =
+      const explicitProviderId =
         typeof args.providerId === "string" && args.providerId.trim()
           ? args.providerId.trim()
-          : readDiffusionDefaults(dataRoot).activeVideoProviderId;
+          : undefined;
+      const targetProviderId =
+        explicitProviderId ?? readDiffusionDefaults(dataRoot).activeVideoProviderId;
       const targetProvider = targetProviderId
         ? configuredProviders.find((entry) => entry.id === targetProviderId)
         : configuredProviders.find((entry) => entry.enabled && !isToolDisabled(entry.id));
-      const providerConcurrencyCap =
+      const failoverGroupMembers = targetProvider?.failoverGroup
+        ? configuredProviders.filter(
+            (entry) =>
+              entry.enabled &&
+              !isToolDisabled(entry.id) &&
+              entry.failoverGroup === targetProvider.failoverGroup,
+          )
+        : [];
+      const poolProviders =
+        failoverGroupMembers.length > 1 && (!explicitProviderId || args.allowFallback !== false)
+          ? failoverGroupMembers
+          : targetProvider
+            ? [targetProvider]
+            : [];
+      const poolNodes: ProviderPoolNode[] = poolProviders.map((entry) => ({
+        id: entry.id,
+        maxConcurrency: entry.maxConcurrency ?? (entry.kind === "http_api" ? 2 : 8),
+        isDefault: entry.isDefault,
+        failoverGroup: entry.failoverGroup,
+      }));
+      const useMultiProviderPool = poolNodes.length > 1;
+      const strictPrimaryId =
+        useMultiProviderPool && explicitProviderId ? targetProvider?.id : undefined;
+      const targetCap =
         targetProvider?.maxConcurrency ?? (targetProvider?.kind === "http_api" ? 2 : 8);
+      const totalPoolCap = useMultiProviderPool
+        ? poolNodes.reduce((sum, node) => sum + node.maxConcurrency, 0)
+        : targetCap;
+      const providerConcurrencyCap = strictPrimaryId ? targetCap : Math.max(1, totalPoolCap);
+      const defaultRequested = Math.min(32, providerConcurrencyCap || 5);
+      const requestedConcurrency = Math.max(
+        1,
+        Math.min(
+          32,
+          typeof args.concurrency === "number" ? Math.floor(args.concurrency) : defaultRequested,
+        ),
+      );
       const concurrency = Math.max(1, Math.min(requestedConcurrency, providerConcurrencyCap));
       const concurrencyCappedFrom =
         requestedConcurrency > concurrency ? requestedConcurrency : undefined;
+      const poolTracker = new ProviderPoolTracker(poolNodes);
+      const batchEffectiveMaxConcurrency = strictPrimaryId
+        ? Math.max(
+            concurrency,
+            Math.min(
+              32,
+              poolNodes.reduce((sum, node) => sum + node.maxConcurrency, 0),
+            ),
+          )
+        : concurrency;
 
       interface BatchResultItem {
         index: number;
@@ -2113,7 +2313,7 @@ export function createProduceDiffusionRunHandlers(
               deadline: number;
             }
           >();
-          const executeBatchIndex = async (idx: number) => {
+          const executeBatchIndex = async (idx: number, assignedProviderId?: string) => {
             const item = shotItems[idx]!;
             const shotId =
               typeof item.shotId === "string" && item.shotId.trim()
@@ -2211,22 +2411,26 @@ export function createProduceDiffusionRunHandlers(
               item.referencePaths && typeof item.referencePaths === "object"
                 ? (item.referencePaths as Record<string, string>)
                 : {};
+            const useAssignedPoolNode =
+              useMultiProviderPool &&
+              typeof assignedProviderId === "string" &&
+              !(typeof item.providerId === "string" && item.providerId.trim());
             const mergedArgs: Record<string, unknown> = {
-              providerId: args.providerId,
+              providerId: useAssignedPoolNode ? assignedProviderId : args.providerId,
               mode: args.mode,
               durationSec: args.durationSec,
               resolution: args.resolution,
               aspectRatio: args.aspectRatio,
               draftOnly: args.draftOnly,
               stage: args.stage,
-              allowFallback: args.allowFallback ?? true,
+              allowFallback: useMultiProviderPool ? false : (args.allowFallback ?? true),
               registerAsAsset: args.registerAsAsset,
               bindToShotProp: args.bindToShotProp,
               persistDefaults: args.persistDefaults,
               persistSeed: args.persistSeed,
               projectDir: args.projectDir,
               outputDir: args.outputDir,
-              model: args.model,
+              model: useAssignedPoolNode ? undefined : args.model,
               poll: args.poll,
               pollTimeoutSec: args.pollTimeoutSec,
               maxRetries: args.maxRetries,
@@ -2243,6 +2447,7 @@ export function createProduceDiffusionRunHandlers(
               budget: args.budget,
               forceResubmit: args.forceResubmit,
               ...item,
+              ...(useAssignedPoolNode ? { providerId: assignedProviderId } : {}),
               ...(chainedTailFramePath
                 ? {
                     mode: typeof item.mode === "string" ? item.mode : "i2v",
@@ -2255,6 +2460,11 @@ export function createProduceDiffusionRunHandlers(
                 : {}),
             };
             signal?.throwIfAborted();
+            const trackedProviderId =
+              typeof mergedArgs.providerId === "string" && mergedArgs.providerId.trim()
+                ? mergedArgs.providerId.trim()
+                : assignedProviderId;
+            if (trackedProviderId) poolTracker.recordAttempt(trackedProviderId);
             const state = createRunState(mergedArgs, signal, 2);
             const outcome = await runDiffusionVideo(
               projectId,
@@ -2262,7 +2472,13 @@ export function createProduceDiffusionRunHandlers(
               state,
               mergedArgs.poll !== false,
             );
-            return { outcome, mergedArgs, state, chainedTailFrameAssetId };
+            return {
+              outcome,
+              mergedArgs,
+              state,
+              chainedTailFrameAssetId,
+              providerId: trackedProviderId,
+            };
           };
 
           type Prepared = NonNullable<Awaited<ReturnType<typeof executeBatchIndex>>>;
@@ -2295,11 +2511,60 @@ export function createProduceDiffusionRunHandlers(
               const parent = dep === undefined ? undefined : shotIdToIndex.get(dep);
               return parent === undefined ? undefined : String(parent);
             },
-            maxConcurrency: concurrency,
+            maxConcurrency: batchEffectiveMaxConcurrency,
             pollIntervalMs: 1_000,
             signal,
-            async submit(idx) {
-              const prepared = await executeBatchIndex(idx);
+            ...(useMultiProviderPool
+              ? {
+                  providerPool: {
+                    providers: poolNodes,
+                    strictPrimaryId,
+                    isFailoverEligible: (error, stage) => {
+                      const classified = classifyProviderNodeFailure(error);
+                      if (!classified.isNodeFailure) return false;
+                      if (stage === "submit" && isAmbiguousDiffusionError(error)) return false;
+                      return true;
+                    },
+                    onSuccess: (idx, providerId) => {
+                      if (!submissions.has(idx)) return;
+                      markSharedProviderHealthy("video", providerId);
+                      poolTracker.recordSuccess(providerId);
+                    },
+                    onFailure: (_idx, providerId, error, degraded) => {
+                      const classified = classifyProviderNodeFailure(error);
+                      if (classified.isNodeFailure) {
+                        markSharedProviderDegraded(
+                          "video",
+                          providerId,
+                          classified.reason,
+                          classified.cooldownMs,
+                        );
+                      }
+                      poolTracker.recordFailure(providerId, classified.reason, degraded);
+                    },
+                    onFailover: ({ key, fromProviderId, toProviderId, reason, stage }) => {
+                      const idx = Number(key);
+                      const shotId =
+                        typeof shotItems[idx]?.shotId === "string"
+                          ? String(shotItems[idx]!.shotId).trim()
+                          : undefined;
+                      poolTracker.recordFailover({
+                        itemKey: shotId || `idx_${key}`,
+                        fromProviderId,
+                        toProviderId,
+                        reason,
+                        stage,
+                      });
+                    },
+                    onBeforeRequeue: (idx) => {
+                      active.delete(idx);
+                      submissions.delete(idx);
+                    },
+                  },
+                }
+              : {}),
+            async submit(idx, submitOptions) {
+              const prepared = await executeBatchIndex(idx, submitOptions.providerId);
               if (!prepared) return { result: undefined };
               submissions.set(idx, prepared);
               const payload = prepared.outcome.data as DiffusionRunData;
@@ -2478,6 +2743,10 @@ export function createProduceDiffusionRunHandlers(
           }
           const succeeded = results.filter((r) => r.ok).length;
           const failed = results.length - succeeded;
+          const poolSummary =
+            useMultiProviderPool || poolTracker.hasFailoverOrDegradation()
+              ? poolTracker.buildSummary()
+              : undefined;
           return {
             data: {
               ok: failed === 0,
@@ -2487,6 +2756,7 @@ export function createProduceDiffusionRunHandlers(
               ...(concurrencyCappedFrom !== undefined
                 ? { concurrencyCappedFrom, providerConcurrencyCap }
                 : {}),
+              ...(poolSummary ? poolSummary : {}),
               total: results.length,
               succeeded,
               failed,

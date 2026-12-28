@@ -26,6 +26,7 @@ import {
   buildGatewayChildEnv,
   createGatewayMcpServer,
   type GatewayDomain,
+  GatewayDomainSchema,
 } from "../../gateway/src/server.js";
 import {
   DEFAULT_PLATFORM_DATA_ROOT_REL,
@@ -82,12 +83,13 @@ describe("Platform Entrypoints, Gateway Hardening, DataRoot Unification & 4-Doma
       "worker",
       "image",
       "video",
-      "media",
       "modeling",
       "game",
     ] as const) {
       expect(resolvePlatformDataRoot({ repoRoot: fakeRepo, domain, env: {} })).toBe(unifiedDefault);
     }
+
+    expect(GatewayDomainSchema.safeParse("media").success).toBe(false);
 
     // 2. Global AGENTFORGE_DATA_ROOT is honored by ALL domains (previously ignored by 4 domains!)
     const sharedDir = path.join(fakeRepo, "custom-shared");
@@ -108,7 +110,7 @@ describe("Platform Entrypoints, Gateway Hardening, DataRoot Unification & 4-Doma
       resolvePlatformDataRoot({
         repoRoot: fakeRepo,
         domain: "video",
-        env: { AGENTFORGE_DATA_ROOT: sharedDir, AGENTFORGE_MEDIA_DATA_ROOT: vidDir },
+        env: { AGENTFORGE_DATA_ROOT: sharedDir, AGENTFORGE_VIDEO_DATA_ROOT: vidDir },
       }),
     ).toBe(path.resolve(vidDir));
     expect(
@@ -318,26 +320,23 @@ describe("Platform Entrypoints, Gateway Hardening, DataRoot Unification & 4-Doma
 
     // 3. Game godot_verify(check="submit_review") validates gameScorecard & auto-downgrades <6 axis
     const gameProjDir = path.join(tmp, "game-proj");
-    const gameCfgPath = path.join(tmp, "game.plugins.json");
+    const gameCfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(gameCfgPath), { recursive: true });
     fs.writeFileSync(
       gameCfgPath,
       JSON.stringify({
-        schemaVersion: 1,
-        domain: "game",
-        pools: {
-          gameTools: [
-            {
-              id: "godot",
-              name: "Godot 4.x",
-              category: "game_engine",
-              engineId: "godot4",
-              enabled: true,
-              required: false,
-              command: "godot",
-            },
-          ],
-        },
-        assetPacks: [],
+        schemaVersion: 5,
+        resources: [
+          {
+            id: "godot",
+            name: "Godot 4.x",
+            adapterId: "godot_engine_binary",
+            enabled: true,
+            tags: ["category:game_tool", "capability:godot4", "domain:game", "transport:binary"],
+            binding: { kind: "binary", command: "godot" },
+            config: { category: "game_engine", engineId: "godot4" },
+          },
+        ],
       }),
       "utf8",
     );

@@ -7,7 +7,8 @@
 - **Denoising Clarity (Cycles + OIDN)**:
   - Fine dark fur, hair strands, micro-leather grain, and foliage smear into gray fog when OIDN denoises low-sample noisy input.
   - Use `>= 128–256` samples for Cycles beauty finals with fine hair/glass/refraction (`>= 64` for Clay), enable `use_adaptive_sampling = True` (`adaptive_threshold = 0.015`), and set `denoising_input_passes = 'RGB_ALBEDO_NORMAL'` so OIDN preserves sharp silhouette and micro-texture edges.
-- **Clean Horizon & Framing Margins**: keep background terrain/trees sufficiently detailed or cleanly composed so reflections never show blocky low-poly cones; verify every corner of the frame for accidental clipped branches, stray cylinders, or floating geometry.
+- **Framing and corner inspection.** Reject accidental clipping, stray cylinders, floating geometry, and tangencies that obscure the hero or look like leftover scene geometry. Preserve deliberate foreground or midground framing with foliage branches, rock outcrops, architectural columns, guardrails, or streetlamps when they lead the eye, establish scale, or separate depth planes. A deliberate crop should preserve a readable silhouette and clear focal hierarchy.
+- **Mandatory horizon and reflection check for `3d_scene_env`.** Inspect the establishing view and the hero/material close-up at `f/4.5–f/8.0`. Confirm the horizon transition and distant silhouettes remain legible, and check reflective hero surfaces, glass, and water where present for readable forms and lighting cues. Reject visible proxy mounds, blocky cones, or sky blotches that dominate the reflections.
 
 ## 2. Clay vs Cycles Showcase Contract
 

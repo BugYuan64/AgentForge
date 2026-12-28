@@ -118,13 +118,12 @@ describe("Phase 1: Microkernel Role Subdirectories & Typed Role Ports", () => {
     ).toBe(false);
   });
 
-  it("registers domain Director & VisualReviewer profiles including video/media alias resolution", () => {
-    expect(defaultDirectorProfileRegistry.get("media")?.domain).toBe("media");
-    expect(defaultDirectorProfileRegistry.get("video")?.domain).toBe("media");
+  it("registers domain Director & VisualReviewer profiles with the canonical video domain", () => {
+    expect(defaultDirectorProfileRegistry.get("video")?.domain).toBe("video");
     expect(defaultDirectorProfileRegistry.get("modeling")?.domain).toBe("modeling");
     expect(defaultDirectorProfileRegistry.get("game")?.domain).toBe("game");
 
-    expect(defaultVisualReviewProfileRegistry.get("video")?.domain).toBe("media");
+    expect(defaultVisualReviewProfileRegistry.get("video")?.domain).toBe("video");
     expect(defaultVisualReviewProfileRegistry.get("modeling")?.domain).toBe("modeling");
     expect(defaultVisualReviewProfileRegistry.get("game")?.domain).toBe("game");
   });
@@ -252,12 +251,12 @@ describe("Phase 1: Microkernel Role Subdirectories & Typed Role Ports", () => {
 
   it("dispatches WorkerPoolRolePort batches with allocationSet and bounded self-repair retries", async () => {
     const tmp = makeTmpDir("af-p1-wrk-");
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     const baseCfg = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     );
     baseCfg.roles.workers.enabled = true;
-    baseCfg.workers.enabled = true;
     fs.writeFileSync(cfgPath, JSON.stringify(baseCfg, null, 2), "utf8");
 
     const promptsSeen: string[] = [];
@@ -322,7 +321,6 @@ describe("Phase 1: Microkernel Role Subdirectories & Typed Role Ports", () => {
       currentModel: "mock-v1",
       maxConcurrency: 2,
     };
-    baseCfg.workers.executors["mock-exec"] = baseCfg.executors["mock-exec"];
     fs.writeFileSync(cfgPath, JSON.stringify(baseCfg, null, 2), "utf8");
 
     const batch = await workerPort.runBatch<string>({
@@ -625,16 +623,12 @@ describe("Phase 1: Microkernel Role Subdirectories & Typed Role Ports", () => {
     expect(revResolved.resolvedSkillIds).toContain("rev-story-inst");
 
     // Verify global configs have zero static domain worker slots while allocationSet still resolves dynamically
-    const rootPlugins = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
-    );
     const rootResources = JSON.parse(
       fs.readFileSync(
         path.join(REPO_ROOT, "resources", "registry", "agentforge.resources.json"),
         "utf8",
       ),
     );
-    expect(rootPlugins.roles.workers.slots).toBeUndefined();
     expect(rootResources.roles.workers.slots).toBeUndefined();
 
     const alloc = resolveWorkerAllocationSet({

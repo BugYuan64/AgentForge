@@ -34,7 +34,11 @@ def _is_version_or_feature_guard(test_node: ast.AST, guard_vars=None) -> bool:
 def scan_deprecated_apis(source: str, tree: ast.AST):
     issues = []
     guard_vars = set()
-    for node in ast.walk(tree):
+    nodes = list(ast.walk(tree))
+    uses_color_attributes = any(
+        isinstance(node, ast.Attribute) and node.attr == "color_attributes" for node in nodes
+    )
+    for node in nodes:
         if isinstance(node, ast.Assign) and _is_version_or_feature_guard(node.value):
             for target in node.targets:
                 if isinstance(target, ast.Name):
@@ -69,6 +73,28 @@ def scan_deprecated_apis(source: str, tree: ast.AST):
                     "CompositorNodeComposite was removed in Blender 5.3+.",
                     "Use scene.compositing_node_group + NodeGroupOutput, or call blender_helper.setup_compositor_glare(scene).",
                 )
+            elif node.value == "ShaderNodeVolumeScatter":
+                add_issue(
+                    "CYCLES_VOLUME_SCATTER_PERF_RISK",
+                    "info" if guarded else "warning",
+                    node.lineno,
+                    "Large volumetric scatter boxes can slow Cycles GPU renders by 2-3x.",
+                    "Use a mist pass or an atmospheric sky instead.",
+                )
+
+        if (
+            uses_color_attributes
+            and isinstance(node, ast.Call)
+            and _qualified_call_name(node.func, {}) == "bpy.ops.export_scene.gltf"
+            and not any(keyword.arg == "export_vertex_color" for keyword in node.keywords)
+        ):
+            add_issue(
+                "GLTF_MISSING_VERTEX_COLOR_EXPORT",
+                "info" if guarded else "warning",
+                node.lineno,
+                "COLOR_0 vertex-color masks may be dropped on GLB export.",
+                'Set export_vertex_color="ACTIVE" and export_all_vertex_colors=True.',
+            )
 
         if isinstance(node, ast.Assign):
             for target in node.targets:

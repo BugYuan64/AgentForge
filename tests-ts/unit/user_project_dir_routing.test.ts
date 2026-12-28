@@ -53,11 +53,11 @@ describe("User projectDir build & output directory routing", () => {
   it("rejects relative paths, paths inside the platform repo, and missing projectDir on repo dataRoot", () => {
     expect(() => resolveUserProjectDir("./relative-proj", { repoRoot })).toThrow(/absolute path/i);
     expect(() =>
-      resolveUserProjectDir(path.join(repoRoot, "domains", "media"), { repoRoot }),
+      resolveUserProjectDir(path.join(repoRoot, "domains", "video"), { repoRoot }),
     ).toThrow(/outside the platform repository/i);
     expect(() =>
       resolveDomainOutputRoot({
-        dataRoot: path.join(repoRoot, "domains", "media", ".local"),
+        dataRoot: path.join(repoRoot, "domains", "video", ".local"),
         repoRoot,
         toolName: "media_project(create)",
       }),
@@ -88,7 +88,7 @@ describe("User projectDir build & output directory routing", () => {
     expect(new ProjectRootRegistry(dataRoot).get("user-promo")).toBe(canonicalUserDir);
   });
 
-  it("routes Media, Modeling, and Game MCP outputs strictly to the user's projectDir and enforces repo-root guard", async () => {
+  it("routes Video, Modeling, and Game MCP outputs strictly to the user's projectDir and enforces repo-root guard", async () => {
     const metaMedia = makeTmpDir("af-meta-media-");
     const metaModeling = makeTmpDir("af-meta-modeling-");
     const metaGame = makeTmpDir("af-meta-game-");

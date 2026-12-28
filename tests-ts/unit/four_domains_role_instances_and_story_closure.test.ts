@@ -359,14 +359,13 @@ describe("Four-Domain Role Instance Switching, Unified Scorecards & Video Story/
       }),
     );
 
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
     const cfg = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     );
     cfg.roles.workers.enabled = true;
-    cfg.workers.enabled = true;
     cfg.executors["mock-vid"] = { kind: "mock_vid_worker", enabled: true, currentModel: "mock-v1" };
-    cfg.workers.executors["mock-vid"] = cfg.executors["mock-vid"];
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), "utf8");
 
     let shotAttempts = 0;
@@ -884,18 +883,17 @@ describe("Four-Domain Role Instance Switching, Unified Scorecards & Video Story/
     expect(modRep.report.deliveryGateStatus).toBe("delivery_approved");
     expect(fs.readFileSync(modRep.reportMarkdownPath, "utf8")).toContain("Modeling Scorecard");
 
-    const cfgPath = path.join(tmp, "sculta.plugins.json");
+    const cfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
     const cfg = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     );
     cfg.roles.workers.enabled = true;
-    cfg.workers.enabled = true;
     cfg.executors["mock-sculta"] = {
       kind: "mock_sculta_worker",
       enabled: true,
       currentModel: "mock-s1",
     };
-    cfg.workers.executors["mock-sculta"] = cfg.executors["mock-sculta"];
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), "utf8");
 
     let scultaAttempts = 0;

@@ -48,7 +48,7 @@ export const IMAGE_REFERENCE_RESOURCE_SET_ID = "image.generate_reference" as con
 export const IMAGE_REFERENCE_CAPABILITY = "image.generate_reference" as const;
 
 const PROVIDER_HELP =
-  "Use an enabled imageProviders entry in agentforge.plugins.json or pass an externally generated file to import_reference.";
+  "Use an enabled image provider in resources/registry/agentforge.resources.json or pass an externally generated file to import_reference.";
 
 function resolveBinary(command: string): string | undefined {
   return resolveImageProviderBinary(command);
@@ -571,7 +571,7 @@ export class ImageProviderRegistry {
       return buildResourceProviderFromMeta(
         {
           id: entry.id,
-          domain: "media",
+          domain: "video",
           pool: "imageProviders",
           resourceSetId: IMAGE_REFERENCE_RESOURCE_SET_ID,
           adapterId: "video",

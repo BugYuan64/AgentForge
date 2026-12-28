@@ -60,13 +60,13 @@ import {
   PromptShotScaleSchema,
   VideoVisualDriverSchema,
 } from "../../platform/contracts/index.js";
+import { WorkerCircuitBreaker } from "../../platform/executors/circuitBreaker.js";
 import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
 import {
   adaptPromptForTarget,
   findBareIndexReferences as platformFindBareIndex,
   hasAntiLeakageClause as platformHasAntiLeakage,
 } from "../../platform/prompt/index.js";
-import { WorkerCircuitBreaker } from "../../platform/workers/circuitBreaker.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempDirs: string[] = [];

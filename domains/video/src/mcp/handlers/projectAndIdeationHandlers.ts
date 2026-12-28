@@ -801,7 +801,7 @@ export function createProjectAndIdeationHandlers(
         if (args.async === true && args.dryRun !== true) {
           const queued = ctx.jobManager.createJob({
             projectId: targetProjectId,
-            domain: "media",
+            domain: "video",
             role: "director",
             executorId: typeof args.executorId === "string" ? args.executorId : "auto",
           });
@@ -883,7 +883,7 @@ export function createProjectAndIdeationHandlers(
             dataRoot,
             configPath: options.legacyPluginsConfigPath,
             projectId: targetProjectId,
-            domain: "media",
+            domain: "video",
             mode: directorMode,
             brief: String(args.brief ?? args.notes ?? ""),
             userStyleNotes:

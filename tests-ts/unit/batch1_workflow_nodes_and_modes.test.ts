@@ -6,10 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createControlMcpServer } from "../../adapters/controlMcp.js";
 import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
-import {
-  buildDefaultPluginRegistry,
-  loadOrCreatePluginRegistry,
-} from "../../domains/video/src/shared/pluginRegistry.js";
+import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   CREATION_MODE_ADVISORY,
@@ -20,6 +17,7 @@ import {
   WORKFLOW_DECISION_GATE_CAPABILITY,
   WorkflowNodeRegistry,
 } from "../../platform/orchestration/index.js";
+import { UnifiedResourceRegistryFileSchema } from "../../platform/resources/contracts.js";
 
 const REPO_ROOT = process.cwd();
 const tempDirs: string[] = [];
@@ -170,10 +168,16 @@ describe("Batch 1: Extensible WorkflowNodeRegistry & Dual Creation Modes", () =>
   it("pauses at every controllable gate in guided_debug (even with 1 enabled engine - Option A), rejects disabled picks, and auto-resolves in direct_generate", async () => {
     const root = makeTempDir();
     const dataRoot = path.join(root, "data");
-    const configPath = path.join(root, "agentforge.plugins.json");
-    const cfg = buildDefaultPluginRegistry(REPO_ROOT);
-    // Enable godot4 (single enabled game engine), keep comfyui-mcp & codex-image disabled.
-    cfg.gameTools = cfg.gameTools.map((t) => (t.id === "godot" ? { ...t, enabled: true } : t));
+    const cfgRelativePath = "resources/registry/agentforge.resources.json";
+    const configPath = path.join(root, cfgRelativePath);
+    const cfg = UnifiedResourceRegistryFileSchema.parse(
+      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, cfgRelativePath), "utf8")),
+    );
+    // Enable Godot as the sole game engine for the guided selection gate.
+    cfg.resources = cfg.resources.map((resource) =>
+      resource.id === "godot" ? { ...resource, enabled: true } : resource,
+    );
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), "utf8");
 
     const { server } = createControlMcpServer({

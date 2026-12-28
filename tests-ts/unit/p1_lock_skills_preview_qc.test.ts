@@ -32,12 +32,12 @@ import { ArtifactRegistry } from "../../platform/core/artifactRegistry.js";
 import { PlatformStore } from "../../platform/core/store.js";
 import { buildTaskAttemptBundle } from "../../platform/orchestration/bundleBuilder.js";
 import { buildDefaultCliWorkerCommand } from "../../platform/orchestration/cliWorkerExecutor.js";
-import { stageDesignatedSkills } from "../../platform/skills/staging.js";
 import {
   acquireRenderLock,
   inspectActiveRenderLocks,
   withRenderLock,
-} from "../../platform/workers/renderLock.js";
+} from "../../platform/roles/shared/renderLock.js";
+import { stageDesignatedSkills } from "../../platform/skills/staging.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());

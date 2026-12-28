@@ -23,6 +23,7 @@ import {
 import { startVideoWorkerBatchAsync } from "../../domains/video/src/videoWorkers.js";
 import { GATEWAY_INSTRUCTIONS } from "../../gateway/src/server.js";
 import { RoleExecutorRegistry } from "../../platform/executors/plugin.js";
+import { UnifiedResourceRegistryFileSchema } from "../../platform/resources/contracts.js";
 import {
   defaultBrainGatePort,
   PersistedWorkerJobManager,
@@ -107,24 +108,21 @@ function makeSyntheticMp4(outPath: string, durationSec = 0.6): void {
 }
 
 function writeAllRolesEnabledPluginsConfig(configPath: string): void {
-  const raw = JSON.parse(
-    fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
-  ) as Record<string, any>;
-  raw.executors = {
-    ...(raw.executors ?? {}),
+  const raw = UnifiedResourceRegistryFileSchema.parse(
+    JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
+    ),
+  );
+  const executors = {
+    ...raw.executors,
     "mock-local": {
-      id: "mock-local",
       kind: "deterministic_local",
       enabled: true,
       currentModel: "local-test-model",
     },
   };
-  raw.workers = {
-    ...(raw.workers ?? {}),
-    enabled: true,
-  };
-  raw.roles = {
-    ...(raw.roles ?? {}),
+  const roles = {
+    ...raw.roles,
     director: {
       enabled: true,
       primary: "mock-local",
@@ -147,7 +145,11 @@ function writeAllRolesEnabledPluginsConfig(configPath: string): void {
       },
     },
   };
-  fs.writeFileSync(configPath, `${JSON.stringify(raw, null, 2)}\n`, "utf8");
+  fs.writeFileSync(
+    configPath,
+    `${JSON.stringify({ ...raw, executors, roles }, null, 2)}\n`,
+    "utf8",
+  );
 }
 
 function makeProposalBundle() {

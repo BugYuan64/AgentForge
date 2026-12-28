@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -7,7 +6,6 @@ import path from "node:path";
 import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { bundle } from "@remotion/bundler";
 import {
   type CancelSignal,
@@ -27,6 +25,7 @@ import { REMOTION_CHROMIUM_OPTIONS } from "../../../../platform/drivers/chromium
 import {
   resolveFfmpegBinary,
   resolveFilterComplexFileFlag,
+  runFfmpeg,
 } from "../../../../platform/drivers/ffmpegDriver.js";
 import { withRenderLock } from "../../../../platform/roles/shared/renderLock.js";
 import {
@@ -46,10 +45,7 @@ import {
 import { computeDirectoryHash, sha256File, sha256Json, shortId } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
 import { assertShotCodePath, resolveContainedPath } from "../shared/paths.js";
-import {
-  resolveConfiguredBrowserExecutable,
-  resolveRuntimeToolCommand,
-} from "../shared/pluginRegistry.js";
+import { resolveConfiguredBrowserExecutable } from "../shared/pluginRegistry.js";
 import { findPreset, resolvePresetFile } from "../shared/presetCatalog.js";
 import {
   composePreviewStrip,
@@ -524,7 +520,8 @@ export function assertVerifiedPreviewReceipt(
   return receipt;
 }
 
-const runFile = promisify(execFile);
+// Keep the renderer's previous execFile timeout and output limit.
+const rendererFfmpegOptions = { timeoutMs: 0, maxBuffer: 1024 * 1024 };
 const defaultRepoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const sampleRate = 48_000;
 
@@ -1140,24 +1137,78 @@ export function buildMuxAudioArgs(params: {
   return args;
 }
 
+export type EffectiveMasteringMode =
+  | "broadcast_lufs14"
+  | "music_preserve"
+  | "music_preserve_boosted";
+
+export function decideMusicPreserveMastering(input: {
+  requestedMode: AudioMasteringMode;
+  measuredInputI: number | undefined;
+  isMusicDriven?: boolean;
+  hasNarration?: boolean;
+}): { effectiveMode: EffectiveMasteringMode; normalizeLoudness: boolean; reason: string } {
+  const { requestedMode, measuredInputI, isMusicDriven, hasNarration } = input;
+  if (requestedMode === "broadcast_lufs14") {
+    return {
+      effectiveMode: "broadcast_lufs14",
+      normalizeLoudness: true,
+      reason: "explicit_broadcast_lufs14",
+    };
+  }
+  const hasMeasurement = measuredInputI !== undefined && Number.isFinite(measuredInputI);
+  if (requestedMode === "music_preserve") {
+    if (hasMeasurement && measuredInputI < -16.5) {
+      return {
+        effectiveMode: "music_preserve_boosted",
+        normalizeLoudness: true,
+        reason: "quiet_music_preserve_boosted_to_lufs14",
+      };
+    }
+    return {
+      effectiveMode: "music_preserve",
+      normalizeLoudness: false,
+      reason: "music_preserve_limiter_only",
+    };
+  }
+  if (
+    isMusicDriven &&
+    !hasNarration &&
+    hasMeasurement &&
+    measuredInputI >= -12.5 &&
+    measuredInputI <= -6.0
+  ) {
+    return {
+      effectiveMode: "music_preserve",
+      normalizeLoudness: false,
+      reason: "auto_preserve_loud_music",
+    };
+  }
+  return {
+    effectiveMode: "broadcast_lufs14",
+    normalizeLoudness: true,
+    reason: "auto_broadcast_lufs14",
+  };
+}
+
 async function finishVideo(
   params: Parameters<typeof buildMuxAudioArgs>[0],
   mixAudio: boolean,
   signal?: AbortSignal,
 ): Promise<void> {
-  const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
+  const ffmpegOptions = { ...rendererFfmpegOptions, binary: resolveFfmpegBinary(), signal };
   const cleanupPaths: string[] = [];
   const runWithFilterScript = async (
     buildArgs: (filterScriptPath: string) => string[],
     hash: string,
-    runOptions: { windowsHide: boolean; cwd?: string; signal?: AbortSignal },
+    runOptions: Parameters<typeof runFfmpeg>[1],
   ): Promise<{ stdout: string; stderr: string }> => {
     const filterScriptPath = path.join(
       path.dirname(params.destination),
       `${path.parse(params.destination).name}.filter-${hash}.txt`,
     );
     cleanupPaths.push(filterScriptPath);
-    return runFile(ffmpeg, buildArgs(filterScriptPath), runOptions);
+    return runFfmpeg(buildArgs(filterScriptPath), runOptions);
   };
   const absoluteGraph = buildMuxAudioArgs(params);
   const filterIdx = absoluteGraph.indexOf("-filter_complex");
@@ -1171,63 +1222,61 @@ async function finishVideo(
   const filterCommandLength = filterPrefixes + filterGraph.length + filterSuffixes;
   const useScript = mixAudio && (params.clips.length > 16 || filterCommandLength > 24_000);
   try {
-    const effectiveMode: AudioMasteringMode = params.audioMasteringMode ?? "auto";
+    const requestedMode = params.audioMasteringMode ?? "auto";
     let effectiveParams = params;
-    const hasNarration = params.clips.some((clip) => clip.kind === "narration");
-    if (effectiveMode === "music_preserve") {
-      effectiveParams = { ...params, normalizeLoudness: false, loudnessPass: undefined };
-    } else if (params.normalizeLoudness && (params.clips.length || params.includeSourceAudio)) {
+    if (
+      mixAudio &&
+      (params.clips.length || params.includeSourceAudio) &&
+      (requestedMode !== "auto" || params.normalizeLoudness)
+    ) {
       // Measure the mixed timeline, including narration ducking, before encoding the delivery file.
-      let stderr = "";
-      if (useScript) {
-        const result = await runWithFilterScript(
-          (filterScriptPath) =>
-            buildMuxAudioArgs({ ...params, loudnessPass: "measure", filterScriptPath }),
-          `measure-${randomBytes(6).toString("hex")}`,
-          { windowsHide: true, signal },
-        );
-        stderr = result.stderr;
-      } else {
-        const result = await runFile(
-          ffmpeg,
-          buildMuxAudioArgs({ ...params, loudnessPass: "measure" }),
-          { windowsHide: true, signal },
-        );
-        stderr = result.stderr;
-      }
-      const report = stderr.match(/\{\s*"input_i"[^}]+\}/)?.[0];
-      if (!report) throw new Error("Missing FFmpeg loudness measurement");
-      const measured = JSON.parse(report);
-      const values = {
-        inputI: Number(measured.input_i),
-        inputTp: Number(measured.input_tp),
-        inputLra: Number(measured.input_lra),
-        threshold: Number(measured.input_thresh),
-        offset: Number(measured.target_offset),
+      const measureParams: typeof params = {
+        ...params,
+        audioMasteringMode: "broadcast_lufs14",
+        normalizeLoudness: true,
+        loudnessPass: "measure",
       };
-      // Preserve punchy mastered pop/MV tracks in auto mode instead of crushing to -14 LUFS.
-      if (
-        effectiveMode === "auto" &&
-        params.isMusicDriven === true &&
-        !hasNarration &&
-        Number.isFinite(values.inputI) &&
-        values.inputI >= -12.5 &&
-        values.inputI <= -6.0
-      ) {
-        effectiveParams = {
-          ...params,
-          audioMasteringMode: "music_preserve",
-          normalizeLoudness: false,
-          loudnessPass: undefined,
-        };
-      } else if (Object.values(values).every(Number.isFinite)) {
-        effectiveParams = { ...params, loudnessPass: values };
+      const { stderr } = useScript
+        ? await runWithFilterScript(
+            (filterScriptPath) => buildMuxAudioArgs({ ...measureParams, filterScriptPath }),
+            `measure-${randomBytes(6).toString("hex")}`,
+            ffmpegOptions,
+          )
+        : await runFfmpeg(buildMuxAudioArgs(measureParams), ffmpegOptions);
+      const report = stderr.match(/\{\s*"input_i"[^}]+\}/)?.[0];
+      if (!report && requestedMode !== "music_preserve") {
+        throw new Error("Missing FFmpeg loudness measurement");
       }
+      const measured = report ? JSON.parse(report) : undefined;
+      const values = measured
+        ? {
+            inputI: Number(measured.input_i),
+            inputTp: Number(measured.input_tp),
+            inputLra: Number(measured.input_lra),
+            threshold: Number(measured.input_thresh),
+            offset: Number(measured.target_offset),
+          }
+        : undefined;
+      const decision = decideMusicPreserveMastering({
+        requestedMode,
+        measuredInputI: values?.inputI,
+        isMusicDriven: params.isMusicDriven,
+        hasNarration: params.clips.some((clip) => clip.kind === "narration"),
+      });
+      effectiveParams = {
+        ...params,
+        audioMasteringMode:
+          decision.effectiveMode === "music_preserve" ? "music_preserve" : "broadcast_lufs14",
+        normalizeLoudness: decision.normalizeLoudness,
+        loudnessPass:
+          decision.normalizeLoudness && values && Object.values(values).every(Number.isFinite)
+            ? values
+            : undefined,
+      };
     }
     const runOptions = {
-      windowsHide: true,
+      ...ffmpegOptions,
       cwd: effectiveParams.lutPath ? path.dirname(effectiveParams.lutPath) : undefined,
-      signal,
     };
     if (mixAudio) {
       if (useScript) {
@@ -1237,11 +1286,10 @@ async function finishVideo(
           runOptions,
         );
       } else {
-        await runFile(ffmpeg, buildMuxAudioArgs(effectiveParams), runOptions);
+        await runFfmpeg(buildMuxAudioArgs(effectiveParams), runOptions);
       }
     } else {
-      await runFile(
-        ffmpeg,
+      await runFfmpeg(
         [
           "-y",
           "-hide_banner",
@@ -1558,8 +1606,7 @@ async function concatSegments(
   });
   try {
     fs.writeFileSync(list, lines.join(""), { flag: "wx" });
-    await runFile(
-      resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+    await runFfmpeg(
       [
         "-y",
         "-hide_banner",
@@ -1576,7 +1623,7 @@ async function concatSegments(
         "copy",
         destination,
       ],
-      { windowsHide: true, signal },
+      { ...rendererFfmpegOptions, signal },
     );
   } finally {
     fs.rmSync(list, { force: true });
@@ -2109,10 +2156,9 @@ export class VideoRenderer {
             chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
           });
           if (imageFormat === "webp") {
-            await runFile(
-              resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+            await runFfmpeg(
               ["-y", "-i", output, "-c:v", "libwebp", "-quality", "90", absolutePath],
-              { windowsHide: true },
+              rendererFfmpegOptions,
             );
           }
         } finally {
@@ -2300,8 +2346,7 @@ export class VideoRenderer {
         fs.copyFileSync(lutPath, stagedLut);
         previewLutFilter = ",lut3d=file=preview.cube:interp=tetrahedral";
       }
-      await runFile(
-        resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+      await runFfmpeg(
         [
           "-hide_banner",
           "-loglevel",
@@ -2319,7 +2364,7 @@ export class VideoRenderer {
           "1",
           staged,
         ],
-        { cwd: tempDir, windowsHide: true, signal },
+        { ...rendererFfmpegOptions, cwd: tempDir, signal },
       );
       signal.throwIfAborted();
       if (this.workspace.computeLiveContentHash(projectId) !== contentHash) {
@@ -2920,11 +2965,14 @@ export class VideoRenderer {
       }
     }
     const totalFrames = shot ? shot.durationInFrames : totalStoryboardFrames(storyboard);
+    const explicitMasteringMode =
+      storyboard.audioMasteringMode === "auto" ? undefined : storyboard.audioMasteringMode;
     const renderConfig = {
       lut: lutPath ? sha256File(lutPath).sha256 : undefined,
       codec: codec === "h264" ? undefined : codec,
       transparent: transparent || undefined,
       normalizeLoudness: normalizeLoudness ? "ebu-r128-two-pass" : undefined,
+      audioMasteringMode: codec === "gif" ? undefined : explicitMasteringMode,
     };
     const inputs = shot
       ? this.shotInputs(project, shot, scale, sources, clips, sharedModulesHash)
@@ -2974,12 +3022,11 @@ export class VideoRenderer {
       ? buildCompositionAudioDucking(project, shot)
       : { windowsSec: [], duckFactor: 1, cuesSec: [] };
     const hasSourceDuck = sourceDuck.windowsSec.length > 0 || sourceDuck.cuesSec.length > 0;
+    const processCompositionAudio = normalizeLoudness || !!explicitMasteringMode || hasSourceDuck;
     const needsAudioTrack = clips.length > 0 || options?.ensureAudioTrack === true;
     const needsMux =
       codec !== "gif" &&
-      (!!lutPath ||
-        needsAudioTrack ||
-        (enableCompositionAudio && (normalizeLoudness || hasSourceDuck)));
+      (!!lutPath || needsAudioTrack || (enableCompositionAudio && processCompositionAudio));
     const renderId = shortId("render");
     const extension = VIDEO_EXTENSIONS[codec];
     const relativePath = shot
@@ -3103,7 +3150,7 @@ export class VideoRenderer {
                 storyboard.category === "music_video" || storyboard.timingMode === "music_beats",
               lutPath,
             },
-            needsAudioTrack || (includeSourceAudio && (normalizeLoudness || hasSourceDuck)),
+            needsAudioTrack || (includeSourceAudio && processCompositionAudio),
             controller.signal,
           );
         } else {

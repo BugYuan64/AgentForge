@@ -51,6 +51,17 @@ import { exportHandoffBundle, importHandoffBundle } from "../../../../platform/c
 import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
 import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import { isPathInsideDir, resolveUserProjectDir } from "../../../../platform/core/projectRoots.js";
+import {
+  acquireSharedProviderSlot,
+  classifyProviderNodeFailure,
+  getSharedProviderInFlight,
+  isSharedProviderDegraded,
+  markSharedProviderDegraded,
+  markSharedProviderHealthy,
+  type ProviderPoolNode,
+  ProviderPoolTracker,
+  selectLeastUtilizedProvider,
+} from "../../../../platform/core/providerPool.js";
 import { PlatformStore } from "../../../../platform/core/store.js";
 import "../../../../platform/drivers/chromiumDriver.js";
 import "../../../../resources/src/index.js";
@@ -565,7 +576,7 @@ const schemas = {
     items: z.array(batchGenerateItemArg).min(1).max(32).optional(),
     buildContactSheet: z.boolean().optional(),
     tasks: z.array(ImageTemplateWorkerTaskInputSchema).min(1).max(32).optional(),
-    maxConcurrency: z.number().int().min(1).max(8).optional(),
+    maxConcurrency: z.number().int().min(1).max(32).optional(),
     maxRetries: z.number().int().min(0).max(3).default(1),
     autoVerifyQc: z.boolean().default(false),
     maxQualityRetries: z.number().int().min(0).max(2).default(0),
@@ -662,27 +673,38 @@ export function createImageHandlers(options: ImageServerOptions) {
     return normalizeImageProviders(registry.config.pools.imageProviders ?? []);
   }
 
-  function imageProviderConcurrencyCaps(registry: ReturnType<typeof loadRegistry>) {
+  function imageProviderPoolMeta(registry: ReturnType<typeof loadRegistry>) {
     const caps = new Map<string, number>();
-    function addCap(id: string, value: unknown) {
-      if (typeof value === "number" && Number.isInteger(value)) {
-        caps.set(id, Math.max(1, Math.min(8, value)));
+    const failoverGroups = new Map<string, string>();
+    function addMeta(id: string, maxConcurrency: unknown, failoverGroup: unknown) {
+      if (typeof maxConcurrency === "number" && Number.isInteger(maxConcurrency)) {
+        caps.set(id, Math.max(1, Math.min(32, maxConcurrency)));
       }
+      if (typeof failoverGroup === "string" && failoverGroup.trim()) {
+        failoverGroups.set(id, failoverGroup.trim());
+      }
+    }
+    for (const entry of registry.config.pools.imageProviders ?? []) {
+      addMeta(entry.id, entry.maxConcurrency, entry.failoverGroup);
     }
     if (registry.sourceMode === "standalone_domain_fallback") {
-      for (const entry of registry.config.pools.imageProviders ?? []) {
-        addCap(entry.id, entry.maxConcurrency);
-      }
-      return caps;
+      return { caps, failoverGroups };
     }
 
-    // The legacy image provider schema strips this Layer-2 setting during projection.
     const readConfig = (file: string) =>
       JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as {
         schemaVersion?: number;
         mergeStrategy?: string;
-        diffusionProviders?: Array<{ id: string; maxConcurrency?: unknown }>;
-        imageProviders?: Array<{ id: string; maxConcurrency?: unknown }>;
+        diffusionProviders?: Array<{
+          id: string;
+          maxConcurrency?: unknown;
+          failoverGroup?: unknown;
+        }>;
+        imageProviders?: Array<{
+          id: string;
+          maxConcurrency?: unknown;
+          failoverGroup?: unknown;
+        }>;
       };
     const base = readConfig(registry.configPath);
     const local = registry.hasLocalOverride ? readConfig(registry.localOverridePath) : undefined;
@@ -694,14 +716,17 @@ export function createImageHandlers(options: ImageServerOptions) {
       });
       for (const entry of unified.resources) {
         const config = entry.config.raw;
-        addCap(
-          entry.id,
+        const rawObj =
           config && typeof config === "object" && !Array.isArray(config)
-            ? (config as Record<string, unknown>).maxConcurrency
-            : entry.config.maxConcurrency,
+            ? (config as Record<string, unknown>)
+            : undefined;
+        addMeta(
+          entry.id,
+          rawObj ? rawObj.maxConcurrency : entry.config.maxConcurrency,
+          rawObj ? rawObj.failoverGroup : entry.config.failoverGroup,
         );
       }
-      if (unifiedOverride) return caps;
+      if (unifiedOverride) return { caps, failoverGroups };
     }
     for (const config of local?.mergeStrategy === "replace" ? [local] : [base, local]) {
       if (!config) continue;
@@ -709,10 +734,56 @@ export function createImageHandlers(options: ImageServerOptions) {
         ...(config.diffusionProviders ?? []),
         ...(config.imageProviders ?? []),
       ]) {
-        if (entry?.id) addCap(entry.id, entry.maxConcurrency);
+        if (entry?.id) addMeta(entry.id, entry.maxConcurrency, entry.failoverGroup);
       }
     }
-    return caps;
+    return { caps, failoverGroups };
+  }
+
+  function defaultImageProviderCap(
+    provider: DiffusionProviderPlugin | undefined,
+    caps: ReadonlyMap<string, number>,
+  ): number {
+    if (!provider) return 4;
+    const configured = provider.maxConcurrency ?? caps.get(provider.id);
+    if (configured !== undefined) return Math.max(1, Math.min(32, configured));
+    return provider.kind === "agy_cli" ? 1 : 4;
+  }
+
+  function resolveImagePoolForPrimary(
+    providers: readonly DiffusionProviderPlugin[],
+    caps: ReadonlyMap<string, number>,
+    failoverGroups: ReadonlyMap<string, string>,
+    primary: DiffusionProviderPlugin | undefined,
+    explicitProviderId: string | undefined,
+  ): {
+    nodes: ProviderPoolNode[];
+    strictPrimaryId?: string;
+    hasMultiNodePool: boolean;
+  } {
+    if (!primary) return { nodes: [], hasMultiNodePool: false };
+    const groupId = primary.failoverGroup ?? failoverGroups.get(primary.id);
+    const groupMembers = groupId
+      ? providers.filter(
+          (entry) =>
+            entry.enabled &&
+            !isToolDisabled(entry.id) &&
+            (entry.failoverGroup ?? failoverGroups.get(entry.id)) === groupId,
+        )
+      : [];
+    const members = groupMembers.length > 1 ? groupMembers : [primary];
+    const nodes: ProviderPoolNode[] = members.map((entry) => ({
+      id: entry.id,
+      maxConcurrency: defaultImageProviderCap(entry, caps),
+      isDefault: entry.isDefault,
+      ...(groupId ? { failoverGroup: groupId } : {}),
+    }));
+    const hasMultiNodePool = nodes.length > 1;
+    return {
+      nodes,
+      strictPrimaryId: hasMultiNodePool && explicitProviderId ? primary.id : undefined,
+      hasMultiNodePool,
+    };
   }
 
   function selectImageProvider(
@@ -2471,75 +2542,231 @@ export function createImageHandlers(options: ImageServerOptions) {
           const registry = loadRegistry();
           const providers = configuredImageProviders(registry);
           const savedProviderId = defaultsStore.read(projectId)?.providerId;
-          const providerCaps = imageProviderConcurrencyCaps(registry);
-          const providerConcurrencyCap = Math.min(
-            ...items.map((item) => {
-              const provider = selectImageProvider(
-                providers,
-                item.providerId ?? args.providerId,
-                savedProviderId,
-              );
-              return (provider && providerCaps.get(provider.id)) ?? 4;
-            }),
+          const { caps: providerCaps, failoverGroups } = imageProviderPoolMeta(registry);
+
+          const allPoolNodesById = new Map<string, ProviderPoolNode>();
+          let anyMultiNodePool = false;
+          const itemStates = items.map((item, index) => {
+            const explicitProviderId = item.providerId ?? args.providerId;
+            const primary = selectImageProvider(providers, explicitProviderId, savedProviderId);
+            const resolvedPool = resolveImagePoolForPrimary(
+              providers,
+              providerCaps,
+              failoverGroups,
+              primary,
+              explicitProviderId,
+            );
+            const allowItemFailover = (item.allowFallback ?? args.allowFallback) !== false;
+            const effectiveNodes =
+              resolvedPool.hasMultiNodePool && !allowItemFailover && primary
+                ? [
+                    {
+                      id: primary.id,
+                      maxConcurrency: defaultImageProviderCap(primary, providerCaps),
+                      isDefault: primary.isDefault,
+                    },
+                  ]
+                : resolvedPool.nodes;
+            if (effectiveNodes.length > 1) anyMultiNodePool = true;
+            for (const node of effectiveNodes) {
+              if (!allPoolNodesById.has(node.id)) allPoolNodesById.set(node.id, node);
+            }
+            return {
+              index,
+              item,
+              explicitProviderId,
+              primaryId: primary?.id,
+              nodes: effectiveNodes,
+              strictPrimaryId: effectiveNodes.length > 1 ? resolvedPool.strictPrimaryId : undefined,
+              allowItemFailover,
+              triedProviders: new Set<string>(),
+              lastError: undefined as unknown,
+              status: "pending" as "pending" | "running" | "done",
+            };
+          });
+
+          const totalPoolCap = Math.max(
+            1,
+            [...allPoolNodesById.values()].reduce((sum, node) => sum + node.maxConcurrency, 0),
           );
-          const requestedConcurrency = args.maxConcurrency ?? providerConcurrencyCap;
-          const concurrency = Math.min(providerConcurrencyCap, requestedConcurrency);
+          const nominalStrictCap = itemStates.every((st) => st.strictPrimaryId)
+            ? Math.max(
+                1,
+                [...new Set(itemStates.map((st) => st.strictPrimaryId!))].reduce(
+                  (sum, id) => sum + (allPoolNodesById.get(id)?.maxConcurrency ?? 4),
+                  0,
+                ),
+              )
+            : totalPoolCap;
+          const concurrencyCap = Math.min(32, nominalStrictCap);
+          const requestedConcurrency = args.maxConcurrency ?? concurrencyCap;
+          const concurrency = Math.max(1, Math.min(concurrencyCap, requestedConcurrency));
           const effectiveConcurrency = Math.min(concurrency, items.length);
+          const dispatchCap = Math.max(concurrency, Math.min(32, totalPoolCap));
+
+          const poolTracker = new ProviderPoolTracker([...allPoolNodesById.values()]);
+          const nodeRuntimes = new Map<
+            string,
+            { inFlight: number; degraded: boolean; consecutiveRateLimits: number }
+          >();
+          for (const node of allPoolNodesById.values()) {
+            nodeRuntimes.set(node.id, { inFlight: 0, degraded: false, consecutiveRateLimits: 0 });
+          }
+
           const results: Array<{
             index: number;
             ok: boolean;
             status: "completed" | "delegate_to_brain" | "failed";
+            providerId?: string;
             result?: unknown;
             assetId?: string;
             error?: string;
           }> = new Array(items.length);
-          let cursor = 0;
 
-          async function runWorker() {
-            while (cursor < items!.length) {
-              const index = cursor++;
-              const item = items![index]!;
-              try {
-                const outcome = await executeSingleGenerateItem(
-                  projectId,
-                  {
-                    ...item,
-                    providerId: item.providerId ?? args.providerId,
-                    promptSpecId: item.promptSpecId ?? args.promptSpecId,
-                    compiledPromptContext: item.compiledPromptContext ?? args.compiledPromptContext,
-                    stage: item.stage ?? args.stage,
-                    resolutionTier: item.resolutionTier ?? args.resolutionTier,
-                    quality: item.quality ?? args.quality,
-                    sizeOverride: item.sizeOverride ?? args.sizeOverride,
-                    fitMode: item.fitMode ?? args.fitMode,
-                    allowFallback: item.allowFallback ?? args.allowFallback,
-                    allowDropExcessRefs: item.allowDropExcessRefs ?? args.allowDropExcessRefs,
-                    seriesPage: item.seriesPage ?? args.seriesPage,
-                    useCache: args.useCache,
-                    persistDefaults: args.persistDefaults,
-                    maxRetries: args.maxRetries,
-                    autoVerifyQc: args.autoVerifyQc,
-                    maxQualityRetries: args.maxQualityRetries,
-                  },
-                  signal,
-                );
-                results[index] = {
-                  index,
-                  ok: true,
-                  status: outcome.status,
-                  result: outcome,
-                  ...(outcome.status === "completed" ? { assetId: outcome.asset.assetId } : {}),
-                };
-              } catch (error) {
-                results[index] = {
-                  index,
-                  ok: false,
-                  status: "failed",
-                  error: error instanceof Error ? error.message : String(error),
-                };
+          let totalInFlight = 0;
+          let completedCount = 0;
+          let wake: (() => void) | undefined;
+          const notify = () => wake?.();
+
+          const getEligibleNodes = (st: (typeof itemStates)[number]): ProviderPoolNode[] => {
+            const untried = st.nodes.filter((node) => !st.triedProviders.has(node.id));
+            if (st.strictPrimaryId) {
+              const strictRt = nodeRuntimes.get(st.strictPrimaryId);
+              if (
+                strictRt &&
+                !strictRt.degraded &&
+                !st.triedProviders.has(st.strictPrimaryId) &&
+                untried.some((node) => node.id === st.strictPrimaryId)
+              ) {
+                return untried.filter((node) => node.id === st.strictPrimaryId);
               }
             }
-          }
+            return untried;
+          };
+
+          const runItemOnNode = async (
+            st: (typeof itemStates)[number],
+            chosenNode: ProviderPoolNode | undefined,
+          ) => {
+            const providerId = chosenNode?.id;
+            const rt = providerId ? nodeRuntimes.get(providerId) : undefined;
+            const releaseShared = providerId
+              ? acquireSharedProviderSlot("image", providerId)
+              : undefined;
+            st.status = "running";
+            totalInFlight += 1;
+            if (rt) rt.inFlight += 1;
+            if (providerId) poolTracker.recordAttempt(providerId);
+            const useNodeOverride = st.nodes.length > 1 && providerId !== undefined;
+            try {
+              const outcome = await executeSingleGenerateItem(
+                projectId,
+                {
+                  ...st.item,
+                  providerId: useNodeOverride
+                    ? providerId
+                    : (st.item.providerId ?? args.providerId),
+                  model:
+                    useNodeOverride && st.explicitProviderId && providerId !== st.explicitProviderId
+                      ? undefined
+                      : st.item.model,
+                  promptSpecId: st.item.promptSpecId ?? args.promptSpecId,
+                  compiledPromptContext:
+                    st.item.compiledPromptContext ?? args.compiledPromptContext,
+                  stage: st.item.stage ?? args.stage,
+                  resolutionTier: st.item.resolutionTier ?? args.resolutionTier,
+                  quality: st.item.quality ?? args.quality,
+                  sizeOverride: st.item.sizeOverride ?? args.sizeOverride,
+                  fitMode: st.item.fitMode ?? args.fitMode,
+                  allowFallback: useNodeOverride
+                    ? false
+                    : (st.item.allowFallback ?? args.allowFallback),
+                  allowDropExcessRefs: st.item.allowDropExcessRefs ?? args.allowDropExcessRefs,
+                  seriesPage: st.item.seriesPage ?? args.seriesPage,
+                  useCache: args.useCache,
+                  persistDefaults: args.persistDefaults,
+                  maxRetries: args.maxRetries,
+                  autoVerifyQc: args.autoVerifyQc,
+                  maxQualityRetries: args.maxQualityRetries,
+                },
+                signal,
+              );
+              if (providerId) {
+                markSharedProviderHealthy("image", providerId);
+                poolTracker.recordSuccess(providerId);
+              }
+              st.status = "done";
+              completedCount += 1;
+              results[st.index] = {
+                index: st.index,
+                ok: true,
+                status: outcome.status,
+                ...(providerId ? { providerId } : {}),
+                result: outcome,
+                ...(outcome.status === "completed" ? { assetId: outcome.asset.assetId } : {}),
+              };
+            } catch (error) {
+              const errMsg = error instanceof Error ? error.message : String(error);
+              st.lastError = error;
+              if (providerId && rt && st.nodes.length > 1 && !signal?.aborted) {
+                const classified = classifyProviderNodeFailure(error);
+                if (classified.isNodeFailure) {
+                  markSharedProviderDegraded(
+                    "image",
+                    providerId,
+                    classified.reason,
+                    classified.cooldownMs,
+                  );
+                  if (classified.isHardOutage || !classified.isRateLimited) {
+                    rt.degraded = true;
+                  } else {
+                    rt.consecutiveRateLimits += 1;
+                    if (rt.consecutiveRateLimits >= 2) rt.degraded = true;
+                  }
+                }
+                poolTracker.recordFailure(providerId, classified.reason, rt.degraded);
+                st.triedProviders.add(providerId);
+                const peer =
+                  classified.isNodeFailure && st.allowItemFailover
+                    ? selectLeastUtilizedProvider(
+                        st.nodes.filter((n) => !st.triedProviders.has(n.id)),
+                        {
+                          getInFlight: (id) => nodeRuntimes.get(id)?.inFlight ?? 0,
+                          isDegraded: (id) => nodeRuntimes.get(id)?.degraded === true,
+                          requireCapacity: false,
+                        },
+                      )
+                    : undefined;
+                if (peer) {
+                  poolTracker.recordFailover({
+                    itemKey: st.item.assetId ?? `idx_${st.index}`,
+                    fromProviderId: providerId,
+                    toProviderId: peer.id,
+                    reason: classified.reason,
+                    stage: "generate",
+                  });
+                  st.status = "pending";
+                  return;
+                }
+              } else if (providerId) {
+                poolTracker.recordFailure(providerId, errMsg, false);
+              }
+              st.status = "done";
+              completedCount += 1;
+              results[st.index] = {
+                index: st.index,
+                ok: false,
+                status: "failed",
+                ...(providerId ? { providerId } : {}),
+                error: errMsg,
+              };
+            } finally {
+              releaseShared?.();
+              totalInFlight -= 1;
+              if (rt) rt.inFlight -= 1;
+              notify();
+            }
+          };
 
           const batchId = platformShortId("image-batch");
           const lease = { domain: "image", kind: "batch_generate", jobId: batchId };
@@ -2555,7 +2782,62 @@ export function createImageHandlers(options: ImageServerOptions) {
           }, 5 * 60_000).unref();
 
           try {
-            await Promise.all(Array.from({ length: effectiveConcurrency }, () => runWorker()));
+            while (completedCount < itemStates.length) {
+              signal?.throwIfAborted();
+              let dispatched = false;
+              for (const st of itemStates) {
+                if (st.status !== "pending") continue;
+                if (st.nodes.length === 0) {
+                  dispatched = true;
+                  void runItemOnNode(st, undefined);
+                  continue;
+                }
+                const eligible = getEligibleNodes(st);
+                const healthy = eligible.filter((n) => !nodeRuntimes.get(n.id)?.degraded);
+                if (healthy.length === 0) {
+                  st.status = "done";
+                  completedCount += 1;
+                  const err = st.lastError;
+                  results[st.index] = {
+                    index: st.index,
+                    ok: false,
+                    status: "failed",
+                    error:
+                      err instanceof Error
+                        ? err.message
+                        : `No healthy image provider left for item #${st.index}.`,
+                  };
+                  dispatched = true;
+                  continue;
+                }
+                if (totalInFlight >= dispatchCap) continue;
+                const readyNow = healthy.filter((n) => {
+                  const rt = nodeRuntimes.get(n.id)!;
+                  return rt.inFlight < n.maxConcurrency;
+                });
+                if (readyNow.length === 0) continue;
+                const chosen = selectLeastUtilizedProvider(readyNow, {
+                  getInFlight: (id) => nodeRuntimes.get(id)?.inFlight ?? 0,
+                  isDegraded: (id) => nodeRuntimes.get(id)?.degraded === true,
+                });
+                if (chosen) {
+                  dispatched = true;
+                  void runItemOnNode(st, chosen);
+                }
+              }
+              if (completedCount >= itemStates.length) break;
+              if (dispatched) continue;
+              await new Promise<void>((resolve) => {
+                const resume = () => {
+                  wake = undefined;
+                  signal?.removeEventListener("abort", resume);
+                  resolve();
+                };
+                wake = resume;
+                signal?.addEventListener("abort", resume, { once: true });
+                if (signal?.aborted) resume();
+              });
+            }
             signal?.throwIfAborted();
 
             const completedAssetIds = results
@@ -2572,6 +2854,10 @@ export function createImageHandlers(options: ImageServerOptions) {
                 : undefined;
 
             if (leaseRefreshError) throw leaseRefreshError;
+            const poolSummary =
+              anyMultiNodePool || poolTracker.hasFailoverOrDegradation()
+                ? poolTracker.buildSummary()
+                : undefined;
             const payload = {
               projectId,
               total: items.length,
@@ -2586,6 +2872,7 @@ export function createImageHandlers(options: ImageServerOptions) {
                     concurrencyNotice: `Requested concurrency ${requestedConcurrency} was capped at ${concurrency}.`,
                   }
                 : {}),
+              ...(poolSummary ? poolSummary : {}),
               results,
               ...(contactSheet ? { contactSheet } : {}),
             };
@@ -2600,45 +2887,160 @@ export function createImageHandlers(options: ImageServerOptions) {
           }
         }
         case "generate": {
-          const result = await executeSingleGenerateItem(
-            projectId,
-            {
-              prompt: nonempty.parse(args.prompt),
-              promptSpecId: args.promptSpecId,
-              compiledPromptContext: args.compiledPromptContext,
-              negativePrompt: args.negativePrompt,
-              providerId: args.providerId,
-              width: args.width,
-              height: args.height,
-              stage: args.stage,
-              resolutionTier: args.resolutionTier,
-              quality: args.quality,
-              sizeOverride: args.sizeOverride,
-              model: args.model,
-              seed: args.seed,
-              role: args.role,
-              styleAnchorId: args.styleAnchorId,
-              assetId: args.assetId,
-              referenceAssetIds: args.referenceAssetIds,
-              referencePaths: args.referencePaths,
-              references: args.references,
-              allowFallback: args.allowFallback,
-              allowDropExcessRefs: args.allowDropExcessRefs,
-              fitMode: args.fitMode,
-              seriesPage: args.seriesPage,
-              notes: args.notes,
-              useCache: args.useCache,
-              persistDefaults: args.persistDefaults,
-            },
-            signal,
+          const registry = loadRegistry();
+          const providers = configuredImageProviders(registry);
+          const savedProviderId = defaultsStore.read(projectId)?.providerId;
+          const { caps: providerCaps, failoverGroups } = imageProviderPoolMeta(registry);
+          const primary = selectImageProvider(providers, args.providerId, savedProviderId);
+          const pool = resolveImagePoolForPrimary(
+            providers,
+            providerCaps,
+            failoverGroups,
+            primary,
+            args.providerId,
           );
-          if (result.status === "delegate_to_brain") {
-            return { data: result };
+          const usePoolFailover = pool.hasMultiNodePool && args.allowFallback !== false;
+
+          let result: Awaited<ReturnType<typeof executeSingleGenerateItem>>;
+          let poolSummary: ReturnType<ProviderPoolTracker["buildSummary"]> | undefined;
+          if (!usePoolFailover) {
+            result = await executeSingleGenerateItem(
+              projectId,
+              {
+                prompt: nonempty.parse(args.prompt),
+                promptSpecId: args.promptSpecId,
+                compiledPromptContext: args.compiledPromptContext,
+                negativePrompt: args.negativePrompt,
+                providerId: args.providerId,
+                width: args.width,
+                height: args.height,
+                stage: args.stage,
+                resolutionTier: args.resolutionTier,
+                quality: args.quality,
+                sizeOverride: args.sizeOverride,
+                model: args.model,
+                seed: args.seed,
+                role: args.role,
+                styleAnchorId: args.styleAnchorId,
+                assetId: args.assetId,
+                referenceAssetIds: args.referenceAssetIds,
+                referencePaths: args.referencePaths,
+                references: args.references,
+                allowFallback: args.allowFallback,
+                allowDropExcessRefs: args.allowDropExcessRefs,
+                fitMode: args.fitMode,
+                seriesPage: args.seriesPage,
+                notes: args.notes,
+                useCache: args.useCache,
+                persistDefaults: args.persistDefaults,
+              },
+              signal,
+            );
+          } else {
+            const tracker = new ProviderPoolTracker(pool.nodes);
+            const tried = new Set<string>();
+            let lastError: unknown;
+            let succeededResult: Awaited<ReturnType<typeof executeSingleGenerateItem>> | undefined;
+            while (tried.size < pool.nodes.length) {
+              signal?.throwIfAborted();
+              const eligible = pool.nodes.filter((n) => !tried.has(n.id));
+              const chosen =
+                tried.size === 0 && args.providerId
+                  ? eligible.find((n) => n.id === args.providerId)
+                  : (selectLeastUtilizedProvider(eligible, {
+                      getInFlight: (id) => getSharedProviderInFlight("image", id),
+                      isDegraded: (id) => isSharedProviderDegraded("image", id).degraded,
+                      requireCapacity: false,
+                    }) ?? eligible[0]);
+              if (!chosen) break;
+              tried.add(chosen.id);
+              const releaseShared = acquireSharedProviderSlot("image", chosen.id);
+              tracker.recordAttempt(chosen.id);
+              try {
+                succeededResult = await executeSingleGenerateItem(
+                  projectId,
+                  {
+                    prompt: nonempty.parse(args.prompt),
+                    promptSpecId: args.promptSpecId,
+                    compiledPromptContext: args.compiledPromptContext,
+                    negativePrompt: args.negativePrompt,
+                    providerId: chosen.id,
+                    width: args.width,
+                    height: args.height,
+                    stage: args.stage,
+                    resolutionTier: args.resolutionTier,
+                    quality: args.quality,
+                    sizeOverride: args.sizeOverride,
+                    model:
+                      args.providerId && chosen.id !== args.providerId ? undefined : args.model,
+                    seed: args.seed,
+                    role: args.role,
+                    styleAnchorId: args.styleAnchorId,
+                    assetId: args.assetId,
+                    referenceAssetIds: args.referenceAssetIds,
+                    referencePaths: args.referencePaths,
+                    references: args.references,
+                    allowFallback: false,
+                    allowDropExcessRefs: args.allowDropExcessRefs,
+                    fitMode: args.fitMode,
+                    seriesPage: args.seriesPage,
+                    notes: args.notes,
+                    useCache: args.useCache,
+                    persistDefaults: args.persistDefaults,
+                  },
+                  signal,
+                );
+                markSharedProviderHealthy("image", chosen.id);
+                tracker.recordSuccess(chosen.id);
+                break;
+              } catch (error) {
+                lastError = error;
+                if (signal?.aborted) throw error;
+                const classified = classifyProviderNodeFailure(error);
+                if (classified.isNodeFailure) {
+                  markSharedProviderDegraded(
+                    "image",
+                    chosen.id,
+                    classified.reason,
+                    classified.cooldownMs,
+                  );
+                }
+                tracker.recordFailure(chosen.id, classified.reason, classified.isNodeFailure);
+                const remaining = pool.nodes.filter((n) => !tried.has(n.id));
+                if (!classified.isNodeFailure || remaining.length === 0) throw error;
+                const peer =
+                  selectLeastUtilizedProvider(remaining, {
+                    getInFlight: (id) => getSharedProviderInFlight("image", id),
+                    isDegraded: (id) => isSharedProviderDegraded("image", id).degraded,
+                    requireCapacity: false,
+                  }) ?? remaining[0]!;
+                tracker.recordFailover({
+                  itemKey: args.assetId ?? "generate",
+                  fromProviderId: chosen.id,
+                  toProviderId: peer.id,
+                  reason: classified.reason,
+                  stage: "generate",
+                });
+              } finally {
+                releaseShared();
+              }
+            }
+            if (!succeededResult) {
+              throw lastError ?? new Error("All image providers in failoverGroup failed.");
+            }
+            result = succeededResult;
+            if (tracker.hasFailoverOrDegradation()) {
+              poolSummary = tracker.buildSummary();
+            }
+          }
+          const finalResult = poolSummary ? { ...result, ...poolSummary } : result;
+          if (finalResult.status === "delegate_to_brain") {
+            return { data: finalResult };
           }
           return withImages(
-            result,
+            finalResult,
             args.returnImage,
-            args.returnImage === false ? [] : [result.outputPath],
+            args.returnImage === false ? [] : [finalResult.outputPath],
           );
         }
       }

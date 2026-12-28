@@ -16,6 +16,7 @@ import {
 import {
   type PlatformExpertSlotCandidate,
   PlatformExpertSlotCandidateSchema,
+  PlatformVisualReviewIssueCategorySchema,
 } from "../../../../../platform/contracts/expertSlots.js";
 import {
   type CoreWorkerRole,
@@ -193,7 +194,9 @@ export type AgentsConfig = z.infer<typeof AgentsConfigSchema>;
 export const VisualReviewIssueSchema = z.object({
   shotId: z.string().min(1),
   severity: z.enum(["blocking", "suggestion"]),
-  category: z.enum(["layout", "legibility", "timing", "brand", "content", "other"]),
+  category: PlatformVisualReviewIssueCategorySchema,
+  sourceCategory: z.string().min(1).max(80).optional(),
+  targetScope: z.enum(["shot", "project"]).optional(),
   message: z.string().min(1).max(2000),
   suggestedFix: z.string().min(1).max(2000),
 });
@@ -212,6 +215,7 @@ export type AestheticScorecard = z.infer<typeof AestheticScorecardSchema>;
 
 export const VisualReviewReportSchema = z.object({
   reviewId: z.string().min(1),
+  rawRunId: z.string().min(1).max(120).optional(),
   projectId: z.string().min(1),
   round: z.number().int().min(1),
   reviewerExecutor: z.string().min(1),

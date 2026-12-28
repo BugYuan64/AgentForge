@@ -262,21 +262,36 @@ describe("Phase 4: Unified Single Resource Pool, Adapter Tags & Dedicated resour
     expect(projected.imageProviders.map((p) => p.id)).toEqual(["flux-dev-local"]);
   });
 
+  it("requires the canonical registry for default loading", () => {
+    const tmp = makeTmpDir("af-p4-v5-default-");
+    const legacyPath = path.join(tmp, "agentforge.plugins.json");
+    fs.writeFileSync(legacyPath, JSON.stringify({ schemaVersion: 4 }));
+
+    expect(() => loadRootPluginRegistry(tmp, { hydrateContext: false })).toThrow(
+      "agentforge.resources.json",
+    );
+    expect(() => loadUnifiedResourceRegistry(tmp, { hydrateContext: false })).toThrow(
+      "agentforge.resources.json",
+    );
+  });
+
   it("enforces Option B approval lock, audit log, secret rejection, and transparent v5 loading in registryKernel & Control Plane tagQuery", async () => {
     const tmp = makeTmpDir("af-p4-v5-");
-    const v5Path = path.join(tmp, "agentforge.plugins.json");
+    const v5Path = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(v5Path), { recursive: true });
     fs.copyFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), v5Path);
 
     // 1. Existing loadRootPluginRegistry seamlessly loads schemaVersion: 5 files!
-    const rootLoaded = loadRootPluginRegistry(tmp, { configPath: v5Path, hydrateContext: false });
+    const rootLoaded = loadRootPluginRegistry(tmp, { hydrateContext: false });
+    expect(rootLoaded.configPath).toBe(v5Path);
     expect(rootLoaded.config.imageProviders.length).toBeGreaterThanOrEqual(4);
     expect(rootLoaded.config.modelingTools.some((t) => t.id === "blender-3d")).toBe(true);
 
     // 2. saveUnifiedResourceRegistry blocks unapproved toggle
-    const baseUnified = loadUnifiedResourceRegistry(tmp, {
-      configPath: v5Path,
+    const { unified: baseUnified, sourceSchemaVersion } = loadUnifiedResourceRegistry(tmp, {
       hydrateContext: false,
-    }).unified;
+    });
+    expect(sourceSchemaVersion).toBe(5);
     const nextUnified = structuredClone(baseUnified);
     nextUnified.resources.find((r) => r.id === "sculta-mcp")!.enabled = true;
 
@@ -311,7 +326,9 @@ describe("Phase 4: Unified Single Resource Pool, Adapter Tags & Dedicated resour
       approvalNote: "Phase 4 v5 Option B approval test",
       auditDir: tmp,
     });
-    expect(saved.savedPath).toBe(path.join(tmp, "agentforge.plugins.local.json"));
+    expect(saved.savedPath).toBe(
+      path.join(path.dirname(v5Path), "agentforge.resources.local.json"),
+    );
     expect(saved.changes).toHaveLength(1);
     expect(fs.existsSync(path.join(tmp, "registry-audit.jsonl"))).toBe(true);
     expect(defaultPlatformConfigContext.isToolDisabled("sculta-mcp")).toBe(false);
@@ -418,7 +435,7 @@ describe("Phase 4: Unified Single Resource Pool, Adapter Tags & Dedicated resour
         requestedEnabled: true,
       },
     ]);
-    const execOnlyLocalPath = path.join(tmp, "agentforge.plugins.local.json");
+    const execOnlyLocalPath = path.join(path.dirname(v5Path), "agentforge.resources.local.json");
     fs.writeFileSync(
       execOnlyLocalPath,
       JSON.stringify({ executors: { "builtin-api": { enabled: true } } }, null, 2),

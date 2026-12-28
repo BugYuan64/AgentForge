@@ -19,8 +19,7 @@
     "./orchestration": "./orchestration/index.ts",
     "./plugins": "./plugins/index.ts",
     "./prompt": "./prompt/index.ts",
-    "./skills": "./skills/loader.ts",
-    "./workers": "./workers/index.ts"
+    "./skills": "./skills/loader.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

@@ -5,7 +5,7 @@ Standalone Godot 4.x / GDScript game development domain with optimistic-locked w
 ## Zero-Global-Token Usage
 - **CLI-First (0 persistent MCP tokens)**: `npm run vc:game -- <tool> --json '{...}'` (or `--file args.json`).
 - **Project-Scoped MCP**: Open `domains/game/` (uses `.mcp.json`, 10 tools) or invoke via the thin 4-tool Gateway (`domain_call("game", ...)`).
-- **Single-Source Registry**: `godot` and `godot-export-templates` are governed through the root single-source registry (`agentforge.plugins.json` + gitignored `agentforge.plugins.local.json`, with `game.plugins.json` as standalone fallback) under Option B approval lock. Direct MCP calls enforce `ResourceDisabledError` when `gameTools.godot.enabled === false`.
+- **Single-Source Registry**: `godot` and `godot-export-templates` are governed through the v5 registry (`resources/registry/agentforge.resources.json`), with machine-specific settings in the gitignored `resources/registry/agentforge.resources.local.json` under Option B approval lock. Direct MCP calls enforce `ResourceDisabledError` when `gameTools.godot.enabled === false`.
 - **Dynamic Worker Role Instances**: Registers `game_script_coder` (`game-gdscript-logic` + `game-godot-4`) and `game_scene_coder` (`game-scene-shader` + `game-godot-4`) dynamically with `defaultWorkerRoleSlotRegistry` via `registerGameRoleProfiles()` & `registerGameDomainExtensions()`.
 
 ## Workflow

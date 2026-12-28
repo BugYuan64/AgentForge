@@ -6,7 +6,7 @@ import {
   detectEnableChanges as detectKernelEnableChanges,
   findBrowserExecutable,
   findGodotTemplateVersions,
-  loadProjectEnv,
+  loadRootPluginRegistry,
   mergePluginRegistryConfigs as mergeKernelPluginRegistryConfigs,
   mergeWorkersSection,
   migratePluginRegistryV2ToV3 as migrateKernelPluginRegistryV2ToV3,
@@ -16,12 +16,13 @@ import {
   type PluginSaveTarget,
   resolveCommandOnPath,
   resolveLocalOverridePath,
-  upgradeLegacyMediaPathsInConfig,
+  saveRootPluginRegistry,
   validatePluginRegistryConfig as validateKernelPluginRegistryConfig,
 } from "../../../../platform/config/index.js";
 import { isUnadaptedL0ToolId } from "../../../../platform/contracts/pluginRegistry.js";
 import { ENGINE_SELECTION_POLICY } from "../../../../platform/contracts/workflowNode.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
+import { pluginRegistryToUnifiedResources } from "../../../../platform/resources/index.js";
 import { discoverDomainSkills } from "../../../../platform/skills/loader.js";
 import {
   buildDefaultAssetPacks,
@@ -49,7 +50,6 @@ import {
   type PendingEnableApproval,
   type PluginProbeItem,
   type PluginRegistryConfig,
-  PluginRegistryConfigSchema,
   RESOURCE_POOLS,
   type ResolvedWorkerRuntime,
   ResourceEnableApprovalError,
@@ -79,6 +79,8 @@ export interface PluginRegistrySnapshot {
 }
 
 export { buildDefaultAssetPacks };
+
+const DEFAULT_REGISTRY_PATH = "resources/registry/agentforge.resources.json";
 
 function extractSkillFrontmatterDescription(skillFile: string): string | undefined {
   try {
@@ -1406,7 +1408,7 @@ export function toOptionalAgentsConfig(registry: PluginRegistryConfig): AgentsCo
   };
 }
 
-function writeRegistryAtomic(filename: string, payload: unknown, createOnly = false): void {
+function createRegistryAtomic(filename: string, payload: unknown): void {
   const temporary = path.join(path.dirname(filename), `.${shortId("plugins")}.tmp`);
   fs.mkdirSync(path.dirname(filename), { recursive: true });
   fs.writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, {
@@ -1414,15 +1416,9 @@ function writeRegistryAtomic(filename: string, payload: unknown, createOnly = fa
     flag: "wx",
   });
   try {
-    if (createOnly) {
-      try {
-        fs.linkSync(temporary, filename);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
-    } else {
-      fs.renameSync(temporary, filename);
-    }
+    fs.linkSync(temporary, filename);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   } finally {
     fs.rmSync(temporary, { force: true });
   }
@@ -1542,39 +1538,24 @@ function reconcileBuiltInSkills(repoRoot: string, configured: SkillPlugin[]): Sk
 }
 
 function readRegistry(repoRoot: string, configPath: string | undefined, createMissing: boolean) {
-  loadProjectEnv(repoRoot);
-  const filename = path.resolve(repoRoot, configPath ?? "agentforge.plugins.json");
-  const localOverridePath = resolveLocalOverridePath(filename);
-  const hasLocalOverride =
-    localOverridePath !== filename &&
-    (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);
-  let config: PluginRegistryConfig;
-  try {
-    const exists = fs.existsSync(filename);
-    const raw: unknown = exists
-      ? JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, ""))
-      : buildDefaultPluginRegistry(repoRoot);
-    config = validatePluginRegistryConfig(raw);
-    if (!exists && createMissing) writeRegistryAtomic(filename, config, true);
-    if (hasLocalOverride) {
-      const localRaw: unknown = JSON.parse(
-        fs.readFileSync(localOverridePath, "utf8").replace(/^\uFEFF/, ""),
-      );
-      const parsedBase = PluginRegistryConfigSchema.parse(raw);
-      config = mergePluginRegistryConfigs(
-        { ...parsedBase, assetPacks: config.assetPacks },
-        localRaw,
-      );
-    }
-    config = upgradeLegacyMediaPathsInConfig(repoRoot, config);
-    config.skills = reconcileBuiltInSkills(repoRoot, config.skills);
-  } catch (error) {
-    throw new PluginRegistryError(
-      `Could not load plugin registry '${filename}': ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
+  const filename = path.resolve(repoRoot, configPath ?? DEFAULT_REGISTRY_PATH);
+  const useUnified = filename === path.resolve(repoRoot, DEFAULT_REGISTRY_PATH);
+  if (createMissing && !fs.existsSync(filename)) {
+    const defaults = validatePluginRegistryConfig(buildDefaultPluginRegistry(repoRoot));
+    createRegistryAtomic(
+      filename,
+      useUnified ? pluginRegistryToUnifiedResources(defaults) : defaults,
     );
   }
-  return { config, configPath: filename, localOverridePath, hasLocalOverride };
+  const registry = loadRootPluginRegistry(repoRoot, {
+    configPath: filename,
+    defaultConfig: buildDefaultPluginRegistry,
+    defaultAssetPacks: buildDefaultAssetPacks,
+    defaultKokoroTool: () => structuredClone(DEFAULT_KOKORO_TOOL),
+    hydrateContext: false,
+  });
+  registry.config.skills = reconcileBuiltInSkills(repoRoot, registry.config.skills);
+  return registry;
 }
 
 export function loadOrCreatePluginRegistry(
@@ -1734,33 +1715,19 @@ export function savePluginRegistry(
   options: { target?: PluginSaveTarget } = {},
   afterWrite?: () => void,
 ): PluginRegistrySnapshot {
-  loadProjectEnv(repoRoot);
-  const validated = validatePluginRegistryConfig(rawConfig);
-  const baseFilename = path.resolve(repoRoot, configPath);
-  const localOverridePath = resolveLocalOverridePath(baseFilename);
-  const localExists =
-    localOverridePath !== baseFilename &&
-    (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);
-  const target = options.target ?? "auto";
-  const writeToLocal =
-    localOverridePath !== baseFilename &&
-    (target === "local" || (target === "auto" && localExists));
-  const writePath = writeToLocal ? localOverridePath : baseFilename;
-  const payload = writeToLocal ? { mergeStrategy: "replace", ...validated } : validated;
-  writeRegistryAtomic(writePath, payload);
-  afterWrite?.();
+  const saved = saveRootPluginRegistry(repoRoot, configPath, rawConfig, {
+    target: options.target,
+    afterWrite,
+    defaultAssetPacks: buildDefaultAssetPacks,
+    defaultKokoroTool: () => structuredClone(DEFAULT_KOKORO_TOOL),
+    hydrateContext: false,
+  });
+  const validated = saved.config;
   syncActiveToolchain(validated, repoRoot);
   syncActiveAssetPacks(validated.assetPacks, repoRoot);
-  const hasLocalOverride =
-    localOverridePath !== baseFilename &&
-    (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);
   const workerRuntimes = resolveAllWorkerRuntimes(validated.workers.executors);
   return {
-    config: validated,
-    configPath: baseFilename,
-    localOverridePath,
-    hasLocalOverride,
-    effectiveWritePath: hasLocalOverride ? localOverridePath : baseFilename,
+    ...saved,
     probes: probePluginRegistry(repoRoot, validated),
     workerRuntimes,
     modelRoutingAdvisory: buildModelRoutingAdvisory(

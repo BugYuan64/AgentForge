@@ -233,7 +233,7 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
       }),
     ).toThrow(/External or absolute skill path/i);
 
-    const snapshot = loadOrCreatePluginRegistry(repoRoot, "agentforge.plugins.json", {
+    const snapshot = loadOrCreatePluginRegistry(repoRoot, undefined, {
       skipProbes: true,
     });
     const ids = snapshot.config.skills.map((s) => s.id);

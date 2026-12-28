@@ -6,7 +6,6 @@ export type PlatformDataRootDomain =
   | "worker"
   | "image"
   | "video"
-  | "media"
   | "modeling"
   | "game";
 
@@ -17,8 +16,7 @@ const DOMAIN_DATA_ROOT_ENV_KEYS: Record<PlatformDataRootDomain, readonly string[
   control: ["AGENTFORGE_CONTROL_DATA_ROOT"],
   worker: ["AGENTFORGE_WORKER_DATA_ROOT"],
   image: ["AGENTFORGE_IMAGE_DATA_ROOT"],
-  video: ["AGENTFORGE_VIDEO_DATA_ROOT", "AGENTFORGE_MEDIA_DATA_ROOT"],
-  media: ["AGENTFORGE_VIDEO_DATA_ROOT", "AGENTFORGE_MEDIA_DATA_ROOT"],
+  video: ["AGENTFORGE_VIDEO_DATA_ROOT"],
   modeling: ["AGENTFORGE_MODELING_DATA_ROOT"],
   game: ["AGENTFORGE_GAME_DATA_ROOT"],
 };
@@ -35,7 +33,7 @@ function cleanValue(raw: string | undefined): string | undefined {
  *
  * Precedence:
  *   1. Explicit CLI `--data-root` flag (`cliDataRoot`)
- *   2. Domain-specific env var (`AGENTFORGE_<DOMAIN>_DATA_ROOT`; video also honors `AGENTFORGE_MEDIA_DATA_ROOT`)
+ *   2. Domain-specific env var (`AGENTFORGE_<DOMAIN>_DATA_ROOT`)
  *   3. Global `AGENTFORGE_DATA_ROOT`
  *   4. Unified default `<repoRoot>/.local/agentforge`
  */

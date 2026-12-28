@@ -3,6 +3,11 @@ import {
   computeFullJitterBackoffMs,
   parseRetryAfterMs,
 } from "../../../../platform/core/httpResilience.js";
+import {
+  classifyProviderNodeFailure,
+  type ProviderPoolNode,
+  selectLeastUtilizedProvider,
+} from "../../../../platform/core/providerPool.js";
 
 type PollDelay = { retryAfter?: string | null; retryAfterMs?: number };
 
@@ -21,6 +26,36 @@ export type DiffusionBatchOutcome<T> =
   | { key: string; ok: true; result: T }
   | { key: string; ok: false; error: unknown };
 
+export interface DiffusionBatchProviderContext {
+  providerId?: string;
+}
+
+export interface DiffusionBatchFailoverEvent {
+  key: string;
+  fromProviderId: string;
+  toProviderId: string;
+  reason: string;
+  stage: "submit" | "poll" | "finalize";
+}
+
+export interface DiffusionBatchProviderPoolOptions<TItem> {
+  providers: readonly ProviderPoolNode[];
+  /** When set, normal scheduling strictly pins to this provider until it degrades/fails over. */
+  strictPrimaryId?: string;
+  canAssign?: (item: TItem, providerId: string) => boolean;
+  isFailoverEligible?: (error: unknown, stage: "submit" | "poll" | "finalize") => boolean;
+  onAttempt?: (item: TItem, providerId: string) => void;
+  onSuccess?: (item: TItem, providerId: string) => void;
+  onFailure?: (item: TItem, providerId: string, error: unknown, degraded: boolean) => void;
+  onFailover?: (event: DiffusionBatchFailoverEvent) => void;
+  onBeforeRequeue?: (
+    item: TItem,
+    fromProviderId: string,
+    stage: "submit" | "poll" | "finalize",
+  ) => void;
+  onNodeDegraded?: (providerId: string, reason: string) => void;
+}
+
 export interface ThreeStageDiffusionBatchOptions<TItem, TSubmitResult, TPollResult, TDoneResult> {
   items: readonly TItem[];
   getItemKey: (item: TItem) => string;
@@ -28,19 +63,27 @@ export interface ThreeStageDiffusionBatchOptions<TItem, TSubmitResult, TPollResu
   maxConcurrency: number;
   pollIntervalMs: number;
   signal?: AbortSignal;
+  providerPool?: DiffusionBatchProviderPoolOptions<TItem>;
   submit: (
     item: TItem,
-    options: { poll: false; signal?: AbortSignal; dependency?: TDoneResult },
+    options: {
+      poll: false;
+      signal?: AbortSignal;
+      dependency?: TDoneResult;
+      providerId?: string;
+    },
   ) => Promise<DiffusionBatchSubmitResult<TSubmitResult>>;
   poll: (
     item: TItem,
     providerJobId: string,
     signal?: AbortSignal,
+    context?: DiffusionBatchProviderContext,
   ) => Promise<DiffusionBatchPollResult<TPollResult>>;
   finalize: (
     item: TItem,
     generated: DiffusionBatchFinalizeInput<TSubmitResult, TPollResult>,
     signal?: AbortSignal,
+    context?: DiffusionBatchProviderContext,
   ) => Promise<TDoneResult>;
   verify?: (item: TItem, result: TDoneResult, signal?: AbortSignal) => Promise<void> | void;
 }
@@ -89,7 +132,7 @@ function getFailureInfo(error: unknown) {
 export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollResult, TDoneResult>(
   options: ThreeStageDiffusionBatchOptions<TItem, TSubmitResult, TPollResult, TDoneResult>,
 ): Promise<DiffusionBatchOutcome<TDoneResult>[]> {
-  const { signal, maxConcurrency, pollIntervalMs } = options;
+  const { signal, maxConcurrency, pollIntervalMs, providerPool } = options;
   signal?.throwIfAborted();
   if (!Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) {
     throw new RangeError("pollIntervalMs must be positive and finite.");
@@ -98,6 +141,31 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     initialLimit: maxConcurrency,
     maxLimit: maxConcurrency,
   });
+
+  interface PoolNodeRuntime {
+    node: ProviderPoolNode;
+    limiter: AdaptiveConcurrencyLimiter;
+    submitting: number;
+    remoteJobs: number;
+    submitAfter: number;
+    degraded: boolean;
+    degradedReason?: string;
+    consecutiveRateLimits: number;
+  }
+  const poolNodes = providerPool?.providers ?? [];
+  const nodeRuntimes = new Map<string, PoolNodeRuntime>();
+  for (const node of poolNodes) {
+    const cap = Math.max(1, node.maxConcurrency);
+    nodeRuntimes.set(node.id, {
+      node: { ...node, maxConcurrency: cap },
+      limiter: new AdaptiveConcurrencyLimiter({ initialLimit: cap, maxLimit: cap }),
+      submitting: 0,
+      remoteJobs: 0,
+      submitAfter: 0,
+      degraded: false,
+      consecutiveRateLimits: 0,
+    });
+  }
 
   type Generated = DiffusionBatchFinalizeInput<TSubmitResult, TPollResult>;
   type State =
@@ -116,12 +184,16 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     item: TItem;
     dependsOn?: string;
     state: State;
+    assignedProviderId?: string;
+    triedProviders: Set<string>;
+    lastError?: unknown;
   }
   const entries: Entry[] = options.items.map((item) => ({
     item,
     key: options.getItemKey(item),
     dependsOn: options.getDependsOnKey(item),
     state: { stage: "waiting" },
+    triedProviders: new Set<string>(),
   }));
   const byKey = new Map(entries.map((entry) => [entry.key, entry]));
   if (byKey.size !== entries.length) throw new Error("Diffusion batch item keys must be unique.");
@@ -162,10 +234,111 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     finish(entry, { key: entry.key, ok: false, error });
   }
 
-  function noteCongestion(failure: ReturnType<typeof getFailureInfo>): void {
+  function getEligibleNodes(entry: Entry): ProviderPoolNode[] {
+    if (!providerPool || poolNodes.length === 0) return [];
+    const base = poolNodes.filter(
+      (node) =>
+        !entry.triedProviders.has(node.id) &&
+        (!providerPool.canAssign || providerPool.canAssign(entry.item, node.id)),
+    );
+    const strictId = providerPool.strictPrimaryId;
+    if (strictId) {
+      const strictRuntime = nodeRuntimes.get(strictId);
+      if (
+        strictRuntime &&
+        !strictRuntime.degraded &&
+        !entry.triedProviders.has(strictId) &&
+        base.some((node) => node.id === strictId)
+      ) {
+        return base.filter((node) => node.id === strictId);
+      }
+    }
+    return base;
+  }
+
+  function noteCongestion(failure: ReturnType<typeof getFailureInfo>, providerId?: string): void {
     if (!failure.congestion) return;
+    if (providerId) {
+      const rt = nodeRuntimes.get(providerId);
+      if (rt) {
+        rt.limiter.recordCongestion();
+        rt.submitAfter = Math.max(rt.submitAfter, Date.now() + (failure.retryAfterMs ?? 0));
+        return;
+      }
+    }
     limiter.recordCongestion();
     submitAfter = Math.max(submitAfter, Date.now() + (failure.retryAfterMs ?? 0));
+  }
+
+  function tryHandlePooledFailure(
+    entry: Entry,
+    providerId: string | undefined,
+    stage: "submit" | "poll" | "finalize",
+    error: unknown,
+  ): boolean {
+    if (!providerPool || !providerId) return false;
+    const rt = nodeRuntimes.get(providerId);
+    if (!rt) return false;
+    const nodeFailure = classifyProviderNodeFailure(error);
+    const failure = getFailureInfo(error);
+    noteCongestion(failure, providerId);
+    entry.lastError = error;
+
+    let trippedNow = false;
+    if (nodeFailure.isNodeFailure) {
+      if (nodeFailure.isHardOutage || !nodeFailure.isRateLimited) {
+        if (!rt.degraded) {
+          rt.degraded = true;
+          rt.degradedReason = nodeFailure.reason;
+          trippedNow = true;
+        }
+      } else {
+        rt.consecutiveRateLimits += 1;
+        if (rt.consecutiveRateLimits >= 2 && !rt.degraded) {
+          rt.degraded = true;
+          rt.degradedReason = nodeFailure.reason;
+          trippedNow = true;
+        }
+      }
+    }
+    providerPool.onFailure?.(entry.item, providerId, error, rt.degraded);
+    if (trippedNow) providerPool.onNodeDegraded?.(providerId, nodeFailure.reason);
+
+    const eligibleForFailover = providerPool.isFailoverEligible
+      ? providerPool.isFailoverEligible(error, stage)
+      : nodeFailure.isNodeFailure;
+    entry.triedProviders.add(providerId);
+    if (!eligibleForFailover) return false;
+
+    const peer = selectLeastUtilizedProvider(
+      poolNodes.filter(
+        (node) =>
+          !entry.triedProviders.has(node.id) &&
+          (!providerPool.canAssign || providerPool.canAssign(entry.item, node.id)),
+      ),
+      {
+        getInFlight: (id) => {
+          const peerRt = nodeRuntimes.get(id);
+          return peerRt ? peerRt.submitting + peerRt.remoteJobs : 0;
+        },
+        isDegraded: (id) => nodeRuntimes.get(id)?.degraded === true,
+        requireCapacity: false,
+      },
+    );
+    if (!peer) return false;
+
+    providerPool.onFailover?.({
+      key: entry.key,
+      fromProviderId: providerId,
+      toProviderId: peer.id,
+      reason: nodeFailure.reason,
+      stage,
+    });
+    providerPool.onBeforeRequeue?.(entry.item, providerId, stage);
+    entry.assignedProviderId = undefined;
+    entry.state = { stage: "waiting" };
+    notify();
+    return true;
   }
 
   function pollDelay(attempt: number, retryAfterMs: number | undefined): number {
@@ -180,15 +353,34 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     );
   }
 
-  async function submitEntry(entry: Entry, dependency: TDoneResult | undefined): Promise<void> {
+  async function submitEntry(
+    entry: Entry,
+    dependency: TDoneResult | undefined,
+    providerId?: string,
+  ): Promise<void> {
     entry.state = { stage: "submitting" };
+    entry.assignedProviderId = providerId;
     submitting++;
+    const rt = providerId ? nodeRuntimes.get(providerId) : undefined;
+    if (rt) rt.submitting++;
+    const activeLimiter = rt?.limiter ?? limiter;
     let release: (() => void) | undefined;
+    let handedToRemote = false;
     try {
-      release = await limiter.acquire(signal);
+      release = await activeLimiter.acquire(signal);
       signal?.throwIfAborted();
-      const submitted = await options.submit(entry.item, { poll: false, signal, dependency });
-      if ("providerJobId" in submitted) remoteJobs++;
+      if (providerId) providerPool?.onAttempt?.(entry.item, providerId);
+      const submitted = await options.submit(entry.item, {
+        poll: false,
+        signal,
+        dependency,
+        ...(providerId ? { providerId } : {}),
+      });
+      if ("providerJobId" in submitted) {
+        remoteJobs++;
+        if (rt) rt.remoteJobs++;
+        handedToRemote = true;
+      }
       entry.state =
         "providerJobId" in submitted
           ? {
@@ -199,11 +391,17 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
             }
           : { stage: "generated", generated: { source: "submit", result: submitted.result } };
     } catch (error) {
-      noteCongestion(getFailureInfo(error));
-      fail(entry, error);
+      if (rt && !handedToRemote && !signal?.aborted) {
+        const handled = tryHandlePooledFailure(entry, providerId, "submit", error);
+        if (!handled) fail(entry, error);
+      } else {
+        noteCongestion(getFailureInfo(error), providerId);
+        fail(entry, error);
+      }
     } finally {
       release?.();
       submitting--;
+      if (rt) rt.submitting--;
       notify();
     }
   }
@@ -212,18 +410,30 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     entry: Entry,
     active: Extract<State, { stage: "active" }>,
   ): Promise<void> {
+    const providerId = entry.assignedProviderId;
+    const rt = providerId ? nodeRuntimes.get(providerId) : undefined;
     entry.state = { stage: "polling" };
     try {
-      const result = await options.poll(entry.item, active.jobId, signal);
+      const result = await options.poll(
+        entry.item,
+        active.jobId,
+        signal,
+        providerId ? { providerId } : undefined,
+      );
       if (result.status === "succeeded") {
         remoteJobs--;
+        if (rt) rt.remoteJobs--;
         entry.state = {
           stage: "generated",
           generated: { source: "poll", result: result.result, providerJobId: active.jobId },
         };
       } else if (result.status === "failed") {
         remoteJobs--;
-        noteCongestion(getFailureInfo(result.error));
+        if (rt) rt.remoteJobs--;
+        if (!signal?.aborted && tryHandlePooledFailure(entry, providerId, "poll", result.error)) {
+          return;
+        }
+        noteCongestion(getFailureInfo(result.error), providerId);
         fail(entry, result.error);
       } else {
         const attempt = result.status === active.status ? active.attempt + 1 : 0;
@@ -236,7 +446,7 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
       }
     } catch (error) {
       const failure = getFailureInfo(error);
-      noteCongestion(failure);
+      noteCongestion(failure, providerId);
       if (failure.retryableOnPoll && !signal?.aborted) {
         const attempt = active.attempt + 1;
         entry.state = {
@@ -246,6 +456,10 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
         };
       } else {
         remoteJobs--;
+        if (rt) rt.remoteJobs--;
+        if (!signal?.aborted && tryHandlePooledFailure(entry, providerId, "poll", error)) {
+          return;
+        }
         fail(entry, error);
       }
     } finally {
@@ -254,17 +468,33 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
   }
 
   async function finalizeEntry(entry: Entry, generated: Generated): Promise<void> {
+    const providerId = entry.assignedProviderId;
+    const rt = providerId ? nodeRuntimes.get(providerId) : undefined;
     entry.state = { stage: "finalizing" };
     finalizing++;
     try {
-      const result = await options.finalize(entry.item, generated, signal);
+      const result = await options.finalize(
+        entry.item,
+        generated,
+        signal,
+        providerId ? { providerId } : undefined,
+      );
       signal?.throwIfAborted();
       await options.verify?.(entry.item, result, signal);
       signal?.throwIfAborted();
-      limiter.recordSuccess();
+      if (rt) {
+        rt.limiter.recordSuccess();
+        rt.consecutiveRateLimits = 0;
+      } else {
+        limiter.recordSuccess();
+      }
+      if (providerId) providerPool?.onSuccess?.(entry.item, providerId);
       finish(entry, { key: entry.key, ok: true, result });
     } catch (error) {
-      noteCongestion(getFailureInfo(error));
+      if (!signal?.aborted && tryHandlePooledFailure(entry, providerId, "finalize", error)) {
+        return;
+      }
+      noteCongestion(getFailureInfo(error), providerId);
       fail(entry, error);
     } finally {
       finalizing--;
@@ -295,14 +525,53 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
               `Dependency '${entry.dependsOn}' has no successful result for '${entry.key}'.`,
             ),
           );
-        } else if (
-          (!parent || outcome?.ok) &&
-          submitting < limiter.limit &&
-          // Submitting jobs reserve remote capacity until their response identifies an immediate result.
-          remoteJobs + submitting < maxConcurrency
-        ) {
-          if (submitAfter > now) nextWakeAt = Math.min(nextWakeAt, submitAfter);
-          else void submitEntry(entry, outcome?.ok ? outcome.result : undefined);
+        } else if (!parent || outcome?.ok) {
+          if (providerPool && poolNodes.length > 0) {
+            const eligible = getEligibleNodes(entry);
+            const healthyEligible = eligible.filter((n) => !nodeRuntimes.get(n.id)?.degraded);
+            if (healthyEligible.length === 0) {
+              fail(
+                entry,
+                entry.lastError ??
+                  new Error(`No healthy provider left in pool for '${entry.key}'.`),
+              );
+            } else if (remoteJobs + submitting < maxConcurrency) {
+              const readyNow = healthyEligible.filter((n) => {
+                const rt = nodeRuntimes.get(n.id)!;
+                return (
+                  rt.submitAfter <= now &&
+                  rt.submitting < rt.limiter.limit &&
+                  rt.remoteJobs + rt.submitting < rt.node.maxConcurrency
+                );
+              });
+              if (readyNow.length > 0) {
+                const chosen = selectLeastUtilizedProvider(readyNow, {
+                  getInFlight: (id) => {
+                    const rt = nodeRuntimes.get(id)!;
+                    return rt.submitting + rt.remoteJobs;
+                  },
+                  isDegraded: (id) => nodeRuntimes.get(id)?.degraded === true,
+                });
+                if (chosen) {
+                  void submitEntry(entry, outcome?.ok ? outcome.result : undefined, chosen.id);
+                }
+              } else {
+                const soonest = Math.min(
+                  ...healthyEligible
+                    .map((n) => nodeRuntimes.get(n.id)!.submitAfter)
+                    .filter((ts) => ts > now),
+                );
+                if (Number.isFinite(soonest)) nextWakeAt = Math.min(nextWakeAt, soonest);
+              }
+            }
+          } else if (
+            submitting < limiter.limit &&
+            // Submitting jobs reserve remote capacity until their response identifies an immediate result.
+            remoteJobs + submitting < maxConcurrency
+          ) {
+            if (submitAfter > now) nextWakeAt = Math.min(nextWakeAt, submitAfter);
+            else void submitEntry(entry, outcome?.ok ? outcome.result : undefined);
+          }
         }
       }
     }

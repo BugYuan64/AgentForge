@@ -21,14 +21,14 @@ import { PipelineOrchestrator } from "../../domains/video/src/workers/orchestrat
 import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
 import { PlanTaskRecordSchema, TaskAttemptSchema } from "../../platform/contracts/index.js";
 import type { PlatformStore } from "../../platform/core/store.js";
-import { createCliWorkerExecutor } from "../../platform/orchestration/cliWorkerExecutor.js";
-import type { ScheduledWorkUnit } from "../../platform/orchestration/scheduler.js";
 import {
   classifyUpstreamWorkerFailure,
   defaultWorkerCircuitBreaker,
   WorkerCircuitBreaker,
-} from "../../platform/workers/circuitBreaker.js";
-import { isSensitiveEnvKey, sanitizeWorkerEnv } from "../../platform/workers/processUtils.js";
+} from "../../platform/executors/circuitBreaker.js";
+import { isSensitiveEnvKey, sanitizeWorkerEnv } from "../../platform/executors/processUtils.js";
+import { createCliWorkerExecutor } from "../../platform/orchestration/cliWorkerExecutor.js";
+import type { ScheduledWorkUnit } from "../../platform/orchestration/scheduler.js";
 
 const cliStubs = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -391,19 +391,20 @@ describe("live preflight", () => {
     const limited = mockCli(root, "limited", { stdout: "HTTP 429 Too Many Requests", code: 1 });
     const ready = mockCli(root, "ready", { stdout: "OK" });
     stubRestrictedProcessLaunch([rejected, limited, ready]);
+    const configPath = path.join(root, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(
-      path.join(root, "agentforge.plugins.json"),
+      configPath,
       JSON.stringify({
-        workers: {
-          executors: {
-            rejected: { kind: "codex_cli", binary: rejected.launcher },
-            limited: { kind: "claude_cli", binary: limited.launcher, model: "test-model" },
-            ready: {
-              kind: "codex_cli",
-              binary: ready.launcher,
-              passEnv: ["OPENAI_API_KEY"],
-              model: "model-override",
-            },
+        schemaVersion: 5,
+        executors: {
+          rejected: { kind: "codex_cli", binary: rejected.launcher },
+          limited: { kind: "claude_cli", binary: limited.launcher, model: "test-model" },
+          ready: {
+            kind: "codex_cli",
+            binary: ready.launcher,
+            passEnv: ["OPENAI_API_KEY"],
+            model: "model-override",
           },
         },
       }),
@@ -485,10 +486,13 @@ describe("live preflight", () => {
     const root = tempDir();
     const hung = mockCli(root, "hung", { hang: true });
     stubRestrictedProcessLaunch([hung]);
+    const configPath = path.join(root, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(
-      path.join(root, "agentforge.plugins.json"),
+      configPath,
       JSON.stringify({
-        workers: { executors: { hung: { kind: "claude_cli", binary: hung.launcher } } },
+        schemaVersion: 5,
+        executors: { hung: { kind: "claude_cli", binary: hung.launcher } },
       }),
     );
     const live = await runPreflightCheck({

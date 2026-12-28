@@ -1,6 +1,7 @@
 ﻿import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { loadRootPluginRegistry } from "../../../../platform/config/index.js";
 import {
   type CreationProject,
   type DomainPatchConflict,
@@ -24,12 +25,7 @@ import {
 } from "../shared/contracts/index.js";
 import { sha256File, sha256String, shortId } from "../shared/hash.js";
 import { normalizeSafeRelativePath, resolveContainedPath } from "../shared/paths.js";
-import {
-  getAllowedCustomShotImports,
-  mergePluginRegistryConfigs,
-  resolveLocalOverridePath,
-  validatePluginRegistryConfig,
-} from "../shared/pluginRegistry.js";
+import { getAllowedCustomShotImports } from "../shared/pluginRegistry.js";
 import { RevisionConflictError, VideoWorkspace } from "../shared/workspace.js";
 import { validateCustomShotSource, writeCustomShot } from "./customShotSandbox.js";
 
@@ -157,16 +153,12 @@ export function videoProjectOptions(
 }
 
 function customShotImports(repoRoot: string): string[] {
-  const filename = path.join(repoRoot, "agentforge.plugins.json");
-  const localFilename = resolveLocalOverridePath(filename);
-  const read = (file: string): unknown =>
-    JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-  const config = fs.existsSync(filename)
-    ? validatePluginRegistryConfig(read(filename))
-    : PluginRegistryConfigSchema.parse({});
-  return getAllowedCustomShotImports(
-    fs.existsSync(localFilename) ? mergePluginRegistryConfigs(config, read(localFilename)) : config,
-  );
+  const { config } = loadRootPluginRegistry(repoRoot, {
+    configPath: "resources/registry/agentforge.resources.json",
+    defaultConfig: () => PluginRegistryConfigSchema.parse({}),
+    hydrateContext: false,
+  });
+  return getAllowedCustomShotImports(config);
 }
 
 // Keep the stage on the same filesystem so moving the candidate requires no file copies.

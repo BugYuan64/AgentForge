@@ -141,11 +141,11 @@ it("forbids cross-domain string tool paths across image and video domains", () =
 
 it("keeps legacy monolith MCP directories permanently removed", () => {
   expect(fs.existsSync(path.join(repoRoot, "host", "mcp"))).toBe(false);
-  expect(fs.existsSync(path.join(repoRoot, "domains", "media", "src", "video-code", "mcp"))).toBe(
+  expect(fs.existsSync(path.join(repoRoot, "domains", "video", "src", "video-code", "mcp"))).toBe(
     false,
   );
   expect(
-    fs.existsSync(path.join(repoRoot, "domains", "media", "src", "video-code", "orchestration")),
+    fs.existsSync(path.join(repoRoot, "domains", "video", "src", "video-code", "orchestration")),
   ).toBe(false);
   expect(fs.existsSync(path.join(repoRoot, "domains", "video", "presets", "roles"))).toBe(false);
   // Built-in host skills remain intact.
@@ -163,7 +163,7 @@ it("keeps magpie sync files permanently removed", () => {
   expect(pkg.scripts?.["sync:magpie"]).toBeUndefined();
 });
 
-it("keeps adapters decoupled from media pluginRegistry, contracts/plugins, preflight, and workerRuntime", () => {
+it("keeps adapters decoupled from video pluginRegistry, contracts/plugins, preflight, and workerRuntime", () => {
   const adapterFiles = sourceFiles(path.join(repoRoot, "adapters"));
   expect(adapterFiles.length).toBeGreaterThan(0);
   const forbidden =

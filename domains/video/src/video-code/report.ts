@@ -1,6 +1,7 @@
 ﻿import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { classifyReviewOutcome } from "../../../../platform/contracts/index.js";
 import { defaultBrainGatePort } from "../../../../platform/roles/index.js";
 import {
   computeShotTimeline,
@@ -119,6 +120,9 @@ function renderMarkdown(
     `- Recorded state **${report.recordedState}**`,
     `- Content SHA256 \`${report.contentHash}\``,
     `- Delivery gate: **${report.deliveryGateStatus ?? "pending_visual_review"}**`,
+    ...(report.reviewOutcomeClass
+      ? [`- Visual review outcome **${report.reviewOutcomeClass}**`]
+      : []),
     ...(report.staleOrTamperReason ? [`- ${markdownText(report.staleOrTamperReason)}`] : []),
     "",
     ...(report.deliveryGateStatus === "pending_visual_review"
@@ -535,6 +539,10 @@ export class ReportBuilder {
     if (deliveryGateStatus === "delivery_approved" && roleProvenance?.downgraded) {
       deliveryGateStatus = "approved_with_role_bypass_warning";
     }
+    const reviewOutcomeClass = classifyReviewOutcome({
+      deliveryGateStatus,
+      issues: latestReview?.issues,
+    });
     if (roleProvenance?.downgraded && roleProvenance.warningBanner) {
       unverifiedItems.add(roleProvenance.warningBanner);
     }
@@ -544,6 +552,7 @@ export class ReportBuilder {
       recordedState,
       effectiveState: recordedState,
       deliveryGateStatus,
+      ...(reviewOutcomeClass ? { reviewOutcomeClass } : {}),
       validForCurrentProject: recordedState !== "stale" && !staleOrTamperReason,
       staleOrTamperReason,
       changes,
@@ -633,6 +642,7 @@ export class ReportBuilder {
           validForCurrentProject: false,
           effectiveState: "stale",
           ...(report.deliveryGateStatus ? { deliveryGateStatus: "stale" as const } : {}),
+          ...(report.reviewOutcomeClass ? { reviewOutcomeClass: undefined } : {}),
           staleOrTamperReason: "Project content changed since the report was generated",
         };
       }
@@ -651,6 +661,7 @@ export class ReportBuilder {
         validForCurrentProject: false,
         effectiveState: "unverified",
         ...(report?.deliveryGateStatus ? { deliveryGateStatus: "stale" as const } : {}),
+        ...(report?.reviewOutcomeClass ? { reviewOutcomeClass: undefined } : {}),
         staleOrTamperReason,
       };
     }

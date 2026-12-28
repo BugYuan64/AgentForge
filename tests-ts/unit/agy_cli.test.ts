@@ -102,11 +102,19 @@ describe("Antigravity CLI worker", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "videocreator-agy-registry-"));
     dirs.push(root);
     const fresh = { ...definition, binary: path.join(root, "nested.exe") };
+    const configPath = path.join(root, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(
-      path.join(root, "agentforge.plugins.json"),
-      JSON.stringify({ workers: { enabled: true, executors: { "agy-cli": fresh } } }),
+      configPath,
+      JSON.stringify({
+        schemaVersion: 5,
+        executors: { "agy-cli": fresh },
+        roles: { workers: { enabled: true } },
+      }),
     );
-    const passive = loadOrCreatePluginRegistry(root).workerRuntimes[0]!;
+    const loaded = loadOrCreatePluginRegistry(root);
+    expect(loaded.configPath).toBe(configPath);
+    const passive = loaded.workerRuntimes[0]!;
     expect(passive.available).toBe(false);
     expect(passive.notes).toContain("detect_agents");
     expect(passive.effectiveModel).toBe("worker-test");

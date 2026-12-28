@@ -36,8 +36,9 @@ async function main(): Promise<void> {
   const pollIntervalMs = milliseconds("poll-interval-ms", values["poll-interval-ms"], 1);
 
   loadProjectEnv(repoRoot);
-  if (fs.existsSync(path.join(repoRoot, "agentforge.plugins.json"))) {
-    loadRootPluginRegistry(repoRoot, { hydrateContext: true });
+  const configPath = path.join(repoRoot, "resources/registry/agentforge.resources.json");
+  if (fs.existsSync(configPath)) {
+    loadRootPluginRegistry(repoRoot, { configPath, hydrateContext: true });
   }
   const videoWorkspace = new VideoWorkspace(dataRoot);
   const runtime = createDefaultPlatformRuntime({

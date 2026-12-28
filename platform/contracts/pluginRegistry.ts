@@ -184,6 +184,10 @@ export const DiffusionProviderPluginSchema = z.object({
   defaultModel: z.string().max(120).optional(),
   endpointUrl: z.string().optional(),
   timeoutSec: z.number().int().min(5).max(600).default(120),
+  /** Maximum concurrent requests allowed for this image provider in pooled/batch generation. */
+  maxConcurrency: z.number().int().min(1).max(32).optional(),
+  /** Optional pool/failover group id shared by interchangeable mirror providers (e.g. "muse-image"). */
+  failoverGroup: z.string().min(1).max(64).optional(),
   resolutionProfiles: z.array(ImageResolutionProfileSchema).max(32).optional(),
   maxLongEdge: z.number().int().positive().max(16384).optional(),
   defaultDraftTier: ImageResolutionTierSchema.optional(),
@@ -279,7 +283,9 @@ export const VideoProviderPluginSchema = z.object({
   firstFrameField: z.enum(["input_reference", "first_frame_image", "both"]).optional(),
   lastFrameField: z.enum(["last_frame_image", "end_frame_image", "last_frame"]).optional(),
   /** Maximum concurrent remote jobs allowed for this provider in `diffusion_batch`. */
-  maxConcurrency: z.number().int().min(1).max(16).optional(),
+  maxConcurrency: z.number().int().min(1).max(32).optional(),
+  /** Optional pool/failover group id shared by interchangeable mirror providers (e.g. "muse-video"). */
+  failoverGroup: z.string().min(1).max(64).optional(),
   /** Abort polling with UPSTREAM_QUEUE_STALLED if a job remains queued with zero progress past this threshold (seconds). */
   queueStallTimeoutSec: z.number().int().min(60).max(3600).optional(),
   timeoutSec: z.number().int().min(10).max(1800).default(300),
@@ -494,20 +500,12 @@ export const RESOURCE_POOLS = [
 ] as const;
 export type ResourcePoolKey = (typeof RESOURCE_POOLS)[number];
 
-export type PluginDomainId = "image" | "video" | "media" | "modeling" | "game";
+export type PluginDomainId = "image" | "video" | "modeling" | "game";
 
 /** Logical domain slices projected from the single-source root registry (Plan A). */
 export const DOMAIN_POOL_SLICES: Record<PluginDomainId, readonly string[]> = {
   image: ["imageProviders", "browserCapture", "mediaTools"],
   video: [
-    "imageProviders",
-    "videoProviders",
-    "browserCapture",
-    "audioTools",
-    "mediaTools",
-    "engines",
-  ],
-  media: [
     "imageProviders",
     "videoProviders",
     "browserCapture",

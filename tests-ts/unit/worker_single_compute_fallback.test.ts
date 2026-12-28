@@ -32,12 +32,13 @@ function writeConfig(
     slotMaxConcurrency?: number;
   },
 ): string {
-  const cfgPath = path.join(dir, "agentforge.plugins.json");
+  const cfgPath = path.join(dir, "agentforge.resources.json");
   fs.writeFileSync(
     cfgPath,
     JSON.stringify({
-      schemaVersion: 3,
+      schemaVersion: 5,
       mode: "headless_pluggable",
+      resources: [],
       executors: {
         "codex-cli": {
           kind: "codex_cli",
@@ -319,7 +320,7 @@ describe("Worker single-compute fallback chain (non-mixed pool)", () => {
       {
         repoRoot,
         dataRoot: path.join(dir, "data"),
-        domain: "media",
+        domain: "video",
         slotRole: "shot_coder",
         configPath: cfgPath,
         useCircuitBreaker: false,
@@ -350,7 +351,7 @@ describe("Worker single-compute fallback chain (non-mixed pool)", () => {
       {
         repoRoot,
         dataRoot: path.join(dir, "data"),
-        domain: "media",
+        domain: "video",
         slotRole: "shot_coder",
         configPath: cfgPath,
         useCircuitBreaker: false,
@@ -379,7 +380,7 @@ describe("Worker single-compute fallback chain (non-mixed pool)", () => {
       {
         repoRoot,
         dataRoot: path.join(dir, "data"),
-        domain: "media",
+        domain: "video",
         slotRole: "shot_coder",
         configPath: cfgPath,
         useCircuitBreaker: false,
@@ -406,7 +407,7 @@ describe("Worker single-compute fallback chain (non-mixed pool)", () => {
       {
         repoRoot,
         dataRoot: path.join(dir, "data"),
-        domain: "media",
+        domain: "video",
         slotRole: "shot_coder",
         configPath: cfgPath,
         useCircuitBreaker: false,
@@ -423,7 +424,7 @@ describe("Worker single-compute fallback chain (non-mixed pool)", () => {
       {
         repoRoot,
         dataRoot: path.join(dir, "data2"),
-        domain: "media",
+        domain: "video",
         slotRole: "shot_coder",
         configPath: cfgPath,
         useCircuitBreaker: false,
@@ -475,7 +476,7 @@ describe("Worker single-compute fallback chain (non-mixed pool)", () => {
       {
         repoRoot,
         dataRoot: path.join(dir, "data"),
-        domain: "media",
+        domain: "video",
         slotRole: "shot_coder",
         configPath: cfgPath,
         useCircuitBreaker: false,

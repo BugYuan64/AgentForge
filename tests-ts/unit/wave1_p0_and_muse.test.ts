@@ -68,13 +68,15 @@ describe("Wave 1 — Muse http_api video provider & P0 hardening", () => {
     expect(() => normalizeHttpApiBaseUrl("file:///etc/passwd")).toThrow(/http\(s\)/i);
   });
 
-  it("registers muse-image enabled as default and muse-video2 disabled by default in agentforge.plugins.json", () => {
+  it("registers muse-image enabled as default and muse-video2 disabled by default in the v5 registry", () => {
     const cleanRoot = makeTempDir();
+    const registryPath = path.join(cleanRoot, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(registryPath), { recursive: true });
     fs.copyFileSync(
-      path.resolve(process.cwd(), "agentforge.plugins.json"),
-      path.join(cleanRoot, "agentforge.plugins.json"),
+      path.resolve(process.cwd(), "resources/registry/agentforge.resources.json"),
+      registryPath,
     );
-    const snapshot = loadOrCreatePluginRegistry(cleanRoot, "agentforge.plugins.json", {
+    const snapshot = loadOrCreatePluginRegistry(cleanRoot, undefined, {
       skipProbes: true,
     });
     const museImage = snapshot.config.imageProviders.find((p) => p.id === "muse-image");

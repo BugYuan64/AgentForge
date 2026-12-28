@@ -18,6 +18,8 @@ import { DiffusionJobLedger } from "../../domains/video/src/video-diffusion/jobL
 import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import { readDiffusionDefaults } from "../../platform/config/diffusionDefaultsStore.js";
 import { prefersTopLevelRoles } from "../../platform/config/registryKernel.js";
+import { PluginRegistryConfigSchema } from "../../platform/contracts/pluginRegistry.js";
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
 import type { PlatformVisualReviewerExecutor } from "../../platform/roles/index.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
@@ -46,12 +48,12 @@ afterEach(() => {
   }
 });
 
-describe("verify_clip default-on, critic gates, and plugins schemaVersion 4", () => {
-  it("upgrades root plugins registry and defaults to schemaVersion 4 with top-level roles precedence", () => {
+describe("verify_clip default-on, critic gates and the v5 resource registry", () => {
+  it("uses top-level roles in the v5 registry and the runtime defaults", () => {
     const raw = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     ) as { schemaVersion: number };
-    expect(raw.schemaVersion).toBe(4);
+    expect(raw.schemaVersion).toBe(5);
     expect(prefersTopLevelRoles(raw.schemaVersion)).toBe(true);
 
     const defaults = buildDefaultPluginRegistry(REPO_ROOT);
@@ -129,7 +131,7 @@ describe("verify_clip default-on, critic gates, and plugins schemaVersion 4", ()
         seenBriefs.push(req.prompt);
         const payload = {
           reviewId: `rev_${verdict}_${seenBriefs.length}`,
-          domain: "media",
+          domain: "video",
           projectId: project.id,
           round: 1,
           reviewerExecutor: "mock-reviewer",
@@ -265,7 +267,7 @@ describe("verify_clip default-on, critic gates, and plugins schemaVersion 4", ()
     process.env.TEST_DEFAULT_VERIFY_API_KEY = "test-key";
     const dataRoot = makeTempDir("af-default-verify-");
     const projectDir = path.join(makeTempDir("af-default-verify-proj-"), "proj");
-    const cfgPath = path.join(dataRoot, "plugins.json");
+    const cfgPath = path.join(dataRoot, "agentforge.resources.json");
     const muse = {
       ...BUILT_IN_VIDEO_PROVIDER_TEMPLATES.find((p) => p.id === "muse-video2")!,
       enabled: true,
@@ -275,21 +277,11 @@ describe("verify_clip default-on, critic gates, and plugins schemaVersion 4", ()
     };
     fs.writeFileSync(
       cfgPath,
-      JSON.stringify({
-        schemaVersion: 4,
-        mode: "headless_pluggable",
-        imageProviders: [],
-        videoProviders: [muse],
-        modelingTools: [],
-        browserCapture: [],
-        audioTools: [],
-        mediaTools: [],
-        gameTools: [],
-        engines: [],
-        skills: [],
-        assetPacks: [],
-        workers: { enabled: false, executors: {} },
-      }),
+      JSON.stringify(
+        pluginRegistryToUnifiedResources(
+          PluginRegistryConfigSchema.parse({ videoProviders: [muse] }),
+        ),
+      ),
       "utf8",
     );
     const ctx = createMediaHandlers({

@@ -138,7 +138,7 @@ describe("Video-code medium identity & Phase-1 segment duration pacing architect
       repoRoot: REPO_ROOT,
       dataRoot: path.join(root, "dir-data"),
       projectId: "mv-pacing-dir",
-      domain: "media",
+      domain: "video",
       mode: "ideation",
       brief: "3 MV proposals with segment durations",
       executorOverride: {

@@ -7,7 +7,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { manimToolDriver } from "../../domains/video/src/drivers/manimDriver.js";
 import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
-import { PluginRegistryConfigSchema } from "../../domains/video/src/shared/contracts/index.js";
 import { loadOrCreatePluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import {
@@ -16,6 +15,7 @@ import {
   evaluateProposalBundleRichness,
 } from "../../platform/contracts/proposals.js";
 import { PlatformStore } from "../../platform/core/store.js";
+import { UnifiedResourceRegistryFileSchema } from "../../platform/resources/contracts.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -37,8 +37,8 @@ afterEach(() => {
 
 describe("Pure skill-based styles, proposal theme inheritance, dual-track compile & Manim timeout", () => {
   it("#1 discovers all 24 built-in + style skills, tags styles, keeps promptPacks retired, and keeps godot-export-templates disabled", () => {
-    const baseCfg = path.join(makeTempDir("vc-reg-"), "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), baseCfg);
+    const baseCfg = path.join(makeTempDir("vc-reg-"), "agentforge.resources.json");
+    fs.copyFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), baseCfg);
     const raw = JSON.parse(fs.readFileSync(baseCfg, "utf8")) as Record<string, unknown>;
     expect(raw.promptPacks).toBeUndefined();
 
@@ -60,11 +60,11 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
       expect(skill.tags).toContain("style");
     }
 
-    const mediaDomainSkills = config.skills.filter((skill) =>
+    const videoDomainSkills = config.skills.filter((skill) =>
       skill.path.startsWith("domains/video/skills/domain/"),
     );
-    expect(mediaDomainSkills).toHaveLength(19);
-    expect(mediaDomainSkills.map((s) => s.id)).toEqual(
+    expect(videoDomainSkills).toHaveLength(19);
+    expect(videoDomainSkills.map((s) => s.id)).toEqual(
       expect.arrayContaining(["video-story-architecture", "procedural-world-craft"]),
     );
 
@@ -150,8 +150,11 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
     const cfgDir = makeTempDir("vc-prop-cfg-");
     const projectDir = makeTempDir("vc-prop-proj-");
     const overrideDir = makeTempDir("vc-prop-override-");
-    const pluginsFile = path.join(cfgDir, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), pluginsFile);
+    const pluginsFile = path.join(cfgDir, "agentforge.resources.json");
+    fs.copyFileSync(
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      pluginsFile,
+    );
 
     const store = new PlatformStore(dataRoot);
     try {
@@ -229,17 +232,19 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
     const dataRoot = makeTempDir("vc-dual-data-");
     const cfgDir = makeTempDir("vc-dual-cfg-");
     const projectDir = makeTempDir("vc-dual-proj-");
-    const baseCfg = JSON.parse(
-      fs.readFileSync(path.join(repoRoot, "agentforge.plugins.json"), "utf8"),
-    ) as Record<string, unknown>;
-    const videoProviders = (baseCfg.videoProviders as Array<Record<string, unknown>>).map((p) =>
-      p.id === "kling-cli" ? { ...p, enabled: true } : p,
+    const baseCfg = UnifiedResourceRegistryFileSchema.parse(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+          "utf8",
+        ),
+      ),
     );
-    const pluginsFile = path.join(cfgDir, "agentforge.plugins.json");
-    fs.writeFileSync(
-      pluginsFile,
-      JSON.stringify(PluginRegistryConfigSchema.parse({ ...baseCfg, videoProviders }), null, 2),
+    const resources = baseCfg.resources.map((resource) =>
+      resource.id === "kling-cli" ? { ...resource, enabled: true } : resource,
     );
+    const pluginsFile = path.join(cfgDir, "agentforge.resources.json");
+    fs.writeFileSync(pluginsFile, JSON.stringify({ ...baseCfg, resources }, null, 2));
 
     const { server } = createMediaMcpServer({
       dataRoot,
@@ -283,7 +288,7 @@ describe("Pure skill-based styles, proposal theme inheritance, dual-track compil
           notes: "Opening lantern frame",
         },
       });
-      expect(impRes.isError).not.toBe(true);
+      expect(impRes.isError, JSON.stringify(impRes.content)).not.toBe(true);
       const impJson = JSON.parse((impRes.content as Array<{ text: string }>)[0]!.text);
       const refId = impJson.reference?.id ?? impJson.id;
 

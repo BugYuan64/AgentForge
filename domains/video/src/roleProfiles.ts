@@ -361,8 +361,7 @@ function normalizePacingBlueprint(raw: unknown): ProposalPacingBlueprint | undef
 }
 
 export const mediaDirectorProfile: DomainDirectorProfile = {
-  domain: "media",
-  aliases: ["video"],
+  domain: "video",
   supportedModes: ["ideation", "refine", "plan", "storyboard"],
   defaultMaxRepairAttempts: (mode) => (mode === "storyboard" ? 2 : 1),
   resolveRoleInstance({ mode }) {
@@ -408,7 +407,7 @@ export const mediaDirectorProfile: DomainDirectorProfile = {
     };
   },
   validateOutput({ mode, domain, rawObj, parsedArtifact }) {
-    if (domain !== "video" && domain !== "media") {
+    if (domain !== "video") {
       return { ok: true, blockingIssues: [] };
     }
 
@@ -546,8 +545,7 @@ export const VIDEO_REVIEW_ROLE_INSTANCES = [
 ] as const;
 
 export const mediaReviewProfile: DomainReviewProfile = {
-  domain: "media",
-  aliases: ["video"],
+  domain: "video",
   resolveRoleInstance(evidence, ctx) {
     if (ctx?.roleInstance) return ctx.roleInstance;
     if (ctx?.taskMode === "clip_critic") return "video_clip_critic";
@@ -667,7 +665,7 @@ export function registerVideoRoleProfiles(): void {
     const { roles, ...slotConfig } = slot;
     for (const role of roles) {
       defaultWorkerPoolRolePort.registerSlot(
-        { ...slotConfig, role, domain: "media" },
+        { ...slotConfig, role, domain: "video" },
         { replace: true },
       );
     }

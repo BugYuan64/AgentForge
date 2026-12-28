@@ -8,12 +8,12 @@ import {
   ResourceDisabledError,
   resolveRuntimeToolCommand,
 } from "../config/runtimeContext.js";
+import { buildSafeSpawnInvocation } from "../executors/processUtils.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverPlugin,
   type ToolProbeReport,
 } from "../plugins/toolDriver.js";
-import { buildSafeSpawnInvocation } from "../workers/processUtils.js";
 
 const execFileAsync = promisify(execFile);
 const CHROMIUM_ARTIFACT_EXTENSIONS = new Set([".png", ".jpg", ".webp", ".webm", ".mp4"]);
@@ -73,7 +73,14 @@ export const chromiumToolDriver: ToolDriverPlugin<ChromiumCompatProfile> = {
   workerSkillRefs: [{ skillId: "precision-html-typography" }, { skillId: "web-ui-capture-demo" }],
 
   probe(slot): ToolProbeReport<ChromiumCompatProfile> {
-    if (slot?.enabled === false || isToolDisabled("chromium")) {
+    let resolvedPath: string | undefined;
+    try {
+      if (slot?.enabled === false) {
+        throw new ResourceDisabledError("browserCapture", "chromium");
+      }
+      resolvedPath = resolveChromiumExecutable(slot?.command);
+    } catch (error) {
+      if (!(error instanceof ResourceDisabledError)) throw error;
       return {
         toolId: "chromium",
         available: false,
@@ -81,16 +88,7 @@ export const chromiumToolDriver: ToolDriverPlugin<ChromiumCompatProfile> = {
         detail: "Tool 'chromium' is disabled in plugin registry (enabled: false).",
       };
     }
-    const customCmd = slot?.command?.trim();
-    const resolvedPath =
-      (customCmd
-        ? path.isAbsolute(customCmd)
-          ? fs.statSync(customCmd, { throwIfNoEntry: false })?.isFile()
-            ? customCmd
-            : undefined
-          : resolveCommandOnPath(customCmd)
-        : undefined) ?? findBrowserExecutable();
-    if (!resolvedPath) {
+    if (!resolvedPath || !fs.statSync(resolvedPath, { throwIfNoEntry: false })?.isFile()) {
       return {
         toolId: "chromium",
         available: false,

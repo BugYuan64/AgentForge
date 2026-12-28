@@ -495,8 +495,12 @@ describe("P1 DiffusionJobLedger, clipVerify temporal/anchor/consistency checks &
     const dataRoot = makeTempDir("vc-mcp-data-");
     const cfgDir = makeTempDir("vc-mcp-cfg-");
     const projectDir = makeTempDir("vc-mcp-proj-");
-    const pluginsFile = path.join(cfgDir, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), pluginsFile);
+    const pluginsFile = path.join(cfgDir, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(pluginsFile), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      pluginsFile,
+    );
 
     const ws = new VideoWorkspace(dataRoot);
     ws.createProject({

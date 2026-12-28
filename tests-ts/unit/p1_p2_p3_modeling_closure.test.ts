@@ -305,8 +305,9 @@ describe("Modeling Domain P1-P3 Closed-Loop Architecture", () => {
     expect(fs.existsSync(resolveActiveBlenderRigsDir(repoRoot))).toBe(true);
 
     const registryRaw = JSON.parse(
-      fs.readFileSync(path.join(repoRoot, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), "utf8"),
     ) as Record<string, unknown>;
+    expect(registryRaw.schemaVersion).toBe(5);
     expect("modelGenProviders" in registryRaw).toBe(false);
 
     const mockProvider: ModelGenProviderModule = {

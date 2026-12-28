@@ -3,14 +3,7 @@ import { EntityIdSchema } from "./ids.js";
 
 export const HANDOFF_SCHEMA_VERSION = "agentforge.handoff.v1" as const;
 
-export const HandoffDomainSchema = z.enum([
-  "image",
-  "video",
-  "media",
-  "modeling",
-  "game",
-  "custom",
-]);
+export const HandoffDomainSchema = z.enum(["image", "video", "modeling", "game", "custom"]);
 export type HandoffDomain = z.infer<typeof HandoffDomainSchema>;
 
 export const HandoffAssetKindSchema = z.enum([
@@ -72,7 +65,7 @@ export type HandoffManifest = z.infer<typeof HandoffManifestSchema>;
 
 /**
  * Optional standardized 3D delivery metadata carried inside `HandoffAssetEntry.metadata`
- * when exporting `model_3d` assets across domains (modeling -> media / game).
+ * when exporting `model_3d` assets across domains (modeling -> video / game).
  */
 export const ModelingHandoffMetadataSchema = z
   .object({

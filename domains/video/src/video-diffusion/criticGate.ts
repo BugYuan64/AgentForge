@@ -279,7 +279,7 @@ export async function runKeyframeVisualCriticGate(
     params.shot,
   );
   const evidence: PlatformVisualEvidenceBundle = {
-    domain: "media",
+    domain: "video",
     projectId: params.projectId || "diffusion-keyframe",
     round: 1,
     qcPassed: true,
@@ -405,7 +405,7 @@ export async function runClipVisualCriticGate(
     6,
   );
   const evidence: PlatformVisualEvidenceBundle = {
-    domain: "media",
+    domain: "video",
     projectId: params.projectId || params.job.jobId,
     round: 1,
     qcPassed: params.qcPassed ?? params.job.verifySummary?.passed ?? true,

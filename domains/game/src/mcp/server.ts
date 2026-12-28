@@ -11,10 +11,13 @@ import {
 import {
   hydrateDomainFallbackContext,
   loadDomainSliceRegistry,
+  loadRootPluginRegistry,
+  resolveRootPluginConfigPath,
   saveDomainSliceRegistry,
 } from "../../../../platform/config/registryKernel.js";
 import {
   isSkillDisabled,
+  isToolDisabled,
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
 import {
@@ -49,6 +52,11 @@ import {
   buildMetaPromptExpansionContract,
   evaluateMetaPromptEnrichment,
 } from "../../../../platform/prompt/methodology.js";
+import {
+  buildResourceCardsFromConfig,
+  describeResourceFromConfig,
+  type ResourceCardProbeSummary,
+} from "../../../../platform/resources/resourceCard.js";
 import {
   buildRoleExecutionRoster,
   defaultBrainGatePort,
@@ -159,6 +167,7 @@ export function createGameHandlers(options: GameServerOptions) {
       ? path.resolve(options.configPath)
       : undefined;
   const configPath = explicitCustomConfigPath ?? defaultFallbackConfigPath;
+  const rootConfigPath = resolveRootPluginConfigPath(repoRoot);
 
   const loadGameRegistry = () => {
     if (explicitCustomConfigPath) {
@@ -229,8 +238,38 @@ export function createGameHandlers(options: GameServerOptions) {
     new GameDomainAdapter({
       repoRoot,
       dataRoot,
-      probeOptions: effectiveProbeOptions(),
+      probeOptions:
+        explicitCustomConfigPath || fs.existsSync(rootConfigPath) || fs.existsSync(configPath)
+          ? effectiveProbeOptions()
+          : options.probeOptions,
     });
+
+  function loadGameResourceCardContext(probe?: ReturnType<GameDomainAdapter["probe"]>) {
+    if (!fs.existsSync(rootConfigPath)) return undefined;
+    const { config } = loadRootPluginRegistry(repoRoot, { hydrateContext: false });
+    const probesByKey = new Map<string, ResourceCardProbeSummary>(
+      (probe ?? makeAdapter().probe()).tools.map((tool) => [
+        tool.toolId,
+        {
+          available: tool.available,
+          status: tool.available ? "ready" : isToolDisabled(tool.toolId) ? "disabled" : "blocked",
+          resolvedPath: tool.resolvedPath?.slice(0, 500),
+          detail: tool.detail.slice(0, 400),
+        },
+      ]),
+    );
+    return { config, probesByKey };
+  }
+
+  function loadGameResourceCards(probe?: ReturnType<GameDomainAdapter["probe"]>) {
+    const context = loadGameResourceCardContext(probe);
+    if (!context) return [];
+    return buildResourceCardsFromConfig(context.config, {
+      domain: "game",
+      includeExecutors: false,
+      probesByKey: context.probesByKey,
+    });
+  }
 
   const bypassOpt = () => Boolean(options.probeOptions?.godotCommand);
 
@@ -238,6 +277,7 @@ export function createGameHandlers(options: GameServerOptions) {
     game_env: async (args) => {
       const action = String(args.action ?? "info");
       if (action === "info") {
+        const probe = makeAdapter().probe();
         return {
           data: {
             domain: "game",
@@ -246,9 +286,19 @@ export function createGameHandlers(options: GameServerOptions) {
             repoRoot,
             dataRoot,
             configPath,
-            probe: makeAdapter().probe(),
+            probe,
+            resourceCards: loadGameResourceCards(probe),
           },
         };
+      }
+      if (action === "describe_resource") {
+        const resourceId = typeof args.resourceId === "string" ? args.resourceId.trim() : "";
+        if (!resourceId) throw new Error("'resourceId' is required for describe_resource");
+        const context = loadGameResourceCardContext();
+        const card =
+          context && describeResourceFromConfig(context.config, resourceId, context.probesByKey);
+        if (!card) throw new Error(`Unknown resource '${resourceId}'`);
+        return { data: card };
       }
       if (action === "registry") return { data: loadGameRegistry() };
       if (action === "probe_godot") {
@@ -1278,6 +1328,7 @@ export function createGameHandlers(options: GameServerOptions) {
     configPath,
     store,
     handlers,
+    loadGameResourceCards,
     close: () => store.close(),
   };
 }
@@ -1286,7 +1337,7 @@ const GAME_TOOL_DEFINITIONS = [
   {
     name: "game_env",
     description:
-      "Inspect/probe Godot, list/switch role models, or configure game plugin slice (Option B lock).",
+      "Inspect Godot and resource cards, list/switch role models, or configure game plugins.",
     inputSchema: z.object({
       action: z
         .enum([
@@ -1297,8 +1348,10 @@ const GAME_TOOL_DEFINITIONS = [
           "configure",
           "list_models",
           "switch_model",
+          "describe_resource",
         ])
         .default("info"),
+      resourceId: z.string().optional(),
       config: z.record(z.string(), z.unknown()).optional(),
       target: z.enum(["auto", "local", "base"]).optional(),
       approveEnable: z.boolean().optional(),
@@ -1586,6 +1639,24 @@ export function createGameMcpServer(options: GameServerOptions) {
   const toolSpecs = createGameToolSpecs(ctx);
   bindDomainToolsToMcpServer(server, toolSpecs);
 
+  server.registerResource(
+    "game-resource-cards",
+    "videocreator://resource-cards",
+    { mimeType: "application/json" },
+    (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(
+            { schemaVersion: 1, domain: "game", cards: ctx.loadGameResourceCards() },
+            null,
+            2,
+          ),
+        },
+      ],
+    }),
+  );
   server.registerResource(
     "game-skills",
     "videocreator://skills",

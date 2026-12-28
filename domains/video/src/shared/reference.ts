@@ -531,7 +531,7 @@ export function importReference(
 }
 
 const providerHelp =
-  "Use an enabled imageProviders entry in agentforge.plugins.json or pass an externally generated file to import_reference.";
+  "Use an enabled image provider in resources/registry/agentforge.resources.json or pass an externally generated file to import_reference.";
 
 function delegatesToBrain(provider: DiffusionProviderPlugin) {
   return provider.kind === "external_brain_agent" || provider.kind === "external_agent_import";

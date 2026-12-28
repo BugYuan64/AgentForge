@@ -8,12 +8,12 @@
 
 | 资产类型 | 归属目录 | 是否属于资源库 |
 | --- | --- | --- |
-| 内置技能池（Skills） | `host/skills/`、`domains/{image,video,modeling,game}/skills/{domain,styles}/`（`.agents/skills/` 仅作宿主自动发现镜像） | **否**（独立 3 层技能池，磁盘共 **65** 个内置 `SKILL.md`，v3/v5 JSON 已登记 63 条，受 Built-in 治理边界管控） |
+| 内置技能池（Skills） | `host/skills/`、`domains/{image,video,modeling,game}/skills/{domain,styles}/`（`.agents/skills/` 仅作宿主自动发现镜像） | **否**（独立 3 层技能池，磁盘共 **65** 个内置 `SKILL.md`，v5 注册表已索引 65/65，受 Built-in 治理边界管控） |
 | 角色章程（Role Charters） | `host/roles/`（`director.AGENTS.md`、`visual_reviewer.AGENTS.md`、`worker.AGENTS.md`） | **否**（平台角色契约） |
 | 提示词规范包 | `examples/style-packs/`（可选示例） | 只读提示词规则/画廊参考，不走二进制素材导入 |
 | 原子生产预设（Tier 1） | `domains/{video,modeling}/presets/<category>/` | **是** |
 | 精选参考项目库（Tier 2） | `domains/video/presets/library/<domain>/<nn-slug>/` | **是**（本机可选安装，已写入 `.gitignore`） |
-| 用户外置扩展包（Tier 3） | 本机任意路径 + `agentforge.plugins.local.json` `assetPacks` | **是**（强制复用 Tier 1/2 同一 Schema） |
+| 用户外置扩展包（Tier 3） | 本机任意路径 + `resources/registry/agentforge.resources.local.json` 的 `resources[]` | **是**（强制复用 Tier 1/2 同一 Schema） |
 
 ---
 
@@ -68,8 +68,8 @@ domains/video/presets/library/<domain>/<nn-slug>/
 当需要扩充大型私有素材、品牌字体、商业音乐库或团队内部参考工程时，**不要直接塞进主仓库**：
 
 1. 在本机任意独立目录按 Tier 1（`<root>/<category>/catalog.json`）或 Tier 2（`<root>/library/catalog.json`）组织文件；
-2. 在 `agentforge.plugins.local.json` 的 `assetPacks` 中登记 `{ id, name, enabled: true, source: "external_pack", rootPath, categories, priority }`；
-3. 运行 `npm run validate:presets`（自动同时检验内置包与启用的外置扩展包）。
+2. 以 `resources/registry/agentforge.resources.json`（`schemaVersion: 5`）为模板，在 `resources/registry/agentforge.resources.local.json` 的 `resources[]` 中登记外置包。填写唯一的 `id`、显示名称 `name` 与 `enabled`。使用 `adapterId: "asset_pack_fs"`，在 `tags` 中声明 `category:asset_pack`、适用的 `domain:*` 和 `transport:fs_pack`，在 `binding` 中设置 `kind: "fs_pack"`、`source: "external_pack"` 和 `rootPath`，并在 `config` 中设置 `categories` 和 `priority`。启用项受 Option B 审批锁管控；
+3. 运行 `npm run validate:presets -- --pack-id <id>`，并确认报告包含该扩展包的校验结果。
 
 ---
 

@@ -11,6 +11,7 @@ import {
 import {
   getActiveToolConfig,
   isToolDisabled,
+  loadRootPluginRegistry,
   resolveRuntimeToolCommand,
 } from "../../../../platform/config/index.js";
 import {
@@ -66,12 +67,7 @@ import {
 } from "../shared/contracts/index.js";
 import { sha256File } from "../shared/hash.js";
 import { normalizeSafeRelativePath } from "../shared/paths.js";
-import {
-  buildDefaultPluginRegistry,
-  mergePluginRegistryConfigs,
-  resolveLocalOverridePath,
-  validatePluginRegistryConfig,
-} from "../shared/pluginRegistry.js";
+import { buildDefaultPluginRegistry } from "../shared/pluginRegistry.js";
 import { renderImageTemplate, renderManimScene } from "../shared/productionPresets.js";
 import { generateReference } from "../shared/reference.js";
 import { compareVideoSequences } from "../shared/sequenceCompare.js";
@@ -1081,17 +1077,11 @@ export class VideoDomainAdapter implements DomainAdapter {
 
   private readPluginRegistryConfig(): PluginRegistryConfig {
     if (this.deps.getPluginRegistryConfig) return this.deps.getPluginRegistryConfig();
-    const basePath = path.join(this.deps.repoRoot, "agentforge.plugins.json");
-    const localPath = resolveLocalOverridePath(basePath);
-    const readJson = (file: string): unknown =>
-      JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-    let config = fs.existsSync(basePath)
-      ? validatePluginRegistryConfig(readJson(basePath))
-      : buildDefaultPluginRegistry(this.deps.repoRoot);
-    if (fs.existsSync(localPath)) {
-      config = mergePluginRegistryConfigs(config, readJson(localPath));
-    }
-    return config;
+    return loadRootPluginRegistry(this.deps.repoRoot, {
+      configPath: "resources/registry/agentforge.resources.json",
+      defaultConfig: buildDefaultPluginRegistry,
+      hydrateContext: false,
+    }).config;
   }
 
   private ensureShadowProject(
@@ -1555,9 +1545,25 @@ export class VideoDomainAdapter implements DomainAdapter {
         : params.title !== undefined || !existingClipProps
           ? title
           : existingPropsTitle;
+    const { trimStartSec, trimEndSec } = params.props ?? {};
+    if (typeof trimStartSec === "number") {
+      if (probed && trimStartSec >= probed.durationSec) {
+        throw new Error(
+          `bind_clip props.trimStartSec (${trimStartSec}s) must be less than the source clip duration (${probed.durationSec}s).`,
+        );
+      }
+      if (
+        Number.isFinite(trimStartSec) &&
+        typeof trimEndSec === "number" &&
+        Number.isFinite(trimEndSec) &&
+        trimEndSec <= trimStartSec
+      ) {
+        throw new Error("bind_clip props.trimEndSec must be greater than props.trimStartSec.");
+      }
+    }
     const existingTrimStartSec = existingClipProps?.trimStartSec;
     const resetTrimStart =
-      params.props?.trimStartSec === undefined &&
+      trimStartSec === undefined &&
       probed &&
       probed.durationSec > 0 &&
       typeof existingTrimStartSec === "number" &&

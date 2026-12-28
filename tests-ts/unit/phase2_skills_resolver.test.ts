@@ -237,7 +237,7 @@ describe("Phase 2: Domain-Split Skills, Frontmatter Metadata & Unified SkillReso
       repoRoot: REPO_ROOT,
       dataRoot: tmp,
       projectId: "vid-styled-auto",
-      domain: "media",
+      domain: "video",
       mode: "ideation",
       brief: "制作一支立体纸艺风格的新品开箱短片",
       dryRun: true,
@@ -253,7 +253,7 @@ describe("Phase 2: Domain-Split Skills, Frontmatter Metadata & Unified SkillReso
       repoRoot: REPO_ROOT,
       dataRoot: tmp,
       projectId: "vid-styled-suppressed",
-      domain: "media",
+      domain: "video",
       mode: "ideation",
       brief: "制作一支立体纸艺风格的新品开箱短片",
       styleSkills: [],
@@ -320,7 +320,7 @@ describe("Phase 2: Domain-Split Skills, Frontmatter Metadata & Unified SkillReso
       },
       {
         domain: "video" as const,
-        directorDomain: "media" as const,
+        directorDomain: "video" as const,
         brief:
           "做一段30秒温暖复古胶片感咖啡店探店短片，手冲咖啡特写慢推镜头，暖琥珀逆光，前静后快节奏，保留文案「慢煮清晨」",
       },
@@ -494,14 +494,13 @@ describe("Phase 2: Domain-Split Skills, Frontmatter Metadata & Unified SkillReso
 
   it("stages game-godot-4 + role-worker-core inside GameWorkers and enforces disabled-skill gate", async () => {
     const tmp = makeTmpDir("af-p2-game-");
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     const cfg = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     );
     cfg.roles.workers.enabled = true;
-    cfg.workers.enabled = true;
     cfg.executors["mock-game"] = { kind: "mock_game_exec", enabled: true, maxConcurrency: 2 };
-    cfg.workers.executors["mock-game"] = cfg.executors["mock-game"];
     fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), "utf8");
 
     let sawStagedGodotSkill = false;

@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import {
+  loadRootPluginRegistry,
+  resolveLocalOverridePath,
+} from "../../../../platform/config/index.js";
 import type { AssetPackPlugin } from "./contracts/plugins.js";
 import {
   LibraryCraftMetadataSchema,
@@ -13,7 +17,6 @@ import { PathSecurityError, resolveContainedPath } from "./paths.js";
 import {
   buildDefaultAssetPacks,
   getActiveAssetPacks,
-  mergePluginRegistryConfigs,
   validatePluginRegistryConfig,
 } from "./pluginRegistry.js";
 import {
@@ -55,12 +58,14 @@ function stat(filename: string) {
 }
 
 function configuredAssetPacks(repoRoot: string): AssetPackPlugin[] {
-  const baseFile = resolveContainedPath(repoRoot, "agentforge.plugins.json");
-  const localFile = resolveContainedPath(repoRoot, "agentforge.plugins.local.json");
-  const base = validatePluginRegistryConfig(stat(baseFile) ? readJson(baseFile) : {});
-  return stat(localFile)
-    ? mergePluginRegistryConfigs(base, readJson(localFile)).assetPacks
-    : base.assetPacks;
+  const configPath = resolveContainedPath(repoRoot, "resources/registry/agentforge.resources.json");
+  resolveContainedPath(repoRoot, path.relative(repoRoot, resolveLocalOverridePath(configPath)));
+  return loadRootPluginRegistry(repoRoot, {
+    configPath,
+    defaultConfig: () => validatePluginRegistryConfig({}),
+    defaultAssetPacks: buildDefaultAssetPacks,
+    hydrateContext: false,
+  }).config.assetPacks;
 }
 
 function hasHardcodedSecret(filename: string): boolean {

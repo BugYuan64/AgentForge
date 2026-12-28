@@ -77,7 +77,7 @@ export function buildDefaultBrains(): ExternalBrainPlugin[] {
       preferred: true,
       hostHint: "antigravity / claude-code / codex / cursor",
       notes:
-        "Primary control entry via stdio Gateway MCP (`npm run mcp:gateway`) or standalone domain MCP/CLIs (`mcp:image`, `mcp:video`/`mcp:media`, `mcp:modeling`, `mcp:game`). VideoCreator has no built-in brain.",
+        "Primary control entry via stdio Gateway MCP (`npm run mcp:gateway`) or standalone domain MCP/CLI scripts (`mcp:image`, `mcp:video`/`vc:video`, `mcp:modeling`, `mcp:game`). VideoCreator has no built-in brain.",
     },
   ];
 }
@@ -353,7 +353,7 @@ export const DEFAULT_KOKORO_TTS_TOOL: ToolchainPlugin = {
     "en-male-adam",
   ],
   notes:
-    "Optional offline Kokoro-82M multi-language TTS via sherpa-onnx. Auto-discovers .local/kokoro-multi-lang-v1_1 or .local/atelier/kokoro-multi-lang-v1_1 (or KOKORO_MODEL_DIR). Enable in agentforge.plugins.local.json when local model is installed.",
+    "Optional offline Kokoro-82M multi-language TTS via sherpa-onnx. Auto-discovers .local/kokoro-multi-lang-v1_1 or .local/atelier/kokoro-multi-lang-v1_1 (or KOKORO_MODEL_DIR). Enable in resources/registry/agentforge.resources.local.json when local model is installed.",
 };
 
 export function buildDefaultAudioTools(): ToolchainPlugin[] {

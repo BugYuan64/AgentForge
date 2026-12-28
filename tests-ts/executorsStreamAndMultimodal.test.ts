@@ -2,14 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { auditWorkerRun } from "../platform/executors/audit.js";
+import { agyCliExecutorPlugin } from "../platform/executors/builtin/agyCli.js";
+import { claudeCliExecutorPlugin } from "../platform/executors/builtin/claudeCli.js";
+import { buildClaudeIsolationBundle } from "../platform/executors/isolation.js";
 import {
   dispatchPlatformDirector,
   dispatchPlatformVisualReview,
 } from "../platform/orchestration/index.js";
-import { auditWorkerRun } from "../platform/workers/audit.js";
-import { agyCliExecutorPlugin } from "../platform/workers/executors/agyCli.js";
-import { claudeCliExecutorPlugin } from "../platform/workers/executors/claudeCli.js";
-import { buildClaudeIsolationBundle } from "../platform/workers/isolation.js";
 
 const REPO_ROOT = path.resolve(".");
 
@@ -138,7 +138,7 @@ describe("streaming and multimodal worker executors", () => {
         repoRoot: REPO_ROOT,
         dataRoot: path.join(tmp, "data"),
         evidence: {
-          domain: "media",
+          domain: "video",
           projectId: "proj-norm-vrev",
           round: 1,
           qcPassed: true,
@@ -242,7 +242,7 @@ describe("streaming and multimodal worker executors", () => {
         repoRoot: REPO_ROOT,
         dataRoot: path.join(tmp, "data"),
         projectId: "proj-norm-dir",
-        domain: "media",
+        domain: "video",
         mode: "ideation",
         brief: "3 MV proposals",
         executorOverride: {
@@ -253,7 +253,7 @@ describe("streaming and multimodal worker executors", () => {
               ok: true,
               output: {
                 bundle: {
-                  domain: "media",
+                  domain: "video",
                   summary: "Three distinct 1080p beat-sync MV creative directions.",
                   proposals: [
                     makeOpt("opt a", "Kintsugi Memory Box"),

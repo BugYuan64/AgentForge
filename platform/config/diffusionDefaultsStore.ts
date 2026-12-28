@@ -105,8 +105,8 @@ export interface RecordVideoDiffusionLastUsedOptions {
  * Concurrency-safe, gitignored runtime defaults store for diffusion providers.
  *
  * Uses cross-process exclusive lock creation (`wx`), PID liveness stale recovery,
- * token-checked unlock, and Windows rename retries — keeping `agentforge.plugins.local.json`
- * completely untouched and avoiding Option B approval coupling or `mergeStrategy: "replace"` shadowing.
+ * token-checked unlock, and Windows rename retries. Provider history is stored separately from
+ * `resources/registry/agentforge.resources.local.json` and its Option B approval rules.
  */
 export class DiffusionDefaultsStore {
   readonly filePath: string;

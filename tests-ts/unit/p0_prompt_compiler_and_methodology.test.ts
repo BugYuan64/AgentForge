@@ -8,7 +8,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
-  PluginRegistryConfigSchema,
   StoryboardSchema,
   type StyleBible,
 } from "../../domains/video/src/shared/contracts/index.js";
@@ -464,12 +463,12 @@ describe("P0 PromptBridge Hardening & Reference Forwarding", () => {
       }),
       created.revision,
     );
-    const pluginsFile = path.join(tmpCfgDir, "agentforge.plugins.json");
-    const baseRegistry = JSON.parse(
-      fs.readFileSync(path.join(repoRoot, "agentforge.plugins.json"), "utf8"),
+    const pluginsFile = path.join(tmpCfgDir, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(pluginsFile), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      pluginsFile,
     );
-    const mergedRegistry = PluginRegistryConfigSchema.parse(baseRegistry);
-    fs.writeFileSync(pluginsFile, JSON.stringify(mergedRegistry, null, 2));
 
     const { server } = createMediaMcpServer({
       dataRoot,

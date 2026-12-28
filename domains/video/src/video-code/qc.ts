@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { analyzeTemporalMetricsSync } from "../shared/clipVerify.js";
 import {
+  type AudioMasteringMode,
   type CrossShotStyleDrift,
   computeShotTimeline,
   type MediaProbe,
@@ -251,6 +252,38 @@ export function measureAudioLoudness(
     integratedLufs,
     truePeakDbtp: Number.isFinite(truePeakDbtp) ? truePeakDbtp : undefined,
     lra: Number.isFinite(lra) ? lra : undefined,
+  };
+}
+
+export function evaluateLoudnessCheck(input: {
+  loudnessLufs?: number;
+  truePeakDbtp?: number;
+  strictDelivery: boolean;
+  audioMasteringMode?: AudioMasteringMode;
+  loudnessError?: string;
+}): Pick<QcCheckResult, "passed" | "expected" | "actual" | "message" | "severity"> {
+  const { loudnessLufs, truePeakDbtp, strictDelivery, audioMasteringMode, loudnessError } = input;
+  const strictMinLufs = -16.5;
+  const minLufs = strictDelivery ? strictMinLufs : -32;
+  const maxLufs = strictDelivery ? -11.5 : -8;
+  const maxPeak = strictDelivery ? -0.5 : 0.5;
+  const peak = truePeakDbtp === undefined ? "" : `, ${truePeakDbtp} dBTP`;
+  const quietMusicPreserve =
+    audioMasteringMode === "music_preserve" &&
+    loudnessLufs !== undefined &&
+    loudnessLufs < strictMinLufs;
+  return {
+    passed:
+      loudnessLufs !== undefined &&
+      loudnessLufs >= minLufs &&
+      loudnessLufs <= maxLufs &&
+      (truePeakDbtp === undefined || truePeakDbtp <= maxPeak),
+    expected: `${minLufs} to ${maxLufs} LUFS, true peak ≤ ${maxPeak} dBTP`,
+    actual: loudnessLufs === undefined ? "Unavailable" : `${loudnessLufs} LUFS${peak}`,
+    message: quietMusicPreserve
+      ? "For strict delivery, re-render the quiet music_preserve track to apply quiet-track auto-boost (music_preserve_boosted), or choose broadcast_lufs14 and re-render."
+      : (loudnessError ?? "Measured using FFmpeg ebur128 with true peak detection"),
+    severity: strictDelivery ? "blocking" : "warning",
   };
 }
 
@@ -1626,22 +1659,17 @@ export class QcVerifier {
       } catch (error) {
         loudnessError = errorMessage(error);
       }
-      const peak = truePeakDbtp === undefined ? "" : `, ${truePeakDbtp} dBTP`;
-      const minLufs = strictDelivery ? -16.5 : -32;
-      const maxLufs = strictDelivery ? -11.5 : -8;
-      const maxPeak = strictDelivery ? -0.5 : 0.5;
-      addCheck(
-        "audio_loudness_ebur128",
-        "Audio loudness (EBU R128)",
-        loudnessLufs !== undefined &&
-          loudnessLufs >= minLufs &&
-          loudnessLufs <= maxLufs &&
-          (truePeakDbtp === undefined || truePeakDbtp <= maxPeak),
-        `${minLufs} to ${maxLufs} LUFS, true peak ≤ ${maxPeak} dBTP`,
-        loudnessLufs === undefined ? "Unavailable" : `${loudnessLufs} LUFS${peak}`,
-        loudnessError ?? "Measured using FFmpeg ebur128 with true peak detection",
-        strictDelivery ? "blocking" : "warning",
-      );
+      checks.push({
+        id: "audio_loudness_ebur128",
+        name: "Audio loudness (EBU R128)",
+        ...evaluateLoudnessCheck({
+          loudnessLufs,
+          truePeakDbtp,
+          strictDelivery,
+          audioMasteringMode: storyboard.audioMasteringMode,
+          loudnessError,
+        }),
+      });
     }
 
     const contactSheetRelativePath = `qc/${qcId}/contact-sheet.png`;

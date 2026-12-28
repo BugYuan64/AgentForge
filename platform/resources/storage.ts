@@ -7,6 +7,7 @@ import {
   loadRootPluginRegistry,
   type PluginSaveTarget,
   resolveLocalOverridePath,
+  resolveRootPluginConfigPath,
 } from "../config/registryKernel.js";
 import type { PlatformConfigContext } from "../config/runtimeContext.js";
 import {
@@ -38,8 +39,8 @@ export interface LoadedUnifiedResourceRegistry {
 
 /**
  * Loads a resource registry as a `schemaVersion: 5` document with resource and executor pools.
- * Transparently accepts BOTH native v5 files (e.g. `resources/registry/agentforge.resources.json`)
- * and existing v2/v3/v4 `agentforge.plugins.json` files (converting losslessly in memory).
+ * Defaults to `resources/registry/agentforge.resources.json`. An explicit `configPath` can
+ * also point to a v2/v3/v4 registry, which is converted in memory.
  */
 export function loadUnifiedResourceRegistry(
   repoRoot: string,
@@ -51,7 +52,7 @@ export function loadUnifiedResourceRegistry(
   } = {},
 ): LoadedUnifiedResourceRegistry {
   loadProjectEnv(repoRoot);
-  const filename = path.resolve(repoRoot, options.configPath ?? "agentforge.plugins.json");
+  const filename = resolveRootPluginConfigPath(repoRoot, options.configPath);
   const localOverridePath = resolveLocalOverridePath(filename);
   const hasLocalOverride =
     localOverridePath !== filename &&

@@ -21,10 +21,10 @@ import {
   runModelingTool,
 } from "../../domains/modeling/src/providerRegistry.js";
 import { CreationProjectSchema, PlanTaskRecordSchema } from "../../platform/contracts/index.js";
+import type { RoleExecutorPlugin } from "../../platform/executors/index.js";
+import { RoleExecutorRegistry } from "../../platform/executors/index.js";
+import { sanitizeWorkerEnv } from "../../platform/executors/processUtils.js";
 import { BUILT_IN_PLAN_TEMPLATES } from "../../platform/orchestration/planTemplates.js";
-import type { RoleExecutorPlugin } from "../../platform/workers/index.js";
-import { RoleExecutorRegistry } from "../../platform/workers/index.js";
-import { sanitizeWorkerEnv } from "../../platform/workers/processUtils.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempDirs: string[] = [];
@@ -345,11 +345,12 @@ describe("Modeling Domain P0 Closure Fixes", () => {
 
   it("reports the fallback activeExecutorId and executorKind on Blender worker success and failure", async () => {
     const dataRoot = makeTempDir("af-p0-fb-");
-    const cfgPath = path.join(dataRoot, "plugins.json");
+    const cfgPath = path.join(dataRoot, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(
       cfgPath,
       JSON.stringify({
-        schemaVersion: 3,
+        schemaVersion: 5,
         mode: "headless_pluggable",
         executors: {
           "mock-primary": {
@@ -476,7 +477,9 @@ describe("Modeling Domain P0 Closure Fixes", () => {
         configPath: string;
         sourceMode?: string;
       };
-      expect(path.resolve(info.configPath)).toBe(path.resolve(repoRoot, "agentforge.plugins.json"));
+      expect(path.resolve(info.configPath)).toBe(
+        path.resolve(repoRoot, "resources/registry/agentforge.resources.json"),
+      );
       expect(info.sourceMode).toBe("root_single_source");
 
       const { tools } = await client.listTools();

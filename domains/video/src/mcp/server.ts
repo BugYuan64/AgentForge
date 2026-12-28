@@ -8,7 +8,7 @@ import {
   type DomainToolSpec,
 } from "../../../../platform/mcp/domainCliRunner.js";
 import { buildResourceCardsFromConfig } from "../../../../platform/resources/resourceCard.js";
-import { PersistedWorkerJobManager } from "../../../../platform/workers/index.js";
+import { PersistedWorkerJobManager } from "../../../../platform/roles/shared/index.js";
 import "../drivers/index.js";
 import "../../../../resources/src/index.js";
 import "../resourceSubscription.js";

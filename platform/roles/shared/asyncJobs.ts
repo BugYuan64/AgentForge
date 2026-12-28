@@ -317,3 +317,54 @@ export class PersistedWorkerJobManager {
     }
   }
 }
+
+export type AsyncRoleJobAction = "status" | "wait" | "cancel";
+
+/**
+ * Shared domain-agnostic handler for persisted async role jobs (e.g. visual review
+ * status/wait/cancel across image, video, modeling, and game MCP servers).
+ */
+export async function handleAsyncRoleJobAction(
+  jobManager: PersistedWorkerJobManager,
+  input: {
+    action: AsyncRoleJobAction;
+    domain: string;
+    role: string;
+    projectId?: string;
+    jobId?: string;
+    jobIds?: readonly string[];
+    timeoutMs?: number;
+    label?: string;
+  },
+): Promise<{ job?: WorkerJobRecord; jobs?: WorkerJobRecord[]; completed?: boolean }> {
+  const label = input.label ?? input.role;
+  const ids = input.jobId
+    ? [input.jobId]
+    : input.jobIds
+      ? input.jobIds.map(String).filter(Boolean)
+      : [];
+  const matches = (job: WorkerJobRecord) =>
+    job.domain === input.domain &&
+    job.role === input.role &&
+    (!input.projectId || job.projectId === input.projectId);
+  if (input.action === "status" && ids.length === 0 && input.projectId) {
+    return { jobs: jobManager.listJobs({ projectId: input.projectId }).filter(matches) };
+  }
+  if (ids.length === 0 || (input.action === "cancel" && !input.jobId)) {
+    const required = input.action === "cancel" ? "jobId" : "jobId or jobIds";
+    throw new Error(`${label}(${input.action}) requires ${required}`);
+  }
+  const jobs = ids.map((id) => {
+    const job = jobManager.getJob(id);
+    if (!job || !matches(job)) throw new Error(`Unknown ${label} job '${id}'`);
+    return job;
+  });
+  if (input.action === "wait") {
+    const timeoutMs = typeof input.timeoutMs === "number" ? input.timeoutMs : 30_000;
+    return jobManager.waitForJobs(ids, timeoutMs);
+  }
+  if (input.action === "cancel" && input.jobId) {
+    return { job: jobManager.cancelJob(input.jobId) };
+  }
+  return input.jobId ? { job: jobs[0] } : { jobs };
+}

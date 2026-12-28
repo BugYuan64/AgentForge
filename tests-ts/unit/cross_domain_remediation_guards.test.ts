@@ -33,6 +33,7 @@ import {
   resolveKlingPluginCommand,
 } from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { sha256FileStream } from "../../platform/core/hash.js";
+import { UnifiedResourceRegistryFileSchema } from "../../platform/resources/contracts.js";
 
 const tempDirs: string[] = [];
 
@@ -456,17 +457,18 @@ describe("Cross-domain remediation guards (P0/P1/P2)", () => {
     const dataRoot = makeTempDir("af-game-author-data-");
     const cfgDir = makeTempDir("af-game-author-cfg-");
     const projectDir = makeTempDir("af-game-author-proj-");
-    const cfgPath = path.join(cfgDir, "agentforge.plugins.json");
-    const baseCfg = JSON.parse(
-      fs.readFileSync(path.join(repoRoot, "agentforge.plugins.json"), "utf8"),
-    ) as {
-      gameTools: Array<{ id: string; enabled: boolean }>;
-      roles: { workers: { enabled: boolean } };
-    };
-    baseCfg.gameTools = baseCfg.gameTools.map((t) =>
-      t.id === "godot" ? { ...t, enabled: true } : t,
+    const cfgRelativePath = "resources/registry/agentforge.resources.json";
+    const cfgPath = path.join(cfgDir, cfgRelativePath);
+    const baseCfg = UnifiedResourceRegistryFileSchema.parse(
+      JSON.parse(fs.readFileSync(path.join(repoRoot, cfgRelativePath), "utf8")),
     );
-    baseCfg.roles.workers.enabled = false;
+    baseCfg.resources = baseCfg.resources.map((resource) =>
+      resource.id === "godot" ? { ...resource, enabled: true } : resource,
+    );
+    const workers = baseCfg.roles?.workers;
+    expect(workers).toBeDefined();
+    workers!.enabled = false;
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(cfgPath, JSON.stringify(baseCfg, null, 2), "utf8");
     const srv = createGameMcpServer({
       repoRoot,

@@ -61,8 +61,9 @@ function parseToolJson(result: unknown): Record<string, unknown> {
 }
 
 function writeMinimalDirectorConfig(dir: string): string {
-  const cfgPath = path.join(dir, "agentforge.plugins.json");
-  fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), cfgPath);
+  const cfgPath = path.join(dir, "resources/registry/agentforge.resources.json");
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), cfgPath);
   return cfgPath;
 }
 
@@ -341,7 +342,7 @@ describe("Layer 2 & 3 — Director storyboard blocking gate with auto self-repai
       repoRoot,
       dataRoot: path.join(dir, "data"),
       projectId: "proj-repair",
-      domain: "media",
+      domain: "video",
       mode: "storyboard",
       brief: "Create a 24s pixel-art rain memory MV storyboard.",
       configPath: cfgPath,
@@ -372,7 +373,7 @@ describe("Layer 2 & 3 — Director storyboard blocking gate with auto self-repai
       repoRoot,
       dataRoot: path.join(dir, "data"),
       projectId: "proj-single-view",
-      domain: "media",
+      domain: "video",
       mode: "storyboard",
       brief: "Single static tripod study.",
       configPath: cfgPath,
@@ -951,13 +952,13 @@ describe("Layer 4, 5 & 6 — videoWorkers snapshot forwarding, primitives, diffu
   it("populates all 4 Director mode rules, updates Visual Reviewer rubric, and preserves all 5 domain skill frontmatters", () => {
     for (const mode of ["ideation", "refine", "storyboard", "plan"] as const) {
       const rules =
-        mediaDirectorProfile.buildModeRules?.({ mode, domain: "media", brief: "test" }) ?? "";
+        mediaDirectorProfile.buildModeRules?.({ mode, domain: "video", brief: "test" }) ?? "";
       expect(rules.length).toBeGreaterThan(100);
     }
     const storyboardRules =
       mediaDirectorProfile.buildModeRules?.({
         mode: "storyboard",
-        domain: "media",
+        domain: "video",
         brief: "test",
       }) ?? "";
     expect(storyboardRules).toContain("DiegeticStoryHud");

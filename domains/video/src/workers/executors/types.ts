@@ -1,4 +1,4 @@
-﻿import type { WorkerAuditSummary } from "../../../../../platform/workers/index.js";
+﻿import type { WorkerAuditSummary } from "../../../../../platform/executors/index.js";
 import type {
   CreativeProposalBundle,
   DirectorMode,

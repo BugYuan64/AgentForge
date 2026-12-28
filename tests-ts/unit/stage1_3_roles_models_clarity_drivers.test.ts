@@ -40,6 +40,11 @@ import {
   VideoPromptSpecSchema,
 } from "../../platform/contracts/index.js";
 import {
+  ensureCodexWorkerProfile,
+  type RoleExecutorPlugin,
+  RoleExecutorRegistry,
+} from "../../platform/executors/index.js";
+import {
   dispatchPlatformDirector,
   dispatchPlatformVisualReview,
 } from "../../platform/orchestration/index.js";
@@ -49,18 +54,16 @@ import {
   buildMetaPromptExpansionContract,
   compilePromptSpec,
 } from "../../platform/prompt/index.js";
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
 import {
   buildHeterogeneousRoutingAdvisory,
   buildRoleExecutionRoster,
-  ensureCodexWorkerProfile,
   listRoleModelCatalog,
   loadPlatformExpertSlotConfig,
   loadPlatformRoleSlotConfig,
-  type RoleExecutorPlugin,
-  RoleExecutorRegistry,
   resolveWorkerAllocationSet,
   switchRoleModel,
-} from "../../platform/workers/index.js";
+} from "../../platform/roles/shared/index.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const tmpDirs: string[] = [];
@@ -148,9 +151,13 @@ afterEach(() => {
 describe("Stage 1: Top-level independent 4 roles & sticky adapter model switching", () => {
   it("keeps director & visualReviewer independent of roles.workers.enabled and supports multi-model candidates per executor", () => {
     const tmp = makeTmpDir("af-s1-roles-");
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "agentforge.resources.json");
     const defaults = buildDefaultPluginRegistry(REPO_ROOT);
-    fs.writeFileSync(cfgPath, `${JSON.stringify(defaults, null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      cfgPath,
+      `${JSON.stringify(pluginRegistryToUnifiedResources(defaults), null, 2)}\n`,
+      "utf8",
+    );
 
     const loaded = loadRootPluginRegistry(REPO_ROOT, {
       configPath: cfgPath,
@@ -239,9 +246,13 @@ describe("Stage 1: Top-level independent 4 roles & sticky adapter model switchin
 
   it("probe-validates before switching models, persists currentModel on success, and never overwrites on failure", async () => {
     const tmp = makeTmpDir("af-s1-switch-");
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "agentforge.resources.json");
     const defaults = buildDefaultPluginRegistry(REPO_ROOT);
-    fs.writeFileSync(cfgPath, `${JSON.stringify(defaults, null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      cfgPath,
+      `${JSON.stringify(pluginRegistryToUnifiedResources(defaults), null, 2)}\n`,
+      "utf8",
+    );
 
     const mockRegistry = new RoleExecutorRegistry();
     const mockAgyPlugin: RoleExecutorPlugin = {
@@ -380,12 +391,16 @@ describe("Stage 1: Top-level independent 4 roles & sticky adapter model switchin
 
   it("prevents primary caller model override from leaking to fallback executor in director & visual review", async () => {
     const tmp = makeTmpDir("af-s1-fallback-");
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "agentforge.resources.json");
     const defaults = buildDefaultPluginRegistry(REPO_ROOT);
     defaults.executors!["agy-cli"]!.currentModel = "gemini-4-neon-xhigh";
     defaults.workers.executors["agy-cli"]!.model = "gemini-4-neon-xhigh";
     defaults.workers.executors["agy-cli"]!.currentModel = "gemini-4-neon-xhigh";
-    fs.writeFileSync(cfgPath, `${JSON.stringify(defaults, null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      cfgPath,
+      `${JSON.stringify(pluginRegistryToUnifiedResources(defaults), null, 2)}\n`,
+      "utf8",
+    );
 
     const seenModels: Array<{ id: string; model?: string }> = [];
     const mockReg = new RoleExecutorRegistry();
@@ -423,7 +438,7 @@ describe("Stage 1: Top-level independent 4 roles & sticky adapter model switchin
       repoRoot: REPO_ROOT,
       dataRoot: tmp,
       projectId: "proj-fallback",
-      domain: "media",
+      domain: "video",
       mode: "refine",
       brief: "Refine a tactile short film spec",
       configPath: cfgPath,
@@ -443,7 +458,7 @@ describe("Stage 1: Top-level independent 4 roles & sticky adapter model switchin
       dataRoot: tmp,
       configPath: cfgPath,
       evidence: PlatformVisualEvidenceBundleSchema.parse({
-        domain: "media",
+        domain: "video",
         projectId: "proj-fallback",
         round: 1,
         evidenceImages: [],
@@ -633,7 +648,7 @@ describe("Stage 2: 6-dimension prompt clarity gate, Media 3-4 proposals & anti-t
 });
 
 describe("Stage 3: 14 Layer-2A drivers, opt-in Option B governance & bug fixes", () => {
-  it("registers all 14 adapted Layer-2A ToolDrivers with probe/invoke/verifyArtifact and governs opt-in tools in agentforge.plugins.json", () => {
+  it("registers all 14 adapted Layer-2A ToolDrivers with probe/invoke/verifyArtifact and governs opt-in tools in the v5 registry", () => {
     const expectedIds = [
       "ffmpeg",
       "ffprobe",
@@ -663,12 +678,15 @@ describe("Stage 3: 14 Layer-2A drivers, opt-in Option B governance & bug fixes",
       ).toBe("function");
     }
 
-    // Loading root agentforge.plugins.json disables opt-in drivers by default (no Option B bypass!)
+    // The canonical registry disables opt-in drivers by default.
     const tmpBaseDir = makeTmpDir("af-s3-optin-");
-    const tmpBaseCfg = path.join(tmpBaseDir, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), tmpBaseCfg);
+    const tmpBaseCfg = path.join(tmpBaseDir, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(tmpBaseCfg), { recursive: true });
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"),
+      tmpBaseCfg,
+    );
     loadRootPluginRegistry(tmpBaseDir, {
-      configPath: tmpBaseCfg,
       hydrateContext: true,
     });
     expect(isToolDisabled("asr-whisper")).toBe(true);
@@ -811,9 +829,13 @@ describe("Stage 3: 14 Layer-2A drivers, opt-in Option B governance & bug fixes",
 
     // 2. Role interface lastUsed selection (no priority weights), effort validation, and Worker allocationSet persistence
     const tmp = makeTmpDir("af-lastused-alloc-");
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
+    const cfgPath = path.join(tmp, "agentforge.resources.json");
     const defaults = buildDefaultPluginRegistry(REPO_ROOT);
-    fs.writeFileSync(cfgPath, `${JSON.stringify(defaults, null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      cfgPath,
+      `${JSON.stringify(pluginRegistryToUnifiedResources(defaults), null, 2)}\n`,
+      "utf8",
+    );
 
     const mockReg = new RoleExecutorRegistry();
     mockReg

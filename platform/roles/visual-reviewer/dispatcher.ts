@@ -57,6 +57,7 @@ export interface PlatformVisualReviewerExecRequest {
   timeoutSec: number;
   model?: string;
   effort?: string;
+  signal?: AbortSignal;
 }
 
 export interface PlatformVisualReviewerExecResult {
@@ -105,6 +106,7 @@ export interface DispatchPlatformVisualReviewOptions {
   maxFallbackHops?: number;
   dryRun?: boolean;
   requireQcPass?: boolean;
+  signal?: AbortSignal;
   executorOverride?: PlatformVisualReviewerExecutor;
   executorRegistry?: RoleExecutorRegistry;
   profileRegistry?: VisualReviewProfileRegistry;
@@ -284,6 +286,7 @@ async function runMultimodalReviewerViaPlugin(options: {
   streamLogPath?: string;
   model?: string;
   effort?: string;
+  signal?: AbortSignal;
 }): Promise<
   RoleAttemptExecutionResult & {
     errorCode?: string;
@@ -321,6 +324,7 @@ async function runMultimodalReviewerViaPlugin(options: {
     timeoutSec: options.timeoutSec,
     idleTimeoutSec: options.idleTimeoutSec,
     streamLogPath: options.streamLogPath,
+    signal: options.signal,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
   });
@@ -812,7 +816,13 @@ export async function dispatchPlatformVisualReview(
       basePrompt: bundle.fullBrief,
       initialAttachments: bundle.stagedAttachmentPaths,
       maxRepairAttempts: options.maxRepairAttempts ?? 1,
-      async executeAttempt({ attempt, prompt, attachments }): Promise<RoleAttemptExecutionResult> {
+      signal: options.signal,
+      async executeAttempt({
+        attempt,
+        prompt,
+        attachments,
+        signal,
+      }): Promise<RoleAttemptExecutionResult> {
         if (attempt > 1) {
           fs.rmSync(outputFilePath, { force: true });
         }
@@ -826,6 +836,7 @@ export async function dispatchPlatformVisualReview(
             timeoutSec: slot.timeoutSec,
             model: effectiveModel,
             effort: effectiveEffort,
+            signal,
           });
           attemptTrace.push({
             attempt,
@@ -942,6 +953,7 @@ export async function dispatchPlatformVisualReview(
               streamLogPath,
               model: attemptModel,
               effort: attemptEffort,
+              signal,
             });
           } finally {
             stopHeartbeat();

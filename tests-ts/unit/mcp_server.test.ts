@@ -78,7 +78,7 @@ describe("Standalone Domain, Control, Gateway & Scoped Worker MCP Servers", () =
           }).server,
       },
       {
-        label: "media",
+        label: "video",
         expectedCount: 15,
         create: () => createMediaMcpServer({ dataRoot: root, repoRoot }).server,
       },

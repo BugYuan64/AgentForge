@@ -32,6 +32,8 @@ import {
   type WorkspaceRef,
 } from "../../platform/contracts/index.js";
 
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
+
 const REPO_ROOT = process.cwd();
 const tempDirs: string[] = [];
 
@@ -208,7 +210,7 @@ function createMockSecondEngineModule(): GameEngineModule {
 describe("Batch 1: Extensible Game Engine Pool & Independent Routing", () => {
   it("separates primary game_engine from game_engine_addon and cascades parent disabled state", async () => {
     const root = makeTempDir();
-    const configPath = path.join(root, "agentforge.plugins.json");
+    const configPath = path.join(root, "resources/registry/agentforge.resources.json");
     const migrated = migratePluginRegistryV2ToV3({
       schemaVersion: 2,
       tools: [
@@ -242,7 +244,12 @@ describe("Batch 1: Extensible Game Engine Pool & Independent Routing", () => {
     expect(summary.engines[0]?.addonToolIds).toEqual(["godot-export-templates"]);
     expect(summary.engines[0]?.enabled).toBe(false);
 
-    fs.writeFileSync(configPath, JSON.stringify(migrated, null, 2), "utf8");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify(pluginRegistryToUnifiedResources(migrated), null, 2),
+      "utf8",
+    );
     const preflight = await runPreflightCheck({
       repoRoot: REPO_ROOT,
       pluginsConfigPath: configPath,

@@ -1,11 +1,11 @@
 # AgentForge Video Studio Project (`domains/video`)
 
-Standalone Video Studio (`@agentforge/video`, `npm run mcp:video` / `vc:video`, compatibility aliases `mcp:media` / `vc:media`) covering **Video-Code** (Remotion + Procedural Theater 3.0 + sandboxed TSX + audio mastering + strict QC) and **Video-Diffusion** (Kling CLI, HTTP cloud APIs, ComfyUI MCP, 480p draft -> verify -> 1080p final gate). (Standalone image generation/editing lives in `domains/image/`.)
+Standalone Video Studio (`@agentforge/video`, `npm run mcp:video` / `npm run vc:video`) covering **Video-Code** (Remotion + Procedural Theater 3.0 + sandboxed TSX + audio mastering + strict QC) and **Video-Diffusion** (Kling CLI, HTTP cloud APIs, ComfyUI MCP, 480p draft -> verify -> 1080p final gate). (Standalone image generation/editing lives in `domains/image/`.)
 
 ## Zero-Global-Token Usage
-- **CLI-First (0 persistent MCP tokens)**: `npm run vc:video -- <tool> --json '{...}'` (or `--file args.json`; alias `vc:media`).
+- **CLI-First (0 persistent MCP tokens)**: `npm run vc:video -- <tool> --json '{...}'` or `--file args.json`. Set `AGENTFORGE_VIDEO_DATA_ROOT` to override the video data root.
 - **Project-Scoped MCP**: Open `domains/video/` (uses `.mcp.json`, 15 consolidated tools ~4–5K tokens) or invoke via the thin 4-tool Gateway (`domain_call("video", ...)` — keeps Remotion bundles warm and returns inline PNGs!).
-- **Single-Source Registry & Internalized Companions**: `comfyui-mcp`, `comfyui-video-mcp`, `kling-cli`, `chromium`, TTS (`edge-tts` / `kokoro-local` / `openai-tts`), FFmpeg/Manim, and optional Layer-2A drivers (`asr-whisper`, `imagemagick`, `sox`) are governed through the root single-source registry (`agentforge.plugins.json` + gitignored `agentforge.plugins.local.json`, unified `schemaVersion: 5` catalog in `resources/registry/agentforge.resources.json`, with `video.plugins.json` as standalone fallback) under Option B approval lock.
+- **Single-Source Registry & Internalized Companions**: `comfyui-mcp`, `comfyui-video-mcp`, `kling-cli`, `chromium`, TTS (`edge-tts` / `kokoro-local` / `openai-tts`), FFmpeg/Manim, and optional Layer-2A drivers (`asr-whisper`, `imagemagick`, `sox`) are governed through the v5 registry (`resources/registry/agentforge.resources.json`), with machine-specific settings in the gitignored `resources/registry/agentforge.resources.local.json` under Option B approval lock.
 
 ## Role Instances & Workflow
 0. **User Working Directory (`projectDir`) — Mandatory**: Always pass the user's absolute project working directory as `projectDir` (or CLI `--project-dir <user-dir>`) when calling `media_project(action="create")`, `media_produce(action="diffusion_video")`, or `worker_and_handoff(action="export_handoff")`. Remotion `.cache/bundles`, `.cache/segments`, assets, shots, renders, QC, and reports stay strictly inside `projectDir` (paths inside the platform repository are rejected).

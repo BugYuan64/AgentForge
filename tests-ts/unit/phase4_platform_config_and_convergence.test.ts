@@ -118,7 +118,7 @@ it("keeps the game adapter and platform config free of video imports", () => {
       return (
         resolved.split(path.sep)[0] === "video" ||
         fileName.startsWith("video/") ||
-        resolved.startsWith(path.join("domains", "media"))
+        resolved.split(path.sep).slice(0, 2).join("/") === "domains/video"
       );
     });
     expect(videoImports, path.relative(repoRoot, filename)).toEqual([]);

@@ -22,6 +22,10 @@ import {
 } from "../../../platform/roles/index.js";
 import "./roleProfiles.js";
 import { inspectGlbFile } from "./shared/glbInspect.js";
+import {
+  generateParityStarterShowcaseTs,
+  readModelingParityManifest,
+} from "./shared/modelingParity.js";
 import { loadCompiledModelingSpec } from "./shared/promptBridge.js";
 
 export const HtmlShowcaseWorkerTaskInputSchema = z.object({
@@ -32,6 +36,8 @@ export const HtmlShowcaseWorkerTaskInputSchema = z.object({
     .regex(/^[\w-][\w.-]*\.(?:ts|js)$/i)
     .default("showcase.ts"),
   glbPath: z.string().min(1).optional(),
+  parityManifestPath: z.string().min(1).optional(),
+  hdriPath: z.string().min(1).optional(),
   compiledSpecPath: z.string().min(1).optional(),
   contextFiles: z.record(z.string(), z.string()).default({}),
   attachments: z.array(z.string().min(1)).optional(),
@@ -163,6 +169,7 @@ export async function dispatchHtmlShowcaseWorkerBatch(input: {
     ids.add(key);
 
     const contextFiles: Record<string, RoleContextFileValue> = { ...task.contextFiles };
+    const glbPath = task.glbPath ? path.resolve(task.glbPath) : null;
     if (
       task.glbPath &&
       fs.statSync(path.resolve(task.glbPath), { throwIfNoEntry: false })?.isFile()
@@ -177,6 +184,41 @@ export async function dispatchHtmlShowcaseWorkerBatch(input: {
     if (compiled) {
       contextFiles["compiled-modeling-spec.json"] = { kind: "copy", sourcePath: compiled.path };
     }
+    const loadedParity = readModelingParityManifest(task.parityManifestPath);
+    const parity = loadedParity?.manifest;
+    const hudMode = compiled?.spec?.htmlShowcaseSpec?.hudMode ?? parity?.hudMode ?? "clean_gallery";
+    const hdriPath = task.hdriPath
+      ? path.resolve(task.hdriPath)
+      : loadedParity && parity?.world?.hdriPath
+        ? path.resolve(path.dirname(loadedParity.path), parity.world.hdriPath)
+        : null;
+    const hdriStat = hdriPath ? fs.statSync(hdriPath, { throwIfNoEntry: false }) : undefined;
+    contextFiles["showcase-assets.json"] = {
+      kind: "inline",
+      content: JSON.stringify(
+        {
+          glbPath,
+          hdriPath,
+          hdriAvailable: Boolean(hdriStat?.isFile() && hdriStat.size > 0),
+          hdriOrigin: task.hdriPath ? "task" : hdriPath ? "parity" : null,
+          parityManifestPath: loadedParity?.path ?? null,
+          hudMode,
+          compiledSpecHash: compiled?.compiledSpecHash ?? null,
+        },
+        null,
+        2,
+      ),
+    };
+    if (parity) {
+      contextFiles["parity-manifest.json"] = {
+        kind: "inline",
+        content: `${JSON.stringify(parity, null, 2)}\n`,
+      };
+    }
+    contextFiles["starter-showcase.ts"] = {
+      kind: "inline",
+      content: generateParityStarterShowcaseTs(parity && { ...parity, hudMode }),
+    };
 
     return {
       id: task.id,
@@ -184,7 +226,14 @@ export async function dispatchHtmlShowcaseWorkerBatch(input: {
       brief: [
         task.objective,
         `Read the staged context and designated skills. Write the complete offline Three.js WebGL2 showcase entrypoint to \`output/${task.outputFilename}\` (plus any sibling helpers under \`output/\`).`,
-        "Load embedded GLB bytes from `window.__AGENTFORGE_GLB_BASE64__` with GLTFLoader.parse(), avoid external CDN URLs, and calibrate tone mapping + bloom + real-time motion cleanly.",
+        "Build on `context/starter-showcase.ts` using local Three.js imports, and use `context/parity-manifest.json` when staged to match Cycles cameras, exposure, and environment settings. Preserve `window.__SHOWCASE__` and its readiness and preset controls.",
+        "Load embedded GLB bytes from `window.__AGENTFORGE_GLB_BASE64__` with GLTFLoader.parse(). Use PMREM with the optional `window.__AGENTFORGE_HDRI_BASE64__` payload. Keep ACESFilmic tone mapping and prefer native hardware MSAA over aggressive UnrealBloomPass under bright HDRIs.",
+        "Read context/showcase-assets.json for the resolved GLB and HDRI payloads and the required HUD mode.",
+        ...(hudMode === "clean_gallery"
+          ? [
+              "Keep the clean_gallery HUD minimal. Place diagnostics inside the ? popover and keep it closed by default.",
+            ]
+          : []),
       ].join("\n\n"),
       contextFiles,
       attachments: task.attachments,

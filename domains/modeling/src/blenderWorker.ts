@@ -2,7 +2,10 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { WorkerAllocationSlot } from "../../../platform/contracts/expertSlots.js";
-import type { WorkerBatchTaskInput } from "../../../platform/contracts/roles.js";
+import type {
+  RoleContextFileValue,
+  WorkerBatchTaskInput,
+} from "../../../platform/contracts/roles.js";
 import { platformShortId } from "../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
@@ -36,6 +39,14 @@ import {
 } from "../../../platform/skills/staging.js";
 import "./roleProfiles.js";
 import { type BlenderScriptVerifyReport, verifyBlenderScript } from "./blenderVerify.js";
+import {
+  buildModelingCatalogInventory,
+  findModelingPreset,
+  inspectModelingPresetReadiness,
+  type ModelingPresetSource,
+  resolveActiveBlenderRigsDirOrNull,
+  resolveModelingPresetFile,
+} from "./modelingPresets.js";
 import { blenderModelingCommand, probeModelingTool } from "./providerRegistry.js";
 import { formatBlenderExecutionGuidance, loadCompiledModelingSpec } from "./shared/promptBridge.js";
 
@@ -70,6 +81,7 @@ export interface BlenderSceneWorkerResult {
   isolatedWorkDir: string;
   scriptPath?: string;
   deliveredFiles?: string[];
+  partialOutputRecovered?: boolean;
   streamLogPaths?: string[];
   skillPaths: string[];
   profileName?: string;
@@ -147,6 +159,74 @@ function safeId(value: string, fallback: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 48) : fallback;
 }
 
+const catalogSources: Partial<
+  Record<"pbr_set" | "hdri" | "reference_image" | "rig" | "model", ModelingPresetSource>
+> = {
+  pbr_set: "materials",
+  hdri: "hdri",
+  rig: "blender-rigs",
+  model: "models",
+};
+
+function blenderAssetContext(
+  repoRoot: string,
+  compiled: ReturnType<typeof loadCompiledModelingSpec>,
+  inventory = buildModelingCatalogInventory(repoRoot, { maxPerCategory: 16 }),
+): Record<string, RoleContextFileValue> {
+  const bindings = (compiled?.spec?.catalogBindings ?? [])
+    .filter((binding) => binding.source === "catalog")
+    .map((binding) => {
+      const source = catalogSources[binding.kind];
+      const base = { ...binding, uvScaleMeters: binding.application?.uvScaleMeters };
+      if (!source) return { ...base, ready: false, reason: "No preset catalog for this kind" };
+      try {
+        const preset = findModelingPreset(repoRoot, source, binding.assetId);
+        const readiness = inspectModelingPresetReadiness(repoRoot, source, preset);
+        const channelPaths = Object.fromEntries(
+          readiness.availableChannels.map((channel) => [
+            channel,
+            resolveModelingPresetFile(repoRoot, source, preset, preset.maps?.[channel]),
+          ]),
+        );
+        return {
+          ...base,
+          ...readiness,
+          id: binding.id,
+          license: readiness.license ?? binding.license,
+          channelPaths,
+          uvScaleMeters: base.uvScaleMeters ?? preset.defaultUvScaleMeters,
+        };
+      } catch (error) {
+        return {
+          ...base,
+          ready: false,
+          reason: error instanceof Error ? error.message : String(error),
+        };
+      }
+    });
+  const files: Record<string, RoleContextFileValue> = {
+    "asset-manifest.json": {
+      kind: "inline",
+      content: JSON.stringify({
+        bindings,
+        photographicHdris: inventory.hdri.filter(
+          (item) => item.ready && item.origin === "photographic",
+        ),
+        scannedPbrMaterials: inventory.materials.filter(
+          (item) => item.ready && item.origin === "download",
+        ),
+      }),
+    },
+  };
+  if (
+    compiled?.refinedSpecPath &&
+    fs.statSync(compiled.refinedSpecPath, { throwIfNoEntry: false })?.isFile()
+  ) {
+    files["refined-spec.json"] = { kind: "copy", sourcePath: compiled.refinedSpecPath };
+  }
+  return files;
+}
+
 export function prepareBlenderSceneWorkerBundle(options: {
   repoRoot: string;
   dataRoot: string;
@@ -167,15 +247,15 @@ export function prepareBlenderSceneWorkerBundle(options: {
   const sceneId = safeId(options.sceneId, "scene_01");
   const workerId = `${sceneId}-${platformShortId("w")}`;
   const workerDir = resolveContainedPlatformPath(dataRoot, `modeling-runs/${runId}/${workerId}`);
-  const compiledGuidance = formatBlenderExecutionGuidance(
-    loadCompiledModelingSpec(options.compiledSpecPath),
-  );
+  const compiled = loadCompiledModelingSpec(options.compiledSpecPath);
+  const compiledGuidance = formatBlenderExecutionGuidance(compiled);
   const bundle = assembleWorkerBundle({
     repoRoot,
     workerDir,
     agentsMd: BLENDER_WORKER_AGENTS_MD,
     taskBrief: [options.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n"),
     briefFilename: "BRIEF.md",
+    contextFiles: blenderAssetContext(repoRoot, compiled),
     attachments: options.attachments,
     role: "worker:blender_scene_coder",
     domain: "modeling",
@@ -257,6 +337,7 @@ async function runBlenderHelperProcess(options: {
     options.repoRoot,
     "domains/modeling/tools/blender_helper.py",
   );
+  const rigsDir = resolveActiveBlenderRigsDirOrNull(options.repoRoot);
   const fullArgs = [
     "--background",
     "--factory-startup",
@@ -289,6 +370,7 @@ async function runBlenderHelperProcess(options: {
           stdio: ["ignore", "pipe", "pipe"],
           env: sanitizeWorkerEnv({
             AGENTFORGE_BLENDER_HELPER_DIR: path.dirname(helperPath),
+            ...(rigsDir ? { AGENTFORGE_BLENDER_RIGS_DIR: rigsDir } : {}),
           }),
         });
         let stdout = "";
@@ -704,6 +786,7 @@ export async function dispatchBlenderSceneWorkers(options: {
   runId?: string;
   tasks: Array<{
     sceneId: string;
+    moduleId?: string;
     brief: string;
     outputScriptPath?: string;
     common3dPath?: string;
@@ -716,6 +799,7 @@ export async function dispatchBlenderSceneWorkers(options: {
     smokeFrames?: number[];
   }>;
   allocationSet?: WorkerAllocationSlot[];
+  attachments?: string[];
   compiledSpecPath?: string;
   executorId?: string;
   configPath?: string;
@@ -823,17 +907,32 @@ export async function dispatchBlenderSceneWorkers(options: {
 
   const smokeByIndex = new Map<number, BlenderSmokeResult>();
   const deliveredByIndex = new Map<number, string[]>();
+  const inventory = buildModelingCatalogInventory(options.repoRoot, { maxPerCategory: 16 });
   const batchTasks: WorkerBatchTaskInput[] = options.tasks.map((task, idx) => {
-    const compiledGuidance = formatBlenderExecutionGuidance(
-      loadCompiledModelingSpec(task.compiledSpecPath ?? options.compiledSpecPath),
+    const loadedCompiledSpec = loadCompiledModelingSpec(
+      task.compiledSpecPath ?? options.compiledSpecPath,
     );
+    const assemblyContract = loadedCompiledSpec?.spec?.assemblyContract;
+    const moduleId =
+      task.moduleId ??
+      assemblyContract?.modules?.find((module) => module.moduleId === task.sceneId)?.moduleId;
+    const compiledGuidance = formatBlenderExecutionGuidance(loadedCompiledSpec, { moduleId });
     const fullBrief = [task.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n");
     return {
       id: safeId(task.sceneId, `scene_${idx + 1}`),
       briefFilename: "BRIEF.md",
       brief: fullBrief,
       agentsMd: BLENDER_WORKER_AGENTS_MD,
-      attachments: task.attachments,
+      contextFiles: {
+        ...blenderAssetContext(options.repoRoot, loadedCompiledSpec, inventory),
+        ...(assemblyContract && {
+          "assembly-contract.json": {
+            kind: "inline",
+            content: JSON.stringify(assemblyContract, null, 2),
+          },
+        }),
+      },
+      attachments: [...new Set([...(options.attachments ?? []), ...(task.attachments ?? [])])],
       designatedSkills: task.skills?.length ? task.skills : slotConfig.skills,
       styleSkills: task.styleSkills,
       autoMatchStyles: task.autoMatchStyles,
@@ -872,6 +971,7 @@ export async function dispatchBlenderSceneWorkers(options: {
     useCircuitBreaker: true,
     dryRun: options.dryRun,
     stageOnDryRun: true,
+    cleanupWorkerDir: false,
     signal: options.signal,
     tasks: batchTasks,
     defaultSkills: BLENDER_REQUIRED_SKILLS,
@@ -935,9 +1035,25 @@ export async function dispatchBlenderSceneWorkers(options: {
   });
 
   const results: BlenderSceneWorkerResult[] = outcome.results.map((item, idx) => {
-    const sceneId = safeId(options.tasks[idx]!.sceneId, `scene_${idx + 1}`);
-    const scriptPath = item.artifact?.scriptPath ?? path.join(item.workerDir, "output", "scene.py");
-    const deliveredFiles = item.artifact?.deliveredFiles ?? deliveredByIndex.get(idx);
+    const task = options.tasks[idx]!;
+    const sceneId = safeId(task.sceneId, `scene_${idx + 1}`);
+    const rawScriptPath = path.join(item.workerDir, "output", "scene.py");
+    let recovered: ReturnType<typeof deliverBlenderSceneArtifacts> | undefined;
+    if (!item.ok && task.outputScriptPath && item.workerDir) {
+      try {
+        if (
+          hasBlenderSceneScript(rawScriptPath) &&
+          verifyBlenderScript({ scriptPath: rawScriptPath, repoRoot: options.repoRoot }).ok
+        ) {
+          recovered = deliverBlenderSceneArtifacts(rawScriptPath, task.outputScriptPath);
+        }
+      } catch {
+        // Recovery is best-effort and must preserve the original batch failure.
+      }
+    }
+    const scriptPath = recovered?.scriptPath ?? item.artifact?.scriptPath ?? rawScriptPath;
+    const deliveredFiles =
+      recovered?.deliveredFiles ?? item.artifact?.deliveredFiles ?? deliveredByIndex.get(idx);
     const smoke = item.artifact?.smoke ?? smokeByIndex.get(idx);
     return {
       ok: item.ok,
@@ -949,6 +1065,7 @@ export async function dispatchBlenderSceneWorkers(options: {
       isolatedWorkDir: item.workerDir,
       scriptPath,
       ...(deliveredFiles?.length ? { deliveredFiles } : {}),
+      ...(recovered ? { partialOutputRecovered: true } : {}),
       ...(item.streamLogPaths?.length ? { streamLogPaths: item.streamLogPaths } : {}),
       skillPaths: item.stagedSkillPaths,
       attempts: item.attempts,

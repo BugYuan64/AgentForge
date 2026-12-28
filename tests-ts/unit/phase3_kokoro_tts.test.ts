@@ -185,19 +185,24 @@ describe("Phase 3 offline Kokoro TTS", () => {
 
   it("allows an existing registry to enable Kokoro with an ID-only local override", () => {
     const configRoot = makeTempDir();
-    const defaults = buildDefaultPluginRegistry(configRoot);
-    const slot = defaults.audioTools.find((tool) => tool.id === "kokoro-local");
-    const base = { ...defaults, audioTools: defaults.audioTools.filter((tool) => tool !== slot) };
-    fs.writeFileSync(path.join(configRoot, "agentforge.plugins.json"), JSON.stringify(base));
-    fs.writeFileSync(
-      path.join(configRoot, "agentforge.plugins.local.json"),
-      JSON.stringify({ audioTools: [{ id: "kokoro-local", enabled: true }] }),
+    const configPath = path.join(configRoot, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      configPath,
     );
-    const loaded = loadOrCreatePluginRegistry(configRoot, undefined, { skipProbes: true });
-    expect(loaded.config.audioTools.find((tool) => tool.id === "kokoro-local")).toEqual({
-      ...slot,
-      enabled: true,
-    });
+    const readKokoro = () =>
+      loadOrCreatePluginRegistry(configRoot, undefined, {
+        skipProbes: true,
+      }).config.audioTools.find((tool) => tool.id === "kokoro-local");
+    const slot = readKokoro();
+    expect(slot?.enabled).toBe(false);
+
+    fs.writeFileSync(
+      path.join(path.dirname(configPath), "agentforge.resources.local.json"),
+      JSON.stringify({ resources: [{ id: "kokoro-local", enabled: true }] }),
+    );
+    expect(readKokoro()).toEqual({ ...slot, enabled: true });
   });
 
   it("preserves both colors of emphasis gradients when aligning phrases", () => {

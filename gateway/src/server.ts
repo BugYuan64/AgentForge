@@ -20,14 +20,7 @@ import {
 } from "../../platform/skills/loader.js";
 import { matchDomainStyleSkills } from "../../platform/skills/resolver.js";
 
-export const GatewayDomainSchema = z.enum([
-  "image",
-  "video",
-  "media",
-  "modeling",
-  "game",
-  "control",
-]);
+export const GatewayDomainSchema = z.enum(["image", "video", "modeling", "game", "control"]);
 export type GatewayDomain = z.infer<typeof GatewayDomainSchema>;
 
 export interface GatewayDomainDescriptor {
@@ -54,15 +47,6 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
     title: "Video Studio (Video-Code + Video-Diffusion + Audio Mastering)",
     description:
       "Remotion code video, diffusion video, audio mastering, reference replication, and QC.",
-    cliCommand: "npm run vc:video --",
-    mcpEntryRelativePath: "domains/video/src/mcp/cli.ts",
-    skillDirs: ["domains/video/skills/domain", "domains/video/skills/styles", "host/skills"],
-  },
-  media: {
-    domain: "media",
-    title: "Video / Media Studio (Compatibility Alias for video)",
-    description:
-      "Compatibility alias for Video Studio (Remotion code video, diffusion video, audio mastering, and QC).",
     cliCommand: "npm run vc:video --",
     mcpEntryRelativePath: "domains/video/src/mcp/cli.ts",
     skillDirs: ["domains/video/skills/domain", "domains/video/skills/styles", "host/skills"],
@@ -95,17 +79,6 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
   },
 };
 
-const CANONICAL_LISTED_DOMAINS: readonly GatewayDomain[] = [
-  "image",
-  "video",
-  "modeling",
-  "game",
-  "control",
-];
-
-function canonicalizeGatewayDomain(domain: GatewayDomain): GatewayDomain {
-  return domain === "media" ? "video" : domain;
-}
 export interface DomainChildHandle {
   client: Client;
   close(): Promise<void>;
@@ -158,10 +131,7 @@ function hasActivePersistedJobs(
   });
   try {
     if (hasActiveJobLeases(childDataRoot, domain)) return true;
-    if (
-      (domain === "control" || domain === "video" || domain === "media") &&
-      hasActiveJobLeases(childDataRoot)
-    ) {
+    if ((domain === "control" || domain === "video") && hasActiveJobLeases(childDataRoot)) {
       return true;
     }
   } catch {
@@ -196,7 +166,7 @@ function hasActivePersistedJobs(
 }
 
 export const GATEWAY_INSTRUCTIONS =
-  "Thin AgentForge router (4 tools) for image, video (alias media), modeling, game, control. Load role-brain-core + domain orchestration via domain_skill. Dispatch enabled platform roles by default. Use domain_discover (list/inspect/evict; pass tool for schema), domain_call (args or argsJson, forwards PNGs & projectDir), domain_resource, domain_skill. Always pass absolute projectDir on output calls.";
+  "Thin AgentForge router (4 tools) for image, video, modeling, game, control. Load role-brain-core + domain orchestration via domain_skill. Dispatch enabled platform roles by default (unjustified bypasses soft-gate delivery reports). Use domain_discover (list/inspect/evict; pass tool for schema), domain_call (args or argsJson, forwards PNGs & projectDir), domain_resource, domain_skill. Always pass absolute projectDir on output calls.";
 
 export function createGatewayMcpServer(options: GatewayServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
@@ -273,8 +243,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     };
   };
 
-  const evictChild = async (rawDomain: GatewayDomain, force = false) => {
-    const domain = canonicalizeGatewayDomain(rawDomain);
+  const evictChild = async (domain: GatewayDomain, force = false) => {
     const entry = children.get(domain);
     if (!entry) return false;
     if (!force && (entry.inFlightCount > 0 || hasActivePersistedJobs(repoRoot, domain, dataRoot))) {
@@ -307,8 +276,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     }
   };
 
-  const getOrSpawnChild = async (rawDomain: GatewayDomain): Promise<ManagedChild> => {
-    const domain = canonicalizeGatewayDomain(rawDomain);
+  const getOrSpawnChild = async (domain: GatewayDomain): Promise<ManagedChild> => {
     const existing = children.get(domain);
     if (existing) {
       return existing;
@@ -345,10 +313,10 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
   };
 
   const withChildInFlight = async <T>(
-    rawDomain: GatewayDomain,
+    domain: GatewayDomain,
     run: (child: ManagedChild) => Promise<T>,
   ): Promise<T> => {
-    const child = await getOrSpawnChild(rawDomain);
+    const child = await getOrSpawnChild(domain);
     child.inFlightCount += 1;
     if (child.idleTimer) {
       clearTimeout(child.idleTimer);
@@ -403,7 +371,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         }
 
         if (effectiveAction === "list" || !domain) {
-          const summary = CANONICAL_LISTED_DOMAINS.map((key) => {
+          const summary = GatewayDomainSchema.options.map((key) => {
             const d = GATEWAY_DOMAINS[key];
             const active = children.get(d.domain);
             return {
@@ -589,7 +557,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
     async ({ domain, skillId, subPath, tier, matchBrief }): Promise<CallToolResult> => {
       try {
         const disabledSkills = new Set<string>();
-        const rootPluginsPath = path.join(repoRoot, "agentforge.plugins.json");
+        const rootPluginsPath = path.join(repoRoot, "resources/registry/agentforge.resources.json");
         if (fs.existsSync(rootPluginsPath)) {
           try {
             const loaded = loadRootPluginRegistry(repoRoot, {
@@ -623,7 +591,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
             matchBrief && domain !== "control"
               ? matchDomainStyleSkills({
                   repoRoot,
-                  domain: canonicalizeGatewayDomain(domain),
+                  domain,
                   taskText: matchBrief,
                   skillSearchRoots: GATEWAY_DOMAINS[domain].skillDirs,
                 })

@@ -8,6 +8,7 @@ import {
   ResourceDisabledError,
   resolveRuntimeToolCommand,
 } from "../config/runtimeContext.js";
+import { buildSafeSpawnInvocation } from "../executors/processUtils.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverPlugin,
@@ -16,7 +17,6 @@ import {
   type ToolProbeReport,
   type ToolVerifyInput,
 } from "../plugins/toolDriver.js";
-import { buildSafeSpawnInvocation } from "../workers/processUtils.js";
 
 const execFileAsync = promisify(execFile);
 

@@ -17,7 +17,7 @@ import {
   evaluateMetaPromptEnrichment,
   evaluatePromptGate,
 } from "../../../../../platform/prompt/methodology.js";
-import { buildRoleExecutionRoster } from "../../../../../platform/workers/index.js";
+import { buildRoleExecutionRoster } from "../../../../../platform/roles/shared/index.js";
 import { PromptBlueprintInputSchema } from "../../shared/contracts/index.js";
 import { resolveContainedPath } from "../../shared/paths.js";
 import {

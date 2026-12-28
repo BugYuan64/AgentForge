@@ -22,11 +22,11 @@ import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
 import { normalizePlatformRelativePath } from "../../platform/core/paths.js";
+import { buildSafeSpawnInvocation } from "../../platform/executors/processUtils.js";
 import {
   BUILT_IN_PLAN_TEMPLATES,
   seedBuiltInPlanTemplates,
 } from "../../platform/orchestration/planTemplates.js";
-import { buildSafeSpawnInvocation } from "../../platform/workers/processUtils.js";
 
 const repoRoot = path.resolve(process.cwd());
 const tempDirs: string[] = [];
@@ -114,7 +114,10 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
 
   it("recursively rejects plaintext secrets anywhere in plugin config and supports ID-based mergeMode", () => {
     const dir = makeTempDir("vc-audit-plugins-");
-    const cfgPath = path.join(dir, "agentforge.plugins.json");
+    const cfgRelativePath = "resources/registry/agentforge.resources.json";
+    const cfgPath = path.join(dir, cfgRelativePath);
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, cfgRelativePath), cfgPath);
     const loaded = loadOrCreatePluginRegistry(repoRoot, cfgPath, { skipProbes: true });
     const baseToolCount = allDomainTools(loaded.config).length;
     expect(baseToolCount).toBeGreaterThanOrEqual(10);

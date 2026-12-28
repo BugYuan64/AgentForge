@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "domain": "media",
+  "domain": "video",
   "pools": {
     "imageProviders": [
       {

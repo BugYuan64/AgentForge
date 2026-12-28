@@ -8,7 +8,7 @@ import { createControlMcpServer } from "../../adapters/controlMcp.js";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
 import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
-import { createGatewayMcpServer } from "../../gateway/src/server.js";
+import { createGatewayMcpServer, GatewayDomainSchema } from "../../gateway/src/server.js";
 import { PLATFORM_CONTROL_TOOLS, PLATFORM_WORKER_TOOLS } from "../../platform/mcp/index.js";
 import { createStandaloneWorkerMcpServer } from "../../platform/mcp/workerCli.js";
 
@@ -18,7 +18,12 @@ function lineCount(relativePath: string): number {
 }
 
 describe("Standalone domain, gateway, control, and worker MCP architecture", () => {
-  it("registers exact unique tool counts across control (8), worker (4), gateway (4), media (15), modeling (10), and game (10)", async () => {
+  it("accepts video as the gateway domain and rejects the retired media alias", () => {
+    expect(GatewayDomainSchema.safeParse("video").success).toBe(true);
+    expect(GatewayDomainSchema.safeParse("media").success).toBe(false);
+  });
+
+  it("registers exact unique tool counts across control (8), worker (4), gateway (4), video (15), modeling (10), and game (10)", async () => {
     const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "videocreator-mcp-arch-"));
     const repoRoot = process.cwd();
     const cases: Array<{
@@ -60,7 +65,7 @@ describe("Standalone domain, gateway, control, and worker MCP architecture", () 
         create: () => createGatewayMcpServer({ repoRoot }),
       },
       {
-        name: "media",
+        name: "video",
         expectedCount: 15,
         create: () => createMediaMcpServer({ dataRoot, repoRoot }),
       },

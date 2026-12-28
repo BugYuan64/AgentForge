@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { getActiveToolConfig } from "../../../../platform/config/runtimeContext.js";
 import {
+  type PlatformFindingResolution,
   PlatformModelingScorecardSchema,
+  type PlatformOpenFinding,
   PlatformVisualEvidenceBundleSchema,
   type PlatformVisualReviewReport,
   PlatformVisualReviewReportSchema,
@@ -10,11 +12,12 @@ import {
   RoleProvenanceEntrySchema,
   type VisualEvidenceImage,
 } from "../../../../platform/contracts/index.js";
-import { platformShortId } from "../../../../platform/core/hash.js";
+import { platformShortId, sha256CanonicalJson } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { runFfmpeg, runFfprobeSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { defaultRoleExecutorRegistry } from "../../../../platform/executors/builtin/index.js";
 import {
   defaultToolDriverRegistry,
@@ -30,22 +33,25 @@ import { loadPlatformRoleSlotConfig } from "../../../../platform/roles/shared/sl
 import { verifyBlenderScript } from "../blenderVerify.js";
 import { blenderToolDriver } from "../drivers/blenderDriver.js";
 import { scultaToolDriver } from "../drivers/scultaDriver.js";
-import { resolveActiveBlenderRigsDir } from "../modelingPresets.js";
+import { buildModelingCatalogInventory, resolveActiveBlenderRigsDir } from "../modelingPresets.js";
+import { evaluateModelingApprovalPolicy } from "../roleProfiles.js";
 import type { ScultaMcpAction } from "../scultaClient.js";
 import { inspectGlbFile } from "./glbInspect.js";
 import { computeModelingCacheKey, ModelingJobLedger } from "./jobLedger.js";
 import { writeDerivedModelingAsset } from "./meshEdit.js";
 import { ensureModelingIdeationRulesRegistered } from "./modelingAdvisories.js";
+import type { ModelingFrameMetrics } from "./previewInspect.js";
 import { extractVisualReviewerChecks, loadCompiledModelingSpec } from "./promptBridge.js";
+import { MODELING_QC_LATEST_REL, type ModelingQcReport } from "./qc.js";
 
 export const MODELING_REVIEW_HISTORY_REL = "qc/reviews/history.json" as const;
 export const MODELING_ROLE_PROVENANCE_REL = "modeling/role-provenance.jsonl" as const;
 const modelingReviewLock = new SingleInstanceSlotLock();
 
-type ModelingReviewEntry = Pick<
+export type ModelingReviewEntry = Pick<
   PlatformVisualReviewReport,
   "reviewId" | "round" | "verdict" | "summary" | "createdAt"
-> & { report: PlatformVisualReviewReport };
+> & { report: PlatformVisualReviewReport; openFindings?: PlatformOpenFinding[] };
 
 function isNonemptyFile(filePath: string): boolean {
   const stat = fs.statSync(filePath, { throwIfNoEntry: false });
@@ -71,6 +77,143 @@ export function loadModelingReviewHistory(projectDir: string): ModelingReviewEnt
       MODELING_REVIEW_HISTORY_REL,
     )?.reviews ?? []
   );
+}
+
+export function buildDirectorCatalogContextFile(repoRoot: string, options?: { query?: string }) {
+  const inventory = buildModelingCatalogInventory(repoRoot, {
+    query: options?.query,
+    maxPerCategory: 30,
+  });
+  return { kind: "inline" as const, content: JSON.stringify(inventory) };
+}
+
+export function persistRefinedModelingSpec(
+  projectDir: string,
+  payload: Record<string, unknown>,
+  metadata: {
+    projectId: string;
+    directorRunId?: string;
+    bundleId?: string;
+    selectedProposalId?: string;
+  },
+) {
+  const refinedSpecPath = resolveContainedPlatformPath(projectDir, "prompts/refined-spec.json");
+  const spec = { ...payload };
+  delete spec._meta;
+  const refinedSpecHash = sha256CanonicalJson(spec);
+  const { projectId, directorRunId, bundleId, selectedProposalId } = metadata;
+  const revisionMeta = { projectId, directorRunId, bundleId, selectedProposalId, refinedSpecHash };
+  const revHash = sha256CanonicalJson(revisionMeta);
+  const revisionPath = resolveContainedPlatformPath(
+    projectDir,
+    `prompts/revisions/refined-spec-${revHash}.json`,
+  );
+  if (!fs.existsSync(revisionPath)) {
+    fs.mkdirSync(path.dirname(revisionPath), { recursive: true });
+    const temporaryRevision = `${revisionPath}.${platformShortId("tmp")}`;
+    const revision = { ...spec, _meta: { ...revisionMeta, savedAt: new Date().toISOString() } };
+    fs.writeFileSync(temporaryRevision, `${JSON.stringify(revision, null, 2)}\n`, { flag: "wx" });
+    try {
+      // Publish the complete revision without overwriting a concurrent writer's revision.
+      fs.linkSync(temporaryRevision, revisionPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } finally {
+      fs.unlinkSync(temporaryRevision);
+    }
+  }
+  atomicWritePlatformFile(projectDir, refinedSpecPath, fs.readFileSync(revisionPath));
+  return { refinedSpecPath, revisionPath, refinedSpecHash };
+}
+
+export function extractOpenFindingsFromReviewHistory(
+  history: ModelingReviewEntry[],
+  callerIssues?: string[],
+): PlatformOpenFinding[] {
+  const findings = new Map<string, PlatformOpenFinding>();
+  const closed = new Set<string>();
+  for (const { round, report, openFindings } of history) {
+    for (const finding of openFindings ?? []) {
+      if (!closed.has(finding.findingId)) findings.set(finding.findingId, finding);
+    }
+    (report.issues ?? []).forEach((issue, index) => {
+      if (issue.severity !== "blocking") return;
+      if (/^Unresolved prior-round open findings block approval:/i.test(issue.message.trim())) {
+        return;
+      }
+      const slug = issue.message
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .slice(0, 40)
+        .replace(/_$/, "");
+      const findingId = `r${round}_issue_${index + 1}_${slug || "blocking"}`;
+      if (closed.has(findingId)) return;
+      findings.set(findingId, {
+        findingId,
+        targetId: issue.targetId,
+        severity: "blocking",
+        category: issue.category,
+        message: issue.message,
+        round,
+        source: "issue",
+      });
+    });
+    (report.styleFidelityFindings ?? []).forEach((finding, index) => {
+      const status = /^\s*(?:\[(partial|fail)\]|(partial|fail)\b)/i.exec(finding);
+      if (!status) return;
+      const findingId = `r${round}_finding_${index + 1}`;
+      if (closed.has(findingId)) return;
+      findings.set(findingId, {
+        findingId,
+        targetId: report.projectId,
+        severity: (status[1] ?? status[2])?.toLowerCase() === "fail" ? "blocking" : "partial",
+        category: "style_fidelity",
+        message: finding.trim(),
+        round,
+        source: "finding",
+      });
+    });
+    for (const resolution of report.findingResolutions ?? []) {
+      if (resolution.status === "still_open") continue;
+      closed.add(resolution.findingId);
+      findings.delete(resolution.findingId);
+    }
+  }
+  const open = [...findings.values()]
+    .sort((left, right) => {
+      const priority = { blocking: 0, partial: 1, suggestion: 2 };
+      return (
+        Number(left.source === "caller") - Number(right.source === "caller") ||
+        priority[left.severity] - priority[right.severity] ||
+        right.round - left.round
+      );
+    })
+    .slice(0, 32);
+  const seen = new Set(
+    [...findings.values()].map((finding) => finding.message.trim().toLowerCase()),
+  );
+  const latest = history.at(-1);
+  for (const issue of callerIssues ?? []) {
+    if (open.length >= 32) break;
+    const message = issue
+      .trim()
+      .slice(0, 600)
+      .replace(/[\uD800-\uDBFF]$/u, "");
+    const key = message.toLowerCase();
+    const findingId = `caller_${sha256CanonicalJson(key).slice(0, 16)}`;
+    if (!message || seen.has(key) || closed.has(findingId)) continue;
+    seen.add(key);
+    open.push({
+      findingId,
+      targetId: latest?.report.projectId ?? "modeling",
+      severity: "blocking",
+      category: "style_fidelity",
+      message,
+      round: (latest?.round ?? 0) + 1,
+      source: "caller",
+    });
+  }
+  return open;
 }
 
 /**
@@ -173,7 +316,7 @@ async function trackBlenderJob<
   TOptions extends { projectDir?: string; projectId?: string; signal?: AbortSignal },
 >(
   options: TOptions,
-  action: "convert" | "turntable" | "render_scene",
+  action: "convert" | "turntable" | "render_scene" | "render_sequence",
   run: () => Promise<T>,
   getOutputPaths: (result: T) => string[],
 ): Promise<T> {
@@ -182,7 +325,10 @@ async function trackBlenderJob<
 
   const ledger = new ModelingJobLedger(projectDir);
   const job = ledger.createJob({
-    track: action === "render_scene" ? "3d_scene_env" : "hero_prop_asset",
+    track:
+      action === "render_scene" || action === "render_sequence"
+        ? "3d_scene_env"
+        : "hero_prop_asset",
     providerId: "blender-3d",
     stage: "final",
     status: "running",
@@ -310,6 +456,8 @@ export async function convertModelViaDriver(options: {
   projectDir?: string;
   center?: boolean;
   draco?: boolean;
+  glbImageFormat?: "AUTO" | "JPEG" | "WEBP";
+  glbImageQuality?: number;
   signal?: AbortSignal;
 }) {
   return trackBlenderJob(
@@ -327,6 +475,8 @@ export async function convertModelViaDriver(options: {
           outputPath: path.resolve(options.outputPath),
           center: options.center,
           draco: options.draco,
+          glbImageFormat: options.glbImageFormat,
+          glbImageQuality: options.glbImageQuality,
         },
       });
       const outPath = path.resolve(options.outputPath);
@@ -346,7 +496,14 @@ export async function convertModelViaDriver(options: {
           filename: path.basename(outPath),
           bytes: fs.readFileSync(outPath),
           operation: options.draco ? "draco" : options.center ? "center" : "convert",
-          params: { center: options.center === true, draco: options.draco === true },
+          params: {
+            center: options.center === true,
+            draco: options.draco === true,
+            ...(options.glbImageFormat ? { glbImageFormat: options.glbImageFormat } : {}),
+            ...(options.glbImageQuality !== undefined
+              ? { glbImageQuality: options.glbImageQuality }
+              : {}),
+          },
           sourcePath: options.inputPath,
         });
       }
@@ -448,6 +605,10 @@ export async function renderSceneViaDriver(options: {
   cameras?: "all" | string[];
   clayPass?: boolean;
   exportGlbPath?: string;
+  exportParityPath?: string;
+  glbImageFormat?: "AUTO" | "JPEG" | "WEBP";
+  glbImageQuality?: number;
+  resume?: boolean;
   saveBlendPath?: string;
   signal?: AbortSignal;
 }) {
@@ -485,6 +646,10 @@ export async function renderSceneViaDriver(options: {
           cameras: options.cameras,
           clayPass: options.clayPass,
           exportGlbPath: options.exportGlbPath,
+          exportParityPath: options.exportParityPath,
+          glbImageFormat: options.glbImageFormat,
+          glbImageQuality: options.glbImageQuality,
+          resume: options.resume,
           saveBlendPath: options.saveBlendPath,
           rigsDir,
         },
@@ -497,9 +662,18 @@ export async function renderSceneViaDriver(options: {
         : [];
       const exportedGlb =
         typeof res.data?.exportedGlb === "string" ? res.data.exportedGlb : undefined;
+      const exportedParity =
+        typeof res.data?.exportedParity === "string" ? res.data.exportedParity : undefined;
+      const skippedFiles = Array.isArray(res.data?.skippedFiles)
+        ? (res.data.skippedFiles as string[])
+        : undefined;
+      const minZ = typeof res.data?.minZ === "number" ? res.data.minZ : undefined;
+      const perfWarnings = Array.isArray(res.data?.perfWarnings)
+        ? (res.data.perfWarnings as string[])
+        : undefined;
       const savedBlend = typeof res.data?.savedBlend === "string" ? res.data.savedBlend : undefined;
       const renderedFrames =
-        dataFrames.length > 0
+        dataFrames.length > 0 || skippedFiles !== undefined
           ? dataFrames
           : fs
               .readdirSync(options.outDir)
@@ -511,18 +685,256 @@ export async function renderSceneViaDriver(options: {
         renderedFrames,
         ...(clayFrames.length > 0 ? { clayFrames } : {}),
         ...(exportedGlb ? { exportedGlb } : {}),
+        ...(exportedParity ? { exportedParity } : {}),
         ...(savedBlend ? { savedBlend } : {}),
+        ...(minZ !== undefined ? { minZ } : {}),
+        ...(perfWarnings ? { perfWarnings } : {}),
+        ...(skippedFiles ? { skippedFiles } : {}),
         verify: preCheck,
       };
     },
     (result) =>
       [
         ...result.renderedFrames,
+        ...(result.skippedFiles ?? []),
         ...(result.clayFrames ?? []),
         ...(result.exportedGlb ? [result.exportedGlb] : []),
+        ...(result.exportedParity ? [result.exportedParity] : []),
         ...(result.savedBlend ? [result.savedBlend] : []),
       ].filter(isNonemptyFile),
   );
+}
+
+export async function renderSequenceViaDriver(options: {
+  repoRoot: string;
+  projectDir?: string;
+  projectId?: string;
+  scriptPath?: string;
+  blendPath?: string;
+  outDir: string;
+  frameStart?: number;
+  frameEnd?: number;
+  step?: number;
+  width?: number;
+  height?: number;
+  samples?: number;
+  engine?: "EEVEE" | "CYCLES";
+  device?: "auto" | "gpu" | "cpu";
+  adaptiveThreshold?: number;
+  maxBounces?: number;
+  persistentData?: boolean;
+  resume?: boolean;
+  hdriPath?: string;
+  transparent?: boolean;
+  bloom?: boolean;
+  encodeMp4Path?: string;
+  fps?: number;
+  crf?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<{
+  ok: boolean;
+  outDir: string;
+  renderedFrames: string[];
+  skippedFrames: string[];
+  frameStart?: number;
+  frameEnd?: number;
+  minZ?: number;
+  perfWarnings?: string[];
+  encodedMp4Path?: string;
+  videoProbe?: {
+    width?: number;
+    height?: number;
+    fps?: number;
+    nbFrames?: number;
+    duration?: number;
+    codecName?: string;
+    pixFmt?: string;
+  };
+  stdout?: string;
+  stderr?: string;
+  error?: string;
+}> {
+  return trackBlenderJob(
+    options,
+    "render_sequence",
+    async () => {
+      const blendPath = options.blendPath?.trim();
+      const scriptPath = blendPath ? undefined : options.scriptPath?.trim();
+      if (!blendPath && !scriptPath) {
+        throw new Error("Blender render_sequence requires a scriptPath or blendPath.");
+      }
+      if (scriptPath) {
+        const preCheck = verifyBlenderScript({ scriptPath, repoRoot: options.repoRoot });
+        if (!preCheck.ok) {
+          throw new Error(
+            `Blender sequence script failed pre-render verification: ${preCheck.blockingIssues.join("; ")}`,
+          );
+        }
+      }
+
+      const outDir = path.resolve(options.outDir);
+      const res = await blenderToolDriver.invoke!(slotConfigFor("blender-3d"), {
+        action: "render_sequence",
+        repoRoot: options.repoRoot,
+        timeoutMs: options.timeoutMs ?? 3_600_000,
+        signal: options.signal,
+        args: {
+          ...(blendPath
+            ? { blendPath: path.resolve(blendPath) }
+            : { scriptPath: path.resolve(scriptPath!) }),
+          outDir,
+          frameStart: options.frameStart,
+          frameEnd: options.frameEnd,
+          step: options.step,
+          width: options.width,
+          height: options.height,
+          samples: options.samples,
+          engine: options.engine,
+          device: options.device,
+          adaptiveThreshold: options.adaptiveThreshold,
+          maxBounces: options.maxBounces,
+          persistentData: options.persistentData,
+          resume: options.resume,
+          hdriPath: options.hdriPath,
+          transparent: options.transparent,
+          bloom: options.bloom,
+          rigsDir: resolveActiveBlenderRigsDir(options.repoRoot),
+        },
+      });
+      const data = res.data;
+      const renderedFrames = Array.isArray(data?.renderedFiles)
+        ? (data.renderedFiles as string[])
+        : [];
+      const skippedFrames = Array.isArray(data?.skippedFiles)
+        ? (data.skippedFiles as string[])
+        : [];
+      const frameStart = typeof data?.frameStart === "number" ? data.frameStart : undefined;
+      const frameEnd = typeof data?.frameEnd === "number" ? data.frameEnd : undefined;
+      let encodedMp4Path: string | undefined;
+      let videoProbe: ReturnType<typeof probeSequenceVideo> | undefined;
+
+      if (options.encodeMp4Path && renderedFrames.length + skippedFrames.length > 0) {
+        const absMp4 = path.resolve(options.encodeMp4Path);
+        fs.mkdirSync(path.dirname(absMp4), { recursive: true });
+        const startNum = frameStart ?? 1;
+        const step = options.step ?? 1;
+        const count = renderedFrames.length + skippedFrames.length;
+        const frameName = (number: number) => {
+          const sign = number < 0 ? "-" : "";
+          return `frame-${sign}${String(Math.abs(number)).padStart(4 - sign.length, "0")}.png`;
+        };
+        // FFmpeg's numbered input needs contiguous frames and stops at the first gap.
+        const stagingDir =
+          step > 1 || fs.existsSync(path.join(outDir, frameName(startNum + count)))
+            ? fs.mkdtempSync(path.join(outDir, ".encode-"))
+            : undefined;
+        try {
+          if (stagingDir) {
+            for (let index = 0; index < count; index += 1) {
+              const source = path.join(outDir, frameName(startNum + index * step));
+              fs.linkSync(source, path.join(stagingDir, frameName(startNum + index)));
+            }
+          }
+          await runFfmpeg(
+            [
+              "-y",
+              "-framerate",
+              String(options.fps ?? 30),
+              "-start_number",
+              String(startNum),
+              "-i",
+              path.join(stagingDir ?? outDir, "frame-%04d.png"),
+              "-c:v",
+              "libx264",
+              "-preset",
+              "medium",
+              "-crf",
+              String(options.crf ?? 16),
+              "-pix_fmt",
+              "yuv420p",
+              "-movflags",
+              "+faststart",
+              absMp4,
+            ],
+            { signal: options.signal },
+          );
+        } finally {
+          if (stagingDir) fs.rmSync(stagingDir, { recursive: true, force: true });
+        }
+        videoProbe = probeSequenceVideo(absMp4);
+        if (videoProbe.nbFrames !== undefined && videoProbe.nbFrames !== count) {
+          throw new Error(`Encoded video has ${videoProbe.nbFrames} frames. Expected ${count}.`);
+        }
+        encodedMp4Path = absMp4;
+      }
+
+      return {
+        ok: res.ok,
+        outDir,
+        renderedFrames,
+        skippedFrames,
+        frameStart,
+        frameEnd,
+        minZ: typeof data?.minZ === "number" ? data.minZ : undefined,
+        perfWarnings: Array.isArray(data?.perfWarnings)
+          ? (data.perfWarnings as string[])
+          : undefined,
+        encodedMp4Path,
+        videoProbe,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        error: res.error,
+      };
+    },
+    (result) => [
+      ...result.renderedFrames,
+      ...result.skippedFrames,
+      ...(result.encodedMp4Path ? [result.encodedMp4Path] : []),
+    ],
+  );
+}
+
+function probeSequenceVideo(videoPath: string) {
+  const probe = runFfprobeSync([
+    "-v",
+    "error",
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "stream=width,height,r_frame_rate,nb_frames,duration,codec_name,pix_fmt",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "json",
+    videoPath,
+  ]);
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0) throw new Error(probe.stderr?.trim() || "ffprobe exited unsuccessfully.");
+  const metadata = JSON.parse(probe.stdout) as {
+    streams?: Record<string, unknown>[];
+    format?: { duration?: unknown };
+  };
+  const stream = metadata.streams?.[0];
+  if (!stream) throw new Error("ffprobe found no encoded video stream.");
+
+  const parseNumber = (value: unknown): number | undefined => {
+    if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : undefined;
+  };
+  const [numerator, denominator = "1"] =
+    typeof stream.r_frame_rate === "string" ? stream.r_frame_rate.split("/") : [];
+  const fps = Number(numerator) / Number(denominator);
+  return {
+    width: parseNumber(stream.width),
+    height: parseNumber(stream.height),
+    fps: Number.isFinite(fps) && fps > 0 ? fps : undefined,
+    nbFrames: parseNumber(stream.nb_frames),
+    duration: parseNumber(stream.duration) ?? parseNumber(metadata.format?.duration),
+    codecName: typeof stream.codec_name === "string" ? stream.codec_name : undefined,
+    pixFmt: typeof stream.pix_fmt === "string" ? stream.pix_fmt : undefined,
+  };
 }
 
 interface ModelingVisualReviewOptions {
@@ -564,6 +976,78 @@ interface ModelingVisualReviewOptions {
   dryRun?: boolean;
 }
 
+function loadLatestModelingQc(projectDir?: string): Partial<ModelingQcReport> | undefined {
+  if (!projectDir) return undefined;
+  try {
+    return readModelingProjectJson<Partial<ModelingQcReport>>(projectDir, MODELING_QC_LATEST_REL);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return undefined;
+  }
+}
+
+function modelingReviewPolicyContext(
+  compiled: ReturnType<typeof loadCompiledModelingSpec>,
+  openFindings: PlatformOpenFinding[],
+  referenceImagePaths: string[] | undefined,
+  qc: Partial<ModelingQcReport> | undefined,
+  overrides?: { qcPassed?: boolean; hudCleanGalleryPassed?: boolean },
+): Parameters<typeof evaluateModelingApprovalPolicy>[1] {
+  const hudCheck = qc?.checks?.find((check) => check.id === "html_clean_gallery_hud");
+  const auditedHudPass = hudCheck?.details?.cleanGalleryPassed;
+  const hudCleanGalleryPassed =
+    hudCheck?.verdict === "failed"
+      ? false
+      : typeof auditedHudPass === "boolean"
+        ? auditedHudPass
+        : hudCheck?.verdict === "passed"
+          ? true
+          : undefined;
+  return {
+    purposeMode: compiled?.spec?.purposeMode,
+    targetDelivery: compiled?.spec?.targetDelivery,
+    hudMode: compiled?.spec?.htmlShowcaseSpec?.hudMode,
+    hasVerifiedReferenceImages:
+      referenceImagePaths?.some((file) => isNonemptyFile(path.resolve(file))) ?? false,
+    openFindings,
+    hudCleanGalleryPassed: hudCleanGalleryPassed ?? overrides?.hudCleanGalleryPassed,
+    qcPassed:
+      qc?.state === "failed"
+        ? false
+        : (overrides?.qcPassed ?? (qc?.state ? qc.state === "passed" : undefined)),
+  };
+}
+
+function modelingReviewMachineChecksSummary(
+  qc: Partial<ModelingQcReport> | undefined,
+  renderLogs: string | undefined,
+): string | undefined {
+  const frames = qc?.checks?.find((check) => check.id === "rendered_frames_qc")?.details?.frames;
+  const advisories = Array.isArray(frames)
+    ? (frames as ModelingFrameMetrics[]).flatMap((frame) => {
+        const hints = frame?.visualSignals?.advisoryHints;
+        if (!Array.isArray(hints)) return [];
+        return hints
+          .filter((hint) => typeof hint === "string")
+          .map((hint) =>
+            [typeof frame.path === "string" ? path.basename(frame.path) : undefined, hint]
+              .filter(Boolean)
+              .join(": "),
+          );
+      })
+    : [];
+  const advisorySummary =
+    advisories.length > 0
+      ? ["Preview advisories (non-blocking)", ...new Set(advisories)].join("\n").slice(0, 2400)
+      : "";
+  return (
+    [renderLogs?.slice(0, Math.max(0, 2399 - advisorySummary.length)), advisorySummary]
+      .filter(Boolean)
+      .join("\n")
+      .replace(/[\uD800-\uDBFF]$/u, "") || undefined
+  );
+}
+
 export async function dispatchModelingVisualReview(options: ModelingVisualReviewOptions) {
   if (!options.projectDir) return runModelingVisualReview(options);
   return modelingReviewLock.withExclusiveSlot(
@@ -575,44 +1059,22 @@ export async function dispatchModelingVisualReview(options: ModelingVisualReview
 
 async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
   bootstrapModelingDomain();
-  let effectiveQcPassed = options.qcPassed;
-  if (options.projectDir) {
-    const qcPath = path.join(path.resolve(options.projectDir), "qc", "latest.json");
-    if (fs.statSync(qcPath, { throwIfNoEntry: false })?.isFile()) {
-      let persistedState: string | undefined;
-      try {
-        const parsed = JSON.parse(fs.readFileSync(qcPath, "utf8")) as { state?: string };
-        persistedState = parsed.state;
-      } catch {
-        persistedState = undefined;
-      }
-      if (persistedState !== undefined) {
-        if (options.qcPassed === true && persistedState !== "passed") {
-          throw new Error(
-            `Cannot override persisted modeling QC state '${persistedState}' with caller qcPassed=true.`,
-          );
-        }
-        if (effectiveQcPassed === undefined) {
-          effectiveQcPassed = persistedState === "passed";
-        }
-      }
-    }
+  const qc = loadLatestModelingQc(options.projectDir);
+  if (options.qcPassed === true && qc?.state && qc.state !== "passed") {
+    throw new Error("Cannot override failed persisted modeling QC with caller qcPassed=true.");
   }
   const compiled = loadCompiledModelingSpec(options.compiledSpecPath ?? options.projectDir);
   const styleFidelityChecks = extractVisualReviewerChecks(compiled, options.styleFidelityChecks);
   const history = options.projectDir ? loadModelingReviewHistory(options.projectDir) : [];
   const effectiveRound = options.round ?? history.length + 1;
-  const previousReview = effectiveRound > 1 ? history.at(-1)?.report : undefined;
-  const unresolvedIssues = (previousReview?.issues ?? [])
-    .filter((issue) => issue.severity === "blocking")
-    .map((issue) => issue.message.slice(0, 300));
-  const previousIssues = new Set(options.previousIssues ?? []);
-  // Match the evidence schema's count limit while preserving caller-supplied issues.
-  for (const issue of unresolvedIssues) {
-    if (previousIssues.size >= 24) break;
-    previousIssues.add(issue);
-  }
-  const evidence = PlatformVisualEvidenceBundleSchema.parse({
+  const openFindings = extractOpenFindingsFromReviewHistory(history, options.previousIssues);
+  const previousIssues = new Set([
+    ...(options.previousIssues ?? []),
+    ...openFindings
+      .filter((finding) => finding.severity === "blocking")
+      .map((finding) => finding.message),
+  ]);
+  const evidenceInput = {
     domain: "modeling",
     projectId: options.projectId,
     evidenceImages: options.framePaths.map((p) => ({
@@ -621,12 +1083,35 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
     })),
     referenceImagePaths: options.referenceImagePaths,
     round: effectiveRound,
-    previousIssues: [...previousIssues],
+    previousIssues: [...previousIssues].slice(0, 24),
     machineChecksSummary: options.renderLogs,
-    qcPassed: effectiveQcPassed,
+    qcPassed: options.qcPassed,
     styleFidelityChecks,
     ...(options.evidenceOverrides ?? {}),
+  };
+  const evidence = PlatformVisualEvidenceBundleSchema.parse({
+    ...evidenceInput,
+    openFindings,
+    machineChecksSummary: modelingReviewMachineChecksSummary(
+      qc,
+      typeof evidenceInput.machineChecksSummary === "string"
+        ? evidenceInput.machineChecksSummary
+        : options.renderLogs,
+    ),
+    previousIssues: Array.isArray(evidenceInput.previousIssues)
+      ? evidenceInput.previousIssues.map((issue: unknown) =>
+          typeof issue === "string" ? issue.slice(0, 600).replace(/[\uD800-\uDBFF]$/u, "") : issue,
+        )
+      : evidenceInput.previousIssues,
   });
+  const policyCtx = modelingReviewPolicyContext(
+    compiled,
+    openFindings,
+    evidence.referenceImagePaths,
+    qc,
+    evidence,
+  );
+  evidence.qcPassed = policyCtx.qcPassed;
   const reviewContextFiles: Record<
     string,
     { kind: "inline"; content: string } | { kind: "copy"; sourcePath: string }
@@ -637,23 +1122,17 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
         {
           projectId: options.projectId,
           round: effectiveRound,
-          qcPassed: effectiveQcPassed,
+          ...policyCtx,
           styleFidelityChecks,
-          previousIssues: [...previousIssues],
+          previousIssues: evidence.previousIssues,
         },
         null,
         2,
       )}\n`,
     },
   };
-  if (options.projectDir) {
-    const compiledSpecPath = path.join(options.projectDir, "prompts", "compiled-spec.json");
-    if (fs.existsSync(compiledSpecPath)) {
-      reviewContextFiles["compiled-modeling-spec.json"] = {
-        kind: "copy",
-        sourcePath: compiledSpecPath,
-      };
-    }
+  if (compiled) {
+    reviewContextFiles["compiled-modeling-spec.json"] = { kind: "copy", sourcePath: compiled.path };
   }
   const result = await defaultVisualReviewerRolePort.review({
     repoRoot: options.repoRoot,
@@ -676,10 +1155,24 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
     dryRun: options.dryRun,
     requireQcPass: options.requireQcPass ?? true,
   });
-  if (result.mode === "executed" && result.report && options.projectDir) {
-    const { reviewId, round, verdict, summary, createdAt } = result.report;
-    const entry = { reviewId, round, verdict, summary, createdAt, report: result.report };
+  if (result.mode !== "executed" || !result.report) return result;
+  if (options.projectDir) {
     const reviews = loadModelingReviewHistory(options.projectDir);
+    const latestFindings = extractOpenFindingsFromReviewHistory(reviews, options.previousIssues);
+    const report = evaluateModelingApprovalPolicy(result.report, {
+      ...policyCtx,
+      openFindings: latestFindings,
+    });
+    const { reviewId, round, verdict, summary, createdAt } = report;
+    const entry = {
+      reviewId,
+      round,
+      verdict,
+      summary,
+      createdAt,
+      report,
+      openFindings: latestFindings,
+    };
     writeModelingProjectJson(options.projectDir, MODELING_REVIEW_HISTORY_REL, {
       schemaVersion: 1,
       reviews: [...reviews.filter((review) => review.reviewId !== reviewId), entry],
@@ -698,14 +1191,15 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
       roleEnabled: true,
       readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
       usedPlatformRole: true,
+      outcome: "succeeded",
       executorId: result.selectedExecutorId,
       model: result.effectiveModel,
       runId: path.basename(result.isolatedWorkDir),
     }).provenance;
     recordModelingRoleProvenance(options.projectDir, roleProvenance);
-    return { ...result, roleProvenance };
+    return { ...result, report, roleProvenance };
   }
-  return result;
+  return { ...result, report: evaluateModelingApprovalPolicy(result.report, policyCtx) };
 }
 
 /**
@@ -726,6 +1220,11 @@ export function submitModelingReview(options: {
   round?: number;
   reviewerExecutor?: string;
   fallbackReason?: string;
+  compiledSpecPath?: string;
+  referenceImagePaths?: string[];
+  findingResolutions?: PlatformFindingResolution[];
+  domainAssessment?: Record<string, unknown>;
+  hudCleanGalleryPassed?: boolean;
 }): {
   reviewId: string;
   round: number;
@@ -742,63 +1241,40 @@ export function submitModelingReview(options: {
       "Cannot submit visual review verdict='approve' without at least one existing rendered evidence image.",
     );
   }
-  const qcPath = path.join(root, "qc", "latest.json");
-  let persistedQcState: string | undefined;
-  if (fs.statSync(qcPath, { throwIfNoEntry: false })?.isFile()) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(qcPath, "utf8")) as { state?: string };
-      persistedQcState = parsed.state;
-    } catch {
-      persistedQcState = undefined;
-    }
-  }
-  if (options.verdict === "approve" && persistedQcState === "failed") {
-    throw new Error("Cannot submit verdict='approve' while persisted modeling QC state is failed.");
-  }
-
-  const scorecard = PlatformModelingScorecardSchema.parse(options.modelingScorecard);
-  const failingAxes = Object.entries(scorecard)
-    .filter(([, score]) => score < 6)
-    .map(([axis]) => axis);
-  const normalizedIssues = [...(options.issues ?? [])];
-  let effectiveVerdict = options.verdict;
-  if (
-    effectiveVerdict === "approve" &&
-    (failingAxes.length > 0 || normalizedIssues.some((i) => i.severity === "blocking"))
-  ) {
-    effectiveVerdict = "revise";
-    if (failingAxes.length > 0) {
-      normalizedIssues.push({
-        targetId: options.projectId,
-        severity: "blocking",
-        category: "style_fidelity",
-        message: `Scores below 6/10 include ${failingAxes.join(", ")}.`,
-        suggestedFix: "Revise the visuals on each listed axis and submit updated render evidence.",
-      });
-    }
-  }
-
   const history = loadModelingReviewHistory(root);
+  const compiled = loadCompiledModelingSpec(options.compiledSpecPath ?? root);
+  const qc = loadLatestModelingQc(root);
+  const openFindings = extractOpenFindingsFromReviewHistory(history);
+  const policyCtx = modelingReviewPolicyContext(
+    compiled,
+    openFindings,
+    options.referenceImagePaths,
+    qc,
+    options,
+  );
   const round = options.round ?? history.length + 1;
   const now = new Date().toISOString();
-  const report = PlatformVisualReviewReportSchema.parse({
+  const submitted = PlatformVisualReviewReportSchema.parse({
     reviewId: platformShortId("review"),
     domain: "modeling",
     projectId: options.projectId,
     round,
     reviewerExecutor: options.reviewerExecutor?.trim() || "external-brain-fallback",
     multimodalVerified: existingEvidence.length > 0,
-    verdict: effectiveVerdict,
+    verdict: options.verdict,
     summary: options.fallbackReason
       ? `${options.summary.trim()} [fallback: ${options.fallbackReason.trim()}]`.slice(0, 800)
       : options.summary.trim().slice(0, 800),
-    modelingScorecard: scorecard,
+    modelingScorecard: PlatformModelingScorecardSchema.parse(options.modelingScorecard),
     styleFidelityFindings: options.styleFidelityFindings ?? [],
-    issues: normalizedIssues,
+    issues: options.issues ?? [],
+    findingResolutions: options.findingResolutions,
+    domainAssessment: options.domainAssessment,
     affectedTargetIds: options.affectedTargetIds ?? [],
     evidenceImagePaths: existingEvidence,
     createdAt: now,
   });
+  const report = evaluateModelingApprovalPolicy(submitted, policyCtx);
 
   const entry = {
     reviewId: report.reviewId,
@@ -807,6 +1283,7 @@ export function submitModelingReview(options: {
     summary: report.summary,
     createdAt: report.createdAt,
     report,
+    openFindings,
   };
   writeModelingProjectJson(root, MODELING_REVIEW_HISTORY_REL, {
     schemaVersion: 1,

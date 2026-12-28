@@ -45,8 +45,8 @@ import {
 } from "../../platform/contracts/index.js";
 import { exportHandoffBundle } from "../../platform/core/handoff.js";
 import { sha256Buffer } from "../../platform/core/hash.js";
-import { RoleExecutorRegistry } from "../../platform/workers/executorPlugin.js";
-import { defaultWorkerRoleSlotRegistry } from "../../platform/workers/roleSlots.js";
+import { RoleExecutorRegistry } from "../../platform/executors/plugin.js";
+import { defaultWorkerRoleSlotRegistry } from "../../platform/roles/worker/slotRegistry.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tmpDirs: string[] = [];

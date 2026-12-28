@@ -27,6 +27,7 @@ import {
 import { atomicWritePlatformFile } from "../core/paths.js";
 import {
   RESOURCE_CATEGORY_TAGS,
+  type UnifiedResourceRegistryFile,
   UnifiedResourceRegistryFileSchema,
 } from "../resources/contracts.js";
 import {
@@ -35,6 +36,7 @@ import {
   pluginRegistryToUnifiedResources,
   projectLegacyResourcePools,
   unifiedResourcesToPluginRegistryConfig,
+  updateUnifiedResourceRegistryFromProjection,
 } from "../resources/migration.js";
 import {
   defaultDomainSubscriptionRegistry,
@@ -144,7 +146,7 @@ export function assertNoPlaintextSecrets(value: unknown, rootLabel = ""): void {
   const checkField = (label: string, text: string | undefined) => {
     if (text && secretLiteralPattern.test(text)) {
       throw new PluginRegistryError(
-        `Refusing plaintext secret in '${label}'. Store only an env variable name in agentforge.plugins.json and keep secrets in .env.`,
+        `Refusing plaintext secret in '${label}'. Store only an env variable name in resources/registry/agentforge.resources.json and keep secrets in .env.`,
       );
     }
   };
@@ -173,11 +175,20 @@ export function assertNoPlaintextSecrets(value: unknown, rootLabel = ""): void {
 }
 
 export function resolveRootPluginConfigPath(repoRoot: string, configPath?: string): string {
-  return path.resolve(repoRoot, configPath ?? "agentforge.plugins.json");
+  return path.resolve(repoRoot, configPath ?? "resources/registry/agentforge.resources.json");
 }
 
 export function resolveLocalOverridePath(configPath: string): string {
   return resolveLocalPluginOverridePath(configPath);
+}
+
+function isV5RegistryDocument(raw: unknown): boolean {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).schemaVersion === 5
+  );
 }
 
 function upgradeLegacySkillPath(rawPath: string): string {
@@ -595,12 +606,7 @@ export function validatePluginRegistryConfig(
   raw: unknown,
   options: ValidateRegistryKernelOptions = {},
 ): PluginRegistryConfig {
-  if (
-    typeof raw === "object" &&
-    raw !== null &&
-    !Array.isArray(raw) &&
-    (raw as Record<string, unknown>).schemaVersion === 5
-  ) {
+  if (isV5RegistryDocument(raw)) {
     assertNoPlaintextSecrets(raw, "unifiedResources");
     const unified = UnifiedResourceRegistryFileSchema.parse(raw);
     const projected = unifiedResourcesToPluginRegistryConfig(unified);
@@ -1336,53 +1342,6 @@ export interface LoadedRootRegistry {
   effectiveWritePath: string;
 }
 
-const LEGACY_MEDIA_DOMAIN_PREFIX = `${["domains", "media"].join("/")}/`;
-const CANONICAL_VIDEO_DOMAIN_PREFIX = `${["domains", "video"].join("/")}/`;
-
-function upgradeLegacyDomainRelPath(repoRoot: string, value: string): string {
-  const normalized = value.replaceAll("\\", "/");
-  if (!normalized.startsWith(LEGACY_MEDIA_DOMAIN_PREFIX)) return value;
-  const candidate = `${CANONICAL_VIDEO_DOMAIN_PREFIX}${normalized.slice(LEGACY_MEDIA_DOMAIN_PREFIX.length)}`;
-  if (
-    !fs.existsSync(path.resolve(repoRoot, normalized)) &&
-    fs.existsSync(path.resolve(repoRoot, candidate))
-  ) {
-    return candidate;
-  }
-  return value;
-}
-
-export function upgradeLegacyMediaPathsInConfig(
-  repoRoot: string,
-  config: PluginRegistryConfig,
-): PluginRegistryConfig {
-  const rewriteArgs = (args: string[] | undefined) =>
-    args?.map((arg) => upgradeLegacyDomainRelPath(repoRoot, arg));
-  const rewriteTools = (tools: ToolchainPlugin[]) =>
-    tools.map((tool) => ({
-      ...tool,
-      ...(tool.command ? { command: upgradeLegacyDomainRelPath(repoRoot, tool.command) } : {}),
-      args: rewriteArgs(tool.args) ?? [],
-      probeArgs: rewriteArgs(tool.probeArgs) ?? [],
-    }));
-  return {
-    ...config,
-    modelingTools: rewriteTools(config.modelingTools),
-    browserCapture: rewriteTools(config.browserCapture),
-    audioTools: rewriteTools(config.audioTools),
-    mediaTools: rewriteTools(config.mediaTools),
-    gameTools: rewriteTools(config.gameTools),
-    skills: config.skills.map((skill) => ({
-      ...skill,
-      path: upgradeLegacyDomainRelPath(repoRoot, skill.path),
-    })),
-    assetPacks: config.assetPacks.map((pack) => ({
-      ...pack,
-      rootPath: upgradeLegacyDomainRelPath(repoRoot, pack.rootPath),
-    })),
-  };
-}
-
 export function loadRootPluginRegistry(
   repoRoot: string,
   options: ValidateRegistryKernelOptions & {
@@ -1405,27 +1364,28 @@ export function loadRootPluginRegistry(
   }
   let config: PluginRegistryConfig;
   try {
-    const raw: unknown = exists
+    const baseRaw: unknown = exists
       ? JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, ""))
       : options.defaultConfig!(repoRoot);
-    config = validatePluginRegistryConfig(raw, options);
+    config = validatePluginRegistryConfig(baseRaw, options);
+    const raw =
+      !exists &&
+      filename === resolveRootPluginConfigPath(repoRoot) &&
+      !isV5RegistryDocument(baseRaw)
+        ? pluginRegistryToUnifiedResources(config)
+        : baseRaw;
     if (!exists && options.createMissing) {
       atomicWritePlatformFile(
         path.dirname(filename),
         filename,
-        `${JSON.stringify(config, null, 2)}\n`,
+        `${JSON.stringify(isV5RegistryDocument(raw) ? raw : config, null, 2)}\n`,
       );
     }
     if (hasLocalOverride) {
       const localRaw: unknown = JSON.parse(
         fs.readFileSync(localOverridePath, "utf8").replace(/^\uFEFF/, ""),
       );
-      if (
-        typeof raw === "object" &&
-        raw !== null &&
-        !Array.isArray(raw) &&
-        (raw as Record<string, unknown>).schemaVersion === 5
-      ) {
+      if (isV5RegistryDocument(raw)) {
         assertNoPlaintextSecrets(localRaw, "unifiedResources.local");
         const baseUnified = UnifiedResourceRegistryFileSchema.parse(raw);
         if (isUnifiedResourceRegistryOverride(localRaw)) {
@@ -1463,7 +1423,6 @@ export function loadRootPluginRegistry(
       { cause: error },
     );
   }
-  config = upgradeLegacyMediaPathsInConfig(repoRoot, config);
   if (options.hydrateContext !== false) {
     hydratePlatformConfigContext(repoRoot, config, options.context);
   }
@@ -1474,6 +1433,23 @@ export function loadRootPluginRegistry(
     hasLocalOverride,
     effectiveWritePath: hasLocalOverride ? localOverridePath : filename,
   };
+}
+
+function readV5RegistryForWrite(
+  baseFilename: string,
+  localFilename?: string,
+): UnifiedResourceRegistryFile | undefined {
+  if (!fs.existsSync(baseFilename)) return undefined;
+  const raw: unknown = JSON.parse(fs.readFileSync(baseFilename, "utf8").replace(/^\uFEFF/, ""));
+  if (!isV5RegistryDocument(raw)) return undefined;
+  assertNoPlaintextSecrets(raw, "unifiedResources");
+  const base = UnifiedResourceRegistryFileSchema.parse(raw);
+  if (!localFilename) return base;
+  const local: unknown = JSON.parse(fs.readFileSync(localFilename, "utf8").replace(/^\uFEFF/, ""));
+  assertNoPlaintextSecrets(local, "unifiedResources.local");
+  return isUnifiedResourceRegistryOverride(local)
+    ? mergeUnifiedResourceRegistries(base, local)
+    : base;
 }
 
 export function saveRootPluginRegistry(
@@ -1499,10 +1475,25 @@ export function saveRootPluginRegistry(
     localOverridePath !== baseFilename &&
     (target === "local" || (target === "auto" && localExists));
   const writePath = writeToLocal ? localOverridePath : baseFilename;
-  const persisted = prefersTopLevelRoles(validated.schemaVersion)
-    ? { ...validated, workers: { ...validated.workers, slots: undefined } }
-    : validated;
+  const native = isV5RegistryDocument(rawConfig)
+    ? UnifiedResourceRegistryFileSchema.parse(rawConfig)
+    : readV5RegistryForWrite(
+        baseFilename,
+        writeToLocal && localExists ? localOverridePath : undefined,
+      );
+  const persisted = native
+    ? updateUnifiedResourceRegistryFromProjection(
+        native,
+        validatePluginRegistryConfig(native, options),
+        validated,
+      )
+    : baseFilename === resolveRootPluginConfigPath(repoRoot)
+      ? pluginRegistryToUnifiedResources(validated)
+      : prefersTopLevelRoles(validated.schemaVersion)
+        ? { ...validated, workers: { ...validated.workers, slots: undefined } }
+        : validated;
   const payload = writeToLocal ? { mergeStrategy: "replace", ...persisted } : persisted;
+  assertNoPlaintextSecrets(payload);
   atomicWritePlatformFile(
     path.dirname(writePath),
     writePath,
@@ -1685,7 +1676,7 @@ function assetPackMatchesDomain(pack: AssetPackPlugin, domain: PluginDomainId): 
       pack.id.includes("image") || pack.categories.some((cat) => cat === "*" || imageCats.has(cat))
     );
   }
-  // video / media owns non-modeling packs or wildcard/media category packs
+  // Video uses packs with wildcard or non-modeling categories, excluding modeling packs.
   return (
     !pack.id.includes("modeling") &&
     pack.categories.some((cat) => cat === "*" || !modelingCats.has(cat))
@@ -1837,7 +1828,7 @@ export interface DomainSliceLoadResult {
 
 /**
  * Plan A single-source domain loader:
- * Reads root `agentforge.plugins.json` (+ `.local.json`) whenever present under `repoRoot`,
+ * Reads `resources/registry/agentforge.resources.json` and its sibling `.local.json` override,
  * hydrates `PlatformConfigContext`, and projects only the caller's authorized domain pools.
  * Falls back to standalone `<domain>.plugins.json` only when no root registry file exists.
  */
@@ -1934,7 +1925,7 @@ function normalizePoolItemForRoot(
 
 /**
  * Plan A single-source domain saver:
- * Persists domain slice edits directly into root `agentforge.plugins.local.json` (or base)
+ * Persists domain slice edits into `resources/registry/agentforge.resources.local.json` or the base file
  * with full bidirectional Option B lock, plaintext secret scanning, unified audit log, and
  * immediate `PlatformConfigContext` hydration.
  */

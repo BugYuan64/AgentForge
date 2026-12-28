@@ -110,12 +110,22 @@ export const DiffusionJobRecordSchema = z.object({
   keyframeReviewRef: DiffusionVisualReviewRefSchema.optional(),
   visualReviewRef: DiffusionVisualReviewRefSchema.optional(),
   verifySummary: DiffusionVerifySummarySchema.optional(),
+  cacheEligible: z.boolean().optional(),
   consistencySummary: DiffusionConsistencySummarySchema.optional(),
   error: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export type DiffusionJobRecord = z.infer<typeof DiffusionJobRecordSchema>;
+
+export function isDiffusionJobCacheEligible(job: DiffusionJobRecord): boolean {
+  return (
+    job.status === "completed" &&
+    job.cacheEligible !== false &&
+    job.verifySummary?.passed !== false &&
+    job.verifySummary?.resolutionDowngraded !== true
+  );
+}
 
 export const DiffusionJobLedgerSchema = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -415,13 +425,14 @@ export class DiffusionJobLedger {
 
   findCachedCompleted(
     cacheKey: string,
-    options?: { requireExistingFile?: boolean },
+    options?: { requireExistingFile?: boolean; allowIneligible?: boolean },
   ): DiffusionJobRecord | undefined {
     const requireFile = options?.requireExistingFile !== false;
     const matches = this.read()
       .jobs.filter((job) => job.cacheKey === cacheKey && job.status === "completed")
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     for (const job of matches) {
+      if (options?.allowIneligible !== true && !isDiffusionJobCacheEligible(job)) continue;
       if (!requireFile) return job;
       if (job.outputPath) {
         const stat = fs.statSync(job.outputPath, { throwIfNoEntry: false });
@@ -429,6 +440,43 @@ export class DiffusionJobLedger {
       }
     }
     return undefined;
+  }
+
+  supersedeOlderActiveJobs(
+    shotId: string,
+    winningJobId: string,
+    options?: { minAgeMs?: number; reason?: string },
+  ): DiffusionJobRecord[] {
+    return this.withLock(() => {
+      const ledger = this.read();
+      const now = new Date();
+      const cutoff = now.getTime() - (options?.minAgeMs ?? 0);
+      const error = options?.reason ?? `Superseded by completed job ${winningJobId}`;
+      const superseded: DiffusionJobRecord[] = [];
+      ledger.jobs = ledger.jobs.map((job) => {
+        if (
+          job.shotId !== shotId ||
+          job.jobId === winningJobId ||
+          (job.status !== "running" && job.status !== "queued") ||
+          !(Date.parse(job.updatedAt) <= cutoff)
+        ) {
+          return job;
+        }
+        const failed: DiffusionJobRecord = {
+          ...job,
+          status: "failed",
+          needsReconcile: false,
+          error,
+          updatedAt: now.toISOString(),
+        };
+        superseded.push(failed);
+        return failed;
+      });
+      if (superseded.length > 0) {
+        this.writeUnlocked(ledger, { expectedRevision: ledger.revision });
+      }
+      return superseded;
+    });
   }
 
   upsert(record: DiffusionJobRecord): DiffusionJobRecord {

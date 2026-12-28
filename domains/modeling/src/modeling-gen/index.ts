@@ -4,8 +4,8 @@ import type { AdapterToolProbe } from "../../../../platform/contracts/index.js";
  * Future generative 3D sub-domain contract (`modeling-gen/`).
  *
  * Intentionally follows `adapt-before-pooling`: NO empty `modelGenProviders` pool is added
- * to `agentforge.plugins.json` until a concrete, adapted text/image-to-3D provider is wired
- * behind Option B (`enabled: false` by default).
+ * to `resources/registry/agentforge.resources.json` until a concrete, adapted text/image-to-3D
+ * provider is wired behind Option B (`enabled: false` by default).
  */
 export type ModelGenMode = "text_to_3d" | "image_to_3d" | "multiview_to_3d";
 export type ModelGenStage = "draft" | "final";

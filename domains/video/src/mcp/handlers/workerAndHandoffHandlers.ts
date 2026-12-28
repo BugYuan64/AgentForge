@@ -65,7 +65,7 @@ export function createWorkerAndHandoffHandlers(
                 args.allowGateOverride === true,
               )
             : undefined;
-        const requestedRole = String(args.role ?? "shot_coder");
+        const requestedRole = String(args.role ?? "video_shot_coder");
         if (MICROKERNEL_VIDEO_INSTANCES.has(requestedRole as VideoWorkerInstanceId)) {
           const roleInstance = requestedRole as VideoWorkerInstanceId;
           const shotIds = Array.isArray(args.shotIds)
@@ -115,7 +115,7 @@ export function createWorkerAndHandoffHandlers(
         const dispatchOpts = {
           projectId,
           triggeredBy: "external_brain" as const,
-          role: String(args.role ?? "shot_coder") as any,
+          role: requestedRole as any,
           brief: String(args.taskBrief ?? args.brief ?? ""),
           shotId: typeof args.shotId === "string" ? args.shotId : undefined,
           directorMode:
@@ -360,7 +360,7 @@ export function createWorkerAndHandoffHandlers(
             bundleId: typeof args.bundleId === "string" ? args.bundleId : undefined,
             title: typeof args.title === "string" ? args.title : "Media Asset Handoff",
             producer: {
-              domain: "media",
+              domain: "video",
               projectId: handoffProjectId || "media-default",
             },
             assets: [{ sourcePath, kind: (args.kind as any) ?? "video" }],

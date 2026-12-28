@@ -10,15 +10,16 @@ import { createControlMcpServer } from "../../adapters/controlMcp.js";
 import { createGameMcpServer } from "../../domains/game/src/mcp/server.js";
 import { createModelingMcpServer } from "../../domains/modeling/src/mcp/server.js";
 import { ResourceEnableApprovalError } from "../../domains/video/src/shared/contracts/index.js";
-import {
-  buildDefaultPluginRegistry,
-  patchPluginRegistry,
-} from "../../domains/video/src/shared/pluginRegistry.js";
+import { buildDefaultPluginRegistry } from "../../domains/video/src/shared/pluginRegistry.js";
 import { styleBibleToProjectBible } from "../../domains/video/src/shared/promptBridge.js";
 import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { buildModelRoutingAdvisory } from "../../domains/video/src/video-code/workerRuntime.js";
 import { DeterministicLocalExecutor } from "../../domains/video/src/workers/executors/apiAdapter.js";
 import { prepareIsolatedWorkerBundle } from "../../domains/video/src/workers/injector.js";
+import {
+  loadRootPluginRegistry,
+  patchRootPluginRegistry,
+} from "../../platform/config/registryKernel.js";
 import { ResourceDisabledError } from "../../platform/config/runtimeContext.js";
 import {
   GamePromptSpecSchema,
@@ -44,7 +45,7 @@ import {
   executorSupportsMultimodal,
   loadPlatformExpertSlotConfig,
   SingleInstanceSlotLock,
-} from "../../platform/workers/index.js";
+} from "../../platform/roles/shared/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tmpDirs: string[] = [];
@@ -508,7 +509,7 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     const draftPayload = PlanDraftSchema.parse({
       title: "Cross-Domain Hero Watch Film",
       goal: "Model watch in 3D then composite 15s launch video",
-      domains: ["modeling", "media"],
+      domains: ["modeling", "video"],
       sharedFoundation: ["common_3d.py AgX studio", "shots/_shared/tokens.tsx"],
       styleFidelityChecks: ["Preserve brushed steel anisotropy", "Reject plastic sheen"],
       reviewGates: ["3D turnaround check", "Final seam + tail hold check"],
@@ -547,8 +548,12 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     expect(dirRes.planDraft?.tasks).toHaveLength(1);
 
     // 2. Non-multimodal visual_reviewer MUST return needs_brain_visual_review (never approve)
-    const isolatedCfgPath = path.join(dataRoot, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), isolatedCfgPath);
+    const isolatedCfgPath = path.join(dataRoot, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(isolatedCfgPath), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      isolatedCfgPath,
+    );
     const blindReview = await dispatchPlatformVisualReview({
       repoRoot,
       dataRoot,
@@ -627,8 +632,12 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
 
   it("wires expertSlots, dispatch_director, import_plan_draft, and visual_review across control, modeling, and game MCPs without increasing tool counts", async () => {
     const dataRoot = makeTmpDir("af-mcp-experts-");
-    const isolatedCfgPath = path.join(dataRoot, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), isolatedCfgPath);
+    const isolatedCfgPath = path.join(dataRoot, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(isolatedCfgPath), { recursive: true });
+    fs.copyFileSync(
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      isolatedCfgPath,
+    );
     const ctrl = createControlMcpServer({ repoRoot, dataRoot, pluginsConfigPath: isolatedCfgPath });
     await withMcpClient(ctrl.server, async (client) => {
       const { tools } = await client.listTools();
@@ -761,12 +770,17 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
   });
 
   it("wires agy-cli and codex-cli into extensible boolean-gated Director and Visual Reviewer slots with Option B approval and runtime enforcement", async () => {
-    // 1. Committed repo agentforge.plugins.json & buildDefaultPluginRegistry include codex-cli + agy-cli + claude-cli with enabled gates & lastUsed defaults
+    // 1. The canonical registry and built-in defaults include the three CLI executors.
     // Copy base config into a clean temp dir so machine-specific gitignored .local.json overrides don't affect unit determinism.
     const cleanBaseRoot = makeTmpDir("af-slot-base-");
+    const cleanConfigPath = path.join(
+      cleanBaseRoot,
+      "resources/registry/agentforge.resources.json",
+    );
+    fs.mkdirSync(path.dirname(cleanConfigPath), { recursive: true });
     fs.copyFileSync(
-      path.join(repoRoot, "agentforge.plugins.json"),
-      path.join(cleanBaseRoot, "agentforge.plugins.json"),
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      cleanConfigPath,
     );
     const dirSlot = loadPlatformExpertSlotConfig({ repoRoot: cleanBaseRoot, role: "director" });
     const revSlot = loadPlatformExpertSlotConfig({
@@ -806,49 +820,47 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
 
     // 2. Extensible candidate merge + Option B approval lock on slot.enabled & candidate.enabled
     const root = makeTmpDir("af-slot-ext-");
-    const cfgPath = path.join(root, "agentforge.plugins.json");
+    const cfgPath = path.join(root, "resources/registry/agentforge.resources.json");
     const auditRoot = path.join(root, "audit");
-    fs.writeFileSync(cfgPath, `${JSON.stringify(defaults, null, 2)}\n`, "utf8");
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.copyFileSync(cleanConfigPath, cfgPath);
+
+    const { roles } = loadRootPluginRegistry(repoRoot, { configPath: cfgPath }).config;
+    const director = roles!.director!;
+    const visualReviewer = roles!.visualReviewer!;
 
     // Extending with a disabled candidate requires NO approval toggle
-    const expandedDisabled = patchPluginRegistry(repoRoot, cfgPath, {
+    const expandedDisabled = patchRootPluginRegistry(repoRoot, cfgPath, {
       mergeMode: "merge",
-      workers: {
-        slots: {
-          director: {
-            ...defaults.workers.slots!.director,
-            candidates: [{ executorId: "builtin-api", enabled: false }],
-          },
-          template_filler: defaults.workers.slots!.template_filler,
-          shot_coder: defaults.workers.slots!.shot_coder,
-          visual_reviewer: {
-            ...defaults.workers.slots!.visual_reviewer,
-            candidates: [{ executorId: "builtin-api", enabled: false }],
-          },
+      roles: {
+        director: { ...director, candidates: [{ executorId: "builtin-api", enabled: false }] },
+        visualReviewer: {
+          ...visualReviewer,
+          candidates: [{ executorId: "builtin-api", enabled: false }],
         },
       },
       auditRoot,
     });
+    expect(expandedDisabled.config.roles?.director?.adapters?.map((c) => c.executorId)).toEqual([
+      "codex-cli",
+      "agy-cli",
+      "claude-cli",
+      "builtin-api",
+    ]);
     expect(
-      expandedDisabled.config.workers.slots?.director.candidates?.map((c) => c.executorId),
+      expandedDisabled.config.roles?.visualReviewer?.adapters?.map((c) => c.executorId),
     ).toEqual(["codex-cli", "agy-cli", "claude-cli", "builtin-api"]);
-    expect(
-      expandedDisabled.config.workers.slots?.visual_reviewer.candidates?.map((c) => c.executorId),
-    ).toEqual(["codex-cli", "agy-cli", "claude-cli", "builtin-api"]);
+
+    const expandedDirector = expandedDisabled.config.roles!.director!;
 
     // Toggling candidate.enabled or slot.enabled without Option B approval must throw ResourceEnableApprovalError
     expect(() =>
-      patchPluginRegistry(repoRoot, cfgPath, {
+      patchRootPluginRegistry(repoRoot, cfgPath, {
         mergeMode: "merge",
-        workers: {
-          slots: {
-            director: {
-              ...expandedDisabled.config.workers.slots!.director,
-              candidates: [{ executorId: "builtin-api", enabled: true }],
-            },
-            template_filler: defaults.workers.slots!.template_filler,
-            shot_coder: defaults.workers.slots!.shot_coder,
-            visual_reviewer: expandedDisabled.config.workers.slots!.visual_reviewer,
+        roles: {
+          director: {
+            ...expandedDirector,
+            candidates: [{ executorId: "builtin-api", enabled: true }],
           },
         },
         auditRoot,
@@ -856,42 +868,29 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     ).toThrow(ResourceEnableApprovalError);
 
     expect(() =>
-      patchPluginRegistry(repoRoot, cfgPath, {
+      patchRootPluginRegistry(repoRoot, cfgPath, {
         mergeMode: "merge",
-        workers: {
-          slots: {
-            director: { ...expandedDisabled.config.workers.slots!.director, enabled: false },
-            template_filler: defaults.workers.slots!.template_filler,
-            shot_coder: defaults.workers.slots!.shot_coder,
-            visual_reviewer: expandedDisabled.config.workers.slots!.visual_reviewer,
-          },
-        },
+        roles: { director: { ...expandedDirector, enabled: false } },
         auditRoot,
       }),
     ).toThrow(ResourceEnableApprovalError);
 
     // 3. Disabling active lastUsed candidate (codex-cli) routes to explicit fallback (agy-cli)
-    const fallbackRouted = patchPluginRegistry(repoRoot, cfgPath, {
+    const fallbackRouted = patchRootPluginRegistry(repoRoot, cfgPath, {
       mergeMode: "merge",
       userApprovedEnableToggle: true,
       approvalNote: "Disable codex-cli in director slot to test explicit agy-cli fallback",
-      workers: {
-        slots: {
-          director: {
-            ...expandedDisabled.config.workers.slots!.director,
-            candidates: [{ executorId: "codex-cli", enabled: false }],
-          },
-          template_filler: defaults.workers.slots!.template_filler,
-          shot_coder: defaults.workers.slots!.shot_coder,
-          visual_reviewer: expandedDisabled.config.workers.slots!.visual_reviewer,
+      roles: {
+        director: {
+          ...expandedDirector,
+          candidates: [{ executorId: "codex-cli", enabled: false }],
         },
       },
       auditRoot,
     });
     expect(
-      fallbackRouted.config.workers.slots?.director.candidates?.find(
-        (c) => c.executorId === "codex-cli",
-      )?.enabled,
+      fallbackRouted.config.roles?.director?.adapters?.find((c) => c.executorId === "codex-cli")
+        ?.enabled,
     ).toBe(false);
 
     const routedSlot = loadPlatformExpertSlotConfig({
@@ -919,20 +918,13 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     ).rejects.toThrow(ResourceDisabledError);
 
     // 4. Disabling the entire slot (enabled: false) blocks dispatch with ResourceDisabledError
-    patchPluginRegistry(repoRoot, cfgPath, {
+    patchRootPluginRegistry(repoRoot, cfgPath, {
       mergeMode: "merge",
       userApprovedEnableToggle: true,
       approvalNote: "Disable director and visual_reviewer slots",
-      workers: {
-        slots: {
-          director: { ...fallbackRouted.config.workers.slots!.director, enabled: false },
-          template_filler: defaults.workers.slots!.template_filler,
-          shot_coder: defaults.workers.slots!.shot_coder,
-          visual_reviewer: {
-            ...fallbackRouted.config.workers.slots!.visual_reviewer,
-            enabled: false,
-          },
-        },
+      roles: {
+        director: { ...fallbackRouted.config.roles!.director!, enabled: false },
+        visualReviewer: { ...fallbackRouted.config.roles!.visualReviewer!, enabled: false },
       },
       auditRoot,
     });

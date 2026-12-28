@@ -7,7 +7,7 @@ import { StoryboardSchema } from "../domains/video/src/shared/contracts/index.js
 import { VideoWorkspace } from "../domains/video/src/shared/workspace.js";
 import { cleanupProjectBuild } from "../domains/video/src/video-code/cleanup.js";
 import { filterSpikesOutsideCutWindows } from "../domains/video/src/video-code/qc.js";
-import { prepareVisionAttachment } from "../platform/workers/imageAttachmentPrep.js";
+import { prepareVisionAttachment } from "../platform/roles/shared/imageAttachmentPrep.js";
 
 const tempDirs: string[] = [];
 function makeTmp(prefix: string): string {

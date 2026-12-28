@@ -26,16 +26,22 @@ import {
   ResourceEnableApprovalError,
   UNADAPTED_L0_TOOL_IDS,
 } from "../../platform/contracts/pluginRegistry.js";
+import {
+  createDefaultRoleExecutorRegistry,
+  type RoleExecutorPlugin,
+} from "../../platform/executors/index.js";
 import { formatMcpErrorEnvelope } from "../../platform/mcp/errorEnvelope.js";
 import { dispatchPlatformDirector } from "../../platform/orchestration/expertDispatch.js";
 import { dispatchPlatformVisualReview } from "../../platform/orchestration/visualReview.js";
 import {
-  createDefaultRoleExecutorRegistry,
+  loadUnifiedResourceRegistry,
+  pluginRegistryToUnifiedResources,
+} from "../../platform/resources/index.js";
+import {
   ExpertSlotConcurrencyError,
   loadPlatformRoleSlotConfig,
-  type RoleExecutorPlugin,
   SingleInstanceSlotLock,
-} from "../../platform/workers/index.js";
+} from "../../platform/roles/shared/index.js";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TEMP_DIRS: string[] = [];
@@ -56,7 +62,8 @@ describe("Phase 0: Plan A Single-Source Registry Kernel, Error Envelope & L0 Cle
   it("projects domain slices from root config, writes back to local overlay, enforces Option B, and rejects plaintext secrets", () => {
     const tmp = makeTempDir("af-p0-kernel-");
     const baseCfg = buildDefaultPluginRegistry(REPO_ROOT);
-    const rootCfgPath = path.join(tmp, "agentforge.plugins.json");
+    const rootCfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(rootCfgPath), { recursive: true });
     saveRootPluginRegistry(tmp, rootCfgPath, baseCfg, { target: "base" });
 
     const sliceBefore = loadDomainSliceRegistry({ repoRoot: tmp, domain: "modeling" });
@@ -75,7 +82,7 @@ describe("Phase 0: Plan A Single-Source Registry Kernel, Error Envelope & L0 Cle
       }),
     ).toThrow(ResourceEnableApprovalError);
 
-    // Approved toggle writes back into root agentforge.plugins.local.json + audit log.
+    // Approved toggle writes back into canonical agentforge.resources.local.json + audit log.
     const saved = saveDomainSliceRegistry({
       repoRoot: tmp,
       domain: "modeling",
@@ -84,7 +91,7 @@ describe("Phase 0: Plan A Single-Source Registry Kernel, Error Envelope & L0 Cle
       reason: "user approved blender toggle in test",
     });
     expect(saved.sourceMode).toBe("root_single_source");
-    expect(saved.savedPath).toContain("agentforge.plugins.local.json");
+    expect(saved.savedPath).toContain("agentforge.resources.local.json");
 
     const rootAfter = loadRootPluginRegistry(tmp);
     const rootBlender = rootAfter.config.modelingTools.find((t) => t.id === "blender-3d");
@@ -111,9 +118,9 @@ describe("Phase 0: Plan A Single-Source Registry Kernel, Error Envelope & L0 Cle
     const baseCfg = buildDefaultPluginRegistry(REPO_ROOT);
     const blender = baseCfg.modelingTools.find((t) => t.id === "blender-3d");
     if (blender) blender.enabled = false;
-    saveRootPluginRegistry(tmp, path.join(tmp, "agentforge.plugins.json"), baseCfg, {
-      target: "base",
-    });
+    const rootCfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(rootCfgPath), { recursive: true });
+    saveRootPluginRegistry(tmp, rootCfgPath, baseCfg, { target: "base" });
 
     const handlers = createModelingHandlers({
       repoRoot: tmp,
@@ -200,20 +207,10 @@ describe("Phase 0: Plan A Single-Source Registry Kernel, Error Envelope & L0 Cle
       expect(defaultIds.has(stubId), `default registry must not contain ${stubId}`).toBe(false);
     }
 
-    const rootJson = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
-    ) as Record<string, Array<{ id: string }>>;
-    const rootToolIds = new Set([
-      ...(rootJson.modelingTools ?? []).map((t) => t.id),
-      ...(rootJson.browserCapture ?? []).map((t) => t.id),
-      ...(rootJson.audioTools ?? []).map((t) => t.id),
-      ...(rootJson.mediaTools ?? []).map((t) => t.id),
-      ...(rootJson.gameTools ?? []).map((t) => t.id),
-    ]);
+    const { unified } = loadUnifiedResourceRegistry(REPO_ROOT, { hydrateContext: false });
+    const rootToolIds = new Set(unified.resources.map((resource) => resource.id));
     for (const stubId of UNADAPTED_L0_TOOL_IDS) {
-      expect(rootToolIds.has(stubId), `agentforge.plugins.json must not contain ${stubId}`).toBe(
-        false,
-      );
+      expect(rootToolIds.has(stubId), `the v5 registry must not contain ${stubId}`).toBe(false);
     }
 
     // Re-introducing an unadapted L0 stub manually must report honest unimplemented_slot / blocked.
@@ -235,8 +232,9 @@ describe("Phase 0: Plan A Single-Source Registry Kernel, Error Envelope & L0 Cle
     expect(ytdlpProbe?.status).toBe("unimplemented_slot");
     expect(ytdlpProbe?.available).toBe(false);
 
-    const cfgPath = path.join(tmp, "agentforge.plugins.json");
-    fs.writeFileSync(cfgPath, JSON.stringify(mutated, null, 2), "utf8");
+    const cfgPath = path.join(tmp, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.writeFileSync(cfgPath, JSON.stringify(pluginRegistryToUnifiedResources(mutated), null, 2));
     const preflight = await runPreflightCheck({
       repoRoot: REPO_ROOT,
       pluginsConfigPath: cfgPath,
@@ -259,9 +257,7 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
     },
   ): string {
     const kind = options?.customKind ?? "mock_custom_agent";
-    const cfg = buildDefaultPluginRegistry(REPO_ROOT);
-    cfg.workers.enabled = true;
-    cfg.workers.executors["mock-agent"] = {
+    const mockExecutor = {
       kind,
       enabled: true,
       model: "base-model",
@@ -273,35 +269,43 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
       recommendedRoles: ["director", "visual_reviewer", "shot_coder", "blender_scene_coder"],
       notes: "Custom test plugin executor",
     };
+    const mockAdapter = {
+      executorId: "mock-agent",
+      enabled: true,
+      model: options?.candidateModel ?? "candidate-model-v2",
+      effort: options?.candidateEffort ?? "max",
+    };
     const slotBase = {
       enabled: true,
       primary: "mock-agent",
-      candidates: [
-        {
-          executorId: "mock-agent",
-          enabled: true,
-          priority: 0,
-          model: options?.candidateModel ?? "candidate-model-v2",
-          effort: options?.candidateEffort ?? "max",
-        },
-      ],
+      adapters: [mockAdapter],
       timeoutSec: 60,
       maxRetries: 0,
       skills: [],
       mcps: [],
     };
-    cfg.workers.slots = {
-      director: { ...slotBase, maxConcurrency: 1 },
-      template_filler: { ...slotBase, maxConcurrency: 2 },
-      shot_coder: { ...slotBase, maxConcurrency: 2 },
-      visual_reviewer: { ...slotBase, maxConcurrency: 1, requiresMultimodal: true },
-      blender_scene_coder: {
-        ...slotBase,
-        enabled: options?.blenderSlotEnabled ?? true,
-        maxConcurrency: 2,
+    const cfg = {
+      schemaVersion: 5,
+      executors: { "mock-agent": mockExecutor },
+      roles: {
+        director: { ...slotBase, maxConcurrency: 1 },
+        visualReviewer: { ...slotBase, maxConcurrency: 1, requiresMultimodal: true },
+        workers: {
+          enabled: true,
+          primary: "mock-agent",
+          adapters: [mockAdapter],
+          slots: {
+            blender_scene_coder: {
+              ...slotBase,
+              enabled: options?.blenderSlotEnabled ?? true,
+              maxConcurrency: 2,
+            },
+          },
+        },
       },
     };
-    const cfgPath = path.join(dir, "agentforge.plugins.json");
+    const cfgPath = path.join(dir, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), "utf8");
     return cfgPath;
   }
@@ -481,7 +485,7 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
       repoRoot: REPO_ROOT,
       dataRoot: path.join(tmp, "data"),
       projectId: "proj-custom",
-      domain: "media",
+      domain: "video",
       mode: "ideation",
       brief: "Create a product launch film",
       configPath: cfgPath,
@@ -501,7 +505,7 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
       repoRoot: REPO_ROOT,
       dataRoot: path.join(tmp, "data"),
       evidence: {
-        domain: "media",
+        domain: "video",
         projectId: "proj-custom",
         round: 1,
         evidenceImages: [{ path: fakePng, kind: "contact_sheet", label: "final" }],
@@ -653,7 +657,7 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
       repoRoot: REPO_ROOT,
       dataRoot: path.join(tmp, "data"),
       evidence: {
-        domain: "media",
+        domain: "video",
         projectId: "proj-gate",
         round: 1,
         evidenceImages: [{ path: fakePng, kind: "still" }],

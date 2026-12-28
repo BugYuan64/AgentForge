@@ -13,13 +13,31 @@ Author a self-contained, interactive Three.js WebGL2 viewer that renders a baked
 
 ## 1. Sandbox Entrypoint & Bundling Contract
 
+- **Staged Starter.** Start from `context/starter-showcase.ts` and `context/parity-manifest.json` when staged. Preserve the exact Blender vertical FOV and HDRI rotation and retain all `window.__SHOWCASE__` QA hooks (`ready`, `setPreset`, `getPresets`, `setTime`, `toggleComparison`, `getStats`).
 - Write the runnable TypeScript/ESM entrypoint to `output/showcase.ts` (or the requested `outputFilename`). Split custom GLSL shaders or HUD helpers cleanly into sibling files under `output/` (`output/*.ts`, `output/*.glsl`).
-- Never load scripts, fonts, HDRIs, or textures from external CDNs (`https://...`); every runtime dependency must import from local `three` / `three/examples/jsm/...` packages bundled by host `esbuild`.
+- Bundle dependencies from local `three` and `three/examples/jsm/...` imports via host `esbuild`.
 - Load the host-injected baked GLB asset via `(window as { __AGENTFORGE_GLB_BASE64__?: string }).__AGENTFORGE_GLB_BASE64__` decoded into an `ArrayBuffer` and passed to `GLTFLoader.parse(...)` (with optional `?glb=` fallback when running outside inline bundle mode).
+- **Optional Host Payloads.** Decode `window.__AGENTFORGE_HDRI_BASE64__` as the same-source `.hdr` used by Cycles, parse it with `RGBELoader`, and prefilter it with `PMREMGenerator`. Apply camera and environment settings from `window.__AGENTFORGE_PARITY_MANIFEST__` and use `window.__AGENTFORGE_CYCLES_VIDEO_URL__` and `window.__AGENTFORGE_CYCLES_STILLS__` for the comparison view when provided.
 
 ## 2. WebGL2 Visual & Dynamic Craft Guardrails
 
-- **Calibrated Tone Mapping & Bloom**: use `THREE.ACESFilmicToneMapping` with balanced `toneMappingExposure` (`0.95–1.18`), clamp over-bright GLB emissive intensities when needed, and configure `UnrealBloomPass` conservatively (`strength <= 0.25`, `threshold >= 0.85`) so emissive signs, wet reflections, and subtle light pools never blow out to solid white.
+- **Native Hardware MSAA & High-Radiance HDRI.** For skies with `L > 10`, set `antialias: true` and `THREE.ACESFilmicToneMapping` and call `renderer.render(scene, camera)`. The default `EffectComposer` render target bypasses native hardware MSAA, and `UnrealBloomPass` can wash out high-radiance skies with white glare.
+- **Exposure and Bloom.** Tune `toneMappingExposure` (`0.95–1.18` as a starting range) and clamp excess GLB emissive intensity. For lower-radiance scenes that call for bloom, start with `strength <= 0.25` and `threshold >= 0.85`.
+- **Organic Planar Reflections.** Feather Three.js `Reflector` edges on ground puddles and water using exported vertex-color `COLOR_0` shoreline masks and multi-octave fBm noise. Verify zero visible straight polygon seams in every preset.
 - **Genuine Real-Time Motion**: for dynamic water, foliage, or atmospheric scenes, animate custom `ShaderMaterial` uniforms (multi-directional Gerstner/circular ripples, specular reflection perturbations, caustic shimmer, floating particles) smoothly every frame via `requestAnimationFrame` with interactive pause/speed/ripple-intensity controls.
-- **Optical & Interaction Discipline**: provide smooth `OrbitControls` with sensible polar/distance bounds so the camera never clips outside architectural shells or under water floors, plus 3+ preset camera viewpoints (wide establishing, hero detail, atmospheric angle) and a clean collapsible HUD.
+- **Optical & Interaction Discipline.** Provide smooth `OrbitControls` with sensible polar and distance bounds so the camera stays inside architectural shells and above water floors. Include at least three preset viewpoints (wide establishing, hero detail, atmospheric angle).
+- **Zero-CDN & Deterministic QA.** Use zero external `http(s)://` script or asset URLs, as checked by `verify_html_webgl`. Keep the collapsible HUD compact and clear of the subject. Make `window.__SHOWCASE__.setPreset(id)` restore the selected preset's camera and render state on every call for automated Cycles vs. WebGL2 comparisons.
 - **Zero Errors & Clean Lifecycle**: guard WebGL context loss, resize cleanly on `window.resize`, and avoid per-frame geometry/material allocations inside the render loop.
+
+## 3. PineCourt-Grade WebGL2 Lookdev Parity
+
+- **Direct Key and Shadows.** When `parity-manifest.keyLight` is declared, configure a `THREE.DirectionalLight` from it alongside HDRI PMREM. Enable `renderer.shadowMap.enabled`, select `THREE.PCFShadowMap`, and set `light.castShadow`. Fit the light's shadow camera tightly around the non-distant casters and receivers and set their `castShadow` and `receiveShadow` flags as appropriate. Tune `shadow.bias` and `shadow.normalBias` while checking for acne and detached contact shadows. Keep distant horizon geometry outside the shadow pass.
+- **Atmosphere and Azimuth.** When `parity-manifest.atmosphere` is declared, enable `THREE.FogExp2` using the staged density and a fog color matched to the horizon or sky. For a visible HDRI background, synchronize `scene.backgroundRotation.y` with `scene.environmentRotation.y`. A clean atmospheric sky dome may supply the visible sky when the brief calls for one. Align its horizon and sun direction with the environment reflections and directional key.
+- **Grazing Textures and Foliage.** Set anisotropy on grazing ground and architectural maps up to `Math.min(6, renderer.capabilities.getMaxAnisotropy())`. Set `alphaToCoverage = true` on foliage materials with `alphaTest > 0` when MSAA is active on the render target. Check leaf edges and their shadows from the wide preset.
+- **Staged AO and Lightmap.** Apply a staged `aoMapIntensity` to materials that already have an `aoMap`. If `window.__AGENTFORGE_LIGHTMAP_BASE64__` is staged, decode it locally and bind it as a `lightMap` on the intended meshes with the baked UV channel and color encoding. Use the lightmap for indirect GI and keep directional shadows live. Check AO strength and ambient light with the lightmap enabled to avoid darkening contacts twice.
+
+## 4. Gallery-Grade Default HUD Contract
+
+- Default `hudMode` to `"clean_gallery"`. Keep a minimal title crest, a compact bottom pill bar for camera presets, and subtle corner controls for info (`?`), hiding or restoring the HUD (`H`), fullscreen (`F`), and an optional comparison drawer toggle.
+- Keep mesh counts, triangle counts, engine details, and sampling telemetry inside the closed-by-default `?` info popover. Show persistent telemetry only when `hudMode === "debug_telemetry"` is explicitly requested.
+- Preserve all six `window.__SHOWCASE__` hooks (`ready`, `setPreset`, `getPresets`, `setTime`, `toggleComparison`, `getStats`). Keep existing stats fields and report renderer state (including MSAA, shadows, and tone mapping) and HUD state (including mode, visibility, and info panel state) from `getStats()`.

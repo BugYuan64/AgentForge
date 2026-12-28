@@ -9,7 +9,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import { analyzeTemporalMetrics } from "../../domains/video/src/shared/clipVerify.js";
-import { PluginRegistryConfigSchema } from "../../domains/video/src/shared/contracts/index.js";
 import { resolveRuntimeToolCommand } from "../../domains/video/src/shared/pluginRegistry.js";
 import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
@@ -17,18 +16,15 @@ import {
   assertVerifiedPreviewReceipt,
   writeVerifiedPreviewReceipt,
 } from "../../domains/video/src/video-code/renderer.js";
-import {
-  computeDiffusionCacheKey,
-  DiffusionJobLedger,
-  hashText,
-} from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { DiffusionJobLedger } from "../../domains/video/src/video-diffusion/jobLedger.js";
 import { VideoDiffusionDomainAdapter } from "../../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
-import { BUILT_IN_VIDEO_PROVIDER_TEMPLATES } from "../../domains/video/src/video-diffusion/videoGenProviders.js";
 import {
   resolveKlingPluginCommand,
   VideoGenExecutionError,
 } from "../../domains/video/src/video-diffusion/videoGenRegistry.js";
 import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
+
+import { UnifiedResourceRegistryFileSchema } from "../../platform/resources/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const tempRoot = fs.realpathSync(os.tmpdir());
@@ -188,22 +184,20 @@ describe("P3 video-diffusion end-to-end coverage (kling lookup, cache hit, compi
     const cfgDir = makeTempDir("vc-e2e-cfg-");
     const projectDir = makeTempDir("vc-e2e-proj-");
 
-    const klingTemplate = BUILT_IN_VIDEO_PROVIDER_TEMPLATES.find((p) => p.id === "kling-cli")!;
-    const pluginsFile = path.join(cfgDir, "agentforge.plugins.json");
-    const baseCfg = JSON.parse(
-      fs.readFileSync(path.join(repoRoot, "agentforge.plugins.json"), "utf8"),
-    ) as Record<string, unknown>;
-    fs.writeFileSync(
-      pluginsFile,
-      JSON.stringify(
-        PluginRegistryConfigSchema.parse({
-          ...baseCfg,
-          videoProviders: [{ ...klingTemplate, enabled: true, defaultModel: "kling-v4-5" }],
-        }),
-        null,
-        2,
+    const pluginsFile = path.join(cfgDir, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(pluginsFile), { recursive: true });
+    const baseCfg = UnifiedResourceRegistryFileSchema.parse(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+          "utf8",
+        ),
       ),
     );
+    const kling = baseCfg.resources.find((resource) => resource.id === "kling-cli")!;
+    kling.enabled = true;
+    kling.config.defaultModel = "kling-v4-5";
+    fs.writeFileSync(pluginsFile, JSON.stringify(baseCfg, null, 2));
 
     const ws = new VideoWorkspace(dataRoot);
     ws.createProject({
@@ -230,7 +224,7 @@ describe("P3 video-diffusion end-to-end coverage (kling lookup, cache hit, compi
 
     const execSpy = vi
       .spyOn(VideoDiffusionDomainAdapter.prototype, "executeTask")
-      .mockRejectedValueOnce(
+      .mockRejectedValue(
         new VideoGenExecutionError("Timed out polling kling-plugin", {
           providerId: "kling-cli",
           jobId: "gen-recovered-99",
@@ -279,25 +273,18 @@ describe("P3 video-diffusion end-to-end coverage (kling lookup, cache hit, compi
       // 2. Idempotency cache hit avoids re-invoking adapter
       const cachedClip = path.join(projectDir, "diffusion", "cached-ok.mp4");
       fs.writeFileSync(cachedClip, Buffer.alloc(512, 7));
-      const cacheKey = computeDiffusionCacheKey({
-        providerId: "kling-cli",
-        model: "kling-v4-5",
-        mode: "i2v",
-        stage: "draft",
-        resolution: "480p",
-        prompt: "TRACK_B_DIFFUSION_PROMPT",
-        refHashes: {},
-      });
+      const failedJob = failedJobs[0]!;
+      expect(failedJob.cacheKey).toBeTruthy();
       const now = new Date().toISOString();
       ledger.upsert({
         jobId: "cached-job",
-        providerId: "kling-cli",
-        mode: "i2v",
-        stage: "draft",
-        resolution: "480p",
-        promptHash: hashText("TRACK_B_DIFFUSION_PROMPT"),
-        refHashes: {},
-        cacheKey,
+        providerId: failedJob.providerId,
+        mode: failedJob.mode,
+        stage: failedJob.stage,
+        resolution: failedJob.resolution,
+        promptHash: failedJob.promptHash,
+        refHashes: failedJob.refHashes,
+        cacheKey: failedJob.cacheKey,
         outputPath: cachedClip,
         status: "completed",
         draftVerdict: "pending",
@@ -313,9 +300,11 @@ describe("P3 video-diffusion end-to-end coverage (kling lookup, cache hit, compi
           shotId: "s1",
           providerId: "kling-cli",
           draftOnly: true,
+          referenceUrls: { first_frame: "https://example.com/start.png" },
+          skipVerify: true,
         },
       });
-      expect(hitRes.isError).not.toBe(true);
+      expect(hitRes.isError, JSON.stringify(hitRes.content)).not.toBe(true);
       const hitJson = JSON.parse((hitRes.content as Array<{ text: string }>)[0]!.text);
       expect(hitJson.cacheHit).toBe(true);
       expect(hitJson.jobId).toBe("cached-job");

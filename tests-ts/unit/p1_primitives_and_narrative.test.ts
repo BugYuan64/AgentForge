@@ -174,14 +174,11 @@ export const CustomShot: React.FC<{ shot: any; theme: any }> = ({ theme }) => {
     expect(parsed.shots).toHaveLength(120);
 
     // Built-in skill pool check & lean director slot (<= 3 default skills)
-    const snapshot = loadOrCreatePluginRegistry(repoRoot, "agentforge.plugins.json", {
+    const snapshot = loadOrCreatePluginRegistry(repoRoot, undefined, {
       skipProbes: true,
     });
     expect(snapshot.config.skills.some((s) => s.id === "narrative-storytelling")).toBe(true);
-    const localSnapshot = loadOrCreatePluginRegistry(repoRoot, "agentforge.plugins.json", {
-      skipProbes: true,
-    });
-    const directorSkills = localSnapshot.config.workers.slots?.director.skills ?? [];
+    const directorSkills = snapshot.config.roles?.director?.skills ?? [];
     expect(directorSkills.length).toBeLessThanOrEqual(3);
 
     // Seeded DAG template & MCP progressive read_skill

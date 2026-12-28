@@ -64,6 +64,81 @@ function findGuardContext(lines: string[], lineIndex: number): boolean {
   return false;
 }
 
+function scanBlenderExportAndPerformanceWarnings(
+  sourceCode: string,
+  lines: string[],
+): BlenderDeprecatedApiIssue[] {
+  if (!sourceCode.includes("ShaderNodeVolumeScatter") && !sourceCode.includes("color_attributes")) {
+    return [];
+  }
+  // Keep strings opaque so delimiters and keyword-like text inside them cannot alter call detection.
+  const tokens = [
+    ...sourceCode.matchAll(
+      /#[^\r\n]*|(?:[rRuUbBfF]{0,2})(?:"""(?:\\[\s\S]|(?!""")[^\\])*"""|'''(?:\\[\s\S]|(?!''')[^\\])*'''|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*')|\\\r?\n|[A-Za-z_]\w*|==|[^\s]/g,
+    ),
+  ].filter(([token]) => !token.startsWith("#") && !token.startsWith("\\"));
+  const usesColorAttributes = tokens.some(
+    ([token], idx) => token === "color_attributes" && tokens[idx - 1]?.[0] === ".",
+  );
+  const gltfCall = ["bpy", ".", "ops", ".", "export_scene", ".", "gltf", "("];
+  const issues: BlenderDeprecatedApiIssue[] = [];
+  const addIssue = (offset: number, code: string, message: string, suggestedFix: string) => {
+    const line = sourceCode.slice(0, offset).split("\n").length;
+    issues.push({
+      code,
+      severity: findGuardContext(lines, line - 1) ? "info" : "warning",
+      line,
+      message,
+      suggestedFix,
+    });
+  };
+
+  for (const [idx, match] of tokens.entries()) {
+    if (/^[rRuU]?("""|'''|"|')ShaderNodeVolumeScatter\1$/.test(match[0])) {
+      addIssue(
+        match.index,
+        "CYCLES_VOLUME_SCATTER_PERF_RISK",
+        "Large volumetric scatter boxes can slow Cycles GPU renders by 2-3x.",
+        "Use a mist pass or an atmospheric sky instead.",
+      );
+    }
+    if (
+      !usesColorAttributes ||
+      tokens[idx - 1]?.[0] === "." ||
+      !gltfCall.every((part, offset) => tokens[idx + offset]?.[0] === part)
+    ) {
+      continue;
+    }
+
+    // Only an explicit keyword argument on this call satisfies the rule.
+    let depth = 1;
+    for (let argIdx = idx + gltfCall.length; argIdx < tokens.length; argIdx++) {
+      const part = tokens[argIdx]?.[0];
+      const previous = tokens[argIdx - 1]?.[0];
+      if (
+        depth === 1 &&
+        (previous === "(" || previous === ",") &&
+        part === "export_vertex_color" &&
+        tokens[argIdx + 1]?.[0] === "="
+      ) {
+        break;
+      }
+      if (part === "(" || part === "[" || part === "{") depth++;
+      if (part === ")" || part === "]" || part === "}") depth--;
+      if (depth === 0) {
+        addIssue(
+          match.index,
+          "GLTF_MISSING_VERTEX_COLOR_EXPORT",
+          "COLOR_0 vertex-color masks may be dropped on GLB export.",
+          'Set export_vertex_color="ACTIVE" and export_all_vertex_colors=True.',
+        );
+        break;
+      }
+    }
+  }
+  return issues;
+}
+
 export function scanBlenderDeprecatedApis(sourceCode: string): BlenderDeprecatedApiIssue[] {
   const lines = sourceCode.split(/\r?\n/);
   const issues: BlenderDeprecatedApiIssue[] = [];
@@ -127,7 +202,7 @@ export function scanBlenderDeprecatedApis(sourceCode: string): BlenderDeprecated
       });
     }
   }
-  return issues;
+  return [...issues, ...scanBlenderExportAndPerformanceWarnings(sourceCode, lines)];
 }
 
 function stripPythonCommentsAndStrings(code: string): string {

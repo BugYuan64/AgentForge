@@ -7,7 +7,6 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMediaMcpServer } from "../../domains/video/src/mcp/server.js";
 import {
-  PluginRegistryConfigSchema,
   ResourceEnableApprovalError,
   StoryboardSchema,
   VideoProviderPluginSchema,
@@ -427,13 +426,15 @@ describe("Phase 3 — videoProviders Pool, Routing & MCP Integration", () => {
   it("loads disabled video provider slots, enforces approval lock, and projects resource sets", () => {
     const dataRoot = makeTempRoot();
     expect(BUILT_IN_VIDEO_PROVIDER_TEMPLATES.every((p) => p.enabled === false)).toBe(true);
-    // Isolate from any developer-local agentforge.plugins.local.json overrides in repoRoot.
+    // Isolate from any developer-local agentforge.resources.local.json overrides in repoRoot.
     const cleanCfgRoot = makeTempRoot();
+    const cleanConfigPath = path.join(cleanCfgRoot, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cleanConfigPath), { recursive: true });
     fs.copyFileSync(
-      path.join(repoRoot, "agentforge.plugins.json"),
-      path.join(cleanCfgRoot, "agentforge.plugins.json"),
+      path.join(repoRoot, "resources/registry/agentforge.resources.json"),
+      cleanConfigPath,
     );
-    const snapshot = loadOrCreatePluginRegistry(cleanCfgRoot, "agentforge.plugins.json", {
+    const snapshot = loadOrCreatePluginRegistry(cleanCfgRoot, undefined, {
       skipProbes: true,
     });
     expect(snapshot.config.videoProviders.map((p) => p.id)).toEqual([
@@ -474,26 +475,16 @@ describe("Phase 3 — videoProviders Pool, Routing & MCP Integration", () => {
     expect(node?.controlGate?.poolKey).toBe("videoProviders");
 
     // Enable governance lock on videoProviders
-    const tmpRepo = makeTempRoot();
-    const baseFile = path.join(tmpRepo, "agentforge.plugins.json");
-    fs.writeFileSync(
-      baseFile,
-      JSON.stringify(
-        PluginRegistryConfigSchema.parse({ videoProviders: BUILT_IN_VIDEO_PROVIDER_TEMPLATES }),
-        null,
-        2,
-      ),
-    );
     const klingCli = BUILT_IN_VIDEO_PROVIDER_TEMPLATES.find((p) => p.id === "kling-cli")!;
     expect(() =>
-      patchPluginRegistry(tmpRepo, baseFile, {
+      patchPluginRegistry(cleanCfgRoot, cleanConfigPath, {
         videoProviders: [{ ...klingCli, enabled: true }],
         mergeMode: "merge",
         auditRoot: dataRoot,
       }),
     ).toThrow(ResourceEnableApprovalError);
 
-    const approved = patchPluginRegistry(tmpRepo, baseFile, {
+    const approved = patchPluginRegistry(cleanCfgRoot, cleanConfigPath, {
       videoProviders: [{ ...klingCli, enabled: true }],
       mergeMode: "merge",
       userApprovedEnableToggle: true,

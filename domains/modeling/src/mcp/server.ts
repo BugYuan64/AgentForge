@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
@@ -12,11 +13,13 @@ import {
 import {
   hydrateDomainFallbackContext,
   loadDomainSliceRegistry,
+  loadRootPluginRegistry,
   resolveRootPluginConfigPath,
   saveDomainSliceRegistry,
 } from "../../../../platform/config/registryKernel.js";
 import {
   isSkillDisabled,
+  isToolDisabled,
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
 import {
@@ -25,14 +28,22 @@ import {
   DirectorModeSchema,
   MetaPromptBriefSchema,
   ModelingHandoffMetadataSchema,
+  ModelingHtmlHudModeSchema,
   ModelingPromptSpecSchema,
+  ModelingPurposeModeSchema,
   PlanTaskRecordSchema,
+  PlatformFindingResolutionSchema,
   PlatformSlotRoleSchema,
   ProjectBibleSchema,
+  type RoleContextFileValue,
   WorkerAllocationSlotSchema,
 } from "../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../platform/core/handoff.js";
-import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
+import {
+  platformShortId,
+  sha256CanonicalJson,
+  sha256FileStream,
+} from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
@@ -53,12 +64,18 @@ import {
   evaluateMetaPromptEnrichment,
 } from "../../../../platform/prompt/methodology.js";
 import {
+  buildResourceCardsFromConfig,
+  describeResourceFromConfig,
+  type ResourceCardProbeSummary,
+} from "../../../../platform/resources/resourceCard.js";
+import {
   buildRoleExecutionRoster,
   defaultBrainGatePort,
   defaultDirectorRolePort,
   listRoleModelCatalog,
   switchRoleModel,
 } from "../../../../platform/roles/index.js";
+import { PersistedWorkerJobManager } from "../../../../platform/roles/shared/asyncJobs.js";
 import {
   discoverDomainSkills,
   groupSkillsByTier,
@@ -107,6 +124,7 @@ import {
 } from "../shared/modelingAdvisories.js";
 import {
   bootstrapModelingDomain,
+  buildDirectorCatalogContextFile,
   convertModelViaDriver,
   dispatchModelingVisualReview,
   initModelingProject,
@@ -114,8 +132,10 @@ import {
   invokeScultaViaDriver,
   loadModelingReviewHistory,
   loadModelingRoleProvenance,
+  persistRefinedModelingSpec,
   recordModelingRoleProvenance,
   renderSceneViaDriver,
+  renderSequenceViaDriver,
   renderTurntableViaDriver,
   resolveReadyModelingRoleExecutors,
   submitModelingReview,
@@ -126,7 +146,8 @@ import {
   composeModelingPreviewStrip,
   verifyModelingPreviewReceipt,
 } from "../shared/previewInspect.js";
-import { runModelingQc, showModelingQc } from "../shared/qc.js";
+import { adaptRefinedModelingSpecToPromptInput } from "../shared/promptBridge.js";
+import { ModelingQcReportSchema, runModelingQc, showModelingQc } from "../shared/qc.js";
 import { buildModelingReport, showModelingReport } from "../shared/report.js";
 
 export interface ModelingToolHelpEntry {
@@ -144,6 +165,47 @@ export interface ModelingServerOptions {
 export interface ModelingToolOutcome {
   data: unknown;
   inlineImages?: Array<{ path: string; mimeType?: string }>;
+}
+
+interface AsyncRoleResult extends ModelingToolOutcome {
+  ok: boolean;
+  error?: string;
+  outputFilePath?: string;
+  logPath?: string;
+}
+
+function deriveOutcome(ok: boolean, error?: string): "succeeded" | "failed" | "timed_out" {
+  if (ok) return "succeeded";
+  return error && /timed out/i.test(error) ? "timed_out" : "failed";
+}
+
+function readOptionBag(args: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = args[key];
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function stringOption(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberOption(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function booleanOption(value: unknown): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function glbImageFormatOption(value: unknown): "AUTO" | "JPEG" | "WEBP" | undefined {
+  return value === "AUTO" || value === "JPEG" || value === "WEBP" ? value : undefined;
+}
+
+function batchError(results: ReadonlyArray<{ ok: boolean; error?: string }>): string | undefined {
+  const failed = results.filter((result) => !result.ok);
+  if (!failed.length) return undefined;
+  return failed.map((result) => result.error ?? "Worker task failed.").join(" | ");
 }
 
 const MODELING_SOURCES: ModelingPresetSource[] = ["models", "materials", "hdri", "blender-rigs"];
@@ -332,10 +394,10 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       ? path.resolve(options.configPath)
       : undefined;
   const configPath = explicitCustomConfigPath ?? defaultFallbackConfigPath;
+  const rootConfigPath = resolveRootPluginConfigPath(repoRoot);
   const workerConfigPath = (() => {
     if (explicitCustomConfigPath) return explicitCustomConfigPath;
-    const rootCfg = resolveRootPluginConfigPath(repoRoot);
-    return fs.existsSync(rootCfg) ? rootCfg : defaultFallbackConfigPath;
+    return fs.existsSync(rootConfigPath) ? rootConfigPath : defaultFallbackConfigPath;
   })();
   const loadModelingRegistry = () => {
     if (explicitCustomConfigPath) {
@@ -363,8 +425,108 @@ export function createModelingHandlers(options: ModelingServerOptions) {
   ];
   fs.mkdirSync(dataRoot, { recursive: true });
   const store = new PlatformStore(dataRoot);
+  const asyncJobManager = new PersistedWorkerJobManager(dataRoot);
   const projectRoots = new ProjectRootRegistry(dataRoot);
   const adapter = new ModelingDomainAdapter({ repoRoot, dataRoot });
+
+  function loadModelingResourceCardContext(probe?: ReturnType<typeof adapter.probe>) {
+    if (!fs.existsSync(rootConfigPath)) return undefined;
+    const { config } = loadRootPluginRegistry(repoRoot, {
+      hydrateContext: !probe && !explicitCustomConfigPath,
+    });
+    if (!probe && explicitCustomConfigPath) loadModelingRegistry();
+    const probesByKey = new Map<string, ResourceCardProbeSummary>(
+      (probe ?? adapter.probe()).tools.map((tool) => [
+        tool.toolId,
+        {
+          available: tool.available,
+          status: tool.available ? "ready" : isToolDisabled(tool.toolId) ? "disabled" : "blocked",
+          resolvedPath: tool.resolvedPath?.slice(0, 500),
+          detail: tool.detail.slice(0, 400),
+        },
+      ]),
+    );
+    return { config, probesByKey };
+  }
+
+  function loadModelingResourceCards(probe?: ReturnType<typeof adapter.probe>) {
+    const context = loadModelingResourceCardContext(probe);
+    if (!context) return [];
+    return buildResourceCardsFromConfig(context.config, {
+      domain: "modeling",
+      includeExecutors: false,
+      probesByKey: context.probesByKey,
+    });
+  }
+
+  function launchAsyncRoleJob({
+    projectId,
+    role,
+    executorId,
+    batchId,
+    run,
+  }: {
+    projectId: string;
+    role: string;
+    executorId: string;
+    batchId?: string;
+    run: (signal: AbortSignal) => Promise<AsyncRoleResult>;
+  }): ModelingToolOutcome {
+    const job = asyncJobManager.createJob({
+      projectId,
+      domain: "modeling",
+      role,
+      executorId,
+      ...(batchId ? { batchId } : {}),
+    });
+    const started = asyncJobManager.startJob(job, async (signal) => {
+      // Defer tool setup as well as dispatch so the acknowledgement can be sent first.
+      await yieldToEventLoop(undefined, { signal });
+      try {
+        const { ok, data, error, outputFilePath, logPath } = await run(signal);
+        return {
+          status: deriveOutcome(ok, error),
+          outputMeta: { result: data },
+          error,
+          outputFilePath,
+          logPath,
+        };
+      } catch (cause) {
+        const error = cause instanceof Error ? cause.message : String(cause);
+        return { status: deriveOutcome(false, error), error };
+      }
+    });
+    return {
+      data: {
+        async: true,
+        jobId: started.jobId,
+        status: started.status,
+        role,
+        projectId,
+        pollAction: "modeling_project(action='role_job_status')",
+        waitAction: "modeling_project(action='role_job_wait')",
+      },
+    };
+  }
+
+  async function runRoleAction(
+    args: Record<string, unknown>,
+    role: string,
+    run: (signal?: AbortSignal) => Promise<AsyncRoleResult>,
+    defaultExecutorId = "auto",
+  ): Promise<ModelingToolOutcome> {
+    if (args.async === true && args.dryRun !== true) {
+      return launchAsyncRoleJob({
+        projectId: stringOption(args.projectId)?.trim() || "modeling-default",
+        role,
+        executorId: stringOption(args.executorId)?.trim() || defaultExecutorId,
+        batchId: stringOption(args.batchId),
+        run,
+      });
+    }
+    const { data, inlineImages } = await run();
+    return inlineImages === undefined ? { data } : { data, inlineImages };
+  }
 
   const resolveProjectDir = (
     toolName: string,
@@ -443,6 +605,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           } catch {
             // Preserve fallback configPath in isolated temp environments without any registry file.
           }
+          const probe = adapter.probe();
           return {
             data: {
               domain: "modeling",
@@ -454,9 +617,19 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               ...(sourceMode ? { sourceMode } : {}),
               ...(localOverridePath ? { localOverridePath } : {}),
               ...(hasLocalOverride !== undefined ? { hasLocalOverride } : {}),
-              probe: adapter.probe(),
+              probe,
+              resourceCards: loadModelingResourceCards(probe),
             },
           };
+        }
+        if (action === "describe_resource") {
+          const resourceId = typeof args.resourceId === "string" ? args.resourceId.trim() : "";
+          if (!resourceId) throw new Error("'resourceId' is required for describe_resource");
+          const context = loadModelingResourceCardContext();
+          const card =
+            context && describeResourceFromConfig(context.config, resourceId, context.probesByKey);
+          if (!card) throw new Error(`Unknown resource '${resourceId}'`);
+          return { data: card };
         }
         if (action === "registry") {
           return { data: loadModelingRegistry() };
@@ -732,110 +905,179 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "dispatch_director") {
-          ensureModelingIdeationRulesRegistered();
-          const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
-          const projectId = String(args.projectId ?? "modeling-default");
-          const directorResult = await defaultDirectorRolePort.dispatch({
-            repoRoot,
-            dataRoot,
-            configPath: workerConfigPath,
-            projectId,
-            domain: "modeling",
-            mode: directorMode,
-            brief: String(args.brief ?? args.notes ?? ""),
-            entryMode:
-              args.entryMode === "ideation_then_refine" || args.entryMode === "direct_refine"
-                ? args.entryMode
-                : undefined,
-            userStyleNotes:
-              typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
-            attachments: Array.isArray(args.attachments)
-              ? args.attachments.filter((p): p is string => typeof p === "string")
-              : undefined,
-            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-            model: typeof args.model === "string" ? args.model : undefined,
-            effort: typeof args.effort === "string" ? args.effort : undefined,
-            skills: Array.isArray(args.skills)
-              ? args.skills.filter((s): s is string => typeof s === "string")
-              : undefined,
-            styleSkills: Array.isArray(args.styleSkills)
-              ? args.styleSkills.filter((s): s is string => typeof s === "string")
-              : undefined,
-            autoMatchStyles:
-              typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
-            skillSearchRoots: [
-              "host/skills",
-              "domains/modeling/skills/domain",
-              "domains/modeling/skills/styles",
-            ],
-            dryRun: args.dryRun === true,
-          });
-          const directorRunId =
-            directorResult.mode === "executed"
-              ? path.basename(directorResult.isolatedWorkDir)
-              : undefined;
-          const roleProvenance =
-            directorResult.mode === "executed"
-              ? defaultBrainGatePort.evaluateRoleDispatchGate({
-                  role: "director",
-                  roleInstance: directorResult.roleInstance ?? "modeling_lead",
-                  action: `modeling_ideation(dispatch_director:${directorMode})`,
-                  roleEnabled: true,
-                  readyExecutorIds: directorResult.selectedExecutorId
-                    ? [directorResult.selectedExecutorId]
-                    : [],
-                  usedPlatformRole: true,
-                  executorId: directorResult.selectedExecutorId,
-                  model: directorResult.effectiveModel,
-                  runId: directorRunId,
-                }).provenance
-              : undefined;
-          const optDirProjectDir = resolveOptionalProjectDir(args);
-          if (roleProvenance && optDirProjectDir) {
-            recordModelingRoleProvenance(optDirProjectDir, roleProvenance);
-          }
-          let savedBundle: ReturnType<typeof store.saveProposalBundle> | undefined;
-          if (
-            directorMode === "ideation" &&
-            directorResult.mode === "executed" &&
-            directorResult.proposals
-          ) {
-            savedBundle = store.saveProposalBundle({
-              id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-              projectId,
-              title: typeof args.title === "string" ? args.title : undefined,
-              bundle: directorResult.proposals,
-              directorRunId,
-              roleProvenance,
-            });
-          }
-          const gate =
-            directorMode === "ideation"
-              ? defaultBrainGatePort.evaluateProposalGate({
-                  bundleId: savedBundle?.id,
-                  availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
-                })
-              : undefined;
-          return {
-            data: {
-              ...directorResult,
-              ...(roleProvenance ? { roleProvenance } : {}),
-              ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
-              ...(gate
-                ? {
-                    proposalGate: {
-                      status: gate.status,
-                      requiresUserConfirmation: gate.status === "awaiting_user_selection",
-                      ...(savedBundle ? { bundleId: savedBundle.id } : {}),
-                      ...(directorResult.proposals
-                        ? { optionIds: directorResult.proposals.proposals.map((p) => p.id) }
-                        : {}),
-                      message: gate.message,
-                    },
+          return runRoleAction(args, "director", async (signal) => {
+            signal?.throwIfAborted();
+            ensureModelingIdeationRulesRegistered();
+            const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
+            const projectId = String(args.projectId ?? "modeling-default");
+            const optDirProjectDir = resolveOptionalProjectDir(args);
+            const contextFiles: Record<string, RoleContextFileValue> = {
+              "catalog-inventory.json": buildDirectorCatalogContextFile(repoRoot, {
+                query: stringOption(args.catalogQuery),
+              }),
+            };
+            if (directorMode === "refine") {
+              let bundleId = stringOption(args.bundleId);
+              if (!bundleId && optDirProjectDir) {
+                const statePath = resolveContainedPlatformPath(
+                  optDirProjectDir,
+                  "modeling/state.json",
+                );
+                if (fs.statSync(statePath, { throwIfNoEntry: false })?.isFile()) {
+                  const state = JSON.parse(
+                    fs.readFileSync(statePath, "utf8").replace(/^\uFEFF/, ""),
+                  );
+                  bundleId = stringOption(state?.selectedProposalBundleId);
+                }
+              }
+              if (bundleId) {
+                const proposalStore = signal ? new PlatformStore(dataRoot) : store;
+                try {
+                  const selected = proposalStore.getProposalBundle(bundleId);
+                  if (selected) {
+                    contextFiles["selected-proposal.json"] = {
+                      kind: "inline",
+                      content: JSON.stringify(selected),
+                    };
                   }
-                : {}),
-            },
-          };
+                } finally {
+                  if (signal) proposalStore.close();
+                }
+              }
+            }
+            const directorResult = await defaultDirectorRolePort.dispatch({
+              repoRoot,
+              dataRoot,
+              configPath: workerConfigPath,
+              projectId,
+              domain: "modeling",
+              mode: directorMode,
+              contextFiles,
+              brief: String(args.brief ?? args.notes ?? ""),
+              entryMode:
+                args.entryMode === "ideation_then_refine" || args.entryMode === "direct_refine"
+                  ? args.entryMode
+                  : undefined,
+              userStyleNotes:
+                typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+              attachments: Array.isArray(args.attachments)
+                ? args.attachments.filter((p): p is string => typeof p === "string")
+                : undefined,
+              executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+              model: typeof args.model === "string" ? args.model : undefined,
+              effort: typeof args.effort === "string" ? args.effort : undefined,
+              skills: Array.isArray(args.skills)
+                ? args.skills.filter((s): s is string => typeof s === "string")
+                : undefined,
+              styleSkills: Array.isArray(args.styleSkills)
+                ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                : undefined,
+              autoMatchStyles:
+                typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
+              skillSearchRoots: [
+                "host/skills",
+                "domains/modeling/skills/domain",
+                "domains/modeling/skills/styles",
+              ],
+              dryRun: args.dryRun === true,
+            });
+            signal?.throwIfAborted();
+            const directorRunId =
+              directorResult.mode === "executed"
+                ? path.basename(directorResult.isolatedWorkDir)
+                : undefined;
+            const roleProvenance =
+              directorResult.mode === "executed"
+                ? defaultBrainGatePort.evaluateRoleDispatchGate({
+                    role: "director",
+                    roleInstance: directorResult.roleInstance ?? "modeling_lead",
+                    action: `modeling_ideation(dispatch_director:${directorMode})`,
+                    roleEnabled: true,
+                    readyExecutorIds: directorResult.selectedExecutorId
+                      ? [directorResult.selectedExecutorId]
+                      : [],
+                    usedPlatformRole: true,
+                    executorId: directorResult.selectedExecutorId,
+                    model: directorResult.effectiveModel,
+                    runId: directorRunId,
+                  }).provenance
+                : undefined;
+            if (roleProvenance && optDirProjectDir) {
+              recordModelingRoleProvenance(optDirProjectDir, roleProvenance);
+            }
+            const persisted =
+              directorMode === "refine" && directorResult.mode === "executed" && optDirProjectDir
+                ? persistRefinedModelingSpec(
+                    optDirProjectDir,
+                    directorResult.rawRefinedPayload ??
+                      ((directorResult.refinedSpec ?? {}) as Record<string, unknown>),
+                    {
+                      projectId,
+                      directorRunId,
+                      bundleId: stringOption(args.bundleId),
+                      selectedProposalId: stringOption(args.selectedProposalId),
+                    },
+                  )
+                : undefined;
+            let savedBundle: ReturnType<typeof store.saveProposalBundle> | undefined;
+            if (
+              directorMode === "ideation" &&
+              directorResult.mode === "executed" &&
+              directorResult.proposals
+            ) {
+              // A one-shot CLI closes its handler store after printing the job acknowledgement.
+              const proposalStore = signal ? new PlatformStore(dataRoot) : store;
+              try {
+                savedBundle = proposalStore.saveProposalBundle({
+                  id: typeof args.bundleId === "string" ? args.bundleId : undefined,
+                  projectId,
+                  title: typeof args.title === "string" ? args.title : undefined,
+                  bundle: directorResult.proposals,
+                  directorRunId,
+                  roleProvenance,
+                });
+              } finally {
+                if (signal) proposalStore.close();
+              }
+            }
+            const gate =
+              directorMode === "ideation"
+                ? defaultBrainGatePort.evaluateProposalGate({
+                    bundleId: savedBundle?.id,
+                    availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
+                  })
+                : undefined;
+            return {
+              ok: true,
+              outputFilePath: directorResult.outputFilePath,
+              logPath: directorResult.streamLogPaths?.at(-1),
+              data: {
+                ...directorResult,
+                ...(persisted
+                  ? {
+                      refinedSpecPath: persisted.refinedSpecPath,
+                      refinedSpecRevisionPath: persisted.revisionPath,
+                      refinedSpecHash: persisted.refinedSpecHash,
+                    }
+                  : {}),
+                ...(roleProvenance ? { roleProvenance } : {}),
+                ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
+                ...(gate
+                  ? {
+                      proposalGate: {
+                        status: gate.status,
+                        requiresUserConfirmation: gate.status === "awaiting_user_selection",
+                        ...(savedBundle ? { bundleId: savedBundle.id } : {}),
+                        ...(directorResult.proposals
+                          ? { optionIds: directorResult.proposals.proposals.map((p) => p.id) }
+                          : {}),
+                        message: gate.message,
+                      },
+                    }
+                  : {}),
+              },
+            };
+          });
         }
         throw new Error(`Unknown modeling_ideation action '${action}'`);
       },
@@ -864,16 +1106,39 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           if (!found) throw new Error(`Prompt spec '${String(args.specId)}' not found`);
           return { data: found };
         }
-        const spec = ModelingPromptSpecSchema.parse({
-          ...(args.spec as Record<string, unknown>),
-          domain: "modeling",
-        });
-        const effectiveBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
+        const refinedPath = stringOption(args.refinedSpecPath)?.trim();
+        const refinedSpecPath = refinedPath ? path.resolve(refinedPath) : undefined;
+        if (refinedSpecPath && args.spec !== undefined) {
+          throw new Error("Pass either 'refinedSpecPath' or 'spec', not both.");
+        }
+        const rawBytes = refinedSpecPath ? fs.readFileSync(refinedSpecPath) : undefined;
+        const rawRefinedJson = rawBytes
+          ? z
+              .record(z.string(), z.unknown())
+              .parse(JSON.parse(rawBytes.toString("utf8").replace(/^\uFEFF/, "")))
+          : undefined;
+        const refinedSpecHash = rawRefinedJson
+          ? (() => {
+              const withoutMeta = { ...rawRefinedJson };
+              delete withoutMeta._meta;
+              return sha256CanonicalJson(withoutMeta);
+            })()
+          : undefined;
+        const adapted = rawRefinedJson
+          ? adaptRefinedModelingSpecToPromptInput(rawRefinedJson)
+          : undefined;
+        const spec =
+          adapted?.spec ??
+          ModelingPromptSpecSchema.parse({
+            ...(args.spec as Record<string, unknown>),
+            domain: "modeling",
+          });
+        const effectiveBible = args.bible ? ProjectBibleSchema.parse(args.bible) : adapted?.bible;
 
         const persistCompiledSpec = (
           compiled: ReturnType<typeof compilePromptSpec>,
           specId?: string,
-        ): string | undefined => {
+        ) => {
           const rawProjId = String(args.projectId ?? "modeling-default");
           const safeProjId =
             rawProjId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "modeling-default";
@@ -882,28 +1147,56 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             (typeof args.projectDir === "string" && args.projectDir.trim()) || registeredDir
               ? resolveModelingOutputDir("modeling_prompt", args, "prompts")
               : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
-          fs.mkdirSync(outRoot, { recursive: true });
-          const specFile = path.join(outRoot, "compiled-spec.json");
-          fs.writeFileSync(
-            specFile,
-            `${JSON.stringify(
-              {
-                compiledAt: compiled.createdAt,
-                domain: "modeling",
-                projectId: rawProjId,
-                ...(specId ? { specId } : {}),
-                bible: effectiveBible,
-                spec,
-                positivePrompt: compiled.positivePrompt,
-                negativePrompt: compiled.negativePrompt,
-                ...(compiled.executionTokens ? { executionTokens: compiled.executionTokens } : {}),
-              },
-              null,
-              2,
-            )}\n`,
-            "utf8",
+          const payload = {
+            compiledAt: compiled.createdAt,
+            domain: "modeling",
+            projectId: rawProjId,
+            specId,
+            refinedSpecPath,
+            refinedSpecHash,
+            bible: effectiveBible,
+            spec,
+            positivePrompt: compiled.positivePrompt,
+            negativePrompt: compiled.negativePrompt,
+            executionTokens: compiled.executionTokens,
+            structuredPayload: compiled.structuredPayload,
+            referenceBindings: compiled.referenceBindings,
+            lintIssues: compiled.lintIssues,
+            adaptationsApplied: compiled.adaptationsApplied,
+          };
+          const compiledSpecHash = sha256CanonicalJson(payload);
+          const persistedSpecPath = resolveContainedPlatformPath(outRoot, "compiled-spec.json");
+          const compiledSpecRevisionPath = resolveContainedPlatformPath(
+            outRoot,
+            `revisions/compiled-spec-${compiledSpecHash.slice(0, 12)}.json`,
           );
-          return specFile;
+          const content = `${JSON.stringify({ ...payload, compiledSpecHash }, null, 2)}\n`;
+          const temporaryRevision = `${compiledSpecRevisionPath}.${platformShortId("tmp")}`;
+          fs.mkdirSync(path.dirname(compiledSpecRevisionPath), { recursive: true });
+          try {
+            fs.writeFileSync(temporaryRevision, content, { flag: "wx" });
+            // Publish the revision before updating the current pointer, without replacing an existing revision.
+            try {
+              fs.linkSync(temporaryRevision, compiledSpecRevisionPath);
+            } catch (error) {
+              if (
+                (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+                JSON.parse(fs.readFileSync(compiledSpecRevisionPath, "utf8")).compiledSpecHash !==
+                  compiledSpecHash
+              ) {
+                throw error;
+              }
+            }
+          } finally {
+            fs.rmSync(temporaryRevision, { force: true });
+          }
+          atomicWritePlatformFile(outRoot, persistedSpecPath, content);
+          return {
+            persistedSpecPath,
+            compiledSpecRevisionPath,
+            compiledSpecHash,
+            ...(adapted ? { refinedSpecHash, unmappedKeys: adapted.unmappedKeys } : {}),
+          };
         };
 
         if (action === "evaluate") {
@@ -917,8 +1210,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
         }
         if (action === "compile") {
           const compiled = compilePromptSpec(spec, { bible: effectiveBible });
-          const persistedSpecPath = persistCompiledSpec(compiled);
-          return { data: { ...compiled, persistedSpecPath } };
+          return { data: { ...compiled, ...persistCompiledSpec(compiled) } };
         }
         if (action === "save") {
           const compiled = compilePromptSpec(spec, { bible: effectiveBible });
@@ -932,8 +1224,14 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             spec,
             compiled,
           });
-          const persistedSpecPath = persistCompiledSpec(compiled, saved.id);
-          return { data: { record: saved, audit, modelingAdvisories, persistedSpecPath } };
+          return {
+            data: {
+              record: saved,
+              audit,
+              modelingAdvisories,
+              ...persistCompiledSpec(compiled, saved.id),
+            },
+          };
         }
         throw new Error(`Unknown modeling_prompt action '${action}'`);
       },
@@ -1019,42 +1317,47 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       sculta_session: async (args) => {
         const action = String(args.action ?? "list_tools");
         if (action === "author_batch") {
-          const batch = scultaBatchOptions.parse(args);
-          const outputDir = batch.dryRun
-            ? undefined
-            : resolveModelingOutputDir("sculta_session(author_batch)", args, "outputs");
-          const data = await dispatchScultaWorkerBatch({
-            repoRoot,
-            dataRoot,
-            configPath: workerConfigPath,
-            tasks: batch.tasks,
-            allocationOverride: batch.allocationSet,
-            maxConcurrency: batch.maxConcurrency,
-            styleSkills: batch.styleSkills,
-            dryRun: batch.dryRun,
-            stageOnDryRun: batch.stageOnDryRun,
-            outputDir,
-          });
-          const optScultaProjectDir = resolveOptionalProjectDir(args);
-          if (optScultaProjectDir && batch.dryRun !== true) {
-            for (const item of data.results) {
-              recordModelingRoleProvenance(
-                optScultaProjectDir,
-                defaultBrainGatePort.evaluateRoleDispatchGate({
-                  role: "worker",
-                  roleInstance: "modeling_sculta_coder",
-                  action: "sculta_session(author_batch)",
-                  roleEnabled: true,
-                  readyExecutorIds: item.executorId ? [item.executorId] : [],
-                  usedPlatformRole: true,
-                  executorId: item.executorId,
-                  model: item.model,
-                  runId: path.basename(item.workerDir),
-                }).provenance,
-              );
+          return runRoleAction(args, "modeling_sculta_coder", async (signal) => {
+            const batch = scultaBatchOptions.parse(args);
+            const outputDir = batch.dryRun
+              ? undefined
+              : resolveModelingOutputDir("sculta_session(author_batch)", args, "outputs");
+            const data = await dispatchScultaWorkerBatch({
+              repoRoot,
+              dataRoot,
+              configPath: workerConfigPath,
+              tasks: batch.tasks,
+              allocationOverride: batch.allocationSet,
+              maxConcurrency: batch.maxConcurrency,
+              styleSkills: batch.styleSkills,
+              dryRun: batch.dryRun,
+              stageOnDryRun: batch.stageOnDryRun,
+              outputDir,
+              signal,
+            });
+            signal?.throwIfAborted();
+            const optScultaProjectDir = resolveOptionalProjectDir(args);
+            if (optScultaProjectDir && batch.dryRun !== true) {
+              for (const item of data.results) {
+                recordModelingRoleProvenance(
+                  optScultaProjectDir,
+                  defaultBrainGatePort.evaluateRoleDispatchGate({
+                    role: "worker",
+                    roleInstance: "modeling_sculta_coder",
+                    action: "sculta_session(author_batch)",
+                    roleEnabled: true,
+                    readyExecutorIds: item.executorId ? [item.executorId] : [],
+                    usedPlatformRole: true,
+                    outcome: deriveOutcome(item.ok, item.error),
+                    executorId: item.executorId,
+                    model: item.model,
+                    runId: path.basename(item.workerDir),
+                  }).provenance,
+                );
+              }
             }
-          }
-          return { data };
+            return { ok: data.ok, data, error: batchError(data.results) };
+          });
         }
         if (action === "list_tools") {
           const res = await invokeScultaViaDriver({
@@ -1140,63 +1443,71 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       inspect_glb: async (args) => {
         const action = typeof args.action === "string" ? args.action : undefined;
         if (action === "visual_review") {
-          const rawFramePaths = Array.isArray(args.framePaths)
-            ? args.framePaths.filter((p): p is string => typeof p === "string")
-            : [];
-          const rawReferenceImagePaths = Array.isArray(args.referenceImagePaths)
-            ? args.referenceImagePaths.filter((p): p is string => typeof p === "string")
-            : undefined;
-          const result = await dispatchModelingVisualReview({
-            repoRoot,
-            dataRoot,
-            configPath: workerConfigPath,
-            projectId: String(args.projectId ?? "modeling-default"),
-            projectDir: resolveOptionalProjectDir(args),
-            compiledSpecPath:
-              typeof args.compiledSpecPath === "string" ? args.compiledSpecPath : undefined,
-            framePaths: rawFramePaths,
-            referenceImagePaths: rawReferenceImagePaths,
-            round: typeof args.round === "number" ? args.round : undefined,
-            previousIssues: Array.isArray(args.previousIssues)
-              ? args.previousIssues.filter((s): s is string => typeof s === "string")
-              : undefined,
-            skills: Array.isArray(args.skills)
-              ? args.skills.filter((s): s is string => typeof s === "string")
-              : undefined,
-            styleSkills: Array.isArray(args.styleSkills)
-              ? args.styleSkills.filter((s): s is string => typeof s === "string")
-              : undefined,
-            autoMatchStyles:
-              typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
-            frameKinds:
-              args.frameKinds &&
-              typeof args.frameKinds === "object" &&
-              !Array.isArray(args.frameKinds)
-                ? (args.frameKinds as Record<
-                    string,
-                    | "still"
-                    | "turnaround"
-                    | "closeup"
-                    | "clay_vs_render"
-                    | "webgl_preview"
-                    | "contact_sheet"
-                    | "other"
-                  >)
+          return runRoleAction(args, "visual_reviewer", async (signal) => {
+            signal?.throwIfAborted();
+            const rawFramePaths = Array.isArray(args.framePaths)
+              ? args.framePaths.filter((p): p is string => typeof p === "string")
+              : [];
+            const rawReferenceImagePaths = Array.isArray(args.referenceImagePaths)
+              ? args.referenceImagePaths.filter((p): p is string => typeof p === "string")
+              : undefined;
+            const result = await dispatchModelingVisualReview({
+              repoRoot,
+              dataRoot,
+              configPath: workerConfigPath,
+              projectId: String(args.projectId ?? "modeling-default"),
+              projectDir: resolveOptionalProjectDir(args),
+              compiledSpecPath:
+                typeof args.compiledSpecPath === "string" ? args.compiledSpecPath : undefined,
+              framePaths: rawFramePaths,
+              referenceImagePaths: rawReferenceImagePaths,
+              round: typeof args.round === "number" ? args.round : undefined,
+              previousIssues: Array.isArray(args.previousIssues)
+                ? args.previousIssues.filter((s): s is string => typeof s === "string")
                 : undefined,
-            renderLogs: typeof args.renderLogs === "string" ? args.renderLogs : undefined,
-            qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
-            requireQcPass: args.requireQcPass !== false,
-            brief: typeof args.brief === "string" ? args.brief : undefined,
-            styleFidelityChecks: Array.isArray(args.styleFidelityChecks)
-              ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
-              : undefined,
-            evidenceOverrides: (args.evidence as Record<string, unknown> | undefined) ?? undefined,
-            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-            model: typeof args.model === "string" ? args.model : undefined,
-            effort: typeof args.effort === "string" ? args.effort : undefined,
-            dryRun: args.dryRun === true,
+              skills: Array.isArray(args.skills)
+                ? args.skills.filter((s): s is string => typeof s === "string")
+                : undefined,
+              styleSkills: Array.isArray(args.styleSkills)
+                ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                : undefined,
+              autoMatchStyles:
+                typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
+              frameKinds:
+                args.frameKinds &&
+                typeof args.frameKinds === "object" &&
+                !Array.isArray(args.frameKinds)
+                  ? (args.frameKinds as Record<
+                      string,
+                      | "still"
+                      | "turnaround"
+                      | "closeup"
+                      | "clay_vs_render"
+                      | "webgl_preview"
+                      | "contact_sheet"
+                      | "other"
+                    >)
+                  : undefined,
+              renderLogs: typeof args.renderLogs === "string" ? args.renderLogs : undefined,
+              qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
+              requireQcPass: args.requireQcPass !== false,
+              brief: typeof args.brief === "string" ? args.brief : undefined,
+              styleFidelityChecks: Array.isArray(args.styleFidelityChecks)
+                ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
+                : undefined,
+              evidenceOverrides:
+                (args.evidence as Record<string, unknown> | undefined) ?? undefined,
+              executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+              model: typeof args.model === "string" ? args.model : undefined,
+              effort: typeof args.effort === "string" ? args.effort : undefined,
+              dryRun: args.dryRun === true,
+            });
+            return {
+              ok: result.mode === "dry_run" || Boolean(result.report),
+              data: result,
+              logPath: result.streamLogPaths?.at(-1),
+            };
           });
-          return { data: result };
         }
         if (action === "submit_review") {
           const { projectDir, projectId } = resolveProjectDir("inspect_glb(submit_review)", args);
@@ -1251,6 +1562,22 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             round: typeof rawRound === "number" ? rawRound : undefined,
             reviewerExecutor: typeof rawExec === "string" ? rawExec : undefined,
             fallbackReason: typeof rawFallback === "string" ? rawFallback : undefined,
+            compiledSpecPath: stringOption(rev.compiledSpecPath ?? args.compiledSpecPath),
+            referenceImagePaths: z
+              .array(z.string())
+              .optional()
+              .parse(rev.referenceImagePaths ?? args.referenceImagePaths),
+            findingResolutions: z
+              .array(PlatformFindingResolutionSchema)
+              .optional()
+              .parse(rev.findingResolutions ?? args.findingResolutions),
+            domainAssessment: z
+              .record(z.string(), z.unknown())
+              .optional()
+              .parse(rev.domainAssessment ?? args.domainAssessment),
+            hudCleanGalleryPassed: booleanOption(
+              rev.hudCleanGalleryPassed ?? args.hudCleanGalleryPassed,
+            ),
           });
           const reviewerState = resolveReadyModelingRoleExecutors(
             repoRoot,
@@ -1277,12 +1604,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "verify_html_webgl") {
-          const opts =
-            args.htmlOptions &&
-            typeof args.htmlOptions === "object" &&
-            !Array.isArray(args.htmlOptions)
-              ? (args.htmlOptions as Record<string, unknown>)
-              : {};
+          const opts = readOptionBag(args, "htmlOptions");
           const htmlPath = path.resolve(String(args.htmlPath ?? opts.htmlPath ?? ""));
           const outDir = resolveModelingOutputDir(
             "inspect_glb(verify_html_webgl)",
@@ -1307,13 +1629,38 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             requireMotionDelta: (opts.requireMotionDelta ?? args.requireMotionDelta) === true,
             minMotionDelta: typeof rawMinDelta === "number" ? rawMinDelta : undefined,
             timeoutMs: typeof rawTimeout === "number" ? rawTimeout : undefined,
+            presetIds: z
+              .array(z.string())
+              .optional()
+              .parse(opts.presetIds ?? args.presetIds),
+            requireOffline: booleanOption(opts.requireOffline ?? args.requireOffline),
+            expectedPresets: z
+              .array(z.string())
+              .optional()
+              .parse(opts.expectedPresets ?? args.expectedPresets),
+            requireParityStrict: booleanOption(
+              opts.requireParityStrict ?? args.requireParityStrict,
+            ),
+            expectedHudMode: ModelingHtmlHudModeSchema.optional().parse(
+              opts.expectedHudMode ?? args.expectedHudMode,
+            ),
+            cyclesComparisonPairs: z
+              .array(z.object({ cyclesImagePath: z.string(), presetId: z.string() }))
+              .optional()
+              .parse(opts.cyclesComparisonPairs ?? args.cyclesComparisonPairs),
+            cyclesComparePairs: z
+              .array(z.object({ cyclesImagePath: z.string(), presetId: z.string() }))
+              .optional()
+              .parse(opts.cyclesComparePairs ?? args.cyclesComparePairs),
+            paritySheetPath: stringOption(opts.paritySheetPath ?? args.paritySheetPath),
           });
+          const inlineImages = [verified.screenshotPaths[0], verified.paritySheetPath]
+            .filter((imagePath): imagePath is string => Boolean(imagePath))
+            .map((imagePath) => ({ path: imagePath, mimeType: "image/png" }));
           return {
             data: verified,
             inlineImages:
-              args.returnImage !== false && verified.screenshotPaths[0]
-                ? [{ path: verified.screenshotPaths[0], mimeType: "image/png" }]
-                : undefined,
+              args.returnImage !== false && inlineImages.length ? inlineImages : undefined,
           };
         }
         if (action === "info") {
@@ -1370,9 +1717,30 @@ export function createModelingHandlers(options: ModelingServerOptions) {
         if (action === "qc") {
           const projectDir = resolveOptionalProjectDir(args);
           const projectId = String(args.projectId ?? "modeling-default");
+          const qcOpts = readOptionBag(args, "qcOptions");
           const report = runModelingQc({
             projectDir,
             projectId,
+            compiledSpecPath:
+              stringOption(qcOpts.compiledSpecPath) ??
+              stringOption(args.compiledSpecPath) ??
+              projectDir,
+            purposeMode: ModelingPurposeModeSchema.optional().parse(
+              qcOpts.purposeMode ?? args.purposeMode,
+            ),
+            lightingProvenance: ModelingQcReportSchema.shape.lightingProvenance.parse(
+              qcOpts.lightingProvenance ?? args.lightingProvenance,
+            ),
+            htmlHudAudit: z
+              .object({
+                expectedMode: z.string().optional(),
+                overlayAreaRatio: z.number().optional(),
+                overlapsHeroCenter: z.boolean().optional(),
+                telemetryTextMatches: z.array(z.string()).optional(),
+                cleanGalleryPassed: z.boolean().optional(),
+              })
+              .optional()
+              .parse(qcOpts.htmlHudAudit ?? args.htmlHudAudit),
             contentHash: typeof args.contentHash === "string" ? args.contentHash : undefined,
             glbPath: typeof args.glbPath === "string" ? args.glbPath : undefined,
             blueprintSvgPath:
@@ -1391,6 +1759,16 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               typeof args.requireTextures === "boolean" ? args.requireTextures : undefined,
             requireBlueprintSvg: args.requireBlueprintSvg === true,
             composeContactSheet: args.composeContactSheet !== false,
+            videoPath: stringOption(qcOpts.videoPath ?? args.videoPath),
+            expectedDurationSec: numberOption(
+              qcOpts.expectedDurationSec ?? args.expectedDurationSec,
+            ),
+            expectedFps: numberOption(qcOpts.expectedFps ?? args.expectedFps),
+            durationToleranceSec: numberOption(
+              qcOpts.durationToleranceSec ?? args.durationToleranceSec,
+            ),
+            expectedGroundZ: numberOption(qcOpts.expectedGroundZ ?? args.expectedGroundZ),
+            groundTolerance: numberOption(qcOpts.groundTolerance ?? args.groundTolerance),
           });
           if (projectDir) {
             updateModelingProjectState(projectDir, {
@@ -1474,321 +1852,359 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       render_studio_still: async (args) => {
         const action = String(args.action ?? "still");
         if (action === "author_scene") {
-          const outDir = resolveModelingOutputDir(
-            "render_studio_still(author_scene)",
-            args,
-            "outputs",
-          );
-          const rawSceneId = typeof args.sceneId === "string" ? args.sceneId : "scene_01";
-          const sceneId =
-            rawSceneId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "scene_01";
-          const explicitCompiledSpec =
-            typeof args.compiledSpecPath === "string"
-              ? args.compiledSpecPath
-              : resolveOptionalProjectDir(args);
-          const result = await dispatchBlenderSceneWorker({
-            repoRoot,
-            dataRoot,
-            configPath: workerConfigPath,
-            sceneId,
-            brief: String(args.brief ?? args.taskBrief ?? ""),
-            outputScriptPath: resolveContainedPlatformPath(outDir, `${sceneId}.py`),
-            common3dPath: typeof args.common3dPath === "string" ? args.common3dPath : undefined,
-            storyboardSnapshotPath:
-              typeof args.storyboardSnapshotPath === "string"
-                ? args.storyboardSnapshotPath
-                : undefined,
-            compiledSpecPath: explicitCompiledSpec,
-            skills: Array.isArray(args.skills)
-              ? args.skills.filter((s): s is string => typeof s === "string")
-              : undefined,
-            styleSkills: Array.isArray(args.styleSkills)
-              ? args.styleSkills.filter((s): s is string => typeof s === "string")
-              : undefined,
-            autoMatchStyles:
-              typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
-            attachments: Array.isArray(args.attachments)
-              ? args.attachments.filter((s): s is string => typeof s === "string")
-              : undefined,
-            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-            model: typeof args.model === "string" ? args.model : undefined,
-            effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
-            smokeRender: args.smokeRender !== false,
-            smokeFrames: Array.isArray(args.frames)
-              ? args.frames.filter((n): n is number => typeof n === "number")
-              : undefined,
-            dryRun: args.dryRun === true,
-          });
-          const optProjectDir = resolveOptionalProjectDir(args);
-          if (optProjectDir && args.dryRun !== true) {
-            const ledger = new ModelingJobLedger(optProjectDir);
-            const job = ledger.createJob({
-              track: "3d_scene_env",
-              providerId: `worker:${result.selectedExecutorId ?? "blender_scene_coder"}`,
-              stage: "draft",
-              status: "running",
-              sceneId,
-              cacheKey: computeModelingCacheKey({
-                action: "author_scene",
-                sceneId,
-                brief: String(args.brief ?? args.taskBrief ?? ""),
-              }),
-              metadata: {
-                action: "author_scene",
-                projectId: typeof args.projectId === "string" ? args.projectId : undefined,
-                workerId: result.workerId,
-                executorId: result.selectedExecutorId,
-              },
-            });
-            ledger.updateJob(job.jobId, {
-              status: result.ok ? "completed" : "failed",
-              outputPaths: result.deliveredFiles ?? (result.scriptPath ? [result.scriptPath] : []),
-              ...(result.error ? { error: result.error } : {}),
-            });
-            recordModelingRoleProvenance(
-              optProjectDir,
-              defaultBrainGatePort.evaluateRoleDispatchGate({
-                role: "worker",
-                roleInstance: "blender_scene_coder",
-                action: "render_studio_still(author_scene)",
-                roleEnabled: true,
-                readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
-                usedPlatformRole: true,
-                executorId: result.selectedExecutorId,
-                runId: path.basename(result.isolatedWorkDir),
-              }).provenance,
+          return runRoleAction(args, "blender_scene_coder", async (signal) => {
+            const outDir = resolveModelingOutputDir(
+              "render_studio_still(author_scene)",
+              args,
+              "outputs",
             );
-          }
-          return {
-            data: result,
-            inlineImages:
-              args.returnImage !== false && result.smoke?.renderedFrames?.[0]
-                ? [{ path: result.smoke.renderedFrames[0], mimeType: "image/png" }]
-                : undefined,
-          };
-        }
-        if (action === "author_batch") {
-          const outDir = resolveModelingOutputDir(
-            "render_studio_still(author_batch)",
-            args,
-            "outputs",
-          );
-          const rawTasks = Array.isArray(args.tasks)
-            ? (args.tasks as Record<string, unknown>[])
-            : [];
-          const explicitCompiledSpec =
-            typeof args.compiledSpecPath === "string"
-              ? args.compiledSpecPath
-              : resolveOptionalProjectDir(args);
-          const tasks = rawTasks.map((t, idx) => {
-            const rawSceneId = typeof t.sceneId === "string" ? t.sceneId : `scene_${idx + 1}`;
+            const rawSceneId = typeof args.sceneId === "string" ? args.sceneId : "scene_01";
             const sceneId =
-              rawSceneId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") ||
-              `scene_${idx + 1}`;
-            return {
+              rawSceneId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "scene_01";
+            const explicitCompiledSpec =
+              typeof args.compiledSpecPath === "string"
+                ? args.compiledSpecPath
+                : resolveOptionalProjectDir(args);
+            const result = await dispatchBlenderSceneWorker({
+              repoRoot,
+              dataRoot,
+              configPath: workerConfigPath,
               sceneId,
-              brief: String(t.brief ?? t.taskBrief ?? ""),
-              outputScriptPath: allocateRevisionedOutputPath(outDir, sceneId, ".py"),
-              common3dPath:
-                typeof t.common3dPath === "string"
-                  ? t.common3dPath
-                  : typeof args.common3dPath === "string"
-                    ? args.common3dPath
-                    : undefined,
+              brief: String(args.brief ?? args.taskBrief ?? ""),
+              outputScriptPath: resolveContainedPlatformPath(outDir, `${sceneId}.py`),
+              common3dPath: typeof args.common3dPath === "string" ? args.common3dPath : undefined,
               storyboardSnapshotPath:
-                typeof t.storyboardSnapshotPath === "string"
-                  ? t.storyboardSnapshotPath
-                  : typeof args.storyboardSnapshotPath === "string"
-                    ? args.storyboardSnapshotPath
-                    : undefined,
-              compiledSpecPath:
-                typeof t.compiledSpecPath === "string" ? t.compiledSpecPath : explicitCompiledSpec,
-              skills: Array.isArray(t.skills)
-                ? t.skills.filter((s): s is string => typeof s === "string")
-                : undefined,
-              styleSkills: Array.isArray(t.styleSkills)
-                ? t.styleSkills.filter((s): s is string => typeof s === "string")
-                : Array.isArray(args.styleSkills)
-                  ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                typeof args.storyboardSnapshotPath === "string"
+                  ? args.storyboardSnapshotPath
                   : undefined,
-              autoMatchStyles:
-                typeof t.autoMatchStyles === "boolean"
-                  ? t.autoMatchStyles
-                  : typeof args.autoMatchStyles === "boolean"
-                    ? args.autoMatchStyles
-                    : undefined,
-              smokeFrames: Array.isArray(t.frames)
-                ? t.frames.filter((n): n is number => typeof n === "number")
+              compiledSpecPath: explicitCompiledSpec,
+              skills: Array.isArray(args.skills)
+                ? args.skills.filter((s): s is string => typeof s === "string")
                 : undefined,
-            };
-          });
-          const allocationSet = Array.isArray(args.allocationSet)
-            ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
-            : undefined;
-          const batch = await dispatchBlenderSceneWorkers({
-            repoRoot,
-            dataRoot,
-            configPath: workerConfigPath,
-            tasks,
-            allocationSet,
-            compiledSpecPath: explicitCompiledSpec,
-            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-            model: typeof args.model === "string" ? args.model : undefined,
-            effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
-            maxConcurrency:
-              typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
-            smokeRender: args.smokeRender !== false,
-            dryRun: args.dryRun === true,
-          });
-          const optBatchProjectDir = resolveOptionalProjectDir(args);
-          if (optBatchProjectDir && args.dryRun !== true) {
-            const ledger = new ModelingJobLedger(optBatchProjectDir);
-            for (const item of batch.results) {
+              styleSkills: Array.isArray(args.styleSkills)
+                ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                : undefined,
+              autoMatchStyles:
+                typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
+              attachments: Array.isArray(args.attachments)
+                ? args.attachments.filter((s): s is string => typeof s === "string")
+                : undefined,
+              executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+              model: typeof args.model === "string" ? args.model : undefined,
+              effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+              smokeRender: args.smokeRender !== false,
+              smokeFrames: Array.isArray(args.frames)
+                ? args.frames.filter((n): n is number => typeof n === "number")
+                : undefined,
+              dryRun: args.dryRun === true,
+              signal,
+            });
+            signal?.throwIfAborted();
+            const optProjectDir = resolveOptionalProjectDir(args);
+            if (optProjectDir && args.dryRun !== true) {
+              const ledger = new ModelingJobLedger(optProjectDir);
               const job = ledger.createJob({
                 track: "3d_scene_env",
-                providerId: `worker:${item.selectedExecutorId ?? "blender_scene_coder"}`,
+                providerId: `worker:${result.selectedExecutorId ?? "blender_scene_coder"}`,
                 stage: "draft",
                 status: "running",
-                sceneId: item.sceneId,
+                sceneId,
                 cacheKey: computeModelingCacheKey({
-                  action: "author_batch",
-                  runId: batch.runId,
-                  sceneId: item.sceneId,
+                  action: "author_scene",
+                  sceneId,
+                  brief: String(args.brief ?? args.taskBrief ?? ""),
                 }),
                 metadata: {
-                  action: "author_batch",
-                  runId: batch.runId,
-                  workerId: item.workerId,
-                  executorId: item.selectedExecutorId,
+                  action: "author_scene",
+                  projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+                  workerId: result.workerId,
+                  executorId: result.selectedExecutorId,
                 },
               });
               ledger.updateJob(job.jobId, {
-                status: item.ok ? "completed" : "failed",
-                outputPaths: item.deliveredFiles ?? (item.scriptPath ? [item.scriptPath] : []),
-                ...(item.error ? { error: item.error } : {}),
+                status: result.ok ? "completed" : "failed",
+                outputPaths:
+                  result.deliveredFiles ?? (result.scriptPath ? [result.scriptPath] : []),
+                ...(result.error ? { error: result.error } : {}),
               });
               recordModelingRoleProvenance(
-                optBatchProjectDir,
+                optProjectDir,
                 defaultBrainGatePort.evaluateRoleDispatchGate({
                   role: "worker",
                   roleInstance: "blender_scene_coder",
-                  action: "render_studio_still(author_batch)",
+                  action: "render_studio_still(author_scene)",
                   roleEnabled: true,
-                  readyExecutorIds: item.selectedExecutorId ? [item.selectedExecutorId] : [],
+                  readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
                   usedPlatformRole: true,
-                  executorId: item.selectedExecutorId,
-                  runId: path.basename(item.isolatedWorkDir),
+                  outcome: deriveOutcome(result.ok, result.error),
+                  executorId: result.selectedExecutorId,
+                  runId: path.basename(result.isolatedWorkDir),
                 }).provenance,
               );
             }
-          }
-          const firstSmokeFrame = batch.results.find((r) => r.smoke?.renderedFrames?.[0])?.smoke
-            ?.renderedFrames?.[0];
-          return {
-            data: batch,
-            inlineImages:
-              args.returnImage !== false && firstSmokeFrame
-                ? [{ path: firstSmokeFrame, mimeType: "image/png" }]
+            return {
+              ok: result.ok,
+              error: result.error,
+              outputFilePath: result.scriptPath,
+              logPath: result.streamLogPaths?.at(-1),
+              data: result,
+              inlineImages:
+                args.returnImage !== false && result.smoke?.renderedFrames?.[0]
+                  ? [{ path: result.smoke.renderedFrames[0], mimeType: "image/png" }]
+                  : undefined,
+            };
+          });
+        }
+        if (action === "author_batch") {
+          return runRoleAction(args, "blender_scene_coder", async (signal) => {
+            const outDir = resolveModelingOutputDir(
+              "render_studio_still(author_batch)",
+              args,
+              "outputs",
+            );
+            const rawTasks = Array.isArray(args.tasks)
+              ? (args.tasks as Record<string, unknown>[])
+              : [];
+            const explicitCompiledSpec =
+              typeof args.compiledSpecPath === "string"
+                ? args.compiledSpecPath
+                : resolveOptionalProjectDir(args);
+            const moduleIds = new Set<string>();
+            const tasks = rawTasks.map((t, idx) => {
+              const moduleId = stringOption(t.moduleId)?.trim() || undefined;
+              if (moduleId) {
+                if (moduleIds.has(moduleId)) {
+                  throw new Error(`Duplicate moduleId '${moduleId}' in author_batch tasks`);
+                }
+                moduleIds.add(moduleId);
+              }
+              const rawSceneId = typeof t.sceneId === "string" ? t.sceneId : `scene_${idx + 1}`;
+              const sceneId =
+                rawSceneId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") ||
+                `scene_${idx + 1}`;
+              return {
+                sceneId,
+                moduleId,
+                attachments: Array.isArray(t.attachments)
+                  ? t.attachments.filter((s): s is string => typeof s === "string")
+                  : undefined,
+                brief: String(t.brief ?? t.taskBrief ?? ""),
+                outputScriptPath: allocateRevisionedOutputPath(outDir, sceneId, ".py"),
+                common3dPath:
+                  typeof t.common3dPath === "string"
+                    ? t.common3dPath
+                    : typeof args.common3dPath === "string"
+                      ? args.common3dPath
+                      : undefined,
+                storyboardSnapshotPath:
+                  typeof t.storyboardSnapshotPath === "string"
+                    ? t.storyboardSnapshotPath
+                    : typeof args.storyboardSnapshotPath === "string"
+                      ? args.storyboardSnapshotPath
+                      : undefined,
+                compiledSpecPath:
+                  typeof t.compiledSpecPath === "string"
+                    ? t.compiledSpecPath
+                    : explicitCompiledSpec,
+                skills: Array.isArray(t.skills)
+                  ? t.skills.filter((s): s is string => typeof s === "string")
+                  : undefined,
+                styleSkills: Array.isArray(t.styleSkills)
+                  ? t.styleSkills.filter((s): s is string => typeof s === "string")
+                  : Array.isArray(args.styleSkills)
+                    ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                    : undefined,
+                autoMatchStyles:
+                  typeof t.autoMatchStyles === "boolean"
+                    ? t.autoMatchStyles
+                    : typeof args.autoMatchStyles === "boolean"
+                      ? args.autoMatchStyles
+                      : undefined,
+                smokeFrames: Array.isArray(t.frames)
+                  ? t.frames.filter((n): n is number => typeof n === "number")
+                  : undefined,
+              };
+            });
+            const allocationSet = Array.isArray(args.allocationSet)
+              ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+              : undefined;
+            const batch = await dispatchBlenderSceneWorkers({
+              repoRoot,
+              dataRoot,
+              configPath: workerConfigPath,
+              tasks,
+              attachments: Array.isArray(args.attachments)
+                ? args.attachments.filter((s): s is string => typeof s === "string")
                 : undefined,
-          };
+              allocationSet,
+              compiledSpecPath: explicitCompiledSpec,
+              executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+              model: typeof args.model === "string" ? args.model : undefined,
+              effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+              maxConcurrency:
+                typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+              smokeRender: args.smokeRender !== false,
+              dryRun: args.dryRun === true,
+              signal,
+            });
+            signal?.throwIfAborted();
+            const optBatchProjectDir = resolveOptionalProjectDir(args);
+            if (optBatchProjectDir && args.dryRun !== true) {
+              const ledger = new ModelingJobLedger(optBatchProjectDir);
+              for (const item of batch.results) {
+                const job = ledger.createJob({
+                  track: "3d_scene_env",
+                  providerId: `worker:${item.selectedExecutorId ?? "blender_scene_coder"}`,
+                  stage: "draft",
+                  status: "running",
+                  sceneId: item.sceneId,
+                  cacheKey: computeModelingCacheKey({
+                    action: "author_batch",
+                    runId: batch.runId,
+                    sceneId: item.sceneId,
+                  }),
+                  metadata: {
+                    action: "author_batch",
+                    runId: batch.runId,
+                    workerId: item.workerId,
+                    executorId: item.selectedExecutorId,
+                  },
+                });
+                ledger.updateJob(job.jobId, {
+                  status: item.ok ? "completed" : "failed",
+                  outputPaths: item.deliveredFiles ?? (item.scriptPath ? [item.scriptPath] : []),
+                  ...(item.error ? { error: item.error } : {}),
+                });
+                recordModelingRoleProvenance(
+                  optBatchProjectDir,
+                  defaultBrainGatePort.evaluateRoleDispatchGate({
+                    role: "worker",
+                    roleInstance: "blender_scene_coder",
+                    action: "render_studio_still(author_batch)",
+                    roleEnabled: true,
+                    readyExecutorIds: item.selectedExecutorId ? [item.selectedExecutorId] : [],
+                    usedPlatformRole: true,
+                    outcome: deriveOutcome(item.ok, item.error),
+                    executorId: item.selectedExecutorId,
+                    runId: path.basename(item.isolatedWorkDir),
+                  }).provenance,
+                );
+              }
+            }
+            const firstSmokeFrame = batch.results.find((r) => r.smoke?.renderedFrames?.[0])?.smoke
+              ?.renderedFrames?.[0];
+            return {
+              ok: batch.failed === 0,
+              error: batchError(batch.results),
+              data: batch,
+              inlineImages:
+                args.returnImage !== false && firstSmokeFrame
+                  ? [{ path: firstSmokeFrame, mimeType: "image/png" }]
+                  : undefined,
+            };
+          });
         }
         if (action === "author_html_showcase") {
-          const outDir = resolveModelingOutputDir(
-            "render_studio_still(author_html_showcase)",
-            args,
-            "outputs",
-          );
-          const scOpts =
-            args.showcaseOptions &&
-            typeof args.showcaseOptions === "object" &&
-            !Array.isArray(args.showcaseOptions)
-              ? (args.showcaseOptions as Record<string, unknown>)
-              : {};
-          const resolvedGlb = scOpts.glbPath ?? args.glbPath ?? args.inputGlbPath;
-          const rawTasks = Array.isArray(args.tasks)
-            ? args.tasks
-            : [
-                {
-                  id: typeof args.sceneId === "string" ? args.sceneId : "showcase_01",
-                  objective: String(args.brief ?? args.taskBrief ?? ""),
-                  ...(typeof resolvedGlb === "string" ? { glbPath: resolvedGlb } : {}),
-                  ...(typeof args.compiledSpecPath === "string"
-                    ? { compiledSpecPath: args.compiledSpecPath }
-                    : resolveOptionalProjectDir(args)
-                      ? { compiledSpecPath: resolveOptionalProjectDir(args) }
+          return runRoleAction(args, "modeling_html_showcase_coder", async (signal) => {
+            const outDir = resolveModelingOutputDir(
+              "render_studio_still(author_html_showcase)",
+              args,
+              "outputs",
+            );
+            const scOpts = readOptionBag(args, "showcaseOptions");
+            const resolvedGlb = scOpts.glbPath ?? args.glbPath ?? args.inputGlbPath;
+            const rawTasks = Array.isArray(args.tasks)
+              ? args.tasks
+              : [
+                  {
+                    id: typeof args.sceneId === "string" ? args.sceneId : "showcase_01",
+                    objective: String(args.brief ?? args.taskBrief ?? ""),
+                    glbPath: stringOption(resolvedGlb),
+                    parityManifestPath: stringOption(
+                      scOpts.parityManifestPath ?? args.parityManifestPath,
+                    ),
+                    hdriPath: stringOption(scOpts.hdriPath ?? args.hdriPath),
+                    ...(typeof args.compiledSpecPath === "string"
+                      ? { compiledSpecPath: args.compiledSpecPath }
+                      : resolveOptionalProjectDir(args)
+                        ? { compiledSpecPath: resolveOptionalProjectDir(args) }
+                        : {}),
+                    ...(Array.isArray(args.attachments)
+                      ? {
+                          attachments: args.attachments.filter(
+                            (s): s is string => typeof s === "string",
+                          ),
+                        }
                       : {}),
-                  ...(Array.isArray(args.attachments)
-                    ? {
-                        attachments: args.attachments.filter(
-                          (s): s is string => typeof s === "string",
-                        ),
-                      }
-                    : {}),
-                },
-              ];
-          const tasks = z.array(HtmlShowcaseWorkerTaskInputSchema).min(1).parse(rawTasks);
-          const allocationOverride = Array.isArray(args.allocationSet)
-            ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
-            : undefined;
-          const batch = await dispatchHtmlShowcaseWorkerBatch({
-            repoRoot,
-            dataRoot,
-            tasks,
-            outputDir: path.join(outDir, "showcase"),
-            configPath: workerConfigPath,
-            allocationOverride,
-            maxConcurrency:
-              typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
-            styleSkills: Array.isArray(args.styleSkills)
-              ? args.styleSkills.filter((s): s is string => typeof s === "string")
-              : undefined,
-            dryRun: args.dryRun === true,
-            stageOnDryRun: (scOpts.stageOnDryRun ?? args.stageOnDryRun) === true,
-          });
-          const optShowcaseProjectDir = resolveOptionalProjectDir(args);
-          if (optShowcaseProjectDir && args.dryRun !== true) {
-            const ledger = new ModelingJobLedger(optShowcaseProjectDir);
-            for (const item of batch.results) {
-              const job = ledger.createJob({
-                track: "3d_scene_env",
-                providerId: `worker:${item.executorId}`,
-                stage: "draft",
-                status: "running",
-                sceneId: item.taskId,
-                cacheKey: computeModelingCacheKey({
-                  action: "author_html_showcase",
-                  taskId: item.taskId,
-                  outputDir: path.join(outDir, "showcase"),
-                }),
-                metadata: {
-                  action: "author_html_showcase",
-                  executorId: item.executorId,
-                  entryScriptPath: item.entryScriptPath,
-                },
-              });
-              ledger.updateJob(job.jobId, {
-                status: item.ok ? "completed" : "failed",
-                outputPaths:
-                  item.deliveredFiles ?? (item.entryScriptPath ? [item.entryScriptPath] : []),
-                ...(item.error ? { error: item.error } : {}),
-              });
-              recordModelingRoleProvenance(
-                optShowcaseProjectDir,
-                defaultBrainGatePort.evaluateRoleDispatchGate({
-                  role: "worker",
-                  roleInstance: "modeling_html_showcase_coder",
-                  action: "render_studio_still(author_html_showcase)",
-                  roleEnabled: true,
-                  readyExecutorIds: item.executorId ? [item.executorId] : [],
-                  usedPlatformRole: true,
-                  executorId: item.executorId,
-                  model: item.model,
-                  runId: path.basename(item.workerDir),
-                }).provenance,
-              );
+                  },
+                ];
+            const tasks = z.array(HtmlShowcaseWorkerTaskInputSchema).min(1).parse(rawTasks);
+            const allocationOverride = Array.isArray(args.allocationSet)
+              ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+              : undefined;
+            const batch = await dispatchHtmlShowcaseWorkerBatch({
+              repoRoot,
+              dataRoot,
+              tasks,
+              outputDir: path.join(outDir, "showcase"),
+              configPath: workerConfigPath,
+              allocationOverride,
+              maxConcurrency:
+                typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+              styleSkills: Array.isArray(args.styleSkills)
+                ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                : undefined,
+              dryRun: args.dryRun === true,
+              signal,
+              stageOnDryRun: (scOpts.stageOnDryRun ?? args.stageOnDryRun) === true,
+            });
+            signal?.throwIfAborted();
+            const optShowcaseProjectDir = resolveOptionalProjectDir(args);
+            if (optShowcaseProjectDir && args.dryRun !== true) {
+              const ledger = new ModelingJobLedger(optShowcaseProjectDir);
+              for (const item of batch.results) {
+                const job = ledger.createJob({
+                  track: "3d_scene_env",
+                  providerId: `worker:${item.executorId}`,
+                  stage: "draft",
+                  status: "running",
+                  sceneId: item.taskId,
+                  cacheKey: computeModelingCacheKey({
+                    action: "author_html_showcase",
+                    taskId: item.taskId,
+                    outputDir: path.join(outDir, "showcase"),
+                  }),
+                  metadata: {
+                    action: "author_html_showcase",
+                    executorId: item.executorId,
+                    entryScriptPath: item.entryScriptPath,
+                  },
+                });
+                ledger.updateJob(job.jobId, {
+                  status: item.ok ? "completed" : "failed",
+                  outputPaths:
+                    item.deliveredFiles ?? (item.entryScriptPath ? [item.entryScriptPath] : []),
+                  ...(item.error ? { error: item.error } : {}),
+                });
+                recordModelingRoleProvenance(
+                  optShowcaseProjectDir,
+                  defaultBrainGatePort.evaluateRoleDispatchGate({
+                    role: "worker",
+                    roleInstance: "modeling_html_showcase_coder",
+                    action: "render_studio_still(author_html_showcase)",
+                    roleEnabled: true,
+                    readyExecutorIds: item.executorId ? [item.executorId] : [],
+                    usedPlatformRole: true,
+                    outcome: deriveOutcome(item.ok, item.error),
+                    executorId: item.executorId,
+                    model: item.model,
+                    runId: path.basename(item.workerDir),
+                  }).provenance,
+                );
+              }
             }
-          }
-          return { data: batch };
+            return { ok: batch.ok, data: batch, error: batchError(batch.results) };
+          });
         }
         if (action === "build_html_showcase") {
           const outDir = resolveModelingOutputDir(
@@ -1796,12 +2212,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             args,
             "outputs",
           );
-          const scOpts =
-            args.showcaseOptions &&
-            typeof args.showcaseOptions === "object" &&
-            !Array.isArray(args.showcaseOptions)
-              ? (args.showcaseOptions as Record<string, unknown>)
-              : {};
+          const scOpts = readOptionBag(args, "showcaseOptions");
+          const projectDir = resolveOptionalProjectDir(args);
+          const failedRunId = stringOption(scOpts.failedRunId ?? args.failedRunId)?.trim();
+          const bypassReason = stringOption(
+            scOpts.bypassRoleReason ?? args.bypassRoleReason,
+          )?.trim();
           const outFilename =
             typeof args.outputFilename === "string" && args.outputFilename.trim()
               ? args.outputFilename.trim()
@@ -1813,84 +2229,192 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           const resolvedTemplate = scOpts.htmlTemplatePath ?? args.htmlTemplatePath;
           const built = await buildHtmlShowcase({
             repoRoot,
-            projectDir: resolveOptionalProjectDir(args),
+            projectDir,
             projectId: typeof args.projectId === "string" ? args.projectId : undefined,
             entryScriptPath: path.resolve(String(resolvedEntry ?? "")),
             outputHtmlPath,
             glbPath: typeof resolvedGlb === "string" ? resolvedGlb : undefined,
+            hdriPath: stringOption(scOpts.hdriPath ?? args.hdriPath),
+            lightmapPath: stringOption(scOpts.lightmapPath ?? args.lightmapPath),
+            hudMode: ModelingHtmlHudModeSchema.optional().parse(scOpts.hudMode ?? args.hudMode),
+            parityManifestPath: stringOption(scOpts.parityManifestPath ?? args.parityManifestPath),
+            cyclesVideoPath: stringOption(scOpts.cyclesVideoPath ?? args.cyclesVideoPath),
+            cyclesStills: z
+              .array(z.object({ label: z.string(), path: z.string() }))
+              .optional()
+              .parse(scOpts.cyclesStills ?? args.cyclesStills),
+            maxInlineVideoBytes: numberOption(
+              scOpts.maxInlineVideoBytes ?? args.maxInlineVideoBytes,
+            ),
             title: typeof resolvedTitle === "string" ? resolvedTitle : undefined,
             htmlTemplatePath: typeof resolvedTemplate === "string" ? resolvedTemplate : undefined,
             minify: (scOpts.minify ?? args.minify) === true,
           });
+          if (projectDir && (failedRunId || bypassReason)) {
+            const roleInstance = "modeling_html_showcase_coder";
+            const workerState = resolveReadyModelingRoleExecutors(
+              repoRoot,
+              roleInstance,
+              workerConfigPath,
+            );
+            recordModelingRoleProvenance(
+              projectDir,
+              defaultBrainGatePort.evaluateRoleDispatchGate({
+                role: "worker",
+                roleInstance,
+                action: "render_studio_still(build_html_showcase)",
+                roleEnabled: workerState.enabled,
+                readyExecutorIds: workerState.readyExecutorIds,
+                usedPlatformRole: false,
+                failedRunId,
+                bypassReason,
+              }).provenance,
+            );
+          }
           return { data: built };
         }
         if (action === "render_scene") {
-          const outDir = resolveModelingOutputDir(
-            "render_studio_still(render_scene)",
+          return runRoleAction(
             args,
-            "renders",
-          );
-          const rOpts =
-            args.renderOptions &&
-            typeof args.renderOptions === "object" &&
-            !Array.isArray(args.renderOptions)
-              ? (args.renderOptions as Record<string, unknown>)
-              : {};
-          const rawCameras = rOpts.cameras ?? args.cameras;
-          const rawClayPass = rOpts.clayPass ?? args.clayPass;
-          const rawExportGlb = rOpts.exportGlbPath ?? args.exportGlbPath;
-          const rawSaveBlend = rOpts.saveBlendPath ?? args.saveBlendPath;
-          const hdriId = typeof args.hdriId === "string" ? args.hdriId : undefined;
-          const hdriPath = hdriId
-            ? resolveModelingPresetFile(
+            "render_scene",
+            async (signal) => {
+              const outDir = resolveModelingOutputDir(
+                "render_studio_still(render_scene)",
+                args,
+                "renders",
+              );
+              const rOpts = readOptionBag(args, "renderOptions");
+              const rawCameras = rOpts.cameras ?? args.cameras;
+              const rawClayPass = rOpts.clayPass ?? args.clayPass;
+              const rawExportGlb = rOpts.exportGlbPath ?? args.exportGlbPath;
+              const rawSaveBlend = rOpts.saveBlendPath ?? args.saveBlendPath;
+              const hdriId = typeof args.hdriId === "string" ? args.hdriId : undefined;
+              const hdriPath = hdriId
+                ? resolveModelingPresetFile(
+                    repoRoot,
+                    "hdri",
+                    findModelingPreset(repoRoot, "hdri", hdriId),
+                  )
+                : undefined;
+              const rendered = await renderSceneViaDriver({
                 repoRoot,
-                "hdri",
-                findModelingPreset(repoRoot, "hdri", hdriId),
-              )
-            : undefined;
-          const rendered = await renderSceneViaDriver({
-            repoRoot,
-            projectDir: resolveOptionalProjectDir(args),
-            projectId: typeof args.projectId === "string" ? args.projectId : undefined,
-            scriptPath: path.resolve(String(args.scriptPath ?? "")),
-            outDir,
-            frames: Array.isArray(args.frames)
-              ? args.frames.filter((n): n is number => typeof n === "number")
-              : undefined,
-            width: typeof args.width === "number" ? args.width : 1920,
-            height: typeof args.height === "number" ? args.height : 1080,
-            samples: typeof args.samples === "number" ? args.samples : undefined,
-            engine: args.engine === "CYCLES" || args.engine === "EEVEE" ? args.engine : undefined,
-            device:
-              args.device === "auto" || args.device === "gpu" || args.device === "cpu"
-                ? args.device
-                : "auto",
-            hdriPath,
-            transparent: args.transparent === true,
-            bloom: args.bloom === true,
-            cameras:
-              rawCameras === "all"
-                ? "all"
-                : Array.isArray(rawCameras)
-                  ? rawCameras.filter((c): c is string => typeof c === "string")
+                projectDir: resolveOptionalProjectDir(args),
+                projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+                scriptPath: path.resolve(String(args.scriptPath ?? "")),
+                outDir,
+                frames: Array.isArray(args.frames)
+                  ? args.frames.filter((n): n is number => typeof n === "number")
                   : undefined,
-            clayPass: rawClayPass === true,
-            exportGlbPath:
-              typeof rawExportGlb === "string" && rawExportGlb.trim()
-                ? path.resolve(rawExportGlb)
-                : undefined,
-            saveBlendPath:
-              typeof rawSaveBlend === "string" && rawSaveBlend.trim()
-                ? path.resolve(rawSaveBlend)
-                : undefined,
-          });
-          return {
-            data: rendered,
-            inlineImages:
-              args.returnImage !== false && rendered.renderedFrames[0]
-                ? [{ path: rendered.renderedFrames[0], mimeType: "image/png" }]
-                : undefined,
-          };
+                width: typeof args.width === "number" ? args.width : 1920,
+                height: typeof args.height === "number" ? args.height : 1080,
+                samples: typeof args.samples === "number" ? args.samples : undefined,
+                engine:
+                  args.engine === "CYCLES" || args.engine === "EEVEE" ? args.engine : undefined,
+                device:
+                  args.device === "auto" || args.device === "gpu" || args.device === "cpu"
+                    ? args.device
+                    : "auto",
+                hdriPath,
+                transparent: args.transparent === true,
+                bloom: args.bloom === true,
+                cameras:
+                  rawCameras === "all"
+                    ? "all"
+                    : Array.isArray(rawCameras)
+                      ? rawCameras.filter((c): c is string => typeof c === "string")
+                      : undefined,
+                clayPass: rawClayPass === true,
+                exportGlbPath:
+                  typeof rawExportGlb === "string" && rawExportGlb.trim()
+                    ? path.resolve(rawExportGlb)
+                    : undefined,
+                exportParityPath: stringOption(rOpts.exportParityPath ?? args.exportParityPath),
+                glbImageFormat: glbImageFormatOption(rOpts.glbImageFormat ?? args.glbImageFormat),
+                glbImageQuality: numberOption(rOpts.glbImageQuality ?? args.glbImageQuality),
+                resume: booleanOption(rOpts.resume ?? args.resume),
+                signal,
+                saveBlendPath:
+                  typeof rawSaveBlend === "string" && rawSaveBlend.trim()
+                    ? path.resolve(rawSaveBlend)
+                    : undefined,
+              });
+              return {
+                ok: rendered.ok,
+                error: rendered.error,
+                outputFilePath: rendered.renderedFrames[0],
+                data: rendered,
+                inlineImages:
+                  args.returnImage !== false && rendered.renderedFrames[0]
+                    ? [{ path: rendered.renderedFrames[0], mimeType: "image/png" }]
+                    : undefined,
+              };
+            },
+            "blender-3d",
+          );
+        }
+        if (action === "render_sequence") {
+          return runRoleAction(
+            args,
+            "render_sequence",
+            async (signal) => {
+              const rOpts = readOptionBag(args, "renderOptions");
+              const outDir = resolveModelingOutputDir(
+                "render_studio_still(render_sequence)",
+                args,
+                "renders",
+              );
+              const engine = rOpts.engine ?? args.engine;
+              const device = rOpts.device ?? args.device;
+              const hdriId = stringOption(rOpts.hdriId ?? args.hdriId);
+              const rendered = await renderSequenceViaDriver({
+                repoRoot,
+                projectDir: resolveOptionalProjectDir(args),
+                projectId: stringOption(args.projectId),
+                scriptPath: stringOption(rOpts.scriptPath ?? args.scriptPath),
+                blendPath: stringOption(rOpts.blendPath ?? args.blendPath),
+                outDir,
+                frameStart: numberOption(rOpts.frameStart ?? args.frameStart),
+                frameEnd: numberOption(rOpts.frameEnd ?? args.frameEnd),
+                step: numberOption(rOpts.step ?? args.step),
+                width: numberOption(rOpts.width ?? args.width),
+                height: numberOption(rOpts.height ?? args.height),
+                samples: numberOption(rOpts.samples ?? args.samples),
+                engine: engine === "CYCLES" || engine === "EEVEE" ? engine : undefined,
+                device:
+                  device === "auto" || device === "gpu" || device === "cpu" ? device : undefined,
+                adaptiveThreshold: numberOption(rOpts.adaptiveThreshold ?? args.adaptiveThreshold),
+                maxBounces: numberOption(rOpts.maxBounces ?? args.maxBounces),
+                persistentData: booleanOption(rOpts.persistentData ?? args.persistentData),
+                resume: booleanOption(rOpts.resume ?? args.resume),
+                hdriPath: hdriId
+                  ? resolveModelingPresetFile(
+                      repoRoot,
+                      "hdri",
+                      findModelingPreset(repoRoot, "hdri", hdriId),
+                    )
+                  : undefined,
+                transparent: booleanOption(rOpts.transparent ?? args.transparent),
+                bloom: booleanOption(rOpts.bloom ?? args.bloom),
+                encodeMp4Path: stringOption(rOpts.encodeMp4Path ?? args.encodeMp4Path),
+                fps: numberOption(rOpts.fps ?? args.fps),
+                crf: numberOption(rOpts.crf ?? args.crf),
+                timeoutMs: numberOption(rOpts.timeoutMs ?? args.timeoutMs),
+                signal,
+              });
+              const previewFrame = rendered.renderedFrames[0] ?? rendered.skippedFrames[0];
+              return {
+                ok: rendered.ok,
+                error: rendered.error,
+                outputFilePath: rendered.encodedMp4Path ?? previewFrame,
+                data: rendered,
+                inlineImages:
+                  args.returnImage !== false && previewFrame
+                    ? [{ path: previewFrame, mimeType: "image/png" }]
+                    : undefined,
+              };
+            },
+            "blender-3d",
+          );
         }
         if (action === "turntable") {
           const outDir = resolveModelingOutputDir(
@@ -1949,6 +2473,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "convert") {
+          const rOpts = readOptionBag(args, "renderOptions");
           const outDir = resolveModelingOutputDir("render_studio_still(convert)", args, "outputs");
           const inputPath = path.resolve(String(args.inputGlbPath ?? ""));
           const outFilename =
@@ -1963,6 +2488,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             projectDir: resolveOptionalProjectDir(args),
             center: args.center === true,
             draco: args.draco === true,
+            glbImageFormat: glbImageFormatOption(rOpts.glbImageFormat ?? args.glbImageFormat),
+            glbImageQuality: numberOption(rOpts.glbImageQuality ?? args.glbImageQuality),
           });
           return { data: converted };
         }
@@ -2203,6 +2730,36 @@ export function createModelingHandlers(options: ModelingServerOptions) {
 
       modeling_project: async (args) => {
         const action = String(args.action ?? "status");
+        if (action === "role_job_list") {
+          const jobs = asyncJobManager.listJobs({
+            projectId: stringOption(args.projectId),
+            batchId: stringOption(args.batchId),
+            limit: 50,
+          });
+          return { data: { count: jobs.length, jobs } };
+        }
+        if (action === "role_job_status") {
+          const jobId = String(args.jobId ?? "");
+          if (!jobId) throw new Error("role_job_status requires jobId");
+          const job = asyncJobManager.getJob(jobId);
+          if (!job) throw new Error(`Unknown worker job ${jobId}`);
+          return { data: job };
+        }
+        if (action === "role_job_wait") {
+          const jobId = stringOption(args.jobId);
+          const batchId = stringOption(args.batchId);
+          if (!jobId && !batchId) throw new Error("role_job_wait requires jobId or batchId");
+          const ids = jobId
+            ? [jobId]
+            : asyncJobManager.listJobs({ batchId }).map((job) => job.jobId);
+          if (!ids.length) throw new Error(`Unknown worker job batch ${batchId}`);
+          return {
+            data: await asyncJobManager.waitForJobs(ids, numberOption(args.timeoutMs) ?? 25_000),
+          };
+        }
+        if (action === "role_job_cancel") {
+          return { data: asyncJobManager.cancelJob(String(args.jobId ?? "")) };
+        }
         if (action === "clear_cache") {
           return {
             data: clearModelingCache(dataRoot, {
@@ -2367,7 +2924,9 @@ export function createModelingHandlers(options: ModelingServerOptions) {
     configPath,
     store,
     adapter,
+    asyncJobManager,
     handlers,
+    loadModelingResourceCards,
     close: () => store.close(),
   };
 }
@@ -2375,11 +2934,20 @@ export function createModelingHandlers(options: ModelingServerOptions) {
 const MODELING_TOOL_DEFINITIONS = [
   {
     name: "modeling_env",
-    description: "Inspect, list/switch role models, or configure modeling plugins.",
+    description: "Plugins, resource cards, and role models.",
     inputSchema: z.object({
       action: z
-        .enum(["info", "registry", "preflight", "configure", "list_models", "switch_model"])
+        .enum([
+          "info",
+          "registry",
+          "preflight",
+          "configure",
+          "list_models",
+          "switch_model",
+          "describe_resource",
+        ])
         .default("info"),
+      resourceId: z.string().optional(),
       config: z.record(z.string(), z.unknown()).optional(),
       target: z.enum(["auto", "local", "base"]).optional(),
       approveEnable: z.boolean().optional(),
@@ -2402,7 +2970,7 @@ const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "modeling_catalog",
-    description: "Search modeling presets or read modeling skills.",
+    description: "Find presets and skills.",
     inputSchema: z.object({
       action: z.enum(["search", "list_skills", "read_skill"]).default("search"),
       source: z.enum(["models", "materials", "hdri", "blender-rigs"]).optional(),
@@ -2415,33 +2983,36 @@ const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "modeling_ideation",
-    description: "Manage 3D proposals or dispatch platform Director.",
-    inputSchema: z.object({
-      action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
-      projectId: z.string().optional(),
-      projectDir: z.string().optional(),
-      bundleId: z.string().optional(),
-      title: z.string().optional(),
-      bundle: z.record(z.string(), z.unknown()).optional(),
-      selectedProposalId: z.string().optional(),
-      notes: z.string().optional(),
-      directorMode: DirectorModeSchema.optional(),
-      brief: z.string().optional(),
-      userStyleNotes: z.string().optional(),
-      attachments: z.array(z.string()).optional(),
-      entryMode: z.enum(["ideation_then_refine", "direct_refine"]).optional(),
-      executorId: z.string().optional(),
-      model: z.string().optional(),
-      effort: z.string().optional(),
-      skills: z.array(z.string()).optional(),
-      styleSkills: z.array(z.string()).optional(),
-      autoMatchStyles: z.boolean().optional(),
-      dryRun: z.boolean().optional(),
-    }),
+    description: "3D proposals and Director.",
+    inputSchema: z
+      .object({
+        action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
+        projectId: z.string().optional(),
+        projectDir: z.string().optional(),
+        bundleId: z.string().optional(),
+        title: z.string().optional(),
+        bundle: z.record(z.string(), z.unknown()).optional(),
+        selectedProposalId: z.string().optional(),
+        notes: z.string().optional(),
+        directorMode: DirectorModeSchema.optional(),
+        brief: z.string().optional(),
+        userStyleNotes: z.string().optional(),
+        attachments: z.array(z.string()).optional(),
+        entryMode: z.enum(["ideation_then_refine", "direct_refine"]).optional(),
+        executorId: z.string().optional(),
+        model: z.string().optional(),
+        effort: z.string().optional(),
+        skills: z.array(z.string()).optional(),
+        styleSkills: z.array(z.string()).optional(),
+        autoMatchStyles: z.boolean().optional(),
+        dryRun: z.boolean().optional(),
+        async: z.boolean().optional(),
+      })
+      .passthrough(),
   },
   {
     name: "modeling_prompt",
-    description: "Evaluate, compile, expand, save, or list 3D prompt specs.",
+    description: "Manage prompt specs.",
     inputSchema: z.object({
       action: z
         .enum(["evaluate", "compile", "expand_contract", "save", "get", "list"])
@@ -2450,6 +3021,7 @@ const MODELING_TOOL_DEFINITIONS = [
       projectDir: z.string().optional(),
       specId: z.string().optional(),
       title: z.string().optional(),
+      refinedSpecPath: z.string().optional(),
       spec: z.record(z.string(), z.unknown()).optional(),
       brief: z.record(z.string(), z.unknown()).optional(),
       bible: z.record(z.string(), z.unknown()).optional(),
@@ -2457,7 +3029,7 @@ const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "generate_glb",
-    description: "Generate and verify a GLB 2.0 model via preset, Blender, or Sculta.",
+    description: "Build GLB models.",
     inputSchema: z.object({
       presetModelId: z.string().optional(),
       materialId: z.string().optional(),
@@ -2474,26 +3046,29 @@ const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "sculta_session",
-    description: "Invoke sculta-mcp or author Sculta recipes via author_batch.",
-    inputSchema: z.object({
-      action: z
-        .enum(["list_tools", "eval", "inspect", "export", "tx", "author_batch"])
-        .default("list_tools"),
-      arguments: z.record(z.string(), z.unknown()).optional(),
-      tasks: z.array(z.record(z.string(), z.unknown())).optional(),
-      allocationSet: z.array(z.record(z.string(), z.unknown())).optional(),
-      maxConcurrency: z.number().int().positive().optional(),
-      styleSkills: z.array(z.string()).optional(),
-      dryRun: z.boolean().optional(),
-      stageOnDryRun: z.boolean().optional(),
-      projectId: z.string().optional(),
-      projectDir: z.string().optional(),
-      outputDir: z.string().optional(),
-    }),
+    description: "Run or author Sculta recipes.",
+    inputSchema: z
+      .object({
+        action: z
+          .enum(["list_tools", "eval", "inspect", "export", "tx", "author_batch"])
+          .default("list_tools"),
+        arguments: z.record(z.string(), z.unknown()).optional(),
+        tasks: z.array(z.record(z.string(), z.unknown())).optional(),
+        allocationSet: z.array(z.record(z.string(), z.unknown())).optional(),
+        maxConcurrency: z.number().int().positive().optional(),
+        styleSkills: z.array(z.string()).optional(),
+        dryRun: z.boolean().optional(),
+        async: z.boolean().optional(),
+        stageOnDryRun: z.boolean().optional(),
+        projectId: z.string().optional(),
+        projectDir: z.string().optional(),
+        outputDir: z.string().optional(),
+      })
+      .passthrough(),
   },
   {
     name: "apply_material",
-    description: "Embed catalog PBR maps into a GLB (defaults to 'Body' material before fallback).",
+    description: "Embed PBR maps in GLB.",
     inputSchema: z.object({
       inputGlbPath: z.string().optional(),
       screenImagePath: z.string().optional(),
@@ -2509,142 +3084,150 @@ const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "inspect_glb",
-    description: "Inspect GLB, verify scripts, preview sheets, QC, or visual review.",
-    inputSchema: z.object({
-      action: z
-        .enum([
-          "glb",
-          "info",
-          "mesh_budget",
-          "sculta_verify",
-          "verify_blender_script",
-          "verify_html_webgl",
-          "preview_sheet",
-          "verify_preview_receipt",
-          "qc",
-          "show_qc",
-          "visual_review",
-          "submit_review",
-        ])
-        .optional(),
-      glbPath: z.string().optional(),
-      inputGlbPath: z.string().optional(),
-      blueprintSvgPath: z.string().optional(),
-      scriptPath: z.string().optional(),
-      scriptCode: z.string().optional(),
-      htmlPath: z.string().optional(),
-      htmlOptions: z.record(z.string(), z.unknown()).optional(),
-      review: z.record(z.string(), z.unknown()).optional(),
-      framePaths: z.array(z.string()).optional(),
-      referenceImagePaths: z.array(z.string()).optional(),
-      frameKinds: z.record(z.string(), z.string()).optional(),
-      round: z.number().int().positive().optional(),
-      previousIssues: z.array(z.string()).optional(),
-      skills: z.array(z.string()).optional(),
-      styleSkills: z.array(z.string()).optional(),
-      autoMatchStyles: z.boolean().optional(),
-      renderLogs: z.string().optional(),
-      contentHash: z.string().optional(),
-      polycountBudget: z.number().int().positive().optional(),
-      maxTextureDimensionBudget: z.number().int().positive().optional(),
-      requireUv: z.boolean().optional(),
-      requireTextures: z.boolean().optional(),
-      requireBlueprintSvg: z.boolean().optional(),
-      composeContactSheet: z.boolean().optional(),
-      compiledSpecPath: z.string().optional(),
-      requireQcPass: z.boolean().optional(),
-      evidence: z.record(z.string(), z.unknown()).optional(),
-      brief: z.string().optional(),
-      styleFidelityChecks: z.array(z.string()).optional(),
-      qcPassed: z.boolean().optional(),
-      executorId: z.string().optional(),
-      model: z.string().optional(),
-      effort: z.string().optional(),
-      dryRun: z.boolean().optional(),
-      smokeRender: z.boolean().optional(),
-      frames: z.array(z.number().int().positive()).optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      samples: z.number().int().positive().optional(),
-      engine: z.enum(["EEVEE", "CYCLES"]).optional(),
-      device: z.enum(["auto", "gpu", "cpu"]).optional(),
-      projectId: z.string().optional(),
-      projectDir: z.string().optional(),
-      outputDir: z.string().optional(),
-      outputFilename: z.string().optional(),
-      returnImage: z.boolean().optional(),
-    }),
+    description: "Inspect, verify, and review.",
+    inputSchema: z
+      .object({
+        action: z
+          .enum([
+            "glb",
+            "info",
+            "mesh_budget",
+            "sculta_verify",
+            "verify_blender_script",
+            "verify_html_webgl",
+            "preview_sheet",
+            "verify_preview_receipt",
+            "qc",
+            "show_qc",
+            "visual_review",
+            "submit_review",
+          ])
+          .optional(),
+        glbPath: z.string().optional(),
+        inputGlbPath: z.string().optional(),
+        blueprintSvgPath: z.string().optional(),
+        scriptPath: z.string().optional(),
+        scriptCode: z.string().optional(),
+        htmlPath: z.string().optional(),
+        htmlOptions: z.record(z.string(), z.unknown()).optional(),
+        qcOptions: z.record(z.string(), z.unknown()).optional(),
+        review: z.record(z.string(), z.unknown()).optional(),
+        framePaths: z.array(z.string()).optional(),
+        referenceImagePaths: z.array(z.string()).optional(),
+        frameKinds: z.record(z.string(), z.string()).optional(),
+        round: z.number().int().positive().optional(),
+        previousIssues: z.array(z.string()).optional(),
+        skills: z.array(z.string()).optional(),
+        styleSkills: z.array(z.string()).optional(),
+        autoMatchStyles: z.boolean().optional(),
+        renderLogs: z.string().optional(),
+        contentHash: z.string().optional(),
+        polycountBudget: z.number().int().positive().optional(),
+        maxTextureDimensionBudget: z.number().int().positive().optional(),
+        requireUv: z.boolean().optional(),
+        requireTextures: z.boolean().optional(),
+        requireBlueprintSvg: z.boolean().optional(),
+        composeContactSheet: z.boolean().optional(),
+        compiledSpecPath: z.string().optional(),
+        requireQcPass: z.boolean().optional(),
+        evidence: z.record(z.string(), z.unknown()).optional(),
+        brief: z.string().optional(),
+        styleFidelityChecks: z.array(z.string()).optional(),
+        qcPassed: z.boolean().optional(),
+        executorId: z.string().optional(),
+        model: z.string().optional(),
+        effort: z.string().optional(),
+        dryRun: z.boolean().optional(),
+        async: z.boolean().optional(),
+        smokeRender: z.boolean().optional(),
+        frames: z.array(z.number().int().positive()).optional(),
+        width: z.number().int().positive().optional(),
+        height: z.number().int().positive().optional(),
+        samples: z.number().int().positive().optional(),
+        engine: z.enum(["EEVEE", "CYCLES"]).optional(),
+        device: z.enum(["auto", "gpu", "cpu"]).optional(),
+        projectId: z.string().optional(),
+        projectDir: z.string().optional(),
+        outputDir: z.string().optional(),
+        outputFilename: z.string().optional(),
+        returnImage: z.boolean().optional(),
+      })
+      .passthrough(),
   },
   {
     name: "render_studio_still",
-    description: "Render Blender stills/scenes/turntables, convert GLB, or run scene workers.",
-    inputSchema: z.object({
-      action: z
-        .enum([
-          "still",
-          "author_scene",
-          "author_batch",
-          "author_html_showcase",
-          "build_html_showcase",
-          "render_scene",
-          "turntable",
-          "convert",
-          "render_batch",
-        ])
-        .optional(),
-      inputGlbPath: z.string().optional(),
-      showcaseOptions: z.record(z.string(), z.unknown()).optional(),
-      renderOptions: z.record(z.string(), z.unknown()).optional(),
-      screenImagePath: z.string().optional(),
-      presetModelId: z.string().optional(),
-      scriptPath: z.string().optional(),
-      sceneId: z.string().optional(),
-      brief: z.string().optional(),
-      taskBrief: z.string().optional(),
-      common3dPath: z.string().optional(),
-      storyboardSnapshotPath: z.string().optional(),
-      compiledSpecPath: z.string().optional(),
-      skills: z.array(z.string()).optional(),
-      styleSkills: z.array(z.string()).optional(),
-      autoMatchStyles: z.boolean().optional(),
-      attachments: z.array(z.string()).optional(),
-      tasks: z.array(z.record(z.string(), z.unknown())).optional(),
-      allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
-      maxConcurrency: z.number().int().positive().optional(),
-      batchDir: z.string().optional(),
-      resumeFromBatchDir: z.string().optional(),
-      retryFailedOnly: z.boolean().optional(),
-      center: z.boolean().optional(),
-      draco: z.boolean().optional(),
-      turntableFrames: z.number().int().positive().optional(),
-      executorId: z.string().optional(),
-      model: z.string().optional(),
-      effort: z.string().optional(),
-      smokeRender: z.boolean().optional(),
-      dryRun: z.boolean().optional(),
-      frames: z.array(z.number().int().positive()).optional(),
-      engine: z.enum(["EEVEE", "CYCLES"]).optional(),
-      device: z.enum(["auto", "gpu", "cpu"]).optional(),
-      bloom: z.boolean().optional(),
-      hdriId: z.string().optional(),
-      transparent: z.boolean().optional(),
-      productStudio: z.boolean().optional(),
-      placement: z.enum(["center", "right", "left", "lower"]).optional(),
-      azimuth: z.number().optional(),
-      elevation: z.number().optional(),
-      width: z.number().int().positive().optional(),
-      height: z.number().int().positive().optional(),
-      samples: z.number().int().positive().optional(),
-      projectId: z.string().optional(),
-      projectDir: z.string().optional(),
-      outputDir: z.string().optional(),
-      outputFilename: z.string().optional(),
-      returnImage: z.boolean().optional(),
-    }),
+    description: "Author and render scenes.",
+    inputSchema: z
+      .object({
+        action: z
+          .enum([
+            "still",
+            "author_scene",
+            "author_batch",
+            "author_html_showcase",
+            "build_html_showcase",
+            "render_scene",
+            "render_sequence",
+            "turntable",
+            "convert",
+            "render_batch",
+          ])
+          .optional(),
+        inputGlbPath: z.string().optional(),
+        showcaseOptions: z.record(z.string(), z.unknown()).optional(),
+        renderOptions: z.record(z.string(), z.unknown()).optional(),
+        screenImagePath: z.string().optional(),
+        presetModelId: z.string().optional(),
+        scriptPath: z.string().optional(),
+        sceneId: z.string().optional(),
+        brief: z.string().optional(),
+        taskBrief: z.string().optional(),
+        common3dPath: z.string().optional(),
+        storyboardSnapshotPath: z.string().optional(),
+        compiledSpecPath: z.string().optional(),
+        skills: z.array(z.string()).optional(),
+        styleSkills: z.array(z.string()).optional(),
+        autoMatchStyles: z.boolean().optional(),
+        attachments: z.array(z.string()).optional(),
+        tasks: z.array(z.record(z.string(), z.unknown())).optional(),
+        allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+        maxConcurrency: z.number().int().positive().optional(),
+        batchDir: z.string().optional(),
+        resumeFromBatchDir: z.string().optional(),
+        retryFailedOnly: z.boolean().optional(),
+        center: z.boolean().optional(),
+        draco: z.boolean().optional(),
+        turntableFrames: z.number().int().positive().optional(),
+        executorId: z.string().optional(),
+        model: z.string().optional(),
+        effort: z.string().optional(),
+        smokeRender: z.boolean().optional(),
+        dryRun: z.boolean().optional(),
+        async: z.boolean().optional(),
+        frames: z.array(z.number().int().positive()).optional(),
+        engine: z.enum(["EEVEE", "CYCLES"]).optional(),
+        device: z.enum(["auto", "gpu", "cpu"]).optional(),
+        bloom: z.boolean().optional(),
+        hdriId: z.string().optional(),
+        transparent: z.boolean().optional(),
+        productStudio: z.boolean().optional(),
+        placement: z.enum(["center", "right", "left", "lower"]).optional(),
+        azimuth: z.number().optional(),
+        elevation: z.number().optional(),
+        width: z.number().int().positive().optional(),
+        height: z.number().int().positive().optional(),
+        samples: z.number().int().positive().optional(),
+        projectId: z.string().optional(),
+        projectDir: z.string().optional(),
+        outputDir: z.string().optional(),
+        outputFilename: z.string().optional(),
+        returnImage: z.boolean().optional(),
+      })
+      .passthrough(),
   },
   {
     name: "handoff_bundle",
-    description: "Export or import a verified agentforge.handoff.v1 3D bundle.",
+    description: "Exchange 3D handoff bundles.",
     inputSchema: z.object({
       action: z.enum(["export", "import"]).default("export"),
       glbPath: z.string().optional(),
@@ -2666,7 +3249,7 @@ const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "modeling_project",
-    description: "Manage modeling project status, jobs, reports, and safe cleanup.",
+    description: "Projects, jobs, reports, cleanup.",
     inputSchema: z.object({
       action: z
         .enum([
@@ -2675,6 +3258,10 @@ const MODELING_TOOL_DEFINITIONS = [
           "job_list",
           "job_status",
           "job_cancel",
+          "role_job_list",
+          "role_job_status",
+          "role_job_wait",
+          "role_job_cancel",
           "approve_draft",
           "build_report",
           "show_report",
@@ -2685,6 +3272,8 @@ const MODELING_TOOL_DEFINITIONS = [
       projectId: z.string().optional(),
       projectDir: z.string().optional(),
       jobId: z.string().optional(),
+      batchId: z.string().optional(),
+      timeoutMs: z.number().int().positive().optional(),
       sceneId: z.string().optional(),
       track: ModelingJobTrackSchema.optional(),
       stage: ModelingJobStageSchema.optional(),
@@ -2739,6 +3328,24 @@ export function createModelingMcpServer(options: ModelingServerOptions) {
   const toolSpecs = createModelingToolSpecs(ctx);
   bindDomainToolsToMcpServer(server, toolSpecs);
 
+  server.registerResource(
+    "modeling-resource-cards",
+    "videocreator://resource-cards",
+    { mimeType: "application/json" },
+    (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(
+            { schemaVersion: 1, domain: "modeling", cards: ctx.loadModelingResourceCards() },
+            null,
+            2,
+          ),
+        },
+      ],
+    }),
+  );
   server.registerResource(
     "modeling-skills",
     "videocreator://skills",

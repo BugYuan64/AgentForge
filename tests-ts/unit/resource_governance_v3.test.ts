@@ -34,6 +34,7 @@ import {
   PlatformConfigContext,
   ResourceDisabledError,
 } from "../../platform/config/runtimeContext.js";
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
 
 const REPO_ROOT = process.cwd();
 const tempDirs: string[] = [];
@@ -52,7 +53,7 @@ afterEach(() => {
   }
 });
 
-describe("Domain-first v3 plugin registry governance", () => {
+describe("Resource registry governance and legacy config migration", () => {
   it("migrates legacy v2 configs losslessly into functional domain pools with zero protocol-only mcps bucket", () => {
     const legacyV2 = {
       schemaVersion: 2,
@@ -198,20 +199,24 @@ describe("Domain-first v3 plugin registry governance", () => {
     expect(enabledMcps.map((m) => m.id).sort()).toEqual(["playwright-mcp", "sculta-mcp"]);
   });
 
-  it("loads the repository v3 config cleanly with four independent imageProviders and no mcps pool", () => {
+  it("loads the canonical v5 config with five independent image providers", () => {
     const baseRaw = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     ) as Record<string, unknown>;
-    expect(baseRaw.schemaVersion).toBe(4);
+    expect(baseRaw.schemaVersion).toBe(5);
     expect(baseRaw.mcps).toBeUndefined();
     expect(baseRaw.diffusionProviders).toBeUndefined();
     expect(baseRaw.tools).toBeUndefined();
 
     const tmpCfgRoot = makeTempDir();
-    const isolatedCfg = path.join(tmpCfgRoot, "agentforge.plugins.json");
-    fs.copyFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), isolatedCfg);
-    const snapshot = loadOrCreatePluginRegistry(tmpCfgRoot, isolatedCfg, { skipProbes: true });
-    expect(snapshot.config.schemaVersion).toBe(4);
+    const isolatedCfg = path.join(tmpCfgRoot, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(isolatedCfg), { recursive: true });
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"),
+      isolatedCfg,
+    );
+    const snapshot = loadOrCreatePluginRegistry(tmpCfgRoot, undefined, { skipProbes: true });
+    expect(snapshot.configPath).toBe(isolatedCfg);
     expect(snapshot.config.imageProviders.map((p) => p.id)).toEqual([
       "external-brain-image-gen",
       "agy-image",
@@ -244,9 +249,13 @@ describe("Domain-first v3 plugin registry governance", () => {
   it("enforces Option B approval lock on all enabled toggles and writes registry-audit.jsonl when approved", () => {
     const root = makeTempDir();
     const auditRoot = path.join(root, "data");
-    const configPath = path.join(root, "agentforge.plugins.json");
+    const configPath = path.join(root, "agentforge.resources.json");
     const initial = buildDefaultPluginRegistry(REPO_ROOT);
-    fs.writeFileSync(configPath, JSON.stringify(initial, null, 2), "utf8");
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify(pluginRegistryToUnifiedResources(initial), null, 2),
+      "utf8",
+    );
 
     // 1. Non-enabled metadata update succeeds without userApprovedEnableToggle.
     const metaPatch = patchPluginRegistry(root, configPath, {
@@ -373,7 +382,7 @@ describe("Domain-first v3 plugin registry governance", () => {
   it("closes runtime bypasses across PlatformConfigContext, skills, workers, preflight, and imageProviders", async () => {
     const root = makeTempDir();
     const dataRoot = path.join(root, "data");
-    const configPath = path.join(root, "agentforge.plugins.json");
+    const configPath = path.join(root, "agentforge.resources.json");
     const base = buildDefaultPluginRegistry(REPO_ROOT);
 
     // Disable blender-3d, chromium, product-promo skill, codex-image, comfyui-mcp, and codex-cli executor.
@@ -394,7 +403,11 @@ describe("Domain-first v3 plugin registry governance", () => {
       ...cfg.workers.executors["deterministic-local"]!,
       enabled: false,
     };
-    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), "utf8");
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify(pluginRegistryToUnifiedResources(cfg), null, 2),
+      "utf8",
+    );
 
     // Bypass #1: PlatformConfigContext refuses disabled tools instead of falling back to PATH / Chrome.
     const ctx = new PlatformConfigContext();

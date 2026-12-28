@@ -11,7 +11,6 @@ import "../domains/modeling/src/roleProfiles.js";
 import "../domains/game/src/drivers/index.js";
 import "../domains/game/src/resourceSubscription.js";
 import "../domains/game/src/roleProfiles.js";
-import fs from "node:fs";
 import path from "node:path";
 import {
   createDefaultGameEngineRegistry,
@@ -60,12 +59,7 @@ import {
   defaultVideoGenProviderRegistry,
   type VideoGenProviderRegistry,
 } from "../domains/video/src/video-diffusion/videoGenRegistry.js";
-import {
-  loadRootPluginRegistry,
-  mergePluginRegistryConfigs,
-  resolveLocalOverridePath,
-  validatePluginRegistryConfig,
-} from "../platform/config/index.js";
+import { loadRootPluginRegistry } from "../platform/config/index.js";
 import { isToolDisabled, ResourceDisabledError } from "../platform/config/runtimeContext.js";
 import type {
   ControlGateOption,
@@ -75,8 +69,6 @@ import type {
   WorkflowNodeDefinition,
 } from "../platform/contracts/index.js";
 import {
-  DOMAIN_TOOL_POOLS,
-  type DomainToolPoolKey,
   type PluginRegistryConfig,
   PluginRegistryConfigSchema,
 } from "../platform/contracts/index.js";
@@ -112,24 +104,11 @@ export * from "../domains/video/src/video-diffusion/videoGenProviders.js";
 export * from "../domains/video/src/video-diffusion/videoGenRegistry.js";
 
 function readPluginConfigReadOnly(repoRoot: string): PluginRegistryConfig {
-  const basePath = path.join(repoRoot, "agentforge.plugins.json");
-  if (fs.existsSync(basePath)) {
-    return loadRootPluginRegistry(repoRoot, {
-      configPath: basePath,
-      hydrateContext: false,
-    }).config;
-  }
-  const localPath = resolveLocalOverridePath(basePath);
-  const base = PluginRegistryConfigSchema.parse({ schemaVersion: 3, mode: "headless_pluggable" });
-  if (fs.existsSync(localPath)) {
-    const raw = JSON.parse(fs.readFileSync(localPath, "utf8").replace(/^\uFEFF/, ""));
-    return mergePluginRegistryConfigs(base, raw);
-  }
-  return validatePluginRegistryConfig(base);
-}
-
-function _isDomainToolPoolKey(key: string): key is DomainToolPoolKey {
-  return (DOMAIN_TOOL_POOLS as readonly string[]).includes(key);
+  return loadRootPluginRegistry(repoRoot, {
+    configPath: "resources/registry/agentforge.resources.json",
+    defaultConfig: () => PluginRegistryConfigSchema.parse({}),
+    hydrateContext: false,
+  }).config;
 }
 
 export function createDefaultPlatformRuntime(options: {

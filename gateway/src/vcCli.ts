@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 const DOMAIN_CLI_ENTRIES: Record<string, string> = {
   image: "domains/image/src/cli.ts",
   video: "domains/video/src/cli.ts",
-  media: "domains/video/src/cli.ts",
   modeling: "domains/modeling/src/cli.ts",
   game: "domains/game/src/cli.ts",
   control: "adapters/controlToolCli.ts",
@@ -26,7 +25,6 @@ function main() {
           usage:
             "npm run vc -- <domain> <tool> [--help | --json '{...}' | --file args.json | --file -] [--project-dir <user-dir>] [--data-root <dir>]",
           domains: CANONICAL_DOMAINS,
-          aliases: { media: "video" },
           examples: [
             "npm run vc -- video media_env --help",
             'npm run vc -- image image_catalog --json \'{"action":"list_skills"}\'',
@@ -48,7 +46,7 @@ function main() {
       `${JSON.stringify({
         ok: false,
         code: "invalid_domain",
-        error: `Unknown domain '${rawDomain}'. Available: ${CANONICAL_DOMAINS.join(", ")} (alias: media -> video).`,
+        error: `Unknown domain '${rawDomain}'. Available: ${CANONICAL_DOMAINS.join(", ")}.`,
       })}\n`,
     );
     process.exit(1);

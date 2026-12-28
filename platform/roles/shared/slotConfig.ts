@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import { resolveLocalPluginOverridePath } from "../../config/registryCore.js";
 import {
@@ -7,6 +6,7 @@ import {
   type PluginSaveTarget,
   prefersTopLevelRoles,
   resolveRegistryRoleBinding,
+  resolveRootPluginConfigPath,
   saveRootPluginRegistry,
   setRegistryRoleBinding,
 } from "../../config/registryKernel.js";
@@ -303,7 +303,7 @@ interface ExpertRegistryPair {
 }
 
 function loadExpertRegistryPair(repoRoot: string, configPath?: string): ExpertRegistryPair {
-  const filename = path.resolve(repoRoot, configPath ?? "agentforge.plugins.json");
+  const filename = resolveRootPluginConfigPath(repoRoot, configPath);
   const localPath = resolveLocalPluginOverridePath(filename);
   const base = readExpertRegistry(filename, configPath === undefined);
   const local = localPath === filename ? undefined : readExpertRegistry(localPath, true);
@@ -313,7 +313,10 @@ function loadExpertRegistryPair(repoRoot: string, configPath?: string): ExpertRe
     local?.data.schemaVersion === 5 ||
     (base && PluginRegistryConfigSchema.safeParse(base.raw).success)
   ) {
-    const config = loadRootPluginRegistry(repoRoot, { configPath, hydrateContext: false }).config;
+    const config = loadRootPluginRegistry(repoRoot, {
+      configPath: filename,
+      hydrateContext: false,
+    }).config;
     return { filename, base: normalizeExpertRegistry(config), local: empty };
   }
   const baseVersion = base?.data.schemaVersion;

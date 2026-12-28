@@ -57,12 +57,12 @@ import {
   defaultVisualReviewerRolePort,
 } from "../roles/index.js";
 import {
-  collectWorkerSlotIds,
   listRoleModelCatalog,
   loadPlatformExpertSlotConfig,
   loadPlatformRoleSlotConfig,
   switchRoleModel,
-} from "../workers/index.js";
+} from "../roles/shared/index.js";
+import { collectWorkerSlotIds } from "../roles/worker/index.js";
 import { buildMcpErrorResult } from "./errorEnvelope.js";
 import { PLATFORM_CONTROL_TOOLS, type PlatformControlToolName } from "./policy.js";
 
@@ -250,8 +250,7 @@ export function registerPlatformControlTools(
               !workspaceKind ||
               node.domain === workspaceKind ||
               node.domain === "cross_domain" ||
-              ((workspaceKind === "video" || workspaceKind === "media") &&
-                (node.domain === "image" || node.domain === "video")),
+              (workspaceKind === "video" && node.domain === "image"),
           ),
       }),
       budgets: {
@@ -733,12 +732,7 @@ export function registerPlatformControlTools(
             title: t.title,
             capability: t.capability,
             objective: t.objective,
-            workspaceKind:
-              t.workspaceKind === "modeling" || t.workspaceKind === "game"
-                ? t.workspaceKind
-                : t.workspaceKind === "media"
-                  ? ("video" as const)
-                  : ("custom" as const),
+            workspaceKind: t.workspaceKind ?? ("custom" as const),
             dependsOn: t.dependsOn,
             parameters: {
               ...t.parameters,

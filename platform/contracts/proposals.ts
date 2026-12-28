@@ -27,7 +27,7 @@ export const PlanDraftTaskSchema = z.object({
   title: z.string().trim().min(1).max(160),
   capability: z.string().trim().min(1).max(120),
   objective: z.string().trim().min(1).max(1200),
-  workspaceKind: z.enum(["media", "modeling", "game"]).optional(),
+  workspaceKind: z.enum(["video", "modeling", "game"]).optional(),
   dependsOn: z.array(z.string().trim().min(1).max(64)).max(24).default([]),
   skills: z.array(z.string().trim().min(1).max(64)).max(6).default([]),
   highMotionRisk: z.boolean().default(false),
@@ -93,7 +93,7 @@ export const PlanDraftSchema = z.object({
   title: z.string().trim().min(1).max(160),
   goal: z.string().trim().min(1).max(2400),
   domains: z
-    .array(z.enum(["media", "modeling", "game"]))
+    .array(z.enum(["video", "modeling", "game"]))
     .min(1)
     .max(3),
   sharedFoundation: z.array(z.string().trim().min(1).max(240)).max(16).default([]),
@@ -355,9 +355,9 @@ export function resetProposalRichnessAuditors(): void {
 }
 
 /**
- * Audits whether a Media (video and image) Phase-1 proposal bundle enriches every option across
+ * Audits whether a video or image Phase-1 proposal bundle enriches every option across
  * visualWorld, lookAndCraft, cinematography, audioDirection (video), and preserves any
- * userIntentAnchor constraints without truncating or altering user intent. Non-media domains may
+ * userIntentAnchor constraints without truncating or altering user intent. Other domains may
  * plug in custom auditors via `registerProposalRichnessAuditor`.
  */
 export function evaluateProposalBundleRichness(
@@ -468,7 +468,7 @@ export function evaluateProposalBundleRichness(
   );
   if (hasCoreMissing) {
     warnings.push(
-      "One or more media proposals lack structured visualWorld, lookAndCraft, cinematography, or preservedUserConstraints.",
+      "One or more proposals lack structured visualWorld, lookAndCraft, cinematography, or preservedUserConstraints.",
     );
   }
   return {

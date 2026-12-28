@@ -21,7 +21,7 @@ import {
   buildResourceCardSummary,
   type ResourceCardProbeSummary,
 } from "../../../../../platform/resources/resourceCard.js";
-import type { PersistedWorkerJobManager } from "../../../../../platform/workers/index.js";
+import type { PersistedWorkerJobManager } from "../../../../../platform/roles/shared/index.js";
 import {
   allImageProviders,
   DOMAIN_TOOL_POOLS,

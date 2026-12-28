@@ -17,8 +17,25 @@ import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriv
 
 export const MODELING_PREVIEW_RECEIPT_REL = "renders/stills/latest-verified-preview.json" as const;
 
+export interface PreviewVisualSignals {
+  lumaP10: number;
+  lumaP50: number;
+  lumaP90: number;
+  lumaDynamicRange: number;
+  meanSaturation: number;
+  nearNeutralPixelRatio: number;
+  warmChromaticRatio: number;
+  coolChromaticRatio: number;
+  upperBandEdgeEnergy: number;
+  midBandEdgeEnergy: number;
+  advisoryHints: string[];
+}
+
 export interface ModelingFrameMetrics {
   path: string;
+  decoded: boolean;
+  fileSha256?: string;
+  visualSignals?: PreviewVisualSignals;
   meanLuma: number;
   lumaStdDev: number;
   darkPixelRatio: number;
@@ -50,7 +67,7 @@ export const ModelingPreviewReceiptSchema = z.object({
   stripPath: z.string().optional(),
   stripSha256: z.string().optional(),
   framePaths: z.array(z.string()),
-  frameSha256s: z.record(z.string(), z.string()),
+  frameSha256s: z.record(z.string(), z.string()).default({}),
   passed: z.boolean(),
   warnings: z.array(z.string()).default([]),
   blockingIssues: z.array(z.string()).default([]),
@@ -69,6 +86,86 @@ function runFfmpegRaw(args: string[], maxBuffer = 8 * 1024 * 1024) {
   });
 }
 
+const SAMPLE_SIZE = 64;
+
+function bandEdgeEnergy(luma: Float64Array, startRow: number, endRow: number): number {
+  let sum = 0;
+  let edges = 0;
+  for (let row = startRow; row < endRow; row++) {
+    for (let col = 0; col < SAMPLE_SIZE; col++) {
+      const index = row * SAMPLE_SIZE + col;
+      const y = luma[index]!;
+      if (col + 1 < SAMPLE_SIZE) {
+        sum += Math.abs(y - luma[index + 1]!);
+        edges++;
+      }
+      if (row + 1 < endRow) {
+        sum += Math.abs(y - luma[index + SAMPLE_SIZE]!);
+        edges++;
+      }
+    }
+  }
+  return sum / (255 * edges);
+}
+
+function measureVisualSignals(rgb: Buffer, luma: Float64Array): PreviewVisualSignals {
+  let saturationSum = 0;
+  let nearNeutral = 0;
+  let chromatic = 0;
+  let warm = 0;
+  let cool = 0;
+  for (let i = 0; i < rgb.length; i += 3) {
+    const r = rgb[i]!;
+    const g = rgb[i + 1]!;
+    const b = rgb[i + 2]!;
+    const max = Math.max(r, g, b);
+    const saturation = max === 0 ? 0 : (max - Math.min(r, g, b)) / max;
+    saturationSum += saturation;
+    if (saturation < 0.1) nearNeutral++;
+    if (saturation >= 0.12) {
+      chromatic++;
+      if ((r - b) / 255 > 0.04) warm++;
+      if ((b - r) / 255 > 0.04) cool++;
+    }
+  }
+
+  const sortedLuma = luma.slice().sort();
+  const percentile = (p: number) => sortedLuma[Math.round(p * (luma.length - 1))]! / 255;
+  const lumaP10 = percentile(0.1);
+  const lumaP50 = percentile(0.5);
+  const lumaP90 = percentile(0.9);
+  const lumaDynamicRange = lumaP90 - lumaP10;
+  const nearNeutralPixelRatio = nearNeutral / luma.length;
+  const upperBandEdgeEnergy = bandEdgeEnergy(luma, 0, Math.round(0.35 * SAMPLE_SIZE));
+  const midBandEdgeEnergy = bandEdgeEnergy(
+    luma,
+    Math.round(0.3 * SAMPLE_SIZE),
+    Math.round(0.7 * SAMPLE_SIZE),
+  );
+  const advisoryHints: string[] = [];
+  if (nearNeutralPixelRatio > 0.88 && lumaDynamicRange < 0.45) {
+    advisoryHints.push("low_chroma_flat_value_risk: verify tonal hierarchy against colorScript");
+  }
+  if (upperBandEdgeEnergy < 0.012 && midBandEdgeEnergy > 0.04) {
+    advisoryHints.push(
+      "low_upper_band_detail_risk: verify sky/horizon readability for proxy mounds or flat wash",
+    );
+  }
+  return {
+    lumaP10,
+    lumaP50,
+    lumaP90,
+    lumaDynamicRange,
+    meanSaturation: saturationSum / luma.length,
+    nearNeutralPixelRatio,
+    warmChromaticRatio: chromatic === 0 ? 0 : warm / chromatic,
+    coolChromaticRatio: chromatic === 0 ? 0 : cool / chromatic,
+    upperBandEdgeEnergy,
+    midBandEdgeEnergy,
+    advisoryHints,
+  };
+}
+
 /** Samples a frame to 64x64 RGB24 via FFmpeg (works for 8-bit and 16-bit PNGs with zero cross-domain imports). */
 export function analyzeModelingFrame(imagePath: string): {
   metrics: ModelingFrameMetrics;
@@ -79,6 +176,7 @@ export function analyzeModelingFrame(imagePath: string): {
     return {
       metrics: {
         path: absPath,
+        decoded: false,
         meanLuma: 0,
         lumaStdDev: 0,
         darkPixelRatio: 0,
@@ -90,17 +188,19 @@ export function analyzeModelingFrame(imagePath: string): {
       },
     };
   }
+  const fileSha256 = sha256FileStream(absPath).sha256;
   const res = runFfmpegRaw([
     "-hide_banner",
     "-nostdin",
     "-v",
     "error",
+    "-xerror",
     "-i",
     absPath,
     "-frames:v",
     "1",
     "-vf",
-    "scale=64:64:flags=area",
+    `scale=${SAMPLE_SIZE}:${SAMPLE_SIZE}:flags=area`,
     "-f",
     "rawvideo",
     "-pix_fmt",
@@ -108,11 +208,14 @@ export function analyzeModelingFrame(imagePath: string): {
     "pipe:1",
   ]);
   const rgb = res.status === 0 && Buffer.isBuffer(res.stdout) ? res.stdout : undefined;
-  const expected = 64 * 64 * 3;
+  const pixels = SAMPLE_SIZE * SAMPLE_SIZE;
+  const expected = pixels * 3;
   if (!rgb || rgb.length !== expected) {
     return {
       metrics: {
         path: absPath,
+        decoded: false,
+        fileSha256,
         meanLuma: 0,
         lumaStdDev: 0,
         darkPixelRatio: 0,
@@ -126,7 +229,6 @@ export function analyzeModelingFrame(imagePath: string): {
       },
     };
   }
-  const pixels = 64 * 64;
   const luma = new Float64Array(pixels);
   let sum = 0;
   let dark = 0;
@@ -149,17 +251,17 @@ export function analyzeModelingFrame(imagePath: string): {
   for (let i = 0; i < pixels; i++) {
     const y = luma[i]!;
     sq += (y - mean) ** 2;
-    const x = i % 64;
-    const row = Math.floor(i / 64);
+    const x = i % SAMPLE_SIZE;
+    const row = Math.floor(i / SAMPLE_SIZE);
     if (x >= 16 && x < 48 && row >= 16 && row < 48) {
       centerLaplacian += Math.abs(
-        4 * y - luma[i - 1]! - luma[i + 1]! - luma[i - 64]! - luma[i + 64]!,
+        4 * y - luma[i - 1]! - luma[i + 1]! - luma[i - SAMPLE_SIZE]! - luma[i + SAMPLE_SIZE]!,
       );
     }
     if (x < 2 || x >= 62 || row < 2 || row >= 62) {
       const ix = Math.max(2, Math.min(61, x));
       const iy = Math.max(2, Math.min(61, row));
-      borderGrad += Math.abs(y - luma[iy * 64 + ix]!);
+      borderGrad += Math.abs(y - luma[iy * SAMPLE_SIZE + ix]!);
       borderCount++;
     }
   }
@@ -185,6 +287,9 @@ export function analyzeModelingFrame(imagePath: string): {
     rgb,
     metrics: {
       path: absPath,
+      decoded: true,
+      fileSha256,
+      visualSignals: measureVisualSignals(rgb, luma),
       meanLuma: Math.round(mean * 100) / 100,
       lumaStdDev: Math.round(std * 100) / 100,
       darkPixelRatio: Math.round(darkRatio * 10_000) / 10_000,
@@ -225,6 +330,9 @@ export function composeModelingPreviewStrip(options: {
   const warnings: string[] = [];
   for (const frame of frames) {
     warnings.push(...frame.warnings);
+    if (!frame.decoded) {
+      blockingIssues.push(...frame.warnings);
+    }
     if (frame.isNearBlack) blockingIssues.push(`Near-black frame: ${path.basename(frame.path)}`);
     if (frame.isNearWhite) blockingIssues.push(`Near-white frame: ${path.basename(frame.path)}`);
   }
@@ -288,7 +396,9 @@ export function composeModelingPreviewStrip(options: {
   let receiptPath: string | undefined;
   if (options.projectDir) {
     const frameSha256s: Record<string, string> = {};
-    for (const p of existing) frameSha256s[p] = sha256FileStream(p).sha256;
+    for (const frame of frames) {
+      if (frame.fileSha256) frameSha256s[frame.path] = frame.fileSha256;
+    }
     const receipt = ModelingPreviewReceiptSchema.parse({
       schemaVersion: 1,
       createdAt: new Date().toISOString(),
@@ -358,6 +468,19 @@ export function verifyModelingPreviewReceipt(
       sha256FileStream(receipt.stripPath).sha256 !== receipt.stripSha256
     ) {
       return { ok: false, stale: true, reason: "Preview strip modified or missing.", receipt };
+    }
+  }
+  for (const [framePath, expectedSha256] of Object.entries(receipt.frameSha256s)) {
+    if (
+      !fs.statSync(framePath, { throwIfNoEntry: false })?.isFile() ||
+      sha256FileStream(framePath).sha256 !== expectedSha256
+    ) {
+      return {
+        ok: false,
+        stale: true,
+        reason: `Preview frame modified or missing: ${framePath}`,
+        receipt,
+      };
     }
   }
   return { ok: receipt.passed, stale: false, receipt };

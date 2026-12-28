@@ -7,15 +7,17 @@ import {
 } from "../../../../platform/contracts/expertSlots.js";
 import {
   type CircuitCheckResult,
-  defaultExpertSlotLock,
   defaultWorkerCircuitBreaker,
   normalizeExecutorModel,
-  PersistedWorkerJobManager,
   type WorkerAuditSummary,
   type WorkerCircuitBreaker,
+} from "../../../../platform/executors/index.js";
+import {
+  defaultExpertSlotLock,
+  PersistedWorkerJobManager,
   type WorkerJobRecord,
   type WorkerJobStatus,
-} from "../../../../platform/workers/index.js";
+} from "../../../../platform/roles/shared/index.js";
 import { findFailingAestheticAxes } from "../roleProfiles.js";
 import { syncAudioTimeline } from "../shared/audio.js";
 import {
@@ -1896,7 +1898,7 @@ export class PipelineOrchestrator {
       for (const skillId of skills) {
         if (!enabledSkills.has(skillId)) {
           throw new Error(
-            `Skill '${skillId}' is not enabled in the configured skill pool (agentforge.plugins.json).`,
+            `Skill '${skillId}' is not enabled in the configured skill pool (resources/registry/agentforge.resources.json).`,
           );
         }
       }
@@ -1911,7 +1913,7 @@ export class PipelineOrchestrator {
         const entry = pool.find((m) => m.id === mcpId);
         if (!entry?.enabled) {
           throw new Error(
-            `Companion MCP '${mcpId}' is not configured or enabled in agentforge.plugins.json.`,
+            `Companion MCP '${mcpId}' is not configured or enabled in resources/registry/agentforge.resources.json.`,
           );
         }
         companionMcps.push(entry);

@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { RoleProvenanceSummarySchema } from "../../../../../platform/contracts/index.js";
+import {
+  ReviewOutcomeClassSchema,
+  RoleProvenanceSummarySchema,
+} from "../../../../../platform/contracts/index.js";
 
 export const QcStateSchema = z.enum(["passed", "failed", "stale", "error"]);
 export type QcState = z.infer<typeof QcStateSchema>;
@@ -128,6 +131,7 @@ export const ReviewReportPackageSchema = z.object({
   recordedState: z.enum(["passed", "failed", "unverified", "stale"]),
   effectiveState: z.enum(["passed", "failed", "unverified", "stale"]),
   deliveryGateStatus: DeliveryGateStatusSchema.optional(),
+  reviewOutcomeClass: ReviewOutcomeClassSchema.optional(),
   validForCurrentProject: z.boolean(),
   staleOrTamperReason: z.string().optional(),
   reviewSheets: TripleReviewSheetsSchema.optional(),

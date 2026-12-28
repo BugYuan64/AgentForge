@@ -8,7 +8,9 @@ import { resolveVideoProviderReadiness } from "../../domains/video/src/mcp/handl
 import { createMediaHandlers } from "../../domains/video/src/mcp/server.js";
 import { parseLrcToCaptions } from "../../domains/video/src/shared/audio.js";
 import {
+  PluginRegistryConfigSchema,
   StoryboardSchema,
+  type VideoProviderPlugin,
   VideoProviderPluginSchema,
 } from "../../domains/video/src/shared/contracts/index.js";
 import { sha256String } from "../../domains/video/src/shared/hash.js";
@@ -25,6 +27,8 @@ import {
   DiffusionJobLedger,
   DiffusionJobRecordSchema,
 } from "../../domains/video/src/video-diffusion/jobLedger.js";
+import { UnifiedResourceRegistryFileSchema } from "../../platform/resources/contracts.js";
+import { pluginRegistryToUnifiedResources } from "../../platform/resources/migration.js";
 import { resolveRoleTaskSkills } from "../../platform/skills/resolver.js";
 import {
   alignImageToTargetResolution,
@@ -39,6 +43,26 @@ function makeTmp(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
+}
+
+function writeMockVideoProviderRegistry(root: string, provider: VideoProviderPlugin): string {
+  const registry = UnifiedResourceRegistryFileSchema.parse(
+    JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
+    ),
+  );
+  const mockResources = pluginRegistryToUnifiedResources(
+    PluginRegistryConfigSchema.parse({ videoProviders: [provider] }),
+  ).resources;
+  registry.resources = [
+    ...registry.resources.filter((resource) => !resource.tags.includes("category:video_provider")),
+    ...mockResources,
+  ];
+  if (registry.roles?.visualReviewer) registry.roles.visualReviewer.enabled = false;
+
+  const configPath = path.join(root, "agentforge.resources.json");
+  fs.writeFileSync(configPath, JSON.stringify(registry, null, 2), "utf8");
+  return configPath;
 }
 
 afterEach(async () => {
@@ -317,15 +341,7 @@ describe("Wave 3 — Long-Form Render Resilience, Diffusion Industrialization, C
     expect(fs.existsSync(outMp4)).toBe(true);
 
     // Verify in-flight dedupe & stale orphan cleanup inside diffusion_video handler.
-    const pluginsPath = path.join(root, "plugins.json");
-    const rawPlugins = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
-    ) as Record<string, any>;
-    rawPlugins.videoProviders = [provider];
-    if (rawPlugins.roles?.visualReviewer) {
-      rawPlugins.roles.visualReviewer.enabled = false;
-    }
-    fs.writeFileSync(pluginsPath, `${JSON.stringify(rawPlugins, null, 2)}\n`, "utf8");
+    const pluginsPath = writeMockVideoProviderRegistry(root, provider);
 
     const ctx = createMediaHandlers({
       repoRoot: REPO_ROOT,
@@ -463,15 +479,7 @@ describe("Wave 3 — Long-Form Render Resilience, Diffusion Industrialization, C
       supportsNativeAudio: false,
       supportsFirstFrameDataUrl: true,
     });
-    const pluginsPath = path.join(root, "plugins.json");
-    const rawPlugins = JSON.parse(
-      fs.readFileSync(path.join(REPO_ROOT, "agentforge.plugins.json"), "utf8"),
-    ) as Record<string, any>;
-    rawPlugins.videoProviders = [provider];
-    if (rawPlugins.roles?.visualReviewer) {
-      rawPlugins.roles.visualReviewer.enabled = false;
-    }
-    fs.writeFileSync(pluginsPath, `${JSON.stringify(rawPlugins, null, 2)}\n`, "utf8");
+    const pluginsPath = writeMockVideoProviderRegistry(root, provider);
 
     const ctx = createMediaHandlers({
       repoRoot: REPO_ROOT,

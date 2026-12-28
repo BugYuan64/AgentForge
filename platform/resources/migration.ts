@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type AssetPackPlugin,
   AssetPackPluginSchema,
@@ -478,7 +479,7 @@ function domainTagsForAssetPack(pack: AssetPackPlugin): ResourceTag[] {
   if (segments.includes("modeling")) tags.push("domain:modeling");
   else if (segments.includes("game")) tags.push("domain:game");
   else if (segments.includes("image")) tags.push("domain:image");
-  else if (segments.includes("video") || segments.includes("media")) tags.push("domain:video");
+  else if (segments.includes("video")) tags.push("domain:video");
   else tags.push("domain:shared");
 
   if (
@@ -1149,9 +1150,73 @@ export function unifiedResourcesToPluginRegistryConfig(
   });
 }
 
+function applyProjectedChanges<T extends object>(native: T, before: T, after: T): T {
+  const next = { ...native };
+  for (const key of Object.keys({ ...before, ...after }) as Array<keyof T>) {
+    if (isDeepStrictEqual(before[key], after[key])) continue;
+    if (after[key] === undefined) delete next[key];
+    else next[key] = after[key];
+  }
+  return next;
+}
+
+/** Persists changes from the plugin view while retaining native-only resource metadata. */
+export function updateUnifiedResourceRegistryFromProjection(
+  native: UnifiedResourceRegistryFile,
+  before: PluginRegistryConfig,
+  after: PluginRegistryConfig,
+): UnifiedResourceRegistryFile {
+  const previous = pluginRegistryToUnifiedResources(before);
+  const next = pluginRegistryToUnifiedResources(after);
+  const previousById = new Map(previous.resources.map((entry) => [entry.id, entry]));
+  const resources = new Map(native.resources.map((entry) => [entry.id, entry]));
+  const nextIds = new Set(next.resources.map((entry) => entry.id));
+  for (const id of previousById.keys()) {
+    if (!nextIds.has(id)) resources.delete(id);
+  }
+  for (const entry of next.resources) {
+    const original = resources.get(entry.id);
+    const projected = previousById.get(entry.id);
+    if (!original || !projected) {
+      resources.set(entry.id, entry);
+      continue;
+    }
+    if (isDeepStrictEqual(projected, entry)) continue;
+    const config = applyProjectedChanges(configFields(original), projected.config, entry.config);
+    const binding = isDeepStrictEqual(projected.binding, entry.binding)
+      ? original.binding
+      : projected.binding.kind === entry.binding.kind &&
+          original.binding.kind === entry.binding.kind
+        ? applyProjectedChanges(original.binding, projected.binding, entry.binding)
+        : entry.binding;
+    resources.set(entry.id, {
+      ...applyProjectedChanges(original, projected, entry),
+      tags: dedupeTags([
+        ...original.tags.filter((tag) => !projected.tags.includes(tag) || entry.tags.includes(tag)),
+        ...entry.tags.filter((tag) => !projected.tags.includes(tag)),
+      ]),
+      binding,
+      config:
+        original.config.raw &&
+        typeof original.config.raw === "object" &&
+        !Array.isArray(original.config.raw)
+          ? { ...original.config, raw: config }
+          : config,
+    });
+  }
+  // Legacy executor entries are lifted to the v5 executor pool on write.
+  return UnifiedResourceRegistryFileSchema.parse({
+    ...next,
+    resources: [...resources.values()].filter((entry) => !isLegacyExecutorEntry(entry)),
+    roles: isDeepStrictEqual(previous.roles, next.roles) ? native.roles : next.roles,
+    skills: isDeepStrictEqual(previous.skills, next.skills) ? native.skills : next.skills,
+  });
+}
+
 type UnifiedResourceRegistryOverride = Partial<
   Omit<UnifiedResourceRegistryFile, "resources" | "executors">
 > & {
+  mergeStrategy?: "replace";
   resources?: Array<Record<string, unknown>>;
   executors?: Record<string, Record<string, unknown>>;
 };
@@ -1173,6 +1238,9 @@ export function mergeUnifiedResourceRegistries(
   base: UnifiedResourceRegistryFile,
   override: UnifiedResourceRegistryOverride,
 ): UnifiedResourceRegistryFile {
+  if (override.mergeStrategy === "replace") {
+    return UnifiedResourceRegistryFileSchema.parse({ ...override, schemaVersion: 5 });
+  }
   const merged = base.resources.map((entry) => ({ ...entry }));
   const indexById = new Map(merged.map((entry, idx) => [entry.id, idx]));
   for (const raw of override.resources ?? []) {

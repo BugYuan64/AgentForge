@@ -2,6 +2,42 @@ import fs from "node:fs";
 
 export type ModelingVec3 = [number, number, number];
 
+export interface GlbMaterialChannelCoverage {
+  materialIndex: number;
+  name: string;
+  usedPrimitiveCount: number;
+  hasBaseColorTexture: boolean;
+  hasNormalTexture: boolean;
+  hasMetallicRoughnessTexture: boolean;
+  hasOcclusionTexture: boolean;
+  hasEmissiveTexture: boolean;
+  hasClearcoat: boolean;
+  alphaMode: string;
+  doubleSided: boolean;
+  uvSetsReferenced: number[];
+  missingReferencedUvSets: number[];
+  referencedImageIndices: number[];
+}
+
+export interface GlbSceneDiagnostics {
+  activePrimitiveCount: number;
+  primitivesWithUv0: number;
+  primitivesWithUv1: number;
+  primitivesWithColor0: number;
+  distinctUsedMaterialCount: number;
+  distinctUsedImageCount: number;
+  materialCoverage: GlbMaterialChannelCoverage[];
+  textureChannelSummary: {
+    baseColorMaterials: number;
+    normalMaterials: number;
+    metallicRoughnessMaterials: number;
+    occlusionMaterials: number;
+    emissiveMaterials: number;
+    clearcoatMaterials: number;
+  };
+  missingUvBindingsCount: number;
+}
+
 export interface GlbInspectionReport {
   valid: boolean;
   version?: number;
@@ -12,6 +48,7 @@ export interface GlbInspectionReport {
   primitiveCount: number;
   hasBounds: boolean;
   bounds?: { min: ModelingVec3; max: ModelingVec3 };
+  worldBounds?: { min: ModelingVec3; max: ModelingVec3 };
   triangleCount?: number;
   vertexCount?: number;
   hasUv?: boolean;
@@ -25,6 +62,7 @@ export interface GlbInspectionReport {
   extensionsUsed?: string[];
   dracoCompressed?: boolean;
   meshoptCompressed?: boolean;
+  sceneDiagnostics?: GlbSceneDiagnostics;
   warnings?: string[];
   errors: string[];
 }
@@ -258,6 +296,319 @@ function countDegenerateTriangles(
   return degenerate;
 }
 
+type Mat4 = number[];
+
+const IDENTITY_MAT4: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+function mulMat4(a: Mat4, b: Mat4): Mat4 {
+  const out = new Array<number>(16).fill(0);
+  for (let col = 0; col < 4; col++) {
+    for (let row = 0; row < 4; row++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) {
+        sum += a[k * 4 + row]! * b[col * 4 + k]!;
+      }
+      out[col * 4 + row] = sum;
+    }
+  }
+  return out;
+}
+
+function nodeLocalMat4(node: Record<string, unknown>): Mat4 {
+  const rawMat = node.matrix;
+  if (
+    Array.isArray(rawMat) &&
+    rawMat.length === 16 &&
+    rawMat.every((n) => typeof n === "number" && Number.isFinite(n))
+  ) {
+    return rawMat as number[];
+  }
+  const t =
+    Array.isArray(node.translation) && node.translation.length === 3
+      ? (node.translation as number[])
+      : [0, 0, 0];
+  const r =
+    Array.isArray(node.rotation) && node.rotation.length === 4
+      ? (node.rotation as number[])
+      : [0, 0, 0, 1];
+  const s =
+    Array.isArray(node.scale) && node.scale.length === 3 ? (node.scale as number[]) : [1, 1, 1];
+  const [qx, qy, qz, qw] = [r[0] ?? 0, r[1] ?? 0, r[2] ?? 0, r[3] ?? 1];
+  const [sx, sy, sz] = [s[0] ?? 1, s[1] ?? 1, s[2] ?? 1];
+  const [tx, ty, tz] = [t[0] ?? 0, t[1] ?? 0, t[2] ?? 0];
+  const x2 = qx + qx;
+  const y2 = qy + qy;
+  const z2 = qz + qz;
+  const xx = qx * x2;
+  const xy = qx * y2;
+  const xz = qx * z2;
+  const yy = qy * y2;
+  const yz = qy * z2;
+  const zz = qz * z2;
+  const wx = qw * x2;
+  const wy = qw * y2;
+  const wz = qw * z2;
+  return [
+    (1 - (yy + zz)) * sx,
+    (xy + wz) * sx,
+    (xz - wy) * sx,
+    0,
+    (xy - wz) * sy,
+    (1 - (xx + zz)) * sy,
+    (yz + wx) * sy,
+    0,
+    (xz + wy) * sz,
+    (yz - wx) * sz,
+    (1 - (xx + yy)) * sz,
+    0,
+    tx,
+    ty,
+    tz,
+    1,
+  ];
+}
+
+function activeSceneRoots(document: Record<string, unknown>): unknown[] {
+  const scenes = Array.isArray(document.scenes) ? document.scenes : [];
+  const sceneIndex = isValidIndex(document.scene, scenes.length) ? document.scene : 0;
+  const roots = asRecord(scenes[sceneIndex])?.nodes;
+  return Array.isArray(roots) ? roots : [];
+}
+
+function activeMeshIndices(document: Record<string, unknown>, meshes: unknown[]): Set<number> {
+  const roots = activeSceneRoots(document);
+  if (roots.length === 0) return new Set(meshes.keys());
+
+  // Shared meshes have one set of primitive bindings, regardless of instance count.
+  const meshIndices = new Set<number>();
+  const visited = new Set<number>();
+  const nodes = Array.isArray(document.nodes) ? document.nodes : [];
+  const pending = [...roots];
+  while (pending.length > 0) {
+    const index = pending.pop();
+    if (!isValidIndex(index, nodes.length) || visited.has(index)) continue;
+    visited.add(index);
+    const node = asRecord(nodes[index]);
+    if (!node) continue;
+    if (isValidIndex(node.mesh, meshes.length)) meshIndices.add(node.mesh);
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) pending.push(child);
+    }
+  }
+  return meshIndices;
+}
+
+function describeMaterialBindings(
+  materialIndex: number,
+  material: Record<string, unknown>,
+  textures: unknown[],
+  imageCount: number,
+): GlbMaterialChannelCoverage {
+  const pbr = asRecord(material.pbrMetallicRoughness);
+  const extensions = asRecord(material.extensions) ?? {};
+  const uvSets = new Set<number>();
+  const imageIndices = new Set<number>();
+  const addTexture = (value: unknown): boolean => {
+    const info = asRecord(value);
+    if (!info || !isValidIndex(info.index, textures.length)) return false;
+    const transform = asRecord(asRecord(info.extensions)?.KHR_texture_transform);
+    const texCoord = transform?.texCoord ?? info.texCoord;
+    uvSets.add(isValidIndex(texCoord, Number.MAX_SAFE_INTEGER) ? texCoord : 0);
+
+    const texture = asRecord(textures[info.index]);
+    if (isValidIndex(texture?.source, imageCount)) imageIndices.add(texture.source);
+    const textureExtensions = asRecord(texture?.extensions);
+    for (const name of ["KHR_texture_basisu", "EXT_texture_webp", "EXT_texture_avif"]) {
+      const source = asRecord(textureExtensions?.[name])?.source;
+      if (isValidIndex(source, imageCount)) imageIndices.add(source);
+    }
+    return true;
+  };
+  const hasBaseColorTexture = addTexture(pbr?.baseColorTexture);
+  const hasNormalTexture = addTexture(material.normalTexture);
+  const hasMetallicRoughnessTexture = addTexture(pbr?.metallicRoughnessTexture);
+  const hasOcclusionTexture = addTexture(material.occlusionTexture);
+  const hasEmissiveTexture = addTexture(material.emissiveTexture);
+  for (const extension of Object.values(extensions)) {
+    for (const [key, value] of Object.entries(asRecord(extension) ?? {})) {
+      if (key.endsWith("Texture")) addTexture(value);
+    }
+  }
+
+  return {
+    materialIndex,
+    name:
+      typeof material.name === "string" && material.name.trim()
+        ? material.name
+        : `material_${materialIndex}`,
+    usedPrimitiveCount: 0,
+    hasBaseColorTexture,
+    hasNormalTexture,
+    hasMetallicRoughnessTexture,
+    hasOcclusionTexture,
+    hasEmissiveTexture,
+    hasClearcoat: asRecord(extensions.KHR_materials_clearcoat) !== undefined,
+    alphaMode: typeof material.alphaMode === "string" ? material.alphaMode : "OPAQUE",
+    doubleSided: material.doubleSided === true,
+    uvSetsReferenced: [...uvSets].sort((a, b) => a - b),
+    missingReferencedUvSets: [],
+    referencedImageIndices: [...imageIndices].sort((a, b) => a - b),
+  };
+}
+
+function inspectSceneBindings(
+  document: Record<string, unknown>,
+  meshes: unknown[],
+  materials: unknown[],
+  textures: unknown[],
+  imageCount: number,
+): GlbSceneDiagnostics {
+  let activePrimitiveCount = 0;
+  let primitivesWithUv0 = 0;
+  let primitivesWithUv1 = 0;
+  let primitivesWithColor0 = 0;
+  let missingUvBindingsCount = 0;
+  const coverageByMaterial = new Map<number, GlbMaterialChannelCoverage>();
+  for (const meshIndex of activeMeshIndices(document, meshes)) {
+    const primitives = asRecord(meshes[meshIndex])?.primitives;
+    if (!Array.isArray(primitives)) continue;
+    for (const rawPrimitive of primitives) {
+      const primitive = asRecord(rawPrimitive);
+      if (!primitive) continue;
+      const attributes = asRecord(primitive.attributes);
+      activePrimitiveCount++;
+      if (attributes?.TEXCOORD_0 !== undefined) primitivesWithUv0++;
+      if (attributes?.TEXCOORD_1 !== undefined) primitivesWithUv1++;
+      if (attributes?.COLOR_0 !== undefined) primitivesWithColor0++;
+
+      const materialIndex = primitive.material;
+      if (!isValidIndex(materialIndex, materials.length)) continue;
+      const material = asRecord(materials[materialIndex]);
+      if (!material) continue;
+      let coverage = coverageByMaterial.get(materialIndex);
+      if (!coverage) {
+        coverage = describeMaterialBindings(materialIndex, material, textures, imageCount);
+        coverageByMaterial.set(materialIndex, coverage);
+      }
+      coverage.usedPrimitiveCount++;
+      for (const uv of coverage.uvSetsReferenced) {
+        if (attributes?.[`TEXCOORD_${uv}`] !== undefined) continue;
+        missingUvBindingsCount++;
+        if (!coverage.missingReferencedUvSets.includes(uv)) {
+          coverage.missingReferencedUvSets.push(uv);
+        }
+      }
+    }
+  }
+
+  const materialCoverage = [...coverageByMaterial.values()].sort(
+    (a, b) => a.materialIndex - b.materialIndex,
+  );
+  const usedImages = new Set<number>();
+  for (const coverage of materialCoverage) {
+    coverage.missingReferencedUvSets.sort((a, b) => a - b);
+    for (const imageIndex of coverage.referencedImageIndices) usedImages.add(imageIndex);
+  }
+  return {
+    activePrimitiveCount,
+    primitivesWithUv0,
+    primitivesWithUv1,
+    primitivesWithColor0,
+    distinctUsedMaterialCount: materialCoverage.length,
+    distinctUsedImageCount: usedImages.size,
+    materialCoverage,
+    textureChannelSummary: {
+      baseColorMaterials: materialCoverage.filter((m) => m.hasBaseColorTexture).length,
+      normalMaterials: materialCoverage.filter((m) => m.hasNormalTexture).length,
+      metallicRoughnessMaterials: materialCoverage.filter((m) => m.hasMetallicRoughnessTexture)
+        .length,
+      occlusionMaterials: materialCoverage.filter((m) => m.hasOcclusionTexture).length,
+      emissiveMaterials: materialCoverage.filter((m) => m.hasEmissiveTexture).length,
+      clearcoatMaterials: materialCoverage.filter((m) => m.hasClearcoat).length,
+    },
+    missingUvBindingsCount,
+  };
+}
+
+function computeWorldBounds(
+  document: Record<string, unknown>,
+  meshLocalBounds: Map<number, { min: ModelingVec3; max: ModelingVec3 }>,
+): { min: ModelingVec3; max: ModelingVec3 } | undefined {
+  const nodes = Array.isArray(document.nodes) ? document.nodes : [];
+  if (nodes.length === 0 || meshLocalBounds.size === 0) return undefined;
+
+  const roots = activeSceneRoots(document);
+  let rootIndices: number[];
+  if (roots.length > 0) {
+    rootIndices = roots.filter((i): i is number => isValidIndex(i, nodes.length));
+  } else {
+    const childSet = new Set<number>();
+    for (const rawNode of nodes) {
+      const children = asRecord(rawNode)?.children;
+      if (Array.isArray(children)) {
+        for (const c of children) {
+          if (isValidIndex(c, nodes.length)) childSet.add(c);
+        }
+      }
+    }
+    rootIndices = nodes.map((_, idx) => idx).filter((idx) => !childSet.has(idx));
+  }
+
+  let wMin: ModelingVec3 | undefined;
+  let wMax: ModelingVec3 | undefined;
+
+  const visit = (nodeIdx: number, parentMat: Mat4, trail: Set<number>): void => {
+    if (trail.has(nodeIdx)) return;
+    const node = asRecord(nodes[nodeIdx]);
+    if (!node) return;
+    trail.add(nodeIdx);
+    const worldMat = mulMat4(parentMat, nodeLocalMat4(node));
+    const meshIdx = node.mesh;
+    if (isValidIndex(meshIdx, Number.MAX_SAFE_INTEGER)) {
+      const local = meshLocalBounds.get(meshIdx);
+      if (local) {
+        const xs = [local.min[0], local.max[0]];
+        const ys = [local.min[1], local.max[1]];
+        const zs = [local.min[2], local.max[2]];
+        for (const x of xs) {
+          for (const y of ys) {
+            for (const z of zs) {
+              const wx = worldMat[0]! * x + worldMat[4]! * y + worldMat[8]! * z + worldMat[12]!;
+              const wy = worldMat[1]! * x + worldMat[5]! * y + worldMat[9]! * z + worldMat[13]!;
+              const wz = worldMat[2]! * x + worldMat[6]! * y + worldMat[10]! * z + worldMat[14]!;
+              if (!wMin || !wMax) {
+                wMin = [wx, wy, wz];
+                wMax = [wx, wy, wz];
+              } else {
+                wMin[0] = Math.min(wMin[0], wx);
+                wMin[1] = Math.min(wMin[1], wy);
+                wMin[2] = Math.min(wMin[2], wz);
+                wMax[0] = Math.max(wMax[0], wx);
+                wMax[1] = Math.max(wMax[1], wy);
+                wMax[2] = Math.max(wMax[2], wz);
+              }
+            }
+          }
+        }
+      }
+    }
+    const children = node.children;
+    if (Array.isArray(children)) {
+      for (const childIdx of children) {
+        if (isValidIndex(childIdx, nodes.length)) {
+          visit(childIdx, worldMat, trail);
+        }
+      }
+    }
+    trail.delete(nodeIdx);
+  };
+
+  for (const rootIdx of rootIndices) {
+    visit(rootIdx, IDENTITY_MAT4, new Set());
+  }
+  return wMin && wMax ? { min: wMin, max: wMax } : undefined;
+}
+
 export function inspectGlbBuffer(
   bytes: Buffer,
   options: InspectGlbOptions = {},
@@ -319,6 +670,13 @@ export function inspectGlbBuffer(
     report.extensionsUsed = extensionsUsed;
     report.dracoCompressed = extensionsUsed.includes("KHR_draco_mesh_compression");
     report.meshoptCompressed = extensionsUsed.includes("EXT_meshopt_compression");
+    report.sceneDiagnostics = inspectSceneBindings(
+      document,
+      meshes,
+      materials,
+      textures,
+      images.length,
+    );
 
     if (!meshes.length) report.errors.push("GLB contains no meshes");
     if (report.dracoCompressed) {
@@ -329,6 +687,7 @@ export function inspectGlbBuffer(
 
     let minBounds: ModelingVec3 | undefined;
     let maxBounds: ModelingVec3 | undefined;
+    const meshLocalBounds = new Map<number, { min: ModelingVec3; max: ModelingVec3 }>();
     let totalVerts = 0;
     let totalTris = 0;
     let anyUv = false;
@@ -384,6 +743,18 @@ export function inspectGlbBuffer(
             `Mesh ${m} primitive ${p} POSITION accessor lacks finite min/max bounds`,
           );
         } else {
+          const existingMeshBounds = meshLocalBounds.get(m);
+          if (!existingMeshBounds) {
+            meshLocalBounds.set(m, {
+              min: [...min] as ModelingVec3,
+              max: [...max] as ModelingVec3,
+            });
+          } else {
+            for (let axis = 0; axis < 3; axis++) {
+              existingMeshBounds.min[axis] = Math.min(existingMeshBounds.min[axis]!, min[axis]!);
+              existingMeshBounds.max[axis] = Math.max(existingMeshBounds.max[axis]!, max[axis]!);
+            }
+          }
           if (!minBounds || !maxBounds) {
             minBounds = [...min] as ModelingVec3;
             maxBounds = [...max] as ModelingVec3;
@@ -438,6 +809,10 @@ export function inspectGlbBuffer(
     if (minBounds && maxBounds) {
       report.hasBounds = true;
       report.bounds = { min: minBounds, max: maxBounds };
+    }
+    const worldBounds = computeWorldBounds(document, meshLocalBounds);
+    if (worldBounds) {
+      report.worldBounds = worldBounds;
     }
 
     if (bin && images.length > 0) {

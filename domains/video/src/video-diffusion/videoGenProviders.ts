@@ -139,7 +139,7 @@ export function videoDiffusionResourceSet(config?: PluginRegistryConfig): Resour
     return buildResourceProviderFromMeta(
       {
         id: entry.id,
-        domain: "media",
+        domain: "video",
         pool: "videoProviders",
         resourceSetId: VIDEO_DIFFUSION_RESOURCE_SET_ID,
         adapterId: VIDEO_DIFFUSION_ADAPTER_ID,

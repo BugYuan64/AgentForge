@@ -890,23 +890,14 @@ describe("Gateway active-job eviction guard, role timeouts, shard advisory, and 
 
   it("defaults single-instance platform roles to 420s timeout, enforces shard advisory constant=4, and keeps subdomain profiles & skills separated", () => {
     const dir = makeTempDir("af-slots-");
-    const cfgPath = path.join(dir, "agentforge.plugins.json");
+    const cfgPath = path.join(dir, "resources/registry/agentforge.resources.json");
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.writeFileSync(
       cfgPath,
       JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: 5,
         executors: {
-          "codex-cli": {
-            id: "codex-cli",
-            kind: "cli",
-            enabled: true,
-            command: "codex",
-            capabilities: ["code", "multimodal"],
-          },
-        },
-        roles: {
-          director: { executorId: "codex-cli" },
-          visual_reviewer: { executorId: "codex-cli" },
+          "deterministic-local": { kind: "deterministic_local", enabled: true },
         },
       }),
       "utf8",

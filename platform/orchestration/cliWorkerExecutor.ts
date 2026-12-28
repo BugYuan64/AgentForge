@@ -4,7 +4,6 @@ import path from "node:path";
 import { WorkerSubmissionSchema } from "../contracts/index.js";
 import { resolveContainedPlatformPath } from "../core/paths.js";
 import type { PlatformStore } from "../core/store.js";
-import { PLATFORM_WORKER_TOOLS } from "../mcp/policy.js";
 import {
   auditWorkerRun,
   buildAgyIsolationSettings,
@@ -15,8 +14,6 @@ import {
   defaultRoleExecutorRegistry,
   defaultWorkerCircuitBreaker,
   diffWorkDirFiles,
-  executePlatformApiWorker,
-  executePlatformDeterministicWorker,
   isProcessAlive,
   killProcessSignal,
   normalizeExecutorModel,
@@ -28,7 +25,12 @@ import {
   syncCodexWorkerProfile,
   terminateProcessTree,
   WINDOWS_APPS_PATTERN,
-} from "../workers/index.js";
+} from "../executors/index.js";
+import { PLATFORM_WORKER_TOOLS } from "../mcp/policy.js";
+import {
+  executePlatformApiWorker,
+  executePlatformDeterministicWorker,
+} from "../roles/worker/index.js";
 import type { TaskAttemptBundle } from "./bundleBuilder.js";
 import type { ScheduledWorkUnit } from "./scheduler.js";
 import type { ExternalWorkerExecutor } from "./taskRunner.js";

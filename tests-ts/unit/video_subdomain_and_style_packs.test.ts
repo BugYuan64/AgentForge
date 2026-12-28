@@ -210,8 +210,8 @@ describe("Video sub-domain split & videoProviders registry", () => {
 
 describe("split video skills (domain/ + styles/) and retired promptPacks", () => {
   it("discovers domain and style skills cleanly with style tags and no promptPacks field", () => {
-    const baseFile = path.join(makeTempDir(), "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), baseFile);
+    const baseFile = path.join(makeTempDir(), "agentforge.resources.json");
+    fs.copyFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), baseFile);
     const defaults = JSON.parse(fs.readFileSync(baseFile, "utf8"));
     expect(defaults.promptPacks).toBeUndefined();
 

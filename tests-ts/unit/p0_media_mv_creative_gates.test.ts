@@ -203,8 +203,12 @@ describe("P0 Media Creative Quality Gates, Audio-First MV Engine & Strict Visual
     expect(VideoCategorySchema.parse("beat_sync_mv")).toBe("music_video");
     expect(VideoCategorySchema.parse("audio_mv")).toBe("music_video");
 
-    const cfgPath = path.join(makeTempDir("vc-p0-reg-"), "agentforge.plugins.json");
-    fs.copyFileSync(path.join(repoRoot, "agentforge.plugins.json"), cfgPath);
+    const cfgPath = path.join(
+      makeTempDir("vc-p0-reg-"),
+      "resources/registry/agentforge.resources.json",
+    );
+    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), cfgPath);
     const { config } = loadOrCreatePluginRegistry(repoRoot, cfgPath, { skipProbes: true });
     const mvSkill = config.skills.find((s) => s.id === "music-beat-mv");
     expect(mvSkill).toMatchObject({
@@ -559,20 +563,26 @@ describe("P0 Media Creative Quality Gates, Audio-First MV Engine & Strict Visual
     expect(Array.isArray(envelope.details?.suggestedActions)).toBe(true);
 
     // End-to-end MCP test: media_produce(diffusion_video) blocks t2v on VisualBible-locked project
-    const cfgFile = path.join(dir, "plugins.json");
+    const cfgFile = path.join(dir, "resources/registry/agentforge.resources.json");
     const baseCfg = JSON.parse(
-      fs.readFileSync(path.join(repoRoot, "agentforge.plugins.json"), "utf8"),
+      fs.readFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), "utf8"),
     );
-    baseCfg.videoProviders.push({
+    baseCfg.resources.push({
       id: "mock-enabled-video",
       name: "Mock Enabled Video",
-      kind: "http_api",
+      adapterId: "http_protocol_video",
       enabled: true,
-      modes: ["t2v", "i2v"],
-      baseUrlEnv: "MOCK_URL",
-      apiKeyEnv: "MOCK_KEY",
-      defaultModel: "mock-v1",
+      tags: [
+        "category:video_provider",
+        "domain:video",
+        "capability:t2v",
+        "capability:i2v",
+        "transport:http_api",
+      ],
+      binding: { kind: "http_api", baseUrlEnv: "MOCK_URL", apiKeyEnv: "MOCK_KEY" },
+      config: { kind: "http_api", modes: ["t2v", "i2v"], defaultModel: "mock-v1" },
     });
+    fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
     fs.writeFileSync(cfgFile, JSON.stringify(baseCfg, null, 2));
     const { server } = createMediaMcpServer({
       repoRoot,

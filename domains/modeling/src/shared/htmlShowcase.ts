@@ -2,15 +2,18 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import * as esbuild from "esbuild";
-import { chromium } from "playwright-core";
+import { chromium, errors } from "playwright-core";
 import { findBrowserExecutable } from "../../../../platform/config/envCheck.js";
-import { sha256FileStream } from "../../../../platform/core/hash.js";
+import type { ModelingHtmlHudMode } from "../../../../platform/contracts/prompt.js";
+import { sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { type GlbInspectionReport, inspectGlbFile } from "./glbInspect.js";
 import { computeModelingCacheKey, ModelingJobLedger } from "./jobLedger.js";
+import { readModelingParityManifest } from "./modelingParity.js";
 import { analyzeModelingFrame } from "./previewInspect.js";
 
 export interface BuildHtmlShowcaseOptions {
@@ -20,6 +23,14 @@ export interface BuildHtmlShowcaseOptions {
   entryScriptPath: string;
   outputHtmlPath: string;
   glbPath?: string;
+  hdriPath?: string;
+  lightmapPath?: string;
+  parityManifestPath?: string;
+  hudMode?: ModelingHtmlHudMode;
+  cyclesVideoPath?: string;
+  cyclesStills?: Array<{ label: string; path: string }>;
+  maxInlineVideoBytes?: number;
+  singleFileOffline?: boolean;
   title?: string;
   htmlTemplatePath?: string;
   minify?: boolean;
@@ -31,8 +42,15 @@ export interface BuildHtmlShowcaseResult {
   bytes: number;
   sha256: string;
   embeddedGlbBytes?: number;
+  embeddedHdriBytes?: number;
+  embeddedVideoBytes?: number;
+  embeddedStillCount?: number;
+  embeddedAssets?: Array<{ kind: string; path: string; sha256: string; bytes: number }>;
+  packagingWarnings: string[];
   glbInspection?: GlbInspectionReport;
   bundleBytes: number;
+  offlineClean: boolean;
+  externalUrls: string[];
   warnings: string[];
 }
 
@@ -47,6 +65,24 @@ export interface VerifyHtmlWebglOptions {
   requireMotionDelta?: boolean;
   minMotionDelta?: number;
   timeoutMs?: number;
+  presetIds?: string[];
+  expectedPresets?: string[];
+  requireOffline?: boolean;
+  requireParityStrict?: boolean;
+  expectedHudMode?: ModelingHtmlHudMode;
+  cyclesComparisonPairs?: CyclesComparisonPair[];
+  cyclesComparePairs?: CyclesComparisonPair[];
+  paritySheetPath?: string;
+}
+
+type CyclesComparisonPair = { cyclesImagePath: string; presetId: string };
+
+export interface HtmlShowcaseHudAudit {
+  expectedMode: ModelingHtmlHudMode;
+  overlayAreaRatio: number;
+  overlapsHeroCenter: boolean;
+  telemetryTextMatches: string[];
+  cleanGalleryPassed: boolean;
 }
 
 export interface VerifyHtmlWebglResult {
@@ -59,10 +95,39 @@ export interface VerifyHtmlWebglResult {
   consoleErrors: string[];
   pageErrors: string[];
   screenshotPaths: string[];
+  offlineClean: boolean;
+  externalUrls: string[];
+  presetScreenshots?: Record<string, string>;
+  paritySheetPath?: string;
+  hudAudit?: HtmlShowcaseHudAudit;
   motionDelta?: number;
   motionVerified: boolean;
   warnings: string[];
   blockingIssues: string[];
+}
+
+const OFFLINE_NAMESPACE_URIS = new Set([
+  "http://www.w3.org/1999/xhtml",
+  "http://www.w3.org/2000/svg",
+  "http://www.w3.org/1999/xlink",
+  "http://www.w3.org/2000/xmlns/",
+]);
+
+export function auditHtmlOfflineBundle(html: string): {
+  offlineClean: boolean;
+  externalUrls: string[];
+} {
+  const externalUrls = new Set<string>();
+  for (const [url] of html.matchAll(/https?:\/\/[^\s"'<>`)\\]+/gi)) {
+    if (!OFFLINE_NAMESPACE_URIS.has(url) && !url.startsWith("https://www.khronos.org/")) {
+      externalUrls.add(url);
+    }
+  }
+  return { offlineClean: externalUrls.size === 0, externalUrls: [...externalUrls].sort() };
+}
+
+function offlineAuditMessage(externalUrls: string[]): string {
+  return `HTML showcase contains external URLs: ${externalUrls.join(", ")}`;
 }
 
 function escapeHtmlText(text: string): string {
@@ -77,7 +142,7 @@ function escapeInlineScript(code: string): string {
   return code.replace(/<\/script/gi, "<\\/script");
 }
 
-function defaultShowcaseTemplate(title: string, glbBlock: string, bundleBlock: string): string {
+function defaultShowcaseTemplate(title: string, dataBlock: string, bundleBlock: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -91,11 +156,36 @@ function defaultShowcaseTemplate(title: string, glbBlock: string, bundleBlock: s
 </head>
 <body>
   <div id="app"></div>
-  ${glbBlock}
+  ${dataBlock}
   ${bundleBlock}
 </body>
 </html>
 `;
+}
+
+function readShowcaseTexture(
+  explicitPath: string | undefined,
+  manifestAssetPath: string | null | undefined,
+  manifestPath: string | undefined,
+  projectDir: string | undefined,
+): { path: string; bytes: Buffer } | undefined {
+  const assetPath = explicitPath ?? manifestAssetPath;
+  if (!assetPath?.trim()) return undefined;
+  const roots = [
+    ...(explicitPath || path.isAbsolute(assetPath) ? [process.cwd()] : []),
+    ...(manifestPath ? [path.dirname(manifestPath)] : []),
+    ...(projectDir ? [projectDir] : []),
+  ];
+  for (const candidate of new Set(roots.map((root) => path.resolve(root, assetPath)))) {
+    try {
+      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+        return { path: candidate, bytes: fs.readFileSync(candidate) };
+      }
+    } catch (error) {
+      if (explicitPath) throw error;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -115,9 +205,22 @@ export async function buildHtmlShowcase(
   fs.mkdirSync(outRoot, { recursive: true });
 
   const warnings: string[] = [];
+  const packagingWarnings: string[] = [];
+  const embeddedAssets: NonNullable<BuildHtmlShowcaseResult["embeddedAssets"]> = [];
+  function recordAsset(kind: string, sourcePath: string, bytes: Buffer) {
+    embeddedAssets.push({
+      kind,
+      path: sourcePath,
+      sha256: sha256Buffer(bytes),
+      bytes: bytes.length,
+    });
+  }
   let embeddedGlbBytes: number | undefined;
+  let embeddedHdriBytes: number | undefined;
+  let embeddedVideoBytes: number | undefined;
+  let embeddedStillCount: number | undefined;
   let glbInspection: GlbInspectionReport | undefined;
-  let glbScriptBlock = "";
+  const data: Record<string, unknown> = {};
 
   if (options.glbPath) {
     const absGlb = path.resolve(options.glbPath);
@@ -133,16 +236,97 @@ export async function buildHtmlShowcase(
       warnings.push(...glbInspection.warnings);
     }
     const glbBuf = fs.readFileSync(absGlb);
+    recordAsset("glb", absGlb, glbBuf);
     embeddedGlbBytes = glbBuf.length;
-    const b64 = glbBuf.toString("base64");
-    const glbMeta = JSON.stringify({
+    data.__AGENTFORGE_GLB_BASE64__ = glbBuf.toString("base64");
+    data.__AGENTFORGE_GLB_META__ = {
       filename: path.basename(absGlb),
       bytes: glbBuf.length,
       meshCount: glbInspection.meshCount,
       triangleCount: glbInspection.triangleCount ?? 0,
-    });
-    glbScriptBlock = `<script>window.__AGENTFORGE_GLB_BASE64__=${JSON.stringify(b64)};window.__AGENTFORGE_GLB_META__=${escapeInlineScript(glbMeta)};</script>`;
+    };
   }
+
+  const manifestPath = options.parityManifestPath ?? options.projectDir;
+  const paritySource =
+    readModelingParityManifest(manifestPath) ??
+    (options.parityManifestPath &&
+    options.projectDir &&
+    !path.isAbsolute(options.parityManifestPath)
+      ? readModelingParityManifest(path.resolve(options.projectDir, options.parityManifestPath))
+      : undefined);
+  const parity = paritySource?.manifest;
+  const hudMode = options.hudMode;
+  if (paritySource) {
+    recordAsset("parityManifest", paritySource.path, paritySource.bytes);
+    data.__AGENTFORGE_PARITY_MANIFEST__ = hudMode ? { ...paritySource.manifest, hudMode } : parity;
+  }
+  if (hudMode) data.__AGENTFORGE_HUD_MODE__ = hudMode;
+
+  const hdri = readShowcaseTexture(
+    options.hdriPath,
+    parity?.world?.hdriPath,
+    paritySource?.path,
+    options.projectDir,
+  );
+  if (hdri) {
+    recordAsset("hdri", hdri.path, hdri.bytes);
+    embeddedHdriBytes = hdri.bytes.length;
+    data.__AGENTFORGE_HDRI_BASE64__ = hdri.bytes.toString("base64");
+  }
+
+  const lightmap = readShowcaseTexture(
+    options.lightmapPath,
+    parity?.indirectLighting?.path,
+    paritySource?.path,
+    options.projectDir,
+  );
+  if (lightmap) {
+    recordAsset("lightmap", lightmap.path, lightmap.bytes);
+    data.__AGENTFORGE_LIGHTMAP_BASE64__ = lightmap.bytes.toString("base64");
+  }
+
+  const videoPath = options.cyclesVideoPath;
+  const videoStat = videoPath ? fs.statSync(videoPath, { throwIfNoEntry: false }) : undefined;
+  if (videoPath && videoStat?.isFile()) {
+    const maxBytes = options.maxInlineVideoBytes ?? 16 * 1024 * 1024;
+    if (videoStat.size <= maxBytes) {
+      const video = fs.readFileSync(videoPath);
+      embeddedVideoBytes = video.length;
+      data.__AGENTFORGE_CYCLES_VIDEO_URL__ = `data:video/mp4;base64,${video.toString("base64")}`;
+    } else {
+      const relativePath = path.relative(outRoot, path.resolve(videoPath));
+      data.__AGENTFORGE_CYCLES_VIDEO_URL__ = relativePath
+        .split(path.sep)
+        .map(encodeURIComponent)
+        .join("/");
+      const detail = `Cycles video exceeds the ${maxBytes}-byte inline limit and is linked at ${relativePath}.`;
+      if (options.singleFileOffline !== false) {
+        const warning = `${detail} The HTML requires this sidecar for playback and is not a complete single-file package.`;
+        packagingWarnings.push(warning);
+        warnings.push(warning);
+      } else {
+        warnings.push(detail);
+      }
+    }
+  }
+
+  if (options.cyclesStills) {
+    const stills = options.cyclesStills.flatMap(({ label, path: stillPath }) => {
+      if (!fs.statSync(stillPath, { throwIfNoEntry: false })?.isFile()) return [];
+      const ext = path.extname(stillPath).toLowerCase();
+      const mime = ext === ".jpg" || ext === ".jpeg" ? "image/jpeg" : "image/png";
+      const src = `data:${mime};base64,${fs.readFileSync(stillPath).toString("base64")}`;
+      return [{ label, src, url: src }];
+    });
+    data.__AGENTFORGE_CYCLES_STILLS__ = stills;
+    embeddedStillCount = stills.length;
+  }
+
+  const dataCode = Object.entries(data)
+    .map(([name, value]) => `window.${name}=${JSON.stringify(value).replaceAll("<", "\\u003c")};`)
+    .join("");
+  const dataScriptBlock = dataCode ? `<script>${dataCode}</script>` : "";
 
   const built = await esbuild.build({
     entryPoints: [entryPath],
@@ -152,6 +336,9 @@ export async function buildHtmlShowcase(
     platform: "browser",
     target: "es2022",
     minify: options.minify === true,
+    // Drop dependency comments while retaining readable identifiers when minify is off.
+    minifyWhitespace: true,
+    legalComments: "none",
     nodePaths: [path.join(repoRoot, "node_modules")],
     absWorkingDir: path.dirname(entryPath),
   });
@@ -171,12 +358,15 @@ export async function buildHtmlShowcase(
     }
     html = fs
       .readFileSync(absTpl, "utf8")
-      .replace("<!-- AGENTFORGE_GLB_INJECT -->", glbScriptBlock)
-      .replace("<!-- AGENTFORGE_BUNDLE_INJECT -->", bundleScriptBlock);
+      .replace("<!-- AGENTFORGE_GLB_INJECT -->", () => dataScriptBlock)
+      .replace("<!-- AGENTFORGE_BUNDLE_INJECT -->", () => bundleScriptBlock);
   } else {
     const title = options.title?.trim() || path.basename(resolvedOutputHtml, ".html");
-    html = defaultShowcaseTemplate(title, glbScriptBlock, bundleScriptBlock);
+    html = defaultShowcaseTemplate(title, dataScriptBlock, bundleScriptBlock);
   }
+
+  const audit = auditHtmlOfflineBundle(html);
+  if (!audit.offlineClean) warnings.push(offlineAuditMessage(audit.externalUrls));
 
   const containedTarget = resolveContainedPlatformPath(outRoot, path.basename(resolvedOutputHtml));
   atomicWritePlatformFile(outRoot, containedTarget, html);
@@ -211,8 +401,14 @@ export async function buildHtmlShowcase(
     bytes: size,
     sha256,
     ...(embeddedGlbBytes !== undefined ? { embeddedGlbBytes } : {}),
+    ...(embeddedHdriBytes !== undefined ? { embeddedHdriBytes } : {}),
+    ...(embeddedVideoBytes !== undefined ? { embeddedVideoBytes } : {}),
+    ...(embeddedStillCount !== undefined ? { embeddedStillCount } : {}),
+    ...(embeddedAssets.length ? { embeddedAssets } : {}),
+    packagingWarnings,
     ...(glbInspection ? { glbInspection } : {}),
     bundleBytes,
+    ...audit,
     warnings,
   };
 }
@@ -230,6 +426,8 @@ function contentTypeFor(filePath: string): string {
       return "text/css; charset=utf-8";
     case ".glb":
       return "model/gltf-binary";
+    case ".mp4":
+      return "video/mp4";
     case ".png":
       return "image/png";
     case ".jpg":
@@ -255,6 +453,160 @@ function computeFrameMeanDiff(pathA: string, pathB: string): number {
   return rawA.equals(rawB) ? 0 : 10;
 }
 
+function composeParitySheet(imagePaths: string[], outputPath: string): void {
+  const scales = imagePaths.map((_, i) => `[${i}:v]scale=960:540,setsar=1,format=rgb24[panel${i}]`);
+  const panels = imagePaths.map((_, i) => `[panel${i}]`).join("");
+  const layout = imagePaths.map((_, i) => `${(i % 2) * 960}_${Math.floor(i / 2) * 540}`).join("|");
+  const filter = `${scales.join(";")};${panels}xstack=inputs=${imagePaths.length}:layout=${layout}[sheet]`;
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  const result = runFfmpegSync(
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-y",
+      ...imagePaths.flatMap((file) => ["-i", file]),
+      "-filter_complex_threads",
+      "1",
+      "-filter_complex",
+      filter,
+      "-map",
+      "[sheet]",
+      "-frames:v",
+      "1",
+      "-c:v",
+      "png",
+      "-f",
+      "image2",
+      "-update",
+      "1",
+      outputPath,
+    ],
+    { encoding: "utf8" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(String(result.stderr ?? "").trim() || `ffmpeg exited with ${result.status}.`);
+  }
+}
+
+// Playwright serializes this function into the browser.
+function inspectShowcaseHud(expectedMode: ModelingHtmlHudMode): HtmlShowcaseHudAudit {
+  type Rect = { left: number; top: number; right: number; bottom: number };
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const viewport = { left: 0, top: 0, right: width, bottom: height };
+  const hero = { left: width * 0.25, top: height * 0.2, right: width * 0.75, bottom: height * 0.8 };
+  const rects: Rect[] = [];
+  const telemetry = /\b\d[\d,]*\s*(?:tris|triangles|meshes|draws|vertices)\b|blender\s*\d+\.\d+/gi;
+  const intersects = (a: Rect, b: Rect) =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const addRect = (rect: Rect, clip: Rect) => {
+    const left = Math.max(rect.left, clip.left);
+    const top = Math.max(rect.top, clip.top);
+    const right = Math.min(rect.right, clip.right);
+    const bottom = Math.min(rect.bottom, clip.bottom);
+    if (right <= left || bottom <= top) return false;
+    rects.push({ left, top, right, bottom });
+    return true;
+  };
+  const range = document.createRange();
+  const transparent = (color: string) => color === "transparent" || color === "rgba(0, 0, 0, 0)";
+  const telemetryTextMatches = new Set<string>();
+  function visit(element: Element, overlay: boolean, clip: Rect): string {
+    if (element.matches("canvas, script, style, template, [hidden], dialog:not([open])")) return "";
+    const style = getComputedStyle(element);
+    if (
+      style.display === "none" ||
+      Number(style.opacity) === 0 ||
+      style.contentVisibility === "hidden"
+    )
+      return "";
+    const fixed = style.position === "fixed";
+    const positioned = overlay || fixed || style.position === "absolute";
+    const parentClip = fixed ? viewport : clip;
+    const bounds = element.getBoundingClientRect();
+    const innerClip = {
+      left:
+        style.overflowX === "visible" ? parentClip.left : Math.max(parentClip.left, bounds.left),
+      right:
+        style.overflowX === "visible" ? parentClip.right : Math.min(parentClip.right, bounds.right),
+      top: style.overflowY === "visible" ? parentClip.top : Math.max(parentClip.top, bounds.top),
+      bottom:
+        style.overflowY === "visible"
+          ? parentClip.bottom
+          : Math.min(parentClip.bottom, bounds.bottom),
+    };
+    const rendered = positioned && style.visibility === "visible";
+    if (rendered) {
+      const paintsBox =
+        !transparent(style.backgroundColor) ||
+        style.backgroundImage !== "none" ||
+        style.backdropFilter !== "none" ||
+        style.boxShadow !== "none" ||
+        [
+          style.borderTopWidth,
+          style.borderRightWidth,
+          style.borderBottomWidth,
+          style.borderLeftWidth,
+        ].some((border) => Number.parseFloat(border) > 0) ||
+        element.matches(
+          "button, input, select, textarea, img, picture, svg, video, iframe, progress",
+        );
+      if (paintsBox) addRect(bounds, parentClip);
+    }
+    const text: string[] = [];
+    for (const node of element.childNodes) {
+      if (node instanceof Element) {
+        text.push(visit(node, positioned, innerClip));
+      } else if (
+        rendered &&
+        node.nodeType === Node.TEXT_NODE &&
+        node.textContent?.trim() &&
+        !transparent(style.color)
+      ) {
+        range.selectNodeContents(node);
+        const visible = Array.from(range.getClientRects()).map((rect) => addRect(rect, innerClip));
+        if (visible.some(Boolean)) text.push(node.textContent);
+      }
+    }
+    if (!positioned) return "";
+    const visibleText = text.filter(Boolean).join(" ");
+    if (overlay) return visibleText;
+    for (const [match] of visibleText.matchAll(telemetry)) telemetryTextMatches.add(match);
+    return "";
+  }
+  visit(document.body, false, viewport);
+
+  // Count the union so nested controls and overlapping overlays are only measured once.
+  const edges = [...new Set(rects.flatMap(({ left, right }) => [left, right]))].sort(
+    (a, b) => a - b,
+  );
+  let area = 0;
+  for (let i = 1; i < edges.length; i++) {
+    const left = edges[i - 1]!;
+    const right = edges[i]!;
+    const spanning = rects
+      .filter((r) => r.left < right && r.right > left)
+      .sort((a, b) => a.top - b.top);
+    let bottom = 0;
+    for (const rect of spanning) {
+      area += (right - left) * Math.max(0, rect.bottom - Math.max(bottom, rect.top));
+      bottom = Math.max(bottom, rect.bottom);
+    }
+  }
+  const overlayAreaRatio = area / (width * height);
+  const overlapsHeroCenter = rects.some((rect) => intersects(rect, hero));
+  return {
+    expectedMode,
+    overlayAreaRatio,
+    overlapsHeroCenter,
+    telemetryTextMatches: [...telemetryTextMatches],
+    cleanGalleryPassed:
+      !overlapsHeroCenter && telemetryTextMatches.size === 0 && overlayAreaRatio <= 0.22,
+  };
+}
+
 /**
  * Verifies an interactive HTML / WebGL2 showcase in headless Chromium over an ephemeral
  * loopback HTTP server: asserts zero console/page errors, active WebGL canvas, and optional
@@ -274,10 +626,18 @@ export async function verifyHtmlShowcaseWebgl(
       consoleErrors: [],
       pageErrors: [],
       screenshotPaths: [],
+      offlineClean: false,
+      externalUrls: [],
       motionVerified: false,
       warnings: [],
       blockingIssues: [`HTML showcase file not found: ${absHtml}`],
     };
+  }
+
+  const audit = auditHtmlOfflineBundle(fs.readFileSync(absHtml, "utf8"));
+  const blockingIssues: string[] = [];
+  if (options.requireOffline !== false && !audit.offlineClean) {
+    blockingIssues.push(offlineAuditMessage(audit.externalUrls));
   }
 
   const browserExecutable = findBrowserExecutable();
@@ -291,9 +651,13 @@ export async function verifyHtmlShowcaseWebgl(
       consoleErrors: [],
       pageErrors: [],
       screenshotPaths: [],
+      ...audit,
       motionVerified: false,
       warnings: [],
-      blockingIssues: ["Chromium browser executable not found for WebGL HTML verification."],
+      blockingIssues: [
+        ...blockingIssues,
+        "Chromium browser executable not found for WebGL HTML verification.",
+      ],
     };
   }
 
@@ -304,6 +668,27 @@ export async function verifyHtmlShowcaseWebgl(
   const height = Math.max(240, Math.min(2160, Math.round(options.height ?? 720)));
   const delays = options.sampleDelaysMs?.length ? options.sampleDelaysMs : [800, 2600];
   const timeoutMs = Math.max(5_000, options.timeoutMs ?? 45_000);
+  const comparePairs = [
+    ...(options.cyclesComparePairs ?? []),
+    ...(options.cyclesComparisonPairs ?? []),
+  ];
+  const presetIds = new Set([
+    ...(options.presetIds ?? []),
+    ...(options.expectedPresets ?? []),
+    ...comparePairs.map(({ presetId }) => presetId),
+  ]);
+  const parityStrict =
+    options.requireParityStrict ??
+    Boolean(comparePairs.length > 0 || (options.expectedPresets?.length ?? 0) > 0);
+  const expectedHudMode: ModelingHtmlHudMode | undefined = options.expectedHudMode;
+  const presetScreenshots = new Map<string, string>();
+  type ShowcaseWindow = Window & {
+    __SHOWCASE__?: {
+      ready?: boolean;
+      setPreset?: (id: string) => unknown;
+      getStats?: () => { webgl2?: boolean; hudMode?: ModelingHtmlHudMode } | undefined;
+    };
+  };
 
   const server = http.createServer((req, res) => {
     try {
@@ -332,12 +717,12 @@ export async function verifyHtmlShowcaseWebgl(
   const pageErrors: string[] = [];
   const screenshotPaths: string[] = [];
   const warnings: string[] = [];
-  const blockingIssues: string[] = [];
   let webglAvailable = false;
   let canvasWidth = 0;
   let canvasHeight = 0;
   let motionDelta: number | undefined;
   let motionVerified = false;
+  let hudAudit: HtmlShowcaseHudAudit | undefined;
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -373,6 +758,48 @@ export async function verifyHtmlShowcaseWebgl(
     });
 
     await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+    const hasShowcaseHook = await page.evaluate(() =>
+      Boolean((window as ShowcaseWindow).__SHOWCASE__),
+    );
+    if (hasShowcaseHook) {
+      try {
+        await page.waitForFunction(
+          () => (window as ShowcaseWindow).__SHOWCASE__?.ready === true,
+          undefined,
+          { timeout: Math.min(10_000, timeoutMs / 2) },
+        );
+      } catch (error) {
+        if (!(error instanceof errors.TimeoutError)) throw error;
+        const msg = "Timed out waiting for the showcase to report readiness.";
+        if (parityStrict) blockingIssues.push(msg);
+        else warnings.push(msg);
+      }
+    } else if (parityStrict) {
+      blockingIssues.push("Strict parity verification requires window.__SHOWCASE__ QA hooks.");
+    }
+
+    const showcaseStats = hasShowcaseHook
+      ? await page.evaluate(() => (window as ShowcaseWindow).__SHOWCASE__?.getStats?.() ?? null)
+      : null;
+    const effectiveHudMode: ModelingHtmlHudMode =
+      expectedHudMode ?? showcaseStats?.hudMode ?? "clean_gallery";
+    if (expectedHudMode || hasShowcaseHook) {
+      hudAudit = await page.evaluate(inspectShowcaseHud, effectiveHudMode);
+      if (expectedHudMode === "clean_gallery" && !hudAudit.cleanGalleryPassed) {
+        const reasons: string[] = [];
+        if (hudAudit.overlapsHeroCenter) reasons.push("overlay overlaps hero center");
+        if (hudAudit.telemetryTextMatches.length > 0) {
+          reasons.push(`telemetry text visible (${hudAudit.telemetryTextMatches.join(", ")})`);
+        }
+        if (hudAudit.overlayAreaRatio > 0.22) {
+          reasons.push(
+            `overlay area ratio ${(hudAudit.overlayAreaRatio * 100).toFixed(1)}% exceeds 22%`,
+          );
+        }
+        blockingIssues.push(`CLEAN_GALLERY_HUD_VIOLATION: ${reasons.join("; ")}.`);
+      }
+    }
+
     let prevDelay = 0;
     for (let idx = 0; idx < delays.length; idx++) {
       const targetDelay = Math.max(prevDelay, delays[idx]!);
@@ -387,32 +814,79 @@ export async function verifyHtmlShowcaseWebgl(
       screenshotPaths.push(shotPath);
     }
 
-    const canvasInfo = await page.evaluate(() => {
+    const usedPresetNames = new Set<string>();
+    for (const presetId of presetIds) {
+      const presetOutcome = await page.evaluate((id) => {
+        const showcase = (window as ShowcaseWindow).__SHOWCASE__;
+        if (typeof showcase?.setPreset !== "function") return { supported: false, applied: false };
+        try {
+          const res = showcase.setPreset(id);
+          return { supported: true, applied: res !== false };
+        } catch (err) {
+          return { supported: true, applied: false, error: String(err) };
+        }
+      }, presetId);
+      if (!presetOutcome.supported) {
+        if (parityStrict) {
+          blockingIssues.push(
+            `Showcase does not expose window.__SHOWCASE__.setPreset for '${presetId}'.`,
+          );
+        }
+        break;
+      }
+      if (!presetOutcome.applied) {
+        const msg = `Showcase failed to select preset '${presetId}'${presetOutcome.error ? `: ${presetOutcome.error}` : ""}.`;
+        if (parityStrict) blockingIssues.push(msg);
+        else warnings.push(msg);
+        continue;
+      }
+      await page.waitForTimeout(350);
+      const safeId = presetId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 180) || "unnamed";
+      let filename = `preset-${safeId}.png`;
+      for (let suffix = 2; usedPresetNames.has(filename.toLowerCase()); suffix++) {
+        filename = `preset-${safeId}-${suffix}.png`;
+      }
+      usedPresetNames.add(filename.toLowerCase());
+      const shotPath = resolveContainedPlatformPath(outDir, filename);
+      await page.screenshot({ path: shotPath, type: "png" });
+      presetScreenshots.set(presetId, shotPath);
+    }
+
+    const canvasInfo = await page.evaluate((strict) => {
       const canvas = document.querySelector("canvas");
-      if (!canvas) return { found: false, width: 0, height: 0, webgl: false };
+      if (!canvas) return { found: false, width: 0, height: 0, webgl: false, webgl2: false };
       const rect = canvas.getBoundingClientRect();
-      let hasContext = false;
-      try {
-        // Avoid altering an existing context; probe a fresh offscreen canvas for WebGL availability.
-        const probe = document.createElement("canvas");
-        hasContext = Boolean(probe.getContext("webgl2") || probe.getContext("webgl"));
-      } catch {
-        hasContext = false;
+      const statsWebgl2 = (window as ShowcaseWindow).__SHOWCASE__?.getStats?.()?.webgl2;
+      let hasWebgl2 = statsWebgl2 === true;
+      let hasContext = hasWebgl2;
+      if (!hasContext) {
+        try {
+          // Avoid altering an existing context; probe a fresh offscreen canvas for WebGL availability.
+          const probe = document.createElement("canvas");
+          const gl2 = Boolean(probe.getContext("webgl2"));
+          hasWebgl2 = statsWebgl2 === undefined ? gl2 : statsWebgl2 === true;
+          hasContext = strict ? hasWebgl2 : gl2 || Boolean(probe.getContext("webgl"));
+        } catch {
+          hasContext = false;
+        }
       }
       return {
         found: true,
         width: Math.round(rect.width || canvas.width || 0),
         height: Math.round(rect.height || canvas.height || 0),
         webgl: hasContext && canvas.width > 0 && canvas.height > 0,
+        webgl2: hasWebgl2 && canvas.width > 0 && canvas.height > 0,
       };
-    });
+    }, parityStrict);
 
     canvasWidth = canvasInfo.width;
     canvasHeight = canvasInfo.height;
-    webglAvailable = canvasInfo.webgl;
+    webglAvailable = parityStrict ? canvasInfo.webgl2 : canvasInfo.webgl;
 
     if (!canvasInfo.found || canvasWidth <= 0 || canvasHeight <= 0) {
       blockingIssues.push("No active non-zero <canvas> rendered in HTML showcase.");
+    } else if (parityStrict && !canvasInfo.webgl2) {
+      blockingIssues.push("Active WebGL2 renderer unavailable in strict parity verification.");
     } else if (!webglAvailable) {
       blockingIssues.push("WebGL/WebGL2 context unavailable in headless browser verification.");
     }
@@ -442,6 +916,40 @@ export async function verifyHtmlShowcaseWebgl(
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 
+  let paritySheetPath: string | undefined;
+  if (comparePairs.length) {
+    try {
+      const missingPairs: string[] = [];
+      const imagePaths = comparePairs.flatMap(({ cyclesImagePath, presetId }) => {
+        const cyclesPath = path.resolve(cyclesImagePath);
+        const screenshot = presetScreenshots.get(presetId);
+        const hasCycles = fs.statSync(cyclesPath, { throwIfNoEntry: false })?.isFile();
+        const hasShot = screenshot && fs.statSync(screenshot, { throwIfNoEntry: false })?.isFile();
+        if (!hasCycles || !hasShot) {
+          missingPairs.push(`${presetId}(cycles=${Boolean(hasCycles)},webgl=${Boolean(hasShot)})`);
+          return [];
+        }
+        return [cyclesPath, screenshot];
+      });
+      if (missingPairs.length > 0) {
+        const msg = `Incomplete Cycles/WebGL parity pairs: ${missingPairs.join(", ")}.`;
+        if (parityStrict) blockingIssues.push(msg);
+        else warnings.push(msg);
+      }
+      if (imagePaths.length) {
+        const outputPath = path.resolve(
+          options.paritySheetPath ?? path.join(outDir, "cycles-vs-webgl-parity.png"),
+        );
+        composeParitySheet(imagePaths, outputPath);
+        paritySheetPath = outputPath;
+      }
+    } catch (error) {
+      const msg = `Could not compose Cycles/WebGL parity sheet: ${String(error)}`;
+      if (parityStrict) blockingIssues.push(msg);
+      else warnings.push(msg);
+    }
+  }
+
   return {
     ok: blockingIssues.length === 0,
     htmlPath: absHtml,
@@ -452,6 +960,10 @@ export async function verifyHtmlShowcaseWebgl(
     consoleErrors,
     pageErrors,
     screenshotPaths,
+    ...audit,
+    ...(presetScreenshots.size ? { presetScreenshots: Object.fromEntries(presetScreenshots) } : {}),
+    ...(paritySheetPath ? { paritySheetPath } : {}),
+    ...(hudAudit ? { hudAudit } : {}),
     ...(motionDelta !== undefined ? { motionDelta } : {}),
     motionVerified,
     warnings,

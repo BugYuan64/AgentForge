@@ -208,7 +208,7 @@ export class TtsProviderRegistry {
       buildResourceProviderFromMeta(
         {
           id: module.id,
-          domain: "media",
+          domain: "video",
           pool: "audioTools",
           resourceSetId: AUDIO_TTS_RESOURCE_SET_ID,
           adapterId: "video",

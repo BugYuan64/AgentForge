@@ -158,8 +158,9 @@ const MEDIA_SKILL_SEARCH_ROOTS = [
 
 /**
  * Resolves a designated built-in skill strictly contained inside the repository
- * (`host/skills/`, `domains/{media/skills/{builtin,styles},modeling/skills,game/skills}/`, or validated built-in registry path). External host skill
- * catalogs are intentionally excluded from platform workers.
+ * (`host/skills/`, the domain and style skill directories for video, modeling, and game,
+ * or a validated built-in registry path). External host skill catalogs are intentionally
+ * excluded from platform workers.
  */
 export function resolveSkillSourceFile(
   repoRoot: string,
@@ -259,7 +260,7 @@ export function prepareIsolatedWorkerBundle(options: {
   const resolvedSkills = resolveRoleTaskSkills({
     repoRoot,
     targetDir: workerDir,
-    domain: "media",
+    domain: "video",
     role: resolverRole,
     taskMode: directorMode,
     explicitSkills: requestedSkills,
