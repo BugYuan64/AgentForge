@@ -35,6 +35,8 @@ export const DiffusionVerifySummarySchema = z.object({
   resolutionDowngraded: z.boolean().optional(),
   frozenFrameAlert: z.boolean().optional(),
   anchorDropped: z.boolean().optional(),
+  firstFrameFidelityScore: z.number().optional(),
+  anchorAlignmentCount: z.number().int().nonnegative().optional(),
   blankFrames: z.boolean().optional(),
   corruptClip: z.boolean().optional(),
   retryable: z.boolean().optional(),
@@ -68,6 +70,7 @@ export const DiffusionJobRecordSchema = z.object({
   jobId: z.string().min(1),
   providerJobId: z.string().optional(),
   shotId: z.string().optional(),
+  sourceProjectId: z.string().optional(),
   providerId: z.string().min(1),
   model: z.string().optional(),
   mode: VideoProviderModeSchema,
@@ -80,7 +83,10 @@ export const DiffusionJobRecordSchema = z.object({
   promptHash: z.string().min(1),
   negativePromptHash: z.string().optional(),
   refHashes: z.record(z.string(), z.string()).default({}),
+  firstFrameRefPath: z.string().optional(),
+  lastFrameRefPath: z.string().optional(),
   cacheKey: z.string().min(1),
+  idempotencyKey: z.string().min(1).optional(),
   workRef: z.string().optional(),
   canUpscaleFinal: z.boolean().optional(),
   creditsConsumed: z.number().nonnegative().optional(),
@@ -108,6 +114,16 @@ export const DiffusionJobRecordSchema = z.object({
   draftVerdictNotes: z.string().optional(),
   draftVerdictAt: z.string().optional(),
   keyframeReviewRef: DiffusionVisualReviewRefSchema.optional(),
+  keyframeCriticSummary: z
+    .object({
+      status: z.string(),
+      reviewId: z.string().optional(),
+      verdict: z.string().optional(),
+      keyShotReasons: z.array(z.string()).optional(),
+      error: z.string().optional(),
+      skippedReason: z.string().optional(),
+    })
+    .optional(),
   visualReviewRef: DiffusionVisualReviewRefSchema.optional(),
   verifySummary: DiffusionVerifySummarySchema.optional(),
   cacheEligible: z.boolean().optional(),
@@ -117,6 +133,26 @@ export const DiffusionJobRecordSchema = z.object({
   updatedAt: z.string(),
 });
 export type DiffusionJobRecord = z.infer<typeof DiffusionJobRecordSchema>;
+
+function isActiveJob(job: DiffusionJobRecord): boolean {
+  return job.status === "queued" || job.status === "running";
+}
+
+function findActiveShotJob(
+  jobs: DiffusionJobRecord[],
+  shotId: string,
+  stage: DiffusionJobStage,
+  idempotencyKey?: string,
+): DiffusionJobRecord | undefined {
+  const matches = jobs.filter(
+    (job) => job.shotId === shotId && job.stage === stage && isActiveJob(job),
+  );
+  const matchingKey =
+    idempotencyKey === undefined
+      ? undefined
+      : matches.find((job) => job.idempotencyKey === idempotencyKey);
+  return matchingKey ?? matches[0];
+}
 
 export function isDiffusionJobCacheEligible(job: DiffusionJobRecord): boolean {
   return (
@@ -423,6 +459,42 @@ export class DiffusionJobLedger {
     return this.read().jobs.find((job) => job.providerJobId === providerJobId);
   }
 
+  findActiveJobForShot(
+    shotId: string,
+    stage: DiffusionJobStage,
+    options?: { idempotencyKey?: string },
+  ): DiffusionJobRecord | undefined {
+    return findActiveShotJob(this.read().jobs, shotId, stage, options?.idempotencyKey);
+  }
+
+  reserveShotJob(record: DiffusionJobRecord): {
+    reserved: boolean;
+    job: DiffusionJobRecord;
+    conflictJob?: DiffusionJobRecord;
+  } {
+    return this.withLock(() => {
+      const ledger = this.read();
+      if (record.shotId !== undefined) {
+        const conflictJob = findActiveShotJob(
+          ledger.jobs.filter((job) => job.jobId !== record.jobId),
+          record.shotId,
+          record.stage,
+          record.idempotencyKey,
+        );
+        if (conflictJob) return { reserved: false, job: conflictJob, conflictJob };
+      }
+      return { reserved: true, job: this.upsertUnlocked(ledger, record) };
+    });
+  }
+
+  countActiveByProvider(): Record<string, number> {
+    const counts = new Map<string, number>();
+    for (const job of this.read().jobs) {
+      if (isActiveJob(job)) counts.set(job.providerId, (counts.get(job.providerId) ?? 0) + 1);
+    }
+    return Object.fromEntries(counts);
+  }
+
   findCachedCompleted(
     cacheKey: string,
     options?: { requireExistingFile?: boolean; allowIneligible?: boolean },
@@ -457,7 +529,7 @@ export class DiffusionJobLedger {
         if (
           job.shotId !== shotId ||
           job.jobId === winningJobId ||
-          (job.status !== "running" && job.status !== "queued") ||
+          !isActiveJob(job) ||
           !(Date.parse(job.updatedAt) <= cutoff)
         ) {
           return job;
@@ -480,18 +552,22 @@ export class DiffusionJobLedger {
   }
 
   upsert(record: DiffusionJobRecord): DiffusionJobRecord {
-    return this.withLock(() => {
-      const ledger = this.read();
-      const clean = sanitizeRecord(record);
-      const idx = ledger.jobs.findIndex((item) => item.jobId === clean.jobId);
-      if (idx >= 0) {
-        ledger.jobs[idx] = clean;
-      } else {
-        ledger.jobs.push(clean);
-      }
-      this.writeUnlocked(ledger, { expectedRevision: ledger.revision });
-      return clean;
-    });
+    return this.withLock(() => this.upsertUnlocked(this.read(), record));
+  }
+
+  private upsertUnlocked(
+    ledger: DiffusionJobLedgerData,
+    record: DiffusionJobRecord,
+  ): DiffusionJobRecord {
+    const clean = sanitizeRecord(record);
+    const idx = ledger.jobs.findIndex((item) => item.jobId === clean.jobId);
+    if (idx >= 0) {
+      ledger.jobs[idx] = clean;
+    } else {
+      ledger.jobs.push(clean);
+    }
+    this.writeUnlocked(ledger, { expectedRevision: ledger.revision });
+    return clean;
   }
 
   private mutate(
@@ -694,7 +770,7 @@ export class DiffusionJobLedger {
       const reconciled: DiffusionJobRecord[] = [];
       let changed = false;
       ledger.jobs = ledger.jobs.map((job) => {
-        if (job.status !== "queued" && job.status !== "running") return job;
+        if (!isActiveJob(job)) return job;
         const updatedMs = Date.parse(job.updatedAt);
         if (Number.isFinite(updatedMs) && updatedMs > cutoff) return job;
         changed = true;

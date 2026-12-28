@@ -259,7 +259,8 @@ export function classifyProviderNodeFailure(error: unknown): NodeFailureClassifi
 }
 
 /**
- * Pick the healthy provider with the lowest utilization ratio (`inFlight / maxConcurrency`).
+ * Pick the healthy provider with the lowest utilization ratio.
+ * Remote active jobs contribute to ranking. Local in-flight jobs determine slot eligibility.
  * Ties prefer higher capacity (`maxConcurrency`), then `isDefault`, then input order.
  */
 export function selectLeastUtilizedProvider<T extends ProviderPoolNode>(
@@ -270,6 +271,7 @@ export function selectLeastUtilizedProvider<T extends ProviderPoolNode>(
     isDegraded?: (providerId: string) => boolean;
     excludeIds?: ReadonlySet<string>;
     requireCapacity?: boolean;
+    remoteActiveCountByProvider?: Readonly<Record<string, number>>;
   },
 ): T | undefined {
   const requireCapacity = options.requireCapacity !== false;
@@ -287,12 +289,13 @@ export function selectLeastUtilizedProvider<T extends ProviderPoolNode>(
         options.getLimit ? options.getLimit(provider) : provider.maxConcurrency,
       );
       const inFlight = Math.max(0, options.getInFlight(provider.id));
+      const remoteActive = options.remoteActiveCountByProvider?.[provider.id] ?? 0;
       return {
         provider,
         index,
         cap,
         inFlight,
-        utilization: inFlight / cap,
+        utilization: (inFlight + remoteActive) / cap,
       };
     })
     .filter((entry) => !requireCapacity || entry.inFlight < entry.cap);

@@ -44,6 +44,7 @@ export const WorkerRoleSlotDescriptorSchema = z.object({
   defaultSkills: z.array(z.string().min(1).max(80)).default([]),
   defaultMaxConcurrency: z.number().int().min(1).default(4),
   defaultTimeoutSec: z.number().int().min(10).max(1800).default(180),
+  preferShellCapable: z.boolean().optional(),
 });
 export type WorkerRoleSlotDescriptor = z.infer<typeof WorkerRoleSlotDescriptorSchema>;
 
@@ -335,17 +336,91 @@ export const PlatformFindingResolutionSchema = z.object({
 });
 export type PlatformFindingResolution = z.infer<typeof PlatformFindingResolutionSchema>;
 
+export const VISUAL_REVIEW_CHECK_MAX_COUNT = 20;
+export const VISUAL_REVIEW_CHECK_MAX_CHARS = 320;
+
+export interface NormalizedVisualReviewerChecksResult {
+  checks: string[];
+  droppedCount: number;
+  truncatedCount: number;
+}
+
+export function normalizeVisualReviewerChecksDetailed(
+  checks: readonly string[],
+  {
+    maxCount = VISUAL_REVIEW_CHECK_MAX_COUNT,
+    maxChars = VISUAL_REVIEW_CHECK_MAX_CHARS,
+  }: { maxCount?: number; maxChars?: number } = {},
+): NormalizedVisualReviewerChecksResult {
+  const countLimit = Math.max(0, Math.floor(maxCount) || 0);
+  const charLimit = Math.max(1, Math.floor(maxChars) || 1);
+  const seenRaw = new Set<string>();
+  const seenChecks = new Set<string>();
+  const result: NormalizedVisualReviewerChecksResult = {
+    checks: [],
+    droppedCount: 0,
+    truncatedCount: 0,
+  };
+
+  for (const raw of checks) {
+    if (typeof raw !== "string") continue;
+    const normalized = raw.replace(/\s+/g, " ").trim();
+    if (!normalized) continue;
+    const rawKey = normalized.toLowerCase();
+    if (seenRaw.has(rawKey)) continue;
+    seenRaw.add(rawKey);
+
+    let check = normalized;
+    const truncated = check.length > charLimit;
+    if (truncated) {
+      let end = charLimit - 1;
+      const codeUnit = check.charCodeAt(end - 1);
+      if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) end -= 1;
+      check = `${check.slice(0, end)}…`;
+    }
+
+    const checkKey = check.toLowerCase();
+    if (seenChecks.has(checkKey)) continue;
+    seenChecks.add(checkKey);
+    if (result.checks.length >= countLimit) {
+      result.droppedCount += 1;
+      continue;
+    }
+
+    result.checks.push(check);
+    if (truncated) result.truncatedCount += 1;
+  }
+
+  return result;
+}
+
+export function normalizeVisualReviewerChecks(
+  checks: readonly string[],
+  options?: { maxCount?: number; maxChars?: number },
+): string[] {
+  return normalizeVisualReviewerChecksDetailed(checks, options).checks;
+}
+
 export const PlatformVisualEvidenceBundleSchema = z.object({
   domain: PlatformExpertDomainSchema,
   projectId: EntityIdSchema,
   round: z.number().int().min(1).default(1),
+  reviewScope: z.enum(["final", "clip", "keyframe"]).optional(),
+  targetId: z.string().min(1).max(240).optional(),
+  videoSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
   contentHash: z.string().min(8).max(64).optional(),
   evidenceImages: z.array(VisualEvidenceImageSchema).max(32).default([]),
   referenceImagePaths: z.array(z.string().min(1).max(600)).max(12).optional(),
   machineChecksSummary: z.string().max(2400).optional(),
   qcPassed: z.boolean().optional(),
   graphicalSessionAvailable: z.boolean().optional(),
-  styleFidelityChecks: z.array(z.string().min(1).max(240)).max(16).default([]),
+  styleFidelityChecks: z
+    .array(z.string().min(1).max(VISUAL_REVIEW_CHECK_MAX_CHARS))
+    .max(VISUAL_REVIEW_CHECK_MAX_COUNT)
+    .default([]),
   previousIssues: z.array(z.string().min(1).max(600)).max(24).default([]),
   openFindings: z.array(PlatformOpenFindingSchema).max(32).optional(),
   notes: z.string().max(1200).optional(),
@@ -469,6 +544,12 @@ export const PlatformVisualReviewReportSchema = z.object({
   domain: PlatformExpertDomainSchema,
   projectId: EntityIdSchema,
   round: z.number().int().min(1),
+  reviewScope: z.enum(["final", "clip", "keyframe"]).optional(),
+  targetId: z.string().min(1).max(240).optional(),
+  videoSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
   reviewerExecutor: z.string().min(1),
   fallbackFrom: z.string().min(1).optional(),
   multimodalVerified: z.boolean(),
@@ -485,5 +566,8 @@ export const PlatformVisualReviewReportSchema = z.object({
   affectedTargetIds: z.array(z.string().min(1).max(120)).default([]),
   evidenceImagePaths: z.array(z.string().min(1).max(600)).default([]),
   createdAt: z.string(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
+  recordedAt: z.string().optional(),
 });
 export type PlatformVisualReviewReport = z.infer<typeof PlatformVisualReviewReportSchema>;

@@ -17,6 +17,7 @@ interface ProbeStream {
   sample_aspect_ratio?: string;
   pix_fmt?: string;
   color_space?: string;
+  color_range?: string;
   color_primaries?: string;
   color_transfer?: string;
   sample_rate?: string;
@@ -74,6 +75,7 @@ export function probeMedia(videoPath: string): MediaProbe {
     sampleAspectRatio: cleanTag(video?.sample_aspect_ratio),
     pixFmt: cleanTag(video?.pix_fmt),
     colorSpace: cleanTag(video?.color_space),
+    ...(video?.color_range ? { colorRange: video.color_range } : {}),
     colorPrimaries: cleanTag(video?.color_primaries),
     colorTransfer: cleanTag(video?.color_transfer),
     hasAudio: Boolean(audio),

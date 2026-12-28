@@ -1,11 +1,16 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
+  loadProjectDiffusionDefaults,
+  type RecordVideoDiffusionLastUsedOptions,
   readDiffusionDefaults,
+  recordVideoDiffusionLastUsed,
   resolveDiffusionDefaultsPath,
+  writebackProjectDiffusionDefaults,
 } from "../../../../platform/config/diffusionDefaultsStore.js";
 import { isToolDisabled } from "../../../../platform/config/runtimeContext.js";
 import {
   type DiffusionDefaultsStoreData,
+  type DiffusionDefaultsWritebackResult,
   type DiffusionParamSource,
   type DiffusionProviderRoster,
   type DiffusionReusableParams,
@@ -141,12 +146,16 @@ export function isProviderCurrentlyEnabled(provider: VideoProviderPlugin): boole
 export function selectDefaultVideoProvider(
   providers: readonly VideoProviderPlugin[],
   defaults?: DiffusionDefaultsStoreData,
+  projectDefaults?: DiffusionDefaultsStoreData,
 ): {
   provider?: VideoProviderPlugin;
   source: "last_used" | "plugin_default" | "first_enabled" | "none";
 } {
-  const activeId = defaults?.activeVideoProviderId;
-  if (activeId) {
+  for (const activeId of [
+    projectDefaults?.activeVideoProviderId,
+    defaults?.activeVideoProviderId,
+  ]) {
+    if (activeId === undefined) continue;
     const matched = providers.find((p) => p.id === activeId && isProviderCurrentlyEnabled(p));
     if (matched) return { provider: matched, source: "last_used" };
   }
@@ -160,6 +169,7 @@ export function selectDefaultVideoProvider(
 export function resolvePreferredProviderId(input: {
   providers: readonly VideoProviderPlugin[];
   defaults?: DiffusionDefaultsStoreData;
+  projectDir?: string;
   explicitProviderId?: string;
   approvedDraftProviderId?: string;
   shotProviderId?: string;
@@ -178,7 +188,10 @@ export function resolvePreferredProviderId(input: {
   for (const [id, source] of candidates) {
     if (id?.trim()) return { providerId: id.trim(), source };
   }
-  const selected = selectDefaultVideoProvider(input.providers, input.defaults);
+  const projectDefaults = input.projectDir
+    ? loadProjectDiffusionDefaults(input.projectDir)
+    : undefined;
+  const selected = selectDefaultVideoProvider(input.providers, input.defaults, projectDefaults);
   if (!selected.provider) return {};
   return {
     providerId: selected.provider.id,
@@ -189,6 +202,7 @@ export function resolvePreferredProviderId(input: {
 export interface ResolveEffectiveDiffusionParamsInput {
   provider: VideoProviderPlugin;
   defaults?: DiffusionDefaultsStoreData;
+  projectDir?: string;
   useProviderModelDefaults?: boolean;
   env?: NodeJS.ProcessEnv;
   explicit?: DiffusionReusableParams;
@@ -232,8 +246,8 @@ function normalizeStageInput(
 }
 
 /**
- * Resolves effective diffusion parameters using the strict 7-level precedence chain:
- * explicit > approved_draft > shot/compiled > storyboard > proposal > last_used > env > plugin_default
+ * Resolves diffusion parameters in precedence order:
+ * explicit > approved_draft > shot/compiled > storyboard > proposal > project last_used > global last_used > env > plugin_default
  *
  * `last_used` intentionally takes precedence over `.env` (e.g. `MUSE_VIDEO_MODEL`) so user
  * parameter changes persisted after successful runs immediately become the next default.
@@ -244,9 +258,15 @@ export function resolveEffectiveDiffusionParams(
   const env = input.env ?? process.env;
   const { provider } = input;
   // Persisted defaults belong to their record key. The active ID only controls provider selection.
-  const entries = input.defaults?.videoProviders;
-  const entry: VideoProviderLastUsedEntry | undefined =
-    entries && Object.hasOwn(entries, provider.id) ? entries[provider.id] : undefined;
+  const projectDefaults = input.projectDir
+    ? loadProjectDiffusionDefaults(input.projectDir)
+    : undefined;
+  const entries = [projectDefaults, input.defaults].map(
+    (defaults): VideoProviderLastUsedEntry | undefined => {
+      const entries = defaults?.videoProviders;
+      return entries && Object.hasOwn(entries, provider.id) ? entries[provider.id] : undefined;
+    },
+  );
   const useProviderModelDefaults =
     input.useProviderModelDefaults === true || fallbackProviderScope.getStore() === provider.id;
 
@@ -331,14 +351,9 @@ export function resolveEffectiveDiffusionParams(
         break;
       }
     }
-    if (
-      effective[key] === undefined &&
-      entry?.params &&
-      !(providerSpecific && useProviderModelDefaults)
-    ) {
-      const storedVal = entry.params[key as keyof typeof entry.params];
-      if (storedVal !== undefined) {
-        assignIfUnset(key, storedVal as never, "last_used");
+    if (effective[key] === undefined && !(providerSpecific && useProviderModelDefaults)) {
+      for (const entry of entries) {
+        assignIfUnset(key, entry?.params[key] as never, "last_used");
       }
     }
   }
@@ -353,15 +368,17 @@ export function resolveEffectiveDiffusionParams(
     }
   }
   if (effective.resolution === undefined) {
-    const storedRes: VideoResolution | undefined =
-      resolvedStage === "draft" ? entry?.draftResolution : entry?.finalResolution;
-    if (
-      storedRes !== undefined &&
-      (resolvedStage === "draft" ||
-        ((DIFFUSION_RES_RANK[storedRes] ?? 0) >= (DIFFUSION_RES_RANK[highestRes] ?? 0) &&
-          (provider.supportedResolutions?.includes(storedRes) ?? true)))
-    ) {
-      assignIfUnset("resolution", storedRes, "last_used");
+    for (const entry of entries) {
+      const storedRes = resolvedStage === "draft" ? entry?.draftResolution : entry?.finalResolution;
+      if (
+        storedRes !== undefined &&
+        (resolvedStage === "draft" ||
+          ((DIFFUSION_RES_RANK[storedRes] ?? 0) >= (DIFFUSION_RES_RANK[highestRes] ?? 0) &&
+            (provider.supportedResolutions?.includes(storedRes) ?? true)))
+      ) {
+        assignIfUnset("resolution", storedRes, "last_used");
+        break;
+      }
     }
   }
 
@@ -493,6 +510,25 @@ export function resolveEffectiveDiffusionParams(
     ...(envOverrideHint ? { envOverrideHint } : {}),
     writebackContext,
   };
+}
+
+/** Writes the completed run's defaults to the project store or the explicitly selected global store. */
+export function writebackDiffusionDefaults(
+  options: Omit<RecordVideoDiffusionLastUsedOptions, "filePath"> & {
+    dataRoot: string;
+    defaultsStorePath?: string;
+    projectDir?: string;
+    persistGlobalDefaults?: boolean;
+  },
+): DiffusionDefaultsWritebackResult {
+  const { dataRoot, defaultsStorePath, projectDir, persistGlobalDefaults, ...record } = options;
+  if (projectDir && persistGlobalDefaults !== true) {
+    return writebackProjectDiffusionDefaults(projectDir, record);
+  }
+  return recordVideoDiffusionLastUsed({
+    ...record,
+    filePath: resolveDiffusionDefaultsPath(dataRoot, defaultsStorePath),
+  });
 }
 
 /**

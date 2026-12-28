@@ -2,8 +2,15 @@ import { z } from "zod";
 import {
   DirectorModeSchema,
   PlatformSlotRoleSchema,
+  VideoProductionTrackSchema,
   VideoResolutionSchema,
 } from "../../../../platform/contracts/index.js";
+import { AssetRecordSchema } from "../shared/contracts/project.js";
+import { VideoCategorySchema } from "../shared/contracts/templates.js";
+
+const ResponseDetailSchema = z.enum(["summary", "full"]).optional();
+const BIND_CLIP_PROP_DESCRIPTION =
+  "Use inside props for bind_clip; top-level rejected by bind_clip.";
 
 export type MediaToolRegistrar = <S extends z.ZodRawShape>(
   name: string,
@@ -100,8 +107,15 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       name: z.string().optional(),
       templateId: z.string().optional(),
       blankCustom: z.boolean().optional(),
-      category: z.string().optional(),
-      productionTrack: z.string().optional(),
+      category: z
+        .string()
+        .optional()
+        .describe(
+          "Canonical values are " +
+            VideoCategorySchema.options.join(" | ") +
+            ". Key aliases include mv (music_video), short_film (cinematic_short), storytelling (narrative_story), documentary (cultural_explainer), and explainer (tech_explainer).",
+        ),
+      productionTrack: VideoProductionTrackSchema.optional(),
       theme: z.string().optional(),
       themeOverrides: z.record(z.string(), z.unknown()).optional(),
       diffusionDefaults: z.record(z.string(), z.unknown()).optional(),
@@ -145,6 +159,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       projectId: z.string().optional(),
       domain: z.enum(["image", "video"]).optional(),
       bundleId: z.string().optional(),
+      detail: ResponseDetailSchema,
       optionId: z.string().optional(),
       expectedUpdatedAt: z.string().optional(),
       diffusionConfig: z.record(z.string(), z.unknown()).optional(),
@@ -240,8 +255,11 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       diffusionParams: z.record(z.string(), z.unknown()).optional(),
       pruneOrphanShots: z.boolean().optional(),
       compensateTransitionOverlaps: z.boolean().optional(),
+      bypassRoleReason: z.string().trim().min(1).max(500).optional(),
+      failedRunId: z.string().trim().min(1).max(120).optional(),
       includeEnvelope: z.boolean().optional(),
       compact: z.boolean().optional(),
+      detail: ResponseDetailSchema,
     }),
   );
   register(
@@ -291,6 +309,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
         .default("import"),
       projectId: z.string().min(1),
       includeEnvelope: z.boolean().optional(),
+      detail: ResponseDetailSchema,
       sourcePath: z.string().optional(),
       source: z.string().optional(),
       id: z.string().optional(),
@@ -299,7 +318,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       sourceAssetId: z.string().optional(),
       sourceAssetIds: z.array(z.string()).optional(),
       outputAssetId: z.string().optional(),
-      kind: z.string().optional(),
+      kind: AssetRecordSchema.shape.kind.optional(),
       filename: z.string().optional(),
       startSec: z.number().optional(),
       endSec: z.number().optional(),
@@ -318,6 +337,8 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       gainDb: z.number().optional(),
       normalize: z.boolean().optional(),
       mute: z.boolean().optional(),
+      flipX: z.boolean().optional().describe("Flip horizontally in trim_video."),
+      flipY: z.boolean().optional().describe("Flip vertically in trim_video."),
       format: z.enum(["png", "jpg", "webp", "wav", "mp3"]).optional(),
       sampleRate: z.number().optional(),
       channels: z.number().optional(),
@@ -460,10 +481,14 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       quality: z.string().optional(),
       seed: z.number().optional(),
       promoteToAsset: z.boolean().optional(),
+      autoBindShot: z.boolean().optional(),
       bindToShotProp: z.string().optional(),
       targetShotId: z.string().optional(),
       filename: z.string().optional(),
-      scope: z.enum(["project", "shot", "all"]).optional(),
+      scope: z
+        .enum(["project", "shot", "all"])
+        .optional()
+        .describe('Use "project" or "shot" for generate. Only sheet accepts "all".'),
       shotId: z.string().optional(),
       role: z.string().optional(),
       sourcePath: z.string().optional(),
@@ -588,6 +613,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       noWatermark: z.boolean().optional(),
       providerParams: z.record(z.string(), z.unknown()).optional(),
       includeAccount: z.boolean().optional(),
+      tools: z.array(z.string()).optional(),
       assetKind: z.string().optional(),
       jobId: z.string().optional(),
       jobIds: z.array(z.string()).optional(),
@@ -643,12 +669,16 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       referencePaths: z.record(z.string(), z.string()).optional(),
       clipPath: z.string().optional(),
       crossfadeSec: z.number().optional(),
-      trimStartSec: z.number().optional(),
-      trimEndSec: z.number().optional(),
-      playbackRate: z.number().optional(),
-      muted: z.boolean().optional(),
-      volume: z.number().optional(),
-      subclips: z.array(z.record(z.string(), z.unknown())).optional(),
+      // Preserve these values through parsing so bind_clip can report misplaced props.
+      trimStartSec: z.number().optional().describe(BIND_CLIP_PROP_DESCRIPTION),
+      trimEndSec: z.number().optional().describe(BIND_CLIP_PROP_DESCRIPTION),
+      playbackRate: z.number().optional().describe(BIND_CLIP_PROP_DESCRIPTION),
+      muted: z.boolean().optional().describe(BIND_CLIP_PROP_DESCRIPTION),
+      volume: z.number().optional().describe(BIND_CLIP_PROP_DESCRIPTION),
+      subclips: z
+        .array(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe(BIND_CLIP_PROP_DESCRIPTION),
       shotId: z.string().optional(),
       title: z.string().optional(),
       durationInFrames: z.number().optional(),
@@ -717,6 +747,7 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
         ])
         .default("verify_qc"),
       projectId: z.string().min(1).optional(),
+      detail: ResponseDetailSchema,
       sampleMode: z.enum(["even", "uniform", "per_shot"]).optional(),
       includeTripleSheets: z.boolean().optional(),
       requireAudio: z.boolean().optional(),
@@ -773,7 +804,9 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
         ])
         .default("worker_probe"),
       projectId: z.string().optional(),
+      domain: z.string().optional(),
       role: z.string().optional(),
+      detail: ResponseDetailSchema,
       taskBrief: z.string().optional(),
       brief: z.string().optional(),
       shotId: z.string().optional(),

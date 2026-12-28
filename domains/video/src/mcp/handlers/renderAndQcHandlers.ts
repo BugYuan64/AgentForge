@@ -1,11 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PlatformVisualEvidenceBundleSchema } from "../../../../../platform/contracts/index.js";
+import {
+  normalizeVisualReviewerChecksDetailed,
+  PlatformVisualEvidenceBundleSchema,
+} from "../../../../../platform/contracts/index.js";
 import {
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
 } from "../../../../../platform/roles/index.js";
-import { handleAsyncRoleJobAction } from "../../../../../platform/roles/shared/asyncJobs.js";
+import {
+  handleAsyncRoleJobAction,
+  isJobCancelRequested,
+  markJobCommitted,
+  tryBeginJobCommit,
+  type WorkerJobRecord,
+} from "../../../../../platform/roles/shared/asyncJobs.js";
 import {
   totalStoryboardFrames,
   VisualReviewIssueSchema,
@@ -23,8 +32,16 @@ import {
   type MediaToolOutcome,
 } from "./context.js";
 
+const activeSyncReviews = new Map<string, { dataRoot: string; job: WorkerJobRecord }>();
+
 function reviewText(value: unknown): string | undefined {
   return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
+function targetedReviewScope(roleInstance: unknown) {
+  if (roleInstance === "video_clip_critic") return "clip";
+  if (roleInstance === "video_keyframe_critic") return "keyframe";
+  return undefined;
 }
 
 export function normalizeVisualReviewPayload(
@@ -84,6 +101,9 @@ export function normalizeVisualReviewPayload(
     reviewId: reviewText(raw.reviewId),
     rawRunId: reviewText(raw.rawRunId) ?? reviewText(raw.runId) ?? reviewText(raw.reviewRunId),
     projectId: reviewText(raw.projectId) ?? defaults.projectId,
+    reviewScope: raw.reviewScope,
+    targetId: reviewText(raw.targetId),
+    videoSha256: reviewText(raw.videoSha256),
     round:
       typeof raw.round === "number" && Number.isInteger(raw.round) && raw.round >= 1
         ? raw.round
@@ -105,6 +125,9 @@ export function normalizeVisualReviewPayload(
     issues,
     affectedShotIds,
     createdAt: reviewText(raw.createdAt),
+    startedAt: reviewText(raw.startedAt),
+    completedAt: reviewText(raw.completedAt),
+    recordedAt: reviewText(raw.recordedAt),
   };
 }
 
@@ -246,25 +269,43 @@ export function createRenderAndQcHandlers(
     qc_and_report: async function handleQcAndReport(
       args: Record<string, unknown>,
       signal?: AbortSignal,
-      ensureReviewJobRunning?: () => void,
+      run?: {
+        jobId?: string;
+        onSpawn?: (pid: number | undefined) => void;
+        onActivity?: () => void;
+      },
     ): Promise<MediaToolOutcome> {
       const action = String(args.action ?? "verify_qc");
       const projectId = reviewText(args.projectId);
       if (action === "review_status" || action === "review_wait" || action === "review_cancel") {
         const asyncAction =
           action === "review_wait" ? "wait" : action === "review_cancel" ? "cancel" : "status";
-        return {
-          data: await handleAsyncRoleJobAction(jobManager, {
-            action: asyncAction,
-            domain: "video",
-            role: "visual_reviewer",
-            projectId,
-            jobId: reviewText(args.jobId),
-            jobIds: Array.isArray(args.jobIds) ? args.jobIds.map(String) : undefined,
-            timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
-            label: "visual review",
-          }),
-        };
+        const jobId = reviewText(args.jobId);
+        const jobIds = Array.isArray(args.jobIds) ? args.jobIds.map(String).filter(Boolean) : [];
+        if (asyncAction === "status" && jobId) {
+          const active = activeSyncReviews.get(jobId);
+          if (active?.dataRoot === dataRoot && (!projectId || active.job.projectId === projectId)) {
+            return { data: { job: active.job } };
+          }
+        }
+        const data = await handleAsyncRoleJobAction(jobManager, {
+          action: asyncAction,
+          domain: "video",
+          role: "visual_reviewer",
+          projectId,
+          jobId,
+          jobIds,
+          timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
+          label: "visual review",
+        });
+        if (asyncAction === "status" && !jobId && jobIds.length === 0 && projectId && data.jobs) {
+          for (const active of activeSyncReviews.values()) {
+            if (active.dataRoot === dataRoot && active.job.projectId === projectId) {
+              data.jobs.unshift(active.job);
+            }
+          }
+        }
+        return { data };
       }
       if (!projectId) throw new Error(`qc_and_report(${action}) requires a projectId`);
       if (action === "verify_qc") {
@@ -332,6 +373,7 @@ export function createRenderAndQcHandlers(
         };
       }
       if (action === "submit_review") {
+        const submittedAt = new Date().toISOString();
         const raw =
           args.review && typeof args.review === "object" && !Array.isArray(args.review)
             ? { ...args, ...args.review }
@@ -347,10 +389,23 @@ export function createRenderAndQcHandlers(
               ? raw.contentHash
               : workspace.computeLiveContentHash(projectId),
         });
+        const reviewScope =
+          targetedReviewScope(raw.roleInstance) ?? reviewInput.reviewScope ?? "final";
         const review = VisualReviewReportSchema.parse({
           ...reviewInput,
           reviewId: reviewInput.reviewId ?? shortId("review"),
-          createdAt: reviewInput.createdAt ?? new Date().toISOString(),
+          createdAt: reviewInput.createdAt ?? submittedAt,
+          reviewScope,
+          ...(reviewScope === "final"
+            ? {
+                videoSha256:
+                  reviewInput.videoSha256 ??
+                  workspace.loadProject(projectId).latestFinalRender?.sha256,
+                startedAt: reviewInput.startedAt ?? submittedAt,
+                completedAt: reviewInput.completedAt ?? submittedAt,
+                recordedAt: submittedAt,
+              }
+            : {}),
         });
         const externalBrain = review.reviewerExecutor === "external_brain";
         const reviewerState = externalBrain
@@ -358,16 +413,15 @@ export function createRenderAndQcHandlers(
           : { enabled: true, readyExecutorIds: [review.reviewerExecutor] };
         const readyReviewers = externalBrain ? reviewerState.readyExecutorIds : [];
         const selfReviewReason =
-          typeof raw.selfReviewReason === "string" && raw.selfReviewReason.trim()
-            ? raw.selfReviewReason.trim()
-            : typeof args.selfReviewReason === "string" && args.selfReviewReason.trim()
-              ? args.selfReviewReason.trim()
-              : undefined;
+          reviewText(raw.selfReviewReason) ?? reviewText(args.selfReviewReason);
         const bypassReason =
           selfReviewReason ??
-          (typeof args.bypassRoleReason === "string" && args.bypassRoleReason.trim()
-            ? args.bypassRoleReason.trim()
-            : undefined);
+          reviewText(raw.bypassReason) ??
+          reviewText(args.bypassReason) ??
+          reviewText(raw.bypassRoleReason) ??
+          reviewText(args.bypassRoleReason) ??
+          reviewText(raw.fallbackReason) ??
+          reviewText(args.fallbackReason);
         const failedRunId =
           typeof raw.failedRunId === "string" && raw.failedRunId.trim()
             ? raw.failedRunId.trim()
@@ -425,20 +479,42 @@ export function createRenderAndQcHandlers(
       }
       if (action === "build_report") {
         const report = reportBuilder.buildReport(projectId);
-        if (args.cleanupBuild === true) {
-          return {
-            data: {
-              ...report,
-              buildCleanup: cleanupProjectBuild({ workspace, repoRoot, renderer }, projectId),
-            },
-          };
-        }
-        return { data: report };
+        const data =
+          args.detail === "summary"
+            ? {
+                reportId: report.reportId,
+                projectId: report.projectId,
+                reportDirRelativePath: report.reportDirRelativePath,
+                reportMarkdownRelativePath: report.reportMarkdownRelativePath,
+                reportJsonRelativePath: path.posix.join(
+                  report.reportDirRelativePath,
+                  "report.json",
+                ),
+                deliveryGateStatus: report.deliveryGateStatus,
+                recordedState: report.recordedState,
+                summary: {
+                  changes: report.changes.length,
+                  artifacts: report.artifacts.length,
+                  visualReviews: report.visualReviews.length,
+                  unverifiedItems: report.unverifiedItems.length,
+                },
+              }
+            : report;
+        return {
+          data:
+            args.cleanupBuild === true
+              ? {
+                  ...data,
+                  buildCleanup: cleanupProjectBuild({ workspace, repoRoot, renderer }, projectId),
+                }
+              : data,
+        };
       }
       if (action === "show_report") {
         return { data: reportBuilder.showReport(projectId) };
       }
       if (action === "visual_review") {
+        signal?.throwIfAborted();
         if (args.async === true && args.dryRun !== true) {
           const queued = jobManager.createJob({
             projectId,
@@ -446,17 +522,19 @@ export function createRenderAndQcHandlers(
             role: "visual_reviewer",
             executorId: typeof args.executorId === "string" ? args.executorId : "auto",
           });
-          const job = jobManager.startJob(queued, async (jobSignal) => {
-            const { data } = await handleQcAndReport({ ...args, async: false }, jobSignal, () => {
-              if (jobManager.getJob(queued.jobId)?.status !== "running") {
-                throw new Error("Visual review job is no longer running");
-              }
+          const job = jobManager.startJob(queued, async (jobSignal, onSpawn, onActivity) => {
+            const { data } = await handleQcAndReport({ ...args, async: false }, jobSignal, {
+              jobId: queued.jobId,
+              onSpawn,
+              onActivity,
             });
             return { outputMeta: { result: data } };
           });
           return { data: { async: true, job } };
         }
+        const startedAt = new Date().toISOString();
         const project = workspace.loadProject(projectId);
+        const contentHash = workspace.computeLiveContentHash(projectId);
         const dir = workspace.getProjectPaths(projectId).projectDir;
         const visualBibleLock = project.visualBibleLock ?? project.storyboard.visualBibleLock;
         const defaultImages: Array<{ path: string; kind: "contact_sheet" | "keyframe" }> = [];
@@ -508,10 +586,10 @@ export function createRenderAndQcHandlers(
             }
           }
         }
-        const styleFidelityChecks: string[] = Array.isArray(args.styleFidelityChecks)
+        const defaultStyleFidelityChecks: string[] = Array.isArray(args.styleFidelityChecks)
           ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
           : [];
-        if (styleFidelityChecks.length === 0) {
+        if (defaultStyleFidelityChecks.length === 0) {
           try {
             const specFile = resolveContainedPath(dir, "prompts/compiled-spec.json");
             if (fs.statSync(specFile, { throwIfNoEntry: false })?.isFile()) {
@@ -527,7 +605,7 @@ export function createRenderAndQcHandlers(
               };
               const revTokens = parsedSpec.executionTokens?.forVisualReviewer;
               if (Array.isArray(revTokens)) {
-                styleFidelityChecks.push(
+                defaultStyleFidelityChecks.push(
                   ...revTokens.filter(
                     (entry): entry is string =>
                       typeof entry === "string" && entry.trim().length > 0,
@@ -535,10 +613,10 @@ export function createRenderAndQcHandlers(
                 );
               } else if (revTokens) {
                 if (revTokens.styleFidelityChecks?.length) {
-                  styleFidelityChecks.push(...revTokens.styleFidelityChecks);
+                  defaultStyleFidelityChecks.push(...revTokens.styleFidelityChecks);
                 }
                 if (revTokens.mustRejectArtifacts?.length) {
-                  styleFidelityChecks.push(
+                  defaultStyleFidelityChecks.push(
                     ...revTokens.mustRejectArtifacts.map((a) => `Reject artifact: ${a}`),
                   );
                 }
@@ -549,6 +627,17 @@ export function createRenderAndQcHandlers(
           }
         }
         const suppliedEvidence = (args.evidence as Record<string, unknown> | undefined) ?? {};
+        const suppliedChecks = suppliedEvidence.styleFidelityChecks;
+        const hasSuppliedChecks =
+          Array.isArray(suppliedChecks) &&
+          suppliedChecks.every((check) => typeof check === "string");
+        const {
+          checks: styleFidelityChecks,
+          droppedCount,
+          truncatedCount,
+        } = normalizeVisualReviewerChecksDetailed(
+          hasSuppliedChecks ? suppliedChecks : defaultStyleFidelityChecks,
+        );
         const referenceImagePaths = new Set<string>();
         if (suppliedEvidence.referenceImagePaths === undefined && visualBibleLock) {
           const refIds = [
@@ -569,6 +658,10 @@ export function createRenderAndQcHandlers(
             }
           }
         }
+        const configuredScope = args.reviewScope ?? suppliedEvidence.reviewScope;
+        const targetScope = targetedReviewScope(args.roleInstance);
+        const reviewScope =
+          targetScope ?? configuredScope ?? (reviewText(args.jobId) ? "clip" : "final");
         const evidence = PlatformVisualEvidenceBundleSchema.parse({
           domain: "video",
           projectId,
@@ -576,9 +669,27 @@ export function createRenderAndQcHandlers(
           qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : defaultQcPassed,
           styleFidelityChecks,
           ...suppliedEvidence,
+          ...(hasSuppliedChecks ? { styleFidelityChecks } : {}),
           ...(referenceImagePaths.size ? { referenceImagePaths: [...referenceImagePaths] } : {}),
+          contentHash,
+          reviewScope,
+          targetId:
+            reviewText(args.targetId) ?? suppliedEvidence.targetId ?? reviewText(args.jobId),
+          videoSha256:
+            reviewScope === "final"
+              ? project.latestFinalRender?.sha256
+              : suppliedEvidence.videoSha256,
         });
         const storyReviewBrief = {
+          ...(droppedCount > 0 || truncatedCount > 0
+            ? {
+                styleFidelityChecksNormalized: {
+                  count: styleFidelityChecks.length,
+                  droppedCount,
+                  truncatedCount,
+                },
+              }
+            : {}),
           projectId,
           title: project.storyboard.title,
           category: project.storyboard.category,
@@ -630,31 +741,68 @@ export function createRenderAndQcHandlers(
             ...(shot.notes ? { notes: shot.notes } : {}),
           })),
         };
-        const reviewResult = await defaultVisualReviewerRolePort.review({
-          repoRoot,
-          dataRoot,
-          evidence,
-          contextFiles: {
-            "story-review-brief.json": {
-              kind: "inline",
-              content: `${JSON.stringify(storyReviewBrief, null, 2)}\n`,
+        const asyncJobId = run?.jobId;
+        const syncJob: WorkerJobRecord | undefined =
+          !asyncJobId && args.dryRun !== true
+            ? {
+                jobId: shortId("review"),
+                projectId,
+                domain: "video",
+                role: "visual_reviewer",
+                executorId: reviewText(args.executorId) ?? "auto",
+                status: "running",
+                startedAt,
+                updatedAt: startedAt,
+              }
+            : undefined;
+        if (syncJob) activeSyncReviews.set(syncJob.jobId, { dataRoot, job: syncJob });
+        const reviewResult = await defaultVisualReviewerRolePort
+          .review({
+            repoRoot,
+            dataRoot,
+            evidence,
+            roleInstance: reviewText(args.roleInstance),
+            taskMode:
+              evidence.reviewScope === "clip" || evidence.reviewScope === "keyframe"
+                ? `${evidence.reviewScope}_critic`
+                : undefined,
+            contextFiles: {
+              "story-review-brief.json": {
+                kind: "inline",
+                content: `${JSON.stringify(storyReviewBrief, null, 2)}\n`,
+              },
             },
-          },
-          brief:
-            typeof args.brief === "string"
-              ? args.brief
-              : `Audit video deliverables for project '${project.name}' (${project.storyboard.title}). Inspect context/story-review-brief.json alongside all attached contact & triple review sheets, verify narrative arc and shared-world continuity, and score all 7 axes of aestheticScorecard (including narrativeArc).`,
-          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-          model: typeof args.model === "string" ? args.model : undefined,
-          effort: typeof args.effort === "string" ? args.effort : undefined,
-          styleSkills: Array.isArray(args.styleSkills)
-            ? args.styleSkills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          dryRun: args.dryRun === true,
-          signal,
-        });
+            brief:
+              typeof args.brief === "string"
+                ? args.brief
+                : `Audit video deliverables for project '${project.name}' (${project.storyboard.title}). Inspect context/story-review-brief.json alongside all attached contact & triple review sheets, verify narrative arc and shared-world continuity, and score all 7 axes of aestheticScorecard (including narrativeArc).`,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? args.effort : undefined,
+            styleSkills: Array.isArray(args.styleSkills)
+              ? args.styleSkills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            dryRun: args.dryRun === true,
+            signal,
+            onSpawn:
+              run?.onSpawn ??
+              (syncJob &&
+                ((pid) => {
+                  syncJob.pid = pid;
+                })),
+            onActivity:
+              run?.onActivity ??
+              (syncJob &&
+                (() => {
+                  syncJob.updatedAt = new Date().toISOString();
+                  syncJob.lastActivityAt = syncJob.updatedAt;
+                })),
+          })
+          .finally(() => {
+            if (syncJob) activeSyncReviews.delete(syncJob.jobId);
+          });
+        const completedAt = new Date().toISOString();
         signal?.throwIfAborted();
-        ensureReviewJobRunning?.();
         const report = reviewResult.mode === "executed" ? reviewResult.report : undefined;
         const roleProvenance = report
           ? defaultBrainGatePort.evaluateRoleDispatchGate({
@@ -671,31 +819,54 @@ export function createRenderAndQcHandlers(
               runId: report.reviewId,
             }).provenance
           : undefined;
-        let savedVisualReview: ReturnType<typeof workspace.saveVisualReview> | undefined;
+        let mediaReview: ReturnType<typeof workspace.saveVisualReview> | undefined;
         if (args.autoSubmit !== false && report?.multimodalVerified) {
           const existingMaxRound = workspace
             .listVisualReviews(projectId)
             .reduce((max, item) => Math.max(max, item.round), 0);
-          const mediaReview = VisualReviewReportSchema.parse(
+          const savedScope =
+            targetedReviewScope(reviewResult.roleInstance) ??
+            (report.reviewScope === "clip" || report.reviewScope === "keyframe"
+              ? report.reviewScope
+              : evidence.reviewScope);
+          mediaReview = VisualReviewReportSchema.parse(
             normalizeVisualReviewPayload(
               {
                 ...report,
                 projectId,
+                contentHash,
                 round: Math.max(report.round, existingMaxRound + 1),
                 rawRunId: report.reviewId,
+                reviewScope: savedScope,
+                targetId: evidence.targetId,
+                videoSha256:
+                  savedScope === "final" ? project.latestFinalRender?.sha256 : evidence.videoSha256,
+                startedAt,
+                completedAt,
+                recordedAt: new Date().toISOString(),
               },
               {
                 projectId,
                 round: existingMaxRound + 1,
-                contentHash: workspace.computeLiveContentHash(projectId),
+                contentHash,
               },
             ),
           );
-          savedVisualReview = workspace.saveVisualReview(projectId, mediaReview);
         }
+        if (
+          asyncJobId &&
+          (isJobCancelRequested(dataRoot, asyncJobId) ||
+            !tryBeginJobCommit(dataRoot, asyncJobId).allowed)
+        ) {
+          throw new Error(`Visual review job '${asyncJobId}' cannot commit its result`);
+        }
+        const savedVisualReview = mediaReview
+          ? workspace.saveVisualReview(projectId, mediaReview)
+          : undefined;
         if (roleProvenance) {
           workspace.recordRoleProvenance?.(projectId, roleProvenance);
         }
+        if (asyncJobId) markJobCommitted(dataRoot, asyncJobId);
         return {
           data: {
             ...reviewResult,

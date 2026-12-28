@@ -148,6 +148,7 @@ export interface RoleExecutorPlugin {
   readonly supportsMultimodal: boolean;
   readonly supportsZeroMcp: boolean;
   readonly supportsStructuredJson: boolean;
+  readonly supportsShell?: boolean;
 
   resolveBinary?(def: Pick<RoleExecutorRuntimeDef, "binary">): string | undefined;
   prepareCliLaunch?(req: RoleExecutorLaunchRequest): Promise<PreparedCliLaunch> | PreparedCliLaunch;

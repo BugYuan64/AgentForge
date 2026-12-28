@@ -27,6 +27,7 @@ import {
   evaluateProposalBundleRichness,
   GamePromptSpecSchema,
   MetaPromptBriefSchema,
+  normalizeVisualReviewerChecks,
   PlatformGameScorecardSchema,
   PlatformSlotRoleSchema,
   PlatformVisualEvidenceBundleSchema,
@@ -134,6 +135,10 @@ const GAME_REVIEW_FIELDS = {
   reviewerExecutor: z.string().min(1).optional(),
   round: z.number().int().positive().optional(),
   selfReviewReason: z.string().optional(),
+  bypassReason: z.string().optional(),
+  bypassRoleReason: z.string().optional(),
+  fallbackReason: z.string().optional(),
+  failedRunId: z.string().optional(),
 };
 
 const GameReviewSubmissionSchema = z.object({
@@ -913,10 +918,7 @@ export function createGameHandlers(options: GameServerOptions) {
                 const tokenChecks = (
                   manifest.executionTokens as { forVisualReviewer?: string[] } | undefined
                 )?.forVisualReviewer;
-                manifestChecks = [...(tokenChecks ?? []), ...manifest.verificationCriteria].slice(
-                  0,
-                  12,
-                );
+                manifestChecks = [...(tokenChecks ?? []), ...manifest.verificationCriteria];
                 if (manifest.figureGroundReadability) {
                   manifestCriteriaBrief = `Figure-ground: ${manifest.figureGroundReadability}`;
                 }
@@ -929,6 +931,13 @@ export function createGameHandlers(options: GameServerOptions) {
         const callerChecks = Array.isArray(args.styleFidelityChecks)
           ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
           : [];
+        const suppliedEvidence = (args.evidence as Record<string, unknown> | undefined) ?? {};
+        const suppliedChecks = suppliedEvidence.styleFidelityChecks;
+        const normalizedSuppliedChecks =
+          Array.isArray(suppliedChecks) &&
+          suppliedChecks.every((check) => typeof check === "string")
+            ? normalizeVisualReviewerChecks(suppliedChecks)
+            : undefined;
         const evidence = PlatformVisualEvidenceBundleSchema.parse({
           domain: "game",
           projectId: projectId || "game-default",
@@ -947,8 +956,9 @@ export function createGameHandlers(options: GameServerOptions) {
                 ? true
                 : undefined,
           qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
-          styleFidelityChecks: [...new Set([...callerChecks, ...manifestChecks])].slice(0, 12),
-          ...((args.evidence as Record<string, unknown> | undefined) ?? {}),
+          styleFidelityChecks: normalizeVisualReviewerChecks([...callerChecks, ...manifestChecks]),
+          ...suppliedEvidence,
+          ...(normalizedSuppliedChecks ? { styleFidelityChecks: normalizedSuppliedChecks } : {}),
         });
         const mergedBrief = [
           typeof args.brief === "string" ? args.brief : "",
@@ -1026,6 +1036,12 @@ export function createGameHandlers(options: GameServerOptions) {
 
       if (check === "submit_review") {
         const submission = GameReviewSubmissionSchema.parse(args.review ?? args);
+        const effectiveBypassReason =
+          submission.selfReviewReason?.trim() ||
+          submission.bypassReason?.trim() ||
+          submission.bypassRoleReason?.trim() ||
+          submission.fallbackReason?.trim();
+        const failedRunId = submission.failedRunId?.trim();
         const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
         const failingAxes = Object.entries(submission.gameScorecard ?? {})
           .filter(([, score]) => score < 6)
@@ -1054,7 +1070,13 @@ export function createGameHandlers(options: GameServerOptions) {
           data: {
             recorded: true,
             downgradedForScoreFloor,
-            review: { ...review, issues, selfReviewReason: submission.selfReviewReason },
+            review: {
+              ...review,
+              issues,
+              selfReviewReason: submission.selfReviewReason,
+              ...(effectiveBypassReason ? { bypassReason: effectiveBypassReason } : {}),
+              ...(failedRunId ? { failedRunId } : {}),
+            },
           },
         };
       }
@@ -1546,6 +1568,10 @@ const GAME_TOOL_DEFINITIONS = [
       reviewerExecutor: GAME_REVIEW_FIELDS.reviewerExecutor,
       round: GAME_REVIEW_FIELDS.round,
       selfReviewReason: GAME_REVIEW_FIELDS.selfReviewReason,
+      bypassReason: GAME_REVIEW_FIELDS.bypassReason,
+      bypassRoleReason: GAME_REVIEW_FIELDS.bypassRoleReason,
+      fallbackReason: GAME_REVIEW_FIELDS.fallbackReason,
+      failedRunId: GAME_REVIEW_FIELDS.failedRunId,
       expectedContentHash: z.string().optional(),
       notes: z.string().optional(),
       approvedBy: z.string().optional(),

@@ -1,13 +1,22 @@
 import { z } from "zod";
 import {
+  PromptCameraAngleSchema,
+  VideoCameraMoveSchema,
+} from "../../../../platform/contracts/prompt.js";
+import {
+  BeatIntentSchema,
   CustomShotSchema,
+  SegmentRhythmIntentSchema,
+  ShotNarrativeSpecSchema,
+  ShotRoleSchema,
   ShotSchema,
   StoryBlueprintSchema,
   StoryboardSchema,
   TemplateShotSchema,
+  TransitionTypeSchema,
 } from "./contracts/project.js";
 import { StyleBibleSchema } from "./contracts/promptBlueprint.js";
-import { VideoClipPropsSchema } from "./contracts/templates.js";
+import { VideoCategorySchema, VideoClipPropsSchema } from "./contracts/templates.js";
 
 function inputOptional(schema: z.ZodTypeAny): boolean {
   if (schema instanceof z.ZodEffects) return inputOptional(schema._def.schema);
@@ -164,15 +173,18 @@ export function buildStoryboardSchemaHints() {
     ),
     masterPlan: describeSchema(storyboard.masterPlan),
     videoClipProps: describeSchema(VideoClipPropsSchema),
+    category: VideoCategorySchema.options,
     shotScale: enumOptions(template.shotScale),
-    cameraAngle: enumOptions(template.cameraAngle),
-    cameraMove: enumOptions(template.cameraMove),
-    shotRole: enumOptions(template.shotRole),
+    cameraAngle: PromptCameraAngleSchema.options,
+    cameraMove: VideoCameraMoveSchema.options,
+    shotRole: ShotRoleSchema.options,
+    beatIntent: BeatIntentSchema.options,
+    narrativeFunction: ShotNarrativeSpecSchema.shape.narrativeFunction.options,
     framingDevice: enumOptions(template.framingDevice),
     matchCutAxis: enumOptions(template.matchCutAxis),
-    transition: enumOptions(template.transition),
+    transition: TransitionTypeSchema.options,
     lyricStylePreset: enumOptions(storyboard.lyricStylePreset),
-    rhythmIntent: enumOptions(template.rhythmIntent),
+    rhythmIntent: SegmentRhythmIntentSchema.options,
     diffusionCinemaExample: shotExample,
   };
 }

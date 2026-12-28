@@ -586,6 +586,7 @@ describe("Four-Domain Role Instance Switching, Unified Scorecards & Video Story/
     ws.saveVisualReview(created.id, {
       reviewId: "rev_7axis_01",
       projectId: created.id,
+      reviewScope: "final",
       contentHash: liveHash,
       round: 1,
       reviewerExecutor: "claude_cli",

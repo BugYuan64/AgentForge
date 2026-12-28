@@ -996,6 +996,18 @@ describe("Phase B — Sandbox bans, VideoClipShot, audio ducking, preview receip
       finalCount: 1,
       approvedDrafts: 1,
       failedOrCancelled: 1,
+      completedCount: 3,
+      queuedCount: 0,
+      runningCount: 0,
+      unterminatedJobs: 0,
+      byStatus: {
+        queued: 0,
+        running: 0,
+        completed: 3,
+        failed: 1,
+        cancelled: 0,
+        needsReconcile: 0,
+      },
     });
     expect(report.artifacts.some((a) => a.name === "compiled-spec.json")).toBe(true);
     expect(report.artifacts.some((a) => a.name === "latest-verified-preview.json")).toBe(true);

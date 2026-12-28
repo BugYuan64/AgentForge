@@ -9,14 +9,20 @@ import {
   DiffusionReusableParamsSchema,
   DirectorModeSchema,
   evaluateProposalBundleRichness,
+  type ProposalBundleRecord,
 } from "../../../../../platform/contracts/index.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
+import { PlatformPathError } from "../../../../../platform/core/paths.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
 import {
   buildRoleExecutionRoster,
   defaultBrainGatePort,
   defaultDirectorRolePort,
 } from "../../../../../platform/roles/index.js";
+import {
+  markJobCommitted,
+  tryBeginJobCommit,
+} from "../../../../../platform/roles/shared/asyncJobs.js";
 import {
   type ProjectState,
   StoryboardSchema,
@@ -40,6 +46,18 @@ import {
   type MediaHandlerContext,
   type MediaToolOutcome,
 } from "./context.js";
+
+function summarizeProposalBundle({ bundle, ...record }: ProposalBundleRecord) {
+  return {
+    ...record,
+    proposalCount: bundle.proposals.length,
+    proposals: bundle.proposals.map(({ id, title, productionTrack }) => ({
+      id,
+      title,
+      productionTrack,
+    })),
+  };
+}
 
 export function buildCompactMediaProjectContext(
   workspace: MediaHandlerContext["workspace"],
@@ -74,7 +92,10 @@ export function buildCompactMediaProjectContext(
           })),
           omittedShotPropsForIdeation: true,
         }
-      : { ...storyboardFields, audioEnergyEnvelopeFrames: audioEnergyEnvelope?.rms?.length ?? 0 }
+      : {
+          ...storyboardFields,
+          audioEnergyEnvelopeFrames: audioEnergyEnvelope?.rms?.length ?? 0,
+        }
     : undefined;
 
   const audioDir = path.join(projectDir, "audio-analysis");
@@ -84,7 +105,10 @@ export function buildCompactMediaProjectContext(
         .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
         .map((entry) => {
           const file = path.join(audioDir, entry.name);
-          return { file, modifiedAt: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0 };
+          return {
+            file,
+            modifiedAt: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0,
+          };
         })
         .sort((a, b) => b.modifiedAt - a.modifiedAt || b.file.localeCompare(a.file))[0]
     : undefined;
@@ -156,7 +180,12 @@ export function buildCompactMediaProjectContext(
     integratedLufs: compactAudioJson.integratedLufs,
     ...(compactLyricsJson ? { lyricsCueCount: compactLyricsJson.totalCues } : {}),
   };
-  return { audioBriefSummary, compactAudioJson, compactStoryboardJson, compactLyricsJson };
+  return {
+    audioBriefSummary,
+    compactAudioJson,
+    compactStoryboardJson,
+    compactLyricsJson,
+  };
 }
 
 export function createProjectAndIdeationHandlers(
@@ -346,7 +375,9 @@ export function createProjectAndIdeationHandlers(
             if (!mod.discoverCapabilities) continue;
             try {
               const cap = await Promise.race([
-                mod.discoverCapabilities(provider, process.env, { includeAccount: true }),
+                mod.discoverCapabilities(provider, process.env, {
+                  includeAccount: true,
+                }),
                 new Promise<null>((resolve) => {
                   const timer = setTimeout(() => resolve(null), 4_000);
                   timer.unref?.();
@@ -374,7 +405,10 @@ export function createProjectAndIdeationHandlers(
         const brainCreationModeGate = defaultBrainGatePort.evaluateCreationMode({ creationMode });
         const workflowGate =
           brainProposalGate.status === "waived_by_user"
-            ? { status: "waived_by_user", requiresUserProposalConfirmation: false }
+            ? {
+                status: "waived_by_user",
+                requiresUserProposalConfirmation: false,
+              }
             : brainProposalGate.status === "approved" && selectedOption
               ? {
                   status: "proposal_approved",
@@ -473,7 +507,9 @@ export function createProjectAndIdeationHandlers(
                 ? { rejectedDraftClips: args.rejectedDraftClips }
                 : {}),
               ...(typeof args.deduplicatedDiffusionClips === "boolean"
-                ? { deduplicatedDiffusionClips: args.deduplicatedDiffusionClips }
+                ? {
+                    deduplicatedDiffusionClips: args.deduplicatedDiffusionClips,
+                  }
                 : {}),
               ...(typeof args.orphanCustomShots === "boolean"
                 ? { orphanCustomShots: args.orphanCustomShots }
@@ -515,6 +551,11 @@ export function createProjectAndIdeationHandlers(
     media_ideation: async function handleMediaIdeation(
       args: Record<string, unknown>,
       signal?: AbortSignal,
+      run?: {
+        jobId?: string;
+        onSpawn?: (pid: number | undefined) => void;
+        onActivity?: () => void;
+      },
     ): Promise<MediaToolOutcome> {
       const action = String(args.action ?? "list");
       if (action === "save") {
@@ -588,6 +629,7 @@ export function createProjectAndIdeationHandlers(
             ? args.directorRunId.trim()
             : undefined;
         const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+          projectId,
           role: "director",
           action: "media_ideation(save)",
           roleEnabled: directorState.enabled,
@@ -597,6 +639,36 @@ export function createProjectAndIdeationHandlers(
           bypassReason:
             typeof args.bypassRoleReason === "string" ? args.bypassRoleReason : undefined,
           failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
+          verifyFailedRunId: (failedRunId, { role, roleInstance }) => {
+            const failed = (outcome?: string) => outcome === "failed" || outcome === "timed_out";
+            if (/^[\w-][\w.-]*$/.test(failedRunId)) {
+              try {
+                const job = ctx.jobManager.getJob(failedRunId);
+                if (
+                  job?.projectId === projectId &&
+                  job.domain === "video" &&
+                  job.role === (roleInstance ?? role) &&
+                  failed(job.status)
+                )
+                  return true;
+              } catch (error) {
+                if (!(error instanceof PlatformPathError)) throw error;
+              }
+            }
+            return (
+              workspace.projectExists(projectId) &&
+              workspace
+                .listRoleProvenance(projectId)
+                .some(
+                  (entry) =>
+                    entry.runId === failedRunId &&
+                    entry.role === role &&
+                    (!roleInstance || entry.roleInstance === roleInstance) &&
+                    entry.authoredBy === "platform_role" &&
+                    failed(entry.outcome),
+                )
+            );
+          },
         });
         const saved = store.saveProposalBundle({
           id: typeof args.bundleId === "string" ? args.bundleId : undefined,
@@ -763,12 +835,13 @@ export function createProjectAndIdeationHandlers(
       }
       if (action === "list") {
         const domain = args.domain === "image" || args.domain === "video" ? args.domain : undefined;
+        const bundles = store.listProposalBundles({
+          projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+          domain,
+        });
         return {
           data: {
-            bundles: store.listProposalBundles({
-              projectId: typeof args.projectId === "string" ? args.projectId : undefined,
-              domain,
-            }),
+            bundles: args.detail === "summary" ? bundles.map(summarizeProposalBundle) : bundles,
           },
         };
       }
@@ -785,7 +858,7 @@ export function createProjectAndIdeationHandlers(
         });
         return {
           data: {
-            ...selected,
+            ...(args.detail === "summary" ? summarizeProposalBundle(selected) : selected),
             proposalGate: {
               status: selectGate.status,
               requiresUserConfirmation: false,
@@ -797,6 +870,7 @@ export function createProjectAndIdeationHandlers(
         };
       }
       if (action === "dispatch_director") {
+        signal?.throwIfAborted();
         const targetProjectId = String(args.projectId ?? "media-default");
         if (args.async === true && args.dryRun !== true) {
           const queued = ctx.jobManager.createJob({
@@ -805,8 +879,12 @@ export function createProjectAndIdeationHandlers(
             role: "director",
             executorId: typeof args.executorId === "string" ? args.executorId : "auto",
           });
-          const job = ctx.jobManager.startJob(queued, async (jobSignal) => {
-            const { data } = await handleMediaIdeation({ ...args, async: false }, jobSignal);
+          const job = ctx.jobManager.startJob(queued, async (jobSignal, onSpawn, onActivity) => {
+            const { data } = await handleMediaIdeation({ ...args, async: false }, jobSignal, {
+              jobId: queued.jobId,
+              onSpawn,
+              onActivity,
+            });
             return { outputMeta: { result: data } };
           });
           return { data: { async: true, job } };
@@ -906,6 +984,9 @@ export function createProjectAndIdeationHandlers(
               "domains/video/skills/styles",
             ],
             dryRun: args.dryRun === true,
+            signal,
+            onSpawn: run?.onSpawn,
+            onActivity: run?.onActivity,
           });
           signal?.throwIfAborted();
           const roleProvenance =
@@ -924,8 +1005,9 @@ export function createProjectAndIdeationHandlers(
                   runId: path.basename(directorResult.isolatedWorkDir),
                 }).provenance
               : undefined;
-          if (roleProvenance && workspace.projectExists(targetProjectId)) {
-            workspace.recordRoleProvenance?.(targetProjectId, roleProvenance);
+          const jobId = run?.jobId;
+          if (jobId && !tryBeginJobCommit(dataRoot, jobId).allowed) {
+            throw new Error(`Director job '${jobId}' cannot commit its result`);
           }
           const savedBundle =
             roleProvenance &&
@@ -941,6 +1023,10 @@ export function createProjectAndIdeationHandlers(
                   roleProvenance,
                 })
               : undefined;
+          if (roleProvenance && workspace.projectExists(targetProjectId)) {
+            workspace.recordRoleProvenance?.(targetProjectId, roleProvenance);
+          }
+          if (jobId) markJobCommitted(dataRoot, jobId);
           const directorPacingOverview = directorResult.proposals?.proposals.map((opt) => ({
             id: opt.id,
             title: opt.title,

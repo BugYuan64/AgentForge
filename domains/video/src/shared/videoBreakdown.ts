@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { isToolDisabled } from "../../../../platform/config/runtimeContext.js";
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { analyzeAudioTrack } from "./audio.js";
 import {
   type ReferenceAudioSummary,
   type ReferenceBoundarySource,
-  type ReferenceBreakdown,
   ReferenceBreakdownSchema,
   type ReferenceSegment,
 } from "./contracts/index.js";
@@ -16,6 +16,18 @@ import { extractAudioFromVideoAsset, transcribeAudioAssetAsr } from "./mediaEdit
 import { probeMedia } from "./mediaProbe.js";
 import { resolveContainedPath } from "./paths.js";
 import { extractImageVisualTokens } from "./reference.js";
+
+const ImpactFrameCandidateSchema = z.object({
+  startSec: z.number().nonnegative(),
+  endSec: z.number().positive(),
+  durationSec: z.number().positive().lt(0.5),
+  confidence: z.number().min(0).max(1),
+});
+
+const ReferenceBreakdownWithImpactSchema = ReferenceBreakdownSchema.extend({
+  impactFrameCandidates: z.array(ImpactFrameCandidateSchema).optional(),
+});
+type ReferenceBreakdownWithImpact = z.infer<typeof ReferenceBreakdownWithImpactSchema>;
 
 export interface AnalyzeReferenceVideoOptions {
   sourcePath?: string;
@@ -136,11 +148,41 @@ function detectSceneFilterCuts(
   return cuts;
 }
 
-function parseTemporalScan(
-  videoPath: string,
+function findImpactFrameCandidates(
   durationSec: number,
-  sceneThreshold: number,
-): { cuts: CutPoint[]; freezes: FreezeRange[]; samples: EnergySample[] } {
+  detectedCuts: CutPoint[],
+): Array<z.infer<typeof ImpactFrameCandidateSchema>> {
+  if (detectedCuts.length === 0) return [];
+
+  // Both detectors can report the same frame. Deduplicate those reports at millisecond precision.
+  const cutsByTime = new Map<number, CutPoint>();
+  for (const cut of detectedCuts) {
+    const timeMs = Math.round(cut.timeSec * 1000);
+    const existing = cutsByTime.get(timeMs);
+    if (!existing || (cut.score ?? 0) > (existing.score ?? 0)) cutsByTime.set(timeMs, cut);
+  }
+
+  const cuts = [...cutsByTime.values()].sort((a, b) => a.timeSec - b.timeSec);
+  const candidates = [];
+  let start: CutPoint = { timeSec: 0 };
+  for (const end of [...cuts, { timeSec: durationSec }]) {
+    const span = Math.round((end.timeSec - start.timeSec) * 1_000_000) / 1_000_000;
+    if (span > 0 && span < 0.5) {
+      // Use the weaker detected boundary when both boundaries carry a score.
+      const score = Math.min(start.score ?? end.score ?? 0, end.score ?? start.score ?? 0);
+      candidates.push({
+        startSec: start.timeSec,
+        endSec: end.timeSec,
+        durationSec: span,
+        confidence: Math.min(100, score) / 100,
+      });
+    }
+    start = end;
+  }
+  return candidates;
+}
+
+function parseTemporalScan(videoPath: string, durationSec: number, sceneThreshold: number) {
   const vf = `scdet=t=${sceneThreshold},freezedetect=n=-60dB:d=0.5,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG`;
   const res = runFfmpegChecked([
     "-v",
@@ -213,8 +255,10 @@ function parseTemporalScan(
   if (pendingFreezeStart !== undefined) {
     freezes.push({ startSec: pendingFreezeStart, endSec: durationSec });
   }
+  const sceneCuts = detectSceneFilterCuts(videoPath, durationSec, sceneThreshold);
+  const impactFrameCandidates = findImpactFrameCandidates(durationSec, [...cuts, ...sceneCuts]);
   // Merge FFmpeg's normalized `scene` detector so equal-luminance color-block cuts are not missed by `scdet`.
-  for (const extra of detectSceneFilterCuts(videoPath, durationSec, sceneThreshold)) {
+  for (const extra of sceneCuts) {
     const existing = cuts.find((c) => Math.abs(c.timeSec - extra.timeSec) < 0.15);
     if (existing) {
       if ((extra.score ?? 0) > (existing.score ?? 0)) existing.score = extra.score;
@@ -223,7 +267,7 @@ function parseTemporalScan(
     }
   }
   cuts.sort((a, b) => a.timeSec - b.timeSec);
-  return { cuts, freezes, samples };
+  return { cuts, freezes, samples, impactFrameCandidates };
 }
 
 function buildSegmentsFromCuts(options: {
@@ -362,7 +406,7 @@ export async function analyzeReferenceVideo(
   projectId: string,
   options: AnalyzeReferenceVideoOptions,
 ): Promise<{
-  breakdown: ReferenceBreakdown;
+  breakdown: ReferenceBreakdownWithImpact;
   breakdownJsonPath: string;
   contactSheetPath: string;
 }> {
@@ -401,7 +445,7 @@ export async function analyzeReferenceVideo(
   const framesDir = resolveContainedPath(breakdownDir, "frames");
   fs.mkdirSync(framesDir, { recursive: true });
 
-  const { cuts, freezes, samples } = parseTemporalScan(
+  const { cuts, freezes, samples, impactFrameCandidates } = parseTemporalScan(
     sourcePath,
     probe.durationSec,
     sceneThreshold,
@@ -587,7 +631,7 @@ export async function analyzeReferenceVideo(
       ? samples.filter((_, idx) => idx % Math.ceil(samples.length / 240) === 0)
       : samples;
 
-  const breakdown = ReferenceBreakdownSchema.parse({
+  const breakdown = ReferenceBreakdownWithImpactSchema.parse({
     schemaVersion: 1,
     breakdownId,
     ...(options.sourceAssetId?.trim() ? { sourceAssetId: options.sourceAssetId.trim() } : {}),
@@ -605,6 +649,7 @@ export async function analyzeReferenceVideo(
     },
     sceneThreshold,
     segments,
+    ...(impactFrameCandidates.length ? { impactFrameCandidates } : {}),
     contactSheetPath,
     contactSheetSha256,
     globalVisualTokens,
@@ -629,7 +674,7 @@ export function loadReferenceBreakdown(
   workspace: IVideoWorkspace,
   projectId: string,
   breakdownId?: string,
-): ReferenceBreakdown {
+): ReferenceBreakdownWithImpact {
   const projectPaths = workspace.getProjectPaths(projectId);
   let targetId = breakdownId?.trim();
   if (!targetId) {
@@ -649,5 +694,5 @@ export function loadReferenceBreakdown(
     projectPaths.referencesDir,
     `breakdowns/${targetId}/breakdown.json`,
   );
-  return ReferenceBreakdownSchema.parse(JSON.parse(fs.readFileSync(jsonPath, "utf8")));
+  return ReferenceBreakdownWithImpactSchema.parse(JSON.parse(fs.readFileSync(jsonPath, "utf8")));
 }

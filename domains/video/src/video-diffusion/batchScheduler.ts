@@ -8,6 +8,7 @@ import {
   type ProviderPoolNode,
   selectLeastUtilizedProvider,
 } from "../../../../platform/core/providerPool.js";
+import { classifyVideoProviderFailure, VideoGenExecutionError } from "./videoGenRegistry.js";
 
 type PollDelay = { retryAfter?: string | null; retryAfterMs?: number };
 
@@ -102,8 +103,13 @@ function getFailureInfo(error: unknown) {
         status?: number;
         statusCode?: number;
         code?: string;
+        providerJobId?: string;
+        needsReconcile?: boolean;
+        timedOut?: boolean;
         headers?: { get(name: string): string | null };
-        details?: { errorCode?: string; retryableOnPoll?: boolean; retryAfterSec?: number };
+        details?: VideoGenExecutionError["details"] & {
+          providerJobId?: string;
+        };
       }
     | undefined;
   const message = typeof error === "string" ? error : (failure?.message ?? "");
@@ -115,14 +121,67 @@ function getFailureInfo(error: unknown) {
     failure?.status === 429 ||
     failure?.statusCode === 429 ||
     /\b(?:HTTP\s+429|RATE_LIMITED)\b/i.test(message);
+  const providerJobId =
+    failure?.providerJobId || failure?.details?.providerJobId || failure?.details?.jobId;
+  const providerStatus = failure?.details?.providerStatus;
+  const classified = classifyVideoProviderFailure({
+    errorMessage: message,
+    operationKind: "submit",
+  });
+  const reconcile = failure?.needsReconcile ?? failure?.details?.needsReconcile;
+  const connectionRejected =
+    /\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH)\b/i.test(code ?? message);
+  const ambiguous =
+    failure?.needsReconcile === true ||
+    failure?.details?.needsReconcile === true ||
+    failure?.timedOut === true ||
+    providerStatus === "queued" ||
+    providerStatus === "running" ||
+    code === "TIMEOUT" ||
+    code === "UNKNOWN_SUBMIT_STATE" ||
+    queueStalled ||
+    classified.code === "TIMEOUT" ||
+    /\b(?:timeout|UNKNOWN_SUBMIT_STATE|needsReconcile)\b/i.test(message);
   return {
+    message,
+    details: failure?.details,
+    providerJobId,
+    ambiguous,
+    definitelyNotAccepted:
+      !providerJobId &&
+      !ambiguous &&
+      (reconcile === false ||
+        connectionRejected ||
+        rateLimited ||
+        code === "AUTH_ERROR" ||
+        code === "QUOTA_EXHAUSTED" ||
+        classified.code === "AUTH_ERROR" ||
+        classified.code === "QUOTA_EXHAUSTED"),
     congestion: queueStalled || rateLimited,
-    retryableOnPoll: !queueStalled && (failure?.details?.retryableOnPoll ?? rateLimited),
+    retryableOnPoll: !ambiguous && (failure?.details?.retryableOnPoll ?? rateLimited),
     retryAfterMs: getRetryAfterMs({
       retryAfterMs: (failure?.details?.retryAfterSec ?? NaN) * 1000,
       retryAfter: failure?.headers?.get?.("retry-after"),
     }),
   };
+}
+
+function reconciliationError(
+  failure: ReturnType<typeof getFailureInfo>,
+  providerId?: string,
+  providerJobId?: string,
+): VideoGenExecutionError {
+  const { message, details, providerJobId: knownJobId } = failure;
+  const reason = message || "Upstream job state is unknown.";
+  return new VideoGenExecutionError(`${reason} Check diffusion_status before retrying.`, {
+    ...details,
+    providerId: details?.providerId ?? providerId,
+    jobId: providerJobId ?? knownJobId,
+    needsReconcile: true,
+    retryable: false,
+    retryableOnSubmit: false,
+    retryableOnPoll: false,
+  });
 }
 
 /**
@@ -158,7 +217,10 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     const cap = Math.max(1, node.maxConcurrency);
     nodeRuntimes.set(node.id, {
       node: { ...node, maxConcurrency: cap },
-      limiter: new AdaptiveConcurrencyLimiter({ initialLimit: cap, maxLimit: cap }),
+      limiter: new AdaptiveConcurrencyLimiter({
+        initialLimit: cap,
+        maxLimit: cap,
+      }),
       submitting: 0,
       remoteJobs: 0,
       submitAfter: 0,
@@ -275,13 +337,12 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     providerId: string | undefined,
     stage: "submit" | "poll" | "finalize",
     error: unknown,
+    failure: ReturnType<typeof getFailureInfo>,
   ): boolean {
     if (!providerPool || !providerId) return false;
     const rt = nodeRuntimes.get(providerId);
     if (!rt) return false;
     const nodeFailure = classifyProviderNodeFailure(error);
-    const failure = getFailureInfo(error);
-    noteCongestion(failure, providerId);
     entry.lastError = error;
 
     let trippedNow = false;
@@ -304,6 +365,8 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     providerPool.onFailure?.(entry.item, providerId, error, rt.degraded);
     if (trippedNow) providerPool.onNodeDegraded?.(providerId, nodeFailure.reason);
 
+    // A successful submission or any later stage may already have incurred a charge.
+    if (stage !== "submit" || !failure.definitelyNotAccepted) return false;
     const eligibleForFailover = providerPool.isFailoverEligible
       ? providerPool.isFailoverEligible(error, stage)
       : nodeFailure.isNodeFailure;
@@ -365,7 +428,7 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
     if (rt) rt.submitting++;
     const activeLimiter = rt?.limiter ?? limiter;
     let release: (() => void) | undefined;
-    let handedToRemote = false;
+    let acceptedJobId: string | undefined;
     try {
       release = await activeLimiter.acquire(signal);
       signal?.throwIfAborted();
@@ -377,27 +440,43 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
         ...(providerId ? { providerId } : {}),
       });
       if ("providerJobId" in submitted) {
+        acceptedJobId = submitted.providerJobId;
+        const nextPollAt = Date.now() + pollDelay(0, getRetryAfterMs(submitted));
         remoteJobs++;
         if (rt) rt.remoteJobs++;
-        handedToRemote = true;
-      }
-      entry.state =
-        "providerJobId" in submitted
-          ? {
-              stage: "active",
-              jobId: submitted.providerJobId,
-              attempt: 0,
-              nextPollAt: Date.now() + pollDelay(0, getRetryAfterMs(submitted)),
-            }
-          : { stage: "generated", generated: { source: "submit", result: submitted.result } };
-    } catch (error) {
-      if (rt && !handedToRemote && !signal?.aborted) {
-        const handled = tryHandlePooledFailure(entry, providerId, "submit", error);
-        if (!handled) fail(entry, error);
+        entry.state = {
+          stage: "active",
+          jobId: acceptedJobId,
+          attempt: 0,
+          nextPollAt,
+        };
       } else {
-        noteCongestion(getFailureInfo(error), providerId);
-        fail(entry, error);
+        entry.state = {
+          stage: "generated",
+          generated: { source: "submit", result: submitted.result },
+        };
       }
+    } catch (error) {
+      const failure = getFailureInfo(error);
+      noteCongestion(failure, providerId);
+      if (
+        !acceptedJobId &&
+        !signal?.aborted &&
+        tryHandlePooledFailure(entry, providerId, "submit", error, failure)
+      ) {
+        return;
+      }
+      const ambiguous =
+        failure.ambiguous ||
+        !!acceptedJobId ||
+        !!failure.providerJobId ||
+        (!failure.definitelyNotAccepted && classifyProviderNodeFailure(error).isNodeFailure);
+      fail(
+        entry,
+        ambiguous && !signal?.aborted
+          ? reconciliationError(failure, providerId, acceptedJobId)
+          : error,
+      );
     } finally {
       release?.();
       submitting--;
@@ -425,16 +504,24 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
         if (rt) rt.remoteJobs--;
         entry.state = {
           stage: "generated",
-          generated: { source: "poll", result: result.result, providerJobId: active.jobId },
+          generated: {
+            source: "poll",
+            result: result.result,
+            providerJobId: active.jobId,
+          },
         };
       } else if (result.status === "failed") {
         remoteJobs--;
         if (rt) rt.remoteJobs--;
-        if (!signal?.aborted && tryHandlePooledFailure(entry, providerId, "poll", result.error)) {
-          return;
+        const failure = getFailureInfo(result.error);
+        noteCongestion(failure, providerId);
+        if (!signal?.aborted) {
+          tryHandlePooledFailure(entry, providerId, "poll", result.error, failure);
         }
-        noteCongestion(getFailureInfo(result.error), providerId);
-        fail(entry, result.error);
+        fail(
+          entry,
+          failure.ambiguous ? reconciliationError(failure, providerId, active.jobId) : result.error,
+        );
       } else {
         const attempt = result.status === active.status ? active.attempt + 1 : 0;
         entry.state = {
@@ -457,10 +544,10 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
       } else {
         remoteJobs--;
         if (rt) rt.remoteJobs--;
-        if (!signal?.aborted && tryHandlePooledFailure(entry, providerId, "poll", error)) {
-          return;
+        if (!signal?.aborted) {
+          tryHandlePooledFailure(entry, providerId, "poll", error, failure);
         }
-        fail(entry, error);
+        fail(entry, reconciliationError(failure, providerId, active.jobId));
       }
     } finally {
       notify();
@@ -491,11 +578,21 @@ export async function runThreeStageDiffusionBatch<TItem, TSubmitResult, TPollRes
       if (providerId) providerPool?.onSuccess?.(entry.item, providerId);
       finish(entry, { key: entry.key, ok: true, result });
     } catch (error) {
-      if (!signal?.aborted && tryHandlePooledFailure(entry, providerId, "finalize", error)) {
-        return;
+      const failure = getFailureInfo(error);
+      noteCongestion(failure, providerId);
+      if (!signal?.aborted) {
+        tryHandlePooledFailure(entry, providerId, "finalize", error, failure);
       }
-      noteCongestion(getFailureInfo(error), providerId);
-      fail(entry, error);
+      fail(
+        entry,
+        failure.ambiguous
+          ? reconciliationError(
+              failure,
+              providerId,
+              generated.source === "poll" ? generated.providerJobId : undefined,
+            )
+          : error,
+      );
     } finally {
       finalizing--;
       notify();

@@ -3,12 +3,15 @@ import path from "node:path";
 import type {
   ExecutionTokens,
   ModelingPromptSpec,
+  NormalizedVisualReviewerChecksResult,
   ProjectBible,
 } from "../../../../platform/contracts/index.js";
 import {
   ModelingPromptSpecSchema,
+  normalizeVisualReviewerChecksDetailed,
   ProjectBibleSchema,
 } from "../../../../platform/contracts/index.js";
+import { sha256CanonicalJson } from "../../../../platform/core/hash.js";
 import { formatAssemblyContractGuidance } from "./modelingParity.js";
 
 export interface LoadedModelingCompiledSpec {
@@ -16,6 +19,13 @@ export interface LoadedModelingCompiledSpec {
   compiledAt?: string;
   specId?: string;
   compiledSpecHash?: string;
+  compiledSpecStatus?:
+    | "valid"
+    | "missing_spec"
+    | "invalid_schema"
+    | "hash_mismatch"
+    | "parse_error";
+  warnings?: string[];
   refinedSpecPath?: string;
   refinedSpecHash?: string;
   spec?: ModelingPromptSpec;
@@ -50,17 +60,21 @@ export function loadCompiledModelingSpec(
     !resolvedStat?.isDirectory() &&
     (resolved.endsWith(".json") ||
       (options?.strict === true && path.extname(resolved).toLowerCase() === ".json"));
-  const strict = options?.strict === true && explicitJsonPath;
+  const strict = options?.strict === true;
   const candidate = explicitJsonPath
     ? resolved
     : path.join(resolved, "prompts", "compiled-spec.json");
-  if (!strict && !fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return undefined;
+  if (
+    !(strict && explicitJsonPath) &&
+    !fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()
+  ) {
+    return undefined;
+  }
   try {
     const value: unknown = JSON.parse(fs.readFileSync(candidate, "utf8").replace(/^\uFEFF/, ""));
-    const record = asRecord(value);
-    if (value === null || (strict && !record)) throw new Error("Expected a JSON object.");
+    const raw = asRecord(value);
+    if (!raw) throw new Error("Expected a JSON object.");
     // Legacy callers can read package metadata even when the model spec is invalid.
-    const raw = record ?? {};
     const parsedSpec = ModelingPromptSpecSchema.safeParse(raw.spec);
     if (strict && !parsedSpec.success) {
       throw new Error(
@@ -69,11 +83,36 @@ export function loadCompiledModelingSpec(
           .join("; "),
       );
     }
+    let compiledSpecStatus: LoadedModelingCompiledSpec["compiledSpecStatus"] = "valid";
+    const warnings: string[] = [];
+    const compiledSpecHash = asString(raw.compiledSpecHash);
+    if (raw.spec === undefined) {
+      compiledSpecStatus = "missing_spec";
+      warnings.push(
+        "compiled-spec.json exists but is missing 'spec'; it may have been overwritten by a tool response envelope.",
+      );
+    } else if (!parsedSpec.success) {
+      compiledSpecStatus = "invalid_schema";
+      const issues = parsedSpec.error.issues
+        .slice(0, 8)
+        .map(({ path: field, message }) => `${["spec", ...field].join(".")}: ${message}`)
+        .join("; ");
+      warnings.push(`compiled-spec.json has an invalid spec: ${issues}`);
+    } else if (compiledSpecHash && /^[a-f0-9]{64}$/i.test(compiledSpecHash)) {
+      const envelope = { ...raw };
+      delete envelope.compiledSpecHash;
+      if (sha256CanonicalJson(envelope) !== compiledSpecHash.toLowerCase()) {
+        compiledSpecStatus = "hash_mismatch";
+        warnings.push("compiled-spec.json content does not match 'compiledSpecHash'.");
+      }
+    }
     return {
       path: candidate,
       compiledAt: asString(raw.compiledAt),
       specId: asString(raw.specId),
-      compiledSpecHash: asString(raw.compiledSpecHash),
+      compiledSpecHash,
+      compiledSpecStatus,
+      warnings,
       refinedSpecPath: asString(raw.refinedSpecPath),
       refinedSpecHash: asString(raw.refinedSpecHash),
       spec: parsedSpec.success ? parsedSpec.data : undefined,
@@ -89,13 +128,17 @@ export function loadCompiledModelingSpec(
         : undefined,
     };
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     if (strict) {
-      const message = error instanceof Error ? error.message : String(error);
       throw new Error(`Invalid compiled modeling spec ${candidate}: ${message}`, {
         cause: error,
       });
     }
-    return undefined;
+    return {
+      path: candidate,
+      compiledSpecStatus: "parse_error",
+      warnings: [`Could not parse compiled-spec.json: ${message}`],
+    };
   }
 }
 
@@ -204,7 +247,22 @@ export function adaptRefinedModelingSpecToPromptInput(
     materialSpecs: raw.materialSpecs,
     lightingMood: raw.lightingMood,
     lookdevLighting: raw.lookdevLighting,
+    htmlShowcaseSpec: raw.htmlShowcaseSpec,
   };
+
+  const showcase = asRecord(raw.htmlShowcaseSpec);
+  const showcasePrototype = showcase && Object.getPrototypeOf(showcase);
+  if (
+    showcase &&
+    (showcasePrototype === Object.prototype || showcasePrototype === null) &&
+    Array.isArray(showcase.presets) &&
+    !(Array.isArray(showcase.cameraPresetIds) && showcase.cameraPresetIds.length)
+  ) {
+    const ids = showcase.presets
+      .map((preset) => asString(typeof preset === "string" ? preset : asRecord(preset)?.id)?.trim())
+      .filter((id): id is string => Boolean(id));
+    input.htmlShowcaseSpec = { ...showcase, cameraPresetIds: [...new Set(ids)].slice(0, 16) };
+  }
 
   if (Array.isArray(raw.materials) && raw.materials.some(asRecord)) {
     const materialSpecs = new Map<unknown, Record<string, unknown>>();
@@ -351,20 +409,16 @@ export function extractVisualReviewerChecks(
   loaded: LoadedModelingCompiledSpec | undefined,
   extraChecks: readonly string[] = [],
 ): string[] {
-  const checks = [
+  return extractVisualReviewerChecksDetailed(loaded, extraChecks).checks;
+}
+
+export function extractVisualReviewerChecksDetailed(
+  loaded: LoadedModelingCompiledSpec | undefined,
+  extraChecks: readonly string[] = [],
+): NormalizedVisualReviewerChecksResult {
+  return normalizeVisualReviewerChecksDetailed([
+    ...extraChecks,
     ...(loaded?.executionTokens?.forVisualReviewer ?? []),
     ...(loaded?.executionTokens?.forVisualReviewerChecks?.map((check) => check.requirement) ?? []),
-    ...extraChecks,
-  ];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of checks) {
-    const cleaned = raw.trim();
-    if (!cleaned) continue;
-    const key = cleaned.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(cleaned);
-  }
-  return out;
+  ]);
 }

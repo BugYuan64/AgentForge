@@ -140,6 +140,7 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
   supportsMultimodal: true,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
+  supportsShell: true,
 
   resolveBinary(def) {
     return resolveBinaryPath(def.binary);

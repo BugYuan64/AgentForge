@@ -38,6 +38,15 @@ import bpy
 from mathutils import Vector
 
 
+def _ensure_node_tree(id_block):
+    tree = getattr(id_block, "node_tree", None)
+    if tree is not None:
+        return tree
+    if hasattr(id_block, "use_nodes"):
+        id_block.use_nodes = True
+    return getattr(id_block, "node_tree", None)
+
+
 def _build_gltf_export_kwargs(
     filepath, *, draco=False, export_apply=True, export_extras=True,
     image_format="", image_quality=92, export_animations=True,
@@ -249,8 +258,7 @@ def setup_compositor_glare(
         output_socket = output_node.inputs.get("Image") or output_node.inputs[0]
         api_mode = "compositing_node_group"
     else:
-        scene.use_nodes = True
-        tree = scene.node_tree
+        tree = _ensure_node_tree(scene)
         tree.nodes.clear()
         rlayers = tree.nodes.new("CompositorNodeRLayers")
         glare = tree.nodes.new("CompositorNodeGlare")
@@ -797,9 +805,7 @@ def setup_world_and_lights(hdri_path: str, center: Vector, radius: float):
     scene = bpy.context.scene
     if not scene.world:
         scene.world = bpy.data.worlds.new("VideoCreatorWorld")
-    world = scene.world
-    world.use_nodes = True
-    nt = world.node_tree
+    nt = _ensure_node_tree(scene.world)
     nt.nodes.clear()
     out_node = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
@@ -1014,9 +1020,7 @@ def setup_product_studio(args, center, size, radius):
         display = bpy.data.materials.get("Screen")
         if not display:
             raise ValueError("Expected a device with a Screen material")
-        if display.node_tree is None:
-            display.use_nodes = True
-        tree = display.node_tree
+        tree = _ensure_node_tree(display)
         texture = tree.nodes.new("ShaderNodeTexImage")
         texture.image = bpy.data.images.load(os.path.abspath(args.screen))
         emission = tree.nodes.new("ShaderNodeEmission")
@@ -1243,8 +1247,8 @@ def cmd_run_script(args):
         rendered_files = render_frames("")
         if args.clay_pass:
             clay_mat = bpy.data.materials.new("VideoCreatorClay")
-            clay_mat.use_nodes = True
-            shader = clay_mat.node_tree.nodes.get("Principled BSDF")
+            clay_tree = _ensure_node_tree(clay_mat)
+            shader = clay_tree.nodes.get("Principled BSDF")
             shader.inputs["Base Color"].default_value = (0.74, 0.74, 0.73, 1.0)
             shader.inputs["Roughness"].default_value = 0.62
             shader.inputs["IOR"].default_value = 1.45

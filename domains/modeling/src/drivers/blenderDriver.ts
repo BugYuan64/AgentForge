@@ -256,6 +256,7 @@ export interface BlenderCompatProfile {
   useCompositingNodeGroup: boolean;
   eeveeShadowPoolDefault: string;
   gpuAutoDetect: boolean;
+  bundledPythonPackages?: { PIL: boolean; numpy: boolean };
 }
 
 export function parseBlenderVersion(raw: string): {
@@ -318,6 +319,50 @@ function dedupeLeadingBackgroundFlag(baseArgs: string[], extraArgs: string[]): s
       ? extraArgs.slice(1)
       : extraArgs;
   return [...baseArgs, ...args];
+}
+
+const bundledPythonPackagesSchema = z.object({ PIL: z.boolean(), numpy: z.boolean() });
+const bundledPythonPackagesCache = new Map<string, z.infer<typeof bundledPythonPackagesSchema>>();
+
+function probeBundledPythonPackages(
+  command: ReturnType<typeof resolveBlenderCommand> & { version?: string },
+  env: NodeJS.ProcessEnv | undefined,
+  passEnv: string[] | undefined,
+  timeoutMs: number,
+): BlenderCompatProfile["bundledPythonPackages"] {
+  const cacheKey = `${command.resolvedPath}|${command.version ?? ""}`;
+  const cached = bundledPythonPackagesCache.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const args = [
+      "--background",
+      "--factory-startup",
+      "--python-expr",
+      "import importlib.util as u, json; print('AF_PY_PKGS:' + json.dumps({'PIL': bool(u.find_spec('PIL')), 'numpy': bool(u.find_spec('numpy'))}))",
+    ];
+    const inv = buildSafeSpawnInvocation(
+      command.filename,
+      dedupeLeadingBackgroundFlag(command.args, args),
+    );
+    const res = spawnSync(inv.command, inv.args, {
+      encoding: "utf8",
+      windowsHide: true,
+      windowsVerbatimArguments: inv.windowsVerbatimArguments,
+      timeout: Math.min(timeoutMs, 8_000),
+      env: sanitizeWorkerEnv(undefined, { baseEnv: env, passEnv }),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (res.error || res.status !== 0) return undefined;
+
+    const payload = /^AF_PY_PKGS:(.+)$/m.exec(res.stdout)?.[1];
+    if (!payload) return undefined;
+    const packages = bundledPythonPackagesSchema.parse(JSON.parse(payload));
+    bundledPythonPackagesCache.set(cacheKey, packages);
+    return packages;
+  } catch {
+    return undefined;
+  }
 }
 
 async function invokeBlenderProcess(
@@ -394,6 +439,13 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
     }
     const rawOut = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
     const compat = buildBlenderCompatProfile(rawOut);
+    const packages = probeBundledPythonPackages(
+      { ...command, version: compat.version },
+      ctx.env,
+      slot?.passEnv,
+      ctx.timeoutMs ?? 6_000,
+    );
+    if (packages) compat.bundledPythonPackages = packages;
     return {
       toolId: "blender-3d",
       available: true,

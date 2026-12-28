@@ -4,7 +4,9 @@ import { z } from "zod";
 import { DomainPluginRegistryFileSchema } from "../../../../../platform/config/registryCore.js";
 import {
   loadDomainSliceRegistry,
+  loadRootPluginRegistry,
   saveDomainSliceRegistry,
+  summarizeRegistryForDomain,
 } from "../../../../../platform/config/registryKernel.js";
 import {
   isToolDisabled,
@@ -145,20 +147,33 @@ export function createEnvAndCatalogHandlers(
         };
       }
       if (action === "registry") {
-        if (args.detail === "full" && args.scope === "domain") {
+        if (args.scope === "domain") {
+          const registry = loadDomainSliceRegistry({
+            repoRoot,
+            domain: "video",
+            rootConfigPath: options.legacyPluginsConfigPath,
+            fallbackDomainConfigPath: configPath,
+          });
           return {
-            data: loadDomainSliceRegistry({
-              repoRoot,
-              domain: "video",
-              rootConfigPath: options.legacyPluginsConfigPath,
-              fallbackDomainConfigPath: configPath,
-            }),
+            data:
+              args.detail === "full"
+                ? { ...registry, domainSourceMode: registry.sourceMode, ...registry.registryView }
+                : summarizeRegistryForDomain(registry, "video"),
           };
         }
         const snapshot = readLegacySnapshot(false);
-        if (args.detail === "full") return { data: snapshot };
-        const summary = summarizeLegacyRegistry(snapshot);
-        return { data: args.scope === "domain" ? { domain: "video", ...summary } : summary };
+        const { sourceSchemaVersion, viewSchemaVersion, sourceMode } = loadRootPluginRegistry(
+          repoRoot,
+          { configPath: snapshot.configPath, hydrateContext: false },
+        );
+        return {
+          data: {
+            ...(args.detail === "full" ? snapshot : summarizeLegacyRegistry(snapshot)),
+            sourceSchemaVersion,
+            viewSchemaVersion,
+            sourceMode,
+          },
+        };
       }
       if (action === "describe_resource") {
         const resourceId = typeof args.resourceId === "string" ? args.resourceId.trim() : "";

@@ -119,7 +119,11 @@ export function styleBibleToProjectBible(
     const key = entity.id.toLowerCase();
     if (seenEntityIds.has(key)) continue;
     seenEntityIds.add(key);
-    mergedEntities.push({ ...entity, kind: "character", allowedTriggerSources: [] });
+    mergedEntities.push({
+      ...entity,
+      kind: "character",
+      allowedTriggerSources: [],
+    });
   }
   const base = ProjectBibleSchema.parse({
     ...style,
@@ -271,7 +275,10 @@ export function storyboardToVideoPromptSpec(
 ): { bible: ProjectBible; spec: VideoPromptSpec } {
   const bible = styleBibleToProjectBible(
     storyboard.motionDesignBible
-      ? { ...storyboard.styleBible, motionDesignBible: storyboard.motionDesignBible }
+      ? {
+          ...storyboard.styleBible,
+          motionDesignBible: storyboard.motionDesignBible,
+        }
       : storyboard.styleBible,
     {
       category: storyboard.category,
@@ -387,6 +394,9 @@ export function storyboardToVideoPromptSpec(
       ...(shot.sceneDetail ? { sceneDetail: shot.sceneDetail } : {}),
       ...(shot.colorDirection ? { colorDirection: shot.colorDirection } : {}),
       ...(shot.continuityProps?.length ? { continuityProps: shot.continuityProps } : {}),
+      ...(shot.axisLock !== undefined ? { axisLock: shot.axisLock } : {}),
+      ...(shot.damageState !== undefined ? { damageState: shot.damageState } : {}),
+      ...(shot.motifRefId !== undefined ? { motifRefId: shot.motifRefId } : {}),
       lightingMood: shot.lightingMood,
       visualMetaphor: shot.visualMetaphor,
       beatIntent: shot.beatIntent,
@@ -454,7 +464,9 @@ export function storyboardToVideoPromptSpec(
 
 export function compileStoryboardShotPrompts(
   storyboard: PromptStoryboard,
-  options: StoryboardPromptOptions & { target?: TargetCapabilityDescriptor } = {},
+  options: StoryboardPromptOptions & {
+    target?: TargetCapabilityDescriptor;
+  } = {},
 ): {
   bible: ProjectBible;
   spec: VideoPromptSpec;
@@ -590,6 +602,9 @@ export function videoPromptSpecToCinematicBlueprint(
       impactMacro: shot.impactMacro,
       environmentFeedback: shot.environmentFeedback,
       irreversibleDamageNote: truncate(shot.irreversibleDamageNote, 240),
+      ...(shot.axisLock !== undefined ? { axisLock: shot.axisLock } : {}),
+      ...(shot.damageState !== undefined ? { damageState: truncate(shot.damageState, 240) } : {}),
+      ...(shot.motifRefId !== undefined ? { motifRefId: shot.motifRefId } : {}),
     };
   });
   const colorScriptText = bible?.colorScript

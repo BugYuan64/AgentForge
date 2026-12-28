@@ -50,6 +50,8 @@ blender --background --python domains/modeling/tools/blender_helper.py -- run-sc
 ```
 
 - **Sequence Resume.** Use `render-sequence --resume` with the same render settings and frame output directory to resume after a crash and skip completed frames.
+- Blender's bundled Python excludes `PIL` (Pillow) by default.
+  Synthesize textures in system Python or use `bpy.data.images` with `numpy` inside Blender.
 - **Parity and GLB Export.** Use `--export-parity <parity.json>` for the camera and HDRI sidecar and `--glb-image-format JPEG --glb-image-quality 92` for compact opaque baked textures that tolerate compression. Preserve RGBA for cutout materials. The helper automatically exports active vertex colors as `COLOR_0` when present.
 
 ## 4. Real-Time GLB & Cross-Domain Handoff

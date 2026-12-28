@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { DiffusionShotStaging } from "../shared/contracts/project.js";
+import type { DiffusionShotStaging, Shot } from "../shared/contracts/project.js";
 import type {
   CinematicMotionBlueprint,
   CinematicShotSegment,
@@ -24,6 +24,12 @@ const SECTION_NEGATIVES = "【第三板块·定向负面提示词】";
 const SECTION_SEPARATOR = "\n\n";
 const SEGMENT_SEPARATOR = "\n\n";
 const NEGATIVE_SEPARATOR = "；";
+
+type CinematicSegmentWithContinuity = CinematicShotSegment &
+  Pick<Shot, "axisLock" | "damageState" | "motifRefId">;
+type CinematicBlueprintWithContinuity = Omit<CinematicMotionBlueprint, "segments"> & {
+  segments: CinematicSegmentWithContinuity[];
+};
 
 interface ImpactMacroEntry {
   id: string;
@@ -100,6 +106,7 @@ interface CinematicMotionPacks {
 interface SegmentParts {
   skeletonLength: number;
   header: string;
+  damageState: string;
   cameraRule: string;
   actionAndImpact: string;
   environmentFeedback: string;
@@ -531,7 +538,7 @@ function expandImpactMacro(
 }
 
 function buildSegmentParts(
-  segment: CinematicShotSegment,
+  segment: CinematicSegmentWithContinuity,
   segmentIndex: number,
   style: ImpactSkinEntry | undefined,
   packs: CinematicMotionPacks,
@@ -540,9 +547,20 @@ function buildSegmentParts(
 ): SegmentParts {
   const title = nonEmpty(segment.title);
   const id = nonEmpty(segment.id);
+  const axisLock = nonEmpty(segment.axisLock);
+  const motifRefId = nonEmpty(segment.motifRefId);
+  const damageState = nonEmpty(segment.damageState) ?? "";
+  const continuityTokens = [
+    axisLock && `axisLock=${axisLock}`,
+    motifRefId && `motifRefId=${motifRefId}`,
+    damageState && "damageState=",
+  ].filter(Boolean);
+  const continuityLine = continuityTokens.length
+    ? `\n【连续性锁定】${continuityTokens.join("; ")}`
+    : "";
   const header = `### 镜头 ${segmentIndex + 1}${id ? `（${id}）` : ""} · ${segment.timeRange}${
     title ? ` · ${title}` : ""
-  }`;
+  }${continuityLine}`;
   const cameraRule = segment.cameraRule.replace(/\s+/g, " ").trim();
   const macroExpansion = expandImpactMacro(
     segment,
@@ -573,6 +591,7 @@ function buildSegmentParts(
   return {
     skeletonLength: skeleton,
     header,
+    damageState,
     cameraRule,
     actionAndImpact,
     environmentFeedback,
@@ -580,24 +599,21 @@ function buildSegmentParts(
 }
 
 function renderSegmentBlock(parts: SegmentParts, budget?: number): string {
-  const fullLength =
-    parts.skeletonLength +
-    parts.cameraRule.length +
-    parts.actionAndImpact.length +
-    parts.environmentFeedback.length;
-  if (budget === undefined || budget >= fullLength) {
-    return `${parts.header}\n【运镜规则】${parts.cameraRule}\n【极速动势、动辅与碰撞分级】${parts.actionAndImpact}\n【环境反馈】${parts.environmentFeedback}`;
-  }
-
-  const contentBudget = Math.max(0, budget - parts.skeletonLength);
-  const caps = allocateCaps(
-    [parts.cameraRule.length, parts.actionAndImpact.length, parts.environmentFeedback.length],
-    contentBudget,
+  const content = [
+    parts.damageState,
+    parts.cameraRule,
+    parts.actionAndImpact,
+    parts.environmentFeedback,
+  ];
+  const lengths = content.map((text) => text.length);
+  const caps =
+    budget === undefined
+      ? lengths
+      : allocateCaps(lengths, Math.max(0, budget - parts.skeletonLength));
+  const [damageState, cameraRule, actionAndImpact, environmentFeedback] = content.map(
+    (text, index) => truncateText(text, caps[index] ?? 0),
   );
-  const cameraRule = truncateText(parts.cameraRule, caps[0] ?? 0);
-  const actionAndImpact = truncateText(parts.actionAndImpact, caps[1] ?? 0);
-  const environmentFeedback = truncateText(parts.environmentFeedback, caps[2] ?? 0);
-  return `${parts.header}\n【运镜规则】${cameraRule}\n【极速动势、动辅与碰撞分级】${actionAndImpact}\n【环境反馈】${environmentFeedback}`;
+  return `${parts.header}${damageState}\n【运镜规则】${cameraRule}\n【极速动势、动辅与碰撞分级】${actionAndImpact}\n【环境反馈】${environmentFeedback}`;
 }
 
 function assemblePrompt(
@@ -662,7 +678,10 @@ function fitPromptWithinLimit(
 
   const segmentContentLengths = segmentParts.map(
     (parts) =>
-      parts.cameraRule.length + parts.actionAndImpact.length + parts.environmentFeedback.length,
+      parts.damageState.length +
+      parts.cameraRule.length +
+      parts.actionAndImpact.length +
+      parts.environmentFeedback.length,
   );
   const segmentContentTotal = segmentContentLengths.reduce((sum, length) => sum + length, 0);
   const reservedForSegments = Math.min(segmentContentTotal, Math.floor(availableForBodies * 0.4));
@@ -718,7 +737,7 @@ function buildNegativeItems(
 }
 
 function collectPromptTextSources(
-  blueprint: CinematicMotionBlueprint,
+  blueprint: CinematicBlueprintWithContinuity,
   ctx: PromptCompilerContext,
 ): PromptTextSource[] {
   const sources: PromptTextSource[] = [];
@@ -749,6 +768,7 @@ function collectPromptTextSources(
     push(`segments[${index}].actionAndImpact`, segment.actionAndImpact);
     push(`segments[${index}].environmentFeedback`, segment.environmentFeedback);
     push(`segments[${index}].irreversibleDamageNote`, segment.irreversibleDamageNote);
+    push(`segments[${index}].damageState`, segment.damageState);
   });
 
   const styleBible = ctx.styleBible;
@@ -775,14 +795,16 @@ function collectPromptTextSources(
 }
 
 function lintBareImageShorthands(
-  blueprint: CinematicMotionBlueprint,
+  blueprint: CinematicBlueprintWithContinuity,
   ctx: PromptCompilerContext,
   lintIssues: PromptLintIssue[],
 ): void {
   if (
     blueprint.targetModelMode !== "first_last_frame" &&
     blueprint.targetModelMode !== "single_i2v" &&
-    blueprint.targetModelMode !== "image_t2i"
+    blueprint.targetModelMode !== "image_t2i" &&
+    blueprint.targetModelMode !== "image_edit" &&
+    blueprint.targetModelMode !== "text_to_video"
   ) {
     return;
   }
@@ -969,7 +991,7 @@ export function formatDiffusionStagingDirectives(staging?: DiffusionShotStaging)
 }
 
 export function compileCinematicMotionBlueprint(
-  blueprint: CinematicMotionBlueprint,
+  blueprint: CinematicBlueprintWithContinuity,
   ctx: PromptCompilerContext,
 ): SubCompilerOutput {
   const needsImpactPack =

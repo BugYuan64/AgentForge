@@ -108,7 +108,7 @@ export const BUILT_IN_VIDEO_PROVIDER_TEMPLATES: VideoProviderPlugin[] =
       endpointPath: "/videos",
       statusPathTemplate: "/videos/{jobId}",
       contentPathTemplate: "/videos/{jobId}/content",
-      modes: ["t2v", "i2v", "first_last"],
+      modes: ["t2v", "i2v"],
       supportedResolutions: ["480p", "720p", "1080p"],
       defaultDraftResolution: "480p",
       defaultFinalResolution: "1080p",
@@ -118,6 +118,7 @@ export const BUILT_IN_VIDEO_PROVIDER_TEMPLATES: VideoProviderPlugin[] =
       supportsDraftToFinal: false,
       supportsSeed: false,
       supportsFirstFrameDataUrl: true,
+      supportsLastFrameDataUrl: false,
       promptCharLimit: 8000,
       negativeCharLimit: 2000,
       timeoutSec: 600,
@@ -130,12 +131,20 @@ export const BUILT_IN_VIDEO_PROVIDER_TEMPLATES: VideoProviderPlugin[] =
     },
   ]);
 
+// Storyboard and prompt compilation bind local anchor files.
+function localAnchorModes(provider: VideoProviderPlugin): VideoGenMode[] {
+  return provider.supportsLastFrameDataUrl === false
+    ? provider.modes.filter((mode) => mode !== "first_last")
+    : provider.modes;
+}
+
 export function videoDiffusionResourceSet(config?: PluginRegistryConfig): ResourceSet {
   const source = config?.videoProviders?.length
     ? config.videoProviders
     : BUILT_IN_VIDEO_PROVIDER_TEMPLATES;
   const providers: ResourceProvider[] = source.map((entry, index) => {
-    const cardInput = buildCardInputFromVideoProvider(entry);
+    const modes = localAnchorModes(entry);
+    const cardInput = buildCardInputFromVideoProvider({ ...entry, modes });
     return buildResourceProviderFromMeta(
       {
         id: entry.id,
@@ -151,7 +160,7 @@ export function videoDiffusionResourceSet(config?: PluginRegistryConfig): Resour
             "video",
             "diffusion",
             entry.kind,
-            ...entry.modes,
+            ...modes,
             ...(entry.supportsNativeAudio ? ["native_audio"] : []),
             ...(entry.supportsDraftToFinal ? ["draft_to_final"] : []),
             ...(entry.supportsElements ? ["elements"] : []),
@@ -183,7 +192,7 @@ export function videoDiffusionResourceSet(config?: PluginRegistryConfig): Resour
 export function describeVideoProviderCapabilities(
   provider: VideoProviderPlugin,
 ): TargetCapabilityDescriptor {
-  const { modes } = provider;
+  const modes = localAnchorModes(provider);
   const supportedRefRoles: PromptRefRole[] = [];
   if (modes.includes("i2v") || modes.includes("first_last")) supportedRefRoles.push("first_frame");
   if (modes.includes("first_last")) supportedRefRoles.push("last_frame", "tension_keyframe");
@@ -272,7 +281,7 @@ export function routeShotVisualDriver(
   });
   for (const resolvedDriver of drivers) {
     const videoMode = diffusionModes[resolvedDriver];
-    const compatible = available.filter((entry) => entry.modes.includes(videoMode));
+    const compatible = available.filter((entry) => localAnchorModes(entry).includes(videoMode));
     const provider = compatible.find((entry) => entry.isDefault) ?? compatible[0];
     if (!provider) continue;
     return {

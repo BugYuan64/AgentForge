@@ -31,7 +31,10 @@ import {
   resolveWorkerAllocationSet,
   withRenderLock,
 } from "../../../platform/roles/index.js";
-import { assembleWorkerBundle } from "../../../platform/roles/shared/bundleAssembler.js";
+import {
+  assembleWorkerBundle,
+  refreshWorkspaceIndex,
+} from "../../../platform/roles/shared/bundleAssembler.js";
 import {
   collectSafeSkillSupportFiles,
   resolveSafeSkillSource,
@@ -82,6 +85,8 @@ export interface BlenderSceneWorkerResult {
   scriptPath?: string;
   deliveredFiles?: string[];
   partialOutputRecovered?: boolean;
+  recoveredFiles?: string[];
+  rejectedRecoveryFiles?: Array<{ file: string; reason: string }>;
   streamLogPaths?: string[];
   skillPaths: string[];
   profileName?: string;
@@ -122,10 +127,12 @@ const BLENDER_WORKER_AGENTS_MD = [
   "# Blender Scene Coder Worker Charter (Zero-MCP Sandbox)",
   "",
   "- Follow staged `skills/role-worker-core/SKILL.md` and `skills/3d-blender-modeling/SKILL.md`.",
-  "- Read `BRIEF.md` and the staged context and attachments. Write only under `output/`.",
-  "- Deliver runnable `output/scene.py` and any sibling helper modules under `output/*.py`. The host runs smoke and final renders.",
+  "- Read `TASK_BRIEF.md` and use `context/workspace-index.json` to find staged context and attachments. Write only under `output/`.",
+  "- Read assigned files via `context/workspace-index.json` first, avoid unbounded recursive scans, and reserve time to write runnable output before timeout.",
+  "- Deliver runnable `output/scene.py` or the assigned module filename under `output/`, with any sibling helper modules. The host runs smoke and final renders.",
   "- Zero-MCP mode: no external MCP servers, browsers, Git commands, or `MEMORY.md` reads.",
   '- Return concise JSON: `{"summary":"...","outputFile":"output/scene.py"}`.',
+  "- Set `outputFile` to the entry script you delivered.",
 ].join("\n");
 
 function stageBlenderSceneContext(
@@ -224,6 +231,9 @@ function blenderAssetContext(
   ) {
     files["refined-spec.json"] = { kind: "copy", sourcePath: compiled.refinedSpecPath };
   }
+  if (compiled?.path && fs.statSync(compiled.path, { throwIfNoEntry: false })?.isFile()) {
+    files["compiled-spec.json"] = { kind: "copy", sourcePath: compiled.path };
+  }
   return files;
 }
 
@@ -254,7 +264,7 @@ export function prepareBlenderSceneWorkerBundle(options: {
     workerDir,
     agentsMd: BLENDER_WORKER_AGENTS_MD,
     taskBrief: [options.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n"),
-    briefFilename: "BRIEF.md",
+    briefFilename: "TASK_BRIEF.md",
     contextFiles: blenderAssetContext(repoRoot, compiled),
     attachments: options.attachments,
     role: "worker:blender_scene_coder",
@@ -270,6 +280,7 @@ export function prepareBlenderSceneWorkerBundle(options: {
     bundle.contextDir,
     options,
   );
+  refreshWorkspaceIndex(bundle.workerDir, { briefFile: "TASK_BRIEF.md" });
 
   // Preserve the detailed staging records exposed by the single-scene bundle.
   const stagedSkills = bundle.stagedSkillPaths.map((stagedSkillPath): StagedSkillRecord => {
@@ -572,6 +583,25 @@ function hasBlenderSceneScript(scriptPath: string): boolean {
   );
 }
 
+function findRecoverableBlenderEntry(
+  outputDir: string,
+  sceneId: string,
+  moduleId?: string,
+): string | undefined {
+  if (!fs.lstatSync(outputDir, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+
+  for (const id of ["scene", moduleId, sceneId]) {
+    if (!id || id.startsWith(".") || /[:\\/]/.test(id)) continue;
+    const candidate = path.join(outputDir, `${id}.py`);
+    if (hasBlenderSceneScript(candidate)) return candidate;
+  }
+
+  const scripts = fs
+    .readdirSync(outputDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && entry.name.endsWith(".py"));
+  return scripts.length === 1 ? path.join(outputDir, scripts[0]!.name) : undefined;
+}
+
 const DELIVERABLE_COMPANION_EXTS = new Set([
   ".py",
   ".glb",
@@ -588,7 +618,12 @@ const DELIVERABLE_COMPANION_EXTS = new Set([
 function deliverBlenderSceneArtifacts(
   scriptPath: string,
   outputScriptPath: string,
-): { scriptPath: string; deliveredFiles: string[] } {
+  options?: { verifyPythonSiblings?: boolean; repoRoot?: string },
+): {
+  scriptPath: string;
+  deliveredFiles: string[];
+  rejectedFiles: Array<{ file: string; reason: string }>;
+} {
   const finalScriptPath = path.resolve(outputScriptPath);
   const requestedDir = path.dirname(finalScriptPath);
   fs.mkdirSync(requestedDir, { recursive: true });
@@ -597,6 +632,7 @@ function deliverBlenderSceneArtifacts(
   const finalName = path.basename(finalScriptPath);
   const finalTarget = resolveContainedPlatformPath(finalDir, finalName);
   const deliveredFiles: string[] = [];
+  const rejectedFiles: Array<{ file: string; reason: string }> = [];
 
   // Deliver modular Python siblings, textures/, and exported 3D artifacts safely.
   if (sourceDir !== finalDir) {
@@ -624,7 +660,8 @@ function deliverBlenderSceneArtifacts(
         if (
           relDir === "" &&
           (entry.name.toLowerCase() === "scene.py" ||
-            entry.name.toLowerCase() === finalName.toLowerCase())
+            entry.name.toLowerCase() === finalName.toLowerCase() ||
+            (options?.verifyPythonSiblings && entry.name === path.basename(scriptPath)))
         ) {
           continue;
         }
@@ -640,6 +677,20 @@ function deliverBlenderSceneArtifacts(
         }
         const existing = fs.lstatSync(destination, { throwIfNoEntry: false });
         if (existing && !existing.isFile()) continue;
+        if (options?.verifyPythonSiblings && ext === ".py") {
+          const check = verifyBlenderScript({
+            scriptPath: source,
+            repoRoot: options.repoRoot,
+            includeSiblings: false,
+          });
+          if (!check.ok) {
+            rejectedFiles.push({
+              file: relPath,
+              reason: check.blockingIssues.join("; ") || "verification failed",
+            });
+            continue;
+          }
+        }
         fs.mkdirSync(path.dirname(destination), { recursive: true });
         atomicWritePlatformFile(finalDir, destination, fs.readFileSync(source));
         deliveredFiles.push(destination);
@@ -650,7 +701,7 @@ function deliverBlenderSceneArtifacts(
 
   atomicWritePlatformFile(finalDir, finalTarget, fs.readFileSync(scriptPath));
   deliveredFiles.unshift(finalTarget);
-  return { scriptPath: finalScriptPath, deliveredFiles };
+  return { scriptPath: finalScriptPath, deliveredFiles, rejectedFiles };
 }
 
 /**
@@ -682,6 +733,8 @@ export async function dispatchBlenderSceneWorker(options: {
   maxSelfRepairs?: number;
   dryRun?: boolean;
   signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
 }): Promise<BlenderSceneWorkerResult> {
   const registry = options.executorRegistry ?? defaultRoleExecutorRegistry;
   const slot = loadPlatformRoleSlotConfig({
@@ -750,6 +803,8 @@ export async function dispatchBlenderSceneWorker(options: {
       maxSelfRepairs: options.maxSelfRepairs,
       dryRun: options.dryRun,
       signal: options.signal,
+      onSpawn: options.onSpawn,
+      onActivity: options.onActivity,
     });
     const item = batch.results[0];
     if (!item) continue;
@@ -812,6 +867,8 @@ export async function dispatchBlenderSceneWorkers(options: {
   maxSelfRepairs?: number;
   dryRun?: boolean;
   signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
 }): Promise<{
   runId: string;
   total: number;
@@ -920,7 +977,7 @@ export async function dispatchBlenderSceneWorkers(options: {
     const fullBrief = [task.brief.trim(), compiledGuidance].filter(Boolean).join("\n\n");
     return {
       id: safeId(task.sceneId, `scene_${idx + 1}`),
-      briefFilename: "BRIEF.md",
+      briefFilename: "TASK_BRIEF.md",
       brief: fullBrief,
       agentsMd: BLENDER_WORKER_AGENTS_MD,
       contextFiles: {
@@ -973,6 +1030,8 @@ export async function dispatchBlenderSceneWorkers(options: {
     stageOnDryRun: true,
     cleanupWorkerDir: false,
     signal: options.signal,
+    onSpawn: options.onSpawn,
+    onActivity: options.onActivity,
     tasks: batchTasks,
     defaultSkills: BLENDER_REQUIRED_SKILLS,
     prepareTaskWorkspace({ task, contextDir }) {
@@ -1041,11 +1100,23 @@ export async function dispatchBlenderSceneWorkers(options: {
     let recovered: ReturnType<typeof deliverBlenderSceneArtifacts> | undefined;
     if (!item.ok && task.outputScriptPath && item.workerDir) {
       try {
+        const candidateEntry = findRecoverableBlenderEntry(
+          path.join(item.workerDir, "output"),
+          sceneId,
+          task.moduleId,
+        );
         if (
-          hasBlenderSceneScript(rawScriptPath) &&
-          verifyBlenderScript({ scriptPath: rawScriptPath, repoRoot: options.repoRoot }).ok
+          candidateEntry &&
+          verifyBlenderScript({
+            scriptPath: candidateEntry,
+            repoRoot: options.repoRoot,
+            includeSiblings: false,
+          }).ok
         ) {
-          recovered = deliverBlenderSceneArtifacts(rawScriptPath, task.outputScriptPath);
+          recovered = deliverBlenderSceneArtifacts(candidateEntry, task.outputScriptPath, {
+            verifyPythonSiblings: true,
+            repoRoot: options.repoRoot,
+          });
         }
       } catch {
         // Recovery is best-effort and must preserve the original batch failure.
@@ -1065,7 +1136,12 @@ export async function dispatchBlenderSceneWorkers(options: {
       isolatedWorkDir: item.workerDir,
       scriptPath,
       ...(deliveredFiles?.length ? { deliveredFiles } : {}),
-      ...(recovered ? { partialOutputRecovered: true } : {}),
+      ...(recovered
+        ? { partialOutputRecovered: true, recoveredFiles: recovered.deliveredFiles }
+        : {}),
+      ...(recovered?.rejectedFiles.length
+        ? { rejectedRecoveryFiles: recovered.rejectedFiles }
+        : {}),
       ...(item.streamLogPaths?.length ? { streamLogPaths: item.streamLogPaths } : {}),
       skillPaths: item.stagedSkillPaths,
       attempts: item.attempts,

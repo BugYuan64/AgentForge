@@ -4,9 +4,11 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { z } from "zod";
 import {
+  loadProjectDiffusionDefaults,
   readDiffusionDefaults,
   recordObservedServerIgnoredFirstFrame,
   resolveDiffusionDefaultsPath,
+  resolveProjectDiffusionDefaultsPath,
 } from "../../../../../../platform/config/diffusionDefaultsStore.js";
 import {
   isToolDisabled,
@@ -24,6 +26,7 @@ import {
   type VideoResolution,
 } from "../../../../../../platform/contracts/index.js";
 import {
+  listActiveJobLeases,
   removeActiveJobLease,
   writeActiveJobLease,
 } from "../../../../../../platform/core/activeJobs.js";
@@ -61,9 +64,11 @@ import {
   shouldRunKeyframeVisualCritic,
 } from "../../../video-diffusion/criticGate.js";
 import {
+  highestSupportedResolution,
   resolveEffectiveDiffusionParams,
   resolvePreferredProviderId,
   withDiffusionProviderFallback,
+  writebackDiffusionDefaults,
 } from "../../../video-diffusion/diffusionDefaults.js";
 import {
   assertDiffusionBudget,
@@ -71,7 +76,6 @@ import {
   buildDiffusionCacheKeyForRun,
   computeDraftFinalConsistencySummary,
   type DiffusionBudgetConfig,
-  ensureDiffusionJobRecordFromStart,
   isDraftClipRole,
   isReferenceSheetRole,
   listDisabledVideoApprovalCandidates,
@@ -84,6 +88,7 @@ import {
 import {
   DiffusionJobLedger,
   type DiffusionJobRecord,
+  hashText,
   isDiffusionJobCacheEligible,
 } from "../../../video-diffusion/jobLedger.js";
 import {
@@ -208,6 +213,21 @@ function isAmbiguousDiffusionError(error: unknown): boolean {
   );
 }
 
+function hasAcceptedDiffusionJob(error: unknown): boolean {
+  return error instanceof VideoGenExecutionError && Boolean(error.details.jobId);
+}
+
+function queuedDiffusionJobData(job: DiffusionJobRecord) {
+  return {
+    queued: true,
+    jobId: job.jobId,
+    ...(job.providerJobId ? { providerJobId: job.providerJobId } : {}),
+    targetOutputPath: job.targetOutputPath ?? job.outputPath,
+    keyframeCritic: job.keyframeCriticSummary,
+    job,
+  };
+}
+
 function compareCandidates(a: QualityVerifySummary, b: QualityVerifySummary): number {
   const ascending = (left: number, right: number) => (left < right ? -1 : Number(left > right));
   return (
@@ -217,6 +237,33 @@ function compareCandidates(a: QualityVerifySummary, b: QualityVerifySummary): nu
     ascending(a.frozenRatio ?? Infinity, b.frozenRatio ?? Infinity) ||
     ascending(a.flickerScore ?? Infinity, b.flickerScore ?? Infinity)
   );
+}
+
+function updateDiffusionRecord(
+  ledger: DiffusionJobLedger,
+  job: DiffusionJobRecord,
+  update: (current: DiffusionJobRecord) => DiffusionJobRecord,
+): DiffusionJobRecord {
+  for (let attempt = 0; ; attempt += 1) {
+    const snapshot = ledger.read();
+    const index = snapshot.jobs.findIndex((entry) => entry.jobId === job.jobId);
+    const current = snapshot.jobs[index];
+    if (!current) return job;
+    const updated = update(current);
+    if (updated === current) return current;
+    snapshot.jobs[index] = updated;
+    try {
+      ledger.write(snapshot, { expectedRevision: snapshot.revision });
+      return ledger.get(job.jobId) ?? updated;
+    } catch (error) {
+      if (
+        attempt >= 4 ||
+        !(error instanceof Error) ||
+        !error.message.startsWith("Diffusion ledger revision conflict:")
+      )
+        throw error;
+    }
+  }
 }
 
 export function updateDiffusionCompletionEvidence(
@@ -233,14 +280,11 @@ export function updateDiffusionCompletionEvidence(
   >,
   serverIgnoredFirstFrame?: boolean,
 ): DiffusionJobRecord {
-  for (let attempt = 0; ; attempt += 1) {
-    const snapshot = ledger.read();
-    const index = snapshot.jobs.findIndex((entry) => entry.jobId === job.jobId);
-    const current = snapshot.jobs[index];
-    if (current?.status !== "completed" || current.outputSha256 !== job.outputSha256) {
-      return current ?? job;
+  return updateDiffusionRecord(ledger, job, (current) => {
+    if (current.status !== "completed" || current.outputSha256 !== job.outputSha256) {
+      return current;
     }
-    const updated = {
+    return {
       ...current,
       ...evidence,
       generationFinishedAt: current.generationFinishedAt ?? evidence.generationFinishedAt,
@@ -250,18 +294,65 @@ export function updateDiffusionCompletionEvidence(
           }
         : {}),
     };
-    snapshot.jobs[index] = updated;
-    try {
-      ledger.write(snapshot, { expectedRevision: snapshot.revision });
-      return ledger.get(job.jobId) ?? updated;
-    } catch (error) {
-      if (
-        attempt >= 4 ||
-        !(error instanceof Error) ||
-        !error.message.startsWith("Diffusion ledger revision conflict:")
-      )
-        throw error;
-    }
+  });
+}
+
+function writebackRunDefaults(
+  input: Parameters<typeof tryWritebackDiffusionDefaults>[0] & {
+    projectDir?: string;
+    persistGlobalDefaults?: boolean;
+    sourceProjectId?: string;
+    sourceJobId: string;
+  },
+): ReturnType<typeof tryWritebackDiffusionDefaults> {
+  const ctx = input.writebackContext ?? input.job.writebackContext;
+  if (!ctx?.persistDefaults || input.job.status !== "completed") {
+    return tryWritebackDiffusionDefaults(input);
+  }
+  if (!input.projectDir && !input.persistGlobalDefaults && input.sourceProjectId) {
+    return {
+      ok: true,
+      providerId: ctx.providerId,
+      updatedFields: [],
+      skippedFields: [],
+      skippedReason: "missing_project_dir",
+    };
+  }
+  try {
+    return writebackDiffusionDefaults({
+      dataRoot: input.dataRoot,
+      projectDir: input.projectDir,
+      persistGlobalDefaults: input.persistGlobalDefaults,
+      sourceProjectId: input.sourceProjectId,
+      sourceJobId: input.sourceJobId,
+      jobId: input.job.jobId,
+      providerId: ctx.providerId,
+      stage: ctx.stage,
+      submittedAtMs: ctx.submittedAtMs,
+      patch: {
+        ...ctx.patch,
+        ...(input.resolvedModel && !ctx.patch.model ? { model: input.resolvedModel } : {}),
+        ...(input.resolvedSeed !== undefined && ctx.patch.seed === undefined
+          ? { seed: input.resolvedSeed }
+          : {}),
+      },
+      isDraftToFinal: ctx.isDraftToFinal,
+      persistSeed: ctx.persistSeed,
+      allowDowngradeDefault: input.allowDowngradeDefault,
+      minFinalResolution: input.provider
+        ? (highestSupportedResolution(input.provider) ??
+          input.provider.defaultFinalResolution ??
+          "1080p")
+        : undefined,
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      providerId: ctx.providerId,
+      updatedFields: [],
+      skippedFields: [],
+      warning: `Defaults write-back skipped due to store error (video job remains completed): ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
 }
 
@@ -367,7 +458,14 @@ async function verifyGeneratedDiffusionClip(input: {
 
 export function createProduceDiffusionRunHandlers(
   ctx: MediaProduceHandlerContext & { jobManager?: PersistedWorkerJobManager },
-): Record<string, (projectId: string, args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
+): Record<
+  string,
+  (
+    projectId: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<MediaToolOutcome>
+> {
   const {
     repoRoot,
     dataRoot,
@@ -379,6 +477,24 @@ export function createProduceDiffusionRunHandlers(
     activeDiffusionControllers,
   } = ctx;
   const jobManager = ctx.jobManager ?? new PersistedWorkerJobManager(dataRoot);
+  const getRegisteredProjectDir = (projectId: string) =>
+    projectId && workspace.projectExists(projectId)
+      ? workspace.getProjectPaths(projectId).projectDir
+      : undefined;
+  const resolveDiffusionOutput = (
+    args: Record<string, unknown>,
+    registeredProjectDir: string | undefined,
+    toolName: string,
+  ) =>
+    resolveDomainOutputRoot({
+      dataRoot,
+      repoRoot,
+      toolName,
+      projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+      outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+      registeredProjectDir,
+      subDir: "diffusion",
+    });
   const startLease = (kind: "diffusion_video" | "diffusion_batch", jobId: string) => {
     const key = { domain: "video", kind, jobId };
     const refresh = () => writeActiveJobLease(dataRoot, { ...key, status: "running" });
@@ -396,10 +512,12 @@ export function createProduceDiffusionRunHandlers(
       removeActiveJobLease(dataRoot, key);
     };
   };
-  const recordIgnoredFirstFrame = (providerId: string): void => {
+  const recordIgnoredFirstFrame = (providerId: string, projectDir?: string): void => {
     try {
       recordObservedServerIgnoredFirstFrame(
-        resolveDiffusionDefaultsPath(dataRoot),
+        projectDir
+          ? resolveProjectDiffusionDefaultsPath(projectDir)
+          : resolveDiffusionDefaultsPath(dataRoot),
         providerId,
         true,
       );
@@ -495,19 +613,13 @@ export function createProduceDiffusionRunHandlers(
     runState: DiffusionRunState,
     deferPolling = false,
   ): Promise<MediaToolOutcome> => {
-    const registeredProjectDir =
-      projectId && workspace.projectExists(projectId)
-        ? workspace.getProjectPaths(projectId).projectDir
-        : undefined;
-    const outDir = resolveDomainOutputRoot({
-      dataRoot,
-      repoRoot,
-      toolName: "media_produce(diffusion_video)",
-      projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
-      outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+    const registeredProjectDir = getRegisteredProjectDir(projectId);
+    const { rootDir: outDir, projectDir } = resolveDiffusionOutput(
+      args,
       registeredProjectDir,
-      subDir: "diffusion",
-    }).rootDir;
+      "media_produce(diffusion_video)",
+    );
+    const defaultsProjectDir = registeredProjectDir ?? projectDir;
     fs.mkdirSync(outDir, { recursive: true });
     const ledger = new DiffusionJobLedger(outDir);
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-media-diff-"));
@@ -522,6 +634,7 @@ export function createProduceDiffusionRunHandlers(
       : abortController.signal;
     activeDiffusionControllers.set(internalJobId, abortController);
     let releaseLease: (() => void) | undefined;
+    let awaitingSubmission = false;
     try {
       signal.throwIfAborted();
       releaseLease = startLease("diffusion_video", internalJobId);
@@ -542,6 +655,7 @@ export function createProduceDiffusionRunHandlers(
           explicitRefPaths[role] = refPath.trim();
         }
       }
+      const sourceRefPaths = { ...explicitRefPaths };
       const { inputArtifacts, refHashes } =
         Object.keys(explicitRefPaths).length > 0
           ? stageDiffusionReferences(explicitRefPaths, inputsDir, () => platformShortId("art"))
@@ -577,7 +691,7 @@ export function createProduceDiffusionRunHandlers(
       const loadedProject = registeredProjectDir ? workspace.loadProject(projectId) : undefined;
       const visualBibleLock =
         loadedProject?.visualBibleLock ?? loadedProject?.storyboard.visualBibleLock;
-      const shotId = typeof args.shotId === "string" ? args.shotId : undefined;
+      const shotId = typeof args.shotId === "string" ? args.shotId.trim() || undefined : undefined;
       const targetShot =
         shotId !== undefined
           ? loadedProject?.storyboard.shots.find((s) => s.id === shotId)
@@ -680,12 +794,14 @@ export function createProduceDiffusionRunHandlers(
           );
           Object.assign(inputArtifacts, staged.inputArtifacts);
           Object.assign(refHashes, staged.refHashes);
+          Object.assign(sourceRefPaths, newRefPaths);
         }
       }
       const configuredVideoProviders = readLegacyConfig().videoProviders;
       const preferredProvider = resolvePreferredProviderId({
         providers: configuredVideoProviders,
         defaults: defaultsData,
+        projectDir: defaultsProjectDir,
         explicitProviderId: typeof args.providerId === "string" ? args.providerId : undefined,
         approvedDraftProviderId: approvedDraft?.providerId,
         shotProviderId: projectDiffusion.shotParams?.providerId,
@@ -802,6 +918,7 @@ export function createProduceDiffusionRunHandlers(
       const resolvedParams = resolveEffectiveDiffusionParams({
         provider: resolvedProvider,
         defaults: defaultsData,
+        projectDir: defaultsProjectDir,
         useProviderModelDefaults: Boolean(resolutionFallback),
         explicit: explicitParams,
         approvedDraft: approvedDraftParams,
@@ -971,7 +1088,7 @@ export function createProduceDiffusionRunHandlers(
           dataRoot,
           workspace,
           projectId,
-          projectDir: registeredProjectDir,
+          projectDir: defaultsProjectDir,
           readLegacyConfig,
           shot: targetShot,
           shotId: job.shotId,
@@ -983,6 +1100,7 @@ export function createProduceDiffusionRunHandlers(
             inputArtifacts.last_frame?.stagedInputPath,
           ],
           qcPassed: verifySummary?.passed,
+          signal,
         });
         const nextJob =
           clipCritic.visualReviewRef || keyframeReviewRef
@@ -1044,6 +1162,10 @@ export function createProduceDiffusionRunHandlers(
         }
       }
 
+      const idempotencyKey = hashText(JSON.stringify([project.id, shotId, cacheKey]));
+      const reuseActiveJob = (job: DiffusionJobRecord): MediaToolOutcome => ({
+        data: { ...queuedDiffusionJobData(job), resumedInFlight: true },
+      });
       {
         // Pass 1: Reap stale local orphans only after ruling out ambiguous remote submissions.
         const resumeRecord = runState.resume && ledger.get(runState.resume.jobId);
@@ -1055,44 +1177,58 @@ export function createProduceDiffusionRunHandlers(
               .list()
               .filter(
                 (entry) =>
-                  entry.cacheKey === cacheKey &&
+                  (entry.cacheKey === cacheKey ||
+                    (shotId !== undefined &&
+                      entry.shotId === shotId &&
+                      entry.stage === effectiveStage)) &&
                   (entry.status === "running" ||
                     entry.status === "queued" ||
                     (entry.status === "failed" && entry.needsReconcile === true)),
               );
         for (const existing of activeMatches) {
-          if (existing.providerJobId) continue;
+          if (runState.resume || args.forceResubmit === true || existing.providerJobId) continue;
           if (existing.needsReconcile === true) {
-            if (args.forceResubmit !== true) {
-              throw new VideoGenExecutionError(
-                `Diffusion job '${existing.jobId}' needsReconcile. Reconcile or cancel it before resubmitting, or pass forceResubmit: true.`,
-                { providerId: existing.providerId, needsReconcile: true },
-              );
-            }
-            continue;
+            throw new VideoGenExecutionError(
+              `Diffusion job '${existing.jobId}' needsReconcile. Reconcile or cancel it before resubmitting, or pass forceResubmit: true.`,
+              { providerId: existing.providerId, needsReconcile: true },
+            );
           }
           const updatedMs = Date.parse(existing.updatedAt);
           if (
             !activeDiffusionControllers.has(existing.jobId) &&
             Number.isFinite(updatedMs) &&
-            Date.now() - updatedMs > STALE_ORPHAN_MS
+            Date.now() - updatedMs > STALE_ORPHAN_MS &&
+            !listActiveJobLeases(dataRoot, { domain: "video" }).some(
+              (lease) => lease.kind === "diffusion_video" && lease.jobId === existing.jobId,
+            )
           ) {
-            ledger.updateFromPoll(existing.jobId, {
-              status: "failed",
-              error:
-                "Stale orphan running job without providerJobId (>120s without heartbeat); automatically marked failed.",
-            });
-          } else if (existing.status === "running" && args.forceResubmit !== true) {
-            throw new VideoGenExecutionError(
-              `Diffusion job '${existing.jobId}' is still submitting. Check diffusion_status before retrying.`,
-              { providerId: existing.providerId, providerStatus: "running" },
+            const updated = updateDiffusionRecord(ledger, existing, (current) =>
+              current.updatedAt === existing.updatedAt &&
+              !current.providerJobId &&
+              !current.needsReconcile &&
+              (current.status === "running" || current.status === "queued")
+                ? {
+                    ...current,
+                    status: "failed",
+                    error: "Stale local diffusion job without a provider job ID or live lease.",
+                    updatedAt: new Date().toISOString(),
+                  }
+                : current,
             );
+            if (updated.status === "running" || updated.status === "queued") {
+              return reuseActiveJob(updated);
+            }
+          } else if (shotId || existing.status === "running") {
+            return reuseActiveJob(existing);
           }
         }
 
         // Pass 2: Resume active in-flight remote jobs with providerJobId instead of double-billing.
         for (const existing of activeMatches) {
           if (!existing.providerJobId) continue;
+          if (!runState.resume && args.forceResubmit === true && existing.cacheKey !== cacheKey) {
+            continue;
+          }
           if (
             existing.status === "cancelled" ||
             (existing.status === "completed" && existing.outputPath)
@@ -1105,18 +1241,9 @@ export function createProduceDiffusionRunHandlers(
           if (
             !runState.resume &&
             args.forceResubmit !== true &&
-            (deferPolling || args.poll === false)
+            (existing.cacheKey !== cacheKey || deferPolling || args.poll === false)
           ) {
-            return {
-              data: {
-                resumedInFlight: true,
-                queued: true,
-                jobId: existing.jobId,
-                providerJobId: existing.providerJobId,
-                targetOutputPath: existing.targetOutputPath ?? existing.outputPath,
-                job: existing,
-              },
-            };
+            return reuseActiveJob(existing);
           }
 
           const existingProvider = configuredVideoProviders.find(
@@ -1154,7 +1281,16 @@ export function createProduceDiffusionRunHandlers(
                 ));
             } catch (error) {
               signal.throwIfAborted();
-              if (!isUpstreamMissingJobError(error)) throw error;
+              if (!isUpstreamMissingJobError(error)) {
+                throw new VideoGenExecutionError(
+                  error instanceof Error ? error.message : String(error),
+                  {
+                    ...(error instanceof VideoGenExecutionError ? error.details : {}),
+                    providerId: existing.providerId,
+                    jobId: existing.providerJobId,
+                  },
+                );
+              }
               const message = error instanceof Error ? error.message : String(error);
               ledger.updateFromPoll(existing.jobId, {
                 status: "failed",
@@ -1164,7 +1300,7 @@ export function createProduceDiffusionRunHandlers(
               continue;
             }
             if (queried.serverIgnoredFirstFrame === true) {
-              recordIgnoredFirstFrame(existing.providerId);
+              recordIgnoredFirstFrame(existing.providerId, defaultsProjectDir);
             }
             const fileReady =
               queried.outputPath &&
@@ -1233,8 +1369,12 @@ export function createProduceDiffusionRunHandlers(
               };
               return deferCandidateAcceptance(candidate, () => {
                 let finalJob = critiqued.job;
-                const wb = tryWritebackDiffusionDefaults({
+                const wb = writebackRunDefaults({
                   dataRoot,
+                  projectDir: defaultsProjectDir,
+                  persistGlobalDefaults: args.persistGlobalDefaults === true,
+                  sourceProjectId: projectId || undefined,
+                  sourceJobId: existing.jobId,
                   job: finalJob,
                   provider: existingProvider,
                   resolvedModel,
@@ -1287,6 +1427,7 @@ export function createProduceDiffusionRunHandlers(
               }
               continue;
             }
+            if (!runState.resume && args.forceResubmit === true) continue;
             const updated = ledger.updateFromPoll(existing.jobId, {
               status: queried.status === "running" ? "running" : "queued",
               model: queried.model ?? existing.model,
@@ -1297,28 +1438,10 @@ export function createProduceDiffusionRunHandlers(
               needsReconcile: queried.needsReconcile,
               sampleInfo: queried.sampleInfo,
             });
-            return {
-              data: {
-                resumedInFlight: true,
-                queued: true,
-                jobId: updated.job.jobId,
-                providerJobId: updated.job.providerJobId,
-                targetOutputPath: resumeTargetPath,
-                job: updated.job,
-              },
-            };
+            return reuseActiveJob({ ...updated.job, targetOutputPath: resumeTargetPath });
           }
 
-          return {
-            data: {
-              resumedInFlight: true,
-              queued: true,
-              jobId: existing.jobId,
-              providerJobId: existing.providerJobId,
-              targetOutputPath: resumeTargetPath,
-              job: existing,
-            },
-          };
+          return reuseActiveJob({ ...existing, targetOutputPath: resumeTargetPath });
         }
       }
 
@@ -1332,50 +1455,11 @@ export function createProduceDiffusionRunHandlers(
           ? (args.budget as DiffusionBudgetConfig)
           : undefined;
       assertDiffusionBudget(ledger, {
-        shotId: typeof args.shotId === "string" ? args.shotId : undefined,
+        shotId,
         stage: effectiveStage,
         durationSec: effectiveDurationSec,
         budget,
       });
-
-      const keyframeDecision = shouldRunKeyframeVisualCritic(
-        args,
-        targetShot,
-        loadedProject?.storyboard,
-      );
-      let keyframeCritic: DiffusionCriticGateResult | undefined;
-      if (keyframeDecision.run && !runState.repairPrompt) {
-        keyframeCritic = await runKeyframeVisualCriticGate({
-          repoRoot,
-          dataRoot,
-          workspace,
-          projectId,
-          projectDir: registeredProjectDir,
-          readLegacyConfig,
-          shot: targetShot,
-          shotId,
-          prompt: effectiveDiffPrompt,
-          keyShotReasons: keyframeDecision.keyShotReasons,
-          anchorPaths: [
-            (inputArtifacts.first_frame ?? inputArtifacts.subject_image)?.stagedInputPath,
-            inputArtifacts.last_frame?.stagedInputPath,
-          ],
-        });
-        if (
-          keyframeCritic.status === "executed" &&
-          keyframeCritic.verdict === "revise" &&
-          args.allowUnapprovedKeyframe !== true
-        ) {
-          return {
-            data: {
-              blocked: true,
-              keyframeGateBlocked: true,
-              keyShotReasons: keyframeDecision.keyShotReasons,
-              keyframeCritic,
-            },
-          };
-        }
-      }
 
       const outputFilename =
         typeof args.outputFilename === "string" && args.outputFilename.trim()
@@ -1383,9 +1467,18 @@ export function createProduceDiffusionRunHandlers(
           : `${internalJobId}.mp4`;
       const targetOutputPath = path.join(outDir, path.basename(outputFilename));
 
-      const baseRecord = ensureDiffusionJobRecordFromStart(ledger, {
+      const firstFrameSource = sourceRefPaths.first_frame ?? sourceRefPaths.subject_image;
+      const lastFrameSource = sourceRefPaths.last_frame;
+      const reservationMetadata = {
+        idempotencyKey,
+        firstFrameRefPath: firstFrameSource ? path.resolve(firstFrameSource) : undefined,
+        lastFrameRefPath: lastFrameSource ? path.resolve(lastFrameSource) : undefined,
+        sourceProjectId: projectId || undefined,
+      };
+      const baseRecord: DiffusionJobRecord = {
+        ...reservationMetadata,
         jobId: internalJobId,
-        shotId: typeof args.shotId === "string" ? args.shotId : undefined,
+        shotId,
         providerId: effectiveProviderId,
         model: effectiveModel,
         mode: effectiveMode,
@@ -1395,8 +1488,8 @@ export function createProduceDiffusionRunHandlers(
         aspectRatio: effectiveAspectRatio,
         seed: effectiveSeed,
         workflowId: effectiveWorkflowId,
-        prompt: effectiveDiffPrompt,
-        negativePrompt: effectiveDiffNegative,
+        promptHash: hashText(effectiveDiffPrompt),
+        negativePromptHash: effectiveDiffNegative ? hashText(effectiveDiffNegative) : undefined,
         refHashes,
         cacheKey,
         workRef: effectiveWorkRef,
@@ -1404,8 +1497,85 @@ export function createProduceDiffusionRunHandlers(
         targetOutputPath,
         submittedAtMs,
         writebackContext: resolvedParams.writebackContext,
-        now,
-      });
+        status: "queued",
+        createdAt: now,
+        updatedAt: now,
+      };
+      signal.throwIfAborted();
+      if (shotId && args.forceResubmit !== true) {
+        const reservation = ledger.reserveShotJob(baseRecord);
+        if (!reservation.reserved) return reuseActiveJob(reservation.job);
+      } else {
+        ledger.upsert(baseRecord);
+      }
+      awaitingSubmission = true;
+
+      const keyframeDecision = shouldRunKeyframeVisualCritic(
+        args,
+        targetShot,
+        loadedProject?.storyboard,
+      );
+      const keyframeCritic: DiffusionCriticGateResult =
+        keyframeDecision.run && !runState.repairPrompt
+          ? await runKeyframeVisualCriticGate({
+              repoRoot,
+              dataRoot,
+              workspace,
+              projectId,
+              projectDir: defaultsProjectDir,
+              readLegacyConfig,
+              shot: targetShot,
+              shotId,
+              prompt: effectiveDiffPrompt,
+              keyShotReasons: keyframeDecision.keyShotReasons,
+              anchorPaths: [
+                (inputArtifacts.first_frame ?? inputArtifacts.subject_image)?.stagedInputPath,
+                inputArtifacts.last_frame?.stagedInputPath,
+              ],
+              signal,
+            })
+          : {
+              status: "skipped_disabled",
+              roleInstance: "video_keyframe_critic",
+              skippedReason: runState.repairPrompt ? "quality_repair" : keyframeDecision.reason,
+            };
+      const keyframeCriticSummary = {
+        status: keyframeCritic.status,
+        reviewId: keyframeCritic.reviewId,
+        verdict: keyframeCritic.verdict,
+        keyShotReasons: keyframeDecision.keyShotReasons,
+        error: keyframeCritic.error?.slice(0, 1000),
+        skippedReason: keyframeCritic.skippedReason,
+      };
+      const saveRunMetadata = () =>
+        updateDiffusionRecord(ledger, baseRecord, (current) => ({
+          ...current,
+          ...reservationMetadata,
+          keyframeCriticSummary,
+          ...(keyframeCritic.visualReviewRef
+            ? { keyframeReviewRef: keyframeCritic.visualReviewRef }
+            : {}),
+        }));
+      saveRunMetadata();
+      if (
+        args.allowUnapprovedKeyframe !== true &&
+        (keyframeCritic.status === "error" ||
+          keyframeCritic.status === "locked" ||
+          (keyframeCritic.status === "executed" && keyframeCritic.verdict === "revise"))
+      ) {
+        ledger.markCancelled(
+          internalJobId,
+          keyframeCriticSummary.error ?? "Keyframe critic requested revision.",
+        );
+        return {
+          data: {
+            blocked: true,
+            keyframeGateBlocked: true,
+            keyShotReasons: keyframeDecision.keyShotReasons,
+            keyframeCritic,
+          },
+        };
+      }
 
       const task = PlanTaskRecordSchema.parse({
         id: platformShortId("task"),
@@ -1421,7 +1591,7 @@ export function createProduceDiffusionRunHandlers(
           negativePrompt: effectiveDiffNegative,
           mode: effectiveMode,
           providerId: effectiveProviderId,
-          shotId: typeof args.shotId === "string" ? args.shotId : undefined,
+          shotId,
           durationSec: effectiveDurationSec,
           aspectRatio: effectiveAspectRatio,
           model: effectiveModel,
@@ -1454,7 +1624,7 @@ export function createProduceDiffusionRunHandlers(
           persistDefaults: args.persistDefaults !== false,
           persistSeed: args.persistSeed !== false,
           diffusionDir: outDir,
-          projectDir: registeredProjectDir,
+          projectDir: defaultsProjectDir,
           ledgerJobId: internalJobId,
           // Count every adapter submission against the same transport and quality budget.
           maxRetries: 0,
@@ -1486,8 +1656,13 @@ export function createProduceDiffusionRunHandlers(
             task.parameters.workflowId = undefined;
           }
           try {
-            const execute = () =>
-              diffusionAdapter.executeTask({
+            const execute = async () => {
+              if (ledger.get(internalJobId)?.status === "cancelled") {
+                abortController.abort();
+              }
+              signal.throwIfAborted();
+              awaitingSubmission = false;
+              const execution = diffusionAdapter.executeTask({
                 repoRoot,
                 dataRoot,
                 project,
@@ -1516,6 +1691,13 @@ export function createProduceDiffusionRunHandlers(
                 inputArtifacts,
                 signal,
               });
+              try {
+                return await execution;
+              } finally {
+                // The adapter writes its own job record, including on submission acknowledgement.
+                saveRunMetadata();
+              }
+            };
             res = await (fallbackFromProviderId !== undefined
               ? withDiffusionProviderFallback(activeProviderId, execute)
               : execute());
@@ -1525,10 +1707,10 @@ export function createProduceDiffusionRunHandlers(
             if (
               signal.aborted ||
               runErr instanceof ResourceDisabledError ||
+              hasAcceptedDiffusionJob(runErr) ||
               isAmbiguousDiffusionError(runErr) ||
               persisted?.needsReconcile ||
-              (persisted?.providerJobId &&
-                (persisted.status === "queued" || persisted.status === "running"))
+              persisted?.providerJobId
             ) {
               throw runErr;
             }
@@ -1607,8 +1789,9 @@ export function createProduceDiffusionRunHandlers(
         }
       } catch (error) {
         if (signal.aborted) {
-          if (abortController.signal.aborted)
+          if (!awaitingSubmission && abortController.signal.aborted) {
             ledger.markCancelled(internalJobId, "Cancelled by user.");
+          }
           throw error;
         }
         const genErr = error instanceof VideoGenExecutionError ? error : undefined;
@@ -1644,10 +1827,7 @@ export function createProduceDiffusionRunHandlers(
           const savedQueued = ledger.upsert(queuedRecord);
           return {
             data: {
-              queued: true,
-              jobId: savedQueued.jobId,
-              ...(savedQueued.providerJobId ? { providerJobId: savedQueued.providerJobId } : {}),
-              targetOutputPath,
+              ...queuedDiffusionJobData(savedQueued),
               paramSources: resolvedParams.paramSources,
               ...(resolvedParams.modeFallbackReason
                 ? { modeFallbackReason: resolvedParams.modeFallbackReason }
@@ -1655,7 +1835,6 @@ export function createProduceDiffusionRunHandlers(
               ...(resolvedParams.envOverrideHint
                 ? { envOverrideHint: resolvedParams.envOverrideHint }
                 : {}),
-              job: savedQueued,
             },
           };
         }
@@ -1685,11 +1864,12 @@ export function createProduceDiffusionRunHandlers(
       if (outMeta.serverIgnoredFirstFrame === true) {
         recordIgnoredFirstFrame(
           outputProviderId ?? ledger.get(internalJobId)?.providerId ?? baseRecord.providerId,
+          defaultsProjectDir,
         );
       }
       if (primaryOutput?.kind === "delegation_receipt") {
         const delegatedRecord = ledger.upsert({
-          ...baseRecord,
+          ...(ledger.get(internalJobId) ?? baseRecord),
           status: "queued",
           updatedAt: new Date().toISOString(),
         });
@@ -1698,6 +1878,7 @@ export function createProduceDiffusionRunHandlers(
             delegated: true,
             jobId: delegatedRecord.jobId,
             job: delegatedRecord,
+            keyframeCritic: delegatedRecord.keyframeCriticSummary,
             submission: res.submission,
           },
         };
@@ -1778,7 +1959,7 @@ export function createProduceDiffusionRunHandlers(
       const critiqued = await runClipCriticIfEnabled(
         checked.job,
         checked.lastVerifySummary,
-        keyframeCritic?.visualReviewRef,
+        keyframeCritic.visualReviewRef,
       );
       const clipBlocked =
         checked.lastVerifySummary?.passed === false || critiqued.clipCritic?.verdict === "revise";
@@ -1786,7 +1967,7 @@ export function createProduceDiffusionRunHandlers(
         data: {
           ...checked,
           job: critiqued.job,
-          ...(keyframeCritic ? { keyframeCritic } : {}),
+          keyframeCritic,
           ...(critiqued.clipCritic ? { clipCritic: critiqued.clipCritic } : {}),
           jobId: critiqued.job.jobId,
           outputPath: finalPath,
@@ -1814,8 +1995,12 @@ export function createProduceDiffusionRunHandlers(
           critiqued.job.providerId === resolvedProvider.id
             ? resolvedParams.writebackContext
             : critiqued.job.writebackContext;
-        const defaultsWriteback = tryWritebackDiffusionDefaults({
+        const defaultsWriteback = writebackRunDefaults({
           dataRoot,
+          projectDir: defaultsProjectDir,
+          persistGlobalDefaults: args.persistGlobalDefaults === true,
+          sourceProjectId: projectId || undefined,
+          sourceJobId: critiqued.job.jobId,
           job: critiqued.job,
           provider: configuredVideoProviders.find(
             (provider) => provider.id === committed.job.providerId,
@@ -1854,6 +2039,24 @@ export function createProduceDiffusionRunHandlers(
           job: completedRecord,
         };
       });
+    } catch (error) {
+      if (awaitingSubmission) {
+        ledger.markCancelled(
+          internalJobId,
+          error instanceof Error ? error.message.slice(0, 1000) : String(error),
+        );
+      } else if (!signal.aborted) {
+        const accepted = ledger.get(internalJobId);
+        if (accepted?.providerJobId || accepted?.needsReconcile) {
+          throw new VideoGenExecutionError(error instanceof Error ? error.message : String(error), {
+            ...(error instanceof VideoGenExecutionError ? error.details : {}),
+            providerId: accepted.providerId,
+            jobId: accepted.providerJobId,
+            needsReconcile: accepted.needsReconcile,
+          });
+        }
+      }
+      throw error;
     } finally {
       activeDiffusionControllers.delete(internalJobId);
       try {
@@ -1926,7 +2129,7 @@ export function createProduceDiffusionRunHandlers(
             ...args,
             skipCache: true,
             outputFilename: undefined,
-            forceResubmit: false,
+            forceResubmit: args.forceResubmit === true,
           },
           state,
         );
@@ -1956,7 +2159,9 @@ export function createProduceDiffusionRunHandlers(
     projectId: string,
     args: Record<string, unknown>,
     run: (signal: AbortSignal, jobId: string) => Promise<MediaToolOutcome>,
+    parentSignal?: AbortSignal,
   ): MediaToolOutcome => {
+    parentSignal?.throwIfAborted();
     const queued = jobManager.createJob({
       projectId: projectId || "media-direct",
       domain: "video",
@@ -1965,7 +2170,10 @@ export function createProduceDiffusionRunHandlers(
         typeof args.providerId === "string" && args.providerId.trim() ? args.providerId : "auto",
     });
     const job = jobManager.startJob(queued, async (signal) => {
-      const { data } = await run(signal, queued.jobId);
+      const { data } = await run(
+        parentSignal ? AbortSignal.any([signal, parentSignal]) : signal,
+        queued.jobId,
+      );
       return { outputMeta: { result: data } };
     });
     return { data: { async: true, job } };
@@ -1973,17 +2181,31 @@ export function createProduceDiffusionRunHandlers(
 
   const runHandlers: Record<
     string,
-    (projectId: string, args: Record<string, unknown>) => Promise<MediaToolOutcome>
+    (
+      projectId: string,
+      args: Record<string, unknown>,
+      signal?: AbortSignal,
+    ) => Promise<MediaToolOutcome>
   > = {
-    diffusion_video: async (projectId, args) => {
+    diffusion_video: async (projectId, args, parentSignal) => {
       const run = async (signal?: AbortSignal): Promise<MediaToolOutcome> => {
+        signal?.throwIfAborted();
         const configuredProviders = readLegacyConfig().videoProviders;
+        const output = resolveDiffusionOutput(
+          args,
+          getRegisteredProjectDir(projectId),
+          "media_produce(diffusion_video)",
+        );
         const explicitProviderId =
           typeof args.providerId === "string" && args.providerId.trim()
             ? args.providerId.trim()
             : undefined;
         const preferredId =
-          explicitProviderId ?? readDiffusionDefaults(dataRoot).activeVideoProviderId;
+          explicitProviderId ??
+          (output.projectDir
+            ? loadProjectDiffusionDefaults(output.projectDir).activeVideoProviderId
+            : undefined) ??
+          readDiffusionDefaults(dataRoot).activeVideoProviderId;
         const primary = preferredId
           ? configuredProviders.find((entry) => entry.id === preferredId)
           : configuredProviders.find((entry) => entry.enabled && !isToolDisabled(entry.id));
@@ -2007,6 +2229,7 @@ export function createProduceDiffusionRunHandlers(
         }
 
         const tracker = new ProviderPoolTracker(poolNodes);
+        const ledger = new DiffusionJobLedger(output.rootDir);
         const tried = new Set<string>();
         let lastError: unknown;
         while (tried.size < poolNodes.length) {
@@ -2021,6 +2244,7 @@ export function createProduceDiffusionRunHandlers(
                 getInFlight: (id) => getSharedProviderInFlight("video", id),
                 isDegraded: (id) => isSharedProviderDegraded("video", id).degraded,
                 requireCapacity: false,
+                remoteActiveCountByProvider: ledger.countActiveByProvider(),
               }) ?? eligible[0];
           }
           if (!chosen) break;
@@ -2053,7 +2277,10 @@ export function createProduceDiffusionRunHandlers(
             lastError = error;
             if (signal?.aborted || error instanceof ResourceDisabledError) throw error;
             const nodeFailure = classifyProviderNodeFailure(error);
-            const canRetryOnPeer = nodeFailure.isNodeFailure && !isAmbiguousDiffusionError(error);
+            const canRetryOnPeer =
+              nodeFailure.isNodeFailure &&
+              !hasAcceptedDiffusionJob(error) &&
+              !isAmbiguousDiffusionError(error);
             if (nodeFailure.isNodeFailure) {
               markSharedProviderDegraded(
                 "video",
@@ -2070,6 +2297,7 @@ export function createProduceDiffusionRunHandlers(
                 getInFlight: (id) => getSharedProviderInFlight("video", id),
                 isDegraded: (id) => isSharedProviderDegraded("video", id).degraded,
                 requireCapacity: false,
+                remoteActiveCountByProvider: ledger.countActiveByProvider(),
               }) ?? remaining[0]!;
             tracker.recordFailover({
               itemKey:
@@ -2087,27 +2315,34 @@ export function createProduceDiffusionRunHandlers(
         }
         throw lastError ?? new Error("All video providers in failoverGroup failed.");
       };
-      return args.async === true ? startAsync("diffusion_video", projectId, args, run) : run();
+      return args.async === true
+        ? startAsync("diffusion_video", projectId, args, run, parentSignal)
+        : run(parentSignal);
     },
 
-    diffusion_batch: async (projectId, args) => {
+    diffusion_batch: async (projectId, args, parentSignal) => {
+      parentSignal?.throwIfAborted();
       const shotItems = Array.isArray(args.shots)
         ? (args.shots as Array<Record<string, unknown>>)
         : [];
       if (shotItems.length === 0) {
         throw new Error("media_produce(diffusion_batch) requires a non-empty 'shots' array.");
       }
-      const registeredBatchProjectDir =
-        projectId && workspace.projectExists(projectId)
-          ? workspace.getProjectPaths(projectId).projectDir
-          : undefined;
+      const registeredBatchProjectDir = getRegisteredProjectDir(projectId);
+      const batchDefaultsDir =
+        registeredBatchProjectDir ??
+        (typeof args.projectDir === "string" ? args.projectDir : undefined);
       const configuredProviders = readLegacyConfig().videoProviders;
       const explicitProviderId =
         typeof args.providerId === "string" && args.providerId.trim()
           ? args.providerId.trim()
           : undefined;
       const targetProviderId =
-        explicitProviderId ?? readDiffusionDefaults(dataRoot).activeVideoProviderId;
+        explicitProviderId ??
+        (batchDefaultsDir
+          ? loadProjectDiffusionDefaults(batchDefaultsDir).activeVideoProviderId
+          : undefined) ??
+        readDiffusionDefaults(dataRoot).activeVideoProviderId;
       const targetProvider = targetProviderId
         ? configuredProviders.find((entry) => entry.id === targetProviderId)
         : configuredProviders.find((entry) => entry.enabled && !isToolDisabled(entry.id));
@@ -2172,6 +2407,7 @@ export function createProduceDiffusionRunHandlers(
         outputPath?: string;
         assetId?: string;
         cacheHit?: boolean;
+        keyframeCritic?: DiffusionJobRecord["keyframeCriticSummary"];
         resumedFromManifest?: boolean;
         chainedFromTailFrameAssetId?: string;
         attempts: number;
@@ -2427,6 +2663,7 @@ export function createProduceDiffusionRunHandlers(
               registerAsAsset: args.registerAsAsset,
               bindToShotProp: args.bindToShotProp,
               persistDefaults: args.persistDefaults,
+              persistGlobalDefaults: args.persistGlobalDefaults,
               persistSeed: args.persistSeed,
               projectDir: args.projectDir,
               outputDir: args.outputDir,
@@ -2520,10 +2757,12 @@ export function createProduceDiffusionRunHandlers(
                     providers: poolNodes,
                     strictPrimaryId,
                     isFailoverEligible: (error, stage) => {
-                      const classified = classifyProviderNodeFailure(error);
-                      if (!classified.isNodeFailure) return false;
-                      if (stage === "submit" && isAmbiguousDiffusionError(error)) return false;
-                      return true;
+                      return (
+                        stage === "submit" &&
+                        !hasAcceptedDiffusionJob(error) &&
+                        !isAmbiguousDiffusionError(error) &&
+                        classifyProviderNodeFailure(error).isNodeFailure
+                      );
                     },
                     onSuccess: (idx, providerId) => {
                       if (!submissions.has(idx)) return;
@@ -2708,6 +2947,7 @@ export function createProduceDiffusionRunHandlers(
                 outputPath: payload.outputPath,
                 assetId: payload.asset?.id,
                 cacheHit: payload.cacheHit === true || undefined,
+                keyframeCritic: payload.job?.keyframeCriticSummary,
                 chainedFromTailFrameAssetId: prepared.chainedTailFrameAssetId,
                 attempts: state.attempts,
               });
@@ -2732,7 +2972,13 @@ export function createProduceDiffusionRunHandlers(
             recordOutcome(idx, {
               index: idx,
               ok: false,
-              ...(inFlight ? { inFlight: true, jobId: pending.job.jobId } : {}),
+              ...(inFlight
+                ? {
+                    inFlight: true,
+                    jobId: pending.job.jobId,
+                    keyframeCritic: pending.job.keyframeCriticSummary,
+                  }
+                : {}),
               attempts: submissions.get(idx)?.state.attempts ?? 0,
               error: inFlight
                 ? "Still in flight remotely; check diffusion_status before retrying."
@@ -2774,11 +3020,12 @@ export function createProduceDiffusionRunHandlers(
         }
       };
       return args.async === true
-        ? startAsync("diffusion_batch", projectId, args, runBatch)
-        : runBatch();
+        ? startAsync("diffusion_batch", projectId, args, runBatch, parentSignal)
+        : runBatch(parentSignal);
     },
 
-    extend_clip: async (projectId, args) => {
+    extend_clip: async (projectId, args, signal) => {
+      signal?.throwIfAborted();
       if (!projectId || !workspace.projectExists(projectId)) {
         throw new Error(`extend_clip requires an existing projectId (got '${projectId}').`);
       }
@@ -2854,7 +3101,12 @@ export function createProduceDiffusionRunHandlers(
         assetId: extensionAssetId,
         bindToShotProp: undefined,
       };
-      const extensionOutcome = await runHandlers.diffusion_video!(projectId, continuationArgs);
+      const extensionOutcome = await runHandlers.diffusion_video!(
+        projectId,
+        continuationArgs,
+        signal,
+      );
+      signal?.throwIfAborted();
       const extData = (extensionOutcome.data ?? {}) as Record<string, unknown>;
       if (extData.queued === true) {
         return {

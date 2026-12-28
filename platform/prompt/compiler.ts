@@ -17,9 +17,16 @@ import {
   type ShotPromptSpec,
   type TargetCapabilityDescriptor,
   TargetCapabilityDescriptorSchema,
+  VISUAL_REVIEW_CHECK_MAX_CHARS,
+  VISUAL_REVIEW_CHECK_MAX_COUNT,
   type VideoPromptSpec,
 } from "../contracts/index.js";
-import { hasAntiLeakageClause, isRealtimeModelingDelivery, lintPromptSpec } from "./linter.js";
+import {
+  findBareIndexReferences,
+  hasAntiLeakageClause,
+  isRealtimeModelingDelivery,
+  lintPromptSpec,
+} from "./linter.js";
 
 const DEFAULT_PROMPT_LIMIT = 8000;
 const DEFAULT_NEGATIVE_LIMIT = 2500;
@@ -39,8 +46,17 @@ interface PromptBlock {
   priority: "immutable" | "critical" | "normal" | "low";
 }
 
-function clean(value: string | undefined): string | undefined {
-  const trimmed = value?.replace(/\s+/g, " ").trim();
+type ContinuityLocks = Partial<
+  Record<"axisLock" | "screenDirection" | "damageState" | "motifRefId", string>
+>;
+type ContinuityShot = ShotPromptSpec &
+  ContinuityLocks & { handoff?: NonNullable<ShotPromptSpec["handoff"]> & ContinuityLocks };
+type CompilePromptInput =
+  | Exclude<PromptSpecInput, VideoPromptSpec>
+  | (Omit<VideoPromptSpec, "shots"> & { shots: ContinuityShot[] });
+
+function clean(value: unknown): string | undefined {
+  const trimmed = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : undefined;
   return trimmed ? trimmed : undefined;
 }
 
@@ -206,10 +222,23 @@ function collectBindings(
   return bindings;
 }
 
+export function findResidualReferenceIndices(text: string): string[] {
+  return findBareIndexReferences(text, { includeReferenceTokens: true });
+}
+
+function requiresReferenceDeindexing(target: TargetCapabilityDescriptor | undefined): boolean {
+  return (
+    target?.deindexRequired === true ||
+    target?.domain === "image" ||
+    (target?.videoModes !== undefined && !target.videoModes.includes("full_ref"))
+  );
+}
+
 // Keep raw filesystem paths and internal refIds out of positivePrompt text.
 function formatReferenceBlock(
   bindings: readonly ReferenceBindingRecord[],
   refs: readonly PromptRefInput[],
+  deindex: boolean,
 ): PromptBlock | undefined {
   const active = bindings
     .map((binding, idx) => ({ binding, note: clean(refs[idx]?.notes) }))
@@ -218,12 +247,18 @@ function formatReferenceBlock(
   const lines = [
     "Each reference has one isolated role. Do not blend cues across different roles.",
     ...active.map(({ binding, note }, index) => {
+      const label = clean(binding.label);
+      const indexedLabel =
+        deindex && label !== undefined && findResidualReferenceIndices(label).includes(label);
       const details = [
-        binding.label ? `label="${binding.label}"` : undefined,
+        binding.label && !indexedLabel ? `label="${binding.label}"` : undefined,
         binding.gridCell ? `gridCell="${binding.gridCell}"` : undefined,
         note ? `note="${note}"` : undefined,
       ].filter(Boolean);
-      return `- Reference ${index + 1} [${binding.role}]${details.length ? `: ${details.join(", ")}` : ""}`;
+      const roleLabel = deindex
+        ? binding.role.replaceAll("_", " ")
+        : `Reference ${index + 1} [${binding.role}]`;
+      return `- ${roleLabel}${details.length ? `: ${details.join(", ")}` : ""}`;
     }),
     ANTI_LEAKAGE_CLAUSE,
   ];
@@ -297,7 +332,12 @@ function buildImageBlocks(spec: ImagePromptSpec): PromptBlock[] {
   return blocks;
 }
 
-function formatShotLine(shot: ShotPromptSpec, index: number, actionEnabled: boolean): string {
+function formatShotLine(
+  shot: ShotPromptSpec,
+  index: number,
+  actionEnabled: boolean,
+  sourceShot: ContinuityShot | undefined,
+): string {
   const timing = [
     shot.startSec !== undefined ? `${shot.startSec.toFixed(2)}s` : undefined,
     shot.durationSec !== undefined ? `(${shot.durationSec.toFixed(2)}s)` : undefined,
@@ -436,25 +476,32 @@ function formatShotLine(shot: ShotPromptSpec, index: number, actionEnabled: bool
     lines.push(`- Caption cue: ${clean(shot.subtitleText)}`);
   }
   if (clean(shot.audioIntent)) lines.push(`- Audio intent: ${clean(shot.audioIntent)}`);
-  if (shot.handoff) {
-    const h = shot.handoff;
-    const hParts = [
-      h.inheritEntityIds?.length ? `inherit=[${h.inheritEntityIds.join(", ")}]` : undefined,
-      h.screenDirection ? `direction=${h.screenDirection}` : undefined,
-      h.outgoingTransition ? `transition=${h.outgoingTransition}` : undefined,
-      h.silenceBeforeDropSec !== undefined
-        ? `silenceBeforeDrop=${h.silenceBeforeDropSec}s`
-        : undefined,
-      clean(h.exitStateNote) ? `exit=${clean(h.exitStateNote)}` : undefined,
-    ].filter(Boolean);
-    if (hParts.length) lines.push(`- Handoff: ${hParts.join("; ")}`);
-  }
+  const h = shot.handoff;
+  // Read extension fields from the input because the schema strips unknown keys.
+  const axisLock = clean(sourceShot?.handoff?.axisLock) ?? clean(sourceShot?.axisLock);
+  const screenDirection = h?.screenDirection ?? clean(sourceShot?.screenDirection);
+  const damageState = clean(sourceShot?.handoff?.damageState) ?? clean(sourceShot?.damageState);
+  const motif = clean(sourceShot?.handoff?.motifRefId) ?? clean(sourceShot?.motifRefId);
+  const hParts = [
+    h?.inheritEntityIds?.length ? `inherit=[${h.inheritEntityIds.join(", ")}]` : undefined,
+    screenDirection ? `direction=${screenDirection}` : undefined,
+    axisLock ? `axisLock=${axisLock}` : undefined,
+    damageState ? `damageState=${damageState}` : undefined,
+    motif ? `motif=${motif}` : undefined,
+    h?.outgoingTransition ? `transition=${h.outgoingTransition}` : undefined,
+    h?.silenceBeforeDropSec !== undefined
+      ? `silenceBeforeDrop=${h.silenceBeforeDropSec}s`
+      : undefined,
+    clean(h?.exitStateNote) ? `exit=${clean(h?.exitStateNote)}` : undefined,
+  ].filter(Boolean);
+  if (hParts.length) lines.push(`- Handoff: ${hParts.join("; ")}`);
   return lines.join("\n");
 }
 
 function buildVideoBlocks(
   spec: VideoPromptSpec,
   effectiveGrammar: readonly GenreGrammar[],
+  sourceShots: readonly ContinuityShot[],
 ): PromptBlock[] {
   const actionEnabled = effectiveGrammar.includes("action");
   const blocks: PromptBlock[] = [];
@@ -496,7 +543,7 @@ function buildVideoBlocks(
   }
   for (const [index, shot] of spec.shots.entries()) {
     blocks.push({
-      text: `## Shot ${index + 1}/${spec.shots.length}: ${shot.id}\n${formatShotLine(shot, index, actionEnabled)}`,
+      text: `## Shot ${index + 1}/${spec.shots.length}: ${shot.id}\n${formatShotLine(shot, index, actionEnabled, sourceShots[index])}`,
       priority: "critical",
     });
   }
@@ -594,6 +641,13 @@ function formatModelingBakePolicy(policy: NonNullable<ModelingPromptSpec["bakePo
     .join("; ");
 }
 
+function getShowcasePresetIds(spec: NonNullable<ModelingPromptSpec["htmlShowcaseSpec"]>): string[] {
+  if (spec.cameraPresetIds?.length) return spec.cameraPresetIds;
+  return (spec.presets ?? [])
+    .map((preset) => (typeof preset === "string" ? preset : preset.id))
+    .filter(Boolean);
+}
+
 function buildModelingBlocks(
   spec: ModelingPromptSpec,
   target?: TargetCapabilityDescriptor,
@@ -682,7 +736,7 @@ function buildModelingBlocks(
           .join("; ")}`
       : undefined,
     spec.htmlShowcaseSpec
-      ? `HTML showcase (hudMode=${spec.htmlShowcaseSpec.hudMode}): presets=[${(spec.htmlShowcaseSpec.cameraPresetIds ?? []).join(", ")}]`
+      ? `HTML showcase (hudMode=${spec.htmlShowcaseSpec.hudMode}): presets=[${getShowcasePresetIds(spec.htmlShowcaseSpec).join(", ")}]`
       : undefined,
   ].filter(Boolean);
 
@@ -830,13 +884,20 @@ export function adaptPromptForTarget(
   });
 
   let positivePrompt = pkg.positivePrompt;
+  const deindex = requiresReferenceDeindexing(validTarget);
+  if (deindex) {
+    positivePrompt = positivePrompt.replace(
+      /^- Reference \d+ \[([a-z_]+)\]/gm,
+      (_, role: string) => `- ${role.replaceAll("_", " ")}`,
+    );
+  }
   const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
     positivePrompt,
   );
   const alreadyDeindexed =
     positivePrompt.includes("no bare image numbers") ||
     /禁止仅以[“"']?图\+数字|禁止裸图号|去编号的具体视觉/.test(positivePrompt);
-  if (validTarget.deindexRequired && !alreadyDeindexed) {
+  if (deindex && !alreadyDeindexed) {
     const note = hasCjk
       ? "\n\n注意：请用具体视觉属性描述主体、场景、光源与构图，禁止使用裸图号或纯序号指代。"
       : "\n\nNote: Describe all visual elements concretely with no bare image numbers or index shorthands.";
@@ -1074,14 +1135,13 @@ export function buildExecutionTokens(
       });
     }
     if (spec.htmlShowcaseSpec) {
+      const presetIds = getShowcasePresetIds(spec.htmlShowcaseSpec);
       blenderGuidanceSections.push({
         id: "html_showcase",
         sourcePointers: ["spec.htmlShowcaseSpec"],
         instructions: [
           `HUD mode: ${spec.htmlShowcaseSpec.hudMode}`,
-          ...(spec.htmlShowcaseSpec.cameraPresetIds?.length
-            ? [`Camera presets: ${spec.htmlShowcaseSpec.cameraPresetIds.join(", ")}`]
-            : []),
+          ...(presetIds.length ? [`Camera presets: ${presetIds.join(", ")}`] : []),
           ...(spec.htmlShowcaseSpec.parityChecks ?? []),
         ]
           .slice(0, 32)
@@ -1208,6 +1268,7 @@ export function buildExecutionTokens(
       });
     }
     if (spec.htmlShowcaseSpec) {
+      const presetIds = getShowcasePresetIds(spec.htmlShowcaseSpec);
       const hudCheck =
         spec.htmlShowcaseSpec.hudMode === "clean_gallery"
           ? "Verify clean_gallery HTML HUD: minimal title/controls only, zero dominant technical telemetry banners or hero occlusion."
@@ -1217,7 +1278,7 @@ export function buildExecutionTokens(
         id: "html_hud_mode",
         requirement: hudCheck,
         sourcePointer: "spec.htmlShowcaseSpec",
-        evidenceViews: spec.htmlShowcaseSpec.cameraPresetIds?.slice(0, 12),
+        evidenceViews: presetIds.length ? presetIds.slice(0, 12) : undefined,
       });
     }
     if (spec.references.length > 0) {
@@ -1255,7 +1316,7 @@ export function buildExecutionTokens(
   }
 
   const antiDriftPrefix = "Reject anti-drift violations: ";
-  const remainingChecks = 20 - reviewerChecks.length;
+  const remainingChecks = Math.max(0, VISUAL_REVIEW_CHECK_MAX_COUNT - reviewerChecks.length);
   const antiDriftChunks: string[] = [];
   for (const item of allAntiDriftNegatives) {
     const lastIndex = antiDriftChunks.length - 1;
@@ -1271,7 +1332,9 @@ export function buildExecutionTokens(
     }
   }
   reviewerChecks.push(
-    ...antiDriftChunks.slice(0, remainingChecks).map((item) => antiDriftPrefix + item),
+    ...antiDriftChunks
+      .slice(0, remainingChecks)
+      .map((item) => safeTruncate(antiDriftPrefix + item, VISUAL_REVIEW_CHECK_MAX_CHARS)),
   );
 
   return ExecutionTokensSchema.parse({
@@ -1364,7 +1427,7 @@ export function buildExecutionTokens(
 }
 
 export function compilePromptSpec(
-  input: PromptSpecInput,
+  input: CompilePromptInput,
   options: CompilePromptSpecOptions = {},
 ): CompiledPromptPackage {
   const spec = PromptSpecInputSchema.parse(input);
@@ -1383,22 +1446,23 @@ export function compilePromptSpec(
     for (const shot of spec.shots) allRefs.push(...shot.references);
   }
   const referenceBindings = collectBindings(allRefs, target, adaptations);
+  const deindex = spec.domain === "image" || requiresReferenceDeindexing(target);
 
   const blocks: PromptBlock[] = [
     ...(spec.domain === "image"
       ? buildImageBlocks(spec)
       : spec.domain === "video"
-        ? buildVideoBlocks(spec, effectiveGrammar)
+        ? buildVideoBlocks(spec, effectiveGrammar, input.domain === "video" ? input.shots : [])
         : spec.domain === "modeling"
           ? buildModelingBlocks(spec, target)
           : buildGameBlocks(spec)),
     ...formatBibleBlocks(bible, effectiveGrammar),
   ];
 
-  const refBlock = formatReferenceBlock(referenceBindings, allRefs);
+  const refBlock = formatReferenceBlock(referenceBindings, allRefs, deindex);
   if (refBlock) blocks.push(refBlock);
 
-  if (target?.deindexRequired) {
+  if (deindex) {
     blocks.push({
       text: "De-indexing: Describe all visual elements concretely with no bare image numbers or index shorthands.",
       priority: "normal",

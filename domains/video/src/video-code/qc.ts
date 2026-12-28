@@ -1,7 +1,11 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { analyzeTemporalMetricsSync } from "../shared/clipVerify.js";
+import {
+  analyzeTemporalMetricsSync,
+  type ClipTemporalMetrics,
+  computeTemporalFlicker,
+} from "../shared/clipVerify.js";
 import {
   type AudioMasteringMode,
   type CrossShotStyleDrift,
@@ -158,13 +162,21 @@ export function measureOpeningHookActivity(
   const activeStart = activeTopRow * rowBytes;
   const activeEnd = activeBottomRow * rowBytes;
   const activeBytes = activeEnd - activeStart;
+  const activePixelCount = activeBytes / 3;
   const firstSecondFrames = Math.min(sampledFrames, sampleFps);
   let blackPixels = 0;
+  let maxOpeningFrameBlackRatio = 0;
   for (let frame = 0; frame < firstSecondFrames; frame++) {
     const start = frame * frameBytes;
+    let frameBlackPixels = 0;
     for (let offset = start + activeStart; offset < start + activeEnd; offset += 3) {
-      if (lumaAt(offset) < 18 * 10000) blackPixels++;
+      if (lumaAt(offset) < 18 * 10000) frameBlackPixels++;
     }
+    blackPixels += frameBlackPixels;
+    maxOpeningFrameBlackRatio = Math.max(
+      maxOpeningFrameBlackRatio,
+      frameBlackPixels / activePixelCount,
+    );
   }
 
   let deltaSum = 0;
@@ -183,7 +195,8 @@ export function measureOpeningHookActivity(
   }
 
   return {
-    opening1sBlackRatio: blackPixels / ((firstSecondFrames * activeBytes) / 3),
+    opening1sBlackRatio: blackPixels / (firstSecondFrames * activePixelCount),
+    maxOpeningFrameBlackRatio,
     opening3sMeanDelta: sampledFrames > 1 ? deltaSum / (sampledFrames - 1) : 0,
     maxStillRunSec: maxStillRun / sampleFps,
     sampledFrames,
@@ -546,17 +559,11 @@ export function classifyShotMotionRisk(shot: Shot): {
   return { level: score >= 2 ? "high" : "standard", reasons };
 }
 
-export function filterSpikesOutsideCutWindows(
-  spikeTimestampsSec: readonly number[],
+function createTemporalWindowClassifier(
   storyboard: Storyboard,
   fps: number,
-): {
-  unexpected: number[];
-  masked: number[];
-  maskedBeatImpacts: number[];
-  maskedIntentionalFlashes: number[];
-} {
-  const timeline = computeShotTimeline(storyboard);
+  timeline = computeShotTimeline(storyboard),
+) {
   const cutWindows = timeline.slice(1).map(({ shot, startFrame, overlapWithPrev }) => {
     const hasFlashOrWhipEdge = shot.transition === "flash_cut" || shot.transition === "whip_pan";
     return {
@@ -615,28 +622,79 @@ export function filterSpikesOutsideCutWindows(
       }
     }
   }
+  return (timestamp: number) => {
+    const isCutSpike = cutWindows.some(
+      ({ startSec, endSec }) => timestamp >= startSec && timestamp <= endSec,
+    );
+    const isBeatImpact = Boolean(
+      impactWindows.some(({ startSec, endSec }) => timestamp >= startSec && timestamp < endSec) &&
+        beatFrames?.some(
+          (frame) => timestamp >= (frame - 1.5) / fps && timestamp <= (frame + 1.5) / fps,
+        ),
+    );
+    const isIntentionalFlash = flashWindows.some(
+      ({ startSec, endSec }) => timestamp >= startSec && timestamp <= endSec,
+    );
+    return { isCutSpike, isBeatImpact, isIntentionalFlash };
+  };
+}
+
+function classifyTemporalSpikes(
+  spikeTimestampsSec: readonly number[],
+  classify: ReturnType<typeof createTemporalWindowClassifier>,
+) {
   const unexpected: number[] = [];
   const masked: number[] = [];
   const maskedBeatImpacts: number[] = [];
   const maskedIntentionalFlashes: number[] = [];
   for (const timestamp of spikeTimestampsSec) {
-    const isCutSpike = cutWindows.some(
-      ({ startSec, endSec }) => timestamp >= startSec && timestamp <= endSec,
-    );
-    const isBeatImpact =
-      impactWindows.some(({ startSec, endSec }) => timestamp >= startSec && timestamp < endSec) &&
-      beatFrames?.some(
-        (frame) => timestamp >= (frame - 1.5) / fps && timestamp <= (frame + 1.5) / fps,
-      );
-    const isIntentionalFlash = flashWindows.some(
-      ({ startSec, endSec }) => timestamp >= startSec && timestamp <= endSec,
-    );
+    const { isCutSpike, isBeatImpact, isIntentionalFlash } = classify(timestamp);
     if (isCutSpike) masked.push(timestamp);
     if (isBeatImpact) maskedBeatImpacts.push(timestamp);
     if (isIntentionalFlash) maskedIntentionalFlashes.push(timestamp);
     if (!isCutSpike && !isBeatImpact && !isIntentionalFlash) unexpected.push(timestamp);
   }
   return { unexpected, masked, maskedBeatImpacts, maskedIntentionalFlashes };
+}
+
+export function filterSpikesOutsideCutWindows(
+  spikeTimestampsSec: readonly number[],
+  storyboard: Storyboard,
+  fps: number,
+) {
+  return classifyTemporalSpikes(
+    spikeTimestampsSec,
+    createTemporalWindowClassifier(storyboard, fps),
+  );
+}
+
+function measureIntraShotFlicker(
+  frameDiffs: NonNullable<ClipTemporalMetrics["frameDiffs"]>,
+  cutStarts: readonly number[],
+  fps: number,
+  classify: ReturnType<typeof createTemporalWindowClassifier>,
+) {
+  const intraShotDiffs: Array<Array<number | undefined>> = [[]];
+  let shotIndex = 0;
+  let maskedCount = 0;
+  for (const { timeSec, yavg } of frameDiffs) {
+    const frame = Math.round(timeSec * fps);
+    if (frame >= (cutStarts[shotIndex] ?? Infinity)) {
+      while (frame >= (cutStarts[shotIndex] ?? Infinity)) shotIndex++;
+      intraShotDiffs.push([]);
+    }
+    const { isCutSpike, isBeatImpact, isIntentionalFlash } = classify(frame / fps);
+    const masked = isCutSpike || isBeatImpact || isIntentionalFlash;
+    if (masked) maskedCount++;
+    // Preserve gaps so the flicker calculation only compares consecutive unmasked diffs.
+    intraShotDiffs.at(-1)!.push(masked ? undefined : yavg);
+  }
+  const perShot = intraShotDiffs.map(computeTemporalFlicker);
+  return {
+    maskedCount,
+    flickerScore: Math.max(...perShot.map((shot) => shot.flickerScore)),
+    flickerAlert: perShot.some((shot) => shot.flickerAlert),
+  };
 }
 
 function computeEvenSampleTimestamps(durationSec: number, fps: number, count: number): number[] {
@@ -1232,6 +1290,7 @@ export class QcVerifier {
     const contentHash = this.workspace.computeLiveContentHash(projectId);
     const { projectDir } = this.workspace.getProjectPaths(projectId);
     const { storyboard, latestFinalRender } = project;
+    const noBgmConstraint = (storyboard as Record<string, unknown>).noBgmConstraint === true;
     const latestPath =
       latestFinalRender && resolveContainedPath(projectDir, latestFinalRender.relativePath);
     const videoPath =
@@ -1306,6 +1365,17 @@ export class QcVerifier {
       "h264",
       probe.videoCodec,
       probeError ?? "MP4 delivery uses H.264 video",
+    );
+    addCheck(
+      "color_space_bt709",
+      "BT.709 delivery metadata",
+      probe.pixFmt === "yuv420p" &&
+        (probe.colorSpace === undefined || probe.colorSpace === "bt709") &&
+        probe.colorRange !== "pc",
+      "yuv420p, BT.709 if tagged, limited range if tagged",
+      `pixFmt=${probe.pixFmt ?? "unknown"}, colorSpace=${probe.colorSpace ?? "untagged"}, colorRange=${probe.colorRange ?? "untagged"}`,
+      probeError ?? "Checked the video stream pixel format, color space and range",
+      "warning",
     );
     addCheck(
       "resolution_match",
@@ -1419,6 +1489,17 @@ export class QcVerifier {
         "Audio is required for this verification",
       );
     }
+    if (noBgmConstraint) {
+      const musicTrackCount = storyboard.musicTracks?.length ?? 0;
+      addCheck(
+        "no_bgm_constraint",
+        "No background music",
+        !storyboard.backgroundAudioAssetId && musicTrackCount === 0,
+        "No background audio asset or music tracks",
+        `backgroundAudioAssetId=${storyboard.backgroundAudioAssetId ?? "none"}, musicTracks=${musicTrackCount}`,
+        "Checked the storyboard for declared background music",
+      );
+    }
 
     let blackFrameRatio = 0;
     let blackError = probeError;
@@ -1441,6 +1522,11 @@ export class QcVerifier {
 
     if (!probeError && probe.durationSec >= 1.5) {
       const firstShot = storyboard.shots[0];
+      const lightingKey =
+        (firstShot as Record<string, unknown> | undefined)?.lightingKey ??
+        (storyboard.openingPlan as Record<string, unknown> | undefined)?.lightingKey;
+      const lowKey = lightingKey === "low_key" || lightingKey === "chiaroscuro";
+      const blackRatioLimit = lowKey ? 0.7 : 0.25;
       const options = {
         cropLetterbox:
           storyboard.lyricStylePreset === "cinema_letterbox" ||
@@ -1451,7 +1537,8 @@ export class QcVerifier {
           firstShot?.diffusionStaging?.minimalMotionActing === true,
       };
       const stillRunLimit = options.minimalMotionActing ? 2.6 : 1.5;
-      const expected = `≤25% black pixels in the first second and <${stillRunLimit}s still run`;
+      const expected = `≤${blackRatioLimit * 100}% black pixels in the first second, <90% in any sampled first-second frame and <${stillRunLimit}s still run`;
+      const lightingNote = lowKey ? ` Low-key mode (${lightingKey}).` : "";
       try {
         const opening = measureOpeningHookActivity(
           videoPath,
@@ -1462,10 +1549,12 @@ export class QcVerifier {
         addCheck(
           "opening_hook_activity",
           "Opening hook activity",
-          opening.opening1sBlackRatio <= 0.25 && opening.maxStillRunSec < stillRunLimit,
+          opening.opening1sBlackRatio <= blackRatioLimit &&
+            opening.maxOpeningFrameBlackRatio < 0.9 &&
+            opening.maxStillRunSec < stillRunLimit,
           expected,
-          `${(opening.opening1sBlackRatio * 100).toFixed(1)}% black, mean RGB delta ${opening.opening3sMeanDelta.toFixed(2)}, ${opening.maxStillRunSec.toFixed(1)}s max still run`,
-          `Sampled ${opening.sampledFrames} opening frames at 2 fps`,
+          `${(opening.opening1sBlackRatio * 100).toFixed(1)}% black, ${(opening.maxOpeningFrameBlackRatio * 100).toFixed(1)}% max frame black, mean RGB delta ${opening.opening3sMeanDelta.toFixed(2)}, ${opening.maxStillRunSec.toFixed(1)}s max still run`,
+          `Sampled ${opening.sampledFrames} opening frames at 2 fps.${lightingNote}`,
           "warning",
         );
       } catch (error) {
@@ -1475,7 +1564,7 @@ export class QcVerifier {
           false,
           expected,
           "Unavailable",
-          errorMessage(error),
+          `${errorMessage(error)}${lightingNote}`,
           "warning",
         );
       }
@@ -1544,29 +1633,45 @@ export class QcVerifier {
 
     if (!probeError && probe.durationSec > 0) {
       try {
+        const spikeFps = probe.fps || expectedFps;
         const temporal = analyzeTemporalMetricsSync(
           videoPath,
           probe.durationSec,
-          probe.fps || expectedFps,
+          spikeFps,
+          undefined,
+          { includeFrameDiffs: true },
         );
+        const timeline = computeShotTimeline(storyboard);
+        const classifyWindow = createTemporalWindowClassifier(storyboard, spikeFps, timeline);
+        const intraShot = temporal.frameDiffs?.length
+          ? measureIntraShotFlicker(
+              temporal.frameDiffs,
+              timeline.slice(1).map(({ startFrame }) => startFrame),
+              spikeFps,
+              classifyWindow,
+            )
+          : undefined;
+        const flickerAlert = intraShot?.flickerAlert ?? temporal.flickerAlert;
+        const intraShotStats = intraShot
+          ? `, intraShotFlickerScore=${Number(intraShot.flickerScore.toFixed(3))}`
+          : "";
+        const maskedDiffs = intraShot?.maskedCount
+          ? ` Masked ${intraShot.maskedCount} frame diff(s) in planned cut, transition, beat-impact or flash windows.`
+          : "";
         addCheck(
           "temporal_flicker",
           "Temporal flicker",
-          !temporal.flickerAlert,
-          "flickerScore < 6 and no strobe",
-          `flickerScore=${temporal.flickerScore}, meanDiff=${temporal.meanFrameDiff}`,
-          temporal.flickerAlert
-            ? "Detected abnormal frame-to-frame luminance flicker or strobe"
-            : "Measured using FFmpeg tblend+signalstats",
+          !flickerAlert,
+          "Intra-shot flicker score < 6 and no strobe",
+          `flickerScore=${temporal.flickerScore}, meanDiff=${temporal.meanFrameDiff}${intraShotStats}`,
+          `${flickerAlert ? "Detected abnormal intra-shot luminance flicker or strobe" : "Measured using FFmpeg tblend+signalstats"}.${maskedDiffs}`,
           "warning",
         );
         // The temporal analyzer reports timestamps rounded to milliseconds.
-        const spikeFps = probe.fps || expectedFps;
         const { unexpected, masked, maskedBeatImpacts, maskedIntentionalFlashes } =
-          filterSpikesOutsideCutWindows(
+          classifyTemporalSpikes(
             temporal.diffSpikeTimestamps.map((time) => Math.round(time * spikeFps) / spikeFps),
-            storyboard,
-            spikeFps,
+            classifyWindow,
           );
         const diffusionPulldown = storyboard.productionTrack === "diffusion_cinema";
         const jitterTriggered = unexpected.length > (diffusionPulldown ? 8 : 1);
@@ -1615,7 +1720,7 @@ export class QcVerifier {
           "temporal_flicker",
           "Temporal flicker",
           false,
-          "flickerScore < 6 and no strobe",
+          "Intra-shot flicker score < 6 and no strobe",
           "Unavailable",
           errorMessage(error),
           "warning",
@@ -1811,7 +1916,14 @@ export class QcVerifier {
       highMotionRiskShotIds,
       checks,
       state,
-      unverifiedItems: [...unverifiedItems],
+      unverifiedItems: [
+        ...unverifiedItems,
+        ...(noBgmConstraint
+          ? [
+              "Native diffusion audio requires listening or classifier confirmation because static silence checks cannot prove the absence of melody in AI-generated audio.",
+            ]
+          : []),
+      ],
       createdAt: new Date().toISOString(),
     };
     if (

@@ -20,6 +20,7 @@ import { sha256Json } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
 import { probeMedia } from "./mediaProbe.js";
 import { resolveContainedPath } from "./paths.js";
+import { withProjectDirLock } from "./workspace.js";
 
 export interface DerivedAssetOutcome {
   project: ProjectState;
@@ -67,6 +68,34 @@ function resolveSourceAsset(
     throw new Error(`Source asset file is missing on disk: ${sourcePath}`);
   }
   return { asset, sourcePath };
+}
+
+function registerDerivedVideoAsset(
+  workspace: IVideoWorkspace,
+  projectId: string,
+  outputPath: string,
+  sourceAsset: AssetRecord,
+  options: Parameters<IVideoWorkspace["registerAssetFromFile"]>[2],
+) {
+  const provenance = sourceAsset.kind === "video" ? sourceAsset.diffusionProvenance : undefined;
+  const assetOptions = { ...options, derivedFromAssetId: sourceAsset.id };
+  if (!provenance) return workspace.registerAssetFromFile(projectId, outputPath, assetOptions);
+
+  const { projectDir } = workspace.getProjectPaths(projectId);
+  return withProjectDirLock(projectDir, () => {
+    const registrationOptions = { ...assetOptions, diffusionProvenance: provenance };
+    const result = workspace.registerAssetFromFile(projectId, outputPath, registrationOptions);
+    if (result.asset.diffusionProvenance) return result;
+
+    // The workspace registration API stores base metadata. Save provenance under
+    // the same project lock and registration revision.
+    const asset = { ...result.asset, diffusionProvenance: provenance };
+    const project = workspace.saveProject({
+      ...result.project,
+      assets: result.project.assets.map((entry) => (entry.id === asset.id ? asset : entry)),
+    });
+    return { project, asset };
+  });
 }
 
 function computePixelCropBox(options: {
@@ -132,11 +161,13 @@ export interface TrimVideoOptions {
   height?: number;
   fps?: number;
   mute?: boolean;
+  flipX?: boolean;
+  flipY?: boolean;
   assetId?: string;
 }
 
 /**
- * Non-destructively trims (and optionally crops/reframes) a user video asset into
+ * Non-destructively trims (and optionally crops/reframes or flips) a user video asset into
  * an immutable derived MP4 under `assets/derived/`. Source asset remains untouched.
  */
 export async function trimVideoAsset(
@@ -195,6 +226,8 @@ export async function trimVideoAsset(
   } else {
     vfParts.push("scale=trunc(iw/2)*2:trunc(ih/2)*2");
   }
+  if (options.flipX) vfParts.push("hflip");
+  if (options.flipY) vfParts.push("vflip");
   if (options.fps && options.fps > 0) {
     vfParts.push(`fps=${options.fps}`);
   }
@@ -227,19 +260,20 @@ export async function trimVideoAsset(
       ...(options.height ? { height: options.height } : {}),
       ...(options.fps ? { fps: options.fps } : {}),
       ...(options.mute ? { mute: true } : {}),
+      ...(options.flipX ? { flipX: true } : {}),
+      ...(options.flipY ? { flipY: true } : {}),
     };
     const filename = deterministicDerivedFilename("trim", ".mp4", {
       sourceSha: sourceAsset.sha256,
       editParams,
     });
-    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+    const result = registerDerivedVideoAsset(workspace, projectId, tmpOut, sourceAsset, {
       id: options.assetId,
       kind: "video",
       filename,
       durationSec: outProbe.durationSec,
       width: outProbe.width,
       height: outProbe.height,
-      derivedFromAssetId: sourceAsset.id,
       editOperation: "trim_video",
       editParams,
     });
@@ -411,14 +445,13 @@ export async function speedRampVideoAsset(
       { cwd: tmpDir },
     );
     const { durationSec, width, height } = probeMedia(tmpOut);
-    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+    const result = registerDerivedVideoAsset(workspace, projectId, tmpOut, sourceAsset, {
       id: options.assetId,
       kind: "video",
       filename,
       durationSec,
       width,
       height,
-      derivedFromAssetId: sourceAsset.id,
       editOperation: "speed_ramp_video",
       editParams,
     });
@@ -729,14 +762,13 @@ export async function colorMatchAsset(
     }
     await runFfmpeg([...args, tmpOut], { cwd: tmpDir });
     const { durationSec, width, height } = probeMedia(tmpOut);
-    const result = workspace.registerAssetFromFile(projectId, tmpOut, {
+    const result = registerDerivedVideoAsset(workspace, projectId, tmpOut, sourceAsset, {
       id: options.assetId,
       kind: isVideo ? "video" : "image",
       filename,
       ...(isVideo ? { durationSec } : {}),
       width,
       height,
-      derivedFromAssetId: sourceAsset.id,
       editOperation: "color_match",
       editParams,
     });

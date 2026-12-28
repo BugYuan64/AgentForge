@@ -158,7 +158,10 @@ export function createMediaHandlers(options: MediaServerOptions) {
     summarizeLegacyRegistry,
   };
 
-  const handlers: Record<string, (args: Record<string, unknown>) => Promise<MediaToolOutcome>> = {
+  const handlers: Record<
+    string,
+    (args: Record<string, unknown>, signal?: AbortSignal) => Promise<MediaToolOutcome>
+  > = {
     ...createEnvAndCatalogHandlers(handlerCtx),
     ...createProjectAndIdeationHandlers(handlerCtx),
     ...createPromptHandlers(handlerCtx),

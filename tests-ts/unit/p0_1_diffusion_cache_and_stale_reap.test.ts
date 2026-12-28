@@ -347,6 +347,7 @@ describe("diffusion run cache and stale-job handling", () => {
       skipVerify: false,
       autoRepairOnVerifyFail: true,
       maxQualityRetries: 1,
+      forceResubmit: true,
     });
     expect(result.qualityRepairAttempts).toBe(1);
     expect(result.job.verifySummary?.passed).toBe(true);

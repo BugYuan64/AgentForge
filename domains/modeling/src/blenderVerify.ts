@@ -8,6 +8,7 @@ import { isToolDisabled } from "../../../platform/config/runtimeContext.js";
 import { runFfmpegSync } from "../../../platform/drivers/ffmpegDriver.js";
 
 export interface BlenderDeprecatedApiIssue {
+  file?: string;
   code: string;
   severity: "error" | "warning" | "info";
   line: number;
@@ -39,6 +40,7 @@ export interface BlenderScriptVerifyReport {
   ok: boolean;
   verifierEngine: "python_ast" | "ts_fallback";
   scriptPath?: string;
+  checkedFiles?: string[];
   syntaxOk: boolean;
   syntaxErrors: string[];
   deprecatedApiIssues: BlenderDeprecatedApiIssue[];
@@ -584,6 +586,7 @@ function tryPythonAstVerifier(options: {
   pythonBin: string;
   verifierScript: string;
   scriptPath?: string;
+  includeSiblings: boolean;
   framePaths?: string[];
   renderLogs?: string;
   tempDir?: string;
@@ -591,6 +594,7 @@ function tryPythonAstVerifier(options: {
 }): BlenderScriptVerifyReport | undefined {
   const args = [options.verifierScript];
   if (options.scriptPath) args.push("--script", options.scriptPath);
+  if (options.includeSiblings) args.push("--include-siblings");
   for (const frame of options.framePaths ?? []) {
     args.push("--image", path.resolve(frame));
   }
@@ -624,6 +628,7 @@ function tryPythonAstVerifier(options: {
       ...(options.originalScriptPath
         ? { scriptPath: path.resolve(options.originalScriptPath) }
         : {}),
+      ...(Array.isArray(parsed.checkedFiles) ? { checkedFiles: parsed.checkedFiles } : {}),
       syntaxOk: parsed.syntaxOk !== false,
       syntaxErrors: Array.isArray(parsed.syntaxErrors) ? parsed.syntaxErrors : [],
       deprecatedApiIssues: Array.isArray(parsed.deprecatedApiIssues)
@@ -640,6 +645,101 @@ function tryPythonAstVerifier(options: {
   }
 }
 
+function discoverLocalSiblings(entryPath: string, entrySource: string, maxFiles = 32): string[] {
+  const scriptDir = path.dirname(entryPath);
+  if (
+    fs.lstatSync(scriptDir, { throwIfNoEntry: false })?.isSymbolicLink() ||
+    fs.lstatSync(entryPath, { throwIfNoEntry: false })?.isSymbolicLink()
+  ) {
+    return [];
+  }
+
+  const siblings: string[] = [];
+  const pathKey = (file: string) => (process.platform === "win32" ? file.toLowerCase() : file);
+  const visited = new Set([pathKey(entryPath)]);
+  const contained = (file: string) => {
+    const relative = path.relative(scriptDir, file);
+    return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  const isFile = (file: string) =>
+    contained(file) && fs.lstatSync(file, { throwIfNoEntry: false })?.isFile();
+  function addFile(file: string) {
+    const key = pathKey(file);
+    if (!visited.has(key) && siblings.length < maxFiles) {
+      visited.add(key);
+      siblings.push(file);
+    }
+  }
+
+  function resolveModule(baseDir: string, module: string) {
+    for (const part of module ? module.split(".") : []) {
+      const directory = path.join(baseDir, part);
+      if (!contained(directory)) break;
+      const isDirectory = fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory();
+      const packageEntry = path.join(directory, "__init__.py");
+      if (isDirectory && isFile(packageEntry)) {
+        addFile(packageEntry);
+      } else if (isFile(`${directory}.py`)) {
+        addFile(`${directory}.py`);
+        break;
+      } else if (!isDirectory) {
+        break;
+      }
+      baseDir = directory;
+    }
+  }
+
+  function scanImports(file: string, source: string) {
+    // Mask strings and comments before looking for import statements in the fallback scanner.
+    const code = source
+      .replace(
+        /#[^\r\n]*|'''(?:\\[\s\S]|(?!''')[^\\])*'''|"""(?:\\[\s\S]|(?!""")[^\\])*"""|'(?:\\[\s\S]|[^'\\\r\n])*'|"(?:\\[\s\S]|[^"\\\r\n])*"/g,
+        (token) => token.replace(/[^\r\n]/g, " "),
+      )
+      .replace(/\\\r?\n/g, "");
+    const imports =
+      /(?:^|[;:])[ \t]*(?:from[ \t]+([.\p{ID_Continue} \t]+?)[ \t]+)?import(?![\p{ID_Continue}])[ \t]*(\([^)]*\)|[^\r\n;]+)/gmu;
+    for (const [, from, names] of code.matchAll(imports)) {
+      if (!names) continue;
+      const fromPath = from?.replace(/[ \t]/g, "");
+      const level = fromPath?.match(/^\.+/)?.[0].length ?? 0;
+      let baseDir = level ? path.dirname(file) : scriptDir;
+      let remaining = level - 1;
+      while (remaining > 0 && path.relative(scriptDir, baseDir) !== "") {
+        baseDir = path.dirname(baseDir);
+        remaining--;
+      }
+      if (remaining > 0) continue;
+
+      const module = fromPath?.slice(level) ?? "";
+      resolveModule(baseDir, module);
+      for (const name of names.replace(/^\(/, "").split(",")) {
+        const imported = name
+          .trim()
+          .match(
+            /^[\p{ID_Start}_][\p{ID_Continue}]*(?:[ \t]*\.[ \t]*[\p{ID_Start}_][\p{ID_Continue}]*)*/u,
+          )?.[0]
+          .replace(/[ \t]/g, "");
+        if (imported) resolveModule(baseDir, module ? `${module}.${imported}` : imported);
+      }
+    }
+  }
+
+  scanImports(entryPath, entrySource);
+  for (const sibling of siblings) {
+    if (siblings.length >= maxFiles) break;
+    let source: string;
+    try {
+      source = fs.readFileSync(sibling, "utf8").replace(/^\uFEFF/, "");
+    } catch {
+      // The verification pass reports unreadable files.
+      continue;
+    }
+    scanImports(sibling, source);
+  }
+  return siblings;
+}
+
 export function verifyBlenderScript(options: {
   scriptPath?: string;
   scriptCode?: string;
@@ -648,6 +748,7 @@ export function verifyBlenderScript(options: {
   repoRoot?: string;
   pythonCommand?: string;
   forceTsFallback?: boolean;
+  includeSiblings?: boolean;
 }): BlenderScriptVerifyReport {
   let tempDir: string | undefined;
   let scriptPath = options.scriptPath ? path.resolve(options.scriptPath) : undefined;
@@ -656,6 +757,9 @@ export function verifyBlenderScript(options: {
   let syntaxOk = true;
 
   try {
+    const includeSiblings =
+      options.includeSiblings ??
+      Boolean(scriptPath && fs.statSync(scriptPath, { throwIfNoEntry: false })?.isFile());
     if (!sourceCode && scriptPath) {
       if (!fs.statSync(scriptPath, { throwIfNoEntry: false })?.isFile()) {
         syntaxOk = false;
@@ -669,15 +773,15 @@ export function verifyBlenderScript(options: {
       fs.writeFileSync(scriptPath, sourceCode, "utf8");
     }
 
-    const pythonBin = options.forceTsFallback
-      ? undefined
-      : resolvePythonExecutable(options.pythonCommand);
-    const verifierScript = pythonBin ? resolveVerifyScriptPath(options.repoRoot) : undefined;
+    const pythonBin = resolvePythonExecutable(options.pythonCommand);
+    const verifierScript =
+      pythonBin && !options.forceTsFallback ? resolveVerifyScriptPath(options.repoRoot) : undefined;
     if (syntaxOk && pythonBin && verifierScript) {
       const pyReport = tryPythonAstVerifier({
         pythonBin,
         verifierScript,
         scriptPath,
+        includeSiblings,
         framePaths: options.framePaths,
         renderLogs: options.renderLogs,
         tempDir,
@@ -688,31 +792,64 @@ export function verifyBlenderScript(options: {
       }
     }
 
-    if (syntaxOk && scriptPath && sourceCode !== undefined && pythonBin) {
-      const compileCheck = spawnSync(pythonBin, ["-m", "py_compile", scriptPath], {
-        encoding: "utf8",
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      if (compileCheck.status !== 0) {
-        syntaxOk = false;
-        const err = (compileCheck.stderr || compileCheck.stdout || "py_compile failed").trim();
-        syntaxErrors.push(err);
+    const deprecatedApiIssues: BlenderDeprecatedApiIssue[] = [];
+    const checkedFiles = scriptPath ? [path.basename(scriptPath)] : undefined;
+    const blockingIssues: string[] = [...syntaxErrors];
+    const siblings =
+      includeSiblings && syntaxOk && scriptPath && sourceCode !== undefined
+        ? discoverLocalSiblings(scriptPath, sourceCode)
+        : [];
+    for (const file of [scriptPath, ...siblings]) {
+      const relative =
+        file && scriptPath && file !== scriptPath
+          ? path.relative(path.dirname(scriptPath), file).split(path.sep).join("/")
+          : undefined;
+      const prefix = relative ? `[${relative}] ` : "";
+      let source = sourceCode;
+      if (relative && file) {
+        checkedFiles?.push(relative);
+        try {
+          source = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+        } catch (error) {
+          const issue = prefix + String(error);
+          syntaxErrors.push(issue);
+          blockingIssues.push(issue);
+          continue;
+        }
       }
-    }
+      if (source === undefined) continue;
 
-    const deprecatedApiIssues = sourceCode
-      ? [...scanBlenderDeprecatedApis(sourceCode), ...scanBlenderSecurityIssues(sourceCode)]
-      : [];
+      if (file && pythonBin) {
+        tempDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "af-bpy-verify-"));
+        const compileCheck = spawnSync(
+          pythonBin,
+          ["-X", `pycache_prefix=${tempDir}`, "-m", "py_compile", file],
+          {
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 15_000,
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+        if (compileCheck.status !== 0) {
+          const err = (compileCheck.stderr || compileCheck.stdout || "py_compile failed").trim();
+          syntaxErrors.push(prefix + err);
+          blockingIssues.push(prefix + err);
+        }
+      }
+
+      const issues = [...scanBlenderDeprecatedApis(source), ...scanBlenderSecurityIssues(source)];
+      for (const issue of issues) {
+        if (relative) issue.file = relative;
+        if (issue.severity === "error") {
+          blockingIssues.push(`${prefix}[${issue.code}] line ${issue.line}: ${issue.message}`);
+        }
+      }
+      deprecatedApiIssues.push(...issues);
+    }
     const frameChecks = (options.framePaths ?? []).map((frame) => inspectBlenderPngFrame(frame));
     const logAlerts = options.renderLogs ? scanBlenderRenderLogs(options.renderLogs) : [];
 
-    const blockingIssues: string[] = [...syntaxErrors];
-    for (const issue of deprecatedApiIssues) {
-      if (issue.severity === "error") {
-        blockingIssues.push(`[${issue.code}] line ${issue.line}: ${issue.message}`);
-      }
-    }
     for (const frame of frameChecks) {
       if (!frame.validPng || frame.isNearBlack || frame.isAllTransparent) {
         blockingIssues.push(
@@ -730,7 +867,8 @@ export function verifyBlenderScript(options: {
       ok: blockingIssues.length === 0,
       verifierEngine: "ts_fallback",
       ...(options.scriptPath ? { scriptPath: path.resolve(options.scriptPath) } : {}),
-      syntaxOk,
+      ...(checkedFiles ? { checkedFiles } : {}),
+      syntaxOk: syntaxErrors.length === 0,
       syntaxErrors,
       deprecatedApiIssues,
       frameChecks,

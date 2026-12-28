@@ -187,6 +187,7 @@ export interface DeliverableAcceptanceCheckResult {
 }
 
 export interface RoleDispatchGateInput {
+  projectId?: string;
   role: Exclude<BuiltinPlatformRoleId, "brain">;
   roleInstance?: string;
   action: string;
@@ -199,6 +200,10 @@ export interface RoleDispatchGateInput {
   runId?: string;
   bypassReason?: string;
   failedRunId?: string;
+  verifyFailedRunId?: (
+    failedRunId: string,
+    context: { projectId?: string; role: string; roleInstance?: string },
+  ) => boolean | { ok: boolean; reason?: string };
   recordedAt?: string;
 }
 
@@ -420,6 +425,8 @@ export interface WorkerBatchRunRequest<TArtifact = unknown> {
   stageOnDryRun?: boolean;
   cleanupWorkerDir?: boolean;
   signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
   prepareTaskWorkspace?(ctx: {
     task: WorkerBatchTaskInput;
     workerDir: string;

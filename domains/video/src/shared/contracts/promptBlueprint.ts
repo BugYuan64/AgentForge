@@ -148,6 +148,9 @@ export const CinematicShotSegmentSchema = z.object({
   impactMacro: ImpactMacroIdSchema.optional(),
   environmentFeedback: z.string().max(600).optional(),
   irreversibleDamageNote: z.string().max(240).optional(),
+  axisLock: z.enum(["left_to_right", "right_to_left", "neutral"]).optional(),
+  damageState: z.string().max(240).optional(),
+  motifRefId: z.string().min(1).max(64).optional(),
 });
 export type CinematicShotSegment = z.infer<typeof CinematicShotSegmentSchema>;
 

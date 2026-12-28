@@ -18,6 +18,14 @@ import {
 } from "../../contracts/roles.js";
 import { CREATION_MODE_ADVISORY } from "../../contracts/workflowNode.js";
 
+interface RoleDispatchGateInputWithVerification extends RoleDispatchGateInput {
+  projectId?: string;
+  verifyFailedRunId?: (
+    failedRunId: string,
+    context: { projectId?: string; role: string; roleInstance?: string },
+  ) => boolean | { ok: boolean; reason?: string };
+}
+
 export class DefaultBrainGatePort implements BrainGatePort {
   readonly role = "brain";
 
@@ -93,7 +101,7 @@ export class DefaultBrainGatePort implements BrainGatePort {
     return { acceptable: blockingReasons.length === 0, blockingReasons };
   }
 
-  evaluateRoleDispatchGate(input: RoleDispatchGateInput): RoleDispatchGateResult {
+  evaluateRoleDispatchGate(input: RoleDispatchGateInputWithVerification): RoleDispatchGateResult {
     const recordedAt = input.recordedAt ?? new Date().toISOString();
     const roleInstance = input.roleInstance?.trim() || undefined;
     const executorId = input.executorId?.trim() || undefined;
@@ -146,7 +154,17 @@ export class DefaultBrainGatePort implements BrainGatePort {
       };
     }
 
-    if (bypassReason && failedRunId) {
+    const verification = failedRunId
+      ? input.verifyFailedRunId?.(failedRunId, {
+          projectId: input.projectId,
+          role: input.role,
+          roleInstance,
+        })
+      : undefined;
+    const verificationFailed =
+      verification === false || (typeof verification === "object" && !verification.ok);
+
+    if (bypassReason && failedRunId && !verificationFailed) {
       const provenance = RoleProvenanceEntrySchema.parse({
         role: input.role,
         ...(roleInstance ? { roleInstance } : {}),
@@ -169,6 +187,11 @@ export class DefaultBrainGatePort implements BrainGatePort {
       };
     }
 
+    const verificationReason =
+      typeof verification === "object" ? verification.reason?.trim() : undefined;
+    const bypassExplanation = verificationFailed
+      ? `with failedRunId '${failedRunId}' that could not be verified as a failed run for the matching project and role${verificationReason ? ` (${verificationReason})` : ""}`
+      : "without a recorded failed platform run (both failedRunId and bypassReason are required for justified fallback)";
     const provenance = RoleProvenanceEntrySchema.parse({
       role: input.role,
       ...(roleInstance ? { roleInstance } : {}),
@@ -186,7 +209,7 @@ export class DefaultBrainGatePort implements BrainGatePort {
       bypassed: true,
       severity: "unjustified_bypass",
       downgradesDeliveryReport: true,
-      advisory: `[ROLE_BYPASS_WARNING] Platform role '${input.role}' is enabled with ready executor(s) [${readyExecutors.join(", ")}], but '${input.action}' was authored directly by External Brain without a recorded failed platform run (both failedRunId and bypassReason are required for justified fallback). Soft gate allowed execution, and the delivery report will be downgraded with a red-flag warning.`,
+      advisory: `[ROLE_BYPASS_WARNING] Platform role '${input.role}' is enabled with ready executor(s) [${readyExecutors.join(", ")}], but '${input.action}' was authored directly by External Brain ${bypassExplanation}. Soft gate allowed execution, and the delivery report will be downgraded with a red-flag warning.`,
       provenance,
     };
   }

@@ -197,11 +197,24 @@ function hasProceduralLightingFallback(spec: Record<string, unknown>): boolean {
 
 function validateModelingRefinement(rawObj: Record<string, unknown>): string[] {
   const raw = asRecord(rawObj.spec) ?? rawObj;
+  const adaptationIssues: string[] = [];
   let spec = raw;
   try {
     spec = adaptRefinedModelingSpecToPromptInput(rawObj).spec;
-  } catch {
+  } catch (error) {
     // Validate the required sections independently for incomplete or legacy refinements.
+    const schemaIssues = asList(asRecord(error)?.issues);
+    if (schemaIssues.length) {
+      for (const issue of schemaIssues.slice(0, 20)) {
+        const details = asRecord(issue);
+        const field = asList(details?.path).join(".");
+        adaptationIssues.push(
+          `schema: ${field ? `${field}: ` : ""}${String(details?.message ?? issue)}`,
+        );
+      }
+    } else {
+      adaptationIssues.push(`schema: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   const isEnvironment = spec.purposeMode === "3d_scene_env";
@@ -209,7 +222,17 @@ function validateModelingRefinement(rawObj: Record<string, unknown>): string[] {
   const moduleCount = asList(assembly?.modules).length;
   const issues =
     assembly && moduleCount ? assemblyIssues(assembly, isEnvironment && moduleCount > 1) : [];
-  if (!isEnvironment) return issues;
+  const includeAdaptationIssues = () => {
+    const seen = new Set(issues.map((issue) => issue.toLowerCase()));
+    for (const issue of adaptationIssues) {
+      const key = issue.toLowerCase();
+      if (seen.has(key)) continue;
+      issues.push(issue);
+      seen.add(key);
+    }
+    return issues;
+  };
+  if (!isEnvironment) return includeAdaptationIssues();
 
   const color = asRecord(spec.colorScript);
   if (!asList(color?.palette).length)
@@ -269,16 +292,29 @@ function validateModelingRefinement(rawObj: Record<string, unknown>): string[] {
       "Declare catalogBindings or document materialSpecs[].proceduralFallback.reason or a procedural lighting fallback.",
     );
   }
-  return issues;
+  return includeAdaptationIssues();
 }
 
 export const modelingDirectorProfile: DomainDirectorProfile = {
   domain: "modeling",
   supportedModes: ["ideation", "refine", "plan"],
   resolveRoleInstance: () => "modeling_lead",
+  defaultMaxRepairAttempts: (mode) => (mode === "refine" ? 2 : 1),
   buildModeRules({ mode }) {
     if (mode === "ideation") return MODELING_IDEATION_RULES;
-    return "Follow the staged modeling-director-workflow for this mode. Preserve the user's constraints and keep the work style-neutral unless the brief or a staged style skill specifies a direction.";
+    const workflowRules =
+      "Follow the staged modeling-director-workflow for this mode. Preserve the user's constraints and keep the work style-neutral unless the brief or a staged style skill specifies a direction.";
+    if (mode !== "refine") return workflowRules;
+    return [
+      workflowRules,
+      "For each assemblyContract.modules[] entry, provide moduleId and role.",
+      "Use colorScript.intent, colorScript.tonalRelationship, and colorScript.palette[] entries with id, role, color, targets, and intent.",
+      "Describe spatialLayers.foreground, spatialLayers.midground, spatialLayers.background, and spatialLayers.horizonTransition.",
+      "Use sceneBudget[] entries with non-negative integer heroTriangles, environmentTriangles, and totalTriangles covering both counts.",
+      'Set clayVsRenderSpec.mode only for a requested clay/render comparison. Omit clayVsRenderSpec when the comparison mode would be "none".',
+      "For an HTML showcase, use htmlShowcaseSpec.hudMode and htmlShowcaseSpec.cameraPresetIds or htmlShowcaseSpec.presets (strings or { id } objects).",
+      "Keep uvPolicy at or below 800 characters.",
+    ].join("\n");
   },
   normalizeProposalOption(rawOpt, baseOpt) {
     const fields = CreativeProposalOptionSchema.shape;
@@ -325,6 +361,7 @@ export interface ModelingApprovalPolicyContext {
   targetDelivery?: string;
   hudMode?: "clean_gallery" | "minimal_controls" | "debug_telemetry";
   hasVerifiedReferenceImages: boolean;
+  verifiedReferenceImagePaths?: string[];
   openFindings?: PlatformOpenFinding[];
   hudCleanGalleryPassed?: boolean;
   qcPassed?: boolean;
@@ -374,6 +411,9 @@ export function evaluateModelingApprovalPolicy(
     ...(context.targetDelivery ? { targetDelivery: context.targetDelivery } : {}),
     ...(context.hudMode ? { hudMode: context.hudMode } : {}),
     referenceBasis: context.hasVerifiedReferenceImages ? "staged_ref_images" : "prompt_only",
+    ...(context.hasVerifiedReferenceImages && context.verifiedReferenceImagePaths?.length
+      ? { verifiedReferenceImagePaths: context.verifiedReferenceImagePaths }
+      : {}),
   };
   const nextScorecard = report.modelingScorecard ? { ...report.modelingScorecard } : undefined;
   let nextVerdict = report.verdict;
@@ -631,6 +671,7 @@ export function registerModelingRoleProfiles(): void {
       defaultSkills: ["3d-blender-modeling"],
       defaultMaxConcurrency: 4,
       defaultTimeoutSec: 360,
+      preferShellCapable: true,
     },
     { replace: true },
   );

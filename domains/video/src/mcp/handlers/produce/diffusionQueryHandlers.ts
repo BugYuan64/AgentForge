@@ -6,30 +6,110 @@ import {
   resolveDiffusionDefaultsPath,
 } from "../../../../../../platform/config/diffusionDefaultsStore.js";
 import { isToolDisabled } from "../../../../../../platform/config/runtimeContext.js";
-import type { DiffusionDefaultsWritebackResult } from "../../../../../../platform/contracts/index.js";
+import type {
+  DiffusionDefaultsWritebackResult,
+  VideoProviderPlugin,
+} from "../../../../../../platform/contracts/index.js";
 import { sha256FileStream } from "../../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../../platform/core/projectRoots.js";
 import {
   buildCardInputFromVideoProvider,
   buildResourceCardDetail,
 } from "../../../../../../platform/resources/resourceCard.js";
-import { highestSupportedResolution } from "../../../video-diffusion/diffusionDefaults.js";
+import { verifyClipFile } from "../../../shared/clipVerify.js";
 import {
-  computeDraftFinalConsistencySummary,
-  tryWritebackDiffusionDefaults,
-} from "../../../video-diffusion/diffusionService.js";
-import { DiffusionJobLedger } from "../../../video-diffusion/jobLedger.js";
+  runClipVisualCriticGate,
+  shouldRunClipVisualCritic,
+} from "../../../video-diffusion/criticGate.js";
+import {
+  highestSupportedResolution,
+  writebackDiffusionDefaults,
+} from "../../../video-diffusion/diffusionDefaults.js";
+import { computeDraftFinalConsistencySummary } from "../../../video-diffusion/diffusionService.js";
+import {
+  DiffusionJobLedger,
+  type DiffusionJobRecord,
+  isDiffusionJobCacheEligible,
+} from "../../../video-diffusion/jobLedger.js";
 import {
   defaultVideoGenProviderRegistry,
+  type VideoGenJobResult,
   type VideoProviderAssetKind,
 } from "../../../video-diffusion/videoGenRegistry.js";
 import type { MediaToolOutcome } from "../context.js";
 import { updateDiffusionCompletionEvidence } from "./diffusionRunHandlers.js";
 import type { MediaProduceHandlerContext } from "./shared.js";
 
+// Match the stale job window used by diffusion_video completion.
+const STALE_ORPHAN_MS = 120_000;
+
+function writebackPolledDefaults(input: {
+  dataRoot: string;
+  projectDir?: string;
+  projectId: string;
+  job: DiffusionJobRecord;
+  provider: VideoProviderPlugin;
+  persistGlobalDefaults: boolean;
+  allowDowngradeDefault: boolean;
+}): DiffusionDefaultsWritebackResult {
+  const { job, provider } = input;
+  const context = job.writebackContext;
+  const emptyResult = { providerId: job.providerId, updatedFields: [], skippedFields: [] };
+  if (!context?.persistDefaults) {
+    return {
+      ...emptyResult,
+      ok: true,
+      skippedReason: context ? "persist_disabled" : "no_writeback_context",
+    };
+  }
+  if (
+    (input.projectId || job.sourceProjectId) &&
+    !input.projectDir &&
+    !input.persistGlobalDefaults
+  ) {
+    return { ...emptyResult, ok: true, skippedReason: "missing_project_dir" };
+  }
+  try {
+    return writebackDiffusionDefaults({
+      dataRoot: input.dataRoot,
+      projectDir: input.projectDir,
+      persistGlobalDefaults: input.persistGlobalDefaults,
+      sourceProjectId: input.projectId || job.sourceProjectId,
+      sourceJobId: job.jobId,
+      jobId: job.jobId,
+      providerId: context.providerId,
+      stage: context.stage,
+      submittedAtMs: context.submittedAtMs,
+      patch: {
+        ...context.patch,
+        ...(job.model && !context.patch.model ? { model: job.model } : {}),
+        ...(job.seed !== undefined && context.patch.seed === undefined ? { seed: job.seed } : {}),
+      },
+      isDraftToFinal: context.isDraftToFinal,
+      persistSeed: context.persistSeed,
+      allowDowngradeDefault: input.allowDowngradeDefault,
+      minFinalResolution:
+        highestSupportedResolution(provider) ?? provider.defaultFinalResolution ?? "1080p",
+    });
+  } catch (error) {
+    return {
+      ...emptyResult,
+      ok: false,
+      warning: `Defaults write-back skipped due to store error: ${String(error)}`,
+    };
+  }
+}
+
 export function createProduceDiffusionQueryHandlers(
   ctx: MediaProduceHandlerContext,
-): Record<string, (projectId: string, args: Record<string, unknown>) => Promise<MediaToolOutcome>> {
+): Record<
+  string,
+  (
+    projectId: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<MediaToolOutcome>
+> {
   const {
     repoRoot,
     dataRoot,
@@ -72,7 +152,7 @@ export function createProduceDiffusionQueryHandlers(
       });
       return { data: { ledgerPath: ledger.filePath, jobs } };
     },
-    provider_capabilities: async (_projectId, args) => {
+    provider_capabilities: async (_projectId, args, signal) => {
       const configured = readLegacyConfig().videoProviders;
       const requestedId =
         typeof args.providerId === "string" && args.providerId.trim()
@@ -178,6 +258,7 @@ export function createProduceDiffusionQueryHandlers(
       const report = await mod.discoverCapabilities(target, process.env, {
         includeAccount: args.includeAccount !== false,
         tools,
+        signal,
       });
       return {
         data: {
@@ -190,7 +271,7 @@ export function createProduceDiffusionQueryHandlers(
         },
       };
     },
-    provider_assets: async (_projectId, args) => {
+    provider_assets: async (_projectId, args, signal) => {
       const configured = readLegacyConfig().videoProviders;
       const requestedId =
         typeof args.providerId === "string" && args.providerId.trim()
@@ -232,10 +313,10 @@ export function createProduceDiffusionQueryHandlers(
           },
         };
       }
-      const listed = await mod.listProviderAssets(target, kind, process.env);
+      const listed = await mod.listProviderAssets(target, kind, process.env, { signal });
       return { data: { ...listed, supported: true } };
     },
-    diffusion_status: async (projectId, args) => {
+    diffusion_status: async (projectId, args, signal) => {
       const pollTimeoutSec =
         typeof args.pollTimeoutSec === "number" && Number.isFinite(args.pollTimeoutSec)
           ? Math.min(600, Math.max(1, Math.trunc(args.pollTimeoutSec)))
@@ -245,7 +326,7 @@ export function createProduceDiffusionQueryHandlers(
         projectId && workspace.projectExists(projectId)
           ? workspace.getProjectPaths(projectId).projectDir
           : undefined;
-      const outDir = resolveDomainOutputRoot({
+      const { rootDir: outDir, projectDir } = resolveDomainOutputRoot({
         dataRoot,
         repoRoot,
         toolName: "media_produce(diffusion_status)",
@@ -253,8 +334,200 @@ export function createProduceDiffusionQueryHandlers(
         outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
         registeredProjectDir: registeredDir,
         subDir: "diffusion",
-      }).rootDir;
+      });
       const ledger = new DiffusionJobLedger(outDir);
+      const applyPollResult = async (
+        record: DiffusionJobRecord,
+        provider: VideoProviderPlugin,
+        queried: VideoGenJobResult,
+      ): Promise<{
+        job: DiffusionJobRecord;
+        skippedBecauseCancelled?: boolean;
+        consistencySummary?: DiffusionJobRecord["consistencySummary"];
+        clipCritic?: Awaited<ReturnType<typeof runClipVisualCriticGate>>;
+        defaultsWriteback?: DiffusionDefaultsWritebackResult;
+      }> => {
+        if (queried.serverIgnoredFirstFrame === true) recordIgnoredFirstFrame(provider.id);
+        const status =
+          queried.status === "succeeded"
+            ? "completed"
+            : queried.status === "failed" || queried.status === "running"
+              ? queried.status
+              : "queued";
+        const outputPath = queried.outputPath;
+        const fileReady =
+          outputPath && fs.statSync(outputPath, { throwIfNoEntry: false })?.isFile();
+        const fields = {
+          model: queried.model ?? record.model,
+          workRef: queried.workRef,
+          canUpscaleFinal: queried.canUpscaleFinal,
+          creditsConsumed: queried.creditsConsumed,
+          videoUrl: queried.videoUrl,
+          urlWithoutWatermark: queried.urlWithoutWatermark,
+          previewUrl: queried.previewUrl,
+          sampleInfo: queried.sampleInfo,
+        };
+        const current = ledger.get(record.jobId);
+        if (current?.status === "completed") return { job: current };
+        if (status !== "completed" || !fileReady || !outputPath) {
+          return ledger.updateFromPoll(record.jobId, {
+            ...fields,
+            status,
+            needsReconcile: queried.needsReconcile,
+            ...(fileReady && outputPath
+              ? { outputPath, outputSha256: sha256FileStream(outputPath).sha256 }
+              : {}),
+            clearError: status === "completed",
+          });
+        }
+
+        const generationFinishedAt = new Date().toISOString();
+        const outputSha256 = sha256FileStream(outputPath).sha256;
+        const approvedDraft = record.sourceDraftJobId
+          ? ledger.get(record.sourceDraftJobId)
+          : undefined;
+        const consistencySummary = await computeDraftFinalConsistencySummary(
+          approvedDraft,
+          record.stage,
+          outputPath,
+        );
+        const latest = ledger.get(record.jobId);
+        if (latest?.status === "completed") return { job: latest };
+        const committed = ledger.commitCompletedRun(record.jobId, {
+          ...fields,
+          seed: queried.seed,
+          outputPath,
+          outputSha256,
+          draftVerdict: record.stage === "draft" ? (record.draftVerdict ?? "pending") : undefined,
+          consistencySummary,
+        });
+        if (committed.skippedBecauseCancelled) return committed;
+
+        const reviewProjectId = projectId || committed.job.sourceProjectId || "";
+        const reviewProjectDir =
+          projectDir ??
+          (reviewProjectId && workspace.projectExists(reviewProjectId)
+            ? workspace.getProjectPaths(reviewProjectId).projectDir
+            : undefined);
+        const referenceRoot = reviewProjectDir ?? path.dirname(outDir);
+        const { firstFrameRefPath, lastFrameRefPath } = committed.job;
+        const firstFrame = firstFrameRefPath
+          ? path.resolve(referenceRoot, firstFrameRefPath)
+          : undefined;
+        const lastFrame = lastFrameRefPath
+          ? path.resolve(referenceRoot, lastFrameRefPath)
+          : undefined;
+        const ignoredFirstFrame =
+          queried.serverIgnoredFirstFrame === true ||
+          committed.job.sampleInfo?.serverIgnoredFirstFrame === true;
+        let verifySummary: DiffusionJobRecord["verifySummary"];
+        if (args.skipVerify !== true) {
+          try {
+            const report = await verifyClipFile({
+              clipPath: outputPath,
+              expectedDurationSec: record.durationSec,
+              requireSingleTake: args.requireSingleTake === true,
+              strictFirstFrameAnchor: true,
+              firstFrameRefPath: firstFrame,
+              lastFrameRefPath: lastFrame,
+              outputDir: path.join(outDir, "verify-strips"),
+            });
+            const blockingIssues = [...report.blockingIssues];
+            if (ignoredFirstFrame && record.mode !== "t2v") {
+              blockingIssues.push("Provider reported ignoring the first-frame anchor.");
+            }
+            verifySummary = {
+              passed: report.passed && blockingIssues.length === 0,
+              blockingIssues,
+              warnings: report.warnings,
+              jitterAlert: report.temporal.jitterAlert,
+              flickerAlert: report.temporal.flickerAlert,
+              firstFrameFidelityScore: report.firstFrameFidelityScore,
+              anchorAlignmentCount: report.anchorAlignment.length,
+              anchorDropped: report.anchorDropped || ignoredFirstFrame,
+              stripPath: report.stripPath,
+              clipSha256: outputSha256,
+              checkedAt: report.checkedAt,
+            };
+          } catch (error) {
+            verifySummary = {
+              passed: false,
+              blockingIssues: [`Clip verification failed: ${String(error)}`],
+              warnings: [],
+              clipSha256: outputSha256,
+              checkedAt: new Date().toISOString(),
+            };
+          }
+        }
+        let job = updateDiffusionCompletionEvidence(
+          ledger,
+          committed.job,
+          {
+            generationFinishedAt,
+            ...(verifySummary
+              ? {
+                  verifySummary,
+                  verifiedAt: verifySummary.checkedAt,
+                  ...(verifySummary.passed ? {} : { cacheEligible: false }),
+                }
+              : {}),
+          },
+          ignoredFirstFrame,
+        );
+        if (job.status !== "completed" || job.outputSha256 !== outputSha256) return { job };
+
+        const stripPath = verifySummary?.stripPath;
+        const clipCritic =
+          shouldRunClipVisualCritic(args) &&
+          stripPath &&
+          !signal?.aborted &&
+          fs.statSync(stripPath, { throwIfNoEntry: false })?.isFile()
+            ? await runClipVisualCriticGate({
+                repoRoot,
+                dataRoot,
+                workspace,
+                projectId: reviewProjectId,
+                projectDir: reviewProjectDir,
+                readLegacyConfig,
+                shotId: job.shotId,
+                job,
+                stripPath,
+                anchorPaths: [firstFrame, lastFrame],
+                qcPassed: verifySummary?.passed,
+                signal,
+              })
+            : undefined;
+        if (clipCritic?.visualReviewRef) {
+          job = updateDiffusionCompletionEvidence(ledger, job, {
+            visualReviewRef: clipCritic.visualReviewRef,
+            ...(clipCritic.verdict === "revise" ? { cacheEligible: false } : {}),
+          });
+        }
+
+        let defaultsWriteback: DiffusionDefaultsWritebackResult | undefined;
+        if (
+          job.status === "completed" &&
+          job.outputSha256 === outputSha256 &&
+          clipCritic?.verdict !== "revise" &&
+          !signal?.aborted &&
+          (args.skipVerify === true || verifySummary?.passed === true)
+        ) {
+          if (job.shotId && isDiffusionJobCacheEligible(job)) {
+            ledger.supersedeOlderActiveJobs(job.shotId, job.jobId, { minAgeMs: STALE_ORPHAN_MS });
+          }
+          defaultsWriteback = writebackPolledDefaults({
+            dataRoot,
+            projectId,
+            projectDir: reviewProjectDir,
+            job,
+            provider,
+            persistGlobalDefaults: args.persistGlobalDefaults === true,
+            allowDowngradeDefault: args.allowDowngradeDefault === true,
+          });
+          job = ledger.attachDefaultsWriteback(job.jobId, defaultsWriteback);
+        }
+        return { job, consistencySummary, clipCritic, defaultsWriteback };
+      };
       const batchIds = Array.isArray(args.jobIds)
         ? args.jobIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
         : [];
@@ -272,6 +545,7 @@ export function createProduceDiffusionQueryHandlers(
         }
         const updatedJobs = [];
         for (const [provId, recs] of byProvider) {
+          signal?.throwIfAborted();
           const provider = readLegacyConfig().videoProviders.find((p) => p.id === provId);
           if (!provider?.enabled || isToolDisabled(provider.id)) continue;
           const mod = providerRegistry.resolveForProvider(provider);
@@ -281,6 +555,7 @@ export function createProduceDiffusionQueryHandlers(
                 outputDir: outDir,
                 noWatermark: args.noWatermark === true,
                 timeoutMs,
+                signal,
               })
             : mod.pollStatus
               ? await Promise.all(
@@ -290,92 +565,22 @@ export function createProduceDiffusionQueryHandlers(
                     return mod.pollStatus!(provider, r.providerJobId!, process.env, targetPath, {
                       noWatermark: args.noWatermark === true || r.noWatermark === true,
                       timeoutMs,
+                      signal,
+                      mode: r.mode,
+                      hasFirstFrame: Boolean(
+                        r.firstFrameRefPath || r.refHashes.first_frame || r.refHashes.subject_image,
+                      ),
                     });
                   }),
                 )
               : [];
           for (const resItem of results) {
-            if (resItem.serverIgnoredFirstFrame === true) {
-              recordIgnoredFirstFrame(provider.id);
-            }
-            const matched = recs.find((r) => r.providerJobId === resItem.jobId) ?? recs[0];
+            const matched =
+              recs.find((r) => r.providerJobId === resItem.jobId) ??
+              (recs.length === 1 ? recs[0] : undefined);
             if (!matched) continue;
-            const nextStatus =
-              resItem.status === "succeeded"
-                ? "completed"
-                : resItem.status === "failed"
-                  ? "failed"
-                  : resItem.status === "running"
-                    ? "running"
-                    : "queued";
-            const fileReady =
-              resItem.outputPath &&
-              fs.statSync(resItem.outputPath, { throwIfNoEntry: false })?.isFile()
-                ? resItem.outputPath
-                : undefined;
-            const generationFinishedAt = fileReady ? new Date().toISOString() : undefined;
-            const outputSha256 = fileReady ? sha256FileStream(fileReady).sha256 : undefined;
-            const resolvedModel = resItem.model ?? matched.model;
-            const approvedDraft =
-              matched.sourceDraftJobId && nextStatus === "completed"
-                ? ledger.get(matched.sourceDraftJobId)
-                : undefined;
-            const consistencySummary =
-              fileReady && nextStatus === "completed"
-                ? await computeDraftFinalConsistencySummary(approvedDraft, matched.stage, fileReady)
-                : undefined;
-            const pollResult =
-              nextStatus === "completed" && fileReady && outputSha256
-                ? ledger.commitCompletedRun(matched.jobId, {
-                    model: resolvedModel,
-                    workRef: resItem.workRef,
-                    seed: resItem.seed,
-                    canUpscaleFinal: resItem.canUpscaleFinal,
-                    creditsConsumed: resItem.creditsConsumed,
-                    videoUrl: resItem.videoUrl,
-                    urlWithoutWatermark: resItem.urlWithoutWatermark,
-                    previewUrl: resItem.previewUrl,
-                    sampleInfo: resItem.sampleInfo,
-                    outputPath: fileReady,
-                    outputSha256,
-                    draftVerdict:
-                      matched.stage === "draft" ? (matched.draftVerdict ?? "pending") : undefined,
-                    ...(consistencySummary ? { consistencySummary } : {}),
-                  })
-                : ledger.updateFromPoll(matched.jobId, {
-                    status: nextStatus,
-                    model: resolvedModel,
-                    workRef: resItem.workRef,
-                    canUpscaleFinal: resItem.canUpscaleFinal,
-                    creditsConsumed: resItem.creditsConsumed,
-                    videoUrl: resItem.videoUrl,
-                    urlWithoutWatermark: resItem.urlWithoutWatermark,
-                    previewUrl: resItem.previewUrl,
-                    needsReconcile: resItem.needsReconcile,
-                    sampleInfo: resItem.sampleInfo,
-                    outputPath: fileReady,
-                    outputSha256,
-                    clearError: nextStatus === "completed",
-                  });
-            let finalJob = pollResult.job;
-            if (!pollResult.skippedBecauseCancelled && nextStatus === "completed" && fileReady) {
-              finalJob = updateDiffusionCompletionEvidence(
-                ledger,
-                finalJob,
-                { generationFinishedAt },
-                resItem.serverIgnoredFirstFrame,
-              );
-              const wb = tryWritebackDiffusionDefaults({
-                dataRoot,
-                job: finalJob,
-                provider,
-                resolvedModel,
-                resolvedSeed: resItem.seed ?? finalJob.seed,
-                allowDowngradeDefault: args.allowDowngradeDefault === true,
-              });
-              finalJob = ledger.attachDefaultsWriteback(matched.jobId, wb);
-            }
-            updatedJobs.push(finalJob);
+            const completion = await applyPollResult(matched, provider, resItem);
+            updatedJobs.push(completion.job);
           }
         }
         return { data: { jobs: updatedJobs, requested: batchIds.length } };
@@ -419,6 +624,7 @@ export function createProduceDiffusionQueryHandlers(
           };
         }
         if (record.providerJobId && record.status !== "completed") {
+          signal?.throwIfAborted();
           const targetOutputPath =
             record.outputPath ??
             record.targetOutputPath ??
@@ -431,94 +637,25 @@ export function createProduceDiffusionQueryHandlers(
             {
               noWatermark: args.noWatermark === true || record.noWatermark === true,
               timeoutMs,
+              signal,
+              mode: record.mode,
+              hasFirstFrame: Boolean(
+                record.firstFrameRefPath ||
+                  record.refHashes.first_frame ||
+                  record.refHashes.subject_image,
+              ),
             },
           );
-          if (queried.serverIgnoredFirstFrame === true) {
-            recordIgnoredFirstFrame(provider.id);
-          }
-          const nextStatus =
-            queried.status === "succeeded"
-              ? "completed"
-              : queried.status === "failed"
-                ? "failed"
-                : queried.status === "running"
-                  ? "running"
-                  : "queued";
-          const fileReady =
-            queried.outputPath &&
-            fs.statSync(queried.outputPath, { throwIfNoEntry: false })?.isFile()
-              ? queried.outputPath
-              : undefined;
-          const generationFinishedAt = fileReady ? new Date().toISOString() : undefined;
-          const outputSha256 = fileReady ? sha256FileStream(fileReady).sha256 : undefined;
-          const resolvedModel = queried.model ?? record.model;
-          const approvedDraft =
-            record.sourceDraftJobId && nextStatus === "completed"
-              ? ledger.get(record.sourceDraftJobId)
-              : undefined;
-          const consistencySummary =
-            fileReady && nextStatus === "completed"
-              ? await computeDraftFinalConsistencySummary(approvedDraft, record.stage, fileReady)
-              : undefined;
-          const pollResult =
-            nextStatus === "completed" && fileReady && outputSha256
-              ? ledger.commitCompletedRun(record.jobId, {
-                  model: resolvedModel,
-                  workRef: queried.workRef,
-                  seed: queried.seed,
-                  canUpscaleFinal: queried.canUpscaleFinal,
-                  creditsConsumed: queried.creditsConsumed,
-                  videoUrl: queried.videoUrl,
-                  urlWithoutWatermark: queried.urlWithoutWatermark,
-                  previewUrl: queried.previewUrl,
-                  sampleInfo: queried.sampleInfo,
-                  outputPath: fileReady,
-                  outputSha256,
-                  draftVerdict:
-                    record.stage === "draft" ? (record.draftVerdict ?? "pending") : undefined,
-                  ...(consistencySummary ? { consistencySummary } : {}),
-                })
-              : ledger.updateFromPoll(record.jobId, {
-                  status: nextStatus,
-                  model: resolvedModel,
-                  workRef: queried.workRef,
-                  canUpscaleFinal: queried.canUpscaleFinal,
-                  creditsConsumed: queried.creditsConsumed,
-                  videoUrl: queried.videoUrl,
-                  urlWithoutWatermark: queried.urlWithoutWatermark,
-                  previewUrl: queried.previewUrl,
-                  needsReconcile: queried.needsReconcile,
-                  sampleInfo: queried.sampleInfo,
-                  outputPath: fileReady,
-                  outputSha256,
-                  clearError: nextStatus === "completed",
-                });
-          let finalJob = pollResult.job;
-          let defaultsWriteback: DiffusionDefaultsWritebackResult | undefined;
-          if (!pollResult.skippedBecauseCancelled && nextStatus === "completed" && fileReady) {
-            finalJob = updateDiffusionCompletionEvidence(
-              ledger,
-              finalJob,
-              { generationFinishedAt },
-              queried.serverIgnoredFirstFrame,
-            );
-            defaultsWriteback = tryWritebackDiffusionDefaults({
-              dataRoot,
-              job: finalJob,
-              provider,
-              resolvedModel,
-              resolvedSeed: queried.seed ?? finalJob.seed,
-              allowDowngradeDefault: args.allowDowngradeDefault === true,
-            });
-            finalJob = ledger.attachDefaultsWriteback(record.jobId, defaultsWriteback);
-          }
+          const completion = await applyPollResult(record, provider, queried);
+          const { job, consistencySummary, clipCritic, defaultsWriteback } = completion;
           return {
             data: {
-              job: finalJob,
+              job,
               queried,
               ...(defaultsWriteback ? { defaultsWriteback } : {}),
               ...(consistencySummary ? { consistencySummary } : {}),
-              ...(pollResult.skippedBecauseCancelled
+              ...(clipCritic ? { clipCritic } : {}),
+              ...(completion.skippedBecauseCancelled
                 ? {
                     pollSkipped: true,
                     reason: "Job was cancelled concurrently; remote status ignored.",
@@ -530,7 +667,8 @@ export function createProduceDiffusionQueryHandlers(
       }
       return { data: { job: record } };
     },
-    diffusion_cancel: async (projectId, args) => {
+    diffusion_cancel: async (projectId, args, signal) => {
+      signal?.throwIfAborted();
       const registeredDir =
         projectId && workspace.projectExists(projectId)
           ? workspace.getProjectPaths(projectId).projectDir
@@ -566,7 +704,9 @@ export function createProduceDiffusionQueryHandlers(
         if (provider?.enabled && !isToolDisabled(provider.id)) {
           const mod = providerRegistry.resolveForProvider(provider);
           if (mod.cancelRemote) {
-            const rc = await mod.cancelRemote(provider, existing.providerJobId, process.env);
+            const rc = await mod.cancelRemote(provider, existing.providerJobId, process.env, {
+              signal,
+            });
             remoteCancelSupported = rc.supported;
             remoteCancelled = rc.cancelled;
             remoteCancelDetail = rc.detail;

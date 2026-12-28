@@ -1973,8 +1973,11 @@ export class PipelineOrchestrator {
     apply: ApplyResult,
   ): Promise<WorkerAttemptRecord> {
     if (role === "director" || role === "visual_reviewer") {
-      return defaultExpertSlotLock.withExclusiveSlot(run.options.projectId, role, () =>
-        this.invokeRoleWithFallbackLocked(run, role, input, apply),
+      return defaultExpertSlotLock.withExclusiveSlot(
+        run.options.projectId,
+        role,
+        () => this.invokeRoleWithFallbackLocked(run, role, input, apply),
+        { domain: "video", dataRoot: this.workspace.dataRoot },
       );
     }
     return this.invokeRoleWithFallbackLocked(run, role, input, apply);

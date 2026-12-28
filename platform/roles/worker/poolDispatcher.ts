@@ -22,7 +22,7 @@ import {
   type WorkerJobRecord,
   type WorkerJobStatus,
 } from "../shared/asyncJobs.js";
-import { assembleWorkerBundle } from "../shared/bundleAssembler.js";
+import { assembleWorkerBundle, refreshWorkspaceIndex } from "../shared/bundleAssembler.js";
 import { executePlatformRoleTask } from "../shared/roleKernel.js";
 import {
   buildRoleStreamLogPath,
@@ -84,7 +84,7 @@ function mergeAbortSignals(
 ): { signal?: AbortSignal; cleanup: () => void } {
   if (!a && !b) return { signal: undefined, cleanup: () => {} };
   if (!a) return { signal: b, cleanup: () => {} };
-  if (!b) return { signal: a, cleanup: () => {} };
+  if (!b || a === b) return { signal: a, cleanup: () => {} };
   const controller = new AbortController();
   const abort = () => {
     if (!controller.signal.aborted) controller.abort();
@@ -225,6 +225,9 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
           outputDir: bundle.outputDir,
           contextDir: bundle.contextDir,
         });
+        refreshWorkspaceIndex(bundle.workerDir, {
+          briefFile: task.briefFilename ?? "TASK_BRIEF.md",
+        });
         item.stagedSkillPaths = bundle.stagedSkillPaths;
         item.styleMode = bundle.styleMode;
         item.matchedStyleSkillIds = bundle.matchedStyleSkillIds;
@@ -257,8 +260,9 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
             workerDir,
             slot,
             registry,
+            slotRegistry,
             defaultTimeoutSec,
-            {},
+            { signal: request.signal, onSpawn: request.onSpawn, onActivity: request.onActivity },
             defaultIdleTimeoutSec,
           );
         }
@@ -287,6 +291,7 @@ async function executeTask<TArtifact>(
   workerDir: string,
   slot: ResolvedWorkerAllocationSlot,
   registry: RoleExecutorRegistry,
+  slotRegistry: WorkerRoleSlotRegistry,
   defaultTimeoutSec?: number,
   hooks: ExecuteTaskRuntimeHooks = {},
   defaultIdleTimeoutSec?: number,
@@ -358,14 +363,28 @@ async function executeTask<TArtifact>(
       // No role-level fallback configuration available.
     }
   }
+  const preferShell = slotRegistry.get(request.slotRole)?.preferShellCapable === true;
+  if (preferShell && attemptTargets.length > 1) {
+    const fallbacks = attemptTargets
+      .slice(1)
+      .sort(
+        (a, b) =>
+          Number(registry.get(a.kind)?.supportsShell === false) -
+          Number(registry.get(b.kind)?.supportsShell === false),
+      );
+    attemptTargets.splice(1, fallbacks.length, ...fallbacks);
+  }
 
   let stickyTarget: ResolvedWorkerAllocationSlot | undefined;
   const attemptTrace: RoleAttemptTraceEntry[] = [];
   const baseTimeoutSec = task.timeoutSec ?? defaultTimeoutSec ?? 180;
+  const minHopSec = 90;
+  const effectiveTargetCount = Math.max(1, attemptTargets.slice(0, 1 + maxFallbackHops).length);
   const failoverBudgetMs =
     Math.max(
       baseTimeoutSec,
-      request.failoverBudgetSec ?? Math.min(Math.round(baseTimeoutSec * 2), 720),
+      request.failoverBudgetSec ??
+        Math.min(Math.round(baseTimeoutSec * effectiveTargetCount), 1800),
     ) * 1_000;
   const taskStartedMs = performance.now();
 
@@ -412,6 +431,7 @@ async function executeTask<TArtifact>(
       outputDir: bundle.outputDir,
       contextDir: bundle.contextDir,
     });
+    refreshWorkspaceIndex(bundle.workerDir, { briefFile: task.briefFilename ?? "TASK_BRIEF.md" });
     result.stagedSkillPaths = bundle.stagedSkillPaths;
     result.styleMode = bundle.styleMode;
     result.matchedStyleSkillIds = bundle.matchedStyleSkillIds;
@@ -467,10 +487,19 @@ async function executeTask<TArtifact>(
             );
             break;
           }
+          const remainingHops = targetsForAttempt.length - 1 - targetIndex;
+          const reserveForRemaining =
+            remainingHops > 0
+              ? Math.min(remainingHops * minHopSec, Math.floor(remainingBudgetSec / 2))
+              : 0;
+          const hopBudgetSec = Math.max(15, remainingBudgetSec - reserveForRemaining);
           const attemptTimeoutSec =
             targetIndex === 0
-              ? (task.timeoutSec ?? defaultTimeoutSec)
-              : Math.max(15, Math.min(baseTimeoutSec, remainingBudgetSec));
+              ? Math.min(
+                  baseTimeoutSec,
+                  remainingBudgetSec > 0 ? remainingBudgetSec : baseTimeoutSec,
+                )
+              : Math.min(baseTimeoutSec, hopBudgetSec);
           const streamLogPath = buildRoleStreamLogPath(
             bundle.workerDir,
             attempt,
@@ -502,13 +531,17 @@ async function executeTask<TArtifact>(
           });
           let run: Awaited<ReturnType<typeof runRoleExecutor>>;
           try {
+            const supportsShell = registry.get(target.kind)?.supportsShell !== false;
+            const attemptPrompt = supportsShell
+              ? prompt
+              : `${prompt}\n\n[Sandbox notice] Shell/command execution is disabled for this executor. Use file tools strictly on the exact paths listed in context/workspace-index.json.`;
             run = await runRoleExecutor({
               registry,
               request: {
                 executorId: target.adapterId,
                 def: { ...target, id: target.adapterId },
                 workDir: bundle.workerDir,
-                prompt,
+                prompt: attemptPrompt,
                 sandbox: "workspace-write",
                 model: target.model,
                 effort: target.effort,
@@ -714,6 +747,7 @@ export function startWorkerPoolBatchAsync<TArtifact = unknown>(
                 entry.workerDir,
                 slot,
                 registry,
+                slotRegistry,
                 defaultTimeoutSec,
                 {
                   signal,

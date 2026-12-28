@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import {
   parseRetryAfterMs,
   sharedFetch,
 } from "../../../../platform/core/httpResilience.js";
+import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { prepareVisionAttachment } from "../../../../platform/roles/shared/imageAttachmentPrep.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
 import {
@@ -37,6 +38,8 @@ const FRAME_QUALITY = 90;
 const frameDataUrlCache = new DataUrlCache();
 const FIRST_FRAME_ROLES = ["first_frame", "subject_image"];
 const LAST_FRAME_ROLES = ["last_frame"];
+
+type HttpVideoProviderOptions = VideoProviderPlugin & { supportsWebpInput?: boolean };
 
 const TERMINAL_FAILED_STATUSES = new Set([
   "failed",
@@ -416,8 +419,39 @@ function cleanupFrameStagingDir(stagingDir: string | undefined): void {
   if (stagingDir) fs.rmSync(stagingDir, { recursive: true, force: true });
 }
 
-function prepareLocalFramePath(filePath: string, stagingDir: string): string {
+function prepareLocalFramePath(
+  filePath: string,
+  stagingDir: string,
+  transcodeWebp: boolean,
+): string {
   const resolved = path.resolve(filePath);
+  if (transcodeWebp) {
+    const target = path.join(stagingDir, `anchor-${randomUUID()}.jpg`);
+    const result = runFfmpegSync(
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-i",
+        resolved,
+        "-frames:v",
+        "1",
+        "-vf",
+        `scale='min(${FRAME_MAX_EDGE},iw)':'min(${FRAME_MAX_EDGE},ih)':force_original_aspect_ratio=decrease`,
+        "-q:v",
+        "3",
+        target,
+      ],
+      { timeoutMs: 25_000 },
+    );
+    if (result.status !== 0 || !fs.statSync(target, { throwIfNoEntry: false })?.size) {
+      throw new Error(`FFmpeg could not transcode the WebP video anchor '${resolved}' to JPEG.`, {
+        cause: result.error ?? result.stderr?.toString().trim(),
+      });
+    }
+    return target;
+  }
   const stat = fs.statSync(resolved, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.size <= MAX_FRAME_BYTES_WITHOUT_REENCODE) return resolved;
   return prepareVisionAttachment(resolved, {
@@ -428,19 +462,25 @@ function prepareLocalFramePath(filePath: string, stagingDir: string): string {
   }).preparedPath;
 }
 
-function encodeLocalImageAsDataUrl(filePath: string, stagingDir: string): string {
+function shouldTranscodeWebp(provider: HttpVideoProviderOptions, filePath: string): boolean {
+  return provider.supportsWebpInput !== true && path.extname(filePath).toLowerCase() === ".webp";
+}
+
+function encodeLocalImageAsDataUrl(
+  filePath: string,
+  stagingDir: string,
+  provider: HttpVideoProviderOptions,
+): string {
   const resolved = path.resolve(filePath);
   const sourceBytes = fs.readFileSync(resolved);
   const sourceMime = IMAGE_MIME_BY_EXT[path.extname(resolved).toLowerCase()] ?? "image/png";
   const hash = createHash("sha256").update(sourceBytes).digest("hex");
-  const key = `${hash}:${FRAME_MAX_EDGE}:${FRAME_QUALITY}:${sourceMime}`;
+  const transcodeWebp = shouldTranscodeWebp(provider, resolved);
+  const key = `${hash}:${FRAME_MAX_EDGE}:${FRAME_QUALITY}:${sourceMime}:${transcodeWebp}`;
   const cached = frameDataUrlCache.get(key);
   if (cached !== undefined) return cached;
 
-  const preparedPath =
-    sourceBytes.length > MAX_FRAME_BYTES_WITHOUT_REENCODE
-      ? prepareLocalFramePath(resolved, stagingDir)
-      : resolved;
+  const preparedPath = prepareLocalFramePath(resolved, stagingDir, transcodeWebp);
   const ext = path.extname(preparedPath).toLowerCase();
   const mime = IMAGE_MIME_BY_EXT[ext] ?? "image/png";
   const bytes = preparedPath === resolved ? sourceBytes : fs.readFileSync(preparedPath);
@@ -462,8 +502,33 @@ function findReference(
   return undefined;
 }
 
-export function buildHttpVideoRequestPayload(
+function resolveLastFrameReference(
   provider: VideoProviderPlugin,
+  input: VideoGenJobInput,
+): { reference?: ReturnType<typeof findReference>; warning?: string } {
+  if (provider.supportsLastFrameDataUrl !== false) {
+    return { reference: findReference(input, LAST_FRAME_ROLES) };
+  }
+  const remote = input.referenceUrls?.find(
+    (ref) => LAST_FRAME_ROLES.includes(ref.role.toLowerCase()) && /^https?:\/\//i.test(ref.url),
+  );
+  if (remote) return { reference: { url: remote.url } };
+  const message = `HTTP video provider '${provider.id}' requires a remote HTTP(S) URL for last_frame.`;
+  if (input.mode === "first_last") {
+    throw new VideoGenExecutionError(message, {
+      providerId: provider.id,
+      errorCode: "PROVIDER_ERROR",
+      retryable: false,
+    });
+  }
+  const hasLastFrame = [...(input.referenceUrls ?? []), ...(input.referencePaths ?? [])].some(
+    (ref) => LAST_FRAME_ROLES.includes(ref.role.toLowerCase()),
+  );
+  return hasLastFrame ? { warning: `Dropped last_frame. ${message}` } : {};
+}
+
+export function buildHttpVideoRequestPayload(
+  provider: HttpVideoProviderOptions,
   input: VideoGenJobInput,
   model: string,
 ): Record<string, unknown> {
@@ -520,13 +585,13 @@ export function buildHttpVideoRequestPayload(
     }
 
     const firstRef = findReference(input, FIRST_FRAME_ROLES);
-    const lastRef = findReference(input, LAST_FRAME_ROLES);
+    const { reference: lastRef } = resolveLastFrameReference(provider, input);
     const firstFrame =
       firstRef?.url ??
-      (firstRef?.path ? encodeLocalImageAsDataUrl(firstRef.path, stagingDir) : undefined);
+      (firstRef?.path ? encodeLocalImageAsDataUrl(firstRef.path, stagingDir, provider) : undefined);
     const lastFrame =
       lastRef?.url ??
-      (lastRef?.path ? encodeLocalImageAsDataUrl(lastRef.path, stagingDir) : undefined);
+      (lastRef?.path ? encodeLocalImageAsDataUrl(lastRef.path, stagingDir, provider) : undefined);
     if (firstFrame) {
       const firstFrameField = provider.firstFrameField ?? "input_reference";
       if (firstFrameField === "input_reference" || firstFrameField === "both") {
@@ -552,7 +617,7 @@ export function buildHttpVideoRequestPayload(
 }
 
 export function buildHttpVideoMultipartFormData(
-  provider: VideoProviderPlugin,
+  provider: HttpVideoProviderOptions,
   input: VideoGenJobInput,
   model: string,
 ): { formData: FormData; cleanup: () => void } {
@@ -606,7 +671,11 @@ export function buildHttpVideoMultipartFormData(
     const attachRef = (fieldNames: string[], ref: { url?: string; path?: string } | undefined) => {
       if (!ref) return;
       if (ref.path) {
-        const preparedPath = prepareLocalFramePath(ref.path, stagingDir);
+        const preparedPath = prepareLocalFramePath(
+          ref.path,
+          stagingDir,
+          shouldTranscodeWebp(provider, ref.path),
+        );
         const ext = path.extname(preparedPath).toLowerCase() || ".png";
         const mime = IMAGE_MIME_BY_EXT[ext] ?? "image/png";
         const bytes = fs.readFileSync(preparedPath);
@@ -619,14 +688,12 @@ export function buildHttpVideoMultipartFormData(
       }
     };
     const firstFrameField = provider.firstFrameField ?? "input_reference";
+    const { reference: lastRef } = resolveLastFrameReference(provider, input);
     attachRef(
       firstFrameField === "both" ? ["input_reference", "first_frame_image"] : [firstFrameField],
       findReference(input, FIRST_FRAME_ROLES),
     );
-    attachRef(
-      [provider.lastFrameField ?? "last_frame_image"],
-      findReference(input, LAST_FRAME_ROLES),
-    );
+    attachRef([provider.lastFrameField ?? "last_frame_image"], lastRef);
     return { formData, cleanup: () => cleanupFrameStagingDir(stagingDir) };
   } catch (err) {
     cleanupFrameStagingDir(stagingDir);
@@ -950,8 +1017,11 @@ export function createHttpApiVideoProviderModule(
       const endpointPath = provider.endpointPath?.trim() || "/videos";
       const submitUrl = resolveHttpApiEndpointUrl(baseUrl, endpointPath);
       const hasFirstFrame = Boolean(findReference(input, FIRST_FRAME_ROLES));
-      const hasLastFrame =
-        input.mode === "first_last" && Boolean(findReference(input, LAST_FRAME_ROLES));
+      const { reference: lastRef, warning: lastFrameWarning } = resolveLastFrameReference(
+        provider,
+        input,
+      );
+      const hasLastFrame = input.mode === "first_last" && Boolean(lastRef);
       const submitTimeoutMs =
         (provider.submitTimeoutSec ?? Math.min(provider.timeoutSec, 120)) * 1000;
       const queueTimeoutMs =
@@ -962,15 +1032,14 @@ export function createHttpApiVideoProviderModule(
       const createDownloadSignal = () => combineSignals(renderTimeoutMs, input.signal);
 
       let response: Response;
+      const headers = buildAuthHeaders(provider, apiKey);
       const multipart =
         provider.requestFormat === "multipart"
           ? buildHttpVideoMultipartFormData(provider, input, model)
           : undefined;
-      const headers = buildAuthHeaders(provider, apiKey);
+      const body =
+        multipart?.formData ?? JSON.stringify(buildHttpVideoRequestPayload(provider, input, model));
       try {
-        const body =
-          multipart?.formData ??
-          JSON.stringify(buildHttpVideoRequestPayload(provider, input, model));
         if (!multipart) headers["Content-Type"] = "application/json";
         for (let attempt = 0; ; attempt++) {
           submitSignal.throwIfAborted();
@@ -1046,6 +1115,7 @@ export function createHttpApiVideoProviderModule(
           model,
           status: "succeeded",
           outputPath: input.outputPath,
+          ...(lastFrameWarning ? { warnings: [lastFrameWarning] } : {}),
         };
       }
 
@@ -1058,9 +1128,14 @@ export function createHttpApiVideoProviderModule(
         hasLastFrame,
       );
       const firstFrameWarning = buildFirstFrameWarning(hasFirstFrame, hasLastFrame);
-      const anchorWarning = serverIgnoredFirstFrameInitial
-        ? { serverIgnoredFirstFrame: true, warnings: [firstFrameWarning] }
-        : {};
+      const submitWarnings = [
+        ...(lastFrameWarning ? [lastFrameWarning] : []),
+        ...(serverIgnoredFirstFrameInitial ? [firstFrameWarning] : []),
+      ];
+      const anchorWarning = {
+        ...(serverIgnoredFirstFrameInitial ? { serverIgnoredFirstFrame: true } : {}),
+        ...(submitWarnings.length ? { warnings: submitWarnings } : {}),
+      };
 
       if (!envMeta.jobId && !envMeta.b64Video && !envMeta.videoUrl) {
         throw new VideoGenExecutionError(
@@ -1203,14 +1278,18 @@ export function createHttpApiVideoProviderModule(
 
         if (polled.serverIgnoredFirstFrame) sawIgnoredFirstFrame = true;
         if (polled.status === "succeeded") {
-          const warnings = sawIgnoredFirstFrame
-            ? [...new Set([...(polled.warnings ?? []), firstFrameWarning])]
-            : polled.warnings;
+          const warnings = [
+            ...new Set([
+              ...submitWarnings,
+              ...(polled.warnings ?? []),
+              ...(sawIgnoredFirstFrame ? [firstFrameWarning] : []),
+            ]),
+          ];
           return {
             ...polled,
             model: polled.model ?? model,
             ...(sawIgnoredFirstFrame ? { serverIgnoredFirstFrame: true } : {}),
-            ...(warnings?.length ? { warnings } : {}),
+            ...(warnings.length ? { warnings } : {}),
           };
         }
         if (polled.status === "failed") {

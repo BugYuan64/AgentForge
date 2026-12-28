@@ -41,3 +41,5 @@ Author a self-contained, interactive Three.js WebGL2 viewer that renders a baked
 - Default `hudMode` to `"clean_gallery"`. Keep a minimal title crest, a compact bottom pill bar for camera presets, and subtle corner controls for info (`?`), hiding or restoring the HUD (`H`), fullscreen (`F`), and an optional comparison drawer toggle.
 - Keep mesh counts, triangle counts, engine details, and sampling telemetry inside the closed-by-default `?` info popover. Show persistent telemetry only when `hudMode === "debug_telemetry"` is explicitly requested.
 - Preserve all six `window.__SHOWCASE__` hooks (`ready`, `setPreset`, `getPresets`, `setTime`, `toggleComparison`, `getStats`). Keep existing stats fields and report renderer state (including MSAA, shadows, and tone mapping) and HUD state (including mode, visibility, and info panel state) from `getStats()`.
+- Hide `#loading-overlay` / `[data-loading-overlay]` or apply the showcase's `overlayHidden` state before setting `window.__SHOWCASE__.ready = true`.
+  Complete any fade-out first so the initial screenshots and canvas motion verification capture the loaded scene.

@@ -13,6 +13,7 @@ export const deterministicLocalExecutorPlugin: RoleExecutorPlugin = {
   supportsMultimodal: false,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
+  supportsShell: false,
 
   async executeDirect(req) {
     const payload = { deterministic: true, executorId: req.executorId };

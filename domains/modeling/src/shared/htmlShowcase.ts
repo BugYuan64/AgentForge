@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import { chromium, errors } from "playwright-core";
@@ -100,7 +101,10 @@ export interface VerifyHtmlWebglResult {
   presetScreenshots?: Record<string, string>;
   paritySheetPath?: string;
   hudAudit?: HtmlShowcaseHudAudit;
+  overlayHidden?: boolean;
+  overlayWaitMs?: number;
   motionDelta?: number;
+  motionSource?: "canvas" | "page";
   motionVerified: boolean;
   warnings: string[];
   blockingIssues: string[];
@@ -490,6 +494,25 @@ function composeParitySheet(imagePaths: string[], outputPath: string): void {
   }
 }
 
+function areShowcaseLoadingOverlaysHidden(): boolean {
+  const overlays = document.querySelectorAll(
+    "[data-loading-overlay], #loading-overlay, .loading-overlay",
+  );
+  return Array.from(overlays).every((overlay) => {
+    const style = getComputedStyle(overlay);
+    const rect = overlay.getBoundingClientRect();
+    return (
+      overlay.hasAttribute("hidden") ||
+      overlay.getAttribute("aria-hidden") === "true" ||
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      Number(style.opacity) <= 0.01 ||
+      rect.width === 0 ||
+      rect.height === 0
+    );
+  });
+}
+
 // Playwright serializes this function into the browser.
 function inspectShowcaseHud(expectedMode: ModelingHtmlHudMode): HtmlShowcaseHudAudit {
   type Rect = { left: number; top: number; right: number; bottom: number };
@@ -716,11 +739,16 @@ export async function verifyHtmlShowcaseWebgl(
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const screenshotPaths: string[] = [];
+  const canvasScreenshotPaths: string[] = [];
   const warnings: string[] = [];
+  let canvasScreenshotDir: string | undefined;
   let webglAvailable = false;
   let canvasWidth = 0;
   let canvasHeight = 0;
+  let overlayHidden: boolean;
+  let overlayWaitMs = 0;
   let motionDelta: number | undefined;
+  let motionSource: VerifyHtmlWebglResult["motionSource"];
   let motionVerified = false;
   let hudAudit: HtmlShowcaseHudAudit | undefined;
 
@@ -778,6 +806,21 @@ export async function verifyHtmlShowcaseWebgl(
       blockingIssues.push("Strict parity verification requires window.__SHOWCASE__ QA hooks.");
     }
 
+    overlayHidden = await page.evaluate(areShowcaseLoadingOverlaysHidden);
+    if (!overlayHidden) {
+      const waitStarted = performance.now();
+      try {
+        await page.waitForFunction(areShowcaseLoadingOverlaysHidden, undefined, {
+          timeout: Math.min(3_000, timeoutMs),
+        });
+        overlayHidden = true;
+      } catch (error) {
+        if (!(error instanceof errors.TimeoutError)) throw error;
+        warnings.push("Timed out waiting for showcase loading overlays to hide.");
+      }
+      overlayWaitMs = Math.round(performance.now() - waitStarted);
+    }
+
     const showcaseStats = hasShowcaseHook
       ? await page.evaluate(() => (window as ShowcaseWindow).__SHOWCASE__?.getStats?.() ?? null)
       : null;
@@ -812,6 +855,50 @@ export async function verifyHtmlShowcaseWebgl(
       );
       await page.screenshot({ path: shotPath, type: "png" });
       screenshotPaths.push(shotPath);
+      try {
+        const canvasSelector = await page.evaluate(() => {
+          const canvas = document.querySelector("canvas");
+          if (!canvas?.width || !canvas.height) return null;
+          if (
+            canvas.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false
+          ) {
+            return null;
+          }
+          const rect = canvas.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) return null;
+
+          let selector = "";
+          for (
+            let element: Element = canvas;
+            element.parentElement;
+            element = element.parentElement
+          ) {
+            const index = Array.from(element.parentElement.children).indexOf(element);
+            selector = ` > :nth-child(${index + 1})${selector}`;
+          }
+          return `:root${selector}`;
+        });
+        if (!canvasSelector) continue;
+
+        // Locator screenshots still include anything painted over the element.
+        const pixels = await page
+          .locator("canvas")
+          .first()
+          .screenshot({
+            type: "png",
+            timeout: Math.min(3_000, timeoutMs),
+            omitBackground: true,
+            style: `*, *::before, *::after { visibility: hidden !important; transition: none !important; }
+            :root, body, ${canvasSelector} { background: none !important; }
+            ${canvasSelector} { visibility: visible !important; }`,
+          });
+        canvasScreenshotDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "webgl-motion-"));
+        const canvasShotPath = path.join(canvasScreenshotDir, `${idx}.png`);
+        fs.writeFileSync(canvasShotPath, pixels);
+        canvasScreenshotPaths.push(canvasShotPath);
+      } catch {
+        // Compare the page screenshots if a canvas sample could not be captured.
+      }
     }
 
     const usedPresetNames = new Set<string>();
@@ -898,7 +985,9 @@ export async function verifyHtmlShowcaseWebgl(
     }
 
     if (screenshotPaths.length >= 2) {
-      motionDelta = computeFrameMeanDiff(screenshotPaths[0]!, screenshotPaths.at(-1)!);
+      motionSource = canvasScreenshotPaths.length === screenshotPaths.length ? "canvas" : "page";
+      const motionPaths = motionSource === "canvas" ? canvasScreenshotPaths : screenshotPaths;
+      motionDelta = computeFrameMeanDiff(motionPaths[0]!, motionPaths.at(-1)!);
       const minDelta = options.minMotionDelta ?? 0.35;
       motionVerified = motionDelta >= minDelta;
       if (options.requireMotionDelta === true && !motionVerified) {
@@ -914,6 +1003,10 @@ export async function verifyHtmlShowcaseWebgl(
   } finally {
     await browser?.close().catch(() => {});
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (canvasScreenshotDir) {
+      const tempDir = resolveContainedPlatformPath(os.tmpdir(), path.basename(canvasScreenshotDir));
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   }
 
   let paritySheetPath: string | undefined;
@@ -964,7 +1057,10 @@ export async function verifyHtmlShowcaseWebgl(
     ...(presetScreenshots.size ? { presetScreenshots: Object.fromEntries(presetScreenshots) } : {}),
     ...(paritySheetPath ? { paritySheetPath } : {}),
     ...(hudAudit ? { hudAudit } : {}),
+    overlayHidden,
+    overlayWaitMs,
     ...(motionDelta !== undefined ? { motionDelta } : {}),
+    ...(motionSource ? { motionSource } : {}),
     motionVerified,
     warnings,
     blockingIssues,

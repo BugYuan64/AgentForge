@@ -96,6 +96,7 @@ export interface DispatchPlatformDirectorOptions {
   repoRoot: string;
   dataRoot: string;
   projectId: string;
+  projectDir?: string;
   domain: PlatformExpertDomain;
   mode: DirectorMode;
   roleInstance?: string;
@@ -122,6 +123,9 @@ export interface DispatchPlatformDirectorOptions {
   /** Maximum number of fallback executor hops after primary fails (default 1). */
   maxFallbackHops?: number;
   dryRun?: boolean;
+  signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
   prepareWorkspace?: (
     ctx: RoleWorkspaceContext<DispatchPlatformDirectorOptions>,
   ) => Promise<void> | void;
@@ -625,6 +629,9 @@ async function runViaUnifiedExecutor(options: {
   model?: string;
   effort?: string;
   attachments: string[];
+  signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
 }): Promise<
   RoleAttemptExecutionResult & {
     timedOut?: boolean;
@@ -660,6 +667,9 @@ async function runViaUnifiedExecutor(options: {
     timeoutSec: options.timeoutSec,
     idleTimeoutSec: options.idleTimeoutSec,
     streamLogPath: options.streamLogPath,
+    signal: options.signal,
+    onSpawn: options.onSpawn,
+    onActivity: options.onActivity,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
   });
@@ -683,7 +693,11 @@ export async function dispatchPlatformDirector(
   const domain = PlatformExpertDomainSchema.parse(options.domain);
   const profile = (options.profileRegistry ?? defaultDirectorProfileRegistry).get(domain);
   const lock = options.slotLock ?? defaultExpertSlotLock;
-  const release = lock.acquire(options.projectId, "director");
+  const release = lock.acquire(options.projectId, "director", {
+    domain,
+    dataRoot: options.dataRoot,
+    ...(options.projectDir ? { projectDir: options.projectDir } : {}),
+  });
 
   try {
     const roleInstance =
@@ -994,7 +1008,13 @@ export async function dispatchPlatformDirector(
           ? profile.defaultMaxRepairAttempts(mode)
           : profile?.defaultMaxRepairAttempts) ??
         1,
-      async executeAttempt({ attempt, prompt, attachments }): Promise<RoleAttemptExecutionResult> {
+      signal: options.signal,
+      async executeAttempt({
+        attempt,
+        prompt,
+        attachments,
+        signal,
+      }): Promise<RoleAttemptExecutionResult> {
         priorDraft = undefined;
         if (attempt > 1) {
           const draftPath = resolveContainedPlatformPath(bundle.outputDir, targetFileName);
@@ -1133,6 +1153,9 @@ export async function dispatchPlatformDirector(
               model: attemptModel,
               effort: attemptEffort,
               attachments,
+              signal,
+              onSpawn: options.onSpawn,
+              onActivity: options.onActivity,
             });
           } finally {
             stopHeartbeat();
@@ -1173,6 +1196,7 @@ export async function dispatchPlatformDirector(
           attemptErrors.push(
             `${target.candidateId ?? target.executorId}: ${execRes.error ?? "failed"} (log: ${streamLogPath})`,
           );
+          if (signal?.aborted) break;
         }
         if (attemptErrors.length > 0) {
           return {

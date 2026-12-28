@@ -1,6 +1,7 @@
 ﻿import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { classifyReviewOutcome } from "../../../../platform/contracts/index.js";
 import { defaultBrainGatePort } from "../../../../platform/roles/index.js";
 import {
@@ -8,15 +9,69 @@ import {
   type ProjectState,
   type QcReport,
   type ReportArtifactRef,
-  type ReviewReportPackage,
   ReviewReportPackageSchema,
   type TripleReviewSheets,
   totalStoryboardFrames,
+  type VisualReviewReport,
 } from "../shared/contracts/index.js";
 import { sha256File, sha256String, shortId } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
 import { resolveContainedPath } from "../shared/paths.js";
+import { DiffusionJobStatusSchema } from "../video-diffusion/jobLedger.js";
 import { QcVerifier } from "./qc.js";
+
+const reportReviewScopeSchema = z.enum(["final", "clip", "keyframe", "legacy-unknown"]);
+const diffusionCountSchema = z.number().int().nonnegative();
+const diffusionStatusCountsSchema = z.object({
+  queued: diffusionCountSchema,
+  running: diffusionCountSchema,
+  completed: diffusionCountSchema,
+  failed: diffusionCountSchema,
+  cancelled: diffusionCountSchema,
+  needsReconcile: diffusionCountSchema,
+});
+const persistedReportSchema = ReviewReportPackageSchema.extend({
+  visualReviews: z
+    .array(
+      ReviewReportPackageSchema.shape.visualReviews.removeDefault().element.extend({
+        reviewScope: reportReviewScopeSchema.optional(),
+        current: z.boolean().optional(),
+      }),
+    )
+    .default([]),
+  diffusionSummary: ReviewReportPackageSchema.shape.diffusionSummary
+    .unwrap()
+    .extend({
+      byStatus: diffusionStatusCountsSchema.optional(),
+      completedCount: diffusionCountSchema.optional(),
+      queuedCount: diffusionCountSchema.optional(),
+      runningCount: diffusionCountSchema.optional(),
+      unterminatedJobs: diffusionCountSchema.optional(),
+    })
+    .optional(),
+});
+type ReviewReportPackage = z.infer<typeof persistedReportSchema>;
+type ReportReviewScope = z.infer<typeof reportReviewScopeSchema>;
+
+function getReviewScope(
+  review: VisualReviewReport,
+  provenance: NonNullable<ProjectState["roleProvenance"]>,
+): ReportReviewScope {
+  if (review.reviewScope) return review.reviewScope;
+  const entries = provenance.filter(
+    (entry) => entry.role === "visual_reviewer" && entry.runId === review.reviewId,
+  );
+  if (entries.some((entry) => entry.roleInstance === "video_keyframe_critic")) return "keyframe";
+  if (entries.some((entry) => entry.roleInstance === "video_clip_critic")) return "clip";
+  return entries.some(
+    (entry) =>
+      entry.roleInstance === "video_story_critic" ||
+      entry.roleInstance === "video_diffusion_critic" ||
+      (entry.authoredBy !== "platform_role" && entry.action === "qc_and_report(submit_review)"),
+  )
+    ? "final"
+    : "legacy-unknown";
+}
 
 const maxEvidenceBytes = 16 * 1024 * 1024;
 const reviewSheetSpecs = [
@@ -25,9 +80,21 @@ const reviewSheetSpecs = [
     name: "opening-strip-0-3s.png",
     label: "Opening strip (0–3s)",
   },
-  { key: "continuitySheetRelativePath", name: "continuity-sheet.png", label: "Continuity sheet" },
-  { key: "dropClimaxStripRelativePath", name: "drop-climax-strip.png", label: "Drop climax strip" },
-] as const satisfies ReadonlyArray<{ key: keyof TripleReviewSheets; name: string; label: string }>;
+  {
+    key: "continuitySheetRelativePath",
+    name: "continuity-sheet.png",
+    label: "Continuity sheet",
+  },
+  {
+    key: "dropClimaxStripRelativePath",
+    name: "drop-climax-strip.png",
+    label: "Drop climax strip",
+  },
+] as const satisfies ReadonlyArray<{
+  key: keyof TripleReviewSheets;
+  name: string;
+  label: string;
+}>;
 
 function hashArtifact(filename: string): { sha256: string; bytes: number } {
   if (fs.statSync(filename).size <= maxEvidenceBytes) return sha256File(filename);
@@ -235,7 +302,7 @@ function renderMarkdown(
   if (report.visualReviews.length === 0) lines.push("No visual reviews have been recorded.");
   for (const review of report.visualReviews) {
     lines.push(
-      `- Round ${review.round} by ${markdownText(review.reviewer)} · **${review.verdict}** · ${review.blockingCount} blocking issues · ${review.createdAt}`,
+      `- [${review.reviewScope ?? "legacy-unknown"}] [${review.current ? "current" : "historical"}] Round ${review.round} by ${markdownText(review.reviewer)} · **${review.verdict}** · ${review.blockingCount} blocking issues · ${review.createdAt}`,
       `  ${markdownText(review.summary)}`,
     );
   }
@@ -245,7 +312,7 @@ function renderMarkdown(
       "",
       "## Diffusion provenance",
       "",
-      `- Total jobs: ${d.totalJobs} · drafts: ${d.draftCount} (${d.approvedDrafts} approved) · finals: ${d.finalCount} · failed/cancelled: ${d.failedOrCancelled}`,
+      `- Total jobs: ${d.totalJobs} · draft jobs: ${d.draftCount} (${d.approvedDrafts} approved) · final jobs: ${d.finalCount} · completed: ${d.byStatus?.completed ?? 0} · queued: ${d.byStatus?.queued ?? 0} · running: ${d.byStatus?.running ?? 0} · failed: ${d.byStatus?.failed ?? 0} · cancelled: ${d.byStatus?.cancelled ?? 0} · needs reconcile: ${d.byStatus?.needsReconcile ?? 0}`,
     );
   }
   if (roleProvenance && roleProvenance.entries.length > 0) {
@@ -390,8 +457,23 @@ export class ReportBuilder {
     }
 
     const reviews = this.workspace.listVisualReviews(projectId);
-    const currentReviews = reviews
-      .filter((review) => review.contentHash === contentHash)
+    const finalSha256 = project.latestFinalRender?.sha256;
+    const reviewEntries = reviews.map((review) => {
+      const reviewScope = getReviewScope(review, roleProvenanceEntries);
+      return {
+        review,
+        reviewScope,
+        current:
+          review.contentHash === contentHash &&
+          (reviewScope !== "final" ||
+            !finalSha256 ||
+            !review.videoSha256 ||
+            review.videoSha256.toLowerCase() === finalSha256.toLowerCase()),
+      };
+    });
+    const currentReviews = reviewEntries
+      .filter(({ reviewScope, current }) => reviewScope === "final" && current)
+      .map(({ review }) => review)
       .sort(
         (a, b) =>
           b.round - a.round ||
@@ -414,11 +496,18 @@ export class ReportBuilder {
       const minAxisScore = Math.min(...axes);
       const meanScore =
         Math.round((axes.reduce((sum, score) => sum + score, 0) / axes.length) * 100) / 100;
-      aestheticScorecard = { ...scores, minAxisScore, meanScore, passedFloor: minAxisScore >= 6 };
+      aestheticScorecard = {
+        ...scores,
+        minAxisScore,
+        meanScore,
+        passedFloor: minAxisScore >= 6,
+      };
     }
     writeSnapshot("reviews.json", reviews);
-    const visualReviews = reviews.map((review) => ({
+    const visualReviews = reviewEntries.map(({ review, reviewScope, current }) => ({
       reviewId: review.reviewId,
+      reviewScope,
+      current,
       round: review.round,
       reviewer: review.reviewerExecutor,
       verdict: review.verdict,
@@ -428,7 +517,9 @@ export class ReportBuilder {
     }));
     if (reviews.length === 0) unverifiedItems.add("No visual review is recorded");
     else if (!latestReview) {
-      unverifiedItems.add("Recorded visual reviews apply to earlier project content");
+      unverifiedItems.add(
+        "No whole-film visual review matches the current project and final render",
+      );
     }
 
     const compiledSpecFile = resolveContainedPath(projectDir, "prompts/compiled-spec.json");
@@ -448,17 +539,40 @@ export class ReportBuilder {
       collectEvidence("diffusion-jobs.json", diffusionJobsFile);
       try {
         const parsedLedger = JSON.parse(fs.readFileSync(diffusionJobsFile, "utf8")) as {
-          jobs?: Array<{ stage?: string; status?: string; draftVerdict?: string }>;
+          jobs?: Array<{
+            stage?: string;
+            status?: string;
+            draftVerdict?: string;
+            needsReconcile?: boolean;
+          }>;
         };
         const jobs = Array.isArray(parsedLedger.jobs) ? parsedLedger.jobs : [];
+        const byStatus = {
+          queued: 0,
+          running: 0,
+          completed: 0,
+          failed: 0,
+          cancelled: 0,
+          needsReconcile: 0,
+        };
+        for (const job of jobs) {
+          const status = DiffusionJobStatusSchema.safeParse(job.status);
+          if (status.success) byStatus[status.data]++;
+          // Reconciliation is a flag and may overlap a generation status.
+          if (job.needsReconcile === true) byStatus.needsReconcile++;
+        }
         diffusionSummary = {
           totalJobs: jobs.length,
           draftCount: jobs.filter((j) => j.stage === "draft").length,
           finalCount: jobs.filter((j) => j.stage === "final").length,
           approvedDrafts: jobs.filter((j) => j.stage === "draft" && j.draftVerdict === "approved")
             .length,
-          failedOrCancelled: jobs.filter((j) => j.status === "failed" || j.status === "cancelled")
-            .length,
+          failedOrCancelled: byStatus.failed + byStatus.cancelled,
+          byStatus,
+          completedCount: byStatus.completed,
+          queuedCount: byStatus.queued,
+          runningCount: byStatus.running,
+          unterminatedJobs: byStatus.queued + byStatus.running,
         };
       } catch (error) {
         unverifiedItems.add(`Diffusion job ledger summary unavailable (${errorMessage(error)})`);
@@ -571,7 +685,7 @@ export class ReportBuilder {
     const reportJson = resolveContainedPath(reportDir, "report.json");
     fs.writeFileSync(
       reportJson,
-      `${JSON.stringify(ReviewReportPackageSchema.parse(report), null, 2)}\n`,
+      `${JSON.stringify(persistedReportSchema.parse(report), null, 2)}\n`,
     );
     if (this.workspace.computeLiveContentHash(projectId) !== contentHash) {
       throw new Error(`Project ${projectId} changed while building its review report`);
@@ -622,7 +736,7 @@ export class ReportBuilder {
       const json = fs.readFileSync(filename);
       if (sha256String(json) !== pointer.reportJsonSha256)
         throw new Error("report.json SHA256 mismatch");
-      report = ReviewReportPackageSchema.parse(JSON.parse(json.toString("utf8")));
+      report = persistedReportSchema.parse(JSON.parse(json.toString("utf8")));
       if (report.reportId !== reportId || report.projectId !== projectId) {
         throw new Error("Report identity does not match its project and latest pointer");
       }
@@ -636,14 +750,22 @@ export class ReportBuilder {
         if (actual.sha256 !== artifact.sha256)
           throw new Error(`SHA256 mismatch for ${artifact.relativePath}`);
       }
-      if (this.workspace.computeLiveContentHash(projectId) !== report.contentHash) {
+      const finalArtifact = report.artifacts.find((artifact) => artifact.name === "final.mp4");
+      const finalRenderChanged =
+        finalArtifact && finalArtifact.sha256 !== project.latestFinalRender?.sha256;
+      if (
+        finalRenderChanged ||
+        this.workspace.computeLiveContentHash(projectId) !== report.contentHash
+      ) {
         return {
           ...report,
           validForCurrentProject: false,
           effectiveState: "stale",
           ...(report.deliveryGateStatus ? { deliveryGateStatus: "stale" as const } : {}),
           ...(report.reviewOutcomeClass ? { reviewOutcomeClass: undefined } : {}),
-          staleOrTamperReason: "Project content changed since the report was generated",
+          staleOrTamperReason: finalRenderChanged
+            ? "Final render changed since the report was generated"
+            : "Project content changed since the report was generated",
         };
       }
       return report;

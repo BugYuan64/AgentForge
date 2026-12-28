@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { ModelingPromptSpec } from "../../../../platform/contracts/index.js";
-import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
+import {
+  platformShortId,
+  sha256CanonicalJson,
+  sha256FileStream,
+} from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
@@ -38,6 +42,7 @@ export const ModelingQcReportSchema = z.object({
   qcId: z.string().min(1),
   projectId: z.string().min(1),
   contentHash: z.string().min(1),
+  contentHashSource: z.enum(["caller", "computed"]).optional(),
   compiledSpecHash: z.string().optional(),
   lightingProvenance: ModelingLightingProvenanceSchema.optional(),
   state: z.enum(["passed", "failed"]),
@@ -449,6 +454,21 @@ export function runModelingQc(options: RunModelingQcOptions): ModelingQcReport {
     });
   }
 
+  if (compiled?.compiledSpecStatus && compiled.compiledSpecStatus !== "valid") {
+    checks.push({
+      id: "compiled_spec_integrity",
+      verdict: "warning",
+      blocking: false,
+      summary:
+        compiled.warnings?.join("; ") ||
+        `compiled-spec.json status: ${compiled.compiledSpecStatus}`,
+      details: {
+        compiledSpecStatus: compiled.compiledSpecStatus,
+        warnings: compiled.warnings ?? [],
+      },
+    });
+  }
+
   if (lightingProvenance) {
     const reviewLighting =
       purposeMode === "3d_scene_env" &&
@@ -466,11 +486,23 @@ export function runModelingQc(options: RunModelingQcOptions): ModelingQcReport {
   }
 
   const failedBlocking = checks.some((c) => c.blocking && c.verdict === "failed");
+  const callerContentHash = options.contentHash?.trim();
   const report = ModelingQcReportSchema.parse({
     schemaVersion: 1,
     qcId: platformShortId("mqc"),
     projectId: options.projectId,
-    contentHash: options.contentHash ?? "direct",
+    contentHash:
+      callerContentHash ||
+      sha256CanonicalJson({
+        schemaVersion: 1,
+        glbSha256,
+        compiledSpecHash,
+        blueprintSvgSha256,
+        contactSheetSha256,
+        videoSha256,
+        framePaths: existingFrames.map((p) => path.basename(p)),
+      }),
+    contentHashSource: callerContentHash ? "caller" : "computed",
     compiledSpecHash,
     lightingProvenance,
     state: failedBlocking ? "failed" : "passed",

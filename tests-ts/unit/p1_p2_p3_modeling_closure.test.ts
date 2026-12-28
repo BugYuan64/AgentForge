@@ -419,9 +419,10 @@ describe("Modeling Domain P1-P3 Closed-Loop Architecture", () => {
     );
     const loadedSpec = loadCompiledModelingSpec(projectDir);
     expect(formatBlenderExecutionGuidance(loadedSpec)).toContain("AgX");
+    // Caller-supplied checks take priority so they are not dropped by the 20-item cap.
     expect(extractVisualReviewerChecks(loadedSpec, ["Check grounding"])).toEqual([
-      "Check chamfer reflection",
       "Check grounding",
+      "Check chamfer reflection",
     ]);
 
     const f1 = path.join(projectDir, "renders", "f1.png");

@@ -16,6 +16,11 @@ import { readReferencePixels } from "./reference.js";
 
 const runFile = promisify(execFile);
 
+const ClipFrameDiffSchema = z.object({
+  timeSec: z.number().nonnegative(),
+  yavg: z.number().nonnegative(),
+});
+
 export const ClipTemporalMetricsSchema = z.object({
   freezeEvents: z.number().int().nonnegative(),
   frozenRatio: z.number().min(0).max(1),
@@ -28,6 +33,7 @@ export const ClipTemporalMetricsSchema = z.object({
   flickerScore: z.number().nonnegative(),
   jitterAlert: z.boolean(),
   flickerAlert: z.boolean(),
+  frameDiffs: z.array(ClipFrameDiffSchema).optional(),
 });
 export type ClipTemporalMetrics = z.infer<typeof ClipTemporalMetricsSchema>;
 
@@ -62,6 +68,8 @@ export const ClipVerifyReportSchema = z.object({
   blockingIssues: z.array(z.string()),
   warnings: z.array(z.string()),
   probe: ClipProbeSummarySchema,
+  audioMeanDb: z.number().finite().optional(),
+  audioMaxDb: z.number().finite().optional(),
   temporal: ClipTemporalMetricsSchema,
   anchorAlignment: z.array(ClipAnchorAlignmentSchema),
   firstFrameFidelityScore: z.number().min(0).max(1).optional(),
@@ -174,6 +182,39 @@ async function probeClipStrict(clipPath: string): Promise<ClipProbeSummary> {
   };
 }
 
+async function measureClipAudioVolume(
+  clipPath: string,
+): Promise<Pick<ClipVerifyReport, "audioMeanDb" | "audioMaxDb">> {
+  const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
+  const { stderr } = await runFile(
+    ffmpeg,
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-nostats",
+      "-loglevel",
+      "info",
+      "-xerror",
+      "-i",
+      clipPath,
+      "-map",
+      "0:a:0",
+      "-af",
+      "volumedetect",
+      "-f",
+      "null",
+      "-",
+    ],
+    { windowsHide: true, maxBuffer: 1024 * 1024, timeout: 10_000 },
+  );
+  const mean = Number(/mean_volume:\s*([-+\d.]+)\s*dB/.exec(stderr)?.[1]);
+  const max = Number(/max_volume:\s*([-+\d.]+)\s*dB/.exec(stderr)?.[1]);
+  return {
+    ...(Number.isFinite(mean) ? { audioMeanDb: mean } : {}),
+    ...(Number.isFinite(max) ? { audioMaxDb: max } : {}),
+  };
+}
+
 function compareImages(
   aPath: string,
   bPath: string,
@@ -275,11 +316,35 @@ function temporalFilterArgs(clipPath: string): string[] {
   ];
 }
 
+export function computeTemporalFlicker(diffs: readonly (number | undefined)[]) {
+  let diffCount = 0;
+  let diffSum = 0;
+  let pairCount = 0;
+  let secondOrderSum = 0;
+  let previous: number | undefined;
+  for (const value of diffs) {
+    if (value !== undefined) {
+      diffCount++;
+      diffSum += value;
+      if (previous !== undefined) {
+        pairCount++;
+        secondOrderSum += Math.abs(value - previous);
+      }
+    }
+    previous = value;
+  }
+  const meanFrameDiff = diffCount ? diffSum / diffCount : 0;
+  const flickerScore = pairCount ? secondOrderSum / pairCount : 0;
+  const strobeFlicker = diffCount >= 3 && meanFrameDiff >= 45;
+  return { meanFrameDiff, flickerScore, flickerAlert: flickerScore >= 6 || strobeFlicker };
+}
+
 function parseTemporalStderr(
   stderr: string,
   durationSec: number,
   fps: number,
   maxDiffSpikeThreshold?: number,
+  includeFrameDiffs?: boolean,
 ): ClipTemporalMetrics {
   let freezeEvents = 0;
   let totalFrozenSec = 0;
@@ -303,14 +368,14 @@ function parseTemporalStderr(
     if (scdMatch) {
       sceneChangeTimestamps.push(Number(Number(scdMatch[1]).toFixed(3)));
     }
-    const ptsMatch = line.match(/pts_time:\s*([0-9.]+)/);
+    const ptsMatch = line.match(/pts_time:\s*([\d.eE+-]+)/);
     if (ptsMatch) {
       currentPtsTime = Number(ptsMatch[1]);
     }
     const yavgMatch = line.match(/lavfi\.signalstats\.YAVG=([0-9.]+)/);
     if (yavgMatch) {
       frameDiffs.push({
-        timeSec: Number(currentPtsTime.toFixed(3)),
+        timeSec: Math.max(0, currentPtsTime),
         yavg: Number(yavgMatch[1]),
       });
     }
@@ -321,25 +386,20 @@ function parseTemporalStderr(
 
   const safeFps = fps > 0 ? fps : 24;
   const diffs = frameDiffs.map((d) => d.yavg);
-  const meanFrameDiff =
-    diffs.length > 0 ? diffs.reduce((sum, val) => sum + val, 0) / diffs.length : 0;
-  const maxFrameDiff = diffs.length > 0 ? Math.max(...diffs) : 0;
+  const { meanFrameDiff, flickerScore, flickerAlert } = computeTemporalFlicker(diffs);
+  const maxFrameDiff = diffs.reduce((max, value) => Math.max(max, value), 0);
   const spikeThreshold = maxDiffSpikeThreshold ?? Math.max(12, meanFrameDiff * 3 + 6);
   const diffSpikeTimestamps = frameDiffs
     .filter((entry) => entry.yavg > spikeThreshold)
-    .map((entry, idx) => (entry.timeSec > 0 ? entry.timeSec : Number((idx / safeFps).toFixed(3))));
+    .map((entry, idx) => {
+      const timeSec = Number(entry.timeSec.toFixed(3));
+      return timeSec > 0 ? timeSec : Number((idx / safeFps).toFixed(3));
+    });
 
-  let secondOrderSum = 0;
-  for (let i = 1; i < diffs.length; i++) {
-    secondOrderSum += Math.abs(diffs[i]! - diffs[i - 1]!);
-  }
-  const flickerScore = diffs.length > 1 ? secondOrderSum / (diffs.length - 1) : 0;
   const frozenRatio = durationSec > 0 ? Math.min(1, totalFrozenSec / durationSec) : 0;
   const sceneChangeCount = sceneChangeTimestamps.length;
   const diffSpikeCount = diffSpikeTimestamps.length;
   const jitterAlert = sceneChangeCount > 0 || diffSpikeCount >= 2 || maxFrameDiff >= 38;
-  const strobeFlicker = diffs.length >= 3 && meanFrameDiff >= 45;
-  const flickerAlert = flickerScore >= 6 || strobeFlicker;
 
   return {
     freezeEvents,
@@ -353,6 +413,7 @@ function parseTemporalStderr(
     flickerScore: Number(flickerScore.toFixed(3)),
     jitterAlert,
     flickerAlert,
+    ...(includeFrameDiffs ? { frameDiffs } : {}),
   };
 }
 
@@ -361,13 +422,20 @@ export async function analyzeTemporalMetrics(
   durationSec: number,
   fps: number,
   maxDiffSpikeThreshold?: number,
+  options?: { includeFrameDiffs?: boolean },
 ): Promise<ClipTemporalMetrics> {
   const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
   const { stderr } = await runFile(ffmpeg, temporalFilterArgs(clipPath), {
     windowsHide: true,
     maxBuffer: 16 * 1024 * 1024,
   });
-  return parseTemporalStderr(stderr, durationSec, fps, maxDiffSpikeThreshold);
+  return parseTemporalStderr(
+    stderr,
+    durationSec,
+    fps,
+    maxDiffSpikeThreshold,
+    options?.includeFrameDiffs,
+  );
 }
 
 export function analyzeTemporalMetricsSync(
@@ -375,6 +443,7 @@ export function analyzeTemporalMetricsSync(
   durationSec: number,
   fps: number,
   maxDiffSpikeThreshold?: number,
+  options?: { includeFrameDiffs?: boolean },
 ): ClipTemporalMetrics {
   const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
   const result = spawnSync(ffmpeg, temporalFilterArgs(clipPath), {
@@ -388,7 +457,13 @@ export function analyzeTemporalMetricsSync(
       `FFmpeg temporal analysis failed (exit ${result.status}): ${(result.stderr ?? "").slice(0, 300)}`,
     );
   }
-  return parseTemporalStderr(result.stderr ?? "", durationSec, fps, maxDiffSpikeThreshold);
+  return parseTemporalStderr(
+    result.stderr ?? "",
+    durationSec,
+    fps,
+    maxDiffSpikeThreshold,
+    options?.includeFrameDiffs,
+  );
 }
 
 export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerifyReport> {
@@ -423,6 +498,14 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
   }
   if (input.requireAudio && !probe.hasAudio) {
     blockingIssues.push("Clip is missing required audio stream.");
+  }
+  let audioVolume: Awaited<ReturnType<typeof measureClipAudioVolume>> = {};
+  if (probe.hasAudio) {
+    try {
+      audioVolume = await measureClipAudioVolume(clipPath);
+    } catch {
+      warnings.push("Native audio loudness diagnostics unavailable.");
+    }
   }
 
   const temporal = await analyzeTemporalMetrics(
@@ -491,7 +574,6 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
     return Number((0.55 * clampedLuma + 0.3 * m.histogramSimilarity + 0.15 * rgbPart).toFixed(4));
   };
 
-  let firstFrameFidelityScore: number | undefined;
   let anchorDropped = false;
   try {
     if (input.firstFrameRefPath) {
@@ -499,7 +581,6 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
       const firstPng = await getFrame(0);
       const metrics = compareImages(refPath, firstPng);
       const fidelityScore = computeFidelityScore(metrics);
-      firstFrameFidelityScore = fidelityScore;
       const colorAligned =
         metrics.histogramSimilarity >= minAnchor && metrics.meanRgbDiff <= maxAnchorRgbDiff;
       const structuralDropped = metrics.lumaCorrelation < 0.35 || fidelityScore < 0.58;
@@ -615,12 +696,16 @@ export async function verifyClipFile(input: VerifyClipInput): Promise<ClipVerify
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  const firstFrameFidelityScore = anchorAlignment.find(
+    ({ role }) => role === "first_frame",
+  )?.fidelityScore;
   return ClipVerifyReportSchema.parse({
     clipPath,
     passed: blockingIssues.length === 0,
     blockingIssues,
     warnings: [...new Set(warnings)],
     probe,
+    ...audioVolume,
     temporal,
     anchorAlignment,
     ...(midClipDriftMaxDist !== undefined ? { midClipDriftMaxDist } : {}),

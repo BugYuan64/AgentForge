@@ -26,7 +26,7 @@ import {
 import { sha256File, sha256String, shortId } from "../shared/hash.js";
 import { normalizeSafeRelativePath, resolveContainedPath } from "../shared/paths.js";
 import { getAllowedCustomShotImports } from "../shared/pluginRegistry.js";
-import { RevisionConflictError, VideoWorkspace } from "../shared/workspace.js";
+import { RevisionConflictError, VideoWorkspace, withProjectDirLock } from "../shared/workspace.js";
 import { validateCustomShotSource, writeCustomShot } from "./customShotSandbox.js";
 
 const propsSchema = z.record(z.string(), z.unknown());
@@ -122,19 +122,30 @@ export function importImmutableVideoAsset(
   workspaceId: string,
   options: z.infer<typeof assetImportSchema>,
 ) {
-  const project = workspace.loadProject(workspaceId);
-  const { asset, buffer, reused } = prepareImmutableVideoAsset(
-    workspace,
-    project,
-    assetImportSchema.parse(options),
-  );
-  return reused
-    ? { project, asset }
-    : workspace.writeAssetBuffer(workspaceId, buffer, {
-        id: asset.id,
-        kind: asset.kind,
-        filename: asset.relativePath.slice("assets/".length),
-      });
+  const { projectDir } = workspace.getProjectPaths(workspaceId);
+  return withProjectDirLock(projectDir, () => {
+    const project = workspace.loadProject(workspaceId);
+    const { asset, buffer, reused } = prepareImmutableVideoAsset(
+      workspace,
+      project,
+      assetImportSchema.parse(options),
+    );
+    if (reused) return { project, asset };
+
+    const target = resolveContainedPath(projectDir, asset.relativePath);
+    const previous = fs.existsSync(target) ? fs.readFileSync(target) : undefined;
+    atomicWritePlatformFile(projectDir, target, buffer);
+    try {
+      return {
+        project: workspace.saveProject({ ...project, assets: [...project.assets, asset] }, true),
+        asset,
+      };
+    } catch (error) {
+      if (previous) atomicWritePlatformFile(projectDir, target, previous);
+      else fs.rmSync(target, { force: true });
+      throw error;
+    }
+  });
 }
 
 export function videoProjectOptions(

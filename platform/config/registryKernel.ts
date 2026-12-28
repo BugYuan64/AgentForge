@@ -1342,6 +1342,31 @@ export interface LoadedRootRegistry {
   effectiveWritePath: string;
 }
 
+export interface RegistryViewMetadata {
+  sourceSchemaVersion: number;
+  viewSchemaVersion: number;
+  sourceMode:
+    | "unified_v5"
+    | "domain_v1"
+    | "legacy_v2"
+    | "legacy_v3"
+    | "legacy_v4"
+    | "default_built";
+}
+
+type RegistryDocument =
+  | PluginRegistryConfig
+  | UnifiedResourceRegistryFile
+  | DomainPluginRegistryFile;
+
+function registrySourceMode(
+  schemaVersion: RegistryDocument["schemaVersion"],
+): RegistryViewMetadata["sourceMode"] {
+  if (schemaVersion === 5) return "unified_v5";
+  if (schemaVersion === 1) return "domain_v1";
+  return `legacy_v${schemaVersion}`;
+}
+
 export function loadRootPluginRegistry(
   repoRoot: string,
   options: ValidateRegistryKernelOptions & {
@@ -1351,7 +1376,7 @@ export function loadRootPluginRegistry(
     hydrateContext?: boolean;
     context?: PlatformConfigContext;
   } = {},
-): LoadedRootRegistry {
+): LoadedRootRegistry & RegistryViewMetadata {
   loadProjectEnv(repoRoot);
   const filename = resolveRootPluginConfigPath(repoRoot, options.configPath);
   const localOverridePath = resolveLocalOverridePath(filename);
@@ -1363,11 +1388,15 @@ export function loadRootPluginRegistry(
     throw new PluginRegistryError(`Root plugin registry file not found: '${filename}'.`);
   }
   let config: PluginRegistryConfig;
+  let sourceSchemaVersion: PluginRegistryConfig["schemaVersion"] | 5;
   try {
     const baseRaw: unknown = exists
       ? JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, ""))
       : options.defaultConfig!(repoRoot);
     config = validatePluginRegistryConfig(baseRaw, options);
+    sourceSchemaVersion = isV5RegistryDocument(baseRaw)
+      ? 5
+      : ((baseRaw as { schemaVersion?: PluginRegistryConfig["schemaVersion"] }).schemaVersion ?? 3);
     const raw =
       !exists &&
       filename === resolveRootPluginConfigPath(repoRoot) &&
@@ -1428,6 +1457,9 @@ export function loadRootPluginRegistry(
   }
   return {
     config,
+    sourceSchemaVersion,
+    viewSchemaVersion: config.schemaVersion,
+    sourceMode: exists ? registrySourceMode(sourceSchemaVersion) : "default_built",
     configPath: filename,
     localOverridePath,
     hasLocalOverride,
@@ -1694,6 +1726,73 @@ const CATEGORY_TAG_TO_POOL_KEY: Record<string, string> = {
   [RESOURCE_CATEGORY_TAGS.code_engine]: "engines",
 };
 
+/** Summarizes the Layer-2 resources visible to a domain. Pass the loader result to retain source metadata. */
+export function summarizeRegistryForDomain(
+  registry:
+    | RegistryDocument
+    | (LoadedRootRegistry & Partial<RegistryViewMetadata>)
+    | DomainSliceLoadResult,
+  domain: PluginDomainId,
+  subscribedIds?: Iterable<string>,
+) {
+  const config = "config" in registry ? registry.config : registry;
+  const source =
+    "registryView" in registry
+      ? registry.registryView
+      : "sourceSchemaVersion" in registry
+        ? registry
+        : undefined;
+
+  const ids = subscribedIds === undefined ? undefined : new Set(subscribedIds);
+  const resources: Array<{ id: string; enabled: boolean; pool: string }> = [];
+  if (config.schemaVersion === 1) {
+    if (config.domain === domain) {
+      for (const [pool, items] of Object.entries({
+        ...config.pools,
+        assetPacks: config.assetPacks,
+      })) {
+        for (const { id, enabled } of items) {
+          if (!ids || ids.has(id)) resources.push({ id, enabled, pool });
+        }
+      }
+    }
+  } else {
+    const unified = config.schemaVersion === 5 ? config : pluginRegistryToUnifiedResources(config);
+    const subscription = defaultDomainSubscriptionRegistry.get(domain);
+    const selected =
+      ids ??
+      (subscription
+        ? new Set(
+            defaultResourcePluginRegistry
+              .resolveDomainResources(unified.resources, subscription)
+              .map(({ entry }) => entry.id),
+          )
+        : undefined);
+    for (const entry of unified.resources) {
+      const tags = defaultResourcePluginRegistry.resolveEffectiveTags(entry);
+      const pool = tags.includes(RESOURCE_CATEGORY_TAGS.asset_pack)
+        ? "assetPacks"
+        : (tags.map((tag) => CATEGORY_TAG_TO_POOL_KEY[tag]).find(Boolean) ?? "resources");
+      const visible = selected
+        ? selected.has(entry.id)
+        : pool === "assetPacks"
+          ? tags.includes(`domain:${domain}`) || tags.includes("domain:shared")
+          : DOMAIN_POOL_SLICES[domain].includes(pool);
+      if (visible) resources.push({ id: entry.id, enabled: entry.enabled, pool });
+    }
+  }
+
+  return {
+    domain,
+    sourceSchemaVersion: source?.sourceSchemaVersion ?? config.schemaVersion,
+    viewSchemaVersion: config.schemaVersion,
+    sourceMode: source?.sourceMode ?? registrySourceMode(config.schemaVersion),
+    resources,
+    resourceCount: resources.length,
+    enabledResourceCount: resources.filter(({ enabled }) => enabled).length,
+  };
+}
+
 function ownedPoolKeysForDomain(domain: PluginDomainId): string[] {
   const subscription = defaultDomainSubscriptionRegistry.get(domain);
   if (!subscription) {
@@ -1824,6 +1923,7 @@ export interface DomainSliceLoadResult {
   hasLocalOverride: boolean;
   rootConfig?: PluginRegistryConfig;
   subscribedResources?: ResolvedResourceEntry[];
+  registryView?: RegistryViewMetadata;
 }
 
 /**
@@ -1839,7 +1939,7 @@ export function loadDomainSliceRegistry(options: {
   fallbackDomainConfigPath?: string;
   hydrateContext?: boolean;
   context?: PlatformConfigContext;
-}): DomainSliceLoadResult {
+}): DomainSliceLoadResult & { registryView: RegistryViewMetadata } {
   const rootPath = resolveRootPluginConfigPath(options.repoRoot, options.rootConfigPath);
   if (fs.existsSync(rootPath)) {
     const loaded = loadRootPluginRegistry(options.repoRoot, {
@@ -1854,9 +1954,15 @@ export function loadDomainSliceRegistry(options: {
           subscription,
         )
       : undefined;
+    const config = projectDomainSliceFromRoot(loaded.config, options.domain);
     return {
-      config: projectDomainSliceFromRoot(loaded.config, options.domain),
+      config,
       sourceMode: "root_single_source",
+      registryView: {
+        sourceSchemaVersion: loaded.sourceSchemaVersion,
+        viewSchemaVersion: config.schemaVersion,
+        sourceMode: loaded.sourceMode,
+      },
       configPath: loaded.configPath,
       localOverridePath: loaded.localOverridePath,
       hasLocalOverride: loaded.hasLocalOverride,
@@ -1876,6 +1982,11 @@ export function loadDomainSliceRegistry(options: {
   return {
     ...standalone,
     sourceMode: "standalone_domain_fallback",
+    registryView: {
+      sourceSchemaVersion: standalone.config.schemaVersion,
+      viewSchemaVersion: standalone.config.schemaVersion,
+      sourceMode: "domain_v1",
+    },
   };
 }
 

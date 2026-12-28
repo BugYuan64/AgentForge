@@ -465,8 +465,7 @@
         "protocolVersion": "videocreator.video.v1",
         "modes": [
           "t2v",
-          "i2v",
-          "first_last"
+          "i2v"
         ],
         "supportedResolutions": [
           "480p",
@@ -515,7 +514,6 @@
         "category:video_provider",
         "capability:t2v",
         "capability:i2v",
-        "capability:first_last",
         "domain:video",
         "transport:http_api",
         "governance:opt_in_disabled"
@@ -533,8 +531,7 @@
         "protocolVersion": "videocreator.video.v1",
         "modes": [
           "t2v",
-          "i2v",
-          "first_last"
+          "i2v"
         ],
         "supportedResolutions": [
           "480p",

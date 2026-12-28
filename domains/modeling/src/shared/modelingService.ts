@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { getActiveToolConfig } from "../../../../platform/config/runtimeContext.js";
 import {
+  type NormalizedVisualReviewerChecksResult,
+  normalizeVisualReviewerChecksDetailed,
   type PlatformFindingResolution,
   PlatformModelingScorecardSchema,
   type PlatformOpenFinding,
@@ -41,7 +43,7 @@ import { computeModelingCacheKey, ModelingJobLedger } from "./jobLedger.js";
 import { writeDerivedModelingAsset } from "./meshEdit.js";
 import { ensureModelingIdeationRulesRegistered } from "./modelingAdvisories.js";
 import type { ModelingFrameMetrics } from "./previewInspect.js";
-import { extractVisualReviewerChecks, loadCompiledModelingSpec } from "./promptBridge.js";
+import { extractVisualReviewerChecksDetailed, loadCompiledModelingSpec } from "./promptBridge.js";
 import { MODELING_QC_LATEST_REL, type ModelingQcReport } from "./qc.js";
 
 export const MODELING_REVIEW_HISTORY_REL = "qc/reviews/history.json" as const;
@@ -973,7 +975,11 @@ interface ModelingVisualReviewOptions {
   executorId?: string;
   model?: string;
   effort?: string;
+  runId?: string;
   dryRun?: boolean;
+  signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
 }
 
 function loadLatestModelingQc(projectDir?: string): Partial<ModelingQcReport> | undefined {
@@ -1003,12 +1009,15 @@ function modelingReviewPolicyContext(
         : hudCheck?.verdict === "passed"
           ? true
           : undefined;
+  const verifiedReferenceImagePaths = (referenceImagePaths ?? [])
+    .map((file) => path.resolve(file))
+    .filter((file) => isNonemptyFile(file));
   return {
     purposeMode: compiled?.spec?.purposeMode,
     targetDelivery: compiled?.spec?.targetDelivery,
     hudMode: compiled?.spec?.htmlShowcaseSpec?.hudMode,
-    hasVerifiedReferenceImages:
-      referenceImagePaths?.some((file) => isNonemptyFile(path.resolve(file))) ?? false,
+    hasVerifiedReferenceImages: verifiedReferenceImagePaths.length > 0,
+    ...(verifiedReferenceImagePaths.length > 0 ? { verifiedReferenceImagePaths } : {}),
     openFindings,
     hudCleanGalleryPassed: hudCleanGalleryPassed ?? overrides?.hudCleanGalleryPassed,
     qcPassed:
@@ -1059,147 +1068,229 @@ export async function dispatchModelingVisualReview(options: ModelingVisualReview
 
 async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
   bootstrapModelingDomain();
-  const qc = loadLatestModelingQc(options.projectDir);
-  if (options.qcPassed === true && qc?.state && qc.state !== "passed") {
-    throw new Error("Cannot override failed persisted modeling QC with caller qcPassed=true.");
-  }
-  const compiled = loadCompiledModelingSpec(options.compiledSpecPath ?? options.projectDir);
-  const styleFidelityChecks = extractVisualReviewerChecks(compiled, options.styleFidelityChecks);
-  const history = options.projectDir ? loadModelingReviewHistory(options.projectDir) : [];
-  const effectiveRound = options.round ?? history.length + 1;
-  const openFindings = extractOpenFindingsFromReviewHistory(history, options.previousIssues);
-  const previousIssues = new Set([
-    ...(options.previousIssues ?? []),
-    ...openFindings
-      .filter((finding) => finding.severity === "blocking")
-      .map((finding) => finding.message),
-  ]);
-  const evidenceInput = {
-    domain: "modeling",
-    projectId: options.projectId,
-    evidenceImages: options.framePaths.map((p) => ({
-      path: p,
-      kind: options.frameKinds?.[p] ?? "turnaround",
-    })),
-    referenceImagePaths: options.referenceImagePaths,
-    round: effectiveRound,
-    previousIssues: [...previousIssues].slice(0, 24),
-    machineChecksSummary: options.renderLogs,
-    qcPassed: options.qcPassed,
-    styleFidelityChecks,
-    ...(options.evidenceOverrides ?? {}),
-  };
-  const evidence = PlatformVisualEvidenceBundleSchema.parse({
-    ...evidenceInput,
-    openFindings,
-    machineChecksSummary: modelingReviewMachineChecksSummary(
-      qc,
-      typeof evidenceInput.machineChecksSummary === "string"
-        ? evidenceInput.machineChecksSummary
-        : options.renderLogs,
-    ),
-    previousIssues: Array.isArray(evidenceInput.previousIssues)
-      ? evidenceInput.previousIssues.map((issue: unknown) =>
-          typeof issue === "string" ? issue.slice(0, 600).replace(/[\uD800-\uDBFF]$/u, "") : issue,
-        )
-      : evidenceInput.previousIssues,
-  });
-  const policyCtx = modelingReviewPolicyContext(
-    compiled,
-    openFindings,
-    evidence.referenceImagePaths,
-    qc,
-    evidence,
-  );
-  evidence.qcPassed = policyCtx.qcPassed;
-  const reviewContextFiles: Record<
-    string,
-    { kind: "inline"; content: string } | { kind: "copy"; sourcePath: string }
-  > = {
-    "modeling-review-context.json": {
-      kind: "inline",
-      content: `${JSON.stringify(
-        {
-          projectId: options.projectId,
-          round: effectiveRound,
-          ...policyCtx,
-          styleFidelityChecks,
-          previousIssues: evidence.previousIssues,
-        },
-        null,
-        2,
-      )}\n`,
-    },
-  };
-  if (compiled) {
-    reviewContextFiles["compiled-modeling-spec.json"] = { kind: "copy", sourcePath: compiled.path };
-  }
-  const result = await defaultVisualReviewerRolePort.review({
-    repoRoot: options.repoRoot,
-    dataRoot: options.dataRoot,
-    configPath: options.configPath,
-    evidence,
-    contextFiles: reviewContextFiles,
-    brief: options.brief,
-    skills: options.skills,
-    styleSkills: options.styleSkills,
-    autoMatchStyles: options.autoMatchStyles,
-    skillSearchRoots: [
-      "host/skills",
-      "domains/modeling/skills/domain",
-      "domains/modeling/skills/styles",
-    ],
-    executorId: options.executorId,
-    model: options.model,
-    effort: options.effort,
-    dryRun: options.dryRun,
-    requireQcPass: options.requireQcPass ?? true,
-  });
-  if (result.mode !== "executed" || !result.report) return result;
-  if (options.projectDir) {
-    const reviews = loadModelingReviewHistory(options.projectDir);
-    const latestFindings = extractOpenFindingsFromReviewHistory(reviews, options.previousIssues);
-    const report = evaluateModelingApprovalPolicy(result.report, {
-      ...policyCtx,
-      openFindings: latestFindings,
-    });
-    const { reviewId, round, verdict, summary, createdAt } = report;
-    const entry = {
-      reviewId,
-      round,
-      verdict,
-      summary,
-      createdAt,
-      report,
-      openFindings: latestFindings,
-    };
-    writeModelingProjectJson(options.projectDir, MODELING_REVIEW_HISTORY_REL, {
-      schemaVersion: 1,
-      reviews: [...reviews.filter((review) => review.reviewId !== reviewId), entry],
-    });
-    writeModelingProjectJson(options.projectDir, "qc/reviews/latest.json", entry);
-    updateModelingProjectState(options.projectDir, {
+  try {
+    const qc = loadLatestModelingQc(options.projectDir);
+    if (options.qcPassed === true && qc?.state && qc.state !== "passed") {
+      throw new Error("Cannot override failed persisted modeling QC with caller qcPassed=true.");
+    }
+    const compiled = loadCompiledModelingSpec(options.compiledSpecPath ?? options.projectDir);
+    const extractedChecks = extractVisualReviewerChecksDetailed(
+      compiled,
+      options.styleFidelityChecks,
+    );
+    const history = options.projectDir ? loadModelingReviewHistory(options.projectDir) : [];
+    const effectiveRound = options.round ?? history.length + 1;
+    const openFindings = extractOpenFindingsFromReviewHistory(history, options.previousIssues);
+    const previousIssues = new Set([
+      ...(options.previousIssues ?? []),
+      ...openFindings
+        .filter((finding) => finding.severity === "blocking")
+        .map((finding) => finding.message),
+    ]);
+    const evidenceInput = {
+      domain: "modeling",
       projectId: options.projectId,
-      latestReviewId: reviewId,
-      latestReviewRound: round,
-      latestReviewVerdict: verdict,
+      evidenceImages: options.framePaths.map((p) => ({
+        path: p,
+        kind: options.frameKinds?.[p] ?? "turnaround",
+      })),
+      referenceImagePaths: options.referenceImagePaths,
+      round: effectiveRound,
+      previousIssues: [...previousIssues].slice(0, 24),
+      machineChecksSummary: options.renderLogs,
+      qcPassed: options.qcPassed,
+      styleFidelityChecks: extractedChecks.checks,
+      ...(options.evidenceOverrides ?? {}),
+    };
+    const inputChecks = evidenceInput.styleFidelityChecks;
+    let normalizedChecks: NormalizedVisualReviewerChecksResult | undefined;
+    if (inputChecks === extractedChecks.checks) {
+      normalizedChecks = extractedChecks;
+    } else if (
+      Array.isArray(inputChecks) &&
+      inputChecks.every((check) => typeof check === "string")
+    ) {
+      normalizedChecks = normalizeVisualReviewerChecksDetailed(inputChecks);
+    }
+    const evidence = PlatformVisualEvidenceBundleSchema.parse({
+      ...evidenceInput,
+      styleFidelityChecks: normalizedChecks?.checks ?? inputChecks,
+      openFindings,
+      machineChecksSummary: modelingReviewMachineChecksSummary(
+        qc,
+        typeof evidenceInput.machineChecksSummary === "string"
+          ? evidenceInput.machineChecksSummary
+          : options.renderLogs,
+      ),
+      previousIssues: Array.isArray(evidenceInput.previousIssues)
+        ? evidenceInput.previousIssues.map((issue: unknown) =>
+            typeof issue === "string"
+              ? issue.slice(0, 600).replace(/[\uD800-\uDBFF]$/u, "")
+              : issue,
+          )
+        : evidenceInput.previousIssues,
     });
-    const roleProvenance = defaultBrainGatePort.evaluateRoleDispatchGate({
-      role: "visual_reviewer",
-      roleInstance: result.roleInstance ?? "modeling_lookdev_critic",
-      action: "inspect_glb(visual_review)",
-      roleEnabled: true,
-      readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
-      usedPlatformRole: true,
-      outcome: "succeeded",
-      executorId: result.selectedExecutorId,
-      model: result.effectiveModel,
-      runId: path.basename(result.isolatedWorkDir),
-    }).provenance;
-    recordModelingRoleProvenance(options.projectDir, roleProvenance);
-    return { ...result, report, roleProvenance };
+    const policyCtx = modelingReviewPolicyContext(
+      compiled,
+      openFindings,
+      evidence.referenceImagePaths,
+      qc,
+      evidence,
+    );
+    evidence.qcPassed = policyCtx.qcPassed;
+    const reviewContextFiles: Record<
+      string,
+      { kind: "inline"; content: string } | { kind: "copy"; sourcePath: string }
+    > = {
+      "modeling-review-context.json": {
+        kind: "inline",
+        content: `${JSON.stringify(
+          {
+            projectId: options.projectId,
+            round: effectiveRound,
+            ...policyCtx,
+            styleFidelityChecks: evidence.styleFidelityChecks,
+            ...(normalizedChecks &&
+            (normalizedChecks.droppedCount > 0 || normalizedChecks.truncatedCount > 0)
+              ? {
+                  styleFidelityChecksMeta: {
+                    count: normalizedChecks.checks.length,
+                    droppedCount: normalizedChecks.droppedCount,
+                    truncatedCount: normalizedChecks.truncatedCount,
+                  },
+                }
+              : {}),
+            previousIssues: evidence.previousIssues,
+          },
+          null,
+          2,
+        )}\n`,
+      },
+    };
+    if (compiled) {
+      reviewContextFiles["compiled-modeling-spec.json"] = {
+        kind: "copy",
+        sourcePath: compiled.path,
+      };
+    }
+    const result = await defaultVisualReviewerRolePort.review({
+      repoRoot: options.repoRoot,
+      dataRoot: options.dataRoot,
+      configPath: options.configPath,
+      evidence,
+      contextFiles: reviewContextFiles,
+      brief: options.brief,
+      skills: options.skills,
+      styleSkills: options.styleSkills,
+      autoMatchStyles: options.autoMatchStyles,
+      skillSearchRoots: [
+        "host/skills",
+        "domains/modeling/skills/domain",
+        "domains/modeling/skills/styles",
+      ],
+      executorId: options.executorId,
+      model: options.model,
+      effort: options.effort,
+      dryRun: options.dryRun,
+      requireQcPass: options.requireQcPass ?? true,
+      signal: options.signal,
+      onSpawn: options.onSpawn,
+      onActivity: options.onActivity,
+    });
+    if (result.mode !== "executed") return result;
+    if (!result.report) {
+      if (options.projectDir) {
+        recordModelingRoleProvenance(
+          options.projectDir,
+          defaultBrainGatePort.evaluateRoleDispatchGate({
+            role: "visual_reviewer",
+            roleInstance: result.roleInstance ?? "modeling_lookdev_critic",
+            action: "inspect_glb(visual_review)",
+            roleEnabled: true,
+            readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
+            usedPlatformRole: true,
+            outcome: "failed",
+            executorId: result.selectedExecutorId,
+            model: result.effectiveModel,
+            runId: options.runId ?? path.basename(result.isolatedWorkDir),
+          }).provenance,
+        );
+      }
+      return result;
+    }
+    if (options.projectDir) {
+      const reviews = loadModelingReviewHistory(options.projectDir);
+      const latestFindings = extractOpenFindingsFromReviewHistory(reviews, options.previousIssues);
+      const report = evaluateModelingApprovalPolicy(result.report, {
+        ...policyCtx,
+        openFindings: latestFindings,
+      });
+      const { reviewId, round, verdict, summary, createdAt } = report;
+      const entry = {
+        reviewId,
+        round,
+        verdict,
+        summary,
+        createdAt,
+        report,
+        openFindings: latestFindings,
+      };
+      writeModelingProjectJson(options.projectDir, MODELING_REVIEW_HISTORY_REL, {
+        schemaVersion: 1,
+        reviews: [...reviews.filter((review) => review.reviewId !== reviewId), entry],
+      });
+      writeModelingProjectJson(options.projectDir, "qc/reviews/latest.json", entry);
+      updateModelingProjectState(options.projectDir, {
+        projectId: options.projectId,
+        latestReviewId: reviewId,
+        latestReviewRound: round,
+        latestReviewVerdict: verdict,
+      });
+      const roleProvenance = defaultBrainGatePort.evaluateRoleDispatchGate({
+        role: "visual_reviewer",
+        roleInstance: result.roleInstance ?? "modeling_lookdev_critic",
+        action: "inspect_glb(visual_review)",
+        roleEnabled: true,
+        readyExecutorIds: result.selectedExecutorId ? [result.selectedExecutorId] : [],
+        usedPlatformRole: true,
+        outcome: "succeeded",
+        executorId: result.selectedExecutorId,
+        model: result.effectiveModel,
+        runId: path.basename(result.isolatedWorkDir),
+      }).provenance;
+      recordModelingRoleProvenance(options.projectDir, roleProvenance);
+      return { ...result, report, roleProvenance };
+    }
+    return { ...result, report: evaluateModelingApprovalPolicy(result.report, policyCtx) };
+  } catch (error) {
+    if (options.projectDir && options.dryRun !== true) {
+      try {
+        const message = error instanceof Error ? error.message : String(error);
+        recordModelingRoleProvenance(
+          options.projectDir,
+          defaultBrainGatePort.evaluateRoleDispatchGate({
+            role: "visual_reviewer",
+            roleInstance: "modeling_lookdev_critic",
+            action: "inspect_glb(visual_review)",
+            roleEnabled: true,
+            readyExecutorIds: options.executorId ? [options.executorId] : [],
+            usedPlatformRole: true,
+            outcome: /abort|cancel/i.test(message)
+              ? "cancelled"
+              : /timed out/i.test(message)
+                ? "timed_out"
+                : "failed",
+            executorId: options.executorId,
+            model: options.model,
+            runId: options.runId ?? /vreview_[a-f0-9]+/.exec(message)?.[0],
+          }).provenance,
+        );
+      } catch {
+        // Preserve the review error if recording its provenance also fails.
+      }
+    }
+    throw error;
   }
-  return { ...result, report: evaluateModelingApprovalPolicy(result.report, policyCtx) };
 }
 
 /**

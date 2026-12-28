@@ -633,6 +633,8 @@ describe("Diffusion last-used defaults, proposal edits, async poll download & LW
         projectDir,
         jobId: submitData.jobId,
         poll: true,
+        skipVerify: true,
+        persistGlobalDefaults: true,
       });
       const pollData = pollRes.data as any;
       expect(pollCounter).toBe(1);
@@ -666,6 +668,7 @@ describe("Diffusion last-used defaults, proposal edits, async poll download & LW
         aspectRatio: "9:16",
         draftOnly: true,
         skipVerify: true,
+        persistGlobalDefaults: true,
       });
       expect((syncRes.data as any).defaultsWriteback.ok).toBe(true);
       expect(bodies.at(-1)?.durationSec ?? bodies.at(-1)?.seconds).toBe(8);

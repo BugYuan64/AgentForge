@@ -3,6 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import { readDiffusionDefaults } from "../../../../../platform/config/diffusionDefaultsStore.js";
 import { DiffusionReusableParamsPatchSchema } from "../../../../../platform/contracts/diffusionDefaults.js";
+import type { RoleProvenanceEntry } from "../../../../../platform/contracts/roles.js";
 import { platformShortId, sha256FileStream } from "../../../../../platform/core/hash.js";
 import { defaultToolDriverRegistry } from "../../../../../platform/plugins/toolDriver.js";
 import { defaultBrainGatePort } from "../../../../../platform/roles/index.js";
@@ -17,6 +18,7 @@ import {
   computeShotTimeline,
   type LyricStylePreset,
   ShotSchema,
+  type Storyboard,
   StoryboardSchema,
   totalStoryboardFrames,
 } from "../../shared/contracts/index.js";
@@ -44,6 +46,7 @@ import { resolveContainedPath } from "../../shared/paths.js";
 import { getAllowedCustomShotImports } from "../../shared/pluginRegistry.js";
 import { applyShotPreset } from "../../shared/productionPresets.js";
 import { importLibraryAsset } from "../../shared/resourceLibrary.js";
+import { buildStoryboardSchemaHints } from "../../shared/storyboardSchemaHints.js";
 import { defaultTtsProviderRegistry } from "../../shared/ttsRegistry.js";
 import { withProjectDirLock } from "../../shared/workspace.js";
 import {
@@ -81,6 +84,50 @@ const AssetMasterSliceSchema = MasterSlicePlanSchema.extend({
 
 const SilenceRangesSchema = z.array(SilenceRangeSchema).max(64);
 
+function compactStoryboardSchemaHints() {
+  const { storyboard, shots, category } = buildStoryboardSchemaHints();
+  return {
+    storyboardRequired: storyboard.required,
+    category,
+    shotDiscriminator: shots.discriminator,
+    shotRequired: shots.shared.required,
+    shotVariants: Object.fromEntries(
+      Object.entries(shots.variants).map(([kind, fields]) => [kind, fields.required]),
+    ),
+  };
+}
+
+function storyboardValidationSummary({
+  projectId,
+  revision = null,
+  storyboardPath = null,
+  storyboard,
+  warnings = [],
+  issues = [],
+}: {
+  projectId: string;
+  revision?: number | null;
+  storyboardPath?: string | null;
+  storyboard?: Storyboard;
+  warnings?: string[];
+  issues?: Array<{ path: Array<string | number>; message: string }>;
+}) {
+  const totalFrames = storyboard ? totalStoryboardFrames(storyboard) : null;
+  const valid = issues.length === 0;
+  return {
+    ok: valid,
+    projectId: projectId || null,
+    revision,
+    shotCount: storyboard?.shots.length ?? null,
+    totalFrames,
+    durationSec: storyboard && totalFrames !== null ? totalFrames / storyboard.fps : null,
+    valid,
+    warnings,
+    issues,
+    storyboardPath,
+  };
+}
+
 function isLyricStylePreset(value: unknown): value is LyricStylePreset {
   return typeof value === "string" && LYRIC_STYLE_PRESETS.has(value);
 }
@@ -107,9 +154,38 @@ export function createTimelineHandlers(
         return { data: sb };
       }
       if (action === "replace") {
-        let storyboard = StoryboardSchema.parse(
+        const parsed = StoryboardSchema.safeParse(
           loadJsonArg(args.storyboard, args.storyboardFilePath, "storyboard"),
         );
+        if (!parsed.success) {
+          const schemaHints = compactStoryboardSchemaHints();
+          if (args.detail === "summary") {
+            const project = workspace.loadProject(projectId);
+            const { storyboardFile } = workspace.getProjectPaths(projectId);
+            return {
+              data: {
+                ...storyboardValidationSummary({
+                  projectId,
+                  revision: project.revision,
+                  storyboardPath: storyboardFile,
+                  issues: parsed.error.issues,
+                }),
+                schemaHints,
+              },
+            };
+          }
+          const [first, ...remaining] = parsed.error.issues;
+          throw new z.ZodError([
+            first!,
+            {
+              code: "custom",
+              path: ["schemaHints"],
+              message: JSON.stringify(schemaHints),
+            },
+            ...remaining,
+          ]);
+        }
+        let storyboard = parsed.data;
         let compensatedOverlapFrames = 0;
         if (args.compensateTransitionOverlaps === true && storyboard.shots.length > 1) {
           const timeline = computeShotTimeline(storyboard);
@@ -125,11 +201,47 @@ export function createTimelineHandlers(
             storyboard = StoryboardSchema.parse({ ...storyboard, shots: adjustedShots });
           }
         }
-        const updated = compactProjectEnvelope(
-          workspace.updateStoryboard(projectId, storyboard),
-          args.includeEnvelope === true,
-        );
-        const { projectDir } = workspace.getProjectPaths(projectId);
+        const directorEnabled =
+          storyboard.shots.length > 1 &&
+          typeof workspace.recordRoleProvenance === "function" &&
+          readLegacyConfig?.()?.roles?.director?.enabled === true;
+        let saved = workspace.updateStoryboard(projectId, storyboard);
+        const { projectDir, storyboardFile } = workspace.getProjectPaths(projectId);
+        const warnings: string[] = [];
+        let roleDispatchAdvisory: string | undefined;
+        if (directorEnabled) {
+          const roleInstance = "video_storyboard_architect";
+          const bypassReason =
+            typeof args.bypassRoleReason === "string" ? args.bypassRoleReason.trim() : "";
+          const failedRunId = typeof args.failedRunId === "string" ? args.failedRunId.trim() : "";
+          const covered = saved.roleProvenance?.some((entry) => {
+            if (entry.role !== "director" || entry.roleInstance !== roleInstance) return false;
+            if (entry.authoredBy === "platform_role") {
+              return entry.outcome === undefined || entry.outcome === "succeeded";
+            }
+            return (
+              entry.bypassSeverity === "justified_fallback" &&
+              Boolean(entry.bypassReason && entry.failedRunId) &&
+              (!bypassReason || entry.bypassReason === bypassReason) &&
+              (!failedRunId || entry.failedRunId === failedRunId)
+            );
+          });
+          if (!covered) {
+            roleDispatchAdvisory =
+              "Manual storyboard override recorded without a matching director run or justified fallback.";
+            const provenance: RoleProvenanceEntry = {
+              role: "director",
+              roleInstance,
+              action: "storyboard_manage(replace)",
+              authoredBy: "external_brain",
+              bypassReason: "manual_override",
+              bypassSeverity: "unjustified_bypass",
+              recordedAt: new Date().toISOString(),
+            };
+            saved = workspace.recordRoleProvenance?.(projectId, provenance) ?? saved;
+            warnings.push(roleDispatchAdvisory);
+          }
+        }
         const shotsDir = path.join(projectDir, "shots");
         const orphanShotFiles: string[] = [];
         const prunedOrphanShotFiles: string[] = [];
@@ -155,24 +267,32 @@ export function createTimelineHandlers(
           orphanShotFiles.sort();
           prunedOrphanShotFiles.sort();
         }
+        const orphanWarning =
+          orphanShotFiles.length === 0
+            ? undefined
+            : prunedOrphanShotFiles.length > 0
+              ? `Pruned ${prunedOrphanShotFiles.length} unreferenced shot file(s).`
+              : `Detected ${orphanShotFiles.length} unreferenced shot file(s) under shots/. Pass pruneOrphanShots=true or cleanup(orphanCustomShots=true) to remove.`;
+        if (args.detail === "summary") {
+          if (orphanWarning) warnings.push(orphanWarning);
+          return {
+            data: storyboardValidationSummary({
+              projectId,
+              revision: saved.revision,
+              storyboardPath: storyboardFile,
+              storyboard,
+              warnings,
+            }),
+          };
+        }
         return {
-          data:
-            orphanShotFiles.length > 0 || compensatedOverlapFrames > 0
-              ? {
-                  ...updated,
-                  ...(compensatedOverlapFrames > 0 ? { compensatedOverlapFrames } : {}),
-                  ...(orphanShotFiles.length > 0
-                    ? {
-                        orphanShotFiles,
-                        orphanWarning:
-                          prunedOrphanShotFiles.length > 0
-                            ? `Pruned ${prunedOrphanShotFiles.length} unreferenced shot file(s).`
-                            : `Detected ${orphanShotFiles.length} unreferenced shot file(s) under shots/. Pass pruneOrphanShots=true or cleanup(orphanCustomShots=true) to remove.`,
-                        ...(prunedOrphanShotFiles.length > 0 ? { prunedOrphanShotFiles } : {}),
-                      }
-                    : {}),
-                }
-              : updated,
+          data: {
+            ...compactProjectEnvelope(saved, args.includeEnvelope === true),
+            ...(roleDispatchAdvisory ? { roleDispatchAdvisory } : {}),
+            ...(compensatedOverlapFrames > 0 ? { compensatedOverlapFrames } : {}),
+            ...(orphanWarning ? { orphanShotFiles, orphanWarning } : {}),
+            ...(prunedOrphanShotFiles.length > 0 ? { prunedOrphanShotFiles } : {}),
+          },
         };
       }
       if (action === "upsert_shot") {
@@ -205,6 +325,17 @@ export function createTimelineHandlers(
           ...shot,
           props: { ...shot.props, ...(args.props as Record<string, unknown>) },
         });
+        const videoAssetId = updated.props.videoAssetId;
+        const replacementAsset =
+          shot.visualDriver?.startsWith("diffusion_") &&
+          typeof videoAssetId === "string" &&
+          videoAssetId !== shot.props.videoAssetId
+            ? project.assets.find((asset) => asset.id === videoAssetId)
+            : undefined;
+        const provenanceWarning =
+          replacementAsset && !replacementAsset.diffusionProvenance
+            ? `Replacement video asset '${videoAssetId}' has no diffusion provenance for shot '${shotId}'.`
+            : undefined;
         const saved = workspace.upsertShot(projectId, updated);
         if (args.compact === true) {
           return {
@@ -214,10 +345,16 @@ export function createTimelineHandlers(
               shotId,
               revision: saved.revision,
               contentHash: saved.contentHash,
+              ...(provenanceWarning ? { provenanceWarning } : {}),
             },
           };
         }
-        return { data: compactProjectEnvelope(saved, args.includeEnvelope === true) };
+        return {
+          data: {
+            ...compactProjectEnvelope(saved, args.includeEnvelope === true),
+            ...(provenanceWarning ? { provenanceWarning } : {}),
+          },
+        };
       }
       if (action === "set_diffusion_params") {
         const project = workspace.loadProject(projectId);
@@ -299,8 +436,30 @@ export function createTimelineHandlers(
             ? loadJsonArg(args.storyboard, args.storyboardFilePath, "storyboard")
             : project?.storyboard;
         const parsed = StoryboardSchema.safeParse(candidate);
-        if (parsed.success && project) {
-          const storyboard = parsed.data;
+        const summaryContext = {
+          projectId,
+          revision: project?.revision,
+          storyboardPath:
+            typeof args.storyboardFilePath === "string" && args.storyboardFilePath.trim()
+              ? path.resolve(args.storyboardFilePath)
+              : project && args.detail === "summary"
+                ? workspace.getProjectPaths(projectId).storyboardFile
+                : undefined,
+        };
+        if (!parsed.success) {
+          const issues = parsed.error.issues;
+          const schemaHints = compactStoryboardSchemaHints();
+          return {
+            data: {
+              ...(args.detail === "summary"
+                ? storyboardValidationSummary({ ...summaryContext, issues })
+                : { ok: false, issues }),
+              schemaHints,
+            },
+          };
+        }
+        const storyboard = parsed.data;
+        if (project) {
           const assetsById = new Map(project.assets.map((asset) => [asset.id, asset]));
           const { projectDir } = workspace.getProjectPaths(projectId);
           const missingAssets: Array<{ field: string; assetId: string; message: string }> = [];
@@ -347,33 +506,34 @@ export function createTimelineHandlers(
             );
           });
           if (missingAssets.length > 0) {
+            const issues = missingAssets.map(({ field, message }) => ({ path: [field], message }));
             return {
-              data: {
-                ok: false,
-                issues: missingAssets.map(({ field, message }) => ({ path: [field], message })),
-                missingAssets,
-                shotCount: storyboard.shots.length,
-                storyboard,
-              },
+              data:
+                args.detail === "summary"
+                  ? storyboardValidationSummary({ ...summaryContext, storyboard, issues })
+                  : {
+                      ok: false,
+                      issues,
+                      missingAssets,
+                      shotCount: storyboard.shots.length,
+                      storyboard,
+                    },
             };
           }
         }
+        const directorAdvisories = analyzeStoryboardDirection(storyboard, {
+          projectReferences: project?.references,
+          videoProviders: readLegacyConfig().videoProviders,
+        });
         return {
-          data: parsed.success
-            ? {
-                ok: true,
-                shotCount: parsed.data.shots.length,
-                storyboard: parsed.data,
-                directorAdvisories: project
-                  ? analyzeStoryboardDirection(parsed.data, {
-                      projectReferences: project.references,
-                      videoProviders: readLegacyConfig().videoProviders,
-                    })
-                  : analyzeStoryboardDirection(parsed.data, {
-                      videoProviders: readLegacyConfig().videoProviders,
-                    }),
-              }
-            : { ok: false, issues: parsed.error.issues },
+          data:
+            args.detail === "summary"
+              ? storyboardValidationSummary({
+                  ...summaryContext,
+                  storyboard,
+                  warnings: directorAdvisories.map(({ message }) => message),
+                })
+              : { ok: true, shotCount: storyboard.shots.length, storyboard, directorAdvisories },
         };
       }
       throw new Error(`Unknown storyboard_manage action '${action}'`);
@@ -617,7 +777,7 @@ export function createTimelineHandlers(
       }
       if (action === "import") {
         const resolvedSource = path.resolve(String(args.sourcePath ?? ""));
-        const kind = (args.kind as any) ?? "image";
+        const kind = AssetRecordSchema.shape.kind.parse(args.kind ?? "image");
         const requestedId =
           typeof args.assetId === "string" && args.assetId.trim()
             ? args.assetId.trim()
@@ -637,19 +797,25 @@ export function createTimelineHandlers(
             // Optional ffprobe metadata enrichment on import.
           }
         }
-        const imported = workspace.registerAssetFromFile(projectId, resolvedSource, {
-          kind,
-          id: requestedId,
-          filename: typeof args.filename === "string" ? args.filename : undefined,
-          ...(width !== undefined ? { width } : {}),
-          ...(height !== undefined ? { height } : {}),
-          ...(durationSec !== undefined ? { durationSec } : {}),
-        });
+        const { project, ...imported } = workspace.registerAssetFromFile(
+          projectId,
+          resolvedSource,
+          {
+            kind,
+            id: requestedId,
+            filename: typeof args.filename === "string" ? args.filename : undefined,
+            ...(width !== undefined ? { width } : {}),
+            ...(height !== undefined ? { height } : {}),
+            ...(durationSec !== undefined ? { durationSec } : {}),
+          },
+        );
         return {
           data: {
             ...imported,
             assetId: imported.asset.id,
-            project: compactProjectEnvelope(imported.project, args.includeEnvelope === true),
+            ...(args.detail === "summary"
+              ? {}
+              : { project: compactProjectEnvelope(project, args.includeEnvelope === true) }),
           },
         };
       }
@@ -696,6 +862,8 @@ export function createTimelineHandlers(
           height: typeof args.height === "number" ? args.height : undefined,
           fps: typeof args.fps === "number" ? args.fps : undefined,
           mute: args.mute === true,
+          flipX: args.flipX === true,
+          flipY: args.flipY === true,
           assetId: typeof args.outputAssetId === "string" ? args.outputAssetId : undefined,
         });
         return {

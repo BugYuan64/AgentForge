@@ -83,6 +83,8 @@ export type DiffusionStoredParams = z.infer<typeof DiffusionStoredParamsSchema>;
 export const DiffusionFieldMetaSchema = z.object({
   submittedAtMs: z.number().int().nonnegative(),
   jobId: z.string().min(1).max(120),
+  sourceProjectId: z.string().min(1).max(160).optional(),
+  sourceJobId: z.string().min(1).max(160).optional(),
   updatedAt: z.string(),
 });
 export type DiffusionFieldMeta = z.infer<typeof DiffusionFieldMetaSchema>;

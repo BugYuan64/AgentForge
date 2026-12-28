@@ -110,24 +110,26 @@ export function createProduceClipGateAndBindHandlers(
         registeredDir && effectiveShotId
           ? readCompiledShotPromptInfo(registeredDir, effectiveShotId)?.info
           : undefined;
-      const resolveOptionalRef = (explicit: unknown, role: string): string | undefined => {
-        if (typeof explicit === "string" && explicit.trim()) return path.resolve(explicit.trim());
-        const bound = compiledInfo?.referenceBindings?.[role];
-        if (bound && registeredDir) {
-          const candidate = path.isAbsolute(bound) ? bound : path.resolve(registeredDir, bound);
-          if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
-        }
-        if (registeredDir && loadedProj && shotObj) {
-          const shotRefId = role === "first_frame" ? shotObj.referenceId : shotObj.endReferenceId;
-          if (shotRefId) {
-            const ref = loadedProj.references.find((entry) => entry.id === shotRefId);
-            if (ref) {
-              const candidate = path.resolve(registeredDir, ref.relativePath);
-              if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
-            }
-          }
-        }
-        return undefined;
+      const resolveOptionalRef = (
+        explicit: unknown,
+        role: "first_frame" | "last_frame",
+      ): string | undefined => {
+        const isFirst = role === "first_frame";
+        const jobRef = isFirst ? targetJob?.firstFrameRefPath : targetJob?.lastFrameRefPath;
+        const compiledRef = compiledInfo?.referenceBindings?.[role];
+        const shotRefId = isFirst ? shotObj?.referenceId : shotObj?.endReferenceId;
+        const shotRef = loadedProj?.references.find((entry) => entry.id === shotRefId);
+        const candidates = [
+          typeof explicit === "string" && explicit.trim()
+            ? path.resolve(explicit.trim())
+            : undefined,
+          jobRef ? path.resolve(registeredDir ?? path.dirname(outDir), jobRef) : undefined,
+          compiledRef && registeredDir ? path.resolve(registeredDir, compiledRef) : undefined,
+          shotRef && registeredDir ? path.resolve(registeredDir, shotRef.relativePath) : undefined,
+        ];
+        return candidates.find(
+          (candidate) => candidate && fs.statSync(candidate, { throwIfNoEntry: false })?.isFile(),
+        );
       };
       const expectedDurationSec =
         typeof args.expectedDurationSec === "number"
@@ -137,6 +139,8 @@ export function createProduceClipGateAndBindHandlers(
               ? shotObj.durationInFrames / loadedProj.storyboard.fps
               : undefined));
       const expectedFps = typeof args.expectedFps === "number" ? args.expectedFps : undefined;
+      const firstFrameRefPath = resolveOptionalRef(args.firstFrameRefPath, "first_frame");
+      const lastFrameRefPath = resolveOptionalRef(args.lastFrameRefPath, "last_frame");
       const report = await verifyClipFile({
         clipPath,
         expectedDurationSec,
@@ -147,14 +151,23 @@ export function createProduceClipGateAndBindHandlers(
         requireSingleTake:
           typeof args.requireSingleTake === "boolean" ? args.requireSingleTake : undefined,
         strictFirstFrameAnchor:
-          targetJob?.stage === "final" ||
-          args.stage === "final" ||
-          args.strictFirstFrameAnchor === true,
-        firstFrameRefPath: resolveOptionalRef(args.firstFrameRefPath, "first_frame"),
-        lastFrameRefPath: resolveOptionalRef(args.lastFrameRefPath, "last_frame"),
+          typeof args.strictFirstFrameAnchor === "boolean"
+            ? args.strictFirstFrameAnchor
+            : targetJob?.stage === "final" || args.stage === "final",
+        firstFrameRefPath,
+        lastFrameRefPath,
         outputDir: path.join(outDir, "verify-strips"),
         skipStrip: args.skipStrip === true,
       });
+      if (targetJob?.stage === "final" && targetJob.refHashes?.first_frame && !firstFrameRefPath) {
+        const message = `The first-frame anchor file for final diffusion job '${targetJob.jobId}' could not be resolved, so first-frame anchorAlignment could not be verified. Pass firstFrameRefPath to verify the anchor.`;
+        if (args.strictFirstFrameAnchor === false) {
+          report.warnings.push(message);
+        } else {
+          report.blockingIssues.push(message);
+          report.passed = false;
+        }
+      }
       let resolutionDowngraded = false;
       if (targetJob?.resolution && typeof args.expectedHeight !== "number") {
         const resHeightMap: Record<string, number> = {
@@ -186,6 +199,8 @@ export function createProduceClipGateAndBindHandlers(
           warnings: report.warnings,
           jitterAlert: report.temporal.jitterAlert,
           flickerAlert: report.temporal.flickerAlert,
+          firstFrameFidelityScore: report.firstFrameFidelityScore,
+          anchorAlignmentCount: report.anchorAlignment.length,
           ...(report.stripPath ? { stripPath: report.stripPath } : {}),
           clipSha256,
           checkedAt: report.checkedAt,
@@ -197,6 +212,8 @@ export function createProduceClipGateAndBindHandlers(
           width: report.probe.width,
           height: report.probe.height,
           durationSec: report.probe.durationSec,
+          ...(report.audioMeanDb !== undefined ? { audioMeanDb: report.audioMeanDb } : {}),
+          ...(report.audioMaxDb !== undefined ? { audioMaxDb: report.audioMaxDb } : {}),
           ...(report.firstFrameFidelityScore !== undefined
             ? {
                 firstFrameFidelityScore: report.firstFrameFidelityScore,
@@ -490,13 +507,18 @@ export function createProduceClipGateAndBindHandlers(
           (patch) => patch.patchKind === "attach_asset_and_upsert_shot_patch",
         );
         const shot = ShotSchema.parse(bindPatch?.payload.shot);
+        const asset = workspace
+          .loadProject(projectId)
+          .assets.find((entry) => entry.id === shot.props.videoAssetId);
         return {
           data: {
             bound: true,
             shotId,
             effectiveDurationInFrames: shot.durationInFrames,
             effectiveProps: shot.props,
-            ...(diffusionProvenance ? { diffusionProvenance } : {}),
+            ...(asset?.diffusionProvenance
+              ? { diffusionProvenance: asset.diffusionProvenance }
+              : {}),
             submission: res.submission,
           },
         };

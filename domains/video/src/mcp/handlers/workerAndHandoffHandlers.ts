@@ -5,6 +5,10 @@ import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/in
 import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
+import {
+  summarizeAsyncRoleJob,
+  type WorkerJobStatus,
+} from "../../../../../platform/roles/shared/asyncJobs.js";
 import { importReference } from "../../shared/reference.js";
 import {
   dispatchVideoWorkerBatch,
@@ -317,17 +321,22 @@ export function createWorkerAndHandoffHandlers(
         if (jobId) {
           const job = getCachedOrchestrator()?.getWorkerJob(jobId) ?? jobManager.getJob(jobId);
           if (!job) throw new Error(`Unknown worker job '${jobId}'`);
-          return { data: { job } };
+          return { data: { job: args.detail === "summary" ? summarizeAsyncRoleJob(job) : job } };
         }
+        const jobs = jobManager.listJobs({
+          domain: typeof args.domain === "string" ? args.domain : undefined,
+          projectId: typeof args.projectId === "string" ? args.projectId : undefined,
+          role: typeof args.role === "string" ? args.role : undefined,
+          batchId: typeof args.batchId === "string" ? args.batchId : undefined,
+          status:
+            typeof args.statusFilter === "string"
+              ? (args.statusFilter as WorkerJobStatus)
+              : undefined,
+          limit: typeof args.limit === "number" ? args.limit : undefined,
+        });
         return {
           data: {
-            jobs: jobManager.listJobs({
-              projectId: typeof args.projectId === "string" ? args.projectId : undefined,
-              batchId: typeof args.batchId === "string" ? args.batchId : undefined,
-              status:
-                typeof args.statusFilter === "string" ? (args.statusFilter as any) : undefined,
-              limit: typeof args.limit === "number" ? args.limit : undefined,
-            }),
+            jobs: args.detail === "full" ? jobs : jobs.map(summarizeAsyncRoleJob),
           },
         };
       }

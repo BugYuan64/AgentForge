@@ -27,6 +27,8 @@ export interface DirectorAdvisory {
     | "missing_scene_reference"
     | "zoom_cut_same_place_view"
     | "continuity_prop_drift"
+    | "continuity_axis_flip"
+    | "missing_motif_reference_binding"
     | "repeated_transition_in_narrative"
     | "narration_rate_exceeds_budget"
     | "thin_scene_detail"
@@ -424,6 +426,7 @@ export function analyzeStoryboardDirection(
   }
 
   const propsByScene = new Map<string, Set<string>>();
+  const shotsByMotif = new Map<string, Shot[]>();
   for (const [index, shot] of shots.entries()) {
     const previous = shots[index - 1];
     if (previous && isZoomCut(previous, shot)) {
@@ -438,6 +441,26 @@ export function analyzeStoryboardDirection(
 
     const scene = shot.sceneGroup?.trim();
     if (scene) {
+      if (
+        previous?.sceneGroup?.trim() === scene &&
+        previous.axisLock &&
+        previous.axisLock !== "neutral" &&
+        shot.axisLock &&
+        shot.axisLock !== "neutral" &&
+        previous.axisLock !== shot.axisLock &&
+        previous.shotRole !== "establishing" &&
+        previous.shotRole !== "spatial_bridge" &&
+        shot.shotRole !== "establishing" &&
+        shot.shotRole !== "spatial_bridge"
+      ) {
+        advisories.push({
+          code: "continuity_axis_flip",
+          severity: "warning",
+          shotIds: [previous.id, shot.id],
+          message: `The screen direction reverses across a cut in ${scene}, crossing the 180-degree axis.`,
+          suggestedFix: "Keep the same axisLock or insert a neutral or establishing bridge shot.",
+        });
+      }
       const current = new Set(shot.continuityProps?.map(normalizeLabel).filter(Boolean));
       const last = propsByScene.get(scene);
       const dropped = last ? [...last].filter((prop) => !current.has(prop)) : [];
@@ -451,6 +474,13 @@ export function analyzeStoryboardDirection(
           suggestedFix: "Carry the props into this shot or show how they leave the scene.",
         });
       }
+    }
+
+    const motifId = shot.motifRefId?.trim();
+    if (motifId) {
+      const motifShots = shotsByMotif.get(motifId) ?? [];
+      motifShots.push(shot);
+      shotsByMotif.set(motifId, motifShots);
     }
 
     if (exceedsNarrationBudget(shot, fps)) {
@@ -616,6 +646,26 @@ export function analyzeStoryboardDirection(
           "Enable composition audio to mix the clip or explicitly mute its native audio.",
       });
     }
+  }
+
+  for (const [motifId, motifShots] of shotsByMotif) {
+    if (motifShots.length < 2) continue;
+    const hasBinding =
+      imageReferences?.some((ref) => ref.id === motifId && ref.scope === "project") ||
+      motifShots.some(
+        (shot) =>
+          [shot.referenceId, shot.endReferenceId, shot.tensionReferenceId].includes(motifId) ||
+          imageReferences?.some((ref) => ref.id === motifId && ref.shotId === shot.id),
+      );
+    if (hasBinding) continue;
+    advisories.push({
+      code: "missing_motif_reference_binding",
+      severity: "suggestion",
+      shotIds: motifShots.map(({ id }) => id),
+      message: `Recurring motif '${motifId}' has no matching reference binding.`,
+      suggestedFix:
+        "Bind the motif image by reference ID or attach it to a shot that uses the motif.",
+    });
   }
 
   if ((narrative || timedOpening) && shots.length >= 3) {

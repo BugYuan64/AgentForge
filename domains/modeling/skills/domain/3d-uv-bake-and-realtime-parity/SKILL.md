@@ -27,6 +27,8 @@ glTF 2.0 / `.glb` carries standard PBR values, image textures bound to UV sets t
      - `Normal` (`NORMAL`, tangent space, `Non-Color`)
      - Optional `AO` (`AO`) and `Metallic` maps
    - Wire baked `ShaderNodeTexImage` nodes directly into a clean `Principled BSDF` (zero procedural nodes left upstream of the exported material!).
+   - Bind one canonical `ShaderNodeTexImage` per glTF channel to avoid `More than one shader node tex image used for a texture`.
+     Bake or simplify the export graph when several image nodes feed the same channel.
    - For Class-A clearcoat on sheetmetal, keep the base normal strength near `0.0` and apply micro-droplet or fine-grain normals only to `Coat Normal` in Blender and `clearcoatNormalMap` in Three.js. This keeps base reflections smooth.
 3. **Compact 2K Texture Packing.** Use `export_image_format="JPEG", export_image_quality=92` for opaque baked PBR maps that tolerate lossy compression, or WebP on compatible targets. Keep the full `2048px` resolution. For cutouts, use RGBA PNG or alpha-preserving WebP on compatible targets and verify the exported alpha channel, `alphaMode: "MASK"`, and intended `alphaCutoff`.
 4. **Vertex Color Mask & Parity Export.**

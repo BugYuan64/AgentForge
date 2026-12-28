@@ -68,6 +68,7 @@ export function resolveEffectiveIdleTimeoutSec(options: {
   effort?: string;
   timeoutSec: number;
   idleTimeoutSec?: number;
+  idleTimeoutRatio?: number;
   nonStreamingReasoning?: boolean;
 }): number {
   if (options.idleTimeoutSec !== undefined) return options.idleTimeoutSec;
@@ -78,9 +79,14 @@ export function resolveEffectiveIdleTimeoutSec(options: {
   const nonStreamingReasoning =
     options.nonStreamingReasoning ?? builtin?.nonStreamingReasoning ?? options.kind === "codex_cli";
   if (nonStreamingReasoning && normalizedEffort && HEAVY_EFFORT_LEVELS.has(normalizedEffort)) {
+    const { idleTimeoutRatio } = options;
+    const ratio =
+      idleTimeoutRatio !== undefined && Number.isFinite(idleTimeoutRatio)
+        ? Math.min(1, Math.max(Number.MIN_VALUE, idleTimeoutRatio))
+        : 0.75;
     return Math.min(
       options.timeoutSec,
-      Math.max(DEFAULT_IDLE_TIMEOUT_SEC, Math.round(options.timeoutSec * 0.75)),
+      Math.max(DEFAULT_IDLE_TIMEOUT_SEC, Math.round(options.timeoutSec * ratio)),
     );
   }
   return DEFAULT_IDLE_TIMEOUT_SEC;
@@ -333,12 +339,16 @@ export async function runRoleExecutor(
       let aborted = false;
       let streamAbort: { errorCode: string; reason: string } | undefined;
       let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      const startedAt = Date.now();
+      let lastOutputAt = startedAt;
+      let streamLogNeedsNewline = false;
       const lineState: Record<string, unknown> = {};
       const pendingLines = { stdout: "", stderr: "" };
 
       const clearTimers = () => {
         clearTimeout(wallTimer);
         if (idleTimer) clearTimeout(idleTimer);
+        clearInterval(heartbeatTimer);
       };
 
       const killChild = () => {
@@ -381,6 +391,20 @@ export async function runRoleExecutor(
         killChild();
       }, timeoutMs);
       wallTimer.unref?.();
+      const heartbeatTimer = setInterval(() => {
+        if (!streamLog || settled) return;
+        const now = Date.now();
+        streamLog.write(
+          `${streamLogNeedsNewline ? "\n" : ""}${JSON.stringify({
+            event: "agentforge.runner.heartbeat",
+            ts: new Date(now).toISOString(),
+            elapsedSec: Math.round((now - startedAt) / 1_000),
+            lastOutputAgoSec: Math.round((now - lastOutputAt) / 1_000),
+          })}\n`,
+        );
+        streamLogNeedsNewline = false;
+      }, 60_000);
+      heartbeatTimer.unref();
       resetIdleTimer();
 
       const onAbort = () => {
@@ -448,9 +472,11 @@ export async function runRoleExecutor(
 
       const onData = (source: keyof typeof pendingLines, text: string) => {
         if (settled) return;
+        lastOutputAt = Date.now();
         if (source === "stdout") stdout += text;
         else stderr += text;
         streamLog?.write(text);
+        if (text) streamLogNeedsNewline = !text.endsWith("\n");
         options.onActivity?.();
         inspectChunk(source, text);
       };

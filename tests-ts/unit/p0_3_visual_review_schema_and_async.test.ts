@@ -209,6 +209,7 @@ describe("video review report outcome", () => {
         VisualReviewReportSchema.parse({
           reviewId: String(index),
           projectId,
+          reviewScope: "final",
           contentHash,
           round: index + 1,
           createdAt,

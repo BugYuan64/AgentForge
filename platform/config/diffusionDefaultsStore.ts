@@ -1,20 +1,39 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import {
-  type DiffusionDefaultsStoreData,
   DiffusionDefaultsStoreSchema,
   type DiffusionDefaultsWritebackResult,
   type DiffusionFieldMeta,
+  DiffusionFieldMetaSchema,
   type DiffusionReusableParams,
   DiffusionReusableParamsSchema,
   type DiffusionStage,
   FORBIDDEN_DIFFUSION_DEFAULT_KEYS,
-  type VideoProviderLastUsedEntry,
+  VideoProviderLastUsedEntrySchema,
 } from "../contracts/diffusionDefaults.js";
 import { platformShortId } from "../core/hash.js";
 import { assertNoPlaintextSecrets } from "./registryKernel.js";
 
 export const DEFAULT_DIFFUSION_DEFAULTS_FILENAME = "diffusion-defaults.json";
+
+// Keep provenance in the store without changing the shared defaults contract.
+const diffusionDefaultsFieldMetaSchema = DiffusionFieldMetaSchema.extend({
+  sourceProjectId: z.string().optional(),
+  sourceJobId: z.string().optional(),
+});
+export type DiffusionDefaultsFieldMeta = z.infer<typeof diffusionDefaultsFieldMetaSchema>;
+
+const videoProviderLastUsedEntrySchema = VideoProviderLastUsedEntrySchema.extend({
+  fieldMeta: z.record(z.string(), diffusionDefaultsFieldMetaSchema).default({}),
+});
+type VideoProviderLastUsedEntry = z.infer<typeof videoProviderLastUsedEntrySchema>;
+
+const diffusionDefaultsStoreSchema = DiffusionDefaultsStoreSchema.extend({
+  activeVideoProviderMeta: diffusionDefaultsFieldMetaSchema.optional(),
+  videoProviders: z.record(z.string(), videoProviderLastUsedEntrySchema).default({}),
+});
+type DiffusionDefaultsStoreData = z.infer<typeof diffusionDefaultsStoreSchema>;
 
 const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 
@@ -35,6 +54,10 @@ function isProcessAlive(pid: number): boolean {
 export function resolveDiffusionDefaultsPath(dataRoot: string, explicitPath?: string): string {
   if (explicitPath?.trim()) return path.resolve(explicitPath.trim());
   return path.join(path.resolve(dataRoot), DEFAULT_DIFFUSION_DEFAULTS_FILENAME);
+}
+
+export function resolveProjectDiffusionDefaultsPath(projectDir: string): string {
+  return path.resolve(projectDir, "diffusion", "defaults.json");
 }
 
 function emptyStore(): DiffusionDefaultsStoreData {
@@ -88,6 +111,8 @@ function resolutionRank(res: string | undefined): number {
 export interface RecordVideoDiffusionLastUsedOptions {
   filePath: string;
   jobId: string;
+  sourceProjectId?: string;
+  sourceJobId?: string;
   providerId: string;
   stage: DiffusionStage;
   submittedAtMs: number;
@@ -195,12 +220,12 @@ export class DiffusionDefaultsStore {
       return emptyStore();
     }
     const raw: unknown = JSON.parse(fs.readFileSync(this.filePath, "utf8").replace(/^\uFEFF/, ""));
-    return DiffusionDefaultsStoreSchema.parse(raw);
+    return diffusionDefaultsStoreSchema.parse(raw);
   }
 
   private writeAtomicUnlocked(data: DiffusionDefaultsStoreData): DiffusionDefaultsStoreData {
     assertNoPlaintextSecrets(data, "diffusionDefaults");
-    const validated = DiffusionDefaultsStoreSchema.parse({
+    const validated = diffusionDefaultsStoreSchema.parse({
       ...data,
       updatedAt: new Date().toISOString(),
     });
@@ -275,10 +300,14 @@ export class DiffusionDefaultsStore {
     const skippedFields: string[] = [];
     const now = new Date().toISOString();
     const submittedAtMs = Math.max(0, Math.round(options.submittedAtMs));
-    const meta: DiffusionFieldMeta = {
+    const meta: DiffusionDefaultsFieldMeta = {
       submittedAtMs,
       jobId: options.jobId,
       updatedAt: now,
+      ...(options.sourceProjectId !== undefined
+        ? { sourceProjectId: options.sourceProjectId }
+        : {}),
+      ...(options.sourceJobId !== undefined ? { sourceJobId: options.sourceJobId } : {}),
     };
 
     const persisted = this.withLock(
@@ -290,7 +319,9 @@ export class DiffusionDefaultsStore {
           updatedAt: now,
         };
         const nextParams: Record<string, unknown> = { ...existingEntry.params };
-        const nextFieldMeta: Record<string, DiffusionFieldMeta> = { ...existingEntry.fieldMeta };
+        const nextFieldMeta: Record<string, DiffusionDefaultsFieldMeta> = {
+          ...existingEntry.fieldMeta,
+        };
         let nextDraftRes = existingEntry.draftResolution;
         let nextFinalRes = existingEntry.finalResolution;
         let nextLastStage = existingEntry.lastStage;
@@ -448,6 +479,20 @@ export function recordVideoDiffusionLastUsed(
   options: RecordVideoDiffusionLastUsedOptions,
 ): DiffusionDefaultsWritebackResult {
   return new DiffusionDefaultsStore(options.filePath).recordVideoLastUsed(options);
+}
+
+export function loadProjectDiffusionDefaults(projectDir: string): DiffusionDefaultsStoreData {
+  return new DiffusionDefaultsStore(resolveProjectDiffusionDefaultsPath(projectDir)).read();
+}
+
+export function writebackProjectDiffusionDefaults(
+  projectDir: string,
+  options: Omit<RecordVideoDiffusionLastUsedOptions, "filePath">,
+): DiffusionDefaultsWritebackResult {
+  return recordVideoDiffusionLastUsed({
+    ...options,
+    filePath: resolveProjectDiffusionDefaultsPath(projectDir),
+  });
 }
 
 export function recordObservedServerIgnoredFirstFrame(

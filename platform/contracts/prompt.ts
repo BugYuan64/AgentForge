@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VISUAL_REVIEW_CHECK_MAX_CHARS, VISUAL_REVIEW_CHECK_MAX_COUNT } from "./expertSlots.js";
 import { EntityIdSchema, Sha256Schema } from "./ids.js";
 
 /**
@@ -819,6 +820,9 @@ export const ShotPromptSpecSchema = z.object({
     .optional(),
   environmentFeedback: z.string().max(600).optional(),
   irreversibleDamageNote: z.string().max(260).optional(),
+  axisLock: z.enum(["left_to_right", "right_to_left", "neutral"]).optional(),
+  damageState: z.string().max(240).optional(),
+  motifRefId: z.string().min(1).max(64).optional(),
   audioIntent: z.string().max(300).optional(),
   beatIntent: PromptBeatIntentSchema.optional(),
   rhythmIntent: SegmentRhythmIntentSchema.optional(),
@@ -1202,6 +1206,15 @@ export type ModelingHtmlHudMode = z.infer<typeof ModelingHtmlHudModeSchema>;
 export const ModelingHtmlShowcaseSpecSchema = z.object({
   hudMode: ModelingHtmlHudModeSchema.default("clean_gallery"),
   cameraPresetIds: z.array(z.string().trim().min(1).max(80)).max(16).optional(),
+  presets: z
+    .array(
+      z.union([
+        z.string().trim().min(1).max(80),
+        z.object({ id: z.string().trim().min(1).max(80) }).passthrough(),
+      ]),
+    )
+    .max(16)
+    .optional(),
   interactions: z.array(z.string().trim().min(1).max(240)).max(16).optional(),
   environmentBindingIds: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
   parityChecks: z.array(z.string().trim().min(1).max(280)).max(16).optional(),
@@ -1266,7 +1279,7 @@ export const ModelingPromptSpecSchema = z.object({
   geometrySpec: ModelingGeometrySpecSchema.optional(),
   opticalAndPhysicsPillars: z.array(ModelingOpticalPillarSchema).max(16).optional(),
   htmlShowcaseSpec: ModelingHtmlShowcaseSpecSchema.optional(),
-  uvPolicy: z.string().max(500).optional(),
+  uvPolicy: z.string().max(800).optional(),
   bakePolicy: ModelingBakePolicySchema.optional(),
   assemblyContract: ModelingAssemblyContractSchema.optional(),
   textureResolutionBudget: z.number().int().positive().max(8192).optional(),
@@ -1380,7 +1393,7 @@ export const ExecutionTokensSchema = z.object({
     assetRoute: z.string().max(120).optional(),
     animationPlan: z.string().max(2400).optional(),
     clayVsRender: z.string().max(320).optional(),
-    bakePolicy: z.string().max(320).optional(),
+    bakePolicy: z.string().max(800).optional(),
     guidanceSections: z
       .array(
         z.object({
@@ -1406,14 +1419,17 @@ export const ExecutionTokensSchema = z.object({
     numericEconomy: z.array(z.string().min(1).max(180)).max(16).optional(),
     semanticColorPairs: z.array(z.string().min(1).max(120)).max(16).optional(),
   }),
-  forVisualReviewer: z.array(z.string().min(1).max(320)).max(20).default([]),
+  forVisualReviewer: z
+    .array(z.string().min(1).max(VISUAL_REVIEW_CHECK_MAX_CHARS))
+    .max(VISUAL_REVIEW_CHECK_MAX_COUNT)
+    .default([]),
   forVisualReviewerChecks: z
     .array(
       z.object({
         id: z.string().trim().min(1).max(80),
         requirement: z.string().trim().min(1).max(480),
         sourcePointer: z.string().trim().min(1).max(120).optional(),
-        evidenceViews: z.array(z.string().trim().min(1).max(64)).max(12).optional(),
+        evidenceViews: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
       }),
     )
     .max(32)

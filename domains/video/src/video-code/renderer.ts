@@ -16,6 +16,7 @@ import {
   renderStill,
   selectComposition,
 } from "@remotion/renderer";
+import { z } from "zod";
 import {
   isToolDisabled,
   ResourceDisabledError,
@@ -30,11 +31,10 @@ import {
 import { withRenderLock } from "../../../../platform/roles/shared/renderLock.js";
 import {
   type AudioMasteringMode,
+  RenderJobSchema as BaseRenderJobSchema,
   computeShotTimeline,
   type ProjectState,
   type RenderArtifactRecord,
-  type RenderJob,
-  RenderJobSchema,
   type Shot,
   type StillImageFormat,
   type Storyboard,
@@ -53,6 +53,29 @@ import {
   planBeatSampleFrames,
 } from "./previewInspect.js";
 import { probeMedia } from "./qc.js";
+
+const AudioMixSummarySchema = z.object({
+  enableCompositionAudio: z.boolean(),
+  sourceClipsUnmuted: z.number().int().nonnegative(),
+  sourceClipsActuallyIncluded: z.number().int().nonnegative(),
+  sfxCuesCount: z.number().int().nonnegative(),
+  bgmTracksCount: z.number().int().nonnegative(),
+});
+
+export type AudioMixSummary = z.infer<typeof AudioMixSummarySchema>;
+
+const RenderJobSchema = BaseRenderJobSchema.extend({
+  artifact: BaseRenderJobSchema.shape.artifact
+    .unwrap()
+    .extend({ audioMixSummary: AudioMixSummarySchema.optional() })
+    .optional(),
+});
+type RenderJob = z.infer<typeof RenderJobSchema>;
+
+interface VideoRenderResult {
+  artifact: RenderArtifactRecord & { audioMixSummary?: AudioMixSummary };
+  absolutePath: string;
+}
 
 export interface RenderProgressUpdate {
   phase: RenderJob["phase"];
@@ -266,6 +289,7 @@ export function computeSegmentCachePayload(
   } = storyboard;
   return {
     version: 3,
+    colorSpace: renderColorSpace,
     segmentKind: segment.kind,
     showProgressBar,
     ...timing,
@@ -524,6 +548,7 @@ export function assertVerifiedPreviewReceipt(
 const rendererFfmpegOptions = { timeoutMs: 0, maxBuffer: 1024 * 1024 };
 const defaultRepoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const sampleRate = 48_000;
+const renderColorSpace = "bt709";
 
 const LOOPBACK_MIME_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -574,12 +599,32 @@ const MUX_AUDIO_CODECS = { h264: "aac", vp9: "libopus", prores: "pcm_s16le" } as
 function renderFormat(options?: RenderOptions) {
   const codec = options?.codec ?? "h264";
   if (options?.lutId && codec !== "h264") throw new Error("LUT grading requires the h264 codec");
+  const colorSpace: typeof renderColorSpace | undefined =
+    codec === "gif" ? undefined : renderColorSpace;
   return {
     codec,
+    colorSpace,
     lutId: options?.lutId,
     transparent: options?.transparent === true && (codec === "vp9" || codec === "prores"),
     normalizeLoudness: options?.normalizeLoudness === true && codec !== "gif",
   };
+}
+
+function isUnmutedVideoClip(shot: Shot): boolean {
+  return shot.kind === "template" && shot.componentId === "video_clip" && shot.props.muted !== true;
+}
+
+function isVideoClipAudioUnmuted(shot: Shot, diffusionTrack: boolean): boolean {
+  return isUnmutedVideoClip(shot) && (diffusionTrack || shot.props.muted === false);
+}
+
+function resolveCompositionAudio(storyboard: Storyboard, codec: VideoCodec): boolean {
+  return (
+    codec !== "gif" &&
+    (storyboard.enableCompositionAudio ??
+      (storyboard.productionTrack === "diffusion_cinema" &&
+        storyboard.shots.some(isUnmutedVideoClip)))
+  );
 }
 
 export function shouldSegment(
@@ -593,7 +638,7 @@ export function shouldSegment(
     !shot &&
     codec === "h264" &&
     !transparent &&
-    !storyboard.enableCompositionAudio &&
+    !resolveCompositionAudio(storyboard, codec) &&
     storyboard.shots.length >= 2 &&
     (options?.segmented === true || (options?.segmented !== false && totalFrames >= 120))
   );
@@ -726,9 +771,22 @@ function projectClipWindow(
   };
 }
 
-export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip[] {
+export function collectAudioClips(
+  project: ProjectState,
+  shot?: Shot,
+  codec: VideoCodec = "h264",
+): AudioClip[] {
   const { storyboard } = project;
   const { fps } = storyboard;
+  if (
+    "noBgmConstraint" in storyboard &&
+    storyboard.noBgmConstraint === true &&
+    (storyboard.backgroundAudioAssetId || storyboard.musicTracks?.length)
+  ) {
+    throw new Error(
+      "Render preflight failed: noBgmConstraint forbids backgroundAudioAssetId and musicTracks.",
+    );
+  }
   const clips: AudioClip[] = [];
   const narrationWindows: Array<{ startSec: number; endSec: number }> = [];
 
@@ -748,6 +806,9 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
   const timeline = computeShotTimeline(storyboard);
   const totalFrames = totalStoryboardFrames(storyboard);
   const videoClipAudioWindows: Array<{ startSec: number; endSec: number }> = [];
+  const diffusionTrack = storyboard.productionTrack === "diffusion_cinema";
+  // Pure-code storyboards retain their legacy BGM ducking behavior.
+  const duckUnderVideoClips = !diffusionTrack || resolveCompositionAudio(storyboard, codec);
   for (const { shot: item, startFrame } of timeline) {
     if (item.audioAssetId && item.subtitlePolicy !== "hidden") {
       const assetMeta = project.assets.find((entry) => entry.id === item.audioAssetId);
@@ -766,9 +827,8 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
       });
     }
     if (
-      item.kind === "template" &&
-      item.componentId === "video_clip" &&
-      item.props.muted === false &&
+      duckUnderVideoClips &&
+      isVideoClipAudioUnmuted(item, diffusionTrack) &&
       Number(item.props.volume ?? 1) > 0.01
     ) {
       videoClipAudioWindows.push({
@@ -837,12 +897,21 @@ export function collectAudioClips(project: ProjectState, shot?: Shot): AudioClip
   }
 
   for (const cue of storyboard.sfxCues ?? []) {
-    if (cue.frame >= totalFrames) continue;
+    const peakOffsetMs = "peakOffsetMs" in cue ? cue.peakOffsetMs : undefined;
+    const peakOffsetSec =
+      typeof peakOffsetMs === "number" && Number.isFinite(peakOffsetMs) && peakOffsetMs > 0
+        ? peakOffsetMs / 1000
+        : 0;
+    const primingSec =
+      "compensateAacPriming" in cue && cue.compensateAacPriming === true ? 1024 / sampleRate : 0;
+    // Fractional frames retain sub-frame precision when the muxer converts to audio samples.
+    const startFrame = Math.max(0, cue.frame - (peakOffsetSec + primingSec) * fps);
+    if (startFrame >= totalFrames) continue;
     clips.push({
       kind: "sfx",
       assetId: cue.assetId,
-      startFrame: cue.frame,
-      durationInFrames: Math.max(1, totalFrames - cue.frame),
+      startFrame,
+      durationInFrames: Math.max(1, totalFrames - startFrame),
       volume: cue.volume ?? 0.65,
       trimDurationSec: cue.durationSec,
     });
@@ -866,6 +935,15 @@ function videoEncoding(lutPath?: string) {
     "-pix_fmt",
     "yuv420p",
   ];
+}
+
+function hasConfirmedAudio(filename: string): boolean {
+  try {
+    return probeMedia(filename).hasAudio;
+  } catch {
+    // Diagnostics can be incomplete when FFprobe cannot inspect a source or render.
+    return false;
+  }
 }
 
 // FFmpeg 8.x `-/filter_complex` compatibility shim lives in `platform/drivers/ffmpegDriver.ts`.
@@ -2029,10 +2107,7 @@ export class VideoRenderer {
     projectId: string,
     shotId: string,
     options?: RenderOptions,
-  ): Promise<{
-    artifact: RenderArtifactRecord;
-    absolutePath: string;
-  }> {
+  ): Promise<VideoRenderResult> {
     const project = this.workspace.loadProject(projectId);
     const shot = project.storyboard.shots.find((item) => item.id === shotId);
     if (!shot) throw new Error(`Shot ${shotId} does not exist in project ${projectId}`);
@@ -2579,6 +2654,7 @@ export class VideoRenderer {
     options?: RenderOptions,
     shot?: Shot,
     puppeteerInstance?: HeadlessBrowser,
+    enableCompositionAudio = false,
   ) {
     const { storyboard } = project;
     const repoRoot = this.resolveRepoRoot(options);
@@ -2586,7 +2662,18 @@ export class VideoRenderer {
     const projectDir = this.workspace.getProjectPaths(project.id).projectDir;
     const serveUrl = await this.getServeUrl(repoRoot, sources, sharedModulesHash, projectDir);
     const inputProps = {
-      storyboard,
+      // The component defaults muted to true. Diffusion treats an omitted flag as unmuted.
+      storyboard:
+        enableCompositionAudio && storyboard.productionTrack === "diffusion_cinema"
+          ? {
+              ...storyboard,
+              shots: storyboard.shots.map((item) =>
+                item.props.muted === undefined && isUnmutedVideoClip(item)
+                  ? { ...item, props: { ...item.props, muted: false } }
+                  : item,
+              ),
+            }
+          : storyboard,
       assetDataUris,
       ...(shot ? { activeShotId: shot.id } : {}),
     };
@@ -2601,13 +2688,7 @@ export class VideoRenderer {
     return { serveUrl, inputProps, browserExecutable, composition };
   }
 
-  async renderFinal(
-    projectId: string,
-    options?: RenderOptions,
-  ): Promise<{
-    artifact: RenderArtifactRecord;
-    absolutePath: string;
-  }> {
+  async renderFinal(projectId: string, options?: RenderOptions): Promise<VideoRenderResult> {
     return this.render(this.workspace.loadProject(projectId), options);
   }
 
@@ -2841,6 +2922,7 @@ export class VideoRenderer {
                   concurrency: effectiveConcurrency,
                   scale,
                   codec: "h264",
+                  colorSpace: renderColorSpace,
                   crf: 14,
                   jpegQuality: 96,
                   pixelFormat: "yuv420p",
@@ -2879,10 +2961,7 @@ export class VideoRenderer {
     project: ProjectState,
     options?: RenderOptions,
     shot?: Shot,
-  ): Promise<{
-    artifact: RenderArtifactRecord;
-    absolutePath: string;
-  }> {
+  ): Promise<VideoRenderResult> {
     const controller = new AbortController();
     options?.cancelSignal?.(() => controller.abort());
     return withRenderLock(
@@ -2914,22 +2993,79 @@ export class VideoRenderer {
     }
   }
 
+  private summarizeAudioMix(
+    project: ProjectState,
+    shots: Shot[],
+    clips: AudioClip[],
+    codec: VideoCodec,
+    enableCompositionAudio: boolean,
+    compositionHasAudio: boolean,
+  ): AudioMixSummary {
+    const diffusionTrack = project.storyboard.productionTrack === "diffusion_cinema";
+    const unmuted = shots.filter((item) => isVideoClipAudioUnmuted(item, diffusionTrack));
+    const hasAudioBySource = new Map<string, boolean>();
+    const sourceClipsActuallyIncluded =
+      enableCompositionAudio && compositionHasAudio
+        ? unmuted.filter(({ props }) => {
+            if (Number(props.volume ?? 1) <= 0) return false;
+            try {
+              const { videoAssetId, videoSrc } = props;
+              const source =
+                typeof videoAssetId === "string"
+                  ? this.workspace.resolveAssetAbsolutePath(project.id, videoAssetId)
+                  : typeof videoSrc === "string" && path.isAbsolute(videoSrc)
+                    ? videoSrc
+                    : undefined;
+              if (!source) return false;
+              const cached = hasAudioBySource.get(source);
+              if (cached !== undefined) return cached;
+              const hasAudio = hasConfirmedAudio(source);
+              hasAudioBySource.set(source, hasAudio);
+              return hasAudio;
+            } catch {
+              // An unresolvable asset cannot confirm native audio.
+              return false;
+            }
+          }).length
+        : 0;
+    return {
+      enableCompositionAudio,
+      sourceClipsUnmuted: unmuted.length,
+      sourceClipsActuallyIncluded,
+      sfxCuesCount: codec === "gif" ? 0 : clips.filter(({ kind }) => kind === "sfx").length,
+      bgmTracksCount: codec === "gif" ? 0 : clips.filter(({ kind }) => kind === "bgm").length,
+    };
+  }
+
   private async renderUnlocked(
     project: ProjectState,
     options?: RenderOptions,
     shot?: Shot,
     sharedController?: AbortController,
-  ): Promise<{
-    artifact: RenderArtifactRecord;
-    absolutePath: string;
-  }> {
+  ): Promise<VideoRenderResult> {
     const started = Date.now();
     const scale = renderScale(options?.scale);
     const { storyboard } = project;
     const { fps } = storyboard;
     const { projectDir } = this.workspace.getProjectPaths(project.id);
-    const clips = collectAudioClips(project, shot);
-    const { codec, transparent, normalizeLoudness, lutId: optionLutId } = renderFormat(options);
+    const {
+      codec,
+      colorSpace,
+      transparent,
+      normalizeLoudness,
+      lutId: optionLutId,
+    } = renderFormat(options);
+    const enableCompositionAudio = resolveCompositionAudio(storyboard, codec);
+    const clips = collectAudioClips(project, shot, codec);
+    const summarizeAudioMix = (compositionHasAudio: boolean) =>
+      this.summarizeAudioMix(
+        project,
+        shot ? [shot] : storyboard.shots,
+        clips,
+        codec,
+        enableCompositionAudio,
+        compositionHasAudio,
+      );
     const lutId = optionLutId ?? (codec === "h264" ? storyboard.lutId : undefined);
     const repoRoot = this.resolveRepoRoot(options);
     const lutPath = lutId
@@ -2970,6 +3106,9 @@ export class VideoRenderer {
     const renderConfig = {
       lut: lutPath ? sha256File(lutPath).sha256 : undefined,
       codec: codec === "h264" ? undefined : codec,
+      colorSpace,
+      enableCompositionAudio: codec === "gif" ? undefined : enableCompositionAudio,
+      productionTrack: shot && enableCompositionAudio ? storyboard.productionTrack : undefined,
       transparent: transparent || undefined,
       normalizeLoudness: normalizeLoudness ? "ebu-r128-two-pass" : undefined,
       audioMasteringMode: codec === "gif" ? undefined : explicitMasteringMode,
@@ -2997,7 +3136,16 @@ export class VideoRenderer {
           renderedFrames: totalFrames,
           totalFrames,
         });
-        return { artifact: { ...previous, cacheHit: true }, absolutePath };
+        return {
+          artifact: {
+            ...previous,
+            cacheHit: true,
+            audioMixSummary: summarizeAudioMix(
+              enableCompositionAudio && hasConfirmedAudio(absolutePath),
+            ),
+          },
+          absolutePath,
+        };
       }
     }
 
@@ -3017,7 +3165,6 @@ export class VideoRenderer {
       totalFrames,
     });
 
-    const enableCompositionAudio = codec !== "gif" && storyboard.enableCompositionAudio === true;
     const sourceDuck = enableCompositionAudio
       ? buildCompositionAudioDucking(project, shot)
       : { windowsSec: [], duckFactor: 1, cuesSec: [] };
@@ -3052,6 +3199,8 @@ export class VideoRenderer {
         assetServer.assetUrls,
         options,
         shot,
+        undefined,
+        enableCompositionAudio,
       );
       const { composition } = setup;
       const renderWidth =
@@ -3101,6 +3250,7 @@ export class VideoRenderer {
           scale,
           chromiumOptions: REMOTION_CHROMIUM_OPTIONS,
           codec,
+          colorSpace,
           ...(codec === "h264" && { crf: 14, jpegQuality: 96, pixelFormat: "yuv420p" }),
           ...(codec === "vp9" && { audioCodec: "opus" }),
           ...(codec === "vp9" && transparent && { imageFormat: "png", pixelFormat: "yuva420p" }),
@@ -3121,8 +3271,10 @@ export class VideoRenderer {
         });
       }
 
+      const includeSourceAudio =
+        enableCompositionAudio &&
+        (needsMux ? probeMedia(destination).hasAudio : hasConfirmedAudio(destination));
       if (needsMux) {
-        const includeSourceAudio = enableCompositionAudio && probeMedia(tempPath).hasAudio;
         if (includeSourceAudio || needsAudioTrack || lutPath) {
           options?.onProgress?.({
             ...stats,
@@ -3162,7 +3314,7 @@ export class VideoRenderer {
       if (this.workspace.computeLiveContentHash(project.id) !== contentHash) {
         throw new Error(`Project ${project.id} changed during rendering`);
       }
-      const artifact: RenderArtifactRecord = {
+      const artifact: VideoRenderResult["artifact"] = {
         renderId,
         kind: shot ? "shot_preview" : "final",
         shotId: shot?.id,
@@ -3174,6 +3326,7 @@ export class VideoRenderer {
         width: renderWidth,
         height: renderHeight,
         fps,
+        audioMixSummary: summarizeAudioMix(includeSourceAudio),
         ...(stats && { segmentStats: stats }),
         createdAt: new Date().toISOString(),
       };

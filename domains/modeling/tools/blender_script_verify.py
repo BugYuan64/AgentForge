@@ -502,9 +502,87 @@ def scan_render_logs(log_text: str):
     return alerts
 
 
+def discover_local_siblings(entry_path: str, max_files: int = 32) -> list[str]:
+    entry_path = os.path.abspath(entry_path)
+    script_dir = os.path.dirname(entry_path)
+    if os.path.islink(script_dir) or os.path.islink(entry_path):
+        return []
+
+    real_script_dir = os.path.realpath(script_dir)
+    siblings = []
+    visited = {os.path.normcase(entry_path)}
+
+    def contained_file(candidate):
+        return (
+            os.path.commonpath([script_dir, candidate]) == script_dir
+            and not os.path.islink(candidate)
+            and os.path.isfile(candidate)
+        )
+
+    def add_file(candidate):
+        key = os.path.normcase(candidate)
+        if key not in visited and len(siblings) < max_files:
+            visited.add(key)
+            siblings.append(candidate)
+
+    def resolve_module(base_dir, module):
+        for part in module.split(".") if module else ():
+            directory = os.path.join(base_dir, part)
+            if os.path.commonpath([script_dir, directory]) != script_dir:
+                break
+
+            real_directory = os.path.join(real_script_dir, os.path.relpath(directory, script_dir))
+            is_local_dir = (
+                os.path.isdir(directory)
+                and not os.path.islink(directory)
+                and os.path.normcase(os.path.realpath(directory)) == os.path.normcase(real_directory)
+            )
+            package_entry = os.path.join(directory, "__init__.py")
+            if is_local_dir and contained_file(package_entry):
+                add_file(package_entry)
+            elif contained_file(directory + ".py"):
+                add_file(directory + ".py")
+                break
+            elif not is_local_dir:
+                break
+            base_dir = directory
+
+    def scan_imports(script_path):
+        try:
+            with open(script_path, "r", encoding="utf-8-sig") as script:
+                tree = ast.parse(script.read(), filename=script_path)
+        except (SyntaxError, OSError, UnicodeError):
+            return
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    resolve_module(script_dir, alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                base_dir = os.path.dirname(script_path) if node.level else script_dir
+                for _ in range(max(0, node.level - 1)):
+                    if base_dir == script_dir:
+                        break
+                    base_dir = os.path.dirname(base_dir)
+                else:
+                    module = node.module or ""
+                    resolve_module(base_dir, module)
+                    for alias in node.names:
+                        if alias.name != "*":
+                            resolve_module(base_dir, f"{module}.{alias.name}" if module else alias.name)
+
+    scan_imports(entry_path)
+    for sibling in siblings:
+        if len(siblings) >= max_files:
+            break
+        scan_imports(sibling)
+    return siblings
+
+
 def main():
     parser = argparse.ArgumentParser(prog="blender_script_verify.py")
     parser.add_argument("--script", required=True)
+    parser.add_argument("--include-siblings", action="store_true")
     parser.add_argument("--image", action="append", default=[])
     parser.add_argument("--log", default="")
     args = parser.parse_args()
@@ -514,6 +592,8 @@ def main():
     syntax_errors = []
     deprecated_issues = []
     blocking_issues = []
+    script_dir = os.path.dirname(script_path)
+    checked_files = [os.path.basename(script_path)]
 
     if not os.path.isfile(script_path):
         syntax_ok = False
@@ -521,21 +601,36 @@ def main():
         syntax_errors.append(msg)
         blocking_issues.append(msg)
     else:
-        with open(script_path, "r", encoding="utf-8-sig") as script:
-            source = script.read()
-        try:
-            compile(source, script_path, "exec")
-            tree = ast.parse(source, filename=script_path)
-            deprecated_issues = scan_deprecated_apis(source, tree)
-            deprecated_issues.extend(scan_security_issues(tree))
-            for issue in deprecated_issues:
-                if issue["severity"] == "error":
-                    blocking_issues.append(f"[{issue['code']}] line {issue['line']}: {issue['message']}")
-        except SyntaxError as exc:
-            syntax_ok = False
-            msg = f"SyntaxError at line {exc.lineno}: {exc.msg}"
-            syntax_errors.append(msg)
-            blocking_issues.append(msg)
+        siblings = discover_local_siblings(script_path) if args.include_siblings else []
+        for candidate in [script_path, *siblings]:
+            relative_path = os.path.relpath(candidate, script_dir).replace(os.sep, "/")
+            is_sibling = candidate != script_path
+            prefix = f"[{relative_path}] " if is_sibling else ""
+            if is_sibling:
+                checked_files.append(relative_path)
+            try:
+                with open(candidate, "r", encoding="utf-8-sig") as script:
+                    source = script.read()
+                compile(source, candidate, "exec")
+                tree = ast.parse(source, filename=candidate)
+                issues = scan_deprecated_apis(source, tree)
+                issues.extend(scan_security_issues(tree))
+                for issue in issues:
+                    if is_sibling:
+                        issue["file"] = relative_path
+                    if issue["severity"] == "error":
+                        blocking_issues.append(
+                            f"{prefix}[{issue['code']}] line {issue['line']}: {issue['message']}"
+                        )
+                deprecated_issues.extend(issues)
+            except (SyntaxError, OSError, UnicodeError) as exc:
+                syntax_ok = False
+                detail = str(exc)
+                if isinstance(exc, SyntaxError):
+                    detail = f"SyntaxError at line {exc.lineno}: {exc.msg}"
+                msg = prefix + detail
+                syntax_errors.append(msg)
+                blocking_issues.append(msg)
 
     frame_checks = [inspect_png_image(img) for img in args.image]
     for chk in frame_checks:
@@ -553,6 +648,7 @@ def main():
     report = {
         "ok": len(blocking_issues) == 0,
         "scriptPath": script_path,
+        "checkedFiles": checked_files,
         "syntaxOk": syntax_ok,
         "syntaxErrors": syntax_errors,
         "deprecatedApiIssues": deprecated_issues,

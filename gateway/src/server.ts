@@ -350,7 +350,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         includeSchemas: z.boolean().optional(),
       }),
     },
-    async ({ action, domain, tool, includeSchemas }): Promise<CallToolResult> => {
+    async ({ action, domain, tool, includeSchemas }, extra): Promise<CallToolResult> => {
       try {
         const effectiveAction = action ?? (domain ? "inspect" : "list");
 
@@ -392,7 +392,10 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         const wantSchemas = includeSchemas === true || Boolean(requestedTool);
         const tools = await withChildInFlight(domain, async (child) => {
           if (!child.cachedTools) {
-            const listed = await child.handle.client.listTools(undefined, { timeout: 30_000 });
+            const listed = await child.handle.client.listTools(undefined, {
+              timeout: 30_000,
+              ...(extra?.signal ? { signal: extra.signal } : {}),
+            });
             child.cachedTools = listed.tools.map((t) => ({
               name: t.name,
               description: t.description,
@@ -443,7 +446,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         argsJson: z.string().max(200_000).optional(),
       }),
     },
-    async ({ domain, tool, projectDir, args, argsJson }): Promise<CallToolResult> => {
+    async ({ domain, tool, projectDir, args, argsJson }, extra): Promise<CallToolResult> => {
       try {
         let parsedJsonArgs: Record<string, unknown> = {};
         if (typeof argsJson === "string" && argsJson.trim()) {
@@ -476,6 +479,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         const result = await withChildInFlight(domain, (child) =>
           child.handle.client.callTool({ name: tool, arguments: forwardedArgs }, undefined, {
             timeout: callTimeoutMs,
+            ...(extra?.signal ? { signal: extra.signal } : {}),
           }),
         );
         return {
@@ -504,11 +508,15 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         uri: z.string().min(1).max(240).optional(),
       }),
     },
-    async ({ domain, uri }): Promise<CallToolResult> => {
+    async ({ domain, uri }, extra): Promise<CallToolResult> => {
       try {
         return await withChildInFlight(domain, async (child) => {
+          const requestOptions = {
+            timeout: 30_000,
+            ...(extra?.signal ? { signal: extra.signal } : {}),
+          };
           if (!uri) {
-            const listed = await child.handle.client.listResources(undefined, { timeout: 30_000 });
+            const listed = await child.handle.client.listResources(undefined, requestOptions);
             const resources = listed.resources.map((r) => ({
               uri: r.uri,
               name: r.name,
@@ -524,7 +532,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
               ],
             };
           }
-          const read = await child.handle.client.readResource({ uri }, { timeout: 30_000 });
+          const read = await child.handle.client.readResource({ uri }, requestOptions);
           return {
             content: [
               {

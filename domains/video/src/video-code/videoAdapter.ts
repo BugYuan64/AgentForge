@@ -1429,6 +1429,7 @@ export class VideoDomainAdapter implements DomainAdapter {
         preserveShotTiming: z.boolean().optional(),
         props: z.record(z.string(), z.unknown()).optional(),
         normalizeStream: z.boolean().default(false),
+        normalizeAudio: z.boolean().optional(),
         skipStrictProbe: z.boolean().default(false),
         diffusionProvenance: z.record(z.string(), z.unknown()).optional(),
         outputFilename: z.string().min(1).max(260).optional(),
@@ -1474,6 +1475,23 @@ export class VideoDomainAdapter implements DomainAdapter {
       );
       fs.mkdirSync(context.workDir, { recursive: true });
       const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
+      let audioArgs = probed.hasAudio ? ["-c:a", "copy"] : ["-an"];
+      if (probed.hasAudio && params.normalizeAudio === true) {
+        const fadeSec = Math.min(0.025, probed.durationSec / 2);
+        const fadeOutStart = probed.durationSec - fadeSec;
+        audioArgs = [
+          "-af",
+          [
+            `afade=t=in:d=${fadeSec.toFixed(6)}`,
+            `afade=t=out:st=${fadeOutStart.toFixed(6)}:d=${fadeSec.toFixed(6)}`,
+            "loudnorm=I=-14:TP=-1.5:LRA=11",
+          ].join(","),
+          "-c:a",
+          "aac",
+          "-ar",
+          "48000",
+        ];
+      }
       const normArgs = [
         "-y",
         "-hide_banner",
@@ -1483,9 +1501,10 @@ export class VideoDomainAdapter implements DomainAdapter {
         "-i",
         effectiveSourcePath,
         "-vf",
-        "setsar=1",
-        "-pix_fmt",
-        "yuv420p",
+        "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1," +
+          "setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+        "-color_range",
+        "tv",
         "-colorspace",
         "bt709",
         "-color_primaries",
@@ -1496,7 +1515,7 @@ export class VideoDomainAdapter implements DomainAdapter {
         "libx264",
         "-crf",
         "16",
-        ...(probed.hasAudio ? ["-c:a", "copy"] : ["-an"]),
+        ...audioArgs,
         "-movflags",
         "+faststart",
         normalizedPath,

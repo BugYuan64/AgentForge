@@ -242,6 +242,7 @@ describe("P2 Dual-Track Acceptance, Cross-Shot Style Drift, Triple Review Sheets
       VisualReviewReportSchema.parse({
         reviewId: "rev-low",
         projectId: current.id,
+        reviewScope: "final",
         round: 1,
         reviewerExecutor: "external_brain",
         contentHash: liveHash,
@@ -271,6 +272,7 @@ describe("P2 Dual-Track Acceptance, Cross-Shot Style Drift, Triple Review Sheets
       VisualReviewReportSchema.parse({
         reviewId: "rev-ok",
         projectId: current.id,
+        reviewScope: "final",
         round: 2,
         reviewerExecutor: "external_brain",
         contentHash: liveHash,

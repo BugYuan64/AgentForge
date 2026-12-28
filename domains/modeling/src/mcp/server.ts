@@ -73,6 +73,7 @@ import {
   defaultBrainGatePort,
   defaultDirectorRolePort,
   listRoleModelCatalog,
+  loadPlatformRoleSlotConfig,
   switchRoleModel,
 } from "../../../../platform/roles/index.js";
 import { PersistedWorkerJobManager } from "../../../../platform/roles/shared/asyncJobs.js";
@@ -150,6 +151,39 @@ import { adaptRefinedModelingSpecToPromptInput } from "../shared/promptBridge.js
 import { ModelingQcReportSchema, runModelingQc, showModelingQc } from "../shared/qc.js";
 import { buildModelingReport, showModelingReport } from "../shared/report.js";
 
+const MAX_ROLE_JOB_WAIT_MS = 120_000;
+
+const MODELING_REVIEW_KNOWN_KEYS = new Set([
+  "verdict",
+  "summary",
+  "modelingScorecard",
+  "evidenceImagePaths",
+  "framePaths",
+  "issues",
+  "styleFidelityFindings",
+  "affectedTargetIds",
+  "round",
+  "reviewerExecutor",
+  "fallbackReason",
+  "bypassReason",
+  "bypassRoleReason",
+  "selfReviewReason",
+  "failedRunId",
+  "compiledSpecPath",
+  "referenceImagePaths",
+  "findingResolutions",
+  "domainAssessment",
+  "hudCleanGalleryPassed",
+]);
+
+function firstNonEmptyString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    const trimmed = typeof value === "string" ? value.trim() : undefined;
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
 export interface ModelingToolHelpEntry {
   description: string;
   actions?: string[];
@@ -173,6 +207,11 @@ interface AsyncRoleResult extends ModelingToolOutcome {
   outputFilePath?: string;
   logPath?: string;
 }
+
+type AsyncRoleHooks = {
+  updatePid: (pid: number | undefined) => void;
+  touchActivity: () => void;
+};
 
 function deriveOutcome(ok: boolean, error?: string): "succeeded" | "failed" | "timed_out" {
   if (ok) return "succeeded";
@@ -470,7 +509,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
     role: string;
     executorId: string;
     batchId?: string;
-    run: (signal: AbortSignal) => Promise<AsyncRoleResult>;
+    run: (signal: AbortSignal, jobId: string, hooks: AsyncRoleHooks) => Promise<AsyncRoleResult>;
   }): ModelingToolOutcome {
     const job = asyncJobManager.createJob({
       projectId,
@@ -479,11 +518,14 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       executorId,
       ...(batchId ? { batchId } : {}),
     });
-    const started = asyncJobManager.startJob(job, async (signal) => {
+    const started = asyncJobManager.startJob(job, async (signal, updatePid, touchActivity) => {
       // Defer tool setup as well as dispatch so the acknowledgement can be sent first.
       await yieldToEventLoop(undefined, { signal });
       try {
-        const { ok, data, error, outputFilePath, logPath } = await run(signal);
+        const { ok, data, error, outputFilePath, logPath } = await run(signal, job.jobId, {
+          updatePid,
+          touchActivity,
+        });
         return {
           status: deriveOutcome(ok, error),
           outputMeta: { result: data },
@@ -512,12 +554,13 @@ export function createModelingHandlers(options: ModelingServerOptions) {
   async function runRoleAction(
     args: Record<string, unknown>,
     role: string,
-    run: (signal?: AbortSignal) => Promise<AsyncRoleResult>,
+    run: (signal?: AbortSignal, jobId?: string, hooks?: AsyncRoleHooks) => Promise<AsyncRoleResult>,
     defaultExecutorId = "auto",
   ): Promise<ModelingToolOutcome> {
     if (args.async === true && args.dryRun !== true) {
+      const optProjectDir = resolveOptionalProjectDir(args);
       return launchAsyncRoleJob({
-        projectId: stringOption(args.projectId)?.trim() || "modeling-default",
+        projectId: resolveEffectiveProjectId(args, optProjectDir),
         role,
         executorId: stringOption(args.executorId)?.trim() || defaultExecutorId,
         batchId: stringOption(args.batchId),
@@ -528,22 +571,37 @@ export function createModelingHandlers(options: ModelingServerOptions) {
     return inlineImages === undefined ? { data } : { data, inlineImages };
   }
 
+  function resolveEffectiveProjectId(args: Record<string, unknown>, projectDir?: string): string {
+    const explicitId = firstNonEmptyString(args.projectId);
+    if (explicitId) return explicitId;
+    if (projectDir !== undefined) {
+      try {
+        const statePath = resolveContainedPlatformPath(projectDir, "modeling/state.json");
+        const state = JSON.parse(fs.readFileSync(statePath, "utf8").replace(/^\uFEFF/, ""));
+        const stateId = firstNonEmptyString(state?.projectId);
+        if (stateId) return stateId;
+      } catch {
+        // Infer the project ID from the directory if state is unavailable.
+      }
+      const basename = path.basename(path.resolve(projectDir));
+      if (basename && basename !== "." && basename !== "..") return basename;
+    }
+    return "modeling-default";
+  }
+
   const resolveProjectDir = (
     toolName: string,
     args: Record<string, unknown>,
   ): { projectDir: string; projectId: string } => {
-    const projectId =
-      typeof args.projectId === "string" && args.projectId.trim()
-        ? args.projectId.trim()
-        : "modeling-default";
     const resolved = resolveDomainOutputRoot({
       dataRoot,
       repoRoot,
       toolName,
       projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
-      registeredProjectDir: projectRoots.get(projectId),
+      registeredProjectDir: projectRoots.get(resolveEffectiveProjectId(args)),
     });
     const projectDir = resolved.projectDir ?? resolved.rootDir;
+    const projectId = resolveEffectiveProjectId(args, resolved.projectDir);
     if (resolved.projectDir && projectId) {
       projectRoots.set(projectId, resolved.projectDir);
     }
@@ -582,6 +640,50 @@ export function createModelingHandlers(options: ModelingServerOptions) {
     return resolved.rootDir;
   };
 
+  function resolveModelingConfigSource(
+    _sourceMode?: string,
+    hasLocalOverride?: boolean,
+  ): "explicit_config" | "local_override" | "base" {
+    if (explicitCustomConfigPath) return "explicit_config";
+    if (hasLocalOverride) return "local_override";
+    return "base";
+  }
+
+  function loadModelingRolesSummary() {
+    const options = { repoRoot, configPath: workerConfigPath };
+    const roster = buildRoleExecutionRoster(options);
+    const summarize = (
+      role: Parameters<typeof loadPlatformRoleSlotConfig>[0]["role"],
+      roleEnabled = roster.workers.enabled,
+      rosterLastUsed?: typeof roster.director.lastUsed,
+    ) => {
+      const slot = loadPlatformRoleSlotConfig({ ...options, role });
+      return {
+        enabled: roleEnabled && slot.enabled,
+        primary: slot.primary,
+        fallback: slot.fallback,
+        multimodalSupported: slot.multimodalSupported,
+        effectiveModel: slot.effectiveModel,
+        effectiveEffort: slot.effectiveEffort,
+        lastUsed: slot.lastUsed ?? rosterLastUsed,
+        selectionSource: slot.selectionSource,
+      };
+    };
+    return {
+      director: summarize("director", roster.director.enabled, roster.director.lastUsed),
+      visual_reviewer: summarize(
+        "visual_reviewer",
+        roster.visualReviewer.enabled,
+        roster.visualReviewer.lastUsed,
+      ),
+      workers: {
+        blender_scene_coder: summarize("blender_scene_coder"),
+        modeling_sculta_coder: summarize("modeling_sculta_coder"),
+        modeling_html_showcase_coder: summarize("modeling_html_showcase_coder"),
+      },
+    };
+  }
+
   const handlers: Record<string, (args: Record<string, unknown>) => Promise<ModelingToolOutcome>> =
     {
       modeling_env: async (args) => {
@@ -605,6 +707,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           } catch {
             // Preserve fallback configPath in isolated temp environments without any registry file.
           }
+          let rolesSummary: ReturnType<typeof loadModelingRolesSummary> | undefined;
+          try {
+            rolesSummary = loadModelingRolesSummary();
+          } catch {
+            // Role metadata is optional when the registry is unavailable.
+          }
           const probe = adapter.probe();
           return {
             data: {
@@ -614,9 +722,11 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               dataRoot,
               configPath: activeConfigPath,
               fallbackConfigPath: defaultFallbackConfigPath,
+              configSource: resolveModelingConfigSource(sourceMode, hasLocalOverride),
               ...(sourceMode ? { sourceMode } : {}),
               ...(localOverridePath ? { localOverridePath } : {}),
               ...(hasLocalOverride !== undefined ? { hasLocalOverride } : {}),
+              ...(rolesSummary ? { rolesSummary } : {}),
               probe,
               resourceCards: loadModelingResourceCards(probe),
             },
@@ -644,15 +754,33 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "list_models") {
+          let sourceMode: string | undefined;
+          let localOverridePath: string | undefined;
+          let hasLocalOverride: boolean | undefined;
+          try {
+            ({ sourceMode, localOverridePath, hasLocalOverride } = loadModelingRegistry() as {
+              sourceMode?: string;
+              localOverridePath?: string;
+              hasLocalOverride?: boolean;
+            });
+          } catch {
+            // Catalog lookup can proceed without override metadata.
+          }
+          const catalog = await listRoleModelCatalog({
+            repoRoot,
+            configPath: explicitCustomConfigPath,
+            probeContext: {
+              probeMode: args.probeMode === "live" ? "live" : "fast",
+              probeAgyCatalog: args.probeMode === "live",
+            },
+          });
           return {
-            data: await listRoleModelCatalog({
-              repoRoot,
-              configPath: explicitCustomConfigPath,
-              probeContext: {
-                probeMode: args.probeMode === "live" ? "live" : "fast",
-                probeAgyCatalog: args.probeMode === "live",
-              },
-            }),
+            data: {
+              ...catalog,
+              configSource: resolveModelingConfigSource(sourceMode, hasLocalOverride),
+              ...(hasLocalOverride !== undefined ? { hasLocalOverride } : {}),
+              ...(localOverridePath ? { localOverridePath } : {}),
+            },
           };
         }
         if (action === "switch_model") {
@@ -821,17 +949,17 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             failedRunId,
             bypassReason,
           });
+          const optProjectDir = resolveOptionalProjectDir(args);
           const record = store.saveProposalBundle({
             id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-            projectId: String(args.projectId ?? "modeling-default"),
+            projectId: resolveEffectiveProjectId(args, optProjectDir),
             title: typeof args.title === "string" ? args.title : undefined,
             bundle,
             directorRunId,
             roleProvenance: gateRes.provenance,
           });
-          const optSaveProjectDir = resolveOptionalProjectDir(args);
-          if (optSaveProjectDir) {
-            recordModelingRoleProvenance(optSaveProjectDir, gateRes.provenance);
+          if (optProjectDir) {
+            recordModelingRoleProvenance(optProjectDir, gateRes.provenance);
           }
           const roleExecutionRoster = buildRoleExecutionRoster({
             repoRoot,
@@ -905,12 +1033,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "dispatch_director") {
-          return runRoleAction(args, "director", async (signal) => {
+          return runRoleAction(args, "director", async (signal, jobId, hooks) => {
             signal?.throwIfAborted();
             ensureModelingIdeationRulesRegistered();
             const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
-            const projectId = String(args.projectId ?? "modeling-default");
             const optDirProjectDir = resolveOptionalProjectDir(args);
+            const projectId = resolveEffectiveProjectId(args, optDirProjectDir);
             const contextFiles: Record<string, RoleContextFileValue> = {
               "catalog-inventory.json": buildDirectorCatalogContextFile(repoRoot, {
                 query: stringOption(args.catalogQuery),
@@ -945,138 +1073,171 @@ export function createModelingHandlers(options: ModelingServerOptions) {
                 }
               }
             }
-            const directorResult = await defaultDirectorRolePort.dispatch({
-              repoRoot,
-              dataRoot,
-              configPath: workerConfigPath,
-              projectId,
-              domain: "modeling",
-              mode: directorMode,
-              contextFiles,
-              brief: String(args.brief ?? args.notes ?? ""),
-              entryMode:
-                args.entryMode === "ideation_then_refine" || args.entryMode === "direct_refine"
-                  ? args.entryMode
+            try {
+              const directorResult = await defaultDirectorRolePort.dispatch({
+                repoRoot,
+                dataRoot,
+                configPath: workerConfigPath,
+                projectId,
+                domain: "modeling",
+                mode: directorMode,
+                contextFiles,
+                brief: String(args.brief ?? args.notes ?? ""),
+                entryMode:
+                  args.entryMode === "ideation_then_refine" || args.entryMode === "direct_refine"
+                    ? args.entryMode
+                    : undefined,
+                userStyleNotes:
+                  typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+                attachments: Array.isArray(args.attachments)
+                  ? args.attachments.filter((p): p is string => typeof p === "string")
                   : undefined,
-              userStyleNotes:
-                typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
-              attachments: Array.isArray(args.attachments)
-                ? args.attachments.filter((p): p is string => typeof p === "string")
-                : undefined,
-              executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-              model: typeof args.model === "string" ? args.model : undefined,
-              effort: typeof args.effort === "string" ? args.effort : undefined,
-              skills: Array.isArray(args.skills)
-                ? args.skills.filter((s): s is string => typeof s === "string")
-                : undefined,
-              styleSkills: Array.isArray(args.styleSkills)
-                ? args.styleSkills.filter((s): s is string => typeof s === "string")
-                : undefined,
-              autoMatchStyles:
-                typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
-              skillSearchRoots: [
-                "host/skills",
-                "domains/modeling/skills/domain",
-                "domains/modeling/skills/styles",
-              ],
-              dryRun: args.dryRun === true,
-            });
-            signal?.throwIfAborted();
-            const directorRunId =
-              directorResult.mode === "executed"
-                ? path.basename(directorResult.isolatedWorkDir)
-                : undefined;
-            const roleProvenance =
-              directorResult.mode === "executed"
-                ? defaultBrainGatePort.evaluateRoleDispatchGate({
+                executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+                model: typeof args.model === "string" ? args.model : undefined,
+                effort: typeof args.effort === "string" ? args.effort : undefined,
+                skills: Array.isArray(args.skills)
+                  ? args.skills.filter((s): s is string => typeof s === "string")
+                  : undefined,
+                styleSkills: Array.isArray(args.styleSkills)
+                  ? args.styleSkills.filter((s): s is string => typeof s === "string")
+                  : undefined,
+                autoMatchStyles:
+                  typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
+                skillSearchRoots: [
+                  "host/skills",
+                  "domains/modeling/skills/domain",
+                  "domains/modeling/skills/styles",
+                ],
+                dryRun: args.dryRun === true,
+                signal,
+                onSpawn: hooks?.updatePid,
+                onActivity: hooks?.touchActivity,
+              });
+              signal?.throwIfAborted();
+              const directorRunId =
+                directorResult.mode === "executed"
+                  ? path.basename(directorResult.isolatedWorkDir)
+                  : undefined;
+              const roleProvenance =
+                directorResult.mode === "executed"
+                  ? defaultBrainGatePort.evaluateRoleDispatchGate({
+                      role: "director",
+                      roleInstance: directorResult.roleInstance ?? "modeling_lead",
+                      action: `modeling_ideation(dispatch_director:${directorMode})`,
+                      roleEnabled: true,
+                      readyExecutorIds: directorResult.selectedExecutorId
+                        ? [directorResult.selectedExecutorId]
+                        : [],
+                      usedPlatformRole: true,
+                      executorId: directorResult.selectedExecutorId,
+                      model: directorResult.effectiveModel,
+                      runId: directorRunId,
+                    }).provenance
+                  : undefined;
+              if (roleProvenance && optDirProjectDir) {
+                recordModelingRoleProvenance(optDirProjectDir, roleProvenance);
+              }
+              const persisted =
+                directorMode === "refine" && directorResult.mode === "executed" && optDirProjectDir
+                  ? persistRefinedModelingSpec(
+                      optDirProjectDir,
+                      directorResult.rawRefinedPayload ??
+                        ((directorResult.refinedSpec ?? {}) as Record<string, unknown>),
+                      {
+                        projectId,
+                        directorRunId,
+                        bundleId: stringOption(args.bundleId),
+                        selectedProposalId: stringOption(args.selectedProposalId),
+                      },
+                    )
+                  : undefined;
+              let savedBundle: ReturnType<typeof store.saveProposalBundle> | undefined;
+              if (
+                directorMode === "ideation" &&
+                directorResult.mode === "executed" &&
+                directorResult.proposals
+              ) {
+                // A one-shot CLI closes its handler store after printing the job acknowledgement.
+                const proposalStore = signal ? new PlatformStore(dataRoot) : store;
+                try {
+                  savedBundle = proposalStore.saveProposalBundle({
+                    id: typeof args.bundleId === "string" ? args.bundleId : undefined,
+                    projectId,
+                    title: typeof args.title === "string" ? args.title : undefined,
+                    bundle: directorResult.proposals,
+                    directorRunId,
+                    roleProvenance,
+                  });
+                } finally {
+                  if (signal) proposalStore.close();
+                }
+              }
+              const gate =
+                directorMode === "ideation"
+                  ? defaultBrainGatePort.evaluateProposalGate({
+                      bundleId: savedBundle?.id,
+                      availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
+                    })
+                  : undefined;
+              return {
+                ok: true,
+                outputFilePath: directorResult.outputFilePath,
+                logPath: directorResult.streamLogPaths?.at(-1),
+                data: {
+                  ...directorResult,
+                  ...(persisted
+                    ? {
+                        refinedSpecPath: persisted.refinedSpecPath,
+                        refinedSpecRevisionPath: persisted.revisionPath,
+                        refinedSpecHash: persisted.refinedSpecHash,
+                      }
+                    : {}),
+                  ...(roleProvenance ? { roleProvenance } : {}),
+                  ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
+                  ...(gate
+                    ? {
+                        proposalGate: {
+                          status: gate.status,
+                          requiresUserConfirmation: gate.status === "awaiting_user_selection",
+                          ...(savedBundle ? { bundleId: savedBundle.id } : {}),
+                          ...(directorResult.proposals
+                            ? { optionIds: directorResult.proposals.proposals.map((p) => p.id) }
+                            : {}),
+                          message: gate.message,
+                        },
+                      }
+                    : {}),
+                },
+              };
+            } catch (error) {
+              if (optDirProjectDir && args.dryRun !== true) {
+                try {
+                  const msg = error instanceof Error ? error.message : String(error);
+                  const executorId =
+                    typeof args.executorId === "string" ? args.executorId : undefined;
+                  const gate = defaultBrainGatePort.evaluateRoleDispatchGate({
                     role: "director",
-                    roleInstance: directorResult.roleInstance ?? "modeling_lead",
+                    roleInstance: "modeling_lead",
                     action: `modeling_ideation(dispatch_director:${directorMode})`,
                     roleEnabled: true,
-                    readyExecutorIds: directorResult.selectedExecutorId
-                      ? [directorResult.selectedExecutorId]
-                      : [],
+                    readyExecutorIds: executorId ? [executorId] : [],
                     usedPlatformRole: true,
-                    executorId: directorResult.selectedExecutorId,
-                    model: directorResult.effectiveModel,
-                    runId: directorRunId,
-                  }).provenance
-                : undefined;
-            if (roleProvenance && optDirProjectDir) {
-              recordModelingRoleProvenance(optDirProjectDir, roleProvenance);
-            }
-            const persisted =
-              directorMode === "refine" && directorResult.mode === "executed" && optDirProjectDir
-                ? persistRefinedModelingSpec(
-                    optDirProjectDir,
-                    directorResult.rawRefinedPayload ??
-                      ((directorResult.refinedSpec ?? {}) as Record<string, unknown>),
-                    {
-                      projectId,
-                      directorRunId,
-                      bundleId: stringOption(args.bundleId),
-                      selectedProposalId: stringOption(args.selectedProposalId),
-                    },
-                  )
-                : undefined;
-            let savedBundle: ReturnType<typeof store.saveProposalBundle> | undefined;
-            if (
-              directorMode === "ideation" &&
-              directorResult.mode === "executed" &&
-              directorResult.proposals
-            ) {
-              // A one-shot CLI closes its handler store after printing the job acknowledgement.
-              const proposalStore = signal ? new PlatformStore(dataRoot) : store;
-              try {
-                savedBundle = proposalStore.saveProposalBundle({
-                  id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-                  projectId,
-                  title: typeof args.title === "string" ? args.title : undefined,
-                  bundle: directorResult.proposals,
-                  directorRunId,
-                  roleProvenance,
-                });
-              } finally {
-                if (signal) proposalStore.close();
+                    outcome: /abort|cancel/i.test(msg)
+                      ? "cancelled"
+                      : /timed out/i.test(msg)
+                        ? "timed_out"
+                        : "failed",
+                    executorId,
+                    model: typeof args.model === "string" ? args.model : undefined,
+                    runId: jobId ?? /director_[a-f0-9]+/.exec(msg)?.[0],
+                  });
+                  recordModelingRoleProvenance(optDirProjectDir, gate.provenance);
+                } catch {
+                  // Keep the original dispatch error if recording provenance fails.
+                }
               }
+              throw error;
             }
-            const gate =
-              directorMode === "ideation"
-                ? defaultBrainGatePort.evaluateProposalGate({
-                    bundleId: savedBundle?.id,
-                    availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
-                  })
-                : undefined;
-            return {
-              ok: true,
-              outputFilePath: directorResult.outputFilePath,
-              logPath: directorResult.streamLogPaths?.at(-1),
-              data: {
-                ...directorResult,
-                ...(persisted
-                  ? {
-                      refinedSpecPath: persisted.refinedSpecPath,
-                      refinedSpecRevisionPath: persisted.revisionPath,
-                      refinedSpecHash: persisted.refinedSpecHash,
-                    }
-                  : {}),
-                ...(roleProvenance ? { roleProvenance } : {}),
-                ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
-                ...(gate
-                  ? {
-                      proposalGate: {
-                        status: gate.status,
-                        requiresUserConfirmation: gate.status === "awaiting_user_selection",
-                        ...(savedBundle ? { bundleId: savedBundle.id } : {}),
-                        ...(directorResult.proposals
-                          ? { optionIds: directorResult.proposals.proposals.map((p) => p.id) }
-                          : {}),
-                        message: gate.message,
-                      },
-                    }
-                  : {}),
-              },
-            };
           });
         }
         throw new Error(`Unknown modeling_ideation action '${action}'`);
@@ -1137,20 +1298,19 @@ export function createModelingHandlers(options: ModelingServerOptions) {
 
         const persistCompiledSpec = (
           compiled: ReturnType<typeof compilePromptSpec>,
+          projectId: string,
+          projectDir: string | undefined,
           specId?: string,
         ) => {
-          const rawProjId = String(args.projectId ?? "modeling-default");
           const safeProjId =
-            rawProjId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "modeling-default";
-          const registeredDir = projectRoots.get(rawProjId);
-          const outRoot =
-            (typeof args.projectDir === "string" && args.projectDir.trim()) || registeredDir
-              ? resolveModelingOutputDir("modeling_prompt", args, "prompts")
-              : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
+            projectId.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "") || "modeling-default";
+          const outRoot = projectDir
+            ? resolveModelingOutputDir("modeling_prompt", { ...args, projectId }, "prompts")
+            : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
           const payload = {
             compiledAt: compiled.createdAt,
             domain: "modeling",
-            projectId: rawProjId,
+            projectId,
             specId,
             refinedSpecPath,
             refinedSpecHash,
@@ -1209,16 +1369,27 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           };
         }
         if (action === "compile") {
+          const optProjectDir = resolveOptionalProjectDir(args);
+          const projectId = resolveEffectiveProjectId(args, optProjectDir);
           const compiled = compilePromptSpec(spec, { bible: effectiveBible });
-          return { data: { ...compiled, ...persistCompiledSpec(compiled) } };
+          return {
+            data: {
+              ...compiled,
+              ...persistCompiledSpec(compiled, projectId, optProjectDir),
+              compiledSpecNote:
+                "persistedSpecPath contains the full spec + compiledSpecHash envelope; do not overwrite persistedSpecPath with this tool response.",
+            },
+          };
         }
         if (action === "save") {
+          const optProjectDir = resolveOptionalProjectDir(args);
+          const projectId = resolveEffectiveProjectId(args, optProjectDir);
           const compiled = compilePromptSpec(spec, { bible: effectiveBible });
           const audit = evaluateMetaPromptEnrichment(spec, effectiveBible);
           const modelingAdvisories = evaluateModelingAdvisories(spec);
           const saved = store.savePromptSpec({
             id: typeof args.specId === "string" ? args.specId : platformShortId("spec"),
-            projectId: String(args.projectId ?? "modeling-default"),
+            projectId,
             title: String(args.title ?? "Modeling Spec"),
             bible: effectiveBible,
             spec,
@@ -1229,7 +1400,9 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               record: saved,
               audit,
               modelingAdvisories,
-              ...persistCompiledSpec(compiled, saved.id),
+              ...persistCompiledSpec(compiled, projectId, optProjectDir, saved.id),
+              compiledSpecNote:
+                "persistedSpecPath contains the full spec + compiledSpecHash envelope; do not overwrite persistedSpecPath with this tool response.",
             },
           };
         }
@@ -1443,8 +1616,9 @@ export function createModelingHandlers(options: ModelingServerOptions) {
       inspect_glb: async (args) => {
         const action = typeof args.action === "string" ? args.action : undefined;
         if (action === "visual_review") {
-          return runRoleAction(args, "visual_reviewer", async (signal) => {
+          return runRoleAction(args, "visual_reviewer", async (signal, jobId, hooks) => {
             signal?.throwIfAborted();
+            const optProjectDir = resolveOptionalProjectDir(args);
             const rawFramePaths = Array.isArray(args.framePaths)
               ? args.framePaths.filter((p): p is string => typeof p === "string")
               : [];
@@ -1455,8 +1629,9 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               repoRoot,
               dataRoot,
               configPath: workerConfigPath,
-              projectId: String(args.projectId ?? "modeling-default"),
-              projectDir: resolveOptionalProjectDir(args),
+              projectId: resolveEffectiveProjectId(args, optProjectDir),
+              projectDir: optProjectDir,
+              runId: jobId,
               compiledSpecPath:
                 typeof args.compiledSpecPath === "string" ? args.compiledSpecPath : undefined,
               framePaths: rawFramePaths,
@@ -1501,6 +1676,9 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               model: typeof args.model === "string" ? args.model : undefined,
               effort: typeof args.effort === "string" ? args.effort : undefined,
               dryRun: args.dryRun === true,
+              signal,
+              onSpawn: hooks?.updatePid,
+              onActivity: hooks?.touchActivity,
             });
             return {
               ok: result.mode === "dry_run" || Boolean(result.report),
@@ -1531,7 +1709,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               ? (rawScorecard as Record<string, number>)
               : {};
           const rawEvidenceSrc =
-            rev.evidenceImagePaths ?? args.evidenceImagePaths ?? args.framePaths;
+            rev.evidenceImagePaths ?? args.evidenceImagePaths ?? rev.framePaths ?? args.framePaths;
           const rawEvidence = Array.isArray(rawEvidenceSrc)
             ? rawEvidenceSrc.filter((p): p is string => typeof p === "string")
             : [];
@@ -1541,8 +1719,41 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           const rawRound = rev.round ?? args.round;
           const rawExec = rev.reviewerExecutor ?? args.reviewerExecutor;
           const rawFallback = rev.fallbackReason ?? args.fallbackReason;
-          const rawBypass = rev.bypassReason ?? rev.bypassRoleReason ?? rawFallback;
-          const rawFailedRun = rev.failedRunId ?? args.failedRunId;
+          const rawBypass = firstNonEmptyString(
+            rev.bypassReason,
+            rev.bypassRoleReason,
+            rev.selfReviewReason,
+            rev.fallbackReason,
+            args.bypassReason,
+            args.bypassRoleReason,
+            args.selfReviewReason,
+            args.fallbackReason,
+          );
+          const rawFailedRun = firstNonEmptyString(rev.failedRunId, args.failedRunId);
+          const rawRefImages = z
+            .array(z.string())
+            .optional()
+            .parse(rev.referenceImagePaths ?? args.referenceImagePaths);
+          const ignoredFields = Object.keys(rev).filter(
+            (key) => !MODELING_REVIEW_KNOWN_KEYS.has(key),
+          );
+          const warnings: string[] = [];
+          if (ignoredFields.length > 0) {
+            warnings.push(`Ignored these review fields: ${ignoredFields.join(", ")}.`);
+            if (ignoredFields.includes("evidenceBasis")) {
+              warnings.push(
+                'The evidenceBasis field is computed from referenceImagePaths. Pass referenceImagePaths to get referenceBasis="staged_ref_images".',
+              );
+            }
+            if (ignoredFields.includes("reviewerSource")) {
+              warnings.push("For reviewerSource, identify the reviewer with reviewerExecutor.");
+            }
+            if (ignoredFields.includes("purposeMode") || ignoredFields.includes("targetDelivery")) {
+              warnings.push(
+                "purposeMode and targetDelivery are derived from compiledSpecPath and domainAssessment.",
+              );
+            }
+          }
           const submitted = submitModelingReview({
             projectDir,
             projectId,
@@ -1563,10 +1774,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             reviewerExecutor: typeof rawExec === "string" ? rawExec : undefined,
             fallbackReason: typeof rawFallback === "string" ? rawFallback : undefined,
             compiledSpecPath: stringOption(rev.compiledSpecPath ?? args.compiledSpecPath),
-            referenceImagePaths: z
-              .array(z.string())
-              .optional()
-              .parse(rev.referenceImagePaths ?? args.referenceImagePaths),
+            referenceImagePaths: rawRefImages,
             findingResolutions: z
               .array(PlatformFindingResolutionSchema)
               .optional()
@@ -1591,14 +1799,15 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             roleEnabled: reviewerState.enabled,
             readyExecutorIds: reviewerState.readyExecutorIds,
             usedPlatformRole: false,
-            failedRunId: typeof rawFailedRun === "string" ? rawFailedRun : undefined,
-            bypassReason: typeof rawBypass === "string" ? rawBypass : undefined,
+            failedRunId: rawFailedRun,
+            bypassReason: rawBypass,
           });
           recordModelingRoleProvenance(projectDir, reviewGate.provenance);
           return {
             data: {
               ...submitted,
               roleProvenance: reviewGate.provenance,
+              ...(ignoredFields.length > 0 ? { ignoredFields, warnings } : {}),
               ...(reviewGate.advisory ? { roleDispatchAdvisory: reviewGate.advisory } : {}),
             },
           };
@@ -1716,7 +1925,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
         }
         if (action === "qc") {
           const projectDir = resolveOptionalProjectDir(args);
-          const projectId = String(args.projectId ?? "modeling-default");
+          const projectId = resolveEffectiveProjectId(args, projectDir);
           const qcOpts = readOptionBag(args, "qcOptions");
           const report = runModelingQc({
             projectDir,
@@ -1956,7 +2165,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
           });
         }
         if (action === "author_batch") {
-          return runRoleAction(args, "blender_scene_coder", async (signal) => {
+          return runRoleAction(args, "blender_scene_coder", async (signal, _jobId, hooks) => {
             const outDir = resolveModelingOutputDir(
               "render_studio_still(author_batch)",
               args,
@@ -2046,6 +2255,8 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               smokeRender: args.smokeRender !== false,
               dryRun: args.dryRun === true,
               signal,
+              onSpawn: hooks?.updatePid,
+              onActivity: hooks?.touchActivity,
             });
             signal?.throwIfAborted();
             const optBatchProjectDir = resolveOptionalProjectDir(args);
@@ -2698,13 +2909,15 @@ export function createModelingHandlers(options: ModelingServerOptions) {
                 ]
               : []),
           ];
+          const optProjectDir = resolveOptionalProjectDir(args);
+          const projectId = resolveEffectiveProjectId(args, optProjectDir);
           const exported = exportHandoffBundle({
             outputDir: resolveModelingOutputDir("handoff_bundle(export)", args, "handoffs"),
             bundleId: typeof args.bundleId === "string" ? args.bundleId : undefined,
             title: typeof args.title === "string" ? args.title : "3D Model Handoff",
             producer: {
               domain: "modeling",
-              projectId: String(args.projectId ?? "modeling-default"),
+              projectId,
             },
             assets,
             checks: [
@@ -2753,8 +2966,21 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             ? [jobId]
             : asyncJobManager.listJobs({ batchId }).map((job) => job.jobId);
           if (!ids.length) throw new Error(`Unknown worker job batch ${batchId}`);
+          const requestedTimeoutMs = numberOption(args.timeoutMs) ?? 25_000;
+          const effectiveTimeoutMs = Math.max(
+            0,
+            Math.min(requestedTimeoutMs, MAX_ROLE_JOB_WAIT_MS),
+          );
+          const waitRes = await asyncJobManager.waitForJobs(ids, effectiveTimeoutMs);
           return {
-            data: await asyncJobManager.waitForJobs(ids, numberOption(args.timeoutMs) ?? 25_000),
+            data: {
+              ...waitRes,
+              effectiveTimeoutMs,
+              ...(requestedTimeoutMs > MAX_ROLE_JOB_WAIT_MS
+                ? { timeoutClamped: true, maxTimeoutMs: MAX_ROLE_JOB_WAIT_MS }
+                : {}),
+              ...(!waitRes.completed ? { suggestedNextPollMs: 5_000 } : {}),
+            },
           };
         }
         if (action === "role_job_cancel") {

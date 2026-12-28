@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import { resolveCommandOnPath } from "../../../platform/config/envCheck.js";
 import { normalizeApiBaseUrl } from "../../../platform/config/envLoader.js";
@@ -290,6 +291,62 @@ export function extractMcpImageOutputCandidates(
   return results;
 }
 
+interface ImageHttpAttempt {
+  attempt: number;
+  status?: number;
+  durationMs: number;
+  error?: string;
+}
+
+async function fetchImageRequest(
+  endpoint: string,
+  request: RequestInit,
+  errorPrefix: string,
+  compatibilityBody?: string,
+): Promise<Response> {
+  const { signal } = request;
+  const attempts: ImageHttpAttempt[] = [];
+  const maxAttempts = 3;
+  let gatewayRetries = 0;
+  for (let attempt = 1; ; attempt++) {
+    signal?.throwIfAborted();
+    const started = performance.now();
+    let response: Response;
+    try {
+      response = await fetch(endpoint, request);
+    } catch {
+      signal?.throwIfAborted();
+      const error = "request failed";
+      attempts.push({ attempt, durationMs: Math.round(performance.now() - started), error });
+      throw Object.assign(new Error(`${errorPrefix} (${error})`), { attempts });
+    }
+    if (response.ok) return response;
+
+    const { status } = response;
+    attempts.push({ attempt, status, durationMs: Math.round(performance.now() - started) });
+    await response.body?.cancel().catch(() => undefined);
+    signal?.throwIfAborted();
+    if (attempt < maxAttempts) {
+      if (status === 400 && compatibilityBody !== undefined) {
+        request = { ...request, body: compatibilityBody };
+        compatibilityBody = undefined;
+        continue;
+      }
+      if (status === 502 || status === 503 || status === 504) {
+        // Threefold backoff with small, fixed offsets for deterministic timing.
+        const delayMs = gatewayRetries++ === 0 ? 410 : 1180;
+        try {
+          await sleep(delayMs, undefined, { signal: signal ?? undefined });
+        } finally {
+          signal?.throwIfAborted();
+        }
+        continue;
+      }
+    }
+    throw Object.assign(new Error(`${errorPrefix} (HTTP ${status})`), { attempts });
+  }
+}
+
 export async function runOpenAiCompatibleImageGeneration(input: {
   provider: DiffusionProviderPlugin;
   prompt: string;
@@ -315,10 +372,11 @@ export async function runOpenAiCompatibleImageGeneration(input: {
   droppedReferences: DroppedImageReferenceRecord[];
 }> {
   const { provider } = input;
-  const { baseUrl, apiKey, model: envModel } = resolveImageProviderEnvCredentials(
-    provider,
-    input.env,
-  );
+  const {
+    baseUrl,
+    apiKey,
+    model: envModel,
+  } = resolveImageProviderEnvCredentials(provider, input.env);
   const model = input.model ?? envModel;
   if (!baseUrl || !apiKey || !model) {
     throw new Error(`Set the diffusion base URL, API key and model for '${provider.id}'.`);
@@ -387,33 +445,29 @@ export async function runOpenAiCompatibleImageGeneration(input: {
       type: IMAGE_MIME_BY_EXT[primary.ext],
     });
     form.append("image", image, `${path.parse(primary.resolvedPath).name}${primary.ext}`);
-    response = await fetch(`${base}/images/edits`, {
-      method: "POST",
-      signal,
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-    });
+    response = await fetchImageRequest(
+      `${base}/images/edits`,
+      {
+        method: "POST",
+        signal,
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+      },
+      "Image edit failed",
+    );
   } else {
-    const endpoint = `${base}/images/generations`;
     const body = { model, prompt, n: 1, size };
-    response = await fetch(endpoint, {
-      method: "POST",
-      signal,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ ...body, response_format: "b64_json" }),
-    });
-    if (response.status === 400) {
-      await response.body?.cancel();
-      response = await fetch(endpoint, {
+    response = await fetchImageRequest(
+      `${base}/images/generations`,
+      {
         method: "POST",
         signal,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(body),
-      });
-    }
-  }
-  if (!response.ok) {
-    throw new Error(`Image ${primary ? "edit" : "generation"} failed (HTTP ${response.status})`);
+        body: JSON.stringify({ ...body, response_format: "b64_json" }),
+      },
+      "Image generation failed",
+      JSON.stringify(body),
+    );
   }
   const json = (await response.json()) as {
     data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
@@ -457,18 +511,19 @@ export async function runHttpProtocolImageGeneration(input: {
   const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
   const env = input.env ?? process.env;
   const token = provider.apiKeyEnv ? env[provider.apiKeyEnv]?.trim() : undefined;
-  const response = await fetch(provider.endpointUrl, {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  const response = await fetchImageRequest(
+    provider.endpointUrl,
+    {
+      method: "POST",
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ protocol: REFERENCE_PROTOCOL_VERSION, ...input.payload }),
     },
-    body: JSON.stringify({ protocol: REFERENCE_PROTOCOL_VERSION, ...input.payload }),
-  });
-  if (!response.ok) {
-    throw new Error(`HTTP provider '${provider.id}' failed (HTTP ${response.status})`);
-  }
+    `HTTP provider '${provider.id}' failed`,
+  );
   return ImageProtocolResponseSchema.parse(await response.json());
 }
 

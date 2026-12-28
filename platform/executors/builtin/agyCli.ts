@@ -292,6 +292,7 @@ export const agyCliExecutorPlugin: RoleExecutorPlugin & {
   supportsMultimodal: true,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
+  supportsShell: false,
   nonStreamingReasoning: true,
 
   resolveBinary(def) {

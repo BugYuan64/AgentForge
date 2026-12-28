@@ -16,13 +16,29 @@ import { computePairAlignmentMetrics } from "./visualCompare.js";
 export interface CompareVideoSequenceOptions {
   breakdown?: ReferenceBreakdown;
   referenceVideoPath?: string;
-  candidateVideoPath: string;
+  candidateVideoPath?: string;
   outputDir?: string;
   sampleCount?: number;
   sceneThreshold?: number;
   candidateCutTimesSec?: number[];
   referenceCutTimesSec?: number[];
+  /** Set to false to compute cut metrics without comparing frames. */
+  compareVisuals?: boolean;
 }
+
+export type VideoCutRhythmReport = Pick<
+  VideoSequenceCompareReport,
+  | "schemaVersion"
+  | "comparisonId"
+  | "breakdownId"
+  | "referenceVideoPath"
+  | "candidateVideoPath"
+  | "referenceCutCount"
+  | "candidateCutCount"
+  | "segmentCountMatch"
+  | "avgCutErrorMs"
+  | "createdAt"
+> & { mode: "cut_rhythm"; comparisonStripPath: "" };
 
 interface MotionScanResult {
   cutsSec: number[];
@@ -46,8 +62,10 @@ function scanVideoMotion(
   videoPath: string,
   durationSec: number,
   threshold: number,
+  detectCuts = true,
 ): MotionScanResult {
-  const vf = `scdet=t=${threshold},tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG`;
+  const sceneFilter = detectCuts ? `scdet=t=${threshold},` : "";
+  const vf = `${sceneFilter}tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG`;
   const res = runFfmpegSync(
     [
       "-hide_banner",
@@ -84,6 +102,8 @@ function scanVideoMotion(
     }
   }
   const avgEnergy = energies.length ? energies.reduce((sum, v) => sum + v, 0) / energies.length : 0;
+  if (!detectCuts) return { cutsSec, energies, avgEnergy };
+
   // Supplement `scdet` with FFmpeg's normalized `scene` score for equal-luminance cuts.
   const normThreshold = Math.max(0.05, Math.min(0.6, threshold / 100));
   const sceneRes = runFfmpegSync(
@@ -289,20 +309,98 @@ function composeTopBottomStrip(pairs: Array<{ ref: string; cand: string }>, outP
   }
 }
 
+function cutMetrics(refCuts: number[], candCuts: number[]) {
+  let avgCutErrorMs: number | undefined;
+  if (refCuts.length > 0 && candCuts.length > 0) {
+    const totalErrorSec = refCuts.reduce((sum, refCut) => {
+      let nearest = Number.POSITIVE_INFINITY;
+      for (const candCut of candCuts) nearest = Math.min(nearest, Math.abs(refCut - candCut));
+      return sum + nearest;
+    }, 0);
+    avgCutErrorMs = Math.round((totalErrorSec * 1000) / refCuts.length);
+  }
+  return {
+    referenceCutCount: refCuts.length,
+    candidateCutCount: candCuts.length,
+    segmentCountMatch: refCuts.length === candCuts.length,
+    ...(avgCutErrorMs !== undefined ? { avgCutErrorMs } : {}),
+  };
+}
+
+function scanCuts(videoPath: string, label: string, threshold: number): number[] {
+  if (!isVideoFile(videoPath)) {
+    throw new Error(`${label} video not found: '${videoPath}'`);
+  }
+  const { durationSec } = probeMedia(videoPath);
+  if (!(durationSec > 0)) throw new Error(`${label} video must have positive duration.`);
+  return scanVideoMotion(videoPath, durationSec, threshold).cutsSec;
+}
+
+function isVideoFile(videoPath: string): boolean {
+  return Boolean(videoPath && fs.statSync(videoPath, { throwIfNoEntry: false })?.isFile());
+}
+
+export function compareVideoSequences(
+  options: CompareVideoSequenceOptions & { compareVisuals: false },
+): Promise<VideoCutRhythmReport>;
+export function compareVideoSequences(
+  options: CompareVideoSequenceOptions & { compareVisuals: true },
+): Promise<VideoSequenceCompareReport>;
+export function compareVideoSequences(
+  options: CompareVideoSequenceOptions & {
+    compareVisuals?: true;
+    breakdown?: undefined;
+    referenceCutTimesSec?: undefined;
+    candidateCutTimesSec?: undefined;
+  },
+): Promise<VideoSequenceCompareReport>;
+export function compareVideoSequences(
+  options: CompareVideoSequenceOptions,
+): Promise<VideoSequenceCompareReport | VideoCutRhythmReport>;
 export async function compareVideoSequences(
   options: CompareVideoSequenceOptions,
-): Promise<VideoSequenceCompareReport> {
-  const referenceVideoPath = path.resolve(
-    options.referenceVideoPath ?? options.breakdown?.sourcePath ?? "",
-  );
-  const candidateVideoPath = path.resolve(options.candidateVideoPath);
+): Promise<VideoSequenceCompareReport | VideoCutRhythmReport> {
+  const referencePath = options.referenceVideoPath ?? options.breakdown?.sourcePath;
+  const referenceVideoPath = referencePath ? path.resolve(referencePath) : "";
+  const candidateVideoPath = options.candidateVideoPath
+    ? path.resolve(options.candidateVideoPath)
+    : "";
+  const threshold = options.sceneThreshold ?? options.breakdown?.sceneThreshold ?? 12;
+  const breakdownCuts = options.breakdown?.segments
+    .slice(1)
+    .filter((segment) => segment.boundarySource === "scdet")
+    .map((segment) => segment.startSec);
+  const referenceCuts = options.referenceCutTimesSec ?? breakdownCuts;
+  const reportIdentity = {
+    schemaVersion: 1 as const,
+    comparisonId: shortId("vcmp"),
+    ...(options.breakdown?.breakdownId ? { breakdownId: options.breakdown.breakdownId } : {}),
+    referenceVideoPath,
+    candidateVideoPath,
+  };
+
   if (
-    !referenceVideoPath ||
-    !fs.statSync(referenceVideoPath, { throwIfNoEntry: false })?.isFile()
+    options.compareVisuals === false ||
+    (options.compareVisuals === undefined &&
+      ((referenceCuts !== undefined && !isVideoFile(referenceVideoPath)) ||
+        (options.candidateCutTimesSec !== undefined && !isVideoFile(candidateVideoPath))))
   ) {
+    const refCuts = referenceCuts ?? scanCuts(referenceVideoPath, "Reference", threshold);
+    const candCuts =
+      options.candidateCutTimesSec ?? scanCuts(candidateVideoPath, "Candidate", threshold);
+    return {
+      ...reportIdentity,
+      ...cutMetrics(refCuts, candCuts),
+      mode: "cut_rhythm",
+      comparisonStripPath: "",
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  if (!isVideoFile(referenceVideoPath)) {
     throw new Error(`Reference video not found: '${referenceVideoPath}'`);
   }
-  if (!fs.statSync(candidateVideoPath, { throwIfNoEntry: false })?.isFile()) {
+  if (!isVideoFile(candidateVideoPath)) {
     throw new Error(`Candidate video not found: '${candidateVideoPath}'`);
   }
 
@@ -312,26 +410,31 @@ export async function compareVideoSequences(
     throw new Error("Both reference and candidate videos must have positive duration.");
   }
 
-  const threshold = options.sceneThreshold ?? options.breakdown?.sceneThreshold ?? 12;
-  const candScan = scanVideoMotion(candidateVideoPath, candProbe.durationSec, threshold);
+  const candScan = scanVideoMotion(
+    candidateVideoPath,
+    candProbe.durationSec,
+    threshold,
+    options.candidateCutTimesSec === undefined,
+  );
   const refScan = options.breakdown?.motionSamples?.length
     ? {
-        cutsSec: options.breakdown.segments
-          .slice(1)
-          .filter((s) => s.boundarySource === "scdet")
-          .map((s) => s.startSec),
+        cutsSec: breakdownCuts ?? [],
         energies: options.breakdown.motionSamples.map((s) => s.energy),
         avgEnergy:
           options.breakdown.motionSamples.reduce((sum, s) => sum + s.energy, 0) /
           options.breakdown.motionSamples.length,
       }
-    : scanVideoMotion(referenceVideoPath, refProbe.durationSec, threshold);
+    : scanVideoMotion(
+        referenceVideoPath,
+        refProbe.durationSec,
+        threshold,
+        options.referenceCutTimesSec === undefined,
+      );
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "af-seq-cmp-"));
-  const comparisonId = shortId("vcmp");
   const outputDir = path.resolve(options.outputDir ?? path.dirname(candidateVideoPath));
   fs.mkdirSync(outputDir, { recursive: true });
-  const comparisonStripPath = path.join(outputDir, `${comparisonId}-strip.png`);
+  const comparisonStripPath = path.join(outputDir, `${reportIdentity.comparisonId}-strip.png`);
 
   try {
     const refCuts = options.referenceCutTimesSec ?? refScan.cutsSec;
@@ -462,18 +565,8 @@ export async function compareVideoSequences(
     const pacingMatch =
       pacingFromEnergy(refScan.avgEnergy) === pacingFromEnergy(candScan.avgEnergy);
 
-    let avgCutErrorMs: number | undefined;
-    if (refScan.cutsSec.length > 0 && candScan.cutsSec.length > 0) {
-      const errs = refScan.cutsSec.map((rc) => {
-        let best = Math.abs(rc - candScan.cutsSec[0]!);
-        for (const cc of candScan.cutsSec) {
-          const d = Math.abs(rc - cc);
-          if (d < best) best = d;
-        }
-        return best * 1000;
-      });
-      avgCutErrorMs = Math.round(errs.reduce((a, b) => a + b, 0) / errs.length);
-    }
+    const cuts = cutMetrics(refCuts, candCuts);
+    const { avgCutErrorMs } = cuts;
 
     const durationDeltaSec = round3(candProbe.durationSec - refProbe.durationSec);
     const durationScore = Math.max(
@@ -520,18 +613,11 @@ export async function compareVideoSequences(
     }
 
     return VideoSequenceCompareReportSchema.parse({
-      schemaVersion: 1,
-      comparisonId,
-      ...(options.breakdown?.breakdownId ? { breakdownId: options.breakdown.breakdownId } : {}),
-      referenceVideoPath,
-      candidateVideoPath,
+      ...reportIdentity,
       durationDeltaSec,
       referenceDurationSec: round3(refProbe.durationSec),
       candidateDurationSec: round3(candProbe.durationSec),
-      referenceCutCount: refScan.cutsSec.length,
-      candidateCutCount: candScan.cutsSec.length,
-      segmentCountMatch: refScan.cutsSec.length === candScan.cutsSec.length,
-      ...(avgCutErrorMs !== undefined ? { avgCutErrorMs } : {}),
+      ...cuts,
       colorHarmonyScore,
       layoutSimilarity,
       lumaDelta,

@@ -217,6 +217,12 @@ export const VisualReviewReportSchema = z.object({
   reviewId: z.string().min(1),
   rawRunId: z.string().min(1).max(120).optional(),
   projectId: z.string().min(1),
+  reviewScope: z.enum(["final", "clip", "keyframe"]).optional(),
+  targetId: z.string().min(1).max(240).optional(),
+  videoSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
   round: z.number().int().min(1),
   reviewerExecutor: z.string().min(1),
   contentHash: z.string().length(64),
@@ -228,6 +234,9 @@ export const VisualReviewReportSchema = z.object({
   issues: z.array(VisualReviewIssueSchema),
   affectedShotIds: z.array(z.string()),
   createdAt: z.string(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
+  recordedAt: z.string().optional(),
 });
 export type VisualReviewReport = z.infer<typeof VisualReviewReportSchema>;
 

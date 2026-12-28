@@ -9,6 +9,7 @@ import { sha256FileStream } from "../../../../platform/core/hash.js";
 import {
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
+  ExpertSlotConcurrencyError,
   type PlatformVisualReviewerExecutor,
 } from "../../../../platform/roles/index.js";
 import { getReadyRoleExecutors } from "../mcp/handlers/context.js";
@@ -29,7 +30,13 @@ export interface KeyCriticalShotCheck {
 }
 
 export interface DiffusionCriticGateResult {
-  status: "executed" | "skipped_disabled" | "skipped_unavailable" | "skipped_no_evidence" | "error";
+  status:
+    | "executed"
+    | "skipped_disabled"
+    | "skipped_unavailable"
+    | "skipped_no_evidence"
+    | "locked"
+    | "error";
   roleInstance: "video_keyframe_critic" | "video_clip_critic";
   keyShotReasons?: KeyCriticalShotReason[];
   reviewId?: string;
@@ -41,6 +48,17 @@ export interface DiffusionCriticGateResult {
   skippedReason?: string;
   error?: string;
   visualReviewRef?: DiffusionVisualReviewRef;
+}
+
+function criticFailure(error: unknown): Pick<DiffusionCriticGateResult, "status" | "error"> {
+  const message = error instanceof Error ? error.message : String(error);
+  const locked =
+    error instanceof ExpertSlotConcurrencyError ||
+    (error instanceof Error && error.name === "ExpertSlotConcurrencyError") ||
+    /\b(?:lock(?: is)?[ _-]busy|already locked for project|database (?:is )?locked)\b/i.test(
+      message,
+    );
+  return { status: locked ? "locked" : "error", error: message };
 }
 
 function asShotRoleToken(value: unknown): KeyCriticalShotReason | undefined {
@@ -175,6 +193,9 @@ function persistMicroCriticReview(input: {
   projectId: string;
   action: string;
   roleInstance: "video_keyframe_critic" | "video_clip_critic";
+  targetId?: string;
+  startedAt: string;
+  completedAt: string;
   report: PlatformVisualReviewReport;
   selectedExecutorId?: string;
   effectiveModel?: string;
@@ -183,13 +204,17 @@ function persistMicroCriticReview(input: {
   const { workspace, projectId, report } = input;
   const hasProject = Boolean(projectId && workspace.projectExists(projectId));
   if (hasProject && report.multimodalVerified) {
+    const reviewScope = input.roleInstance === "video_keyframe_critic" ? "keyframe" : "clip";
     const existingMaxRound = workspace
       .listVisualReviews(projectId)
+      .filter((item) => item.reviewScope === reviewScope && item.targetId === input.targetId)
       .reduce((max, item) => Math.max(max, item.round), 0);
     const mediaReview = VisualReviewReportSchema.parse({
       reviewId: report.reviewId,
       projectId,
-      round: Math.max(report.round, existingMaxRound + 1),
+      reviewScope,
+      targetId: input.targetId,
+      round: existingMaxRound + 1,
       reviewerExecutor: report.reviewerExecutor,
       contentHash: workspace.computeLiveContentHash(projectId),
       verdict: report.verdict,
@@ -204,6 +229,9 @@ function persistMicroCriticReview(input: {
       })),
       affectedShotIds: report.affectedTargetIds,
       createdAt: report.createdAt,
+      startedAt: input.startedAt,
+      completedAt: input.completedAt,
+      recordedAt: new Date().toISOString(),
     });
     workspace.saveVisualReview(projectId, mediaReview);
   }
@@ -241,6 +269,7 @@ interface CommonCriticParams {
   shotId?: string;
   prompt?: string;
   executorOverride?: PlatformVisualReviewerExecutor;
+  signal?: AbortSignal;
 }
 
 export async function runKeyframeVisualCriticGate(
@@ -250,6 +279,15 @@ export async function runKeyframeVisualCriticGate(
   },
 ): Promise<DiffusionCriticGateResult> {
   const roleInstance = "video_keyframe_critic" as const;
+  if (params.signal?.aborted) {
+    return {
+      status: "error",
+      roleInstance,
+      keyShotReasons: params.keyShotReasons,
+      error: "Keyframe critic cancelled.",
+    };
+  }
+  const shotId = params.shotId || params.shot?.id;
   const anchorImages = existingFilePaths(params.anchorPaths);
   if (anchorImages.length === 0) {
     return {
@@ -281,6 +319,8 @@ export async function runKeyframeVisualCriticGate(
   const evidence: PlatformVisualEvidenceBundle = {
     domain: "video",
     projectId: params.projectId || "diffusion-keyframe",
+    reviewScope: "keyframe",
+    targetId: shotId,
     round: 1,
     qcPassed: true,
     evidenceImages: anchorImages.map((imgPath, idx) => ({
@@ -298,6 +338,8 @@ export async function runKeyframeVisualCriticGate(
     previousIssues: [],
   };
   try {
+    params.signal?.throwIfAborted();
+    const startedAt = new Date().toISOString();
     const result = await defaultVisualReviewerRolePort.review({
       repoRoot: params.repoRoot,
       dataRoot: params.dataRoot,
@@ -305,12 +347,13 @@ export async function runKeyframeVisualCriticGate(
       roleInstance,
       evidence,
       executorOverride: params.executorOverride,
+      signal: params.signal,
       contextFiles: {
         "keyframe-critic-context.json": {
           kind: "inline",
           content: `${JSON.stringify(
             {
-              shotId: params.shotId ?? params.shot?.id,
+              shotId,
               shotRole: params.shot?.shotRole,
               keyShotReasons: params.keyShotReasons,
               prompt: params.prompt,
@@ -321,8 +364,10 @@ export async function runKeyframeVisualCriticGate(
           )}\n`,
         },
       },
-      brief: `Pre-video keyframe audit for shot '${params.shotId ?? params.shot?.id ?? "unknown"}' (${params.keyShotReasons.join(", ") || "explicit"}). Inspect staged anchor frames against entityTruths before spending video generation credits.`,
+      brief: `Pre-video keyframe audit for shot '${shotId ?? "unknown"}' (${params.keyShotReasons.join(", ") || "explicit"}). Inspect staged anchor frames against entityTruths before spending video generation credits.`,
     });
+    params.signal?.throwIfAborted();
+    const completedAt = new Date().toISOString();
     const report = result.mode === "executed" ? result.report : undefined;
     if (!report) {
       return {
@@ -337,6 +382,9 @@ export async function runKeyframeVisualCriticGate(
       projectId: params.projectId,
       action: "media_produce(diffusion_video:keyframe_critic)",
       roleInstance,
+      targetId: shotId,
+      startedAt,
+      completedAt,
       report,
       selectedExecutorId: result.selectedExecutorId,
       effectiveModel: result.effectiveModel,
@@ -354,10 +402,9 @@ export async function runKeyframeVisualCriticGate(
     };
   } catch (error) {
     return {
-      status: "error",
       roleInstance,
       keyShotReasons: params.keyShotReasons,
-      error: error instanceof Error ? error.message : String(error),
+      ...criticFailure(error),
     };
   }
 }
@@ -371,6 +418,10 @@ export async function runClipVisualCriticGate(
   },
 ): Promise<DiffusionCriticGateResult> {
   const roleInstance = "video_clip_critic" as const;
+  if (params.signal?.aborted) {
+    return { status: "error", roleInstance, error: "Clip critic cancelled." };
+  }
+  const shotId = params.shotId || params.shot?.id || params.job.shotId || undefined;
   const stripImages = existingFilePaths([params.stripPath]);
   if (stripImages.length === 0) {
     return {
@@ -407,6 +458,8 @@ export async function runClipVisualCriticGate(
   const evidence: PlatformVisualEvidenceBundle = {
     domain: "video",
     projectId: params.projectId || params.job.jobId,
+    reviewScope: "clip",
+    targetId: shotId,
     round: 1,
     qcPassed: params.qcPassed ?? params.job.verifySummary?.passed ?? true,
     evidenceImages: [{ path: stripFile, kind: "preview_strip", label: "verify_strip" }],
@@ -419,6 +472,8 @@ export async function runClipVisualCriticGate(
     previousIssues: params.job.verifySummary?.blockingIssues ?? [],
   };
   try {
+    params.signal?.throwIfAborted();
+    const startedAt = new Date().toISOString();
     const result = await defaultVisualReviewerRolePort.review({
       repoRoot: params.repoRoot,
       dataRoot: params.dataRoot,
@@ -426,13 +481,14 @@ export async function runClipVisualCriticGate(
       roleInstance,
       evidence,
       executorOverride: params.executorOverride,
+      signal: params.signal,
       contextFiles: {
         "clip-critic-context.json": {
           kind: "inline",
           content: `${JSON.stringify(
             {
               jobId: params.job.jobId,
-              shotId: params.shotId ?? params.job.shotId,
+              shotId,
               shotRole: params.shot?.shotRole,
               mode: params.job.mode,
               stage: params.job.stage,
@@ -445,8 +501,10 @@ export async function runClipVisualCriticGate(
           )}\n`,
         },
       },
-      brief: `Single-clip multimodal fast review for job '${params.job.jobId}' (shot '${params.shotId ?? params.job.shotId ?? "unknown"}'). Inspect verify strip for floating props, headgear/armor drift, jump cuts, and occluder wipes.`,
+      brief: `Single-clip multimodal fast review for job '${params.job.jobId}' (shot '${shotId ?? "unknown"}'). Inspect verify strip for floating props, headgear/armor drift, jump cuts, and occluder wipes.`,
     });
+    params.signal?.throwIfAborted();
+    const completedAt = new Date().toISOString();
     const report = result.mode === "executed" ? result.report : undefined;
     if (!report) {
       return {
@@ -461,6 +519,9 @@ export async function runClipVisualCriticGate(
       projectId: params.projectId,
       action: "media_produce(diffusion_video:clip_critic)",
       roleInstance,
+      targetId: shotId,
+      startedAt,
+      completedAt,
       report,
       selectedExecutorId: result.selectedExecutorId,
       effectiveModel: result.effectiveModel,
@@ -479,10 +540,9 @@ export async function runClipVisualCriticGate(
     };
   } catch (error) {
     return {
-      status: "error",
       roleInstance,
       stripSha256,
-      error: error instanceof Error ? error.message : String(error),
+      ...criticFailure(error),
     };
   }
 }

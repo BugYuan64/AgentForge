@@ -80,6 +80,7 @@ export interface PlatformVisualReviewerExecutor {
 export interface DispatchPlatformVisualReviewOptions {
   repoRoot: string;
   dataRoot: string;
+  projectDir?: string;
   evidence: PlatformVisualEvidenceBundle;
   roleInstance?: string;
   taskMode?: string;
@@ -107,6 +108,8 @@ export interface DispatchPlatformVisualReviewOptions {
   dryRun?: boolean;
   requireQcPass?: boolean;
   signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
   executorOverride?: PlatformVisualReviewerExecutor;
   executorRegistry?: RoleExecutorRegistry;
   profileRegistry?: VisualReviewProfileRegistry;
@@ -287,6 +290,8 @@ async function runMultimodalReviewerViaPlugin(options: {
   model?: string;
   effort?: string;
   signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onActivity?: () => void;
 }): Promise<
   RoleAttemptExecutionResult & {
     errorCode?: string;
@@ -325,6 +330,8 @@ async function runMultimodalReviewerViaPlugin(options: {
     idleTimeoutSec: options.idleTimeoutSec,
     streamLogPath: options.streamLogPath,
     signal: options.signal,
+    onSpawn: options.onSpawn,
+    onActivity: options.onActivity,
     allowedWritePrefixes: ["output"],
     useCircuitBreaker: true,
   });
@@ -355,7 +362,11 @@ export async function dispatchPlatformVisualReview(
     );
   }
   const lock = options.slotLock ?? defaultExpertSlotLock;
-  const release = lock.acquire(evidence.projectId, "visual_reviewer");
+  const release = lock.acquire(evidence.projectId, "visual_reviewer", {
+    domain: evidence.domain,
+    dataRoot: options.dataRoot,
+    ...(options.projectDir ? { projectDir: options.projectDir } : {}),
+  });
 
   try {
     const roleInstance =
@@ -954,6 +965,8 @@ export async function dispatchPlatformVisualReview(
               model: attemptModel,
               effort: attemptEffort,
               signal,
+              onSpawn: options.onSpawn,
+              onActivity: options.onActivity,
             });
           } finally {
             stopHeartbeat();

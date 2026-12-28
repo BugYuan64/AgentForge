@@ -324,7 +324,9 @@ describe("video batchScheduler multi-provider pooling and failover", () => {
           return { providerJobId: "muse-video2:s1" };
         }
         if (providerId === "muse-video2") {
-          throw new Error("HTTP 503 Service Unavailable");
+          throw Object.assign(new Error("HTTP 503 Service Unavailable"), {
+            details: { needsReconcile: false },
+          });
         }
         return { providerJobId: `${providerId}:${item}` };
       },
@@ -339,7 +341,13 @@ describe("video batchScheduler multi-provider pooling and failover", () => {
       },
     });
 
-    expect(results.every((r) => r.ok)).toBe(true);
+    const s1 = results.find((r) => r.key === "s1");
+    expect(s1?.ok).toBe(false);
+    expect(
+      (s1 && !s1.ok ? (s1.error as { details?: { needsReconcile?: boolean } }) : undefined)?.details
+        ?.needsReconcile,
+    ).toBe(true);
+    expect(results.filter((r) => r.key !== "s1").every((r) => r.ok)).toBe(true);
     expect(degraded).toEqual(["muse-video2"]);
     expect(
       failovers.every(
@@ -347,7 +355,8 @@ describe("video batchScheduler multi-provider pooling and failover", () => {
       ),
     ).toBe(true);
     expect(failovers.length).toBeGreaterThanOrEqual(2);
-    expect(requeued).toContain("s1");
+    expect(requeued).not.toContain("s1");
+    expect(calls).not.toContain("s1@muse-video2-b");
     expect(calls.some((c) => c.endsWith("@muse-video2-b"))).toBe(true);
   });
 

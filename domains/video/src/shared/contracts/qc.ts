@@ -17,6 +17,7 @@ export const MediaProbeSchema = z.object({
   sampleAspectRatio: z.string().optional(),
   pixFmt: z.string().optional(),
   colorSpace: z.string().optional(),
+  colorRange: z.string().optional(),
   colorPrimaries: z.string().optional(),
   colorTransfer: z.string().optional(),
   hasAudio: z.boolean(),

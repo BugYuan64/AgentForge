@@ -652,8 +652,10 @@ describe("Modeling Wave 5: Lossless Director Pipeline, Presets, Anti-Inflation R
       });
       const workerDir = batchDry.results[0]!.isolatedWorkDir;
       expect(fs.existsSync(path.join(workerDir, "context", "asset-manifest.json"))).toBe(true);
+      expect(fs.existsSync(path.join(workerDir, "context", "compiled-spec.json"))).toBe(true);
       expect(fs.existsSync(path.join(workerDir, "context", "refined-spec.json"))).toBe(true);
-      const briefText = fs.readFileSync(path.join(workerDir, "BRIEF.md"), "utf8");
+      expect(fs.existsSync(path.join(workerDir, "context", "workspace-index.json"))).toBe(true);
+      const briefText = fs.readFileSync(path.join(workerDir, "TASK_BRIEF.md"), "utf8");
       expect(briefText).toContain("## Assigned Module Scope");
       expect(briefText).toContain("BG_Headlands");
       expect(

@@ -308,6 +308,23 @@ export const VideoClipShot: FC<{
       );
     }
 
+    const { flipX, flipY, zoom = 1, panX = 0, panY = 0 } = props;
+    if (flipX || flipY || zoom !== 1 || panX !== 0 || panY !== 0) {
+      const scaleX = flipX ? -zoom : zoom;
+      const scaleY = flipY ? -zoom : zoom;
+      // Clip the crop in source coordinates before transforming the framed video.
+      videoContent = (
+        <AbsoluteFill
+          style={{
+            overflow: "hidden",
+            transform: `translate(${panX * 100}%, ${panY * 100}%) scale(${scaleX}, ${scaleY})`,
+          }}
+        >
+          {videoContent}
+        </AbsoluteFill>
+      );
+    }
+
     const cutFlashOpacity =
       sub && sub.active.flashOnCut === true && sub.localFrame < 4
         ? 0.55 * (1 - sub.localFrame / 4)

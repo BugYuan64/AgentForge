@@ -220,6 +220,7 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
       })
     : [options.taskBrief.trim(), resolvedSkills.skillSection].filter(Boolean).join("\n\n");
   fs.writeFileSync(briefPath, `${fullBrief}\n`, "utf8");
+  refreshWorkspaceIndex(workerDir, { briefFile: briefFilename });
 
   const mcpConfigPath = path.join(workerDir, "mcp-config.json");
   if (options.writeEmptyMcpConfig !== false) {
@@ -246,4 +247,55 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
     skippedDisabledSkills: resolvedSkills.skippedDisabledSkills,
     skillSection: resolvedSkills.skillSection,
   };
+}
+
+export function refreshWorkspaceIndex(
+  workerDir: string,
+  options?: { briefFile?: string; outputDir?: string },
+): string {
+  const workspaceDir = path.resolve(workerDir);
+  const contextDir = path.join(workspaceDir, "context");
+  const indexRelativePath = "context/workspace-index.json";
+  const indexPath = path.join(workspaceDir, indexRelativePath);
+  fs.mkdirSync(contextDir, { recursive: true });
+  if (
+    !fs.lstatSync(contextDir).isDirectory() ||
+    fs.lstatSync(indexPath, { throwIfNoEntry: false })?.isSymbolicLink()
+  ) {
+    throw new Error(`Cannot write workspace index through a symbolic link: ${indexPath}`);
+  }
+
+  const toRelativePath = (filePath: string) =>
+    path
+      .relative(workspaceDir, path.resolve(workspaceDir, filePath.replaceAll("\\", "/")))
+      .split(path.sep)
+      .join("/");
+  const scan = (root: string): string[] => {
+    if (!fs.lstatSync(path.join(workspaceDir, root), { throwIfNoEntry: false })?.isDirectory()) {
+      return [];
+    }
+    const files: string[] = [];
+    const visit = (relativeDir: string, depth: number) => {
+      for (const entry of fs.readdirSync(path.join(workspaceDir, relativeDir), {
+        withFileTypes: true,
+      })) {
+        if (entry.name.startsWith(".") || entry.name === "__pycache__") continue;
+        const relativePath = `${relativeDir}/${entry.name}`;
+        if (entry.isFile() && relativePath !== indexRelativePath) files.push(relativePath);
+        if (entry.isDirectory() && depth < 3) visit(relativePath, depth + 1);
+      }
+    };
+    visit(root, 1);
+    return files.sort();
+  };
+  const index = {
+    schemaVersion: 1,
+    briefFile: toRelativePath(options?.briefFile ?? "TASK_BRIEF.md"),
+    allowedWriteDir: toRelativePath(options?.outputDir ?? "output"),
+    context: scan("context"),
+    attachments: scan("attachments"),
+    skills: scan("skills"),
+  };
+  fs.writeFileSync(indexPath, `${JSON.stringify(index, null, 2)}\n`, "utf8");
+  return indexPath;
 }
