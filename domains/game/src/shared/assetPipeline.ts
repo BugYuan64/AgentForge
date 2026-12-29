@@ -38,9 +38,6 @@ export const GAME_ASSET_DIRS: Record<GameAssetCategory, string> = {
   other: "assets/other",
 };
 
-export const GAME_ASSET_EXTENSIONS_RE =
-  /\.(?:glb|gltf|png|jpg|jpeg|webp|svg|wav|ogg|mp3|ttf|otf|woff2|gdshader|tres|res|hdr|exr|gd|tscn)$/i;
-
 export interface GameImportedAssetRecord {
   artifactId?: string;
   bundleId?: string;

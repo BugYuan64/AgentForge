@@ -267,7 +267,7 @@ describe("Built-in-Only Skill Pool, Progressive Loading, Reference Node & Plan T
       fs.existsSync(
         path.join(
           bundle.workerDir,
-          "skills/visual-series-designer/styles/editorial-minimal/STYLE.md",
+          "skills/visual-series-designer/references/contact-sheet-gate.md",
         ),
       ),
     ).toBe(true);

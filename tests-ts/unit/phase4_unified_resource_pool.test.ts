@@ -20,7 +20,6 @@ import {
   CreationProjectSchema,
   ResourceEnableApprovalError,
 } from "../../platform/contracts/index.js";
-import { runPreflightCheck } from "../../platform/executors/preflight.js";
 import {
   defaultResourcePluginRegistry,
   detectUnifiedResourceEnableChanges,
@@ -34,6 +33,7 @@ import {
   saveUnifiedResourceRegistry,
   unifiedResourcesToPluginRegistryConfig,
 } from "../../platform/resources/index.js";
+import { runPreflightCheck } from "../../platform/resources/preflight.js";
 import { registerBuiltinResourceAdapters } from "../../resources/src/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));

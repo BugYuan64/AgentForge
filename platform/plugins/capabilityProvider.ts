@@ -37,12 +37,6 @@ export interface CapabilityProviderProbeResult {
   missingTools?: string[];
 }
 
-export interface CapabilityProviderPlugin<TConfig = unknown> {
-  readonly meta: CapabilityProviderMeta;
-  isEnabled?(config?: TConfig): boolean;
-  probe?(config?: TConfig, env?: NodeJS.ProcessEnv): CapabilityProviderProbeResult;
-}
-
 export function buildResourceProviderFromMeta(
   meta: CapabilityProviderMeta,
   enabled: boolean,
@@ -103,47 +97,4 @@ export function buildResourceSetFromProviders(options: {
     workspaceKind: options.workspaceKind,
     providers: options.providers,
   };
-}
-
-export class CapabilityProviderRegistry<
-  TPlugin extends CapabilityProviderPlugin<TConfig>,
-  TConfig = unknown,
-> {
-  private readonly plugins = new Map<string, TPlugin>();
-
-  register(plugin: TPlugin, options: { replace?: boolean } = {}): TPlugin {
-    if (!options.replace && this.plugins.has(plugin.meta.id)) {
-      throw new Error(`Duplicate capability provider '${plugin.meta.id}'.`);
-    }
-    this.plugins.set(plugin.meta.id, plugin);
-    return plugin;
-  }
-
-  get(id: string): TPlugin | undefined {
-    return this.plugins.get(id);
-  }
-
-  has(id: string): boolean {
-    return this.plugins.has(id);
-  }
-
-  list(): TPlugin[] {
-    return [...this.plugins.values()];
-  }
-
-  listMeta(): CapabilityProviderMeta[] {
-    return this.list().map((plugin) => plugin.meta);
-  }
-
-  toResourceProviders(
-    config?: TConfig,
-    isEnabledOverride?: (plugin: TPlugin) => boolean,
-  ): ResourceProvider[] {
-    return this.list().map((plugin) => {
-      const enabled = isEnabledOverride
-        ? isEnabledOverride(plugin)
-        : (plugin.isEnabled?.(config) ?? true);
-      return buildResourceProviderFromMeta(plugin.meta, enabled);
-    });
-  }
 }

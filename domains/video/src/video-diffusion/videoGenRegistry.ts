@@ -7,7 +7,7 @@ import {
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
 import type { VideoGenMode, VideoResolution } from "../../../../platform/contracts/index.js";
-import { buildSafeSpawnInvocation } from "../../../../platform/executors/processUtils.js";
+import { buildSafeSpawnInvocation } from "../../../../platform/core/processUtils.js";
 import {
   type CompanionMcpEndpoint,
   callCompanionMcpTool,

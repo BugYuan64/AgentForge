@@ -44,11 +44,7 @@ import {
   stringParameter,
 } from "./providerRegistry.js";
 
-import {
-  type GlbInspectionReport,
-  inspectGlbFile,
-  validateSvgBlueprint,
-} from "./shared/glbInspect.js";
+import { inspectGlbFile, validateSvgBlueprint } from "./shared/glbInspect.js";
 import {
   convertModelViaDriver,
   renderSceneViaDriver,
@@ -58,7 +54,6 @@ import {
 import { runModelingQc } from "./shared/qc.js";
 
 export { buildProceduralGlbBox } from "./providerRegistry.js";
-export { type GlbInspectionReport, inspectGlbFile };
 
 type Vector3 = [number, number, number];
 

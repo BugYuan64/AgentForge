@@ -66,7 +66,7 @@ function computeResolutionAdequacy(
       ...(adequate
         ? {}
         : {
-            recommendation: `Image ${p.width}×${p.height} is below canvas ${targetWidth}×${targetHeight} (${Math.round(heightRatio * 100)}% height); run asset_manage(action="upscale_image") before 2.5D zoom/parallax animation.`,
+            recommendation: `Image ${p.width}×${p.height} is below canvas ${targetWidth}×${targetHeight} (${Math.round(heightRatio * 100)}% height); run asset_manage(action="upscale_image") before rendering or animating at full canvas resolution.`,
           }),
     };
   } catch {

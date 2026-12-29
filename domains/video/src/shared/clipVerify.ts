@@ -1,20 +1,16 @@
-import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
+import { runFfmpeg, runFfmpegSync, runFfprobe } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
   computeDhash64,
   detectOccluderWipeFrame,
   hammingDistanceHex,
 } from "../../../../platform/media-utils/imageMetrics.js";
 import { shortId } from "./hash.js";
-import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
 import { composePreviewStrip, type PreviewStripReport } from "./previewInspect.js";
 import { readReferencePixels } from "./reference.js";
-
-const runFile = promisify(execFile);
 
 const ClipFrameDiffSchema = z.object({
   timeSec: z.number().nonnegative(),
@@ -137,11 +133,9 @@ async function probeClipStrict(clipPath: string): Promise<ClipProbeSummary> {
   if (!stat?.isFile()) {
     throw new Error(`Clip file not found: ${abs}`);
   }
-  const ffprobe = resolveRuntimeToolCommand("ffprobe", "ffprobe");
-  const { stdout } = await runFile(
-    ffprobe,
+  const { stdout } = await runFfprobe(
     ["-v", "error", "-show_streams", "-show_format", "-print_format", "json", abs],
-    { windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+    { maxBuffer: 4 * 1024 * 1024 },
   );
   const parsed = JSON.parse(stdout) as {
     streams?: Array<{
@@ -185,9 +179,7 @@ async function probeClipStrict(clipPath: string): Promise<ClipProbeSummary> {
 async function measureClipAudioVolume(
   clipPath: string,
 ): Promise<Pick<ClipVerifyReport, "audioMeanDb" | "audioMaxDb">> {
-  const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
-  const { stderr } = await runFile(
-    ffmpeg,
+  const { stderr } = await runFfmpeg(
     [
       "-hide_banner",
       "-nostdin",
@@ -205,7 +197,7 @@ async function measureClipAudioVolume(
       "null",
       "-",
     ],
-    { windowsHide: true, maxBuffer: 1024 * 1024, timeout: 10_000 },
+    { maxBuffer: 1024 * 1024, timeoutMs: 10_000 },
   );
   const mean = Number(/mean_volume:\s*([-+\d.]+)\s*dB/.exec(stderr)?.[1]);
   const max = Number(/max_volume:\s*([-+\d.]+)\s*dB/.exec(stderr)?.[1]);
@@ -286,7 +278,6 @@ async function extractFramePng(
   targetPath: string,
   options: { timeSec?: number; fromEndSec?: number },
 ): Promise<void> {
-  const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y"];
   if (options.fromEndSec !== undefined) {
     args.push("-sseof", `-${Math.max(0.05, options.fromEndSec).toFixed(3)}`);
@@ -294,7 +285,7 @@ async function extractFramePng(
     args.push("-ss", options.timeSec.toFixed(3));
   }
   args.push("-i", path.resolve(clipPath), "-frames:v", "1", path.resolve(targetPath));
-  await runFile(ffmpeg, args, { windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+  await runFfmpeg(args, { maxBuffer: 4 * 1024 * 1024 });
 }
 
 function temporalFilterArgs(clipPath: string): string[] {
@@ -424,9 +415,7 @@ export async function analyzeTemporalMetrics(
   maxDiffSpikeThreshold?: number,
   options?: { includeFrameDiffs?: boolean },
 ): Promise<ClipTemporalMetrics> {
-  const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
-  const { stderr } = await runFile(ffmpeg, temporalFilterArgs(clipPath), {
-    windowsHide: true,
+  const { stderr } = await runFfmpeg(temporalFilterArgs(clipPath), {
     maxBuffer: 16 * 1024 * 1024,
   });
   return parseTemporalStderr(
@@ -445,20 +434,18 @@ export function analyzeTemporalMetricsSync(
   maxDiffSpikeThreshold?: number,
   options?: { includeFrameDiffs?: boolean },
 ): ClipTemporalMetrics {
-  const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
-  const result = spawnSync(ffmpeg, temporalFilterArgs(clipPath), {
+  const result = runFfmpegSync(temporalFilterArgs(clipPath), {
     encoding: "utf8",
-    windowsHide: true,
     maxBuffer: 16 * 1024 * 1024,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(
-      `FFmpeg temporal analysis failed (exit ${result.status}): ${(result.stderr ?? "").slice(0, 300)}`,
+      `FFmpeg temporal analysis failed (exit ${result.status}): ${String(result.stderr ?? "").slice(0, 300)}`,
     );
   }
   return parseTemporalStderr(
-    result.stderr ?? "",
+    String(result.stderr ?? ""),
     durationSec,
     fps,
     maxDiffSpikeThreshold,

@@ -100,12 +100,18 @@ import {
 import { loadUnifiedResourceRegistry } from "../../../../platform/resources/storage.js";
 import {
   buildRoleExecutionRoster,
+  createFailedRunVerifier,
   defaultBrainGatePort,
   defaultDirectorRolePort,
   defaultVisualReviewerRolePort,
   listRoleModelCatalog,
   switchRoleModel,
 } from "../../../../platform/roles/index.js";
+import {
+  PersistedWorkerJobManager,
+  summarizeAsyncRoleJob,
+} from "../../../../platform/roles/shared/asyncJobs.js";
+import { loadPlatformRoleSlotConfig } from "../../../../platform/roles/shared/slotConfig.js";
 import {
   discoverDomainSkills,
   groupSkillsByTier,
@@ -164,6 +170,8 @@ import {
   type ImageQcReport,
   ImageSeriesPageSchema,
   ImageWorkspace,
+  loadImageRoleProvenance,
+  recordImageRoleProvenance,
 } from "../imageWorkspace.js";
 import {
   buildImageProviderCardInput,
@@ -378,6 +386,11 @@ const schemas = {
     contextFiles: textMap.optional(),
     capabilitiesSnapshot: z.unknown(),
     attachments: textList.optional(),
+    async: z.boolean().optional(),
+    directorRunId: z.string().max(120).optional(),
+    bypassReason: z.string().max(500).optional(),
+    bypassRoleReason: z.string().max(500).optional(),
+    failedRunId: z.string().max(120).optional(),
   }),
   image_prompt: projectArgs.extend({
     action: z
@@ -403,6 +416,10 @@ const schemas = {
         "job_list",
         "job_status",
         "job_cancel",
+        "role_job_list",
+        "role_job_status",
+        "role_job_wait",
+        "role_job_cancel",
         "build_report",
         "show_report",
         "cleanup",
@@ -435,6 +452,8 @@ const schemas = {
     pageStatus: z.enum(["pending", "draft", "approved", "rejected"]).optional(),
     notes: z.string().max(1000).optional(),
     jobId: z.string().min(1).max(120).optional(),
+    batchId: z.string().min(1).max(120).optional(),
+    timeoutMs: z.number().int().positive().max(120_000).optional(),
     jobStatus: ImageJobStatusSchema.optional(),
     limit: z.number().int().min(1).max(200).optional(),
     reason: z.string().max(500).optional(),
@@ -469,6 +488,9 @@ const schemas = {
     blockingIssues: textList.optional(),
     warnings: textList.optional(),
     reviewer: z.string().max(120).optional(),
+    bypassReason: z.string().max(500).optional(),
+    failedRunId: z.string().max(120).optional(),
+    async: z.boolean().optional(),
     bundleId: EntityIdSchema.optional(),
     bundlePath: nonempty.optional(),
     title: z.string().min(1).max(160).optional(),
@@ -583,6 +605,11 @@ const schemas = {
     allocationOverride: z.array(WorkerAllocationSlotSchema).optional(),
     dryRun: z.boolean().optional(),
     stageOnDryRun: z.boolean().optional(),
+    async: z.boolean().optional(),
+    workerRunId: z.string().max(120).optional(),
+    bypassReason: z.string().max(500).optional(),
+    bypassRoleReason: z.string().max(500).optional(),
+    failedRunId: z.string().max(120).optional(),
     returnImage: z.boolean().optional(),
   }),
 };
@@ -618,7 +645,91 @@ export function createImageHandlers(options: ImageServerOptions) {
   const store = new PlatformStore(dataRoot);
   const workspace = new ImageWorkspace(dataRoot, repoRoot);
   const jobLedger = new ImageJobLedger();
+  const roleJobManager = new PersistedWorkerJobManager(dataRoot);
   const defaultsStore = new ImageDefaultsStore(dataRoot);
+
+  const resolveReadyImageRoleExecutors = (role: "director" | "workers" | "visual_reviewer") => {
+    try {
+      const slot = loadPlatformRoleSlotConfig({ repoRoot, role, configPath });
+      if (!slot.enabled) return { enabled: false, readyExecutorIds: [] as string[] };
+      const ready = new Set<string>();
+      for (const adapter of slot.adapters) {
+        if (!adapter.effectiveEnabled || adapter.kind === "deterministic_local") continue;
+        if (adapter.kind === "builtin_api") {
+          ready.add(adapter.executorId);
+          continue;
+        }
+        const plugin = defaultRoleExecutorRegistry.get(adapter.kind);
+        const binary = adapter.executorId === slot.primary ? slot.primaryBinary : undefined;
+        if (!plugin?.resolveBinary || plugin.resolveBinary({ binary })) {
+          ready.add(adapter.executorId);
+        }
+      }
+      return { enabled: true, readyExecutorIds: [...ready] };
+    } catch {
+      return { enabled: false, readyExecutorIds: [] as string[] };
+    }
+  };
+
+  const makeImageFailedRunVerifier = (projectId: string, projectDir?: string) =>
+    createFailedRunVerifier({
+      domain: "image",
+      projectId,
+      jobManager: roleJobManager,
+      loadProvenance: () => (projectDir ? loadImageRoleProvenance(projectDir) : []),
+    });
+
+  const enqueueAsyncImageRoleJob = (
+    role: string,
+    projectId: string,
+    executorId: string | undefined,
+    runner: (jobSignal: AbortSignal, jobId: string) => Promise<unknown>,
+  ): ImageToolOutcome => {
+    const queued = roleJobManager.createJob({
+      projectId,
+      domain: "image",
+      role,
+      executorId: executorId ?? "auto",
+    });
+    const job = roleJobManager.startJob(queued, async (jobSignal) => {
+      try {
+        const result = await runner(jobSignal, queued.jobId);
+        return { outputMeta: { result } };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (workspace.hasProject(projectId)) {
+          recordImageRoleProvenance(
+            workspace.getProjectPaths(projectId).projectDir,
+            defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId,
+              role:
+                role === "image_art_director"
+                  ? "director"
+                  : role === "image_critic"
+                    ? "visual_reviewer"
+                    : "worker",
+              roleInstance: role,
+              action: `image_async(${role})`,
+              roleEnabled: true,
+              readyExecutorIds: [],
+              usedPlatformRole: true,
+              outcome: "failed",
+              runId: queued.jobId,
+            }).provenance,
+          );
+        }
+        return { status: "failed", error: message };
+      }
+    });
+    return {
+      data: {
+        async: true,
+        job: summarizeAsyncRoleJob(job),
+        pollAction: "image_project(action='role_job_status')",
+        waitAction: "image_project(action='role_job_wait')",
+      },
+    };
+  };
 
   function loadProject(args: { projectId?: string; projectDir?: string }) {
     const project = workspace.loadProject(EntityIdSchema.parse(args.projectId));
@@ -1664,6 +1775,25 @@ export function createImageHandlers(options: ImageServerOptions) {
             bundle,
           });
           const mirroredPath = workspace.mirrorProposalBundle(projectId, saved.id, saved);
+          const mirrorDir = workspace.hasProject(projectId)
+            ? workspace.getProjectPaths(projectId).projectDir
+            : undefined;
+          const directorState = resolveReadyImageRoleExecutors("director");
+          const directorRunId = args.directorRunId?.trim() || undefined;
+          const saveRoleGate = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId,
+            role: "director",
+            roleInstance: "image_art_director",
+            action: "image_ideation(save)",
+            roleEnabled: directorState.enabled,
+            readyExecutorIds: directorState.readyExecutorIds,
+            usedPlatformRole: Boolean(directorRunId),
+            runId: directorRunId,
+            bypassReason: args.bypassReason?.trim() || args.bypassRoleReason?.trim(),
+            failedRunId: args.failedRunId?.trim(),
+            verifyFailedRunId: makeImageFailedRunVerifier(projectId, mirrorDir),
+          });
+          if (mirrorDir) recordImageRoleProvenance(mirrorDir, saveRoleGate.provenance);
           const gate = defaultBrainGatePort.evaluateProposalGate({
             bundleId: saved.id,
             availableOptionIds: bundle.proposals.map((p) => p.id),
@@ -1672,6 +1802,8 @@ export function createImageHandlers(options: ImageServerOptions) {
             data: {
               ...saved,
               ...(mirroredPath ? { mirroredPath } : {}),
+              roleProvenance: saveRoleGate.provenance,
+              ...(saveRoleGate.advisory ? { roleDispatchAdvisory: saveRoleGate.advisory } : {}),
               richnessAudit: evaluateProposalBundleRichness(bundle),
               roleExecutionRoster: roster(),
               proposalGate: {
@@ -1723,27 +1855,78 @@ export function createImageHandlers(options: ImageServerOptions) {
           };
         }
         case "dispatch_director": {
-          const result = await defaultDirectorRolePort.dispatch({
-            ...roleDispatchArgs.parse(args),
-            repoRoot,
-            dataRoot,
-            projectId,
-            domain: "image",
-            skillSearchRoots,
-            mode: args.directorMode ?? "ideation",
-            brief: nonempty.parse(args.brief ?? args.notes),
-            entryMode: args.entryMode,
-            userStyleNotes: args.userStyleNotes,
-            contextFiles: args.contextFiles,
-            capabilitiesSnapshot: args.capabilitiesSnapshot,
-            attachments: args.attachments,
-          });
+          if (args.async === true && !args.dryRun) {
+            return enqueueAsyncImageRoleJob(
+              "image_art_director",
+              projectId,
+              args.executorId,
+              async () => (await handlers.image_ideation({ ...raw, async: false })).data,
+            );
+          }
+          const runIdFallback = platformShortId("dir");
+          let result: Awaited<ReturnType<typeof defaultDirectorRolePort.dispatch>>;
+          try {
+            result = await defaultDirectorRolePort.dispatch({
+              ...roleDispatchArgs.parse(args),
+              repoRoot,
+              dataRoot,
+              projectId,
+              domain: "image",
+              skillSearchRoots,
+              mode: args.directorMode ?? "ideation",
+              brief: nonempty.parse(args.brief ?? args.notes),
+              entryMode: args.entryMode,
+              userStyleNotes: args.userStyleNotes,
+              contextFiles: args.contextFiles,
+              capabilitiesSnapshot: args.capabilitiesSnapshot,
+              attachments: args.attachments,
+            });
+          } catch (err) {
+            if (workspace.hasProject(projectId) && !args.dryRun) {
+              recordImageRoleProvenance(
+                workspace.getProjectPaths(projectId).projectDir,
+                defaultBrainGatePort.evaluateRoleDispatchGate({
+                  projectId,
+                  role: "director",
+                  roleInstance: "image_art_director",
+                  action: "image_ideation(dispatch_director)",
+                  roleEnabled: true,
+                  readyExecutorIds: [],
+                  usedPlatformRole: true,
+                  outcome: "failed",
+                  runId: runIdFallback,
+                }).provenance,
+              );
+            }
+            throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
+              failedRunId: runIdFallback,
+            });
+          }
           const proposal =
             result.proposals &&
             store.saveProposalBundle({ projectId, title: args.title, bundle: result.proposals });
           const mirroredPath = proposal
             ? workspace.mirrorProposalBundle(projectId, proposal.id, proposal)
             : undefined;
+          const mirrorDir = workspace.hasProject(projectId)
+            ? workspace.getProjectPaths(projectId).projectDir
+            : undefined;
+          if (mirrorDir && !args.dryRun) {
+            const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId,
+              role: "director",
+              roleInstance: "image_art_director",
+              action: "image_ideation(dispatch_director)",
+              roleEnabled: true,
+              readyExecutorIds: [],
+              usedPlatformRole: true,
+              outcome: "succeeded",
+              executorId: result.selectedExecutorId,
+              model: result.effectiveModel,
+              runId: path.basename(result.isolatedWorkDir),
+            });
+            recordImageRoleProvenance(mirrorDir, gateRes.provenance);
+          }
           const gate =
             (args.directorMode ?? "ideation") === "ideation"
               ? defaultBrainGatePort.evaluateProposalGate({
@@ -1986,6 +2169,45 @@ export function createImageHandlers(options: ImageServerOptions) {
             data: jobLedger.cancelJob(project.projectDir, project.projectId, jobId, args.reason),
           };
         }
+        case "role_job_list": {
+          return {
+            data: {
+              jobs: roleJobManager
+                .listJobs({
+                  domain: "image",
+                  projectId: args.projectId,
+                  batchId: args.batchId,
+                  limit: args.limit,
+                })
+                .map(summarizeAsyncRoleJob),
+            },
+          };
+        }
+        case "role_job_status": {
+          const jobId = nonempty.parse(args.jobId);
+          const job = roleJobManager.getJob(jobId);
+          if (job?.domain !== "image") throw new Error(`Unknown image role job: ${jobId}`);
+          return { data: job };
+        }
+        case "role_job_wait": {
+          const jobId = args.jobId;
+          const batchId = args.batchId;
+          const ids = jobId
+            ? [jobId]
+            : batchId
+              ? roleJobManager.listJobs({ domain: "image", batchId }).map((j) => j.jobId)
+              : [];
+          if (ids.length === 0) throw new Error("role_job_wait requires jobId or batchId");
+          return { data: await roleJobManager.waitForJobs(ids, args.timeoutMs ?? 60_000) };
+        }
+        case "role_job_cancel": {
+          const jobId = nonempty.parse(args.jobId);
+          const existing = roleJobManager.getJob(jobId);
+          if (existing?.domain !== "image") {
+            throw new Error(`Unknown image role job: ${jobId}`);
+          }
+          return { data: roleJobManager.cancelJob(jobId) };
+        }
         case "build_report": {
           const project = loadProject(args);
           return {
@@ -2077,11 +2299,27 @@ export function createImageHandlers(options: ImageServerOptions) {
             submittedAt: new Date().toISOString(),
           };
           const updated = workspace.saveReview(projectId, record);
+          const reviewerState = resolveReadyImageRoleExecutors("visual_reviewer");
+          const reviewGate = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId,
+            role: "visual_reviewer",
+            roleInstance: "image_critic",
+            action: "image_qc_and_handoff(submit_review)",
+            roleEnabled: reviewerState.enabled,
+            readyExecutorIds: reviewerState.readyExecutorIds,
+            usedPlatformRole: false,
+            bypassReason: args.bypassReason,
+            failedRunId: args.failedRunId,
+            verifyFailedRunId: makeImageFailedRunVerifier(projectId, projectDir),
+          });
+          recordImageRoleProvenance(projectDir, reviewGate.provenance);
           return {
             data: {
               projectId,
               review: record,
               totalReviews: updated.reviews.length,
+              roleProvenance: reviewGate.provenance,
+              ...(reviewGate.advisory ? { roleDispatchAdvisory: reviewGate.advisory } : {}),
             },
           };
         }
@@ -2102,6 +2340,14 @@ export function createImageHandlers(options: ImageServerOptions) {
           };
         }
         case "visual_review": {
+          if (args.async === true && !args.dryRun) {
+            return enqueueAsyncImageRoleJob(
+              "image_critic",
+              projectId,
+              args.executorId,
+              async () => (await handlers.image_qc_and_handoff({ ...raw, async: false })).data,
+            );
+          }
           const evidenceImages =
             args.assetIds?.map((assetId) => ({
               path: workspace.resolveAssetPath(projectId, assetId),
@@ -2152,6 +2398,22 @@ export function createImageHandlers(options: ImageServerOptions) {
             requireQcPass: args.requireQcPass,
           });
           if (result.report && !args.dryRun) workspace.saveReview(projectId, result.report);
+          if (!args.dryRun) {
+            const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId,
+              role: "visual_reviewer",
+              roleInstance: "image_critic",
+              action: "image_qc_and_handoff(visual_review)",
+              roleEnabled: true,
+              readyExecutorIds: [],
+              usedPlatformRole: true,
+              outcome: result.report ? "succeeded" : "failed",
+              executorId: result.selectedExecutorId,
+              model: result.effectiveModel,
+              runId: result.report?.reviewId,
+            });
+            recordImageRoleProvenance(projectDir, gateRes.provenance);
+          }
           return { data: result };
         }
         case "export_handoff": {
@@ -2482,7 +2744,27 @@ export function createImageHandlers(options: ImageServerOptions) {
               status: "draft",
             });
           }
-          return assetOutcome(projectId, args.returnImage, asset);
+          const projectDir = workspace.getProjectPaths(projectId).projectDir;
+          const workerState = resolveReadyImageRoleExecutors("workers");
+          const workerRunId = args.workerRunId?.trim() || undefined;
+          const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId,
+            role: "worker",
+            roleInstance: "image_template_coder",
+            action: "image_generate(render_html)",
+            roleEnabled: workerState.enabled,
+            readyExecutorIds: workerState.readyExecutorIds,
+            usedPlatformRole: Boolean(workerRunId),
+            runId: workerRunId,
+            bypassReason: args.bypassReason?.trim() || args.bypassRoleReason?.trim(),
+            failedRunId: args.failedRunId?.trim(),
+            verifyFailedRunId: makeImageFailedRunVerifier(projectId, projectDir),
+          });
+          recordImageRoleProvenance(projectDir, gateRes.provenance);
+          return assetOutcome(projectId, args.returnImage, asset, {
+            roleProvenance: gateRes.provenance,
+            ...(gateRes.advisory ? { roleDispatchAdvisory: gateRes.advisory } : {}),
+          });
         }
         case "render_template": {
           loadRegistry();
@@ -2521,6 +2803,15 @@ export function createImageHandlers(options: ImageServerOptions) {
         case "author_batch": {
           const tasks = args.tasks;
           if (!tasks?.length) throw new Error("author_batch requires at least one task");
+          if (args.async === true && !args.dryRun) {
+            return enqueueAsyncImageRoleJob(
+              "image_template_coder",
+              projectId,
+              undefined,
+              async (jobSignal) =>
+                (await handlers.image_generate({ ...raw, async: false }, jobSignal)).data,
+            );
+          }
           const result = await dispatchImageTemplateWorkerBatch({
             repoRoot,
             dataRoot,
@@ -2534,6 +2825,22 @@ export function createImageHandlers(options: ImageServerOptions) {
             stageOnDryRun: args.stageOnDryRun,
             signal,
           });
+          if (!args.dryRun) {
+            const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId,
+              role: "worker",
+              roleInstance: "image_template_coder",
+              action: "image_generate(author_batch)",
+              roleEnabled: true,
+              readyExecutorIds: [],
+              usedPlatformRole: true,
+              outcome: result.ok ? "succeeded" : "failed",
+            });
+            recordImageRoleProvenance(
+              workspace.getProjectPaths(projectId).projectDir,
+              gateRes.provenance,
+            );
+          }
           return { data: result };
         }
         case "batch_generate": {

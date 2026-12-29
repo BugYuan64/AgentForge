@@ -26,36 +26,16 @@ import { StoryboardSchema } from "./shared/contracts/index.js";
 import { evaluateLongFormShotVarietyGate } from "./shared/directorAdvisories.js";
 
 const MEDIA_IDEATION_RULES = [
-  "## Media Phase-1 Proposal Discipline (3–4 Focused Options, Style-Neutral Default, Zero Truncation)",
-  "- **Default Style-Neutrality**: when no domain style skill is staged, impose ZERO default house aesthetic (do not default to dark/neon/obsidian looks). Derive visual direction strictly from the user's concrete prompt; treat `recommendedTheme` only as a structural baseline token and use `themeOverrides` + `visualWorld` to realize the user's exact requested palette, surface, and typography.",
-  "- Produce **3 to 4** distinct options in the creative proposal bundle JSON (max 4 for video and image). Do NOT search the workspace for TypeScript schemas; follow the exact JSON schema keys below.",
-  "- Populate top-level `userIntentAnchor` capturing EVERY concrete user constraint/copy/style cue verbatim; each option MUST list `preservedUserConstraints` (never drop or override locked user ideas!) and `creativeExpansions`.",
-  "- Every option MUST enrich: `visualWorld`, `lookAndCraft` (microSurface, lightingArchitecture, colorArc, antiDriftNegatives), `cinematography` (shotScaleMix, cameraLanguage, opticalLook, pacingAndMotion), `audioDirection` (for video), and `roleModelPlan` (reflecting the actual enabled adapters and last-used selections from `context/role-roster.json` without inventing priority weights).",
-  '- Required JSON schema keys: top-level `{ "schemaVersion": 1, "domain": "video"|"image", "briefSummary", "userIntentAnchor": { "corePremise", "preservedConstraints": string[], "mandatoryCopy"?: string[], "explicitStyleCues"?: string[], "explicitProhibitions"?: string[] }, "recommendedProposalId", "comparisonSummary", "openQuestions"?: [{ "id", "question", "whyItMatters", "defaultChoice"?, "options"? }] (max 3), "proposals": [...] (3 to 4 distinct items) }.',
-  '- Each item in `proposals[]` MUST include: `id` (slug e.g. `"opt-a"`), `title`, `thematicLens`, `recommendedTheme` (`"obsidian-editorial"` | `"ivory-press"` | `"cobalt-tech"` | `"emerald-pulse"` | `"amber-studio"`), `styleDirection` (distinct 8..1000 chars), `flowStructure` (distinct 2..16 string beats), `differentiators` (2..8 strings), `toolingAndAssets` (1..12 strings), `tradeoffs` (<= 500 chars), `preservedUserConstraints` (string[]), `creativeExpansions` (string[]), `visualWorld` (`{ medium, semanticColorPairs: Record<string, "#RRGGBB" | ["#RRGGBB","#RRGGBB"]>, typographyVoice, recurringSymbols }`), `lookAndCraft` (`{ microSurface, lightingArchitecture, colorArc, antiDriftNegatives }`), `cinematography` (`{ shotScaleMix, cameraLanguage, opticalLook, pacingAndMotion }`), `audioDirection` (`{ musicRole, foleyCues, climaxSoundDesign, narrationBalance }`), and `roleModelPlan` (`[{ role, executorId, currentModel, effort?, rationale? }]`).',
-  "### Production track and pacing for video options",
-  '- Set `productionTrack` to `"code_motion"` (default) or `"diffusion_cinema"` for every video proposal. Use the staging, motion, and overlay guidance for the selected track. Each track has its own production approach.',
-  "- Every video option MUST include `storyBlueprint` with `premise`, `centralConflictOrQuestion`, `protagonistOrCarrier`, `emotionalArc` (an array of beats), `turningPoint`, and `bookendCallback`.",
-  "- For videos longer than 15s, populate `storyBlueprint.scenePalette` with 2–6 distinct named scenes, locations, or memory spaces and describe when and why to revisit each in `revisitIntent`.",
-  "- Populate `storyBlueprint.scriptBeats` with concrete `dramaticAction`, literalizations of supplied lyrics or lines or visual metaphors, and an optional `diegeticCue`. Record any external viral or meme title in optional `storyBlueprint.externalHookNote` and keep it separate from diegetic subtitles.",
-  "#### `code_motion` (Code Video Subdomain)",
-  "- Render the world with pure procedural code and reusable shared world modules. Stage frame-exact lighting switches and camera rigs, with zero task reference PNGs and zero 2.5D slideshows.",
-  "- For `code_motion`, include `worldEngineSpec` with `sharedModuleName` (a basename without extension), `renderMedium`, `depthLayers` (at least two), `reusableEntities`, and `lightingMode`. Use `canvas2d_theater`, `webgl_shader_world`, `threejs_procedural_diorama`, `svg_morph_editorial`, or `mixed_procedural` for `renderMedium`.",
-  "- Give the World Architect at least two distinct procedural scenes in `worldEngineSpec.sceneModules` and at least three distinct `worldEngineSpec.cameraPerspectiveRigs`, such as `side_parallax`, `low_angle_up`, `top_down_flat`, `first_person_pov`, `macro_ecu_insert`, `frame_within_frame`, and `exponential_pullout`. Design a shared world that can cut among those scenes and perspectives.",
-  "- Populate the code track's `motionDesignBible` with `designLanguage`, `colorRoles`, `typographySystem`, `motionPhysics`, `signatureMotifs`, and `transitionGrammar`.",
-  "- Choose `designLanguage` from `kinetic_typography`, `geometric_bauhaus`, `generative_shader_world`, `procedural_3d_stage`, `particle_flow_audio`, `editorial_swiss_grid`, `liquid_ink_vector`, `procedural_illustrated_theater`, `procedural_diorama_3d`, `generative_ink_canvas`, or `procedural_collage_motion`. For typography, describe fonts using `displayFont`, `bodyFont`, or `monoFont`. For motion physics, use `defaultDamping`, `defaultStiffness`, or `stepOnFrames`.",
-  "- Use `0.2s` micro-impact cuts (6 frames at 30 fps), `occlusion_wipe` transitions, and declarative overlays (`sideAnnotation`, `endingMaskOverlay`, `bilingual_anime`, `cinema_letterbox`, `paper_ticket`) where the story calls for them.",
-  "- Proactively consider style-neutral `DiegeticStoryHud` (`editorial_minimal`, `cinema_hud`, `handwritten_note`, or `pixel_rpg`) and narrative transitions (`scroll_wipe`, `pixel_blinds`, or `occlusion_wipe`) whenever a beat involves an internal emotion or tension gauge, a counter or milestone, hesitation or a choice, a status, weather, or location shift, a lyric pun or metaphor, a scene-to-map cut, or a seamless loop closure. Choose treatments that fit the user's aesthetic.",
-  "#### `diffusion_cinema` (Diffusion Video Subdomain)",
-  "- For anchor-based generation, use `VisualBibleLock` and plan `first_frame` and `last_frame` anchors. When `effectiveI2vAnchor === false`, embed the full identity locks in each diffusion prompt.",
-  "- Plan diffusion-native staging with `diffusionStaging`. Use `occlusionEntry` and `occlusionExit` for wall or prop wipes, a static `foregroundAnchorProp` for depth and stable hand and body positions during orbits, and `minimalMotionActing` for lighting-carried stillness and micro-expressions that avoid morphing. Choose `lensGrammar` such as `ultra_wide_fisheye` or `macro_detail` to suit the shot.",
-  "- Use `0.2s` flash-frame bridges and `1.0s` staccato decision cuts where appropriate. Render all text with programmatic Remotion overlays such as `bilingual_anime`, `sideAnnotation`, and `endingMaskOverlay`. Keep generated diffusion footage text-free.",
-  "#### Pacing for both tracks",
-  "- Every video proposal MUST include `pacingBlueprint: { totalTargetDurationSec, rhythmArchetype, minShotSec, maxShotSec, contrastRatio, segments: [{ segmentId, label, musicalSectionRole?, targetDurationSec, durationRangeSec?, shotCount?, perShotDurationsSec?, rhythmIntent, internalMotionBeats, cutRationale, diffusionExecutionMode? }] }`. Sum segment targets for the total and keep `contrastRatio` (longest shot / shortest shot) at 2.2 or higher.",
-  '- Set `rhythmIntent` to `"stinger"`, `"impact_burst"`, `"escalation"`, `"narrative_flow"`, `"breath_hold"`, or `"resolution"`. Where relevant, set `diffusionExecutionMode` to `"native_single"`, `"subclip_burst"`, `"chained_extension"`, or `"speed_ramp_stretch"`.',
-  "- For videos longer than 90s, group `flowStructure` and `pacingBlueprint.segments` into 6–12 matching acts or sections. Summarize shot rhythm within each section and avoid enumerating 60 or more individual micro-shots so Phase 1 can finish within its timeout.",
-  "- Give every segment at least one `internalMotionBeats` entry and every hold of 4.5s or more at least two. Explain where each cut lands in `cutRationale`.",
-  "- Make all 3–4 video options differ in both visual world and rhythmic duration curve. Mix 0.8–2.2s bursts with 4.5–9.5s breathing or narrative holds. Avoid uniform cuts around 3s.",
+  "## Media Phase-1 Proposal Discipline (3–4 Options, Style-Neutral Default, Zero Truncation)",
+  "- **Style-Neutral Default**: without a staged style skill, impose ZERO house aesthetic; derive direction verbatim from the user prompt (`themeOverrides` + `visualWorld` carry exact palette/surface/typography).",
+  '- Produce **3 to 4** distinct options matching `CreativeProposalBundleSchema` (do NOT inspect TS source files). Keys: `{ schemaVersion: 1, domain: "video"|"image", briefSummary, userIntentAnchor: { corePremise, preservedConstraints[], mandatoryCopy?, explicitStyleCues?, explicitProhibitions? }, recommendedProposalId, comparisonSummary, openQuestions?: [{ id, question, whyItMatters, defaultChoice?, options? }] (max 3), proposals: [...] }`.',
+  "- Each `proposals[]` item requires: `id`, `title`, `thematicLens`, `recommendedTheme`, `styleDirection`, `flowStructure` (2..16 beats), `differentiators` (2..8), `toolingAndAssets` (1..12), `tradeoffs` (<=500 chars), `preservedUserConstraints[]`, `creativeExpansions[]`, `visualWorld` (`{ medium, semanticColorPairs, typographyVoice, recurringSymbols }`), `lookAndCraft` (`{ microSurface, lightingArchitecture, colorArc, antiDriftNegatives }`), `cinematography` (`{ shotScaleMix, cameraLanguage, opticalLook, pacingAndMotion }`), `audioDirection` (`{ musicRole, foleyCues, climaxSoundDesign, narrationBalance }`), and `roleModelPlan` (from `context/role-roster.json`, no invented weights).",
+  "### Video tracks, story & pacing",
+  '- Set `productionTrack` to `"code_motion"` (default: pure procedural code + shared world modules, zero task reference PNGs, zero 2.5D slideshows) or `"diffusion_cinema"` (anchor-locked video via `VisualBibleLock`, `first_frame`/`last_frame`, `diffusionStaging`, text-free footage + Remotion overlays).',
+  "- Include `storyBlueprint` (`premise`, `centralConflictOrQuestion`, `protagonistOrCarrier`, `emotionalArc[]`, `turningPoint`, `bookendCallback`, plus `scenePalette` [2–6 scenes for >15s] and `scriptBeats` with `dramaticAction` and optional `externalHookNote`).",
+  "- For `code_motion`, include `worldEngineSpec` (`sharedModuleName`, `renderMedium`, `depthLayers` >=2, `reusableEntities`, `lightingMode`, >=2 `sceneModules`, >=3 `cameraPerspectiveRigs`) and `motionDesignBible` (`designLanguage`, `colorRoles`, `typographySystem`, `motionPhysics`, `signatureMotifs`, `transitionGrammar`). Consider `DiegeticStoryHud` and `scroll_wipe`/`pixel_blinds`/`occlusion_wipe` transitions where motivated.",
+  "- For `diffusion_cinema`, plan `diffusionStaging` (`occlusionEntry`/`occlusionExit`, `foregroundAnchorProp`, `minimalMotionActing`, `lensGrammar`) and `0.2s` flash / `1.0s` staccato cuts where appropriate.",
+  "- Include `pacingBlueprint: { totalTargetDurationSec, rhythmArchetype, minShotSec, maxShotSec, contrastRatio, segments: [{ segmentId, label, musicalSectionRole?, targetDurationSec, durationRangeSec?, shotCount?, perShotDurationsSec?, rhythmIntent, internalMotionBeats, cutRationale, diffusionExecutionMode? }] }`. Mix 0.8–2.2s bursts with 4.5–9.5s holds (`contrastRatio >= 2.2` for >15s; 6–12 grouped sections for >90s; >=2 `internalMotionBeats` for holds >=4.5s).",
 ].join("\n");
 
 const MEDIA_REFINE_RULES = [
@@ -360,6 +340,41 @@ function normalizePacingBlueprint(raw: unknown): ProposalPacingBlueprint | undef
   });
 }
 
+function normalizeStoryBlueprint(raw: unknown): z.infer<typeof StoryBlueprintSchema> | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  const emotionalArc = clipStrList(obj.emotionalArc, 16, 200);
+  const candidate = {
+    ...obj,
+    ...(emotionalArc ? { emotionalArc } : {}),
+  };
+  return parseOptional(StoryBlueprintSchema, candidate);
+}
+
+function normalizeWorldEngineSpec(raw: unknown): z.infer<typeof WorldEngineSpecSchema> | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  const renderMedium = enumKey(obj.renderMedium, {
+    canvas2d: "canvas2d_theater",
+    canvas: "canvas2d_theater",
+    canvas_2d: "canvas2d_theater",
+    webgl: "webgl_shader_world",
+    shader: "webgl_shader_world",
+    glsl: "webgl_shader_world",
+    threejs: "threejs_procedural_diorama",
+    three: "threejs_procedural_diorama",
+    "3d": "threejs_procedural_diorama",
+    svg: "svg_morph_editorial",
+    vector: "svg_morph_editorial",
+    mixed: "mixed_procedural",
+  });
+  const candidate = {
+    ...obj,
+    ...(renderMedium ? { renderMedium } : {}),
+  };
+  return parseOptional(WorldEngineSpecSchema, candidate);
+}
+
 export const mediaDirectorProfile: DomainDirectorProfile = {
   domain: "video",
   supportedModes: ["ideation", "refine", "plan", "storyboard"],
@@ -400,8 +415,8 @@ export const mediaDirectorProfile: DomainDirectorProfile = {
       productionTrack,
       motionDesignBible,
       pacingBlueprint,
-      storyBlueprint: parseOptional(StoryBlueprintSchema, rawOpt.storyBlueprint),
-      worldEngineSpec: parseOptional(WorldEngineSpecSchema, rawOpt.worldEngineSpec),
+      storyBlueprint: normalizeStoryBlueprint(rawOpt.storyBlueprint),
+      worldEngineSpec: normalizeWorldEngineSpec(rawOpt.worldEngineSpec),
       ...(cinematography ? { cinematography } : { cinematography: undefined }),
       ...(audioDirection ? { audioDirection } : { audioDirection: undefined }),
     };
@@ -488,10 +503,17 @@ export const mediaDirectorProfile: DomainDirectorProfile = {
       const pacing = asRecord(option?.pacingBlueprint);
       const contrastRatio = numericValue(pacing?.contrastRatio);
       const optionId = clipStr(option?.id, 40) ?? String(index + 1);
+      const totalTargetDurationSec = numericValue(pacing?.totalTargetDurationSec);
       if (contrastRatio !== undefined && contrastRatio < 2.2) {
-        blockingIssues.push(
-          `Video option ${optionId} has pacingBlueprint.contrastRatio ${contrastRatio}, below 2.2.`,
-        );
+        if (totalTargetDurationSec !== undefined && totalTargetDurationSec <= 15) {
+          warnings.push(
+            `Short video option ${optionId} (${totalTargetDurationSec}s) has pacingBlueprint.contrastRatio ${contrastRatio} (< 2.2); allowed in fast/short scope.`,
+          );
+        } else {
+          blockingIssues.push(
+            `Video option ${optionId} has pacingBlueprint.contrastRatio ${contrastRatio}, below 2.2.`,
+          );
+        }
       }
 
       if ((numericValue(pacing?.totalTargetDurationSec) ?? 0) > 15) {

@@ -57,9 +57,10 @@ export interface HtmlShowcaseWorkerBatchResult extends WorkerBatchRunOutcome<str
 
 const DELIVERABLE_SHOWCASE_EXTS = new Set([".ts", ".js", ".glsl", ".css", ".html"]);
 
-async function validateShowcaseSource(
+export async function validateShowcaseSource(
   script: string,
   filename: string,
+  options?: { entryFile?: string; repoRoot?: string; smokeBundle?: boolean },
 ): Promise<string | undefined> {
   if (!script.trim()) return `Missing or empty HTML showcase script (${filename}).`;
   if (
@@ -78,6 +79,21 @@ async function validateShowcaseSource(
     });
   } catch (error) {
     return `Showcase syntax error in ${filename}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (options?.smokeBundle !== false && options?.entryFile && options?.repoRoot) {
+    try {
+      await esbuild.build({
+        entryPoints: [options.entryFile],
+        bundle: true,
+        write: false,
+        format: "esm",
+        platform: "browser",
+        nodePaths: [path.join(options.repoRoot, "node_modules")],
+        logLevel: "silent",
+      });
+    } catch (error) {
+      return `Showcase offline bundle smoke failed for ${filename}: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
   return undefined;
 }
@@ -157,6 +173,7 @@ export async function dispatchHtmlShowcaseWorkerBatch(input: {
   registry?: RoleExecutorRegistry;
   dryRun?: boolean;
   stageOnDryRun?: boolean;
+  smokeBundle?: boolean;
   signal?: AbortSignal;
 }): Promise<HtmlShowcaseWorkerBatchResult> {
   const parsed = z.array(HtmlShowcaseWorkerTaskInputSchema).min(1).parse(input.tasks);
@@ -278,7 +295,11 @@ export async function dispatchHtmlShowcaseWorkerBatch(input: {
         const script = fs.statSync(file, { throwIfNoEntry: false })?.isFile()
           ? fs.readFileSync(file, "utf8")
           : "";
-        const issue = await validateShowcaseSource(script, filename);
+        const issue = await validateShowcaseSource(script, filename, {
+          entryFile: file,
+          repoRoot: input.repoRoot,
+          smokeBundle: input.smokeBundle,
+        });
         if (issue) {
           return {
             ok: false,

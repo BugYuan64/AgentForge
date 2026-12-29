@@ -33,6 +33,6 @@
     }
   },
   "files": {
-    "includes": ["platform/**", "adapters/**", "gateway/src/**", "domains/*/src/**", "domains/*/tests/**", "tests-ts/**"]
+    "includes": ["platform/**", "resources/src/**", "adapters/**", "gateway/src/**", "domains/*/src/**", "domains/*/tests/**", "tests-ts/**"]
   }
 }

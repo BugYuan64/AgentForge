@@ -15,7 +15,6 @@ export const GODOT4_RESOURCE_SET_IDS = {
   export: "game.godot.export",
   report: "game.godot.report",
 } as const;
-export const GAME_RESOURCE_SET_IDS = GODOT4_RESOURCE_SET_IDS;
 
 export interface GameResourceSetProjectionOptions {
   isEnabled?: (toolId: string) => boolean;

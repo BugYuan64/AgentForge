@@ -1049,6 +1049,16 @@ it("records role provenance and emits soft-gate advisories via modeling MCP hand
     expect(String(saved.roleDispatchAdvisory ?? "")).toContain("ROLE_BYPASS_WARNING");
 
     const img = makeTinyPng(path.join(projectDir, "renders", "final", "cand.png"));
+    recordModelingRoleProvenance(projectDir, {
+      role: "visual_reviewer",
+      roleInstance: "modeling_mesh_critic",
+      action: "inspect_glb(visual_review)",
+      authoredBy: "platform_role",
+      bypassSeverity: "none",
+      outcome: "failed",
+      runId: "vreview_failed_01",
+      recordedAt: new Date().toISOString(),
+    });
     const reviewed = (
       await handlers.inspect_glb!({
         action: "submit_review",
@@ -1081,7 +1091,7 @@ it("records role provenance and emits soft-gate advisories via modeling MCP hand
         projectDir,
       })
     ).data as Record<string, any>;
-    expect(status.roleProvenance?.totalEntries).toBe(2);
+    expect(status.roleProvenance?.totalEntries).toBe(3);
     expect(status.roleProvenance?.unjustifiedBypassCount).toBe(1);
     expect(status.roleProvenance?.justifiedFallbackCount).toBe(1);
     expect(status.roleProvenance?.downgraded).toBe(true);

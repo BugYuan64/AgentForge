@@ -8,7 +8,7 @@ export const MODELING_DOMAIN_RESOURCES: DomainResourceSubscription = {
   domain: "modeling",
   selectors: [
     { allTags: [RESOURCE_CATEGORY_TAGS.modeling_tool] },
-    { anyTags: ["capability:transcode", "capability:media_probe"] },
+    { anyTags: ["capability:transcode", "capability:media_probe", "capability:browser_runtime"] },
     {
       allTags: [RESOURCE_CATEGORY_TAGS.asset_pack],
       anyTags: ["domain:modeling", "domain:shared"],

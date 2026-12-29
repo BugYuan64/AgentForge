@@ -4,7 +4,7 @@ import {
   type PreflightTargetResult,
   type PreflightTargetStatus,
   runPreflightCheck as runPlatformPreflightCheck,
-} from "../../../../platform/executors/preflight.js";
+} from "../../../../platform/resources/preflight.js";
 import { listAvailableTtsVoices } from "../shared/audio.js";
 import { loadOrCreatePluginRegistry } from "../shared/pluginRegistry.js";
 

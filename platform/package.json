@@ -15,11 +15,15 @@
     "./core/artifactRegistry": "./core/artifactRegistry.ts",
     "./core/checkRegistry": "./core/checkRegistry.ts",
     "./core/workspaceRegistry": "./core/workspaceRegistry.ts",
+    "./executors": "./executors/index.ts",
     "./mcp": "./mcp/index.ts",
+    "./media-utils": "./media-utils/index.ts",
     "./orchestration": "./orchestration/index.ts",
     "./plugins": "./plugins/index.ts",
     "./prompt": "./prompt/index.ts",
-    "./skills": "./skills/loader.ts"
+    "./resources": "./resources/index.ts",
+    "./roles": "./roles/index.ts",
+    "./skills": "./skills/index.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

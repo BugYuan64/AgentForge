@@ -10,7 +10,7 @@ import {
   resolveRuntimeToolCommand,
 } from "../../../platform/config/runtimeContext.js";
 import { resolveContainedPlatformPath } from "../../../platform/core/paths.js";
-import { buildSafeSpawnInvocation } from "../../../platform/executors/processUtils.js";
+import { buildSafeSpawnInvocation } from "../../../platform/core/processUtils.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverPlugin,
@@ -47,7 +47,9 @@ function resolvePythonBin(preferred?: string): string | undefined {
 
 export function resolveMatteCutoutScriptPath(repoRoot?: string): string | undefined {
   const candidates = [
-    ...(repoRoot ? [resolveContainedPlatformPath(repoRoot, "resources/tools/matte_cutout.py")] : []),
+    ...(repoRoot
+      ? [resolveContainedPlatformPath(repoRoot, "resources/tools/matte_cutout.py")]
+      : []),
     fileURLToPath(new URL("../../tools/matte_cutout.py", import.meta.url)),
   ];
   return candidates.find((p) => fs.statSync(p, { throwIfNoEntry: false })?.isFile());

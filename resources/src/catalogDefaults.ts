@@ -111,7 +111,8 @@ export function buildDefaultImageProviders(): DiffusionProviderPlugin[] {
       referenceMode: "single_edit",
       purpose: "Generate Muse Image 2.0 artwork at up to 4096 px or edit one reference image.",
       setupHint: "Set MUSE_BASE_URL and MUSE_API_KEY. MUSE_IMAGE_MODEL is an optional override.",
-      notes: "1K and 2K profiles return WebP. 4K profiles return PNG. /images/edits accepts one image.",
+      notes:
+        "1K and 2K profiles return WebP. 4K profiles return PNG. /images/edits accepts one image.",
     },
     {
       id: "external-brain-image-gen",
@@ -146,9 +147,12 @@ export function buildDefaultImageProviders(): DiffusionProviderPlugin[] {
       supportsReferenceImages: true,
       referenceMode: "multi_attachment",
       purpose: "Generate artwork and reference frames with the Antigravity CLI image tool.",
-      whenToUse: "Use for independent image generation with local references staged for Antigravity.",
-      setupHint: "Install and authenticate the Antigravity CLI, then make agy available to the worker.",
-      notes: "The CLI generates one image per request and receives local references in an isolated working directory.",
+      whenToUse:
+        "Use for independent image generation with local references staged for Antigravity.",
+      setupHint:
+        "Install and authenticate the Antigravity CLI, then make agy available to the worker.",
+      notes:
+        "The CLI generates one image per request and receives local references in an isolated working directory.",
     },
     {
       id: "codex-image",
@@ -173,8 +177,10 @@ export function buildDefaultImageProviders(): DiffusionProviderPlugin[] {
       supportsReferenceImages: true,
       maxReferenceImages: 8,
       referenceMode: "multi_attachment",
-      purpose: "Generate PNG artwork with the Codex CLI image tool, using Sunburst 2.6 resolution profiles and up to eight reference images.",
-      setupHint: "Install and authenticate the Codex CLI with image generation access. Enable this provider through Option B where disabled.",
+      purpose:
+        "Generate PNG artwork with the Codex CLI image tool, using Sunburst 2.6 resolution profiles and up to eight reference images.",
+      setupHint:
+        "Install and authenticate the Codex CLI with image generation access. Enable this provider through Option B where disabled.",
       notes:
         "Sunburst 2.6 profiles reach 2880x2880 for square and 3840x2160 for widescreen. Legacy alias: openai-compatible-image.",
     },
@@ -197,8 +203,10 @@ export function buildDefaultImageProviders(): DiffusionProviderPlugin[] {
       purpose:
         "Run local or remote ComfyUI workflows and generate reference or asset images via MCP.",
       recommendedFor: ["product_promo", "motion_poster", "tech_explainer"],
-      setupHint: "Configure a ComfyUI backend and the comfy-mcp companion. Enable the image provider through Option B.",
-      notes: "Image dimensions and reference inputs depend on the selected workflow and MCP argument template.",
+      setupHint:
+        "Configure a ComfyUI backend and the comfy-mcp companion. Enable the image provider through Option B.",
+      notes:
+        "Image dimensions and reference inputs depend on the selected workflow and MCP argument template.",
     },
   ];
 }
@@ -299,7 +307,8 @@ export function buildDefaultModelingTools(): ToolchainPlugin[] {
       purpose: "Generate watertight hard-surface .glb 3D models and .svg technical blueprints.",
       recommendedFor: ["product_promo", "tech_explainer", "motion_poster"],
       licenseNote: "GPL-3.0-or-later (invoke strictly as external companion MCP/CLI process)",
-      setupHint: "Configure sculta-mcp as an external companion process and enable it through Option B where disabled.",
+      setupHint:
+        "Configure sculta-mcp as an external companion process and enable it through Option B where disabled.",
       notes: "Use parametric modeling for hard-surface parts and technical illustrations.",
     },
   ];

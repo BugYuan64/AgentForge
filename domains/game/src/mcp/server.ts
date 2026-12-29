@@ -5,12 +5,11 @@ import { z } from "zod";
 import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import {
   DomainPluginRegistryFileSchema,
-  loadDomainPluginConfig,
   saveDomainPluginConfig,
 } from "../../../../platform/config/registryCore.js";
 import {
-  hydrateDomainFallbackContext,
   loadDomainSliceRegistry,
+  loadExplicitDomainConfig,
   loadRootPluginRegistry,
   resolveRootPluginConfigPath,
   saveDomainSliceRegistry,
@@ -60,6 +59,7 @@ import {
 } from "../../../../platform/resources/resourceCard.js";
 import {
   buildRoleExecutionRoster,
+  createFailedRunVerifier,
   defaultBrainGatePort,
   defaultDirectorRolePort,
   defaultVisualReviewerRolePort,
@@ -67,12 +67,17 @@ import {
   switchRoleModel,
 } from "../../../../platform/roles/index.js";
 import {
+  PersistedWorkerJobManager,
+  summarizeAsyncRoleJob,
+} from "../../../../platform/roles/shared/asyncJobs.js";
+import {
   discoverDomainSkills,
   groupSkillsByTier,
   readDomainSkill,
 } from "../../../../platform/skills/loader.js";
 import { matchDomainStyleSkills } from "../../../../platform/skills/resolver.js";
 import "../../../../resources/src/index.js";
+import "../drivers/index.js";
 import "../resourceSubscription.js";
 import "../roleProfiles.js";
 import { registerGameDomainExtensions } from "../extensions.js";
@@ -97,10 +102,13 @@ import {
   importGameAssets,
   inheritProposalIntoGameSpec,
   listGameJobs,
+  loadGameRoleProvenance,
   persistGameManifestFiles,
   probeGodotGraphicsAsync,
   readGameDesignManifest,
+  recordGameRoleProvenance,
   recordGameVisualReview,
+  resolveReadyGameRoleExecutors,
   runGameBatchCheck,
   runGameCaptureSheet,
   runGameHeadlessCheck,
@@ -176,9 +184,12 @@ export function createGameHandlers(options: GameServerOptions) {
 
   const loadGameRegistry = () => {
     if (explicitCustomConfigPath) {
-      const loaded = loadDomainPluginConfig(explicitCustomConfigPath);
-      hydrateDomainFallbackContext(repoRoot, loaded.config);
-      return loaded;
+      return loadExplicitDomainConfig({
+        repoRoot,
+        domain: "game",
+        configPath: explicitCustomConfigPath,
+        fallbackDomainConfigPath: defaultFallbackConfigPath,
+      });
     }
     return loadDomainSliceRegistry({
       repoRoot,
@@ -199,7 +210,68 @@ export function createGameHandlers(options: GameServerOptions) {
   ];
   fs.mkdirSync(dataRoot, { recursive: true });
   const store = new PlatformStore(dataRoot);
+  const roleJobManager = new PersistedWorkerJobManager(dataRoot);
   const projectRoots = new ProjectRootRegistry(dataRoot);
+
+  const makeGameFailedRunVerifier = (projectId: string, gameDir?: string) =>
+    createFailedRunVerifier({
+      domain: "game",
+      projectId,
+      jobManager: roleJobManager,
+      loadProvenance: () => (gameDir ? loadGameRoleProvenance(gameDir) : []),
+    });
+
+  const enqueueAsyncGameRoleJob = (
+    role: string,
+    projectId: string,
+    executorId: string | undefined,
+    runner: () => Promise<unknown>,
+  ): GameToolOutcome => {
+    const queued = roleJobManager.createJob({
+      projectId,
+      domain: "game",
+      role,
+      executorId: executorId ?? "auto",
+    });
+    const job = roleJobManager.startJob(queued, async () => {
+      try {
+        const result = await runner();
+        return { outputMeta: { result } };
+      } catch (err) {
+        const gameDir = projectRoots.get(projectId);
+        if (gameDir) {
+          recordGameRoleProvenance(
+            gameDir,
+            defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId,
+              role:
+                role === "game_designer"
+                  ? "director"
+                  : role === "game_playability_critic"
+                    ? "visual_reviewer"
+                    : "worker",
+              roleInstance: role,
+              action: `game_async(${role})`,
+              roleEnabled: true,
+              readyExecutorIds: [],
+              usedPlatformRole: true,
+              outcome: "failed",
+              runId: queued.jobId,
+            }).provenance,
+          );
+        }
+        return { status: "failed", error: err instanceof Error ? err.message : String(err) };
+      }
+    });
+    return {
+      data: {
+        async: true,
+        job: summarizeAsyncRoleJob(job),
+        pollAction: "godot_verify(check='role_job_status')",
+        waitAction: "godot_verify(check='role_job_wait')",
+      },
+    };
+  };
 
   const resolveGodotProjectRoot = (
     toolName: string,
@@ -277,6 +349,10 @@ export function createGameHandlers(options: GameServerOptions) {
   }
 
   const bypassOpt = () => Boolean(options.probeOptions?.godotCommand);
+  const ensureGameEnabled = () => {
+    if (explicitCustomConfigPath) loadGameRegistry();
+    assertGameEnabled(bypassOpt());
+  };
 
   const handlers: Record<string, (args: Record<string, unknown>) => Promise<GameToolOutcome>> = {
     game_env: async (args) => {
@@ -444,16 +520,46 @@ export function createGameHandlers(options: GameServerOptions) {
     game_ideation: async (args) => {
       const action = String(args.action ?? "list");
       if (action === "save") {
+        const projectId = String(args.projectId ?? "game-default");
         const bundle = CreativeProposalBundleSchema.parse({
           ...(args.bundle as Record<string, unknown>),
           domain: "game",
         });
         const saved = store.saveProposalBundle({
           id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-          projectId: String(args.projectId ?? "game-default"),
+          projectId,
           title: typeof args.title === "string" ? args.title : undefined,
           bundle,
         });
+        const gameDir = projectRoots.get(projectId);
+        const dirState = resolveReadyGameRoleExecutors(
+          repoRoot,
+          "director",
+          explicitCustomConfigPath,
+        );
+        const directorRunId =
+          typeof args.directorRunId === "string" && args.directorRunId.trim()
+            ? args.directorRunId.trim()
+            : undefined;
+        const saveGateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+          projectId,
+          role: "director",
+          roleInstance: "game_designer",
+          action: "game_ideation(save)",
+          roleEnabled: dirState.enabled,
+          readyExecutorIds: dirState.readyExecutorIds,
+          usedPlatformRole: Boolean(directorRunId),
+          runId: directorRunId,
+          bypassReason:
+            typeof args.bypassRoleReason === "string"
+              ? args.bypassRoleReason
+              : typeof args.bypassReason === "string"
+                ? args.bypassReason
+                : undefined,
+          failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
+          verifyFailedRunId: makeGameFailedRunVerifier(projectId, gameDir),
+        });
+        if (gameDir) recordGameRoleProvenance(gameDir, saveGateRes.provenance);
         const richnessAudit = evaluateProposalBundleRichness(bundle);
         const roleExecutionRoster = buildRoleExecutionRoster({
           repoRoot,
@@ -466,6 +572,8 @@ export function createGameHandlers(options: GameServerOptions) {
         return {
           data: {
             ...saved,
+            roleProvenance: saveGateRes.provenance,
+            ...(saveGateRes.advisory ? { roleDispatchAdvisory: saveGateRes.advisory } : {}),
             richnessAudit,
             roleExecutionRoster,
             proposalGate: {
@@ -518,45 +626,105 @@ export function createGameHandlers(options: GameServerOptions) {
         };
       }
       if (action === "dispatch_director") {
+        const targetProjectId = String(args.projectId ?? "game-default");
+        if (args.async === true && args.dryRun !== true) {
+          return enqueueAsyncGameRoleJob(
+            "game_designer",
+            targetProjectId,
+            typeof args.executorId === "string" ? args.executorId : undefined,
+            async () => (await handlers.game_ideation!({ ...args, async: false })).data,
+          );
+        }
         const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
-        const directorResult = await defaultDirectorRolePort.dispatch({
-          repoRoot,
-          dataRoot,
-          projectId: String(args.projectId ?? "game-default"),
-          domain: "game",
-          mode: directorMode,
-          brief: String(args.brief ?? args.notes ?? ""),
-          entryMode:
-            typeof args.entryMode === "string"
-              ? (args.entryMode as Parameters<
-                  typeof defaultDirectorRolePort.dispatch
-                >[0]["entryMode"])
+        const gameDir =
+          typeof args.projectDir === "string" && args.projectDir.trim()
+            ? resolveGodotProjectRoot(
+                "game_ideation",
+                String(args.projectId ?? "game-default"),
+                "main",
+                args,
+              )
+            : projectRoots.get(String(args.projectId ?? "game-default"));
+        let directorResult: Awaited<ReturnType<typeof defaultDirectorRolePort.dispatch>>;
+        try {
+          directorResult = await defaultDirectorRolePort.dispatch({
+            repoRoot,
+            dataRoot,
+            projectId: String(args.projectId ?? "game-default"),
+            domain: "game",
+            mode: directorMode,
+            brief: String(args.brief ?? args.notes ?? ""),
+            entryMode:
+              typeof args.entryMode === "string"
+                ? (args.entryMode as Parameters<
+                    typeof defaultDirectorRolePort.dispatch
+                  >[0]["entryMode"])
+                : undefined,
+            userStyleNotes:
+              typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
+            contextFiles:
+              args.contextFiles && typeof args.contextFiles === "object"
+                ? (args.contextFiles as Record<string, string>)
+                : undefined,
+            capabilitiesSnapshot: args.capabilitiesSnapshot,
+            attachments: Array.isArray(args.attachments)
+              ? args.attachments.filter((a): a is string => typeof a === "string")
               : undefined,
-          userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
-          contextFiles:
-            args.contextFiles && typeof args.contextFiles === "object"
-              ? (args.contextFiles as Record<string, string>)
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? args.effort : undefined,
+            skills: Array.isArray(args.skills)
+              ? args.skills.filter((s): s is string => typeof s === "string")
               : undefined,
-          capabilitiesSnapshot: args.capabilitiesSnapshot,
-          attachments: Array.isArray(args.attachments)
-            ? args.attachments.filter((a): a is string => typeof a === "string")
-            : undefined,
-          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-          model: typeof args.model === "string" ? args.model : undefined,
-          effort: typeof args.effort === "string" ? args.effort : undefined,
-          skills: Array.isArray(args.skills)
-            ? args.skills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          styleSkills: Array.isArray(args.styleSkills)
-            ? args.styleSkills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          skillSearchRoots: [
-            "host/skills",
-            "domains/game/skills/domain",
-            "domains/game/skills/styles",
-          ],
-          dryRun: args.dryRun === true,
-        });
+            styleSkills: Array.isArray(args.styleSkills)
+              ? args.styleSkills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            skillSearchRoots: [
+              "host/skills",
+              "domains/game/skills/domain",
+              "domains/game/skills/styles",
+            ],
+            dryRun: args.dryRun === true,
+          });
+        } catch (err) {
+          const failedRunId = platformShortId("director-fail");
+          if (gameDir && args.dryRun !== true) {
+            recordGameRoleProvenance(
+              gameDir,
+              defaultBrainGatePort.evaluateRoleDispatchGate({
+                projectId: String(args.projectId ?? "game-default"),
+                role: "director",
+                roleInstance: "game_designer",
+                action: "game_ideation(dispatch_director)",
+                roleEnabled: true,
+                readyExecutorIds: [],
+                usedPlatformRole: true,
+                outcome: "failed",
+                runId: failedRunId,
+              }).provenance,
+            );
+          }
+          if (err && typeof err === "object") {
+            (err as { failedRunId?: string }).failedRunId = failedRunId;
+          }
+          throw err;
+        }
+        if (gameDir && args.dryRun !== true) {
+          const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId: String(args.projectId ?? "game-default"),
+            role: "director",
+            roleInstance: "game_designer",
+            action: "game_ideation(dispatch_director)",
+            roleEnabled: true,
+            readyExecutorIds: [],
+            usedPlatformRole: true,
+            outcome: "succeeded",
+            executorId: directorResult.selectedExecutorId,
+            model: directorResult.effectiveModel,
+            runId: path.basename(directorResult.isolatedWorkDir),
+          });
+          recordGameRoleProvenance(gameDir, gateRes.provenance);
+        }
         const gate =
           directorMode === "ideation"
             ? defaultBrainGatePort.evaluateProposalGate({
@@ -712,7 +880,7 @@ export function createGameHandlers(options: GameServerOptions) {
     },
 
     godot_scaffold: async (args) => {
-      assertGameEnabled(bypassOpt());
+      ensureGameEnabled();
       const projectId = String(args.projectId ?? platformShortId("game"));
       const workspaceId = String(args.workspaceId ?? "main");
       const root = resolveGodotProjectRoot("godot_scaffold", projectId, workspaceId, args, true);
@@ -752,13 +920,21 @@ export function createGameHandlers(options: GameServerOptions) {
     },
 
     godot_author: async (args) => {
-      assertGameEnabled(bypassOpt());
+      ensureGameEnabled();
       const projectId = String(args.projectId ?? "");
       const workspaceId = String(args.workspaceId ?? "main");
       const root = resolveGodotProjectRoot("godot_author", projectId, workspaceId, args);
       const project = makeProjectRecord(projectId);
       const action = typeof args.action === "string" ? args.action : "patch";
       if (action === "author_batch") {
+        if (args.async === true && args.dryRun !== true) {
+          return enqueueAsyncGameRoleJob(
+            typeof args.role === "string" ? args.role : "game_script_coder",
+            projectId,
+            undefined,
+            async () => (await handlers.godot_author!({ ...args, async: false })).data,
+          );
+        }
         const rawTasks = Array.isArray(args.workerTasks) ? args.workerTasks : [];
         if (rawTasks.length === 0) {
           throw new Error("godot_author(action='author_batch') requires non-empty 'workerTasks'.");
@@ -810,6 +986,19 @@ export function createGameHandlers(options: GameServerOptions) {
             bypassDisabledCheck: bypassOpt(),
           });
         }
+        if (args.dryRun !== true) {
+          const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId,
+            role: "worker",
+            roleInstance: role,
+            action: "godot_author(author_batch)",
+            roleEnabled: true,
+            readyExecutorIds: [],
+            usedPlatformRole: true,
+            outcome: batch.ok ? "succeeded" : "failed",
+          });
+          recordGameRoleProvenance(root, gateRes.provenance);
+        }
         return { data: applied ? { ...batch, applied } : batch };
       }
       if (action !== "patch") {
@@ -847,11 +1036,45 @@ export function createGameHandlers(options: GameServerOptions) {
         payload: patchPayload,
         bypassDisabledCheck: bypassOpt(),
       });
-      return { data: res };
+      const workerState = resolveReadyGameRoleExecutors(
+        repoRoot,
+        "game_script_coder",
+        explicitCustomConfigPath,
+      );
+      const workerRunId =
+        typeof args.workerRunId === "string" && args.workerRunId.trim()
+          ? args.workerRunId.trim()
+          : undefined;
+      const patchGate = defaultBrainGatePort.evaluateRoleDispatchGate({
+        projectId,
+        role: "worker",
+        roleInstance: "game_script_coder",
+        action: "godot_author(patch)",
+        roleEnabled: workerState.enabled,
+        readyExecutorIds: workerState.readyExecutorIds,
+        usedPlatformRole: Boolean(workerRunId),
+        runId: workerRunId,
+        bypassReason:
+          typeof args.bypassRoleReason === "string"
+            ? args.bypassRoleReason
+            : typeof args.bypassReason === "string"
+              ? args.bypassReason
+              : undefined,
+        failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
+        verifyFailedRunId: makeGameFailedRunVerifier(projectId, root),
+      });
+      recordGameRoleProvenance(root, patchGate.provenance);
+      return {
+        data: {
+          ...res,
+          roleProvenance: patchGate.provenance,
+          ...(patchGate.advisory ? { roleDispatchAdvisory: patchGate.advisory } : {}),
+        },
+      };
     },
 
     godot_import_asset: async (args) => {
-      assertGameEnabled(bypassOpt());
+      ensureGameEnabled();
       const projectId = String(args.projectId ?? "");
       const workspaceId = String(args.workspaceId ?? "main");
       const root = resolveGodotProjectRoot("godot_import_asset", projectId, workspaceId, args);
@@ -900,6 +1123,14 @@ export function createGameHandlers(options: GameServerOptions) {
       const check = String(args.check ?? "workspace_lint");
 
       if (check === "visual_review") {
+        if (args.async === true && args.dryRun !== true) {
+          return enqueueAsyncGameRoleJob(
+            "game_playability_critic",
+            projectId || "game-default",
+            typeof args.executorId === "string" ? args.executorId : undefined,
+            async () => (await handlers.godot_verify!({ ...args, async: false })).data,
+          );
+        }
         let attachedPaths: string[] = [];
         let captureSha256Map: Record<string, string> = {};
         let resolvedRoot: string | undefined;
@@ -996,28 +1227,53 @@ export function createGameHandlers(options: GameServerOptions) {
             )}\n`,
           };
         }
-        const reviewResult = await defaultVisualReviewerRolePort.review({
-          repoRoot,
-          dataRoot,
-          evidence,
-          ...(Object.keys(gameContextFiles).length > 0 ? { contextFiles: gameContextFiles } : {}),
-          brief: mergedBrief || undefined,
-          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-          model: typeof args.model === "string" ? args.model : undefined,
-          effort: typeof args.effort === "string" ? args.effort : undefined,
-          skills: Array.isArray(args.skills)
-            ? args.skills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          styleSkills: Array.isArray(args.styleSkills)
-            ? args.styleSkills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          skillSearchRoots: [
-            "host/skills",
-            "domains/game/skills/domain",
-            "domains/game/skills/styles",
-          ],
-          dryRun: args.dryRun === true,
-        });
+        let reviewResult: Awaited<ReturnType<typeof defaultVisualReviewerRolePort.review>>;
+        try {
+          reviewResult = await defaultVisualReviewerRolePort.review({
+            repoRoot,
+            dataRoot,
+            evidence,
+            ...(Object.keys(gameContextFiles).length > 0 ? { contextFiles: gameContextFiles } : {}),
+            brief: mergedBrief || undefined,
+            executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+            model: typeof args.model === "string" ? args.model : undefined,
+            effort: typeof args.effort === "string" ? args.effort : undefined,
+            skills: Array.isArray(args.skills)
+              ? args.skills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            styleSkills: Array.isArray(args.styleSkills)
+              ? args.styleSkills.filter((s): s is string => typeof s === "string")
+              : undefined,
+            skillSearchRoots: [
+              "host/skills",
+              "domains/game/skills/domain",
+              "domains/game/skills/styles",
+            ],
+            dryRun: args.dryRun === true,
+          });
+        } catch (err) {
+          const failedRunId = platformShortId("review-fail");
+          if (resolvedRoot && args.dryRun !== true) {
+            recordGameRoleProvenance(
+              resolvedRoot,
+              defaultBrainGatePort.evaluateRoleDispatchGate({
+                projectId: projectId || "game-default",
+                role: "visual_reviewer",
+                roleInstance: "game_playability_critic",
+                action: "godot_verify(visual_review)",
+                roleEnabled: true,
+                readyExecutorIds: [],
+                usedPlatformRole: true,
+                outcome: "failed",
+                runId: failedRunId,
+              }).provenance,
+            );
+          }
+          if (err && typeof err === "object") {
+            (err as { failedRunId?: string }).failedRunId = failedRunId;
+          }
+          throw err;
+        }
         if (resolvedRoot && reviewResult.report && args.dryRun !== true) {
           recordGameVisualReview(resolvedRoot, {
             reviewId: reviewResult.report.reviewId,
@@ -1030,6 +1286,20 @@ export function createGameHandlers(options: GameServerOptions) {
             blockingCount: reviewResult.report.issues.filter((i) => i.severity === "blocking")
               .length,
           });
+          const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId: projectId || "game-default",
+            role: "visual_reviewer",
+            roleInstance: "game_playability_critic",
+            action: "godot_verify(visual_review)",
+            roleEnabled: true,
+            readyExecutorIds: [],
+            usedPlatformRole: true,
+            outcome: reviewResult.report ? "succeeded" : "failed",
+            executorId: reviewResult.selectedExecutorId,
+            model: reviewResult.effectiveModel,
+            runId: reviewResult.report.reviewId,
+          });
+          recordGameRoleProvenance(resolvedRoot, gateRes.provenance);
         }
         return { data: { ...reviewResult, captureSha256Map } };
       }
@@ -1066,10 +1336,30 @@ export function createGameHandlers(options: GameServerOptions) {
           gameScorecard: submission.gameScorecard,
           blockingCount: issues.filter((issue) => issue.severity === "blocking").length,
         });
+        const reviewerState = resolveReadyGameRoleExecutors(
+          repoRoot,
+          "visual_reviewer",
+          explicitCustomConfigPath,
+        );
+        const reviewGate = defaultBrainGatePort.evaluateRoleDispatchGate({
+          projectId,
+          role: "visual_reviewer",
+          roleInstance: "game_playability_critic",
+          action: "godot_verify(submit_review)",
+          roleEnabled: reviewerState.enabled,
+          readyExecutorIds: reviewerState.readyExecutorIds,
+          usedPlatformRole: false,
+          bypassReason: effectiveBypassReason,
+          failedRunId,
+          verifyFailedRunId: makeGameFailedRunVerifier(projectId, root),
+        });
+        recordGameRoleProvenance(root, reviewGate.provenance);
         return {
           data: {
             recorded: true,
             downgradedForScoreFloor,
+            roleProvenance: reviewGate.provenance,
+            ...(reviewGate.advisory ? { roleDispatchAdvisory: reviewGate.advisory } : {}),
             review: {
               ...review,
               issues,
@@ -1079,6 +1369,47 @@ export function createGameHandlers(options: GameServerOptions) {
             },
           },
         };
+      }
+      if (check === "role_job_list") {
+        return {
+          data: {
+            check,
+            jobs: roleJobManager
+              .listJobs({
+                domain: "game",
+                projectId: projectId || undefined,
+                batchId: typeof args.batchId === "string" ? args.batchId : undefined,
+              })
+              .map(summarizeAsyncRoleJob),
+          },
+        };
+      }
+      if (check === "role_job_status") {
+        const jobId = String(args.jobId ?? "");
+        const job = roleJobManager.getJob(jobId);
+        if (job?.domain !== "game") throw new Error(`Unknown game role job '${jobId}'.`);
+        return { data: { check, job } };
+      }
+      if (check === "role_job_wait") {
+        const jobId = typeof args.jobId === "string" ? args.jobId : "";
+        const batchId = typeof args.batchId === "string" ? args.batchId : "";
+        const ids = jobId
+          ? [jobId]
+          : batchId
+            ? roleJobManager.listJobs({ domain: "game", batchId }).map((j) => j.jobId)
+            : [];
+        if (ids.length === 0) throw new Error("role_job_wait requires jobId or batchId.");
+        const timeoutMs =
+          typeof args.timeoutMs === "number" ? Math.min(args.timeoutMs, 120_000) : 60_000;
+        return { data: { check, ...(await roleJobManager.waitForJobs(ids, timeoutMs)) } };
+      }
+      if (check === "role_job_cancel") {
+        const jobId = String(args.jobId ?? "");
+        const existing = roleJobManager.getJob(jobId);
+        if (existing?.domain !== "game") {
+          throw new Error(`Unknown game role job '${jobId}'.`);
+        }
+        return { data: { check, job: roleJobManager.cancelJob(jobId) } };
       }
       const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
       if (check === "workspace_lint") {
@@ -1135,7 +1466,7 @@ export function createGameHandlers(options: GameServerOptions) {
         return { data: { check, ...res } };
       }
 
-      assertGameEnabled(bypassOpt());
+      ensureGameEnabled();
       if (check === "export_readiness") {
         return {
           data: {
@@ -1230,7 +1561,7 @@ export function createGameHandlers(options: GameServerOptions) {
       const project = makeProjectRecord(projectId);
 
       if (action === "export_preset_upsert") {
-        assertGameEnabled(bypassOpt());
+        ensureGameEnabled();
         const preset = {
           name: String(args.preset ?? args.name ?? ""),
           platform: String(args.platform ?? "Windows Desktop"),
@@ -1253,7 +1584,7 @@ export function createGameHandlers(options: GameServerOptions) {
         };
       }
       if (action === "export_release" || action === "export_debug") {
-        assertGameEnabled(bypassOpt());
+        ensureGameEnabled();
         return {
           data: await exportGameProject({
             projectRoot: root,
@@ -1358,8 +1689,7 @@ export function createGameHandlers(options: GameServerOptions) {
 const GAME_TOOL_DEFINITIONS = [
   {
     name: "game_env",
-    description:
-      "Inspect Godot and resource cards, list/switch role models, or configure game plugins.",
+    description: "Godot env, resource cards, model switch, config.",
     inputSchema: z.object({
       action: z
         .enum([
@@ -1396,7 +1726,7 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "game_skills",
-    description: "List, match on-demand style skills, or read Godot 4 SKILL.md and references.",
+    description: "List/read Godot skills.",
     inputSchema: z.object({
       action: z.enum(["list", "read"]).default("list"),
       skillId: z.string().optional(),
@@ -1407,10 +1737,13 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "game_ideation",
-    description:
-      "Save/list/select game proposal bundles (with richness audit) or dispatch Director.",
+    description: "Game proposals or dispatch Director.",
     inputSchema: z.object({
       action: z.enum(["save", "get", "list", "select", "dispatch_director"]).default("list"),
+      async: z.boolean().optional(),
+      directorRunId: z.string().optional(),
+      bypassRoleReason: z.string().optional(),
+      failedRunId: z.string().optional(),
       projectId: z.string().optional(),
       bundleId: z.string().optional(),
       title: z.string().optional(),
@@ -1436,8 +1769,7 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "game_prompt",
-    description:
-      "Expand, evaluate, gate, compile, save, or list GamePromptSpec + game-design-manifest.json.",
+    description: "GamePromptSpec + design manifest.",
     inputSchema: z.object({
       action: z
         .enum(["evaluate", "gate", "compile", "expand_contract", "save", "get", "list"])
@@ -1455,8 +1787,7 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "godot_scaffold",
-    description:
-      "Non-destructively scaffold a Godot 4 config_version=5 project in user projectDir.",
+    description: "Scaffold Godot 4 project.",
     inputSchema: z.object({
       projectId: z.string().optional(),
       projectDir: z.string().optional(),
@@ -1474,10 +1805,13 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "godot_author",
-    description:
-      "Apply sandbox-checked godot_project_patch with lint rollback, or run author_batch game workers.",
+    description: "Patch Godot project or run author_batch workers.",
     inputSchema: z.object({
       action: z.enum(["patch", "author_batch"]).optional(),
+      async: z.boolean().optional(),
+      workerRunId: z.string().optional(),
+      bypassRoleReason: z.string().optional(),
+      failedRunId: z.string().optional(),
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
       workspaceId: z.string().optional(),
@@ -1508,8 +1842,7 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "godot_import_asset",
-    description:
-      "Import verified single/multi assets or handoff.v1 bundles with SHA-256 lineage & dedup.",
+    description: "Import assets or handoff.v1 bundles.",
     inputSchema: z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
@@ -1526,8 +1859,7 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "godot_verify",
-    description:
-      "Verify Godot workspaces, capture visuals, submit reviews, approve slices, or inspect jobs.",
+    description: "Verify Godot, capture, review, or poll jobs.",
     inputSchema: z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),
@@ -1546,8 +1878,15 @@ const GAME_TOOL_DEFINITIONS = [
           "list_jobs",
           "job_status",
           "cancel_job",
+          "role_job_list",
+          "role_job_status",
+          "role_job_wait",
+          "role_job_cancel",
         ])
         .default("workspace_lint"),
+      async: z.boolean().optional(),
+      batchId: z.string().optional(),
+      timeoutMs: z.number().int().positive().max(120_000).optional(),
       testScript: z.string().optional(),
       testScripts: z.array(z.string()).optional(),
       scenes: z.array(z.string()).optional(),
@@ -1561,7 +1900,7 @@ const GAME_TOOL_DEFINITIONS = [
       verdict: z
         .enum(["approved", "rejected", ...PlatformVisualReviewVerdictSchema.options])
         .optional(),
-      review: GameReviewSubmissionSchema.optional(),
+      review: z.record(z.string(), z.unknown()).optional(),
       summary: GAME_REVIEW_FIELDS.summary,
       gameScorecard: GAME_REVIEW_FIELDS.gameScorecard,
       issues: GAME_REVIEW_FIELDS.issues,
@@ -1594,8 +1933,7 @@ const GAME_TOOL_DEFINITIONS = [
   },
   {
     name: "godot_export",
-    description:
-      "Upsert export presets, export release/debug builds, build/show SHA-256 report, or cleanup.",
+    description: "Export presets, builds, reports, cleanup.",
     inputSchema: z.object({
       projectId: z.string().min(1),
       projectDir: z.string().optional(),

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 
 export function platformShortId(prefix: string): string {
   return `${prefix}_${randomBytes(6).toString("hex")}`;
@@ -39,4 +40,47 @@ export function canonicalPlatformJson(value: unknown): string {
 
 export function sha256CanonicalJson(value: unknown): string {
   return sha256Buffer(canonicalPlatformJson(value));
+}
+
+export function computeDirectoryHash(
+  rootDir: string,
+  ignorePrefixes: string[] = [".cache", "renders", "qc", "reports", ".tmp"],
+): string {
+  if (!fs.existsSync(rootDir)) {
+    return sha256Buffer("");
+  }
+  const files: string[] = [];
+  const walk = (dir: string, relBase: string) => {
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+      if (ignorePrefixes.some((prefix) => rel === prefix || rel.startsWith(`${prefix}/`))) {
+        continue;
+      }
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        throw new Error(`Symlink not permitted inside project tree: ${rel}`);
+      }
+      if (entry.isDirectory()) {
+        walk(full, rel);
+      } else if (entry.isFile()) {
+        files.push(rel);
+      }
+    }
+  };
+  walk(rootDir, "");
+  const hash = createHash("sha256");
+  for (const rel of files) {
+    const full = path.join(rootDir, rel);
+    const buf = fs.readFileSync(full);
+    hash.update(rel);
+    hash.update("\0");
+    hash.update(String(buf.byteLength));
+    hash.update("\0");
+    hash.update(buf);
+    hash.update("\0");
+  }
+  return hash.digest("hex");
 }

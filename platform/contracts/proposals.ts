@@ -27,7 +27,7 @@ export const PlanDraftTaskSchema = z.object({
   title: z.string().trim().min(1).max(160),
   capability: z.string().trim().min(1).max(120),
   objective: z.string().trim().min(1).max(1200),
-  workspaceKind: z.enum(["video", "modeling", "game"]).optional(),
+  workspaceKind: z.enum(["image", "video", "modeling", "game"]).optional(),
   dependsOn: z.array(z.string().trim().min(1).max(64)).max(24).default([]),
   skills: z.array(z.string().trim().min(1).max(64)).max(6).default([]),
   highMotionRisk: z.boolean().default(false),
@@ -93,9 +93,9 @@ export const PlanDraftSchema = z.object({
   title: z.string().trim().min(1).max(160),
   goal: z.string().trim().min(1).max(2400),
   domains: z
-    .array(z.enum(["video", "modeling", "game"]))
+    .array(z.enum(["image", "video", "modeling", "game"]))
     .min(1)
-    .max(3),
+    .max(4),
   sharedFoundation: z.array(z.string().trim().min(1).max(240)).max(16).default([]),
   styleFidelityChecks: z.array(z.string().trim().min(1).max(240)).max(12).default([]),
   reviewGates: z.array(z.string().trim().min(1).max(240)).max(12).default([]),
@@ -348,10 +348,6 @@ export function registerProposalRichnessAuditor(
   auditor: ProposalRichnessAuditor,
 ): void {
   domainRichnessAuditors.set(domain, auditor);
-}
-
-export function resetProposalRichnessAuditors(): void {
-  domainRichnessAuditors.clear();
 }
 
 /**

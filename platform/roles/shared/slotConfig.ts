@@ -3,12 +3,8 @@ import { z } from "zod";
 import { resolveLocalPluginOverridePath } from "../../config/registryCore.js";
 import {
   loadRootPluginRegistry,
-  type PluginSaveTarget,
   prefersTopLevelRoles,
-  resolveRegistryRoleBinding,
   resolveRootPluginConfigPath,
-  saveRootPluginRegistry,
-  setRegistryRoleBinding,
 } from "../../config/registryKernel.js";
 import { ResourceDisabledError } from "../../config/runtimeContext.js";
 import {
@@ -1260,56 +1256,6 @@ export function buildRoleExecutionRoster(options: {
     userPromptHint:
       "当前内置三角色默认沿用上次使用选择（不按平台比重重选）：Director / Visual Reviewer 沿用各自 lastUsed，Worker 默认使用单一算力并按任务并发弹性扩展，单并发不可用时自动按已启用备选降级（若显式配置了 allocationSet 则按分配集执行）；如需本次切换任意角色适配器、模型、思考强度或并发数，请直接指定。",
   };
-}
-
-/**
- * Records the last-used selection on a built-in role interface (`director`, `visual_reviewer`,
- * or `workers` allocationSet) so subsequent sessions default to it without priority weights.
- */
-export function recordRoleLastUsed(options: {
-  repoRoot: string;
-  configPath?: string;
-  target?: PluginSaveTarget;
-  role: "director" | "visual_reviewer" | "workers";
-  selection?: RoleAdapterSelection;
-  workerSelection?: WorkerLastUsedSelection;
-}): string {
-  const loaded = loadRootPluginRegistry(options.repoRoot, {
-    configPath: options.configPath,
-    hydrateContext: false,
-  });
-  const config = structuredClone(loaded.config);
-  const now = new Date().toISOString();
-  if (options.role === "workers" && options.workerSelection) {
-    const parsed = WorkerLastUsedSelectionSchema.parse({
-      ...options.workerSelection,
-      ...(options.workerSelection.allocationSet?.length
-        ? { concurrency: options.workerSelection.allocationSet.length }
-        : {}),
-      updatedAt: options.workerSelection.updatedAt ?? now,
-    });
-    if (config.roles?.workers) {
-      config.roles.workers.lastUsed = parsed;
-    }
-  } else if (options.role !== "workers" && options.selection) {
-    const parsed = RoleAdapterSelectionSchema.parse({
-      ...options.selection,
-      updatedAt: options.selection.updatedAt ?? now,
-    });
-    const binding = resolveRegistryRoleBinding(config, options.role);
-    if (binding) {
-      setRegistryRoleBinding(config, options.role, {
-        ...binding,
-        primary: parsed.adapterId,
-        primaryCandidateId: parsed.candidateId ?? parsed.adapterId,
-        lastUsed: parsed,
-      });
-    }
-  }
-  const saved = saveRootPluginRegistry(options.repoRoot, loaded.configPath, config, {
-    target: options.target ?? "local",
-  });
-  return saved.effectiveWritePath;
 }
 
 export function assertExpertSlotEnabled(

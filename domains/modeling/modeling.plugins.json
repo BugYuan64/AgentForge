@@ -32,10 +32,13 @@
           "sculta-3d",
           "sculta-mcp"
         ],
+        "probeArgs": [
+          "--version"
+        ],
         "env": {},
         "timeoutSec": 180,
         "licenseNote": "GPL-3.0-or-later (invoked strictly as external companion MCP/CLI process)",
-        "notes": "Internalized parametric 3D modeling MCP inside domains/modeling; no global Agent MCP config required."
+        "notes": "External process-isolated parametric 3D modeling MCP inside domains/modeling; no global Agent MCP config required."
       }
     ]
   },

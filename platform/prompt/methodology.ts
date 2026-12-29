@@ -22,6 +22,7 @@ import {
   PromptSpecInputSchema,
   type ShotPromptSpec,
   type VideoPromptSpec,
+  type WorkflowTier,
 } from "../contracts/prompt.js";
 import { hasAntiLeakageClause, lintPromptSpec } from "./linter.js";
 
@@ -79,10 +80,77 @@ export interface EnrichmentEvaluationOptions {
   allowCodeOnlyExemption?: boolean;
 }
 
+export interface WorkflowTierDecision {
+  tier: "fast" | "full";
+  reason:
+    | "explicit_user_override"
+    | "lightweight_direct_refine"
+    | "needs_ideation_or_refinement"
+    | "complex_scope";
+  skipPhase1ProposalGate: boolean;
+  relaxHeavySchemaFields: boolean;
+}
+
+export function evaluateWorkflowTier(input: {
+  domain: "image" | "video" | "modeling" | "game";
+  requestedTier?: WorkflowTier;
+  entryAssessment: PromptEntryAssessment;
+  targetDurationSec?: number;
+  shotCount?: number;
+  seriesPageCount?: number;
+  purposeMode?: string;
+  targetFileCount?: number;
+}): WorkflowTierDecision {
+  if (input.requestedTier === "fast") {
+    return {
+      tier: "fast",
+      reason: "explicit_user_override",
+      skipPhase1ProposalGate: true,
+      relaxHeavySchemaFields: true,
+    };
+  }
+  if (input.requestedTier === "full") {
+    return {
+      tier: "full",
+      reason: "explicit_user_override",
+      skipPhase1ProposalGate: false,
+      relaxHeavySchemaFields: false,
+    };
+  }
+  if (input.entryAssessment.recommendedMode !== "direct_refine") {
+    return {
+      tier: "full",
+      reason: "needs_ideation_or_refinement",
+      skipPhase1ProposalGate: false,
+      relaxHeavySchemaFields: false,
+    };
+  }
+  let isLight = false;
+  if (input.domain === "image") {
+    isLight = (input.seriesPageCount ?? 1) <= 1;
+  } else if (input.domain === "video") {
+    isLight =
+      input.targetDurationSec !== undefined &&
+      input.targetDurationSec <= 15 &&
+      (input.shotCount ?? 1) <= 3;
+  } else if (input.domain === "modeling") {
+    isLight = input.purposeMode === "cad_precision" || input.purposeMode === "hero_prop_asset";
+  } else if (input.domain === "game") {
+    isLight = input.targetFileCount !== undefined && input.targetFileCount <= 2;
+  }
+  return {
+    tier: isLight ? "fast" : "full",
+    reason: isLight ? "lightweight_direct_refine" : "complex_scope",
+    skipPhase1ProposalGate: isLight,
+    relaxHeavySchemaFields: isLight,
+  };
+}
+
 export interface MetaPromptExpansionContract {
   neutralBaseline: boolean;
   entryMode: "ideation_then_refine" | "direct_refine";
   entryAssessment: PromptEntryAssessment;
+  workflowTier?: WorkflowTierDecision;
   recommendedIdeationMode: PromptEntryAssessment["recommendedMode"];
   proposalCountRange: [3, 4] | [3, 6];
   preservedUserConstraints: string[];
@@ -2033,6 +2101,12 @@ export function buildMetaPromptExpansionContract(
   const userStyleNotes = nonEmpty(parsedBrief.userStyleNotes);
   const entryAssessment = assessPromptEntryClarity(parsedBrief);
   const entryMode = entryAssessment.effectiveEntryMode;
+  const workflowTier = evaluateWorkflowTier({
+    domain: parsedBrief.targetDomain,
+    entryAssessment,
+    targetDurationSec: parsedBrief.totalDurationSec,
+    shotCount: parsedBrief.sceneCountHint,
+  });
   const isMedia = parsedBrief.targetDomain === "video" || parsedBrief.targetDomain === "image";
   const proposalCountRange: [3, 4] | [3, 6] = isMedia ? [3, 4] : [3, 6];
   const { systemChecklist, requiredShotFields } = buildDomainExpansionChecklist(
@@ -2079,6 +2153,7 @@ export function buildMetaPromptExpansionContract(
     neutralBaseline: true,
     entryMode,
     entryAssessment,
+    workflowTier,
     recommendedIdeationMode: entryAssessment.recommendedMode,
     proposalCountRange,
     preservedUserConstraints: entryAssessment.preservedUserConstraints,

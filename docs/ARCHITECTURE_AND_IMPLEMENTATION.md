@@ -1,6 +1,6 @@
 # AgentForge / VideoCreator 核心架构与系统实现规范
 
-> 本文档为 **AgentForge（VideoCreator）** 项目的**核心架构权威规范**，完整定义系统的分层依赖边界（7 个 NPM Workspaces）、入口接入拓扑（7 个 MCP Server / 60 工具注册 [59 唯一名] / 13 资源 / 统一 `vc` 路由与 5 套 0-Token CLI）、**统一四角色闭环微内核与三要素动态特化模型**、**单层 Layer-1 执行器池（`executors`）与双层 Layer-2 统一资源池（`resources[]`：2A + 2B）的正式分离**、三层技能体系（磁盘 **65** 个内置 `SKILL.md`，v5 注册表已索引 65/65）、控制面与数据一致性机制、四大独立创作域闭环实现（`image` / `video` / `modeling` / `game`）、四域统一评分卡与交付门禁状态机、标准架构扩展规范以及**已完成的架构收尾与技术债**。
+> 本文档为 **AgentForge（VideoCreator）** 项目的**核心架构权威规范**，完整定义系统的分层依赖边界（7 个 NPM Workspaces）、入口接入拓扑（7 个 MCP Server / 60 工具注册 [59 唯一名] / 18 资源 / 统一 `vc` 路由与 5 套 0-Token CLI）、**统一四角色闭环微内核与三要素动态特化模型**、**单层 Layer-1 执行器池（`executors`）与双层 Layer-2 统一资源池（`resources[]`：2A + 2B）的正式分离**、三层技能体系（磁盘 **65** 个内置 `SKILL.md`，v5 注册表已索引 65/65）、控制面与数据一致性机制、四大独立创作域闭环实现（`image` / `video` / `modeling` / `game`）、四域统一评分卡与交付门禁状态机、标准架构扩展规范以及**已完成的架构收尾与技术债**。
 >
 > **技术栈基线**：Node.js `>= 22.0.0`（内置 `node:sqlite`）、TypeScript 5.9、Biome 2.6、Vitest 5.1、MCP SDK 1.32、Zod 3.25、Remotion 4.0.549、React 19、Three.js 0.187、Playwright-core 1.66。
 
@@ -34,9 +34,9 @@
 flowchart TB
     Brain["External AI Brain (Antigravity / Claude Code / Codex / Cursor)"]
 
-    subgraph Entry["接入与路由层 (7 MCP Servers · 60 工具注册 · 13 Resources · 统一 vc + 5 CLIs)"]
+    subgraph Entry["接入与路由层 (7 MCP Servers · 60 工具注册 · 18 Resources · 统一 vc + 5 CLIs)"]
         GW["gateway/ · @agentforge/gateway<br/>极薄 4 工具 MCP 路由 (~560 tok · 10min TTL · inFlight 防强杀)"]
-        CTRL["adapters/controlMcp.ts<br/>跨领域控制面 MCP (8 工具 / 3 资源)"]
+        CTRL["adapters/controlMcp.ts<br/>跨领域控制面 MCP (8 工具 / 4 资源)"]
         DCLI["统一 vc 路由 + 5 套 0-Token CLI (Zod 同源校验)<br/>vc:image / vc:video / vc:modeling / vc:game / vc:control"]
     end
 
@@ -52,10 +52,10 @@ flowchart TB
     end
 
     subgraph Domains["四大独立创作域 (相互零源码依赖)"]
-        IMG["domains/image/ (@agentforge/image)<br/>Image MCP (8 工具 / 2 资源) · 11 Skills<br/>imageWorkers · imageEdit(含视差分层) · 5 轴 imageScorecard"]
-        VID["domains/video/ (@agentforge/video)<br/>Video MCP (15 工具 / 4 资源) · 24 Skills<br/>Procedural Theater 3.0 (0% 2.5D) · Diffusion · videoWorkers · 7 轴 aestheticScorecard"]
-        MOD["domains/modeling/ (@agentforge/modeling)<br/>Modeling MCP (11 工具 / 2 资源) · 15 Skills<br/>Blender 5.3 · Sculta(进程隔离) · blenderWorker/scultaWorker · 6 轴 modelingScorecard"]
-        GAME["domains/game/ (@agentforge/game)<br/>Game MCP (10 工具 / 2 资源) · 8 Skills<br/>Godot 4.x · gameWorkers · 双轨验证 · 5 轴 gameScorecard"]
+        IMG["domains/image/ (@agentforge/image)<br/>Image MCP (8 工具 / 3 资源) · 11 Skills<br/>imageWorkers · imageEdit(含视差分层) · 5 轴 imageScorecard"]
+        VID["domains/video/ (@agentforge/video)<br/>Video MCP (15 工具 / 5 资源) · 24 Skills<br/>Procedural Theater 3.0 (0% 2.5D) · Diffusion · videoWorkers · 7 轴 aestheticScorecard"]
+        MOD["domains/modeling/ (@agentforge/modeling)<br/>Modeling MCP (11 工具 / 3 资源) · 15 Skills<br/>Blender 5.3 · Sculta(进程隔离) · blenderWorker/scultaWorker · 6 轴 modelingScorecard"]
+        GAME["domains/game/ (@agentforge/game)<br/>Game MCP (10 工具 / 3 资源) · 8 Skills<br/>Godot 4.x · gameWorkers · 双轨验证 · 5 轴 gameScorecard"]
     end
 
     Brain --> GW
@@ -112,7 +112,7 @@ Platform 将创意生产中的所有智能体活动抽象为 **4 个职责正交
 
 | 角色端口 | 核心源码 | 并发约束 | 核心职责与安全边界 |
 | --- | --- | --- | --- |
-| **`BrainGatePort`** | [platform/roles/brain/gatePort.ts](../platform/roles/brain/gatePort.ts) | 外部主脑驱动 | 统一裁决 4 类治理门禁：Phase 1 提案选稿确认（`evaluateProposalGate`）、双创作模式停审门禁（`evaluateCreationMode`）、Option B 资源启用审批（`evaluateEnableApproval`）与最终成品验收（`evaluateDeliverableAcceptance`） |
+| **`BrainGatePort`** | [platform/roles/brain/gatePort.ts](../platform/roles/brain/gatePort.ts) | 外部主脑驱动 | 统一裁决 6 类治理方法：Phase 1 提案选稿确认（`evaluateProposalGate`）、双创作模式停审门禁（`evaluateCreationMode`）、Option B 资源启用审批（`evaluateEnableApproval`）、最终成品验收（`evaluateDeliverableAcceptance`）、平台角色绕过软门禁（`evaluateRoleDispatchGate`）与溯源汇总（`summarizeRoleProvenance`） |
 | **`DirectorRolePort`** | [platform/roles/director/dispatcher.ts](../platform/roles/director/dispatcher.ts) + [profileRegistry.ts](../platform/roles/director/profileRegistry.ts) | `maxConcurrency: 1`（`singleInstanceLock.ts` 串行互斥） | Zero-MCP 单实例策划/细化/规划/分镜，经 `DomainDirectorProfile` 路由域级实例、产出规范化、结构化硬校验与有界自修；输出 `proposals.json` / `refined-spec.json` / `plan-draft.json` / `storyboard.json` |
 | **`WorkerPoolRolePort`** | [platform/roles/worker/poolDispatcher.ts](../platform/roles/worker/poolDispatcher.ts) + [slotRegistry.ts](../platform/roles/worker/slotRegistry.ts) | 按实例动态并发（1 ~ N，由 `lastUsed.allocationSet` 分配槽位） | Zero-MCP 并行生产池；彻底取消全局静态 `roles.workers.slots` 硬编码，由各域动态注册实例槽位并通过薄适配器传入 `contextFiles`、`designatedSkills`、`toolDriverIds`、`RoleTaskValidator` |
 | **`VisualReviewerRolePort`** | [platform/roles/visual-reviewer/dispatcher.ts](../platform/roles/visual-reviewer/dispatcher.ts) + [profileRegistry.ts](../platform/roles/visual-reviewer/profileRegistry.ts) | `maxConcurrency: 1`（多模态硬门禁 + 异构模型家族提示） | Zero-MCP 独立多模态审片；通过 `DomainReviewProfile` 挂载域级上下文与 `REF_*`/`CAND_*` 视觉证据，强校验各域结构化评分卡、执行 `< 6/10` 阻断降级；非多模态执行器（`deterministic-local`）严禁签发 `approve` |
@@ -148,11 +148,11 @@ flowchart LR
 
 ### 3.3 四角色 × 四域动态实例与统一评分卡全景矩阵
 
-| 域 | Director 实例（5 个） | Worker 实例（8 个，薄适配器 + 硬校验器） | Visual Reviewer 实例（5 个） | 结构化评分卡（任一轴 `< 6/10` 阻断 `approve`） |
+| 域 | Director 实例（5 个） | Worker 实例（9 个，薄适配器 + 硬校验器） | Visual Reviewer 实例（7 个） | 结构化评分卡（任一轴 `< 6/10` 阻断 `approve`） |
 | --- | --- | --- | --- | --- |
-| **Video** | `video_story_ideator`（ideation）<br/>`video_storyboard_architect`（refine / plan / storyboard） | `video_world_architect`（并发 1 → `shots/_shared/<world>.tsx`）<br/>`video_shot_coder`（并行 → `shots/<id>.tsx`，0% 2.5D + 工艺密度 + AST + `tsc`）<br/>`video_template_filler`（`props-patch.json`） | `video_story_critic`（code_motion）<br/>`video_diffusion_critic`（diffusion） | **7 轴 `aestheticScorecard`**<br/>`openingHook` · `compositionDepth` · `identityCohesion` · `motionBeatEnergy` · `typographyIntegration` · `lightingFinish` · **`narrativeArc`** |
+| **Video** | `video_story_ideator`（ideation）<br/>`video_storyboard_architect`（refine / plan / storyboard） | `video_world_architect`（并发 1 → `shots/_shared/<world>.tsx`）<br/>`video_shot_coder`（并行 → `shots/<id>.tsx`，0% 2.5D + 工艺密度 + AST + `tsc`）<br/>`video_template_filler`（`props-patch.json`） | `video_story_critic`（code_motion）<br/>`video_diffusion_critic`（diffusion）<br/>`video_clip_critic` / `video_keyframe_critic` | **7 轴 `aestheticScorecard`**<br/>`openingHook` · `compositionDepth` · `identityCohesion` · `motionBeatEnergy` · `typographyIntegration` · `lightingFinish` · **`narrativeArc`** |
 | **Image** | `image_art_director` | `image_template_coder`（自包含 HTML/CSS/SVG → `output/template.html`，禁止外网 `<script>`/`<link>`） | `image_critic` | **5 轴 `imageScorecard`**<br/>`framingAspect` · `typographyAccuracy` · `materialLighting` · `seriesContinuity` · `cutoutCleanliness` |
-| **Modeling** | `modeling_lead` | `blender_scene_coder`（`output/scene.py`，Blender 5.3 AST + 可选 640×360 冒烟帧自修）<br/>`modeling_sculta_coder`（`output/<model>.sculta`，Sculta 静态语法与防注入校验） | `modeling_lookdev_critic` | **6 轴 `modelingScorecard`**<br/>`geometryCraft` · `referenceFidelity` · `opticalSharpness` · `materialLighting` · `groundingCleanEdges` · `deliveryParity` |
+| **Modeling** | `modeling_lead` | `blender_scene_coder`（`output/scene.py`，Blender 5.3 AST + 可选 640×360 冒烟帧自修）<br/>`modeling_sculta_coder`（`output/<model>.sculta`，Sculta 静态语法与防注入校验）<br/>`modeling_html_showcase_coder`（离线 WebGL2 HTML 展示） | `modeling_lookdev_critic` | **6 轴 `modelingScorecard`**<br/>`geometryCraft` · `referenceFidelity` · `opticalSharpness` · `materialLighting` · `groundingCleanEdges` · `deliveryParity` |
 | **Game** | `game_designer` | `game_script_coder`（`game-gdscript-logic` + `game-godot-4`，GDScript 2.0 沙箱校验）<br/>`game_scene_coder`（`game-scene-shader` + `game-godot-4`，TSCN/Shader 沙箱校验） | `game_playability_critic` | **5 轴 `gameScorecard`**<br/>`figureGroundReadability` · `hudSafeZones` · `hitboxAlignment` · `stateClarity` · `visualCohesion` |
 
 > **评分卡数值强校验铁律**：四域 `normalize*Scorecard` 均拒绝 `null`、`""`、`false`、`NaN` 等伪数值静默转为 `0`，缺轴或类型非法直接触发 `roleKernel.ts` 有界自修；评分合法但任意一轴 `< 6/10` 时，`evaluateDomainVerdict` 自动将 `"approve"` 降级为 `"revise"`、注入 `blocking` 缺陷并回写 `affectedTargetIds`。
@@ -194,7 +194,7 @@ flowchart LR
 
 ### 4.2 Layer-2A 工具驱动与 Layer-2B 能力提供者
 
-- **Layer-2A `ToolDriverPlugin`（15 个完整 5 要素适配驱动）**：`ffmpeg`、`ffprobe`、`chromium`、`blender-3d`、`sculta-mcp`、`godot`、`godot-export-templates`、`manim`、`edge-tts`、`kokoro-local`、`openai-tts`、`asr-whisper`（默认禁用）、`imagemagick`（默认禁用）、`sox`（默认禁用）、`matte-cutout`（默认禁用），全部实现 `probe`、`invoke`、`verifyArtifact`、`getCompatProfile`、`workerSkillRefs`。3 个尚未适配的 L0 空壳（`playwright-mcp`、`yt-dlp`、`python-audio`）保持移出默认池，若被手动添加则诚实上报 `status: "unimplemented_slot"` / `"blocked"`。
+- **Layer-2A `ToolDriverPlugin`（15 个完整 5 要素适配驱动）**：`ffmpeg`（on）、`ffprobe`（on）、`chromium`（on）、`edge-tts`（on），以及 **11 个默认禁用（`enabled: false`）驱动**：`blender-3d`、`sculta-mcp`、`godot`、`godot-export-templates`、`manim`、`kokoro-local`、`openai-tts`、`asr-whisper`、`imagemagick`、`sox`、`matte-cutout`。全部实现 `probe`、`invoke`、`verifyArtifact`、`getCompatProfile`、`workerSkillRefs`。3 个尚未适配的 L0 空壳（`playwright-mcp`、`yt-dlp`、`python-audio`）保持移出默认池，若被手动添加则诚实上报 `status: "unimplemented_slot"` / `"blocked"`。
 - **Layer-2B `CapabilityProviderPlugin`（五大能力注册表）**：`ImageProviderRegistry`、`VideoGenProviderRegistry`、`TtsProviderRegistry`、`ModelingProviderRegistry`、`GameEngineRegistry`，对称投影真实 `requiredTools` 与 `enabled` 状态至 `ResourceSetRegistry`，并支持按 `gpu_render` 等资源锁防冲突调度。
 
 ### 4.3 三层内置技能体系（v5 已索引 65/65）
@@ -216,17 +216,17 @@ flowchart LR
 
 ## 5. 接入层、控制面微内核与数据一致性机制
 
-### 5.1 7 个 MCP Server（60 工具注册 / 59 唯一名 / 13 资源）与统一 `vc` + 5 套 0-Token CLI
+### 5.1 7 个 MCP Server（60 工具注册 / 59 唯一名 / 18 资源）与统一 `vc` + 5 套 0-Token CLI
 
 | MCP Server | 启动命令 / 入口 | 工具数 | 资源数 | 职责定位 |
 | --- | --- | ---: | ---: | --- |
 | **`agentforge-gateway`** | `npm run mcp:gateway`（根 [.mcp.json](../.mcp.json) 默认挂载，[gateway/src/server.ts](../gateway/src/server.ts)） | **4** | 代理全部 | **推荐唯一全局挂载**（~560 tok）：`domain_discover`（`list\|inspect\|evict`）、`domain_call`、`domain_resource`、`domain_skill`；全量透传宿主进程 `env`、在途 `inFlightCount` 防强杀保活（10min 空闲 TTL）、透传子进程 `stderr` 进度与报错、原生直出内联 PNG |
-| **`agentforge-control`** | `npm run mcp:control`（[adapters/controlMcp.ts](../adapters/controlMcp.ts)） | **8** | **3** | 跨领域 DAG 控制面：`platform_capabilities`、`creation_project`、`plan_manage`、`run_control`、`artifact_manage`、`patch_submit`、`get_server_info`、`preflight_check`；资源：`platform-capabilities` / `workflow-nodes` / `plan-templates` |
+| **`agentforge-control`** | `npm run mcp:control`（[adapters/controlMcp.ts](../adapters/controlMcp.ts)） | **8** | **4** | 跨领域 DAG 控制面：`platform_capabilities`、`creation_project`、`plan_manage`、`run_control`、`artifact_manage`、`patch_submit`、`get_server_info`、`preflight_check`；资源：`platform-capabilities` / `resource-cards` / `workflow-nodes` / `plan-templates` |
 | **`agentforge-worker`** | [platform/mcp/workerCli.ts](../platform/mcp/workerCli.ts) | **4** | **0** | 单次任务尝试受限 MCP：`worker_get_task_contract`、`worker_read_input_artifact`、`worker_stage_output`、`worker_submit_result` |
-| **`agentforge-image`** | `npm run mcp:image`（[domains/image/src/mcp/server.ts](../domains/image/src/mcp/server.ts)） | **8** | **2** | `image_env`、`image_catalog`、`image_project`、`image_ideation`、`image_prompt`、`image_generate`、`image_edit`、`image_qc_and_handoff`；资源：`skills` / `image-capabilities` |
-| **`agentforge-video`** | `npm run mcp:video`（[domains/video/src/mcp/server.ts](../domains/video/src/mcp/server.ts)） | **15** | **4** | `media_env`、`media_catalog`、`media_project`、`media_ideation`、`prompt_manage`、`storyboard_manage`、`shot_code`、`asset_manage`、`audio_manage`、`reference_manage`、`web_capture`、`media_produce`、`render_media`、`qc_and_report`、`worker_and_handoff`；资源：`skills` / `asset-packs` / `resource-library` / `tts-voices` |
-| **`agentforge-modeling`** | `npm run mcp:modeling`（[domains/modeling/src/mcp/server.ts](../domains/modeling/src/mcp/server.ts)） | **11** | **2** | `modeling_env`、`modeling_catalog`、`modeling_ideation`、`modeling_prompt`、`generate_glb`、`sculta_session`、`apply_material`、`inspect_glb`、`render_studio_still`、`modeling_project`、`handoff_bundle`；资源：`skills` / `modeling-presets` |
-| **`agentforge-game`** | `npm run mcp:game`（[domains/game/src/mcp/server.ts](../domains/game/src/mcp/server.ts)） | **10** | **2** | `game_env`、`game_skills`、`game_ideation`、`game_prompt`、`godot_scaffold`、`godot_author`、`godot_import_asset`、`godot_verify`、`godot_export`、`handoff_bundle`；资源：`skills` / `game-capabilities` |
+| **`agentforge-image`** | `npm run mcp:image`（[domains/image/src/mcp/server.ts](../domains/image/src/mcp/server.ts)） | **8** | **3** | `image_env`、`image_catalog`、`image_project`、`image_ideation`、`image_prompt`、`image_generate`、`image_edit`、`image_qc_and_handoff`；资源：`skills` / `image-capabilities` / `resource-cards` |
+| **`agentforge-video`** | `npm run mcp:video`（[domains/video/src/mcp/server.ts](../domains/video/src/mcp/server.ts)） | **15** | **5** | `media_env`、`media_catalog`、`media_project`、`media_ideation`、`prompt_manage`、`storyboard_manage`、`shot_code`、`asset_manage`、`audio_manage`、`reference_manage`、`web_capture`、`media_produce`、`render_media`、`qc_and_report`、`worker_and_handoff`；资源：`skills` / `asset-packs` / `resource-library` / `tts-voices` / `resource-cards` |
+| **`agentforge-modeling`** | `npm run mcp:modeling`（[domains/modeling/src/mcp/server.ts](../domains/modeling/src/mcp/server.ts)） | **11** | **3** | `modeling_env`、`modeling_catalog`、`modeling_ideation`、`modeling_prompt`、`generate_glb`、`sculta_session`、`apply_material`、`inspect_glb`、`render_studio_still`、`modeling_project`、`handoff_bundle`；资源：`skills` / `modeling-presets` / `resource-cards` |
+| **`agentforge-game`** | `npm run mcp:game`（[domains/game/src/mcp/server.ts](../domains/game/src/mcp/server.ts)） | **10** | **3** | `game_env`、`game_skills`、`game_ideation`、`game_prompt`、`godot_scaffold`、`godot_author`、`godot_import_asset`、`godot_verify`、`godot_export`、`handoff_bundle`；资源：`skills` / `game-capabilities` / `resource-cards` |
 
 对应统一 `npm run vc -- <domain> <tool>` 路由与 5 套与 MCP 100% 共享 Zod Schema 校验、自动生成 `<tool> --help`、统一 `McpErrorEnvelope` 错误信封与统一 `dataRoot`（默认 `.local/agentforge`，按 `--data-root` > `AGENTFORGE_<DOMAIN>_DATA_ROOT` > `AGENTFORGE_DATA_ROOT` 解析，视频域使用 `AGENTFORGE_VIDEO_DATA_ROOT`）的 **0-Token 独立 CLI**：`npm run vc:image --`、`npm run vc:video --`、`npm run vc:modeling --`、`npm run vc:game --`、`npm run vc:control --`；全部 stdio MCP 入口统一经 `runStdioMcpServer` 处理 `SIGINT`/`SIGTERM`/`stdin EOF` 干净退出；辅以轻量化 [adapters/devCli.ts](../adapters/devCli.ts)（`npm run doctor`、`npm run validate:presets`、`npm run benchmark`，已物理退役旧 `video-code/cli.ts`）。
 
@@ -284,11 +284,12 @@ flowchart LR
 
 | `deliveryGateStatus` | 触发条件 | 是否可交付 |
 | --- | --- | --- |
-| **`stale`**（视频篡改/过期检测） | 工作区实时 `contentHash` 与报告记录不一致，或证据文件被篡改/缺失 | **阻断** |
+| **`stale`**（过期/篡改检测） | 工作区实时 `contentHash` 与报告记录不一致，或证据文件被篡改/缺失（Video 直接写入 `deliveryGateStatus: "stale"`；Modeling/Game 写入 `effectiveState: "stale"`；Image 无独立 `stale` 门禁态） | **阻断** |
 | **`tech_qc_failed`** | 机器确定性 QC（精确帧数、0% 2.5D、工艺密度、像素/Alpha、GLB、无头验证）未通过 | **阻断** |
 | **`pending_visual_review`** | 机器 QC 通过，但尚无绑定当前内容哈希的有效视觉审片，或审片返回 `needs_brain_visual_review` | **阻断**（仅机器通过不等于交付通过） |
 | **`visual_review_failed`** | 视觉审片 verdict 为 `revise`、存在 `blocking` 缺陷、或对应域评分卡任一轴 `< 6/10`（`passedFloor === false`） | **阻断** |
 | **`delivery_approved`** | 机器 QC 通过 **且** 最新绑定当前内容的独立多模态审片为 `approve`、零阻断缺陷、且全轴评分 `>= 6/10` | **允许最终交付** |
+| **`approved_with_role_bypass_warning`**（四域均已统一 emit） | 满足 `delivery_approved` 条件，但 `roleProvenance.downgraded === true`（存在未附 `justified_fallback` 的平台角色绕过），报告显式输出警示横幅与 `unverifiedItems` | **带警告交付** |
 
 ---
 
@@ -319,9 +320,15 @@ flowchart LR
 - **Worker 转发层**。`platform/workers` 目录、22 个重新导出文件以及 `@agentforge/core/workers` 包导出均已物理删除。调用方直接从平台角色与执行器模块导入。
 - **工具驱动与资源适配器**。`renderer.ts` 通过 Layer-2A 驱动 `platform/drivers/ffmpegDriver.ts` 的 `runFfmpeg` 调用 FFmpeg。`platform/drivers/chromiumDriver.ts` 的 `probe` 和 `invoke` 共用 `resolveChromiumExecutable()`。资源适配器位于 `resources/src/plugins/providerResourceAdapters.ts`。
 - **平台审片与上游任务处理**。`platform/contracts/expertSlots.ts` 定义 `PlatformVisualReviewIssueCategorySchema`、`ReviewOutcomeClassSchema` 和 `classifyReviewOutcome`。`platform/roles/shared/asyncJobs.ts` 定义 `handleAsyncRoleJobAction`。角色内核经 `VisualReviewerRolePort` 将 `AbortSignal` 传至 `runRoleExecutor`。`platform/core/providerPool.ts` 定义 `isUpstreamMissingJobError`。
+- **P0 治理、切片安全与四域溯源对齐**：修复 `saveDomainSliceRegistry` 按域拥有 ID 增量合并以防静默清除共享池条目；补全 `detectUnifiedResourceEnableChanges` 与 `detectEnableChanges` 对 `roles.*` 的 Option B 启停检测；`PlanDraftSchema` 支持 `"image"` 域；`imageAttachmentPrep` 遵循 `imagemagick` / `ffmpeg` 禁用门控；Image 与 Game 完整接入 `BrainGatePort.evaluateRoleDispatchGate` 与 `approved_with_role_bypass_warning`；独立 Game MCP 启动时显式注册 `../drivers/index.js`。
+- **P1 核心解耦与自动化边界守卫**：`processUtils` 上移至 `platform/core/processUtils.ts`；`imageAttachmentPrep` 上移至 `platform/media-utils/imageAttachmentPrep.ts`；通过 `registerDomainSkillSearchRoots` 打破 `platform/skills -> platform/roles` 循环依赖；将 L2 探针从 `platform/executors/preflight.ts` 拆出至 `platform/resources/preflight.ts`；`codexImage` 与 `agyImage` 收口至 `ffmpegDriver` 与 `buildSafeSpawnInvocation`；Modeling 拆出 `drivers/toolCommand.ts`、为 `blenderBpyModelingModule.generateGlb` 接入 `gpu_render` 锁、并补齐 `capability:browser_runtime` 订阅；Video 的 Manim/FFmpeg 全面收口至 Layer-2A 驱动并规范化 `shot_coder`/`template_filler` 别名；`platform_boundary.test.ts` 新增 4 条静态 AST 边界守卫。
+- **P2 死代码清理、去重与工程卫生**：移除 `domains/video/tools/matte_cutout.py`、`domains/video/src/workers/index.ts`、`domains/video/src/shared/contracts/events.ts` 及旧版 `visual-series-designer/styles/`；清理平台与四域未引用导出及过时文案；将 `computeDirectoryHash` 下沉至 `platform/core/hash.ts` 并薄委派 Video `hash.ts` / `paths.ts`；`biome.json` 纳入 `resources/src/**` 并补齐工作区 `package.json` 依赖声明。
+- **Tier 1 稳定性止血**：`isIgnoredRepoLocalOverridePath()` 结合 `vitest.config.ts` 隔离本机 `.local.json`；`loadExplicitDomainConfig()` 兼容 v1 切片与 v3–v5 根注册表并接入 Game/Modeling MCP；Game MCP 增加 `ensureGameEnabled()` 并收紧工具 Schema 预算（`< 3500` tokens）；Python/Blender/TTS 子进程统一设置 `PYTHONDONTWRITEBYTECODE=1` 并清理历史 `__pycache__` 与 `__w1a_virtual__/`。
+- **Tier 2 六处负收益修复**：`roleKernel.ts` 增加 `compactRepairPrompt` 增量自修提示与 `repairAttachmentsOnly`；`platform/contracts/prompt.ts` 与 `methodology.ts` 引入 `WorkflowTierSchema` / `evaluateWorkflowTier` 区分 `fast`/`full` 并放宽 `<= 15s` 视频的 `contrastRatio` 为警告；Video/Modeling `normalizeProposalOption` 补齐零 Token 别名归一化并收紧 `MEDIA_IDEATION_RULES`；抽取通用 `createFailedRunVerifier`，为 Image（`image_project`）与 Game（`godot_verify`）补齐异步 `role_job_*` 队列、失败溯源与门禁接线，并在 Modeling HTML Showcase（离线 `esbuild.build`）和 Game GDScript Worker（可选 `runGodotHeadlessCheck`）内增加预冒烟校验；Video 新增显式 `storyboard.userArtworkMotionPolicy: "disabled" | "user_supplied_only"` 与 `AssetRecord.origin`（仅允许用户自带原图搭配真实动效，永久禁止旧版 2.5D 幻灯片原语）。
+- **Tier 3 收敛与修复**：将 `ImageProviderRegistry` 与 `mcpTemplateUtils`（改用 `runFfprobeSync`）及 `resolveDiffusionEnvCredentials` 上移收敛至 `resources/src/imageProviders/`，视频侧旧文件改为薄重导出；修复 `workerAndHandoffHandlers.ts` 中 `worker_status` 与 `worker_cancel` 对微内核 `jobManager` 任务的查找顺序。
 
 ### 待办
 
-- `domains/video/src/image/imageProviderRegistry.ts` 仍保留视频侧 MCP 生图编排。`agyImage.ts` 和 `codexImage.ts` 已委派给 `resources/src/imageProviders/`。
-- Modeling 与 Game 的 `handoff_bundle` 默认操作分别为 `"export"` 和 `"import"`。Game 提供 `game_skills`，项目操作由现有 Godot 工具处理。
-- 按模块边界拆分 `renderer.ts`、`audio.ts`、`modeling/src/mcp/server.ts` 和视频 Worker `orchestrator.ts` 等大型文件。
+- `VideoDomainAdapter` 仍保留 `image.render_template` 能力以兼容现有单测（`p0_media_and_diffusion_fixes.test.ts`）。
+- `PipelineOrchestrator` 与 `cliWorkerExecutor` 仍待进一步收敛；Modeling 与 Game 的 `handoff_bundle` 默认操作分别为 `"export"` 和 `"import"`；Game 提供 `game_skills`，项目操作由现有 Godot 工具处理。
+- 按模块边界拆分 `renderer.ts`、`audio.ts`、`diffusionRunHandlers.ts`、`videoAdapter.ts`、`modeling/src/mcp/server.ts` 和视频 Worker `orchestrator.ts` 等大型文件。

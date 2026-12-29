@@ -119,10 +119,6 @@ export const THEMES: Record<ThemeId, ThemeTokens> = {
   },
 };
 
-export function getTheme(themeId: ThemeId): ThemeTokens {
-  return THEMES[themeId];
-}
-
 export function resolveTheme(themeId: ThemeId, overrides?: ThemeOverrides): ThemeTokens {
   const theme = { ...THEMES[themeId] };
   for (const key of Object.keys(theme) as Array<keyof ThemeTokens>) {

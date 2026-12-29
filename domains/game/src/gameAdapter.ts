@@ -1,10 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-  isToolDisabled,
-  normalizeGodotVersion,
-  ResourceDisabledError,
-} from "../../../platform/config/index.js";
+import { isToolDisabled, ResourceDisabledError } from "../../../platform/config/index.js";
 import type {
   AdapterEnvironmentProbe,
   AdapterProbeOptions,
@@ -48,7 +44,6 @@ import {
 import { validateGamePatchFiles } from "./shared/gdscriptSandbox.js";
 
 export type GodotProbeOptions = GodotRuntimeProbeOptions;
-export { normalizeGodotVersion };
 
 export function probeGodotEnvironment(options: GodotProbeOptions = {}) {
   return probeGodotViaDriver(options);

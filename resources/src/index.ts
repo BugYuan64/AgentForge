@@ -4,7 +4,7 @@ import {
   type ResourcePluginRegistry,
 } from "../../platform/resources/registry.js";
 import { CORE_RESOURCE_ADAPTERS } from "./plugins/coreAdapters.js";
-import { PROVIDER_AND_EXECUTOR_ADAPTERS } from "./plugins/providerResourceAdapters.js";
+import { PROVIDER_RESOURCE_ADAPTERS } from "./plugins/providerResourceAdapters.js";
 import { registerBuiltinResourceCards } from "./resourceCardCatalog.js";
 
 export * from "./catalogDefaults.js";
@@ -17,7 +17,7 @@ export * from "./resourceCardCatalog.js";
 
 export const BUILTIN_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
   ...CORE_RESOURCE_ADAPTERS,
-  ...PROVIDER_AND_EXECUTOR_ADAPTERS,
+  ...PROVIDER_RESOURCE_ADAPTERS,
 ];
 
 export function registerBuiltinResourceAdapters(

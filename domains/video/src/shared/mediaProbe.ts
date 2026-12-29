@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { runFfprobeSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { type MediaProbe, MediaProbeSchema } from "./contracts/index.js";
-import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
 
 interface ProbeStream {
   codec_type?: string;
@@ -39,8 +38,7 @@ function frameRate(value: string | undefined): number {
  * do not reverse-import from `video-code/qc.ts`.
  */
 export function probeMedia(videoPath: string): MediaProbe {
-  const output = execFileSync(
-    resolveRuntimeToolCommand("ffprobe", "ffprobe"),
+  const probe = runFfprobeSync(
     [
       "-v",
       "quiet",
@@ -50,8 +48,15 @@ export function probeMedia(videoPath: string): MediaProbe {
       "-show_streams",
       path.resolve(videoPath),
     ],
-    { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+    { timeoutMs: 30_000 },
   );
+  if (probe.error) throw probe.error;
+  if (probe.status !== 0) {
+    throw new Error(
+      `ffprobe failed (exit ${probe.signal ?? probe.status}): ${String(probe.stderr ?? "").trim()}`,
+    );
+  }
+  const output = String(probe.stdout ?? "");
   const { streams = [], format } = JSON.parse(output) as {
     streams?: ProbeStream[];
     format?: { duration?: string; bit_rate?: string; size?: string };

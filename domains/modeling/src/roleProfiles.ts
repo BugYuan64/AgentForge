@@ -318,15 +318,30 @@ export const modelingDirectorProfile: DomainDirectorProfile = {
   },
   normalizeProposalOption(rawOpt, baseOpt) {
     const fields = CreativeProposalOptionSchema.shape;
+    const normToken = (v: unknown) =>
+      typeof v === "string"
+        ? v
+            .trim()
+            .toLowerCase()
+            .replace(/[\s-]+/g, "_")
+        : v;
     return {
       ...baseOpt,
-      purposeMode: parseProposalField(fields.purposeMode, rawOpt.purposeMode, baseOpt.purposeMode),
+      purposeMode: parseProposalField(
+        fields.purposeMode,
+        normToken(rawOpt.purposeMode),
+        baseOpt.purposeMode,
+      ),
       targetDelivery: parseProposalField(
         fields.targetDelivery,
-        rawOpt.targetDelivery,
+        normToken(rawOpt.targetDelivery),
         baseOpt.targetDelivery,
       ),
-      assetRoute: parseProposalField(fields.assetRoute, rawOpt.assetRoute, baseOpt.assetRoute),
+      assetRoute: parseProposalField(
+        fields.assetRoute,
+        normToken(rawOpt.assetRoute),
+        baseOpt.assetRoute,
+      ),
       animationPlan: parseProposalField(
         fields.animationPlan,
         rawOpt.animationPlan,

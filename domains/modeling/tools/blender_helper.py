@@ -31,6 +31,7 @@ import os
 import re
 import runpy
 import sys
+sys.dont_write_bytecode = True
 import tempfile
 from datetime import datetime, timezone
 

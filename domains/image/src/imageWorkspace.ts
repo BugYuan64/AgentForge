@@ -3,7 +3,6 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { PlatformImageScorecardSchema } from "../../../platform/contracts/expertSlots.js";
 import {
   CreationModeSchema,
   type CreationProject,
@@ -12,6 +11,10 @@ import {
   type DomainWorkspaceHandler,
   EntityIdSchema,
   ImageHandoffMetadataSchema,
+  PlatformImageScorecardSchema,
+  type RoleProvenanceEntry,
+  RoleProvenanceEntrySchema,
+  type RoleProvenanceSummary,
   Sha256Schema,
   type WorkspaceArtifactResolver,
 } from "../../../platform/contracts/index.js";
@@ -26,6 +29,39 @@ import {
   resolveDomainOutputRoot,
 } from "../../../platform/core/projectRoots.js";
 import { extractPlatformImageVisualTokens } from "../../../platform/media-utils/imageMetrics.js";
+import { defaultBrainGatePort } from "../../../platform/roles/index.js";
+
+export const IMAGE_ROLE_PROVENANCE_REL = "role-provenance.jsonl" as const;
+
+export function recordImageRoleProvenance(
+  projectDir: string,
+  entry: RoleProvenanceEntry,
+): RoleProvenanceEntry {
+  const parsed = RoleProvenanceEntrySchema.parse(entry);
+  const root = path.resolve(projectDir);
+  const target = resolveContainedPlatformPath(root, IMAGE_ROLE_PROVENANCE_REL);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.appendFileSync(target, `${JSON.stringify(parsed)}\n`, "utf8");
+  return parsed;
+}
+
+export function loadImageRoleProvenance(projectDir: string): RoleProvenanceEntry[] {
+  const root = path.resolve(projectDir);
+  const target = resolveContainedPlatformPath(root, IMAGE_ROLE_PROVENANCE_REL);
+  if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return [];
+  const entries: RoleProvenanceEntry[] = [];
+  for (const rawLine of fs.readFileSync(target, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    try {
+      const parsed = RoleProvenanceEntrySchema.safeParse(JSON.parse(line));
+      if (parsed.success) entries.push(parsed.data);
+    } catch {
+      // Ignore malformed trailing line.
+    }
+  }
+  return entries;
+}
 
 export const IMAGE_REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const dimensions = z.number().int().positive().max(16384);
@@ -255,11 +291,13 @@ export interface ImageDeliveryReport {
     meanScore: number;
     passedFloor: boolean;
   };
+  roleProvenance?: RoleProvenanceSummary;
   deliveryGateStatus?:
     | "tech_qc_failed"
     | "pending_visual_review"
     | "visual_review_failed"
-    | "delivery_approved";
+    | "delivery_approved"
+    | "approved_with_role_bypass_warning";
   series?: ImageSeriesState;
   handoffManifests: string[];
   generatedAt: string;
@@ -1062,6 +1100,15 @@ export class ImageWorkspace {
       deliveryGateStatus = "visual_review_failed";
     }
 
+    const provenanceEntries = loadImageRoleProvenance(projectDir);
+    const roleProvenance =
+      provenanceEntries.length > 0
+        ? defaultBrainGatePort.summarizeRoleProvenance(provenanceEntries)
+        : undefined;
+    if (deliveryGateStatus === "delivery_approved" && roleProvenance?.downgraded) {
+      deliveryGateStatus = "approved_with_role_bypass_warning";
+    }
+
     const assets = state.assets.map((asset) => ({
       assetId: asset.assetId,
       relativePath: asset.relativePath,
@@ -1101,6 +1148,7 @@ export class ImageWorkspace {
       reviewCount: state.reviews.length,
       ...(latestReviewVerdict ? { latestReviewVerdict } : {}),
       ...(latestImageScorecard ? { latestImageScorecard } : {}),
+      ...(roleProvenance ? { roleProvenance } : {}),
       deliveryGateStatus,
       ...(state.series ? { series: state.series } : {}),
       handoffManifests: handoffManifests.sort(),
@@ -1119,6 +1167,13 @@ export class ImageWorkspace {
       `- **Handoffs**: ${report.handoffManifests.length}`,
       "",
     ];
+    if (roleProvenance?.downgraded) {
+      mdLines.push(
+        "> [!CAUTION]",
+        `> **ROLE BYPASS DETECTED — DELIVERY REPORT DOWNGRADED** — ${roleProvenance.warningBanner ?? ""}`,
+        "",
+      );
+    }
     if (latestImageScorecard) {
       const scores = latestImageScorecard;
       mdLines.push(

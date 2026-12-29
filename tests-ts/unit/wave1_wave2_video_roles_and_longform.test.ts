@@ -829,6 +829,16 @@ export const CustomShot: React.FC<CustomShotProps> = () => (
       proposalApprovalMode: "waived_by_user",
       checkAccounts: false,
     });
+    ctx.workspace.recordRoleProvenance("clean-proj", {
+      role: "visual_reviewer",
+      roleInstance: "video_aesthetic_critic",
+      action: "qc_and_report(visual_review)",
+      authoredBy: "platform_role",
+      bypassSeverity: "none",
+      outcome: "failed",
+      runId: "rev-fail-404",
+      recordedAt: new Date().toISOString(),
+    });
     const cleanReview = (
       await invoke("qc_and_report", {
         action: "submit_review",

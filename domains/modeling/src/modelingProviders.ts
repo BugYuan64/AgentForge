@@ -1,8 +1,4 @@
-import type {
-  CapabilityDeclaration,
-  ResourceProvider,
-  ResourceSet,
-} from "../../../platform/contracts/index.js";
+import type { ResourceProvider, ResourceSet } from "../../../platform/contracts/index.js";
 
 export const MODELING_GENERATE_RESOURCE_SET_ID = "modeling.generate_model";
 export const MODELING_GENERATE_CAPABILITY = "modeling.generate_glb";
@@ -258,42 +254,4 @@ export function modelingGenerateProviderFromParameters(
   if (typeof parameters.scultaScript === "string" && parameters.scultaScript.trim())
     return MODELING_PROVIDER_IDS.sculta;
   return MODELING_PROVIDER_IDS.builtin;
-}
-
-export function modelingProviderFeatureInference(providerId: ModelingGenerateProviderId): string[] {
-  const fallback: Record<ModelingGenerateProviderId, string[]> = {
-    [MODELING_PROVIDER_IDS.builtin]: ["procedural"],
-    [MODELING_PROVIDER_IDS.blender]: ["organic", "scene"],
-    [MODELING_PROVIDER_IDS.sculta]: ["hard_surface", "parametric"],
-  };
-  return fallback[providerId];
-}
-
-export function modelingProviderCapability(
-  providerId: ModelingGenerateProviderId,
-): CapabilityDeclaration {
-  const set = modelingGenerateResourceSet();
-  const provider = set.providers.find((entry) => entry.id === providerId)!;
-  return {
-    capability: MODELING_GENERATE_CAPABILITY,
-    adapterId: "modeling",
-    workspaceKind: "modeling",
-    description: provider.description,
-    outputKinds: provider.outputKinds,
-    requiredTools: provider.requiredTools,
-    optionalTools: provider.optionalTools,
-    mutatesWorkspace: true,
-    requiredWriteClaims: [],
-    supportsWorkers: false,
-  };
-}
-
-export function selectedProviderId(task: {
-  executorPolicy?: { providerId?: string };
-}): ModelingGenerateProviderId | undefined {
-  const id = task.executorPolicy?.providerId;
-  if (id === undefined) return undefined;
-  if (!Object.values(MODELING_PROVIDER_IDS).includes(id as ModelingGenerateProviderId))
-    throw new Error(`Unknown modeling provider '${id}'`);
-  return id as ModelingGenerateProviderId;
 }

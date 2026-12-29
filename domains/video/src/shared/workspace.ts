@@ -619,6 +619,9 @@ export class VideoWorkspace implements IVideoWorkspace {
           width: options.width,
           height: options.height,
           sourceUrl: options.sourceUrl,
+          ...((options.origin ?? (options.derivedFromAssetId ? "derived" : undefined))
+            ? { origin: options.origin ?? "derived" }
+            : {}),
           ...(options.derivedFromAssetId ? { derivedFromAssetId: options.derivedFromAssetId } : {}),
           ...(options.editOperation ? { editOperation: options.editOperation } : {}),
           ...(options.editParams ? { editParams: options.editParams } : {}),
@@ -687,6 +690,9 @@ export class VideoWorkspace implements IVideoWorkspace {
         width: options.width,
         height: options.height,
         sourceUrl: options.sourceUrl,
+        ...((options.origin ?? (options.derivedFromAssetId ? "derived" : undefined))
+          ? { origin: options.origin ?? "derived" }
+          : {}),
         ...(options.derivedFromAssetId ? { derivedFromAssetId: options.derivedFromAssetId } : {}),
         ...(options.editOperation ? { editOperation: options.editOperation } : {}),
         ...(options.editParams ? { editParams: options.editParams } : {}),

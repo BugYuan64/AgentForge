@@ -1,1 +1,6 @@
-export { DefaultBrainGatePort, defaultBrainGatePort } from "./gatePort.js";
+export {
+  createFailedRunVerifier,
+  DefaultBrainGatePort,
+  defaultBrainGatePort,
+  type FailedRunVerifierOptions,
+} from "./gatePort.js";

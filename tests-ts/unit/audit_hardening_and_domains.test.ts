@@ -20,6 +20,7 @@ import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import { runPreflightCheck } from "../../domains/video/src/workers/preflight.js";
+import { loadRootPluginRegistry } from "../../platform/config/index.js";
 import { CreationProjectSchema } from "../../platform/contracts/index.js";
 import { normalizePlatformRelativePath } from "../../platform/core/paths.js";
 import { buildSafeSpawnInvocation } from "../../platform/executors/processUtils.js";
@@ -47,12 +48,17 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
   it("blocks explicit _workerCommand in default production runtime and enforces Windows path & spawn safety", async () => {
     const dataRoot = makeTempDir("vc-audit-rce-");
     const videoWorkspace = new VideoWorkspace(dataRoot);
+    const baseCfg = loadRootPluginRegistry(repoRoot, { hydrateContext: false }).config;
     const runtime = createDefaultPlatformRuntime({
       repoRoot,
       dataRoot,
       videoWorkspace,
       renderer: new VideoRenderer(videoWorkspace, { repoRoot }),
       qcVerifier: new QcVerifier(videoWorkspace),
+      getPluginRegistryConfig: () => ({
+        ...baseCfg,
+        workers: { ...baseCfg.workers, enabled: true },
+      }),
     });
     try {
       const now = new Date().toISOString();

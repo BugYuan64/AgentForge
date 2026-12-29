@@ -16,7 +16,6 @@ import {
   defaultExpertSlotLock,
   PersistedWorkerJobManager,
   type WorkerJobRecord,
-  type WorkerJobStatus,
 } from "../../../../platform/roles/shared/index.js";
 import { findFailingAestheticAxes } from "../roleProfiles.js";
 import { syncAudioTimeline } from "../shared/audio.js";
@@ -1407,15 +1406,6 @@ export class PipelineOrchestrator {
 
   getWorkerJob(jobId: string): WorkerJobRecord | undefined {
     return this.jobManager.getJob(jobId);
-  }
-
-  listWorkerJobs(filter?: {
-    projectId?: string;
-    batchId?: string;
-    status?: WorkerJobStatus;
-    limit?: number;
-  }): WorkerJobRecord[] {
-    return this.jobManager.listJobs(filter);
   }
 
   waitForWorkerJobs(

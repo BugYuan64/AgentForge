@@ -74,7 +74,7 @@ export const kokoroToolDriver = {
       (disabled ? "python" : resolveRuntimeToolCommand("kokoro-local", "python"));
     const res = spawnSync(command, [scriptPath, "--probe"], {
       encoding: "utf8",
-      env: context?.env ?? process.env,
+      env: { ...(context?.env ?? process.env), PYTHONDONTWRITEBYTECODE: "1" },
       windowsHide: true,
       timeout: 8_000,
     });
@@ -117,7 +117,7 @@ export const kokoroToolDriver = {
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
     const { stdout, stderr } = await execFileAsync(command, cliArgs, {
       cwd,
-      env: req.env ?? process.env,
+      env: { ...(req.env ?? process.env), PYTHONDONTWRITEBYTECODE: "1" },
       windowsHide: true,
       timeout: timeoutMs,
       encoding: "utf8",

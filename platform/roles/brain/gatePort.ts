@@ -260,4 +260,94 @@ export class DefaultBrainGatePort implements BrainGatePort {
   }
 }
 
+export interface FailedRunVerifierOptions {
+  domain: string;
+  projectId?: string;
+  jobManager?: {
+    getJob(jobId: string):
+      | {
+          projectId?: string;
+          domain?: string;
+          role?: string;
+          status?: string;
+        }
+      | undefined;
+  };
+  loadProvenance?: () => readonly RoleProvenanceEntry[];
+}
+
+function matchesJobRole(
+  jobRole: string | undefined,
+  targetRole: string,
+  roleInstance?: string,
+): boolean {
+  if (!jobRole) return false;
+  if (jobRole === targetRole || (Boolean(roleInstance) && jobRole === roleInstance)) {
+    return true;
+  }
+  if (targetRole === "visual_reviewer") {
+    return /(?:^|_)(?:critic|reviewer|visual_reviewer)$/.test(jobRole);
+  }
+  if (targetRole === "director") {
+    return (
+      !/(?:^|_)(?:coder|filler|world_architect|critic|reviewer|worker)$/.test(jobRole) &&
+      /(?:^|_)(?:director|ideator|storyboard_architect|designer|lead)$/.test(jobRole)
+    );
+  }
+  if (targetRole === "worker") {
+    return /(?:^|_)(?:coder|filler|world_architect|worker)$/.test(jobRole);
+  }
+  return false;
+}
+
+export function createFailedRunVerifier(
+  options: FailedRunVerifierOptions,
+): NonNullable<RoleDispatchGateInputWithVerification["verifyFailedRunId"]> {
+  const isFailureState = (value?: string) =>
+    value === "failed" || value === "timed_out" || value === "cancelled";
+
+  return (failedRunId, context) => {
+    const id = failedRunId.trim();
+    const targetProjectId = context.projectId ?? options.projectId;
+    if (!id || !/^[\w-][\w.-]*$/.test(id)) {
+      return { ok: false, reason: "Invalid failedRunId format." };
+    }
+    if (options.jobManager) {
+      try {
+        const job = options.jobManager.getJob(id);
+        if (
+          job &&
+          job.domain === options.domain &&
+          (!targetProjectId || job.projectId === targetProjectId) &&
+          matchesJobRole(job.role, context.role, context.roleInstance) &&
+          isFailureState(job.status)
+        ) {
+          return true;
+        }
+      } catch {
+        // Invalid or inaccessible job record falls through to provenance check.
+      }
+    }
+    if (options.loadProvenance) {
+      try {
+        const entries = options.loadProvenance();
+        const matched = entries.some(
+          (entry) =>
+            entry.authoredBy === "platform_role" &&
+            entry.runId === id &&
+            entry.role === context.role &&
+            isFailureState(entry.outcome),
+        );
+        if (matched) return true;
+      } catch {
+        // Unreadable provenance log fails closed.
+      }
+    }
+    return {
+      ok: false,
+      reason: "No matching failed/timed_out platform run found for project and role.",
+    };
+  };
+}
+
 export const defaultBrainGatePort = new DefaultBrainGatePort();

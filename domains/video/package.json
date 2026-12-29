@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@agentforge/core": "*",
+    "@agentforge/resources": "*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@react-three/fiber": "^9.8.2",
     "@remotion/bundler": "4.0.549",

@@ -48,6 +48,7 @@ import {
   type DomainPluginPoolItem,
   type DomainPluginRegistryFile,
   DomainPluginRegistryFileSchema,
+  isIgnoredRepoLocalOverridePath,
   loadDomainPluginConfig,
   resolveLocalPluginOverridePath,
   saveDomainPluginConfig,
@@ -599,8 +600,6 @@ export function migratePluginRegistryV2ToV3(
     imageProviders: [...imageProviders.values()],
   });
 }
-
-export const migratePluginRegistryToLatest = migratePluginRegistryV2ToV3;
 
 export function validatePluginRegistryConfig(
   raw: unknown,
@@ -1331,6 +1330,32 @@ export function detectEnableChanges(
   if (prevWorkerAdapters.length > 0 || nextWorkerAdapters.length > 0) {
     comparePool("roles.workers.adapters", prevWorkerAdapters, nextWorkerAdapters);
   }
+  for (const [roleKey, label] of [
+    ["director", "director"],
+    ["visualReviewer", "visual_reviewer"],
+  ] as const) {
+    if (allRoles.has(label)) continue;
+    const prevRole = current.roles?.[roleKey];
+    const nextRole = next.roles?.[roleKey];
+    if (!prevRole && !nextRole) continue;
+    compare(
+      "roles",
+      label,
+      prevRole ? (prevRole.enabled ?? true) : null,
+      nextRole ? (nextRole.enabled ?? true) : null,
+    );
+    const prevAdapters = (prevRole?.adapters ?? prevRole?.candidates ?? []).map((c) => ({
+      id: c.candidateId ?? c.executorId,
+      enabled: c.enabled,
+    }));
+    const nextAdapters = (nextRole?.adapters ?? nextRole?.candidates ?? []).map((c) => ({
+      id: c.candidateId ?? c.executorId,
+      enabled: c.enabled,
+    }));
+    if (prevAdapters.length > 0 || nextAdapters.length > 0) {
+      comparePool(`roles.${label}.adapters`, prevAdapters, nextAdapters);
+    }
+  }
   return changes;
 }
 
@@ -1382,6 +1407,7 @@ export function loadRootPluginRegistry(
   const localOverridePath = resolveLocalOverridePath(filename);
   const hasLocalOverride =
     localOverridePath !== filename &&
+    !isIgnoredRepoLocalOverridePath(localOverridePath) &&
     (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);
   const exists = fs.existsSync(filename);
   if (!exists && !options.defaultConfig) {
@@ -1619,10 +1645,16 @@ export function patchRootPluginRegistry(
         }
       : undefined;
   const preferTopLevelRoles = prefersTopLevelRoles(current.config.schemaVersion);
+  const replacesLegacyWorkersAndSlots =
+    !isMerge &&
+    patch.roles === undefined &&
+    patch.workers?.executors !== undefined &&
+    patch.workers?.slots !== undefined;
   const mergedRoles =
     patch.roles !== undefined
       ? mergeRolesSection(current.config.roles, patch.roles, !isMerge)
-      : !preferTopLevelRoles && (patch.workers !== undefined || patch.brains !== undefined)
+      : replacesLegacyWorkersAndSlots ||
+          (!preferTopLevelRoles && (patch.workers !== undefined || patch.brains !== undefined))
         ? preservedWorkerRoleMeta
         : patch.brains !== undefined
           ? {
@@ -1807,13 +1839,11 @@ function ownedPoolKeysForDomain(domain: PluginDomainId): string[] {
       }
     }
   }
-  // Image domain also configures browserCapture & mediaTools slices via its capability selectors
-  if (domain === "image") {
-    for (const fallback of ["browserCapture", "mediaTools"]) {
-      if (!poolKeys.includes(fallback)) poolKeys.push(fallback);
-    }
+  // Preserve domain slice pool ownership (e.g. image browserCapture/mediaTools via capability selectors)
+  for (const fallback of DOMAIN_POOL_SLICES[domain]) {
+    if (!poolKeys.includes(fallback)) poolKeys.push(fallback);
   }
-  return poolKeys.length > 0 ? poolKeys : [...DOMAIN_POOL_SLICES[domain]];
+  return poolKeys;
 }
 
 /** Projects a domain-scoped view from the single-source root registry via DomainResourceSubscription (Plan A). */
@@ -1990,6 +2020,52 @@ export function loadDomainSliceRegistry(options: {
   };
 }
 
+/**
+ * Loads an explicit per-domain config file, accepting either a standalone v1 domain slice
+ * (`{ schemaVersion: 1, domain, pools: {...} }`) or a full root registry (`schemaVersion: 3/4/5`).
+ */
+export function loadExplicitDomainConfig(options: {
+  repoRoot: string;
+  domain: PluginDomainId;
+  configPath: string;
+  fallbackDomainConfigPath?: string;
+  hydrateContext?: boolean;
+  context?: PlatformConfigContext;
+}): DomainSliceLoadResult {
+  const raw = JSON.parse(
+    fs.readFileSync(options.configPath, "utf8").replace(/^\uFEFF/, ""),
+  ) as Record<string, unknown>;
+  const isDomainSliceV1 =
+    (raw.schemaVersion === 1 &&
+      typeof raw.pools === "object" &&
+      raw.pools !== null &&
+      !Array.isArray(raw.pools)) ||
+    (typeof raw.domain === "string" && raw.schemaVersion !== 5 && !Array.isArray(raw.resources));
+  if (isDomainSliceV1) {
+    const loaded = loadDomainPluginConfig(options.configPath);
+    if (options.hydrateContext !== false) {
+      hydrateDomainFallbackContext(options.repoRoot, loaded.config, options.context);
+    }
+    return {
+      ...loaded,
+      sourceMode: "standalone_domain_fallback",
+      registryView: {
+        sourceSchemaVersion: loaded.config.schemaVersion,
+        viewSchemaVersion: loaded.config.schemaVersion,
+        sourceMode: "domain_v1",
+      },
+    };
+  }
+  return loadDomainSliceRegistry({
+    repoRoot: options.repoRoot,
+    domain: options.domain,
+    rootConfigPath: options.configPath,
+    fallbackDomainConfigPath: options.fallbackDomainConfigPath,
+    hydrateContext: options.hydrateContext,
+    context: options.context,
+  });
+}
+
 function normalizePoolItemForRoot(
   poolKey: string,
   item: DomainPluginPoolItem,
@@ -2068,6 +2144,7 @@ export function saveDomainSliceRegistry(options: {
       hydrateContext: false,
     });
     const parsedSlice = DomainPluginRegistryFileSchema.parse(options.nextConfig);
+    const currentSlice = projectDomainSliceFromRoot(loaded.config, options.domain);
     const allowedPools = ownedPoolKeysForDomain(options.domain);
     const patch: PluginRegistryPatch = {
       target: options.target === "base" ? "base" : "local",
@@ -2085,16 +2162,24 @@ export function saveDomainSliceRegistry(options: {
     const rootAsRecord = loaded.config as unknown as Record<string, Array<{ id: string }>>;
     for (const poolKey of allowedPools) {
       if (!Object.hasOwn(parsedSlice.pools, poolKey)) continue;
+      const existingEntries = rootAsRecord[poolKey] ?? [];
       const existingById = new Map(
-        (rootAsRecord[poolKey] ?? []).map((entry) => [
-          entry.id,
-          entry as unknown as Record<string, unknown>,
-        ]),
+        existingEntries.map((entry) => [entry.id, entry as unknown as Record<string, unknown>]),
       );
+      const ownedIds = new Set((currentSlice.pools[poolKey] ?? []).map((item) => item.id));
+      const preservedOtherEntries = existingEntries.filter((entry) => !ownedIds.has(entry.id));
       const nextItems = (parsedSlice.pools[poolKey] ?? []).map((item) =>
         normalizePoolItemForRoot(poolKey, item, existingById.get(item.id)),
       );
-      (patch as Record<string, unknown>)[poolKey] = nextItems;
+      const nextIds = new Set(
+        nextItems
+          .map((item) => (item as { id?: string }).id)
+          .filter((id): id is string => typeof id === "string"),
+      );
+      (patch as Record<string, unknown>)[poolKey] = [
+        ...preservedOtherEntries.filter((entry) => !nextIds.has(entry.id)),
+        ...nextItems,
+      ];
     }
     if (Array.isArray(parsedSlice.assetPacks)) {
       const otherDomainPacks = loaded.config.assetPacks.filter(
@@ -2154,9 +2239,9 @@ export function saveDomainSliceRegistry(options: {
     changes: saved.enabledResources.map((r) => ({
       category: r.pool,
       id: r.id,
-      action: "toggled" as const,
-      previousEnabled: false,
-      requestedEnabled: true,
+      action: r.action ?? "toggled",
+      previousEnabled: r.previousEnabled ?? false,
+      requestedEnabled: r.requestedEnabled ?? true,
     })),
   };
 }

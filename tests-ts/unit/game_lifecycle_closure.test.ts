@@ -654,7 +654,9 @@ describe("Game Domain Lifecycle Closure (P0–P2)", () => {
       supportsZeroMcp: true,
       supportsStructuredJson: false,
       async executeDirect(req) {
-        const isBad = req.prompt.includes("BAD_SCRIPT");
+        const briefPath = path.join(req.workDir, "TASK_BRIEF.md");
+        const taskText = `${req.prompt}\n${fs.existsSync(briefPath) ? fs.readFileSync(briefPath, "utf8") : ""}`;
+        const isBad = taskText.includes("BAD_SCRIPT");
         const text = isBad
           ? 'extends Node\nfunc _ready():\n\tOS.execute("whoami", [])\n'
           : "extends Node\nfunc _ready() -> void:\n\tpass\n";

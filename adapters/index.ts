@@ -95,13 +95,13 @@ registerGameDomainExtensions();
 export * from "../domains/game/src/index.js";
 export * from "../domains/image/src/index.js";
 export * from "../domains/modeling/src/index.js";
-export * from "../domains/video/src/image/imageProviderRegistry.js";
 export * from "../domains/video/src/video-code/videoAdapter.js";
 export * from "../domains/video/src/video-code/videoProviders.js";
 export * from "../domains/video/src/video-code/videoWorkspace.js";
 export * from "../domains/video/src/video-diffusion/videoDiffusionAdapter.js";
 export * from "../domains/video/src/video-diffusion/videoGenProviders.js";
 export * from "../domains/video/src/video-diffusion/videoGenRegistry.js";
+export * from "../resources/src/imageProviders/registry.js";
 
 function readPluginConfigReadOnly(repoRoot: string): PluginRegistryConfig {
   return loadRootPluginRegistry(repoRoot, {

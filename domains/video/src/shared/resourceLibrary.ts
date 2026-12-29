@@ -642,33 +642,6 @@ export function readResourceLibraryCatalog(
   };
 }
 
-export function resolveLibraryPreviewFile(
-  repoRoot: string,
-  relativePreviewPath: string,
-  assetPacks?: readonly AssetPackPlugin[],
-): string | undefined {
-  try {
-    const relativePath = libraryRelativePath(relativePreviewPath);
-    if (!rasterPreview.test(relativePath)) return undefined;
-    for (const project of loadLibrary(repoRoot, { assetPacks }).projects) {
-      if (!project.previewImage) continue;
-      let previewPath: string;
-      try {
-        previewPath = libraryRelativePath(project.previewImage);
-      } catch (error) {
-        if (!(error instanceof PathSecurityError)) throw error;
-        continue;
-      }
-      if (previewPath !== relativePath) continue;
-      const filename = resolveContainedPath(libraryLocations.get(project)!.root, previewPath);
-      return fileStat(filename)?.isFile() ? filename : undefined;
-    }
-  } catch (error) {
-    if (!(error instanceof PathSecurityError)) throw error;
-  }
-  return undefined;
-}
-
 export function resolvePresetPreviewFile(
   repoRoot: string,
   source: PresetSource,
@@ -809,6 +782,7 @@ export function importLibraryAsset(
     filename,
     durationSec,
     sourceUrl,
+    origin: "library",
   });
   return { ...result, sourcePath, license, commercialSafe };
 }

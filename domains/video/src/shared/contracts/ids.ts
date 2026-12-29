@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { EntityIdSchema } from "../../../../../platform/contracts/ids.js";
 
 export const ShotIdSchema = z
   .string()
@@ -18,7 +17,3 @@ export const ProjectIdSchema = z
     /^[a-z0-9][a-z0-9_-]{1,63}$/,
     "project id must be lowercase alphanumeric, dash, or underscore",
   );
-
-export function isCompatibleEntityId(value: string): boolean {
-  return EntityIdSchema.safeParse(value).success;
-}

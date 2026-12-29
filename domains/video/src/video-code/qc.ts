@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
   analyzeTemporalMetricsSync,
   type ClipTemporalMetrics,
@@ -24,7 +24,6 @@ import { sha256File, shortId } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
 import { probeMedia } from "../shared/mediaProbe.js";
 import { resolveContainedPath } from "../shared/paths.js";
-import { resolveRuntimeToolCommand } from "../shared/pluginRegistry.js";
 
 export { probeMedia };
 
@@ -37,24 +36,21 @@ const unavailableHash = "0".repeat(64);
 
 function runFfmpeg(args: string[], options: { log?: boolean; cwd?: string } = {}): string {
   // execFileSync returns stdout only. FFmpeg's report filters write to stderr.
-  const result = spawnSync(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+  const result = runFfmpegSync(
     ["-hide_banner", "-nostdin", "-nostats", "-loglevel", options.log ? "info" : "error", ...args],
     {
       cwd: options.cwd,
       encoding: "utf8",
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
       maxBuffer: 16 * 1024 * 1024,
     },
   );
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(
-      `FFmpeg exited with ${result.signal ?? result.status}: ${result.stderr.trim()}`,
+      `FFmpeg exited with ${result.signal ?? result.status}: ${String(result.stderr ?? "").trim()}`,
     );
   }
-  return result.stderr;
+  return String(result.stderr ?? "");
 }
 
 function detectedRatio(output: string, pattern: RegExp, durationSec: number): number {
@@ -96,8 +92,7 @@ export function measureOpeningHookActivity(
   const width = 160;
   const height = 90;
   const frameBytes = width * height * 3;
-  const result = spawnSync(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+  const result = runFfmpegSync(
     [
       "-hide_banner",
       "-nostdin",
@@ -118,8 +113,6 @@ export function measureOpeningHookActivity(
       "pipe:1",
     ],
     {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: 1024 * 1024,
     },
   );
@@ -130,7 +123,7 @@ export function measureOpeningHookActivity(
     );
   }
 
-  const frames = result.stdout;
+  const frames = result.stdout as Buffer;
   const sampledFrames = Math.floor(frames.length / frameBytes);
   if (sampledFrames === 0) throw new Error("FFmpeg returned no opening frames");
 
@@ -380,8 +373,42 @@ export interface CodeAnimationVitalityReport {
   summary: string;
 }
 
-const SLIDESHOW_PATTERN =
-  /\b(?:PlateMotionStage|CodeMvPlateStage|LayeredParallaxScene|ParallaxStage)\b|<Img\b/;
+const LEGACY_SLIDESHOW_PATTERN =
+  /\b(?:PlateMotionStage|CodeMvPlateStage|LayeredParallaxScene|ParallaxStage)\b/;
+const IMG_TAG_PATTERN = /<Img\b/;
+const REMOTE_IMG_SRC_PATTERN = /<Img\b[^>]*src\s*=\s*(?:\{\s*)?["']https?:\/\//i;
+
+function extractShotReferencedAssetIds(code: string): string[] {
+  const ids = new Set<string>();
+  for (const m of code.matchAll(/\bassets\s*\[\s*["']([^"']+)["']\s*\]/g)) {
+    if (m[1]) ids.add(m[1]);
+  }
+  for (const m of code.matchAll(/\bassets\.([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
+    if (m[1]) ids.add(m[1]);
+  }
+  for (const m of code.matchAll(/\bresolveAsset\w*\(\s*["']([^"']+)["']/g)) {
+    if (m[1]) ids.add(m[1]);
+  }
+  return [...ids];
+}
+
+function isAllowedUserArtworkImgShot(
+  source: string,
+  policy: Storyboard["userArtworkMotionPolicy"],
+  assets: readonly { id: string; kind: string; origin?: string }[] | undefined,
+): boolean {
+  if (policy !== "user_supplied_only") return false;
+  if (LEGACY_SLIDESHOW_PATTERN.test(source) || REMOTE_IMG_SRC_PATTERN.test(source)) return false;
+  if (!assets?.some((a) => a.kind === "image" && a.origin === "user_import")) {
+    return false;
+  }
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  for (const id of extractShotReferencedAssetIds(source)) {
+    const asset = byId.get(id);
+    if (asset?.origin !== "user_import") return false;
+  }
+  return /\b(?:interpolate|spring|useSpringMotion)\b/.test(source) || hasProceduralCraft(source);
+}
 const PROCEDURAL_SIGNAL_PATTERN =
   /\b(?:useShotPhases|BeatChoreographyStage|GenerativeWorldShader|ProceduralCanvasStage|MorphingVectorStage|Procedural3DStage|EditorialKineticStage|WebGLShaderLayer|ThreeCanvas|SvgPathDraw|KineticLyricStage|KineticText|OrbitDiagram|MetricCompareBar|TimelineTrack|RuleMatrixCard|useAudioEnergy)\b|<canvas\b/;
 const SHARED_SHOT_IMPORT_PATTERN = /\b(?:from\s*|import\s*(?:\(\s*)?)["']\.\/_shared\//;
@@ -449,6 +476,7 @@ export function evaluateProceduralCraftDensity(
 export function evaluateCodeAnimationVitality(
   projectDir: string,
   storyboard: Storyboard,
+  assets?: readonly { id: string; kind: string; origin?: string }[],
 ): CodeAnimationVitalityReport | undefined {
   const shots = storyboard.shots;
   if (shots.length === 0) return undefined;
@@ -496,7 +524,12 @@ export function evaluateCodeAnimationVitality(
         /\b(?:GenerativeWorldShader|ProceduralCanvasStage|MorphingVectorStage|Procedural3DStage|EditorialKineticStage|useShotPhases)\b/.test(
           combined,
         ));
-    const looksSlideshow = SLIDESHOW_PATTERN.test(source) && (explicitCodeMotion || !hasProcedural);
+    const hasLegacySlideshow = LEGACY_SLIDESHOW_PATTERN.test(source);
+    const hasDisallowedImg =
+      IMG_TAG_PATTERN.test(source) &&
+      !isAllowedUserArtworkImgShot(source, storyboard.userArtworkMotionPolicy, assets);
+    const looksSlideshow =
+      (hasLegacySlideshow || hasDisallowedImg) && (explicitCodeMotion || !hasProcedural);
     if (looksSlideshow) {
       plateSlideshowShots += 1;
       flaggedShotIds.push(shot.id);
@@ -707,29 +740,6 @@ function computeEvenSampleTimestamps(durationSec: number, fps: number, count: nu
   });
 }
 
-export function extractKeyframesAndContactSheet(
-  videoPath: string,
-  outDir: string,
-  durationSec: number,
-  count = 6,
-): { keyframePaths: string[]; contactSheetPath: string } {
-  if (!Number.isSafeInteger(count) || count < 1)
-    throw new Error("Keyframe count must be a positive integer");
-  if (!Number.isFinite(durationSec) || durationSec <= 0)
-    throw new Error("Keyframes require a positive video duration");
-
-  const timestamps = computeEvenSampleTimestamps(durationSec, probeMedia(videoPath).fps, count);
-  // For counts above six, choose representative frames across the whole sequence.
-  const selection =
-    count > 6
-      ? Array.from(
-          { length: 6 },
-          (_, index) => `eq(n\\,${Math.round((index * (count - 1)) / 5)})`,
-        ).join("+")
-      : undefined;
-  return extractFramesAndSheet(videoPath, outDir, timestamps, 3, 2, selection);
-}
-
 export type QcSampleMode = "even" | "per_shot";
 
 export function computePerShotSampleTimestamps(
@@ -775,8 +785,7 @@ function measureFrameStyle(videoPath: string, timestamp: number) {
   const width = 64;
   const height = 36;
   const pixelCount = width * height;
-  const result = spawnSync(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+  const result = runFfmpegSync(
     [
       "-hide_banner",
       "-nostdin",
@@ -796,7 +805,7 @@ function measureFrameStyle(videoPath: string, timestamp: number) {
       "rgb24",
       "pipe:1",
     ],
-    { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 },
+    { maxBuffer: 256 * 1024 },
   );
   if (result.error) throw result.error;
   if (result.status !== 0 || result.stdout.length !== pixelCount * 3) {
@@ -809,11 +818,12 @@ function measureFrameStyle(videoPath: string, timestamp: number) {
   let lumaSum = 0;
   let lumaSquaredSum = 0;
   let gradientSum = 0;
+  const rawFrame = result.stdout as Buffer;
   for (let index = 0; index < pixelCount; index++) {
     const offset = index * 3;
-    const red = result.stdout[offset]!;
-    const green = result.stdout[offset + 1]!;
-    const blue = result.stdout[offset + 2]!;
+    const red = rawFrame[offset]!;
+    const green = rawFrame[offset + 1]!;
+    const blue = rawFrame[offset + 2]!;
     const max = Math.max(red, green, blue);
     if (max > 0) saturationSum += (max - Math.min(red, green, blue)) / max;
 
@@ -1662,7 +1672,7 @@ export class QcVerifier {
       );
     }
 
-    const codeVitality = evaluateCodeAnimationVitality(projectDir, storyboard);
+    const codeVitality = evaluateCodeAnimationVitality(projectDir, storyboard, project.assets);
     if (codeVitality) {
       const explicitCodeMotion = storyboard.productionTrack === "code_motion";
       addCheck(

@@ -4,16 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { computeDirectoryHash } from "../domains/video/src/shared/hash.js";
 import { VideoWorkspace } from "../domains/video/src/shared/workspace.js";
 import { QcVerifier } from "../domains/video/src/video-code/qc.js";
 import { VideoRenderer } from "../domains/video/src/video-code/renderer.js";
 import { loadRootPluginRegistry } from "../platform/config/index.js";
 import { PluginRegistryConfigSchema } from "../platform/contracts/index.js";
-import { runPreflightCheck } from "../platform/executors/preflight.js";
+import { computeDirectoryHash } from "../platform/core/hash.js";
 import { registerPlatformControlTools } from "../platform/mcp/controlTools.js";
 import type { DomainToolSpec } from "../platform/mcp/domainCliRunner.js";
 import { buildMcpErrorResult } from "../platform/mcp/errorEnvelope.js";
+import { runPreflightCheck } from "../platform/resources/preflight.js";
 import { createDefaultPlatformRuntime } from "./index.js";
 
 export interface ControlMcpServerOptions {

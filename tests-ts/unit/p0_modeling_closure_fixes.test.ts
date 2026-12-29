@@ -20,6 +20,7 @@ import {
   blenderBpyModelingModule,
   runModelingTool,
 } from "../../domains/modeling/src/providerRegistry.js";
+import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import { CreationProjectSchema, PlanTaskRecordSchema } from "../../platform/contracts/index.js";
 import type { RoleExecutorPlugin } from "../../platform/executors/index.js";
 import { RoleExecutorRegistry } from "../../platform/executors/index.js";
@@ -37,6 +38,7 @@ function makeTempDir(prefix = "af-p0-mod-"): string {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  defaultPlatformConfigContext.reset();
   for (const dir of tempDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
@@ -511,6 +513,7 @@ describe("Modeling Domain P0 Closure Fixes", () => {
     } finally {
       await client.close();
       await srv.server.close();
+      defaultPlatformConfigContext.reset();
     }
 
     await expect(

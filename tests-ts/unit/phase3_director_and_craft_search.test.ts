@@ -403,7 +403,7 @@ describe("concept-first director ideation", () => {
         "anti-template-gravity",
         "themeOverrides",
         "StyleBible",
-        "Remotion parallax",
+        "code_motion",
       ]) {
         expect(instructions).toContain(term);
       }

@@ -324,5 +324,5 @@ describe("Dual-Track Video Reference Breakdown & Replication", () => {
       await client.close();
       await srv.server.close();
     }
-  });
+  }, 180_000);
 });

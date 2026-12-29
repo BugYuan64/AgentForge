@@ -613,6 +613,7 @@ function tryPythonAstVerifier(options: {
     }
     const run = spawnSync(options.pythonBin, args, {
       encoding: "utf8",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
       windowsHide: true,
       timeout: 15_000,
       stdio: ["ignore", "pipe", "pipe"],
@@ -826,6 +827,7 @@ export function verifyBlenderScript(options: {
           ["-X", `pycache_prefix=${tempDir}`, "-m", "py_compile", file],
           {
             encoding: "utf8",
+            env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
             windowsHide: true,
             timeout: 15_000,
             stdio: ["ignore", "pipe", "pipe"],

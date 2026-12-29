@@ -40,8 +40,50 @@ const VIDEO_SKILL_SEARCH_ROOTS = [
   "host/skills",
 ] as const;
 
-const FORBIDDEN_25D_PATTERN =
-  /\b(?:LayeredParallaxScene|ParallaxStage|PlateMotionStage|CodeMvPlateStage)\b|<Img\b/;
+const FORBIDDEN_LEGACY_SLIDESHOW_PATTERN =
+  /\b(?:LayeredParallaxScene|ParallaxStage|PlateMotionStage|CodeMvPlateStage)\b/;
+const IMG_TAG_PATTERN = /<Img\b/;
+const REMOTE_IMG_SRC_PATTERN = /<Img\b[^>]*src\s*=\s*(?:\{\s*)?["']https?:\/\//i;
+
+function extractReferencedAssetIds(code: string): string[] {
+  const ids = new Set<string>();
+  for (const m of code.matchAll(/\bassets\s*\[\s*["']([^"']+)["']\s*\]/g)) {
+    if (m[1]) ids.add(m[1]);
+  }
+  for (const m of code.matchAll(/\bassets\.([A-Za-z_][A-Za-z0-9_]*)\b/g)) {
+    if (m[1]) ids.add(m[1]);
+  }
+  for (const m of code.matchAll(/\bresolveAsset\w*\(\s*["']([^"']+)["']/g)) {
+    if (m[1]) ids.add(m[1]);
+  }
+  return [...ids];
+}
+
+function checkUserArtworkImgPolicy(
+  code: string,
+  policy: "disabled" | "user_supplied_only" | undefined,
+  assets: readonly { id: string; kind: string; origin?: string }[],
+): string | undefined {
+  if (!IMG_TAG_PATTERN.test(code)) return undefined;
+  if (policy !== "user_supplied_only") {
+    return "2.5D static-image slideshows (<Img>, LayeredParallaxScene, ParallaxStage, PlateMotionStage) are strictly forbidden in pure-code video.";
+  }
+  if (REMOTE_IMG_SRC_PATTERN.test(code)) {
+    return "userArtworkMotionPolicy='user_supplied_only' forbids remote http(s):// <Img> sources.";
+  }
+  const userImports = assets.filter((a) => a.kind === "image" && a.origin === "user_import");
+  if (userImports.length === 0) {
+    return "userArtworkMotionPolicy='user_supplied_only' requires at least one image asset with origin='user_import'.";
+  }
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  for (const id of extractReferencedAssetIds(code)) {
+    const asset = byId.get(id);
+    if (asset?.origin !== "user_import") {
+      return `userArtworkMotionPolicy='user_supplied_only' forbids non-user-import asset '${id}' (origin='${asset?.origin ?? "unknown"}').`;
+    }
+  }
+  return undefined;
+}
 
 const PROCEDURAL_CRAFT_PATTERN =
   /from\s+["']\.\/_shared\/|<canvas\b|getContext\(\s*["']2d["']\s*\)|getContext\(\s*["']webgl|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D|CinematicFramingMask|DiegeticStoryHud|createProceduralTexturePattern|drawParticleGlyphs|drawProceduralTransitionMask)\b|<svg\b/i;
@@ -485,13 +527,20 @@ function prepareVideoWorkerBatch(input: VideoWorkerBatchInput) {
             allowSiblingSharedImports: isWorldArchitect,
           });
           blockingIssues.push(...sandboxDiags.map((issue) => `${label}: ${issue}`));
-          if (
-            project.storyboard.productionTrack !== "diffusion_cinema" &&
-            FORBIDDEN_25D_PATTERN.test(code)
-          ) {
-            blockingIssues.push(
-              `${label}: 2.5D static-image slideshows (<Img>, LayeredParallaxScene, ParallaxStage, PlateMotionStage) are strictly forbidden in pure-code video.`,
+          if (project.storyboard.productionTrack !== "diffusion_cinema") {
+            if (FORBIDDEN_LEGACY_SLIDESHOW_PATTERN.test(code)) {
+              blockingIssues.push(
+                `${label}: Legacy 2.5D slideshow primitives (LayeredParallaxScene, ParallaxStage, PlateMotionStage, CodeMvPlateStage) are strictly forbidden.`,
+              );
+            }
+            const imgIssue = checkUserArtworkImgPolicy(
+              code,
+              project.storyboard.userArtworkMotionPolicy,
+              project.assets,
             );
+            if (imgIssue) {
+              blockingIssues.push(`${label}: ${imgIssue}`);
+            }
           }
           if (isShotCoder && !PROCEDURAL_CRAFT_PATTERN.test(code)) {
             blockingIssues.push(

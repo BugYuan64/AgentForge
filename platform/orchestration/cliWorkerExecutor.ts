@@ -18,7 +18,6 @@ import {
   killProcessSignal,
   normalizeExecutorModel,
   type RoleExecutorRegistry,
-  readCodexUserConfigMeta,
   runRoleExecutor,
   sanitizeWorkerEnv,
   snapshotWorkDirFiles,
@@ -76,10 +75,6 @@ function validateCommand(value: unknown): asserts value is CliWorkerCommandSpec 
   ) {
     throw new Error("Invalid CLI worker command. Expected a non-empty command and string args");
   }
-}
-
-export function readCodexUserMcpServerIds(codexHome?: string): string[] {
-  return readCodexUserConfigMeta(codexHome).mcpServers.map((server) => server.id);
 }
 
 export function buildDefaultCliWorkerCommand(

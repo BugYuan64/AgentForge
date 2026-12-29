@@ -14,7 +14,7 @@ import {
   sharedFetch,
 } from "../../../../platform/core/httpResilience.js";
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
-import { prepareVisionAttachment } from "../../../../platform/roles/shared/imageAttachmentPrep.js";
+import { prepareVisionAttachment } from "../../../../platform/media-utils/imageAttachmentPrep.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
 import { probeMedia } from "../shared/mediaProbe.js";
 import {

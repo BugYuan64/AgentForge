@@ -1,9 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { PlatformGameScorecardSchema } from "../../../../platform/contracts/index.js";
+import {
+  PlatformGameScorecardSchema,
+  type RoleProvenanceEntry,
+  RoleProvenanceEntrySchema,
+  type RoleProvenanceSummary,
+  RoleProvenanceSummarySchema,
+} from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../../platform/core/paths.js";
+import { defaultBrainGatePort } from "../../../../platform/roles/index.js";
 import { computeGameWorkspaceContentHash, GameJobLedger } from "./gameJobLedger.js";
 
 export const GameReportArtifactRefSchema = z.object({
@@ -34,8 +41,15 @@ export const GameReportPackageSchema = z.object({
       passedFloor: z.boolean(),
     })
     .optional(),
+  roleProvenance: RoleProvenanceSummarySchema.optional(),
   deliveryGateStatus: z
-    .enum(["tech_qc_failed", "pending_visual_review", "visual_review_failed", "delivery_approved"])
+    .enum([
+      "tech_qc_failed",
+      "pending_visual_review",
+      "visual_review_failed",
+      "delivery_approved",
+      "approved_with_role_bypass_warning",
+    ])
     .optional(),
   schemaVersion: z.literal(1).default(1),
   reportId: z.string().min(1),
@@ -101,6 +115,13 @@ function renderReportMarkdown(pkg: GameReportPackage): string {
       );
     }
   }
+  if (pkg.roleProvenance?.downgraded) {
+    lines.push(
+      "",
+      "> [!CAUTION]",
+      `> **ROLE BYPASS DETECTED — DELIVERY REPORT DOWNGRADED** — ${pkg.roleProvenance.warningBanner ?? ""}`,
+    );
+  }
   if (pkg.visualReviews.length > 0) {
     lines.push("", "## Visual Reviews", "");
     for (const review of pkg.visualReviews) {
@@ -138,6 +159,7 @@ export function buildGameReport(input: {
   engineId?: string;
   workspaceRevision?: number;
   visualReviews?: Array<z.input<typeof GameReportReviewEntrySchema>>;
+  roleProvenanceEntries?: RoleProvenanceEntry[];
 }): GameReportPackage {
   const projectRoot = path.resolve(input.projectRoot);
   const stateDir = path.resolve(input.stateDir ?? path.join(projectRoot, ".vc-game"));
@@ -214,6 +236,29 @@ export function buildGameReport(input: {
     };
   }
 
+  const roleProvenanceEntries =
+    input.roleProvenanceEntries ??
+    (() => {
+      const target = path.join(stateDir, "role-provenance.jsonl");
+      if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return [];
+      const parsed: RoleProvenanceEntry[] = [];
+      for (const rawLine of fs.readFileSync(target, "utf8").split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        try {
+          const entry = RoleProvenanceEntrySchema.safeParse(JSON.parse(line));
+          if (entry.success) parsed.push(entry.data);
+        } catch {
+          // Ignore malformed trailing line.
+        }
+      }
+      return parsed;
+    })();
+  const roleProvenance: RoleProvenanceSummary | undefined =
+    roleProvenanceEntries.length > 0
+      ? defaultBrainGatePort.summarizeRoleProvenance(roleProvenanceEntries)
+      : undefined;
+
   let deliveryGateStatus: GameReportPackage["deliveryGateStatus"] = "pending_visual_review";
   if (recordedState === "failed") {
     deliveryGateStatus = "tech_qc_failed";
@@ -227,6 +272,11 @@ export function buildGameReport(input: {
     } else if (recordedState === "passed") {
       deliveryGateStatus = "delivery_approved";
     }
+  }
+  if (deliveryGateStatus === "delivery_approved" && roleProvenance?.downgraded) {
+    deliveryGateStatus = "approved_with_role_bypass_warning";
+    warnings.push(roleProvenance.warningBanner ?? "Role bypass detected.");
+    unverifiedItems.push(roleProvenance.warningBanner ?? "Role bypass detected.");
   }
 
   const reportId = platformShortId("grep");
@@ -246,6 +296,7 @@ export function buildGameReport(input: {
     artifacts,
     visualReviews,
     ...(gameScorecard ? { gameScorecard } : {}),
+    ...(roleProvenance ? { roleProvenance } : {}),
     deliveryGateStatus,
     unverifiedItems: [...new Set(unverifiedItems)],
     warnings,

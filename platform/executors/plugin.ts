@@ -149,6 +149,7 @@ export interface RoleExecutorPlugin {
   readonly supportsZeroMcp: boolean;
   readonly supportsStructuredJson: boolean;
   readonly supportsShell?: boolean;
+  readonly strictCatalogValidation?: boolean;
 
   resolveBinary?(def: Pick<RoleExecutorRuntimeDef, "binary">): string | undefined;
   prepareCliLaunch?(req: RoleExecutorLaunchRequest): Promise<PreparedCliLaunch> | PreparedCliLaunch;
@@ -418,7 +419,7 @@ export class RoleExecutorRegistry {
       };
     }
     const matched = catalog.models.find((m) => m.id === normalized || m.displayName === normalized);
-    if (availableModels.length > 0 && !matched && def.kind === "agy_cli") {
+    if (availableModels.length > 0 && !matched && plugin.strictCatalogValidation) {
       return {
         ok: false,
         supportsMultimodal: plugin.supportsMultimodal,

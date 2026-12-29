@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { readImagePixels64x64 } from "../../../../platform/media-utils/imageMetrics.js";
 import type { RenderArtifactRecord } from "./contracts/project.js";
 import {
@@ -14,7 +14,6 @@ import {
 import { shortId } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
 import { resolveContainedPath } from "./paths.js";
-import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
 import { extractImageVisualTokens } from "./reference.js";
 
 export interface CompareReferenceInput {
@@ -176,12 +175,7 @@ function alignment(
   };
 }
 
-export {
-  alignment as computePairAlignmentMetrics,
-  correlation as computeLumaCorrelation,
-  histogram as computeRgbHistogram,
-  lowFrequency as computeLowFrequencyLuma,
-};
+export { alignment as computePairAlignmentMetrics };
 
 function sideBySide(
   referencePath: string,
@@ -204,32 +198,34 @@ function sideBySide(
     panel(1, "0x46dce8", "code"),
     "[ref][code]hstack=inputs=2[out]",
   ].join(";");
-  execFileSync(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
-    [
-      "-hide_banner",
-      "-nostdin",
-      "-v",
-      "error",
-      "-n",
-      "-i",
-      referencePath,
-      "-i",
-      renderPath,
-      "-filter_complex",
-      filters,
-      "-map",
-      "[out]",
-      "-frames:v",
-      "1",
-      "-threads",
-      "1",
-      "-update",
-      "1",
-      output,
-    ],
-    { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] },
-  );
+  const sideBySide = runFfmpegSync([
+    "-hide_banner",
+    "-nostdin",
+    "-v",
+    "error",
+    "-n",
+    "-i",
+    referencePath,
+    "-i",
+    renderPath,
+    "-filter_complex",
+    filters,
+    "-map",
+    "[out]",
+    "-frames:v",
+    "1",
+    "-threads",
+    "1",
+    "-update",
+    "1",
+    output,
+  ]);
+  if (sideBySide.error) throw sideBySide.error;
+  if (sideBySide.status !== 0) {
+    throw new Error(
+      `FFmpeg side-by-side comparison failed (exit ${sideBySide.signal ?? sideBySide.status}): ${String(sideBySide.stderr ?? "").trim()}`,
+    );
+  }
   if (!fs.statSync(output, { throwIfNoEntry: false })?.size)
     throw new Error("FFmpeg produced no comparison PNG");
 }

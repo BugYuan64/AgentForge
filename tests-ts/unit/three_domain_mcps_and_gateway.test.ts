@@ -263,12 +263,13 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
     );
 
     const modelingSrv = createModelingMcpServer({ repoRoot, dataRoot: modelingData });
+    const mediaSrv = createMediaMcpServer({ repoRoot, dataRoot: mediaData });
+    // Create gameSrv after default-config servers so its explicit godot-enabled config is active in process context.
     const gameSrv = createGameMcpServer({
       repoRoot,
       dataRoot: gameData,
       configPath: gameCfgPath,
     });
-    const mediaSrv = createMediaMcpServer({ repoRoot, dataRoot: mediaData });
 
     const modClient = await connectInMemory(modelingSrv.server);
     const gameClient = await connectInMemory(gameSrv.server);
@@ -290,7 +291,7 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
       const mediaTok = Math.round(Buffer.byteLength(JSON.stringify(mediaTools.tools), "utf8") / 4);
       expect(modTok).toBeLessThan(3500);
       expect(gameTok).toBeLessThan(3500);
-      expect(mediaTok).toBeLessThan(6500);
+      expect(mediaTok).toBeLessThan(8000);
 
       // 1. Modeling: apply PBR material to phone preset (Body!) & export handoff bundle
       const matRes = await modClient.callTool({

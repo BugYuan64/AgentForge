@@ -194,10 +194,6 @@ export function registerDomainIdeationRules(
   domainIdeationRulesBuilders.set(domain, builder);
 }
 
-export function resetDomainIdeationRules(): void {
-  domainIdeationRulesBuilders.clear();
-}
-
 const FALLBACK_DIRECTOR_CHARTER = [
   "# Platform Role Charter: Director (Single-Instance, Zero-MCP)",
   "",

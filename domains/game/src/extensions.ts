@@ -29,7 +29,7 @@ export function buildGameIdeationRules(options: { mode: string; entryMode?: stri
   ];
   if (options.mode === "ideation") {
     lines.push(
-      "- Produce 3 to 6 genuinely distinct game directions with different `styleDirection` and `flowStructure` values.",
+      "- Produce 3 to 4 genuinely distinct game directions with different `styleDirection` and `flowStructure` values.",
     );
   }
   if (options.entryMode === "direct_refine") {

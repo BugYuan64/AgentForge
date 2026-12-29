@@ -198,8 +198,50 @@ it("enforces acyclic layering between platform/executors, platform/roles, and pl
       expect(violations, path.relative(repoRoot, filename)).toEqual([]);
     }
   };
-  checkForbiddenTargets("platform/executors", /^platform\/(?:roles|orchestration|workers)\//);
+  checkForbiddenTargets(
+    "platform/executors",
+    /^platform\/(?:roles|orchestration|workers|resources)\//,
+  );
   checkForbiddenTargets("platform/roles", /^platform\/(?:orchestration|workers)\//);
+  checkForbiddenTargets("platform/skills", /^platform\/(?:roles|orchestration)\//);
+});
+
+it("keeps resources/src independent of platform/roles and platform/executors/builtin", () => {
+  const resourceFiles = sourceFiles(path.join(repoRoot, "resources", "src"));
+  expect(resourceFiles.length).toBeGreaterThan(0);
+  const forbidden = /^platform\/(?:roles|executors\/builtin)\//;
+  for (const filename of resourceFiles) {
+    const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
+    const violations = importedFiles.filter(({ fileName }) => {
+      const specifier = fileName.replaceAll("\\", "/");
+      if (!specifier.startsWith(".")) return false;
+      const target = path
+        .relative(repoRoot, path.resolve(path.dirname(filename), specifier))
+        .replaceAll("\\", "/");
+      return forbidden.test(target);
+    });
+    expect(violations, path.relative(repoRoot, filename)).toEqual([]);
+  }
+});
+
+it("prevents L2A domain drivers from reverse-importing L2B provider registries", () => {
+  for (const domain of ["image", "video", "modeling", "game"]) {
+    const driversDir = path.join(repoRoot, "domains", domain, "src", "drivers");
+    if (!fs.existsSync(driversDir)) continue;
+    const driverFiles = sourceFiles(driversDir);
+    for (const filename of driverFiles) {
+      const { importedFiles } = ts.preProcessFile(fs.readFileSync(filename, "utf8"), true, true);
+      const violations = importedFiles.filter(({ fileName }) => {
+        const specifier = fileName.replaceAll("\\", "/");
+        if (!specifier.startsWith(".")) return false;
+        const target = path
+          .relative(repoRoot, path.resolve(path.dirname(filename), specifier))
+          .replaceAll("\\", "/");
+        return /(?:^|\/)(?:providerRegistry|.*Providers)(?:\.[jt]s)?$/.test(target);
+      });
+      expect(violations, path.relative(repoRoot, filename)).toEqual([]);
+    }
+  }
 });
 
 it("keeps top-level resources/ workspace decoupled from domains, adapters, and gateway, and platform decoupled from resources/", () => {

@@ -380,6 +380,7 @@ async function runBlenderHelperProcess(options: {
           windowsVerbatimArguments: invocation.windowsVerbatimArguments,
           stdio: ["ignore", "pipe", "pipe"],
           env: sanitizeWorkerEnv({
+            PYTHONDONTWRITEBYTECODE: "1",
             AGENTFORGE_BLENDER_HELPER_DIR: path.dirname(helperPath),
             ...(rigsDir ? { AGENTFORGE_BLENDER_RIGS_DIR: rigsDir } : {}),
           }),
@@ -505,73 +506,6 @@ export async function smokeVerifyBlenderScene(options: {
     ok,
     renderedFrames,
     renderLogs: combinedLogs.slice(-16_000),
-    verify,
-  };
-}
-
-export async function renderBlenderSceneFinal(options: {
-  repoRoot: string;
-  scriptPath: string;
-  outDir: string;
-  frames?: number[];
-  width?: number;
-  height?: number;
-  samples?: number;
-  engine?: "EEVEE" | "CYCLES";
-  device?: "auto" | "gpu" | "cpu";
-  signal?: AbortSignal;
-}): Promise<{
-  ok: boolean;
-  renderedFrames: string[];
-  blenderVersion?: string;
-  engine?: string;
-  logs: string;
-  verify: BlenderScriptVerifyReport;
-}> {
-  fs.mkdirSync(options.outDir, { recursive: true });
-  const args = [
-    "run-script",
-    "--script",
-    path.resolve(options.scriptPath),
-    "--out-dir",
-    path.resolve(options.outDir),
-    "--width",
-    String(options.width ?? 1920),
-    "--height",
-    String(options.height ?? 1080),
-    ...(options.samples ? ["--samples", String(options.samples)] : []),
-    ...(options.engine ? ["--engine", options.engine] : []),
-    "--device",
-    options.device ?? "auto",
-    ...(options.frames?.length ? ["--frames", options.frames.join(",")] : []),
-  ];
-  const run = await runBlenderHelperProcess({
-    repoRoot: options.repoRoot,
-    lockName: "gpu_render",
-    maxConcurrency: 1,
-    label: `blender-final:${path.basename(options.scriptPath)}`,
-    timeoutMs: 900_000,
-    args,
-    signal: options.signal,
-  });
-  const payload = parseBlenderJsonPayload(run.stdout);
-  const renderedFrames = Array.isArray(payload?.renderedFiles)
-    ? payload.renderedFiles.filter((f): f is string => typeof f === "string")
-    : [];
-  const combinedLogs = [run.stderr, run.stdout].filter(Boolean).join("\n");
-  const verify = verifyBlenderScript({
-    scriptPath: options.scriptPath,
-    framePaths: renderedFrames.slice(0, 5),
-    renderLogs: combinedLogs,
-    repoRoot: options.repoRoot,
-  });
-  return {
-    ok: run.exitCode === 0 && renderedFrames.length > 0 && verify.ok,
-    renderedFrames,
-    blenderVersion:
-      typeof payload?.blenderVersion === "string" ? payload.blenderVersion : undefined,
-    engine: typeof payload?.engine === "string" ? payload.engine : undefined,
-    logs: combinedLogs.slice(-16_000),
     verify,
   };
 }

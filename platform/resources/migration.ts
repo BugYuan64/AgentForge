@@ -1407,5 +1407,61 @@ export function detectUnifiedResourceEnableChanges(
     }
   }
 
+  const compareRoleToggle = (
+    category: string,
+    id: string,
+    prevEnabled: boolean | null,
+    nextEnabled: boolean | null,
+  ) => {
+    if (prevEnabled === nextEnabled || (prevEnabled === null && nextEnabled === false)) return;
+    changes.push({
+      category,
+      id,
+      previousEnabled: prevEnabled,
+      requestedEnabled: nextEnabled,
+      action: nextEnabled === null ? "removed" : prevEnabled === null ? "added_enabled" : "toggled",
+    });
+  };
+  const compareRoleAdapters = (category: string, prevRaw: unknown, nextRaw: unknown) => {
+    const toMap = (arr: unknown) => {
+      const m = new Map<string, boolean>();
+      if (!Array.isArray(arr)) return m;
+      for (const item of arr) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as { candidateId?: string; executorId?: string; enabled?: boolean };
+        const id = rec.candidateId ?? rec.executorId;
+        if (typeof id === "string" && id.trim()) m.set(id, rec.enabled === true);
+      }
+      return m;
+    };
+    const before = toMap(prevRaw);
+    const after = toMap(nextRaw);
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      compareRoleToggle(category, id, before.get(id) ?? null, after.get(id) ?? null);
+    }
+  };
+  const prevRoles = (previous.roles ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  const nextRoles = (next.roles ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  for (const [roleKey, label] of [
+    ["director", "director"],
+    ["visualReviewer", "visual_reviewer"],
+    ["workers", "workers"],
+  ] as const) {
+    const prevRole = prevRoles[roleKey];
+    const nextRole = nextRoles[roleKey];
+    if (!prevRole && !nextRole) continue;
+    compareRoleToggle(
+      "roles",
+      label,
+      prevRole ? prevRole.enabled !== false : null,
+      nextRole ? nextRole.enabled !== false : null,
+    );
+    compareRoleAdapters(
+      `roles.${label}.adapters`,
+      prevRole?.adapters ?? prevRole?.candidates,
+      nextRole?.adapters ?? nextRole?.candidates,
+    );
+  }
+
   return changes;
 }

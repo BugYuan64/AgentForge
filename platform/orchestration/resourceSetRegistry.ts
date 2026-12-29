@@ -330,13 +330,3 @@ export class ResourceSetRegistry {
     );
   }
 }
-
-export function resourceSetRegistryFromAdapters(
-  adapters: { get(adapterId: string): DomainAdapter | undefined },
-  sets: ResourceSet[] = [],
-): ResourceSetRegistry {
-  return new ResourceSetRegistry(
-    (provider) => (provider.adapterId ? adapters.get(provider.adapterId) : undefined),
-    sets,
-  );
-}

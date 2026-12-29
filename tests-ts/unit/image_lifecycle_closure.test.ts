@@ -824,7 +824,9 @@ describe("Image Studio Lifecycle & Capability Closure (Phases 1-3)", () => {
       async executeDirect(req) {
         const outFile = path.join(req.workDir, "output", "template.html");
         fs.mkdirSync(path.dirname(outFile), { recursive: true });
-        const html = req.prompt.includes("BAD_EXTERNAL")
+        const briefPath = path.join(req.workDir, "TASK_BRIEF.md");
+        const taskText = `${req.prompt}\n${fs.existsSync(briefPath) ? fs.readFileSync(briefPath, "utf8") : ""}`;
+        const html = taskText.includes("BAD_EXTERNAL")
           ? '<html><script src="https://evil.example/x.js"></script></html>'
           : '<!doctype html><html><body style="margin:0;width:320px;height:240px;background:#FF5A36;color:#FFF;display:flex;align-items:center;justify-content:center;"><h1>POSTER</h1></body></html>';
         fs.writeFileSync(outFile, html, "utf8");
@@ -918,7 +920,7 @@ describe("Image Studio Lifecycle & Capability Closure (Phases 1-3)", () => {
       await client.close();
       await server.close();
     }
-  }, 60_000);
+  });
 
   it("executes batch_generate + idempotent cacheHit + real persisted outputPath via local CLI fixture provider, plus Control Plane image.verify_qc and single-still scoring", async () => {
     const dataRoot = makeTmpDir("af-img-batch-data-");

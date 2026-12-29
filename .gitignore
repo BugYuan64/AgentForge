@@ -1,5 +1,4 @@
 .env
-agentforge.plugins.local.json
 resources/registry/*.local.json
 agentforge.workflows.local.json
 domains/*/*.plugins.local.json

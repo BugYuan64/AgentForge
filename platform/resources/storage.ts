@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadProjectEnv } from "../config/envLoader.js";
+import { isIgnoredRepoLocalOverridePath } from "../config/registryCore.js";
 import {
   assertNoPlaintextSecrets,
   hydratePlatformConfigContext,
@@ -56,6 +57,7 @@ export function loadUnifiedResourceRegistry(
   const localOverridePath = resolveLocalOverridePath(filename);
   const hasLocalOverride =
     localOverridePath !== filename &&
+    !isIgnoredRepoLocalOverridePath(localOverridePath) &&
     (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);
 
   const raw = JSON.parse(fs.readFileSync(filename, "utf8").replace(/^\uFEFF/, "")) as Record<

@@ -115,10 +115,6 @@ export function resolveFilterComplexFileFlag(ffmpegPath?: string): FilterComplex
   return flag;
 }
 
-export function clearFfmpegCompatCache(): void {
-  filterComplexFlagCache.clear();
-}
-
 export function runFfmpegSync(
   args: string[],
   options: {

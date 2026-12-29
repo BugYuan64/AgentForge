@@ -26,6 +26,12 @@ const MICROKERNEL_VIDEO_INSTANCES = new Set<VideoWorkerInstanceId>([
   "video_template_filler",
 ]);
 
+function normalizeVideoWorkerRole(role: string): string {
+  if (role === "shot_coder") return "video_shot_coder";
+  if (role === "template_filler") return "video_template_filler";
+  return role;
+}
+
 function videoWorkerJobSummary(started: ReturnType<typeof startVideoWorkerBatchAsync>) {
   const { async, batchId, roleInstance, concurrency, total, jobIds, jobs } = started;
   return { async, batchId, roleInstance, concurrency, total, jobIds, jobs };
@@ -69,7 +75,7 @@ export function createWorkerAndHandoffHandlers(
                 args.allowGateOverride === true,
               )
             : undefined;
-        const requestedRole = String(args.role ?? "video_shot_coder");
+        const requestedRole = normalizeVideoWorkerRole(String(args.role ?? "video_shot_coder"));
         if (MICROKERNEL_VIDEO_INSTANCES.has(requestedRole as VideoWorkerInstanceId)) {
           const roleInstance = requestedRole as VideoWorkerInstanceId;
           const shotIds = Array.isArray(args.shotIds)
@@ -181,7 +187,9 @@ export function createWorkerAndHandoffHandlers(
           tasks.every(
             (t) =>
               typeof t?.role === "string" &&
-              MICROKERNEL_VIDEO_INSTANCES.has(t.role as VideoWorkerInstanceId),
+              MICROKERNEL_VIDEO_INSTANCES.has(
+                normalizeVideoWorkerRole(t.role) as VideoWorkerInstanceId,
+              ),
           )
         ) {
           const groupedTasks = new Map<
@@ -189,7 +197,7 @@ export function createWorkerAndHandoffHandlers(
             z.input<typeof VideoWorkerTaskInputSchema>[]
           >();
           for (const [idx, t] of tasks.entries()) {
-            const roleInstance = t.role as VideoWorkerInstanceId;
+            const roleInstance = normalizeVideoWorkerRole(t.role) as VideoWorkerInstanceId;
             let group = groupedTasks.get(roleInstance);
             if (!group) {
               group = [];
@@ -319,7 +327,7 @@ export function createWorkerAndHandoffHandlers(
       if (action === "worker_status") {
         const jobId = typeof args.jobId === "string" ? args.jobId : "";
         if (jobId) {
-          const job = getCachedOrchestrator()?.getWorkerJob(jobId) ?? jobManager.getJob(jobId);
+          const job = jobManager.getJob(jobId) ?? getCachedOrchestrator()?.getWorkerJob(jobId);
           if (!job) throw new Error(`Unknown worker job '${jobId}'`);
           return { data: { job: args.detail === "summary" ? summarizeAsyncRoleJob(job) : job } };
         }
@@ -344,7 +352,9 @@ export function createWorkerAndHandoffHandlers(
         const jobId = String(args.jobId ?? "");
         const orch = getCachedOrchestrator();
         return {
-          data: orch ? orch.cancelWorkerJob(jobId) : jobManager.cancelJob(jobId),
+          data: orch?.getWorkerJob(jobId)
+            ? orch.cancelWorkerJob(jobId)
+            : jobManager.cancelJob(jobId),
         };
       }
       if (action === "export_handoff") {

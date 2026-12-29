@@ -102,6 +102,7 @@ export interface RoleValidationOutcome<TArtifact = unknown> {
   warnings?: string[];
   repairPromptHint?: string;
   repairAttachments?: string[];
+  repairAttachmentsOnly?: boolean;
 }
 
 export interface RoleWorkspaceContext<TTask = unknown> {

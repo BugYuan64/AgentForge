@@ -12,7 +12,7 @@ import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js
 import {
   buildSafeSpawnInvocation,
   sanitizeWorkerEnv,
-} from "../../../../platform/executors/processUtils.js";
+} from "../../../../platform/core/processUtils.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverPlugin,
@@ -24,7 +24,7 @@ import {
 } from "../../../../platform/plugins/toolDriver.js";
 import { withRenderLock } from "../../../../platform/roles/shared/renderLock.js";
 import { verifyBlenderScript } from "../blenderVerify.js";
-import { blenderModelingCommand, findModelingToolCommand } from "../providerRegistry.js";
+import { blenderModelingCommand, findModelingToolCommand } from "./toolCommand.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -350,7 +350,7 @@ function probeBundledPythonPackages(
       windowsHide: true,
       windowsVerbatimArguments: inv.windowsVerbatimArguments,
       timeout: Math.min(timeoutMs, 8_000),
-      env: sanitizeWorkerEnv(undefined, { baseEnv: env, passEnv }),
+      env: sanitizeWorkerEnv({ PYTHONDONTWRITEBYTECODE: "1" }, { baseEnv: env, passEnv }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (res.error || res.status !== 0) return undefined;
@@ -380,7 +380,10 @@ async function invokeBlenderProcess(
   );
   const { stdout, stderr } = await execFileAsync(inv.command, inv.args, {
     cwd: req.cwd ?? options.cwd ?? req.repoRoot,
-    env: sanitizeWorkerEnv(options.env, { baseEnv: req.env, passEnv: slot?.passEnv }),
+    env: sanitizeWorkerEnv(
+      { PYTHONDONTWRITEBYTECODE: "1", ...options.env },
+      { baseEnv: req.env, passEnv: slot?.passEnv },
+    ),
     timeout: req.timeoutMs ?? options.timeoutMs ?? defaultTimeoutMs,
     signal: req.signal,
     encoding: "utf8",
@@ -422,7 +425,10 @@ export const blenderToolDriver: ToolDriverPlugin<BlenderCompatProfile> = {
       windowsHide: true,
       windowsVerbatimArguments: inv.windowsVerbatimArguments,
       timeout: ctx.timeoutMs ?? 6_000,
-      env: sanitizeWorkerEnv(undefined, { baseEnv: ctx.env, passEnv: slot?.passEnv }),
+      env: sanitizeWorkerEnv(
+        { PYTHONDONTWRITEBYTECODE: "1" },
+        { baseEnv: ctx.env, passEnv: slot?.passEnv },
+      ),
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (res.error || res.status !== 0) {

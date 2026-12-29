@@ -15,7 +15,7 @@ import {
 import {
   buildSafeSpawnInvocation,
   sanitizeWorkerEnv,
-} from "../../../platform/executors/processUtils.js";
+} from "../../../platform/core/processUtils.js";
 import { callCompanionMcpTool } from "../../../platform/mcp/companionClient.js";
 import { probeImageDimensions } from "../../../platform/media-utils/imageMetrics.js";
 import type {
@@ -148,6 +148,36 @@ export function resolveImageProviderEnvCredentials(
   const apiKey = provider.apiKeyEnv ? env[provider.apiKeyEnv]?.trim() : undefined;
   const model =
     (provider.modelEnv ? env[provider.modelEnv]?.trim() : undefined) || provider.defaultModel;
+  return { baseUrl, apiKey, model };
+}
+
+export function resolveDiffusionEnvCredentials(
+  provider: DiffusionProviderPlugin,
+  env: NodeJS.ProcessEnv = process.env,
+): {
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+} {
+  const baseUrl =
+    (provider.baseUrlEnv ? env[provider.baseUrlEnv]?.trim() : undefined) ||
+    env.VIDEOCREATOR_DIFFUSION_BASE_URL?.trim() ||
+    env.VIDEOCREATOR_API_BASE_URL?.trim() ||
+    env.AGENTFORGE_DIFFUSION_BASE_URL?.trim() ||
+    env.AGENTFORGE_API_BASE_URL?.trim() ||
+    env.OPENAI_BASE_URL?.trim();
+  const apiKey =
+    (provider.apiKeyEnv ? env[provider.apiKeyEnv]?.trim() : undefined) ||
+    env.VIDEOCREATOR_DIFFUSION_API_KEY?.trim() ||
+    env.VIDEOCREATOR_API_KEY?.trim() ||
+    env.AGENTFORGE_DIFFUSION_API_KEY?.trim() ||
+    env.AGENTFORGE_API_KEY?.trim() ||
+    env.OPENAI_API_KEY?.trim();
+  const model =
+    (provider.modelEnv ? env[provider.modelEnv]?.trim() : undefined) ||
+    env.VIDEOCREATOR_DIFFUSION_MODEL?.trim() ||
+    env.AGENTFORGE_DIFFUSION_MODEL?.trim() ||
+    provider.defaultModel?.trim();
   return { baseUrl, apiKey, model };
 }
 

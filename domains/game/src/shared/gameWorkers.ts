@@ -11,6 +11,8 @@ import {
 } from "../../../../platform/roles/index.js";
 import { resolveGamePath } from "../gameWorkspace.js";
 import "../roleProfiles.js";
+import { type GodotProbeOptions, probeGodotEnvironment } from "../gameAdapter.js";
+import { runGameHeadlessCheck } from "./gameService.js";
 import { validateGamePatchFiles } from "./gdscriptSandbox.js";
 
 export const GameWorkerRoleSchema = z.enum(["game_script_coder", "game_scene_coder"]);
@@ -114,6 +116,8 @@ export async function dispatchGameWorkerBatch(input: {
   registry?: RoleExecutorRegistry;
   dryRun?: boolean;
   manifestSummary?: string;
+  runGodotHeadlessCheck?: boolean;
+  godotProbeOptions?: GodotProbeOptions;
 }): Promise<GameWorkerBatchResult> {
   const role: GameWorkerRole = input.role ?? "game_script_coder";
   const normalizedTasks = validateAndNormalizeTargets(input.projectRoot, input.tasks);
@@ -172,7 +176,7 @@ export async function dispatchGameWorkerBatch(input: {
     dryRun: input.dryRun,
     tasks: batchTasks,
     validator: {
-      validate({ task, outputDir, rawText }) {
+      async validate({ task, outputDir, rawText }) {
         const normalizedPath = String(task.metadata?.normalizedPath ?? "");
         const outputName = String(task.metadata?.outputName ?? path.posix.basename(normalizedPath));
         const outputPath = path.join(outputDir, outputName);
@@ -193,6 +197,37 @@ export async function dispatchGameWorkerBatch(input: {
             ),
             repairPromptHint: `Fix all sandbox/syntax issues above and rewrite output/${outputName}.`,
           };
+        }
+        if (input.runGodotHeadlessCheck === true && /\.gd$/i.test(normalizedPath)) {
+          const godotProbe = probeGodotEnvironment(input.godotProbeOptions);
+          if (godotProbe.godot.available) {
+            const tempProject = fs.mkdtempSync(path.join(outputDir, "__godot_smoke-"));
+            try {
+              const projGodot = path.join(input.projectRoot, "project.godot");
+              if (fs.existsSync(projGodot)) {
+                fs.copyFileSync(projGodot, path.join(tempProject, "project.godot"));
+              }
+              const targetFile = path.join(tempProject, normalizedPath);
+              fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+              fs.writeFileSync(targetFile, content, "utf8");
+              const headless = await runGameHeadlessCheck({
+                projectRoot: tempProject,
+                probeOptions: input.godotProbeOptions,
+                quitAfter: 2,
+              });
+              if (headless.outcome.verdict === "failed") {
+                return {
+                  ok: false,
+                  blockingIssues: [
+                    `Godot --headless parse/script check failed: ${headless.outcome.summary}`,
+                  ],
+                  repairPromptHint: `Fix the GDScript headless error above and rewrite output/${outputName}.`,
+                };
+              }
+            } finally {
+              fs.rmSync(tempProject, { recursive: true, force: true });
+            }
+          }
         }
         return {
           ok: true,

@@ -5,6 +5,7 @@ import {
   PlatformVisualEvidenceBundleSchema,
 } from "../../../../../platform/contracts/index.js";
 import {
+  createFailedRunVerifier,
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
 } from "../../../../../platform/roles/index.js";
@@ -442,13 +443,28 @@ export function createRenderAndQcHandlers(
               ? args.failedRunId.trim()
               : undefined;
         const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+          projectId,
           role: "visual_reviewer",
           action: "qc_and_report(submit_review)",
           roleEnabled: reviewerState.enabled,
           readyExecutorIds: reviewerState.readyExecutorIds,
           usedPlatformRole: !externalBrain,
           executorId: review.reviewerExecutor,
-          ...(externalBrain ? { bypassReason, failedRunId } : { runId: review.reviewId }),
+          ...(externalBrain
+            ? {
+                bypassReason,
+                failedRunId,
+                verifyFailedRunId: createFailedRunVerifier({
+                  domain: "video",
+                  projectId,
+                  jobManager: ctx.jobManager,
+                  loadProvenance: () =>
+                    workspace.projectExists(projectId)
+                      ? workspace.listRoleProvenance(projectId)
+                      : [],
+                }),
+              }
+            : { runId: review.reviewId }),
         });
         const visualReviewerAdvisory =
           readyReviewers.length > 0 && !selfReviewReason

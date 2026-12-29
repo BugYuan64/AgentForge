@@ -1577,6 +1577,7 @@ export function promoteReferenceToAsset(
     kind: "image",
     id: options?.assetId,
     filename: options?.filename ?? `${reference.id}${path.extname(previewAbsolutePath)}`,
+    origin: "generated_ai",
     width,
     height,
   });

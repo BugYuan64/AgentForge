@@ -17,6 +17,16 @@ export interface ExecutePlatformRoleTaskOptions<TTask, TArtifact> {
   basePrompt: string;
   initialAttachments: readonly string[];
   maxRepairAttempts?: number;
+  compactRepairPrompt?: boolean;
+  buildRepairPrompt?: (ctx: {
+    attempt: number;
+    maxAttempts: number;
+    basePrompt: string;
+    blockingIssues: readonly string[];
+    repairPromptHint?: string;
+    outputDir: string;
+    previousRawText?: string;
+  }) => string;
   signal?: AbortSignal;
   executeAttempt(ctx: {
     attempt: number;
@@ -170,17 +180,41 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
       };
     }
 
-    prompt = [
-      options.basePrompt,
-      `## Repair required (Attempt ${attempt + 1}/${maxAttempts})`,
-      ...validation.blockingIssues.map((issue) => `- ${issue}`),
-      validation.repairPromptHint,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    attachments = [
-      ...new Set([...options.initialAttachments, ...(validation.repairAttachments ?? [])]),
-    ];
+    if (options.buildRepairPrompt) {
+      prompt = options.buildRepairPrompt({
+        attempt,
+        maxAttempts,
+        basePrompt: options.basePrompt,
+        blockingIssues: validation.blockingIssues,
+        repairPromptHint: validation.repairPromptHint,
+        outputDir: options.outputDir,
+        previousRawText: lastRawText,
+      });
+    } else if (options.compactRepairPrompt !== false && options.basePrompt.length > 800) {
+      const firstLine = options.basePrompt.trim().split(/\r?\n/, 1)[0]?.slice(0, 240) ?? "";
+      prompt = [
+        firstLine ? `Task context: ${firstLine}` : undefined,
+        `## Repair required (Delta · Attempt ${attempt + 1}/${maxAttempts})`,
+        "Do NOT re-read unrelated rules; full static instructions remain in TASK_BRIEF.md and context/. Fix ONLY the blocking issues below in your staged output and overwrite the target output file(s).",
+        ...validation.blockingIssues.map((issue) => `- ${issue}`),
+        validation.repairPromptHint,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    } else {
+      prompt = [
+        options.basePrompt,
+        `## Repair required (Attempt ${attempt + 1}/${maxAttempts})`,
+        ...validation.blockingIssues.map((issue) => `- ${issue}`),
+        validation.repairPromptHint,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+    attachments =
+      validation.repairAttachmentsOnly === true && (validation.repairAttachments?.length ?? 0) > 0
+        ? [...new Set(validation.repairAttachments)]
+        : [...new Set([...options.initialAttachments, ...(validation.repairAttachments ?? [])])];
   }
 
   return {

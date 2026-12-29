@@ -65,7 +65,9 @@ function makeSimpleAdapter(spec: {
             available: ok,
             status: ok ? "ready" : "blocked",
             resolvedPath: b.url,
-            detail: ok ? `HTTP companion MCP ready (${b.url}).` : `Invalid or missing MCP URL for '${entry.id}'.`,
+            detail: ok
+              ? `HTTP companion MCP ready (${b.url}).`
+              : `Invalid or missing MCP URL for '${entry.id}'.`,
           };
         }
         const cmd = b.command || spec.defaultCommand;
@@ -75,7 +77,9 @@ function makeSimpleAdapter(spec: {
           available: Boolean(resolved),
           status: resolved ? "ready" : "blocked",
           resolvedPath: resolved,
-          detail: resolved ? `MCP command '${cmd}' resolved at ${resolved}` : `MCP command '${cmd || "(unset)"}' not found on PATH.`,
+          detail: resolved
+            ? `MCP command '${cmd}' resolved at ${resolved}`
+            : `MCP command '${cmd || "(unset)"}' not found on PATH.`,
         };
       }
       if (b.kind === "fs_pack") {
@@ -86,19 +90,26 @@ function makeSimpleAdapter(spec: {
           available: ok,
           status: ok ? "ready" : "blocked",
           resolvedPath: ok ? target : undefined,
-          detail: ok ? `Asset pack directory found at ${target}` : `Asset pack path '${b.rootPath}' does not exist.`,
+          detail: ok
+            ? `Asset pack directory found at ${target}`
+            : `Asset pack path '${b.rootPath}' does not exist.`,
         };
       }
       if (b.kind === "npm_package") {
         const pkgName = b.packageName;
         const localPkg = pkgName ? path.join(ctx.repoRoot, "node_modules", pkgName) : undefined;
-        const ok = !pkgName || pkgName.startsWith("videocreator/") || Boolean(localPkg && fs.existsSync(localPkg));
+        const ok =
+          !pkgName ||
+          pkgName.startsWith("videocreator/") ||
+          Boolean(localPkg && fs.existsSync(localPkg));
         return {
           toolId: entry.id,
           available: ok,
           status: ok ? "ready" : "blocked",
           resolvedPath: localPkg && fs.existsSync(localPkg) ? localPkg : undefined,
-          detail: ok ? `Code engine '${entry.id}' ready.` : `NPM package '${pkgName}' is not installed.`,
+          detail: ok
+            ? `Code engine '${entry.id}' ready.`
+            : `NPM package '${pkgName}' is not installed.`,
         };
       }
       const cmd = ("command" in b ? b.command : undefined) || spec.defaultCommand;
@@ -108,26 +119,36 @@ function makeSimpleAdapter(spec: {
         available: Boolean(resolved),
         status: resolved ? "ready" : "blocked",
         resolvedPath: resolved,
-        detail: resolved ? `CLI command '${cmd}' resolved at ${resolved}` : `CLI command '${cmd || "(unset)"}' not found on PATH.`,
+        detail: resolved
+          ? `CLI command '${cmd}' resolved at ${resolved}`
+          : `CLI command '${cmd || "(unset)"}' not found on PATH.`,
       };
     },
   };
 }
 
-export const PROVIDER_AND_EXECUTOR_ADAPTERS: readonly ResourceAdapterPlugin[] = [
+export const PROVIDER_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
   // Image providers
   makeSimpleAdapter({
     adapterId: "external_brain_image",
     name: "External Brain Image Delegation Adapter",
     bindingKind: "external_brain",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.image_provider, "capability:t2i", "transport:external_brain"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.image_provider,
+      "capability:t2i",
+      "transport:external_brain",
+    ],
     alwaysReadyDetail: "Delegates image generation to external Brain's built-in image tool.",
   }),
   makeSimpleAdapter({
     adapterId: "external_agent_import_image",
     name: "External Agent Image Import Adapter",
     bindingKind: "external_brain",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.image_provider, "capability:t2i", "transport:external_brain"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.image_provider,
+      "capability:t2i",
+      "transport:external_brain",
+    ],
     alwaysReadyDetail: "Imports externally generated image plates from disk.",
   }),
   makeSimpleAdapter({
@@ -149,13 +170,21 @@ export const PROVIDER_AND_EXECUTOR_ADAPTERS: readonly ResourceAdapterPlugin[] = 
     name: "ComfyUI Companion MCP Image Adapter",
     bindingKind: "companion_mcp",
     defaultCommand: "uvx",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.image_provider, "capability:t2i", "transport:companion_mcp"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.image_provider,
+      "capability:t2i",
+      "transport:companion_mcp",
+    ],
   }),
   makeSimpleAdapter({
     adapterId: "companion_mcp_image",
     name: "Generic Companion MCP Image Adapter",
     bindingKind: "companion_mcp",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.image_provider, "capability:t2i", "transport:companion_mcp"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.image_provider,
+      "capability:t2i",
+      "transport:companion_mcp",
+    ],
   }),
   makeSimpleAdapter({
     adapterId: "openai_compat_http_image",
@@ -207,7 +236,12 @@ export const PROVIDER_AND_EXECUTOR_ADAPTERS: readonly ResourceAdapterPlugin[] = 
     name: "ComfyUI Companion MCP Video Adapter",
     bindingKind: "companion_mcp",
     defaultCommand: "uvx",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.video_provider, "capability:t2v", "capability:i2v", "transport:companion_mcp"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.video_provider,
+      "capability:t2v",
+      "capability:i2v",
+      "transport:companion_mcp",
+    ],
   }),
   makeSimpleAdapter({
     adapterId: "companion_mcp_video",

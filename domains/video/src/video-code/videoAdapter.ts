@@ -39,8 +39,8 @@ import {
   normalizePlatformRelativePath,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import { buildSafeSpawnInvocation } from "../../../../platform/core/processUtils.js";
 import { workspaceClaimKey } from "../../../../platform/core/workspaceRegistry.js";
-import { buildSafeSpawnInvocation } from "../../../../platform/executors/processUtils.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import {
   defaultImageProviderRegistry,

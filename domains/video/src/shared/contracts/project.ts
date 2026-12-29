@@ -588,12 +588,16 @@ export type Shot = z.infer<typeof ShotSchema>;
 export type TemplateShot = z.infer<typeof TemplateShotSchema>;
 export type CustomShot = z.infer<typeof CustomShotSchema>;
 
+export const UserArtworkMotionPolicySchema = z.enum(["disabled", "user_supplied_only"]);
+export type UserArtworkMotionPolicy = z.infer<typeof UserArtworkMotionPolicySchema>;
+
 export const StoryboardSchema = z
   .object({
     schemaVersion: z.literal(1).default(1),
     title: z.string().min(1).max(120),
     category: VideoCategorySchema,
     productionTrack: VideoProductionTrackSchema.optional(),
+    userArtworkMotionPolicy: UserArtworkMotionPolicySchema.optional(),
     theme: ThemeIdSchema.default("obsidian-editorial"),
     themeOverrides: ThemeOverridesSchema.optional(),
     fps: z.number().int().min(15).max(60).default(30),
@@ -734,6 +738,7 @@ export const AssetRecordSchema = z.object({
   colorTransfer: z.string().optional(),
   diffusionProvenance: z.record(z.string(), z.unknown()).optional(),
   sourceUrl: z.string().optional(),
+  origin: z.enum(["user_import", "library", "generated_ai", "derived", "system"]).optional(),
   derivedFromAssetId: z.string().min(1).max(64).optional(),
   editOperation: z.string().min(1).max(64).optional(),
   editParams: z.record(z.string(), z.unknown()).optional(),

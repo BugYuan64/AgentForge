@@ -216,13 +216,6 @@ export function getReadyRoleExecutors(
 }
 
 /**
- * Returns enabled multimodal visual-reviewer executor IDs whose local binaries are ready on this host.
- */
-export function getReadyVisualReviewerExecutors(config: LegacyPluginSnapshot["config"]): string[] {
-  return getReadyRoleExecutors(config, "visualReviewer").readyExecutorIds;
-}
-
-/**
  * Check enabled roles' primary/active executors for local binary availability so External Brain sees
  * actionable role-routing warnings (e.g. visualReviewer.primary='agy-cli' missing locally).
  */

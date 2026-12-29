@@ -7,12 +7,11 @@ import { z } from "zod";
 import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import {
   DomainPluginRegistryFileSchema,
-  loadDomainPluginConfig,
   saveDomainPluginConfig,
 } from "../../../../platform/config/registryCore.js";
 import {
-  hydrateDomainFallbackContext,
   loadDomainSliceRegistry,
+  loadExplicitDomainConfig,
   loadRootPluginRegistry,
   resolveRootPluginConfigPath,
   saveDomainSliceRegistry,
@@ -70,6 +69,7 @@ import {
 } from "../../../../platform/resources/resourceCard.js";
 import {
   buildRoleExecutionRoster,
+  createFailedRunVerifier,
   defaultBrainGatePort,
   defaultDirectorRolePort,
   listRoleModelCatalog,
@@ -440,9 +440,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
   })();
   const loadModelingRegistry = () => {
     if (explicitCustomConfigPath) {
-      const loaded = loadDomainPluginConfig(explicitCustomConfigPath);
-      hydrateDomainFallbackContext(repoRoot, loaded.config);
-      return loaded;
+      return loadExplicitDomainConfig({
+        repoRoot,
+        domain: "modeling",
+        configPath: explicitCustomConfigPath,
+        fallbackDomainConfigPath: defaultFallbackConfigPath,
+      });
     }
     return loadDomainSliceRegistry({
       repoRoot,
@@ -938,7 +941,10 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               : typeof rawBundle.bypassRoleReason === "string" && rawBundle.bypassRoleReason.trim()
                 ? rawBundle.bypassRoleReason.trim()
                 : undefined;
+          const optProjectDir = resolveOptionalProjectDir(args);
+          const effectiveProjectId = resolveEffectiveProjectId(args, optProjectDir);
           const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId: effectiveProjectId,
             role: "director",
             roleInstance: "modeling_lead",
             action: "modeling_ideation(save)",
@@ -948,11 +954,17 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             runId: directorRunId,
             failedRunId,
             bypassReason,
+            verifyFailedRunId: createFailedRunVerifier({
+              domain: "modeling",
+              projectId: effectiveProjectId,
+              jobManager: asyncJobManager,
+              loadProvenance: () =>
+                optProjectDir ? loadModelingRoleProvenance(optProjectDir) : [],
+            }),
           });
-          const optProjectDir = resolveOptionalProjectDir(args);
           const record = store.saveProposalBundle({
             id: typeof args.bundleId === "string" ? args.bundleId : undefined,
-            projectId: resolveEffectiveProjectId(args, optProjectDir),
+            projectId: effectiveProjectId,
             title: typeof args.title === "string" ? args.title : undefined,
             bundle,
             directorRunId,
@@ -1454,6 +1466,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               workerConfigPath,
             );
             roleGateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId: resolveEffectiveProjectId(args, optGlbProjectDir),
               role: "worker",
               roleInstance: workerSlot,
               action: "generate_glb(direct_script)",
@@ -1463,6 +1476,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
               failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
               bypassReason:
                 typeof args.bypassRoleReason === "string" ? args.bypassRoleReason : undefined,
+              verifyFailedRunId: createFailedRunVerifier({
+                domain: "modeling",
+                projectId: resolveEffectiveProjectId(args, optGlbProjectDir),
+                jobManager: asyncJobManager,
+                loadProvenance: () => loadModelingRoleProvenance(optGlbProjectDir),
+              }),
             });
             recordModelingRoleProvenance(optGlbProjectDir, roleGateRes.provenance);
           }
@@ -1793,6 +1812,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             workerConfigPath,
           );
           const reviewGate = defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId,
             role: "visual_reviewer",
             roleInstance: "modeling_lookdev_critic",
             action: "inspect_glb(submit_review)",
@@ -1801,6 +1821,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             usedPlatformRole: false,
             failedRunId: rawFailedRun,
             bypassReason: rawBypass,
+            verifyFailedRunId: createFailedRunVerifier({
+              domain: "modeling",
+              projectId,
+              jobManager: asyncJobManager,
+              loadProvenance: () => loadModelingRoleProvenance(projectDir),
+            }),
           });
           recordModelingRoleProvenance(projectDir, reviewGate.provenance);
           return {
@@ -2471,6 +2497,7 @@ export function createModelingHandlers(options: ModelingServerOptions) {
             recordModelingRoleProvenance(
               projectDir,
               defaultBrainGatePort.evaluateRoleDispatchGate({
+                projectId: resolveEffectiveProjectId(args, projectDir),
                 role: "worker",
                 roleInstance,
                 action: "render_studio_still(build_html_showcase)",
@@ -2479,6 +2506,12 @@ export function createModelingHandlers(options: ModelingServerOptions) {
                 usedPlatformRole: false,
                 failedRunId,
                 bypassReason,
+                verifyFailedRunId: createFailedRunVerifier({
+                  domain: "modeling",
+                  projectId: resolveEffectiveProjectId(args, projectDir),
+                  jobManager: asyncJobManager,
+                  loadProvenance: () => loadModelingRoleProvenance(projectDir),
+                }),
               }).provenance,
             );
           }

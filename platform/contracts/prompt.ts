@@ -10,6 +10,9 @@ import { EntityIdSchema, Sha256Schema } from "./ids.js";
 export const PromptDomainSchema = z.enum(["image", "video", "modeling", "game"]);
 export type PromptDomain = z.infer<typeof PromptDomainSchema>;
 
+export const WorkflowTierSchema = z.enum(["auto", "fast", "full"]);
+export type WorkflowTier = z.infer<typeof WorkflowTierSchema>;
+
 export const GenreGrammarSchema = z.enum([
   "narrative_drama",
   "documentary",

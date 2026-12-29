@@ -53,10 +53,10 @@ const outputInstructions: Record<WorkerRole, string> = {
 
 const ideationInstructions = [
   "Create a CreativeProposalBundleSchema-compliant bundle with schemaVersion 1, domain (video, image, modeling, or game), and briefSummary.",
-  "Provide 3 to 6 proposals with unique IDs and genuinely distinct styleDirection and flowStructure. Each option has id, title, styleDirection, flowStructure (2 to 16 steps), differentiators (2 to 8 items), toolingAndAssets (1 to 12 items), tradeoffs, and optional estimatedEffort (low, medium, or high).",
+  "Provide 3 to 4 proposals with unique IDs and genuinely distinct styleDirection and flowStructure. Each option has id, title, styleDirection, flowStructure (2 to 16 steps), differentiators (2 to 8 items), toolingAndAssets (1 to 12 items), tradeoffs, and optional estimatedEffort (low, medium, or high).",
   "Require thematicLens, visualWorld, and authoringMode in every proposal. Root one or two options in a relevant cultural tradition, historical setting, or physical object world to give the concepts concrete visual anchors.",
   "Specify visualWorld.medium, semanticColorPairs (hex colors or two-stop gradients), typographyVoice, and recurringSymbols. Choose preset_accelerated, hybrid_ai_plus_code, or bespoke_custom_world for authoringMode. Include at least one hybrid or bespoke option with a look independent of existing template skins.",
-  "Concept-First, Library-Second (anti-template-gravity). Never force a cultural myth, historical scroll, or bespoke diorama into dark SaaS cards because presets lean that way. For video, carry the original world through themeOverrides and StyleBible, with custom TSX or hybrid AI art animated with Remotion parallax. Borrow transferable craft from the library.",
+  "Concept-First, Library-Second (anti-template-gravity). Never force a cultural myth, historical scroll, or bespoke diorama into dark SaaS cards because presets lean that way. For video, carry the original world through themeOverrides and StyleBible, with pure procedural TSX shared worlds (code_motion) or anchor-locked diffusion cinema (diffusion_cinema). Borrow transferable craft from the library.",
   "Set recommendedProposalId to the ID of one option and compare the options in comparisonSummary.",
   "Include 0 to 3 concise openQuestions for the user, each with id, question, and whyItMatters. A question may include defaultChoice and 2 to 6 options.",
 ].join(" ");

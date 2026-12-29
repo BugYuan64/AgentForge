@@ -30,7 +30,7 @@ When no style skill is loaded, keep the visual direction strictly style-neutral.
 
 - **Truth before layout.** Never fabricate facts, prices, offers, dates, proof, quotes, or claims to fill a card. Ask for missing copy or mark a placeholder only when the user explicitly accepts it. A CTA card must use a real next step.
 - **No fake HD from a contact sheet.** A 3×3 overview is a planning/review artifact only. Never slice, upscale, or crop it to claim final pages.
-- **Exact typography.** For crisp Chinese/English copy, typeset approved `exactCopy` programmatically. Use `search_resource_library` and `render_image_template` when a template fits the brief, and keep its text inside `[data-fit]` safe zones.
+- **Exact typography.** For crisp Chinese/English copy, typeset approved `exactCopy` programmatically. Use `image_catalog(action="list_templates")` and `image_generate(action="render_template")` when a template fits the brief, and keep its text inside `[data-fit]` safe zones.
 - **One series truth.** Lock subject identity, facts, any specified palette, and page roles across all nine pages. Use the same approved subjects and offers on later pages.
 - **Gallery opt-in.** If the user selects items from `examples/style-packs/static-visual/galleries/` or supplies their own style pack or references, inspect them and apply them within the user's prompt directives.
 - **No social publishing.** Deliver files and prompts only; do not post, schedule, or message on any platform.
@@ -38,9 +38,9 @@ When no style skill is loaded, keep the visual direction strictly style-neutral.
 ## Workflow
 
 1. **Creation Mode & kickoff gate.** If `creationMode` is unspecified, ask whether to run `direct_generate` (choose an enabled provider and carry the brief through delivery) or `guided_debug` (pause at controllable gates). Collect raw text/topic, optional photos, language, target aspect (default 3:4), 9-page intent, and real CTA. In `guided_debug`, present **at least 3 distinct creative proposals** that vary page flow and other decisions the brief leaves open. Preserve all specified visual directions and ask only about unresolved constraints before Stage 1.
-2. **Stage 1 overview.** Generate one 3×3 contact-sheet overview plus a page-by-page copy draft. Use `compile_prompt_blueprint({ track: "static_visual", ... })` for the overview prompt and `generate_reference` to produce it.
+2. **Stage 1 overview.** Generate one 3×3 contact-sheet overview plus a page-by-page copy draft. Use `image_prompt` to compile the overview prompt and `image_generate(action="generate")` to produce it.
 3. **Hard gate.** Present the overview and copy table together. Proceed only after the user confirms both layout and copy. A complete fixed plan and exact copy with explicit instruction to proceed already satisfy this gate. Record and re-confirm requested changes.
-4. **Stage 2 pages.** For each page, call `compile_prompt_blueprint({ track: "static_visual", ... })`, then render an independent high-resolution page. Keep `identity_truth` separate from `style_reference`, `layout_skeleton`, and the contact-sheet `gridCell`.
-5. **Composite and verify.** Prefer art-only generation plus programmatic typesetting for exact copy. Use `compare_with_reference`, `render_shot_still`, and `verify_qc` where available. Check the rendered pages against the prompt, pixel ratio, canary pages, and safe zones, and report applied and dropped references.
+4. **Stage 2 pages.** For each page, refine the prompt via `image_prompt`, then render an independent high-resolution page via `image_generate`. Keep `identity_truth` separate from `style_reference`, `layout_skeleton`, and the contact-sheet `gridCell`.
+5. **Composite and verify.** Prefer art-only generation plus programmatic typesetting for exact copy. Use `image_edit(action="compare")`, `image_edit(action="contact_sheet")`, and `image_qc_and_handoff(action="verify_qc")` where available. Check the rendered pages against the prompt, pixel ratio, canary pages, and safe zones, and report applied and dropped references.
 
 Use supporting `references/` from an explicitly selected style only when they apply. When generation is unavailable, deliver the approved prompts, exact copy, and contact-sheet plan.

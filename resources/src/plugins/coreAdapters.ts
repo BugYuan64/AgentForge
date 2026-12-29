@@ -1,7 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
-import { findBrowserExecutable, findGodotTemplateVersions, resolveCommandOnPath } from "../../../platform/config/envCheck.js";
-import { defaultToolDriverRegistry, type ToolDriverSlotConfig, type ToolProbeContext, type ToolProbeReport } from "../../../platform/plugins/toolDriver.js";
+import {
+  findBrowserExecutable,
+  findGodotTemplateVersions,
+  resolveCommandOnPath,
+} from "../../../platform/config/envCheck.js";
+import {
+  defaultToolDriverRegistry,
+  type ToolDriverSlotConfig,
+  type ToolProbeContext,
+  type ToolProbeReport,
+} from "../../../platform/plugins/toolDriver.js";
 import {
   RESOURCE_CATEGORY_TAGS,
   type ResourceAdapterPlugin,
@@ -60,12 +69,17 @@ function makeToolAdapter(spec: {
       const b = entry.binding;
       if (b.kind === "http_api") {
         const env = ctx.env ?? process.env;
-        const ok = Boolean((b.endpointUrl || (b.baseUrlEnv && env[b.baseUrlEnv])) && (!b.apiKeyEnv || env[b.apiKeyEnv]));
+        const ok = Boolean(
+          (b.endpointUrl || (b.baseUrlEnv && env[b.baseUrlEnv])) &&
+            (!b.apiKeyEnv || env[b.apiKeyEnv]),
+        );
         return {
           toolId: entry.id,
           available: ok,
           status: ok ? "ready" : "blocked",
-          detail: ok ? `HTTP API tool '${entry.id}' configured.` : `Missing HTTP API credentials for '${entry.id}'.`,
+          detail: ok
+            ? `HTTP API tool '${entry.id}' configured.`
+            : `Missing HTTP API credentials for '${entry.id}'.`,
         };
       }
       if (b.kind === "companion_mcp" && b.transport === "http") {
@@ -75,7 +89,9 @@ function makeToolAdapter(spec: {
           available: ok,
           status: ok ? "ready" : "blocked",
           resolvedPath: b.url,
-          detail: ok ? `HTTP companion MCP configured (${b.url}).` : `Missing HTTP MCP URL for '${entry.id}'.`,
+          detail: ok
+            ? `HTTP companion MCP configured (${b.url}).`
+            : `Missing HTTP MCP URL for '${entry.id}'.`,
         };
       }
       const cmd = ("command" in b ? b.command : undefined) || spec.defaultCommand;
@@ -85,12 +101,17 @@ function makeToolAdapter(spec: {
         available: Boolean(resolved),
         status: resolved ? "ready" : "blocked",
         resolvedPath: resolved,
-        detail: resolved ? `Resolved '${cmd}' at ${resolved}` : `Command '${cmd || "(unset)"}' not found on PATH.`,
+        detail: resolved
+          ? `Resolved '${cmd}' at ${resolved}`
+          : `Command '${cmd || "(unset)"}' not found on PATH.`,
       };
     },
     async invoke(entry, req) {
       if (!defaultToolDriverRegistry.has(spec.driverId)) {
-        return { ok: false, error: `Layer-2A driver '${spec.driverId}' is not loaded in this process.` };
+        return {
+          ok: false,
+          error: `Layer-2A driver '${spec.driverId}' is not loaded in this process.`,
+        };
       }
       return await defaultToolDriverRegistry.invoke(spec.driverId, toDriverSlot(entry), req);
     },
@@ -104,7 +125,12 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "FFmpeg Binary Adapter",
     bindingKind: "binary",
     defaultCommand: "ffmpeg",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.media_tool, "capability:transcode", "capability:crop_resize", "transport:binary"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.media_tool,
+      "capability:transcode",
+      "capability:crop_resize",
+      "transport:binary",
+    ],
   }),
   makeToolAdapter({
     adapterId: "ffprobe_binary",
@@ -112,7 +138,11 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "FFprobe Binary Adapter",
     bindingKind: "binary",
     defaultCommand: "ffprobe",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.media_tool, "capability:media_probe", "transport:binary"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.media_tool,
+      "capability:media_probe",
+      "transport:binary",
+    ],
   }),
   makeToolAdapter({
     adapterId: "imagemagick_binary",
@@ -120,15 +150,23 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "ImageMagick Binary Adapter",
     bindingKind: "binary",
     defaultCommand: "magick",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.media_tool, "capability:crop_resize", "transport:binary"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.media_tool,
+      "capability:crop_resize",
+      "transport:binary",
+    ],
   }),
   makeToolAdapter({
     adapterId: "matte_cutout_script",
     driverId: "matte-cutout",
-    name: "2.5D Matte Cutout Script Adapter",
+    name: "Matte Cutout Script Adapter",
     bindingKind: "script_runtime",
     defaultCommand: "python",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.media_tool, "capability:matte_cutout", "transport:script_runtime"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.media_tool,
+      "capability:matte_cutout",
+      "transport:script_runtime",
+    ],
   }),
   makeToolAdapter({
     adapterId: "manim_cli",
@@ -143,7 +181,12 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     driverId: "chromium",
     name: "Chromium Browser Runtime Adapter",
     bindingKind: "binary",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.browser_capture, "capability:browser_runtime", "capability:html_typeset", "transport:binary"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.browser_capture,
+      "capability:browser_runtime",
+      "capability:html_typeset",
+      "transport:binary",
+    ],
     customProbe(entry) {
       const cmd = entry.binding.kind === "binary" ? entry.binding.command : undefined;
       const resolved = resolveCommand(cmd) ?? findBrowserExecutable();
@@ -152,7 +195,9 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
         available: Boolean(resolved),
         status: resolved ? "ready" : "blocked",
         resolvedPath: resolved,
-        detail: resolved ? `Browser executable found at ${resolved}` : "Chromium/Chrome executable not found.",
+        detail: resolved
+          ? `Browser executable found at ${resolved}`
+          : "Chromium/Chrome executable not found.",
       };
     },
   }),
@@ -170,7 +215,11 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "Kokoro Local Offline Neural TTS Adapter",
     bindingKind: "script_runtime",
     defaultCommand: "python",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.audio_tool, "capability:tts", "transport:script_runtime"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.audio_tool,
+      "capability:tts",
+      "transport:script_runtime",
+    ],
   }),
   makeToolAdapter({
     adapterId: "openai_tts_http",
@@ -185,7 +234,11 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "Whisper Local ASR Script Adapter",
     bindingKind: "script_runtime",
     defaultCommand: "python",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.audio_tool, "capability:asr", "transport:script_runtime"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.audio_tool,
+      "capability:asr",
+      "transport:script_runtime",
+    ],
   }),
   makeToolAdapter({
     adapterId: "sox_binary",
@@ -193,7 +246,11 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "SoX Procedural Audio Binary Adapter",
     bindingKind: "binary",
     defaultCommand: "sox",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.audio_tool, "capability:audio_synth", "transport:binary"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.audio_tool,
+      "capability:audio_synth",
+      "transport:binary",
+    ],
   }),
   makeToolAdapter({
     adapterId: "blender_bpy_binary",
@@ -201,7 +258,11 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "Blender Headless 3D Binary Adapter",
     bindingKind: "binary",
     defaultCommand: "blender",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.modeling_tool, "capability:3d_render", "transport:binary"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.modeling_tool,
+      "capability:3d_render",
+      "transport:binary",
+    ],
   }),
   makeToolAdapter({
     adapterId: "sculta_companion_mcp",
@@ -230,7 +291,11 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     driverId: "godot-export-templates",
     name: "Godot 4.x Export Templates Pack Adapter",
     bindingKind: "fs_pack",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.game_tool, "capability:godot4_export", "transport:fs_pack"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.game_tool,
+      "capability:godot4_export",
+      "transport:fs_pack",
+    ],
     customProbe(entry) {
       const rootPath = entry.binding.kind === "fs_pack" ? entry.binding.rootPath : undefined;
       const versions = rootPath ? findGodotTemplateVersions(rootPath) : [];
@@ -240,7 +305,9 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
         available: ok,
         status: ok ? "ready" : "blocked",
         version: versions[0],
-        detail: ok ? `Found Godot export templates: ${versions.join(", ")}` : "No Godot export templates found.",
+        detail: ok
+          ? `Found Godot export templates: ${versions.join(", ")}`
+          : "No Godot export templates found.",
       };
     },
   }),

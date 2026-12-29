@@ -6,10 +6,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { DiffusionProviderPlugin } from "../../../platform/contracts/pluginRegistry.js";
 import { resolveContainedPlatformPath } from "../../../platform/core/paths.js";
 import {
+  buildSafeSpawnInvocation,
+  sanitizeWorkerEnv,
+} from "../../../platform/core/processUtils.js";
+import {
   agyModelHasEmbeddedEffort,
   parseAgyTerminalResult,
-} from "../../../platform/executors/builtin/agyCli.js";
-import { sanitizeWorkerEnv } from "../../../platform/executors/processUtils.js";
+} from "../../../platform/executors/index.js";
 import type {
   AppliedImageReferenceRecord,
   DroppedImageReferenceRecord,
@@ -285,12 +288,14 @@ async function generateAgyArtifact(
     lastStarts.set(provider.id, started);
     const output = await new Promise<AgyImageOutput>((resolve) => {
       let inputError: Error | undefined;
+      const inv = buildSafeSpawnInvocation(provider.command?.trim() || "agy", args);
       const child = execFile(
-        provider.command?.trim() || "agy",
-        args,
+        inv.command,
+        inv.args,
         {
           cwd: directory,
           windowsHide: true,
+          windowsVerbatimArguments: inv.windowsVerbatimArguments,
           timeout: provider.timeoutSec * 1000,
           encoding: "utf8",
           maxBuffer: 16 * 1024 * 1024,
@@ -353,6 +358,7 @@ async function generateQueuedAgyImage(
     "--output-format",
     "stream-json",
     "--sandbox",
+    "--no-server",
     "--disable-slash-commands",
     "--settings",
     JSON.stringify(settings),

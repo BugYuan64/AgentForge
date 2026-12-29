@@ -13,14 +13,18 @@ import type {
   PlatformGameScorecard,
   ProjectBible,
   ProposalBundleRecord,
+  RoleProvenanceEntry,
 } from "../../../../platform/contracts/index.js";
+import { RoleProvenanceEntrySchema } from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../../platform/core/paths.js";
+import { defaultRoleExecutorRegistry } from "../../../../platform/executors/builtin/index.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverSlotConfig,
 } from "../../../../platform/plugins/toolDriver.js";
 import type { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
+import { loadPlatformRoleSlotConfig } from "../../../../platform/roles/shared/slotConfig.js";
 
 type CompiledPrompt = ReturnType<typeof compilePromptSpec>;
 
@@ -114,6 +118,67 @@ export function assertGameEnabled(bypassDisabledCheck = false): void {
 
 export function resolveGameStateDir(projectRoot: string): string {
   return path.join(path.resolve(projectRoot), ".vc-game");
+}
+
+export const GAME_ROLE_PROVENANCE_REL = "role-provenance.jsonl" as const;
+
+export function recordGameRoleProvenance(
+  projectRoot: string,
+  entry: RoleProvenanceEntry,
+): RoleProvenanceEntry {
+  const parsed = RoleProvenanceEntrySchema.parse(entry);
+  const stateDir = resolveGameStateDir(projectRoot);
+  fs.mkdirSync(stateDir, { recursive: true });
+  const target = path.join(stateDir, GAME_ROLE_PROVENANCE_REL);
+  fs.appendFileSync(target, `${JSON.stringify(parsed)}\n`, "utf8");
+  return parsed;
+}
+
+export function loadGameRoleProvenance(projectRoot: string): RoleProvenanceEntry[] {
+  const target = path.join(resolveGameStateDir(projectRoot), GAME_ROLE_PROVENANCE_REL);
+  if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return [];
+  const entries: RoleProvenanceEntry[] = [];
+  for (const rawLine of fs.readFileSync(target, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    try {
+      const parsed = RoleProvenanceEntrySchema.safeParse(JSON.parse(line));
+      if (parsed.success) entries.push(parsed.data);
+    } catch {
+      // Ignore malformed trailing line.
+    }
+  }
+  return entries;
+}
+
+export function resolveReadyGameRoleExecutors(
+  repoRoot: string,
+  role: "director" | "visual_reviewer" | "game_script_coder" | "game_scene_coder",
+  configPath?: string,
+): { enabled: boolean; readyExecutorIds: string[] } {
+  try {
+    const slot = loadPlatformRoleSlotConfig({ repoRoot, role, configPath });
+    const isSingle = role === "director" || role === "visual_reviewer";
+    const enabled = isSingle ? slot.enabled : slot.workersEnabled && slot.enabled;
+    if (!enabled) return { enabled: false, readyExecutorIds: [] };
+    const ready = new Set<string>();
+    for (const adapter of slot.adapters) {
+      if (!adapter.effectiveEnabled) continue;
+      if (adapter.kind === "deterministic_local") continue;
+      if (adapter.kind === "builtin_api") {
+        ready.add(adapter.executorId);
+        continue;
+      }
+      const plugin = defaultRoleExecutorRegistry.get(adapter.kind);
+      const binary = adapter.executorId === slot.primary ? slot.primaryBinary : undefined;
+      if (!plugin?.resolveBinary || plugin.resolveBinary({ binary })) {
+        ready.add(adapter.executorId);
+      }
+    }
+    return { enabled: true, readyExecutorIds: [...ready] };
+  } catch {
+    return { enabled: false, readyExecutorIds: [] };
+  }
 }
 
 function buildGodotSlot(options?: GodotRuntimeProbeOptions): ToolDriverSlotConfig | undefined {

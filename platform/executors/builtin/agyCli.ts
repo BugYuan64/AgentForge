@@ -29,10 +29,6 @@ const EMBEDDED_EFFORT_RE = /-(none|low|medium|high|xhigh|max|ultra)$/i;
 type AgyModelCatalog = Pick<PlatformExecutorModelCatalog, "models" | "unavailableReason">;
 const agyModelCatalogs = new Map<string, AgyModelCatalog>();
 
-export function clearAgyModelCatalogCache(): void {
-  agyModelCatalogs.clear();
-}
-
 export function agyModelHasEmbeddedEffort(model?: string): boolean {
   return Boolean(model && EMBEDDED_EFFORT_RE.test(model.trim()));
 }
@@ -308,6 +304,7 @@ export const agyCliExecutorPlugin: RoleExecutorPlugin & {
   supportsMultimodal: true,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
+  strictCatalogValidation: true,
   supportsShell: false,
   nonStreamingReasoning: true,
 

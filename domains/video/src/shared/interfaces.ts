@@ -82,6 +82,7 @@ export interface IVideoWorkspace {
       width?: number;
       height?: number;
       sourceUrl?: string;
+      origin?: AssetRecord["origin"];
       derivedFromAssetId?: string;
       editOperation?: string;
       editParams?: Record<string, unknown>;
@@ -99,6 +100,7 @@ export interface IVideoWorkspace {
       width?: number;
       height?: number;
       sourceUrl?: string;
+      origin?: AssetRecord["origin"];
       derivedFromAssetId?: string;
       editOperation?: string;
       editParams?: Record<string, unknown>;

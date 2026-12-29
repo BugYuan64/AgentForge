@@ -242,7 +242,7 @@ describe("director execution protocol", () => {
     const inline = buildRolePrompt(req);
     for (const text of [
       "CreativeProposalBundleSchema",
-      "3 to 6 proposals",
+      "3 to 4 proposals",
       "styleDirection and flowStructure",
       "recommendedProposalId",
       "comparisonSummary",

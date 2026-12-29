@@ -21,9 +21,9 @@ The Game domain owns Godot 4.x / GDScript playable vertical slices, scene archit
 
 1. **Brain (`role-brain-core`)**: verifies Godot availability via `game_env`, initializes workspace in `projectDir` (`godot_scaffold`), manages proposal approval and asset imports (`godot_import_asset`), and gates `godot_export`.
 2. **Director (`role-director-core` + `game-director-workflow`)**: runs `game_ideation(dispatch_director)` to produce 3–4 playable slice proposals, then compiles `game-design-manifest.json` via `game_prompt`.
-3. **Worker (`role-worker-core` + `game-godot-4`)**: authors scenes and GDScript modules (`game_script_coder`) via `godot_author` and resolves headless lint/parse/logic findings.
+3. **Worker (`role-worker-core` + `game-godot-4` / `game-gdscript-logic` / `game-scene-shader`)**: authors scenes and GDScript modules (`game_script_coder` / `game_scene_coder`) via `godot_author` and resolves headless lint/parse/logic findings.
 4. **Visual Reviewer (`role-visual-reviewer-core` + `game-visual-review-rubric`)**: inspects real graphical gameplay captures via `godot_verify(visual_review)` while keeping headless verification strictly separate from graphical acceptance (`unavailable` never counts as `passed`).
 
 ## Subscribed resource categories
 
-- `category:game_tool`, `category:media_tool` (plus shared Layer-1 `executors` pool).
+- `category:game_tool`, `category:asset_pack` (plus shared Layer-1 `executors` pool).

@@ -8,12 +8,11 @@ import {
   findGodotTemplateVersions,
   loadRootPluginRegistry,
   mergePluginRegistryConfigs as mergeKernelPluginRegistryConfigs,
-  mergeWorkersSection,
   migratePluginRegistryV2ToV3 as migrateKernelPluginRegistryV2ToV3,
-  normalizeLegacyOverrides,
   PluginRegistryError,
   type PluginRegistryPatch,
   type PluginSaveTarget,
+  patchRootPluginRegistry,
   resolveCommandOnPath,
   resolveLocalOverridePath,
   saveRootPluginRegistry,
@@ -29,6 +28,7 @@ import {
   buildDefaultCrossDomainPools,
   DEFAULT_KOKORO_TTS_TOOL,
 } from "../../../../resources/src/catalogDefaults.js";
+import { resolveDiffusionEnvCredentials } from "../../../../resources/src/imageProviders/shared.js";
 import {
   buildModelRoutingAdvisory,
   resolveAllWorkerRuntimes,
@@ -41,18 +41,13 @@ import {
   allDomainTools,
   allImageProviders,
   type DetectedAgent,
-  type DiffusionProviderPlugin,
   DOMAIN_TOOL_POOLS,
-  type DomainToolPoolKey,
-  EnableAuditRecordSchema,
   type ExternalMcpPlugin,
   type ModelRoutingAdvisory,
   type PendingEnableApproval,
   type PluginProbeItem,
   type PluginRegistryConfig,
-  RESOURCE_POOLS,
   type ResolvedWorkerRuntime,
-  ResourceEnableApprovalError,
   type SkillPlugin,
   type ToolchainPlugin,
 } from "./contracts/index.js";
@@ -63,6 +58,7 @@ export {
   PluginRegistryError,
   type PluginRegistryPatch,
   type PluginSaveTarget,
+  resolveDiffusionEnvCredentials,
   resolveLocalOverridePath,
 };
 
@@ -681,33 +677,6 @@ export function validatePluginRegistryConfig(raw: unknown): PluginRegistryConfig
     defaultAssetPacks: buildDefaultAssetPacks,
     defaultKokoroTool: () => structuredClone(DEFAULT_KOKORO_TOOL),
   });
-}
-
-export function resolveDiffusionEnvCredentials(provider: DiffusionProviderPlugin): {
-  baseUrl?: string;
-  apiKey?: string;
-  model?: string;
-} {
-  const baseUrl =
-    (provider.baseUrlEnv ? process.env[provider.baseUrlEnv]?.trim() : undefined) ||
-    process.env.VIDEOCREATOR_DIFFUSION_BASE_URL?.trim() ||
-    process.env.VIDEOCREATOR_API_BASE_URL?.trim() ||
-    process.env.AGENTFORGE_DIFFUSION_BASE_URL?.trim() ||
-    process.env.AGENTFORGE_API_BASE_URL?.trim() ||
-    process.env.OPENAI_BASE_URL?.trim();
-  const apiKey =
-    (provider.apiKeyEnv ? process.env[provider.apiKeyEnv]?.trim() : undefined) ||
-    process.env.VIDEOCREATOR_DIFFUSION_API_KEY?.trim() ||
-    process.env.VIDEOCREATOR_API_KEY?.trim() ||
-    process.env.AGENTFORGE_DIFFUSION_API_KEY?.trim() ||
-    process.env.AGENTFORGE_API_KEY?.trim() ||
-    process.env.OPENAI_API_KEY?.trim();
-  const model =
-    (provider.modelEnv ? process.env[provider.modelEnv]?.trim() : undefined) ||
-    process.env.VIDEOCREATOR_DIFFUSION_MODEL?.trim() ||
-    process.env.AGENTFORGE_DIFFUSION_MODEL?.trim() ||
-    provider.defaultModel?.trim();
-  return { baseUrl, apiKey, model };
 }
 
 // Keep portable, project-local installs usable when the MCP host starts from another cwd.
@@ -1438,32 +1407,6 @@ export function resetActiveAssetPacks(): void {
   defaultPlatformConfigContext.resetActiveAssetPacks();
 }
 
-function mergeArrayById(
-  base: readonly { id: string }[],
-  override: unknown,
-): Record<string, unknown>[] {
-  if (!Array.isArray(override)) return base.map((item) => ({ ...item }));
-  const result = base.map((item) => ({ ...item }) as Record<string, unknown>);
-  for (const rawEntry of override) {
-    if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
-    const entry = rawEntry as Record<string, unknown>;
-    const id = typeof entry.id === "string" ? entry.id : undefined;
-    if (!id) continue;
-    const existingIndex = result.findIndex((item) => item.id === id);
-    if (entry.$remove === true) {
-      if (existingIndex >= 0) result.splice(existingIndex, 1);
-      continue;
-    }
-    const { $remove: _ignored, ...cleanEntry } = entry;
-    if (existingIndex >= 0) {
-      result[existingIndex] = { ...result[existingIndex], ...cleanEntry };
-    } else {
-      result.push(cleanEntry);
-    }
-  }
-  return result;
-}
-
 export function mergePluginRegistryConfigs(
   base: PluginRegistryConfig,
   overrideRaw: unknown,
@@ -1602,110 +1545,30 @@ export function patchPluginRegistry(
   configPath: string | undefined,
   patch: PluginRegistryPatch,
 ): PluginRegistrySnapshot {
-  const current = readRegistry(repoRoot, configPath, false);
-  const isMerge = patch.mergeMode === "merge";
-  const override = { ...patch } as Record<string, unknown>;
-  normalizeLegacyOverrides(current.config, override);
-  const pools = Object.fromEntries(
-    RESOURCE_POOLS.map((pool) => {
-      let entries: readonly { id: string }[] = current.config[pool];
-      if (!isMerge) {
-        if (
-          patch[pool] !== undefined ||
-          (pool === "imageProviders" && patch.diffusionProviders !== undefined)
-        ) {
-          entries = [];
-        } else if (pool === "imageProviders" && patch.mcps !== undefined) {
-          entries = current.config.imageProviders.filter(
-            (provider) => provider.id !== "comfy-mcp" && provider.id !== "comfyui-mcp",
-          );
-        } else if (DOMAIN_TOOL_POOLS.some((key) => key === pool)) {
-          entries = current.config[pool as DomainToolPoolKey].filter((tool) =>
-            tool.transport ? patch.mcps === undefined : patch.tools === undefined,
-          );
-        }
-      }
-      return [pool, mergeArrayById(entries, override[pool])];
-    }),
-  );
-  const mergedWorkers = mergeWorkersSection(current.config.workers, patch.workers, !isMerge);
-  const mergedExecutors =
-    patch.executors !== undefined
-      ? isMerge
-        ? {
-            ...(current.config.executors ?? current.config.workers.executors),
-            ...patch.executors,
-          }
-        : patch.executors
-      : patch.workers?.executors !== undefined
-        ? (mergedWorkers as { executors?: unknown }).executors
-        : current.config.executors;
-  const preservedWorkerRoleMeta =
-    current.config.roles?.workers?.adapters || current.config.roles?.workers?.lastUsed
-      ? {
-          workers: {
-            enabled:
-              typeof (mergedWorkers as { enabled?: unknown }).enabled === "boolean"
-                ? (mergedWorkers as { enabled: boolean }).enabled
-                : current.config.workers.enabled,
-            notes: current.config.roles.workers.notes,
-            ...(current.config.roles.workers.adapters
-              ? { adapters: current.config.roles.workers.adapters }
-              : {}),
-            ...(current.config.roles.workers.lastUsed
-              ? { lastUsed: current.config.roles.workers.lastUsed }
-              : {}),
-          },
-        }
-      : undefined;
-  const mergedRoles =
-    patch.roles !== undefined
-      ? isMerge
-        ? { ...(current.config.roles ?? {}), ...patch.roles }
-        : patch.roles
-      : patch.workers !== undefined || patch.brains !== undefined
-        ? preservedWorkerRoleMeta
-        : current.config.roles;
-  const next = validatePluginRegistryConfig({
-    ...current.config,
-    ...pools,
-    ...(mergedExecutors !== undefined ? { executors: mergedExecutors } : {}),
-    ...(mergedRoles !== undefined ? { roles: mergedRoles } : { roles: undefined }),
-    workers:
-      patch.executors !== undefined && mergedExecutors !== undefined
-        ? { ...(mergedWorkers as Record<string, unknown>), executors: mergedExecutors }
-        : mergedWorkers,
+  const saved = patchRootPluginRegistry(repoRoot, configPath, patch, {
+    defaultAssetPacks: buildDefaultAssetPacks,
+    defaultKokoroTool: () => structuredClone(DEFAULT_KOKORO_TOOL),
+    defaultAuditRoot: patch.auditRoot ?? defaultDataRoot(repoRoot),
+    hydrateContext: false,
   });
-  const changes = detectEnableChanges(current.config, next);
-  const target = patch.target ?? "auto";
-  if (!changes.length) return savePluginRegistry(repoRoot, current.configPath, next, { target });
-
-  const approvalNote = patch.approvalNote?.trim();
-  if (patch.userApprovedEnableToggle !== true || !approvalNote)
-    throw new ResourceEnableApprovalError(changes);
-  const timestamp = new Date().toISOString();
-  const lines = changes
-    .map(({ requestedEnabled, ...change }) =>
-      JSON.stringify(
-        EnableAuditRecordSchema.parse({
-          ...change,
-          timestamp,
-          nextEnabled: requestedEnabled,
-          approvalNote,
-        }),
-      ),
-    )
-    .join("\n");
-  const auditPath = path.join(patch.auditRoot ?? defaultDataRoot(repoRoot), "registry-audit.jsonl");
-  fs.mkdirSync(path.dirname(auditPath), { recursive: true });
-  const audit = fs.openSync(auditPath, "a");
-  try {
-    return savePluginRegistry(repoRoot, current.configPath, next, { target }, () =>
-      fs.appendFileSync(audit, `${lines}\n`),
-    );
-  } finally {
-    fs.closeSync(audit);
-  }
+  const validated = saved.config;
+  syncActiveToolchain(validated, repoRoot);
+  syncActiveAssetPacks(validated.assetPacks, repoRoot);
+  const workerRuntimes = resolveAllWorkerRuntimes(validated.workers.executors);
+  return {
+    config: validated,
+    configPath: saved.configPath,
+    localOverridePath: saved.localOverridePath,
+    hasLocalOverride: saved.hasLocalOverride,
+    effectiveWritePath: saved.effectiveWritePath,
+    probes: probePluginRegistry(repoRoot, validated),
+    workerRuntimes,
+    modelRoutingAdvisory: buildModelRoutingAdvisory(
+      validated.workers.enabled,
+      workerRuntimes,
+      validated.workers.slots,
+    ),
+  };
 }
 
 export function savePluginRegistry(

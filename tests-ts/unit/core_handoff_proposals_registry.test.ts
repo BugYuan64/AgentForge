@@ -194,7 +194,14 @@ describe("Milestone 1 core kernel primitives", () => {
     });
     expect(saved.savedPath.endsWith("modeling.plugins.local.json")).toBe(true);
     expect(saved.enabledResources).toEqual([
-      { pool: "modelingTools", id: "blender-3d", label: "Blender" },
+      {
+        pool: "modelingTools",
+        id: "blender-3d",
+        label: "Blender",
+        action: "toggled",
+        previousEnabled: false,
+        requestedEnabled: true,
+      },
     ]);
     expect(loadDomainPluginConfig(cfgPath).config.pools.modelingTools![0]!.enabled).toBe(true);
     const auditLog = fs.readFileSync(path.join(root, ".local", "registry-audit.jsonl"), "utf8");

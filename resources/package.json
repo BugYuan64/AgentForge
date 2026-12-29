@@ -6,6 +6,7 @@
   "description": "Standalone pluggable external resource pool adapters and unified v5 registry catalog, decoupled from both platform microkernel and creative domains.",
   "main": "src/index.ts",
   "dependencies": {
-    "@agentforge/core": "*"
+    "@agentforge/core": "*",
+    "zod": "3.25.76"
   }
 }

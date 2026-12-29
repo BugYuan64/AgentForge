@@ -1,13 +1,7 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { Page } from "playwright-core";
-import {
-  embedGlbPbrMaterial,
-  type GlbPbrTextureMap,
-} from "../../../../platform/core/glbMaterial.js";
-import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
+import { manimToolDriver } from "../drivers/manimDriver.js";
 import { captureUiPage, recordWebScene, renderPageAt } from "../image/capture.js";
 import { writeCustomShot } from "../video-code/customShotSandbox.js";
 import { CustomShotSchema } from "./contracts/project.js";
@@ -15,7 +9,6 @@ import { sha256File, sha256String, shortId } from "./hash.js";
 import type { IVideoWorkspace } from "./interfaces.js";
 import { probeMedia } from "./mediaProbe.js";
 import { resolveContainedPath } from "./paths.js";
-import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
 import { findPreset, resolvePresetFile } from "./presetCatalog.js";
 
 export function applyShotPreset(
@@ -64,136 +57,6 @@ export function applyShotPreset(
 interface PresetOutput {
   presetId: string;
   assetId?: string;
-}
-
-// Use the same textured GLB as the live Three.js renderer with the bundled Blender helper.
-export async function renderBlenderPreset(
-  workspace: IVideoWorkspace,
-  repoRoot: string,
-  projectId: string,
-  options: PresetOutput & {
-    materialId?: string;
-    hdriId?: string;
-    screenAssetId?: string;
-    width?: number;
-    height?: number;
-    samples?: number;
-    azimuth?: number;
-    elevation?: number;
-    placement?: "center" | "left" | "right" | "lower";
-  },
-) {
-  const project = workspace.loadProject(projectId);
-  const blender = resolveRuntimeToolCommand("blender-3d", "");
-  if (!blender) throw new Error("Enable an installed blender-3d command in the plugin registry");
-  const model = findPreset(repoRoot, "models", options.presetId);
-  const env = findPreset(repoRoot, "hdri", options.hdriId ?? "photostudio-softbox");
-  const screen = project.assets.find((asset) => asset.id === options.screenAssetId);
-  if (
-    options.screenAssetId &&
-    (!model.screenMeshName || !screen || !["ui_capture", "image"].includes(screen.kind))
-  ) {
-    throw new Error("screenAssetId requires a project image and a device with a Screen mesh");
-  }
-  const tmp = resolveContainedPath(workspace.getProjectPaths(projectId).projectDir, ".tmp");
-  fs.mkdirSync(tmp, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(tmp, "blender-"));
-  try {
-    let input = resolvePresetFile(repoRoot, "models", model);
-    if (options.materialId) {
-      const material = findPreset(repoRoot, "materials", options.materialId);
-      if (!model.bodyMaterialName) {
-        throw new Error(`Model '${model.id}' requires a UV-mapped body with embedded geometry`);
-      }
-      const readMap = (key: "baseColor" | "normal" | "orm"): GlbPbrTextureMap => {
-        const file = material.maps?.[key];
-        if (!file || !/\.(png|jpe?g)$/i.test(file)) {
-          throw new Error(`Missing ${key} map for '${material.id}'`);
-        }
-        return {
-          bytes: fs.readFileSync(resolvePresetFile(repoRoot, "materials", material, file)),
-          mimeType: /\.png$/i.test(file) ? "image/png" : "image/jpeg",
-        };
-      };
-      input = path.join(dir, "model.glb");
-      fs.writeFileSync(
-        input,
-        embedGlbPbrMaterial(
-          fs.readFileSync(resolvePresetFile(repoRoot, "models", model)),
-          {
-            maps: {
-              baseColor: readMap("baseColor"),
-              normal: readMap("normal"),
-              orm: readMap("orm"),
-            },
-            parameters: material.parameters,
-          },
-          { bodyMaterialName: model.bodyMaterialName, label: model.id },
-        ),
-      );
-    }
-    const output = path.join(dir, "product.png");
-    const {
-      width = 1280,
-      height = 720,
-      samples = 16,
-      azimuth = 24,
-      elevation = 14,
-      placement = "center",
-    } = options;
-    const screenImagePath = screen
-      ? workspace.resolveAssetAbsolutePath(projectId, screen.id)
-      : undefined;
-    if (!defaultToolDriverRegistry.has("blender-3d")) {
-      throw new Error(
-        "ToolDriverPlugin 'blender-3d' is not registered in this process. Load the modeling domain driver or invoke modeling MCP 'render_studio_still'.",
-      );
-    }
-    const invokeResult = await defaultToolDriverRegistry.invoke(
-      "blender-3d",
-      { id: "blender-3d", enabled: true, command: blender },
-      {
-        action: "render_product_studio",
-        repoRoot,
-        cwd: dir,
-        args: {
-          inputGlbPath: input,
-          outputPngPath: output,
-          hdriPath: resolvePresetFile(repoRoot, "hdri", env),
-          ...(screenImagePath ? { screenImagePath } : {}),
-          width,
-          height,
-          samples,
-          azimuth,
-          elevation,
-          placement,
-          engine: "CYCLES",
-        },
-      },
-    );
-    if (!invokeResult.ok) {
-      throw new Error(invokeResult.error || "Blender driver failed to render product preset");
-    }
-    const png = fs.readFileSync(output);
-    if (
-      png.toString("ascii", 1, 4) !== "PNG" ||
-      png.readUInt32BE(16) !== width ||
-      png.readUInt32BE(20) !== height
-    ) {
-      throw new Error("Blender produced an invalid product image");
-    }
-    const id = options.assetId ?? shortId("product");
-    const result = workspace.writeAssetBuffer(projectId, png, {
-      id,
-      kind: "image",
-      filename: `product-${sha256String(id).slice(0, 16)}.png`,
-      width,
-      height,
-    });
-    return { ...result, absolutePath: workspace.resolveAssetAbsolutePath(projectId, id) };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
-  }
 }
 
 function imageData(file: string) {
@@ -403,8 +266,6 @@ export async function renderManimScene(
   options: PresetOutput & { quality?: "preview" | "high" },
 ) {
   workspace.loadProject(projectId);
-  const manim = resolveRuntimeToolCommand("manim", "");
-  if (!manim) throw new Error("Enable an installed manim command in the plugin registry");
   const preset = findPreset(repoRoot, "manim", options.presetId);
   const file = resolvePresetFile(repoRoot, "manim", preset);
   if (
@@ -419,30 +280,26 @@ export async function renderManimScene(
   const dir = fs.mkdtempSync(path.join(tmp, "manim-"));
   try {
     const quality = options.quality === "high" ? "-qh" : "-ql";
-    await promisify(execFile)(
-      manim,
-      [
-        "render",
-        quality,
-        "--media_dir",
-        dir,
-        "--format",
-        "mp4",
-        "-o",
-        "scene",
-        file,
-        preset.sceneName,
-      ],
-      {
-        cwd: dir,
-        windowsHide: true,
-        timeout: 300000,
-        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONUTF8: "1" },
+    const invoked = await manimToolDriver.invoke(undefined, {
+      action: "render_scene",
+      cwd: dir,
+      timeoutMs: 300_000,
+      args: {
+        scriptPath: file,
+        sceneName: preset.sceneName,
+        qualityFlag: quality,
+        mediaDir: dir,
+        outputFile: "scene",
       },
-    );
+    });
+    if (!invoked.ok) {
+      throw new Error(invoked.error ?? invoked.stderr ?? "Manim did not produce a movie");
+    }
     const output = fs
       .readdirSync(dir, { recursive: true, encoding: "utf8" })
-      .find((file) => path.basename(file) === "scene.mp4" && !file.includes("partial_movie_files"));
+      .find(
+        (entry) => path.basename(entry) === "scene.mp4" && !entry.includes("partial_movie_files"),
+      );
     if (!output) throw new Error("Manim did not produce a movie");
     const movie = resolveContainedPath(dir, output);
     const probe = probeMedia(movie);

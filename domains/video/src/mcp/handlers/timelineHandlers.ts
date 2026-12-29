@@ -6,7 +6,10 @@ import { DiffusionReusableParamsPatchSchema } from "../../../../../platform/cont
 import type { RoleProvenanceEntry } from "../../../../../platform/contracts/roles.js";
 import { platformShortId, sha256FileStream } from "../../../../../platform/core/hash.js";
 import { defaultToolDriverRegistry } from "../../../../../platform/plugins/toolDriver.js";
-import { defaultBrainGatePort } from "../../../../../platform/roles/index.js";
+import {
+  createFailedRunVerifier,
+  defaultBrainGatePort,
+} from "../../../../../platform/roles/index.js";
 import {
   analyzeAudioTrack,
   importLyricCaptionsAsset,
@@ -559,6 +562,7 @@ export function createTimelineHandlers(
         if (result.ok !== true) return result;
         const workerState = getReadyRoleExecutors(readLegacyConfig(), "workers");
         const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+          projectId,
           role: "worker",
           roleInstance: action === "write_shared" ? "video_world_architect" : "video_shot_coder",
           action: `shot_code(${action})`,
@@ -568,6 +572,13 @@ export function createTimelineHandlers(
           bypassReason:
             typeof args.bypassRoleReason === "string" ? args.bypassRoleReason : undefined,
           failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
+          verifyFailedRunId: createFailedRunVerifier({
+            domain: "video",
+            projectId,
+            jobManager: ctx.jobManager,
+            loadProvenance: () =>
+              workspace.projectExists(projectId) ? workspace.listRoleProvenance(projectId) : [],
+          }),
         });
         workspace.recordRoleProvenance?.(projectId, gateRes.provenance);
         return {
@@ -881,6 +892,7 @@ export function createTimelineHandlers(
           kind,
           id: requestedId,
           filename: typeof args.filename === "string" ? args.filename : undefined,
+          origin: derivedFromJobId ? "generated_ai" : "user_import",
           ...(width !== undefined ? { width } : {}),
           ...(height !== undefined ? { height } : {}),
           ...(durationSec !== undefined ? { durationSec } : {}),

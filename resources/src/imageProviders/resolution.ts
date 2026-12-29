@@ -74,7 +74,9 @@ export function formatPixelSize(width: number, height: number): string {
   return `${Math.round(width)}x${Math.round(height)}`;
 }
 
-export function parsePixelSize(raw: string | undefined): { width: number; height: number } | undefined {
+export function parsePixelSize(
+  raw: string | undefined,
+): { width: number; height: number } | undefined {
   if (!raw) return undefined;
   const match = /^\s*(\d{2,5})\s*[xX×]\s*(\d{2,5})\s*$/.exec(raw);
   if (!match) return undefined;
@@ -118,10 +120,7 @@ export function resolveProviderImageProfiles(
   if (provider.resolutionProfiles?.length) {
     return provider.resolutionProfiles;
   }
-  if (
-    /^muse-image(?:[-_]|$)/i.test(provider.id) ||
-    /\bmuse\b/i.test(provider.defaultModel ?? "")
-  ) {
+  if (/^muse-image(?:[-_]|$)/i.test(provider.id) || /\bmuse\b/i.test(provider.defaultModel ?? "")) {
     return MUSE_IMAGE_2_PROFILES;
   }
   if (
@@ -196,7 +195,9 @@ export function resolveImageRequestResolution(
       height: parsedOverride.height,
       size: formatPixelSize(parsedOverride.width, parsedOverride.height),
       stage,
-      tier: input.resolutionTier ?? inferTierFromDimensions(parsedOverride.width, parsedOverride.height),
+      tier:
+        input.resolutionTier ??
+        inferTierFromDimensions(parsedOverride.width, parsedOverride.height),
       quality,
       maxLongEdge,
       source: "explicit_size",
@@ -272,9 +273,7 @@ export function resolveImageRequestResolution(
 
   const tier: ImageResolutionTier =
     input.resolutionTier ??
-    (stage === "draft"
-      ? (provider.defaultDraftTier ?? "2K")
-      : (provider.defaultFinalTier ?? "4K"));
+    (stage === "draft" ? (provider.defaultDraftTier ?? "2K") : (provider.defaultFinalTier ?? "4K"));
 
   const aspect = parseAspectRatio(
     input.aspectRatio,
@@ -330,10 +329,8 @@ export function resolveImageRequestResolution(
           ? Math.max(...tierProfiles.map((p) => Math.max(p.width, p.height)))
           : Math.min(1600, maxLongEdge);
 
-  const width =
-    targetRatio >= 1 ? roundEven(tierLongEdge) : roundEven(tierLongEdge * targetRatio);
-  const height =
-    targetRatio >= 1 ? roundEven(tierLongEdge / targetRatio) : roundEven(tierLongEdge);
+  const width = targetRatio >= 1 ? roundEven(tierLongEdge) : roundEven(tierLongEdge * targetRatio);
+  const height = targetRatio >= 1 ? roundEven(tierLongEdge / targetRatio) : roundEven(tierLongEdge);
 
   return {
     width,

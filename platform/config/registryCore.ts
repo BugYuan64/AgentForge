@@ -48,6 +48,9 @@ export interface DomainPendingEnableApproval {
   pool: string;
   id: string;
   label?: string;
+  previousEnabled?: boolean | null;
+  requestedEnabled?: boolean | null;
+  action?: "added_enabled" | "toggled" | "removed";
 }
 
 export class DomainResourceEnableApprovalError extends Error {
@@ -85,6 +88,21 @@ export function resolveLocalPluginOverridePath(configPath: string): string {
   if (/\.local\.json$/i.test(configPath)) return configPath;
   if (/\.json$/i.test(configPath)) return configPath.replace(/\.json$/i, ".local.json");
   return `${configPath}.local.json`;
+}
+
+export function isIgnoredRepoLocalOverridePath(localOverridePath: string): boolean {
+  const ignoreRoot = process.env.AGENTFORGE_IGNORE_LOCAL_OVERRIDES_UNDER?.trim();
+  if (!ignoreRoot) return false;
+  const rel = path
+    .relative(path.resolve(ignoreRoot), path.resolve(localOverridePath))
+    .replaceAll("\\", "/");
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  const norm = process.platform === "win32" ? rel.toLowerCase() : rel;
+  return (
+    norm === "resources/registry/agentforge.resources.local.json" ||
+    norm === "agentforge.plugins.local.json" ||
+    /^[^/]+\/[^/]+\/[a-z0-9_-]+\.plugins\.local\.json$/.test(norm)
+  );
 }
 
 export function mergeDomainPoolById(
@@ -142,12 +160,26 @@ export function detectDomainEnableChanges(
       const wasEnabled = prev?.enabled === true;
       const nowEnabled = item.enabled === true;
       if (wasEnabled !== nowEnabled) {
-        changes.push({ pool: poolName, id: item.id, label: item.name });
+        changes.push({
+          pool: poolName,
+          id: item.id,
+          label: item.name,
+          previousEnabled: prev ? wasEnabled : null,
+          requestedEnabled: nowEnabled,
+          action: prev ? "toggled" : "added_enabled",
+        });
       }
     }
     for (const prev of prevItems) {
       if (!nextById.has(prev.id) && prev.enabled === true) {
-        changes.push({ pool: poolName, id: prev.id, label: prev.name });
+        changes.push({
+          pool: poolName,
+          id: prev.id,
+          label: prev.name,
+          previousEnabled: true,
+          requestedEnabled: null,
+          action: "removed",
+        });
       }
     }
   };
@@ -169,7 +201,8 @@ export function loadDomainPluginConfig(configPath: string): {
   const localOverridePath = resolveLocalPluginOverridePath(resolved);
   const baseRaw = JSON.parse(fs.readFileSync(resolved, "utf8"));
   const base = DomainPluginRegistryFileSchema.parse(baseRaw);
-  const hasLocalOverride = fs.existsSync(localOverridePath);
+  const hasLocalOverride =
+    !isIgnoredRepoLocalOverridePath(localOverridePath) && fs.existsSync(localOverridePath);
   if (!hasLocalOverride) {
     return { config: base, configPath: resolved, localOverridePath, hasLocalOverride: false };
   }

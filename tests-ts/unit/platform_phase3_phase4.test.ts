@@ -19,6 +19,8 @@ import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
 import { createGatewayMcpServer } from "../../gateway/src/server.js";
+import { loadRootPluginRegistry } from "../../platform/config/index.js";
+import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 import {
   type Artifact,
   type CreationProject,
@@ -58,6 +60,7 @@ function tempDir() {
 }
 
 afterEach(() => {
+  defaultPlatformConfigContext.reset();
   for (const dir of tempDirs.splice(0)) {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -67,7 +70,7 @@ async function withRuntime(
   test: (runtime: PlatformRuntime, videoWorkspace: VideoWorkspace) => Promise<void>,
   options: Pick<
     Parameters<typeof createDefaultPlatformRuntime>[0],
-    "workerExecutor" | "godotProbeOptions" | "executorLimits"
+    "workerExecutor" | "godotProbeOptions" | "executorLimits" | "getPluginRegistryConfig"
   > = {},
 ) {
   const dataRoot = tempDir();
@@ -745,161 +748,178 @@ async function withGodotChecks(
 
 describe("Phase 4 cross-domain orchestration and Godot boundaries", () => {
   it("imports the same accepted GLB into parallel video and Godot deliverables", async () => {
-    await withRuntime(async (runtime, videoWorkspace) => {
-      const project = createProject(runtime, {
-        id: "cross-domain-project",
-        workspaceKinds: ["modeling", "video", "game"],
-        deliverables: [
-          { id: "hero-glb", title: "Hero GLB", kind: "model_3d" },
-          { id: "video-showcase", title: "Video showcase", kind: "scene_manifest" },
-          { id: "godot-scene", title: "Godot scene", kind: "godot_scene_manifest" },
-        ],
-      });
-      const model = {
-        ...proceduralTask("build-hero-glb", {
-          kind: "model_3d",
-          autoAccept: true,
-          deliverableId: "hero-glb",
-        }),
-        checks: [{ checkerId: "modeling.glb_verify", required: true }],
-      };
-      const consumers = {
-        dependsOn: [model.id],
-        inputArtifacts: [{ artifactId: model.id, alias: "model" }],
-      };
-      const plan = createPlan(runtime, project, [
-        model,
-        {
-          ...consumers,
-          id: "video-showcase",
-          title: "Showcase the hero in video",
-          objective: "Import the GLB into a 3D showcase shot",
-          workspaceKind: "video",
-          capability: "video.import_model_showcase",
-          parameters: { inputKey: "model", shotId: "hero-3d", assetId: "hero-model" },
-          writeClaims: ["video:shot:hero-3d"],
-          outputSpec: { kind: "scene_manifest", autoAccept: true, deliverableId: "video-showcase" },
-        },
-        {
-          ...consumers,
-          id: "godot-import",
-          title: "Import the hero into Godot",
-          objective: "Package the GLB and create a Godot 4 scene",
-          workspaceKind: "game",
-          capability: "game.godot.import_asset",
-          parameters: { inputKey: "model", filename: "hero.glb", sceneName: "hero" },
-          writeClaims: ["game:scene:hero"],
-          checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
-          outputSpec: {
-            kind: "godot_scene_manifest",
+    defaultPlatformConfigContext.reset();
+    const baseCfg = loadRootPluginRegistry(repoRoot, { hydrateContext: false }).config;
+    const godotEnabledCfg = {
+      ...baseCfg,
+      gameTools: baseCfg.gameTools.map((tool) =>
+        tool.id === "godot" ? { ...tool, enabled: true } : tool,
+      ),
+    };
+    await withRuntime(
+      async (runtime, videoWorkspace) => {
+        const project = createProject(runtime, {
+          id: "cross-domain-project",
+          workspaceKinds: ["modeling", "video", "game"],
+          deliverables: [
+            { id: "hero-glb", title: "Hero GLB", kind: "model_3d" },
+            { id: "video-showcase", title: "Video showcase", kind: "scene_manifest" },
+            { id: "godot-scene", title: "Godot scene", kind: "godot_scene_manifest" },
+          ],
+        });
+        const model = {
+          ...proceduralTask("build-hero-glb", {
+            kind: "model_3d",
             autoAccept: true,
-            deliverableId: "godot-scene",
+            deliverableId: "hero-glb",
+          }),
+          checks: [{ checkerId: "modeling.glb_verify", required: true }],
+        };
+        const consumers = {
+          dependsOn: [model.id],
+          inputArtifacts: [{ artifactId: model.id, alias: "model" }],
+        };
+        const plan = createPlan(runtime, project, [
+          model,
+          {
+            ...consumers,
+            id: "video-showcase",
+            title: "Showcase the hero in video",
+            objective: "Import the GLB into a 3D showcase shot",
+            workspaceKind: "video",
+            capability: "video.import_model_showcase",
+            parameters: { inputKey: "model", shotId: "hero-3d", assetId: "hero-model" },
+            writeClaims: ["video:shot:hero-3d"],
+            outputSpec: {
+              kind: "scene_manifest",
+              autoAccept: true,
+              deliverableId: "video-showcase",
+            },
           },
-        },
-      ]);
-      const result = await runtime.coordinator.runPlanUntilSettled(plan.id, runOptions);
-      expect(result.plan.status).toBe("completed");
-      expect(Object.fromEntries(result.tasks.map(({ id, status }) => [id, status]))).toEqual({
-        "build-hero-glb": "succeeded",
-        "video-showcase": "succeeded",
-        "godot-import": "succeeded",
-      });
-      const verification = result.checks.find(
-        ({ checkerId }) => checkerId === "modeling.glb_verify",
-      );
-      expect(verification).toMatchObject({
-        verdict: "passed",
-        metrics: { valid: true, hasBounds: true },
-      });
-      expect(verification?.metrics.meshCount).toBeGreaterThanOrEqual(1);
-      const bounds = verification?.metrics.bounds as { min: number[]; max: number[] } | undefined;
-      if (!bounds) throw new Error("Missing GLB bounds");
-      expect(bounds.min).toHaveLength(3);
-      expect(bounds.max).toHaveLength(3);
-      for (const [axis, min] of bounds.min.entries()) {
-        const max = bounds.max[axis];
-        expect(Number.isFinite(min) && Number.isFinite(max)).toBe(true);
-        expect(max).toBeGreaterThan(min);
-      }
-      expect(result.checks).toContainEqual(
-        expect.objectContaining({
-          taskId: "godot-import",
-          checkerId: "game.godot.workspace_lint",
-          verdict: "passed",
-        }),
-      );
-
-      const glb = result.artifacts.find(({ producerTaskId }) => producerTaskId === model.id);
-      if (!glb) throw new Error("Missing GLB artifact");
-      expect(glb).toMatchObject({ kind: "model_3d", status: "accepted" });
-      expect(runtime.artifacts.verifyIntegrity(glb.id).ok).toBe(true);
-      for (const taskId of ["video-showcase", "godot-import"]) {
-        expect(runtime.store.listAttempts({ planId: plan.id, taskId })).toMatchObject([
-          { status: "succeeded", inputHashes: { [glb.id]: glb.sha256 } },
+          {
+            ...consumers,
+            id: "godot-import",
+            title: "Import the hero into Godot",
+            objective: "Package the GLB and create a Godot 4 scene",
+            workspaceKind: "game",
+            capability: "game.godot.import_asset",
+            parameters: { inputKey: "model", filename: "hero.glb", sceneName: "hero" },
+            writeClaims: ["game:scene:hero"],
+            checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
+            outputSpec: {
+              kind: "godot_scene_manifest",
+              autoAccept: true,
+              deliverableId: "godot-scene",
+            },
+          },
         ]);
-        const outputs = result.artifacts.filter(({ producerTaskId }) => producerTaskId === taskId);
-        expect(outputs.length).toBeGreaterThan(0);
-        for (const artifact of outputs)
-          expect(artifact.inputArtifactHashes).toEqual({ [glb.id]: glb.sha256 });
-      }
-      const events = runtime.store.listPlatformEvents({ planId: plan.id });
-      const eventIndex = (taskId: string, type: string) =>
-        events.findIndex((event) => event.taskId === taskId && event.type === type);
-      const modelDone = eventIndex(model.id, "task.succeeded");
-      expect(modelDone).toBeGreaterThanOrEqual(0);
-      for (const taskId of ["video-showcase", "godot-import"]) {
-        const scheduled = eventIndex(taskId, "task.scheduled");
-        expect(scheduled).toBeGreaterThan(modelDone);
-        expect(scheduled).toBeLessThan(eventIndex("video-showcase", "task.succeeded"));
-        expect(scheduled).toBeLessThan(eventIndex("godot-import", "task.succeeded"));
-      }
+        const result = await runtime.coordinator.runPlanUntilSettled(plan.id, runOptions);
+        expect(result.plan.status).toBe("completed");
+        expect(Object.fromEntries(result.tasks.map(({ id, status }) => [id, status]))).toEqual({
+          "build-hero-glb": "succeeded",
+          "video-showcase": "succeeded",
+          "godot-import": "succeeded",
+        });
+        const verification = result.checks.find(
+          ({ checkerId }) => checkerId === "modeling.glb_verify",
+        );
+        expect(verification).toMatchObject({
+          verdict: "passed",
+          metrics: { valid: true, hasBounds: true },
+        });
+        expect(verification?.metrics.meshCount).toBeGreaterThanOrEqual(1);
+        const bounds = verification?.metrics.bounds as { min: number[]; max: number[] } | undefined;
+        if (!bounds) throw new Error("Missing GLB bounds");
+        expect(bounds.min).toHaveLength(3);
+        expect(bounds.max).toHaveLength(3);
+        for (const [axis, min] of bounds.min.entries()) {
+          const max = bounds.max[axis];
+          expect(Number.isFinite(min) && Number.isFinite(max)).toBe(true);
+          expect(max).toBeGreaterThan(min);
+        }
+        expect(result.checks).toContainEqual(
+          expect.objectContaining({
+            taskId: "godot-import",
+            checkerId: "game.godot.workspace_lint",
+            verdict: "passed",
+          }),
+        );
 
-      const updatedProject = runtime.store.requireCreationProject(project.id);
-      for (const [id, producer] of [
-        ["hero-glb", model.id],
-        ["video-showcase", "video-showcase"],
-        ["godot-scene", "godot-import"],
-      ]) {
-        const deliverable = updatedProject.deliverables.find((entry) => entry.id === id);
-        expect(
-          result.artifacts.find(({ id }) => id === deliverable?.selectedArtifactId),
-        ).toMatchObject({ producerTaskId: producer, status: "accepted" });
-      }
-      const videoRef = updatedProject.workspaceRefs.find(({ kind }) => kind === "video");
-      const gameRef = updatedProject.workspaceRefs.find(({ kind }) => kind === "game");
-      if (!videoRef || !gameRef) throw new Error("Missing video or Godot workspace");
-      const video = videoWorkspace.loadProject(videoRef.workspaceId);
-      expect(video.assets).toContainEqual(
-        expect.objectContaining({
-          id: "hero-model",
-          kind: "model_3d",
-          relativePath: "assets/hero-model.glb",
-          sha256: glb.sha256,
-        }),
-      );
-      expect(video.storyboard.shots).toContainEqual(
-        expect.objectContaining({
-          id: "hero-3d",
-          componentId: "model_3d_showcase",
-          props: expect.objectContaining({ modelAssetId: "hero-model" }),
-        }),
-      );
-      const importedVideo = fs.readFileSync(
-        videoWorkspace.resolveAssetAbsolutePath(videoRef.workspaceId, "hero-model"),
-      );
-      expect(sha256Buffer(importedVideo)).toBe(glb.sha256);
+        const glb = result.artifacts.find(({ producerTaskId }) => producerTaskId === model.id);
+        if (!glb) throw new Error("Missing GLB artifact");
+        expect(glb).toMatchObject({ kind: "model_3d", status: "accepted" });
+        expect(runtime.artifacts.verifyIntegrity(glb.id).ok).toBe(true);
+        for (const taskId of ["video-showcase", "godot-import"]) {
+          expect(runtime.store.listAttempts({ planId: plan.id, taskId })).toMatchObject([
+            { status: "succeeded", inputHashes: { [glb.id]: glb.sha256 } },
+          ]);
+          const outputs = result.artifacts.filter(
+            ({ producerTaskId }) => producerTaskId === taskId,
+          );
+          expect(outputs.length).toBeGreaterThan(0);
+          for (const artifact of outputs)
+            expect(artifact.inputArtifactHashes).toEqual({ [glb.id]: glb.sha256 });
+        }
+        const events = runtime.store.listPlatformEvents({ planId: plan.id });
+        const eventIndex = (taskId: string, type: string) =>
+          events.findIndex((event) => event.taskId === taskId && event.type === type);
+        const modelDone = eventIndex(model.id, "task.succeeded");
+        expect(modelDone).toBeGreaterThanOrEqual(0);
+        for (const taskId of ["video-showcase", "godot-import"]) {
+          const scheduled = eventIndex(taskId, "task.scheduled");
+          expect(scheduled).toBeGreaterThan(modelDone);
+          expect(scheduled).toBeLessThan(eventIndex("video-showcase", "task.succeeded"));
+          expect(scheduled).toBeLessThan(eventIndex("godot-import", "task.succeeded"));
+        }
 
-      const gameRoot = path.join(runtime.dataRoot, gameRef.rootRelativePath);
-      expect(fs.readFileSync(path.join(gameRoot, "project.godot"), "utf8")).toMatch(
-        /^config_version=5\r?$/m,
-      );
-      const importedGodot = fs.readFileSync(path.join(gameRoot, "assets/models/hero.glb"));
-      expect(importedGodot.subarray(0, 4).toString("ascii")).toBe("glTF");
-      expect(sha256Buffer(importedGodot)).toBe(glb.sha256);
-      expect(fs.readFileSync(path.join(gameRoot, "scenes/hero.tscn"), "utf8")).toContain(
-        'path="res://assets/models/hero.glb"',
-      );
-    });
+        const updatedProject = runtime.store.requireCreationProject(project.id);
+        for (const [id, producer] of [
+          ["hero-glb", model.id],
+          ["video-showcase", "video-showcase"],
+          ["godot-scene", "godot-import"],
+        ]) {
+          const deliverable = updatedProject.deliverables.find((entry) => entry.id === id);
+          expect(
+            result.artifacts.find(({ id }) => id === deliverable?.selectedArtifactId),
+          ).toMatchObject({ producerTaskId: producer, status: "accepted" });
+        }
+        const videoRef = updatedProject.workspaceRefs.find(({ kind }) => kind === "video");
+        const gameRef = updatedProject.workspaceRefs.find(({ kind }) => kind === "game");
+        if (!videoRef || !gameRef) throw new Error("Missing video or Godot workspace");
+        const video = videoWorkspace.loadProject(videoRef.workspaceId);
+        expect(video.assets).toContainEqual(
+          expect.objectContaining({
+            id: "hero-model",
+            kind: "model_3d",
+            relativePath: "assets/hero-model.glb",
+            sha256: glb.sha256,
+          }),
+        );
+        expect(video.storyboard.shots).toContainEqual(
+          expect.objectContaining({
+            id: "hero-3d",
+            componentId: "model_3d_showcase",
+            props: expect.objectContaining({ modelAssetId: "hero-model" }),
+          }),
+        );
+        const importedVideo = fs.readFileSync(
+          videoWorkspace.resolveAssetAbsolutePath(videoRef.workspaceId, "hero-model"),
+        );
+        expect(sha256Buffer(importedVideo)).toBe(glb.sha256);
+
+        const gameRoot = path.join(runtime.dataRoot, gameRef.rootRelativePath);
+        expect(fs.readFileSync(path.join(gameRoot, "project.godot"), "utf8")).toMatch(
+          /^config_version=5\r?$/m,
+        );
+        const importedGodot = fs.readFileSync(path.join(gameRoot, "assets/models/hero.glb"));
+        expect(importedGodot.subarray(0, 4).toString("ascii")).toBe("glTF");
+        expect(sha256Buffer(importedGodot)).toBe(glb.sha256);
+        expect(fs.readFileSync(path.join(gameRoot, "scenes/hero.tscn"), "utf8")).toContain(
+          'path="res://assets/models/hero.glb"',
+        );
+      },
+      { getPluginRegistryConfig: () => godotEnabledCfg },
+    );
   });
 
   it("reports Godot and headless checking unavailable for a missing binary", async () => {

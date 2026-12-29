@@ -12,10 +12,10 @@ import {
   type ProposalBundleRecord,
 } from "../../../../../platform/contracts/index.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
-import { PlatformPathError } from "../../../../../platform/core/paths.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
 import {
   buildRoleExecutionRoster,
+  createFailedRunVerifier,
   defaultBrainGatePort,
   defaultDirectorRolePort,
 } from "../../../../../platform/roles/index.js";
@@ -645,36 +645,13 @@ export function createProjectAndIdeationHandlers(
           bypassReason:
             typeof args.bypassRoleReason === "string" ? args.bypassRoleReason : undefined,
           failedRunId: typeof args.failedRunId === "string" ? args.failedRunId : undefined,
-          verifyFailedRunId: (failedRunId, { role, roleInstance }) => {
-            const failed = (outcome?: string) => outcome === "failed" || outcome === "timed_out";
-            if (/^[\w-][\w.-]*$/.test(failedRunId)) {
-              try {
-                const job = ctx.jobManager.getJob(failedRunId);
-                if (
-                  job?.projectId === projectId &&
-                  job.domain === "video" &&
-                  job.role === (roleInstance ?? role) &&
-                  failed(job.status)
-                )
-                  return true;
-              } catch (error) {
-                if (!(error instanceof PlatformPathError)) throw error;
-              }
-            }
-            return (
-              workspace.projectExists(projectId) &&
-              workspace
-                .listRoleProvenance(projectId)
-                .some(
-                  (entry) =>
-                    entry.runId === failedRunId &&
-                    entry.role === role &&
-                    (!roleInstance || entry.roleInstance === roleInstance) &&
-                    entry.authoredBy === "platform_role" &&
-                    failed(entry.outcome),
-                )
-            );
-          },
+          verifyFailedRunId: createFailedRunVerifier({
+            domain: "video",
+            projectId,
+            jobManager: ctx.jobManager,
+            loadProvenance: () =>
+              workspace.projectExists(projectId) ? workspace.listRoleProvenance(projectId) : [],
+          }),
         });
         const saved = store.saveProposalBundle({
           id: typeof args.bundleId === "string" ? args.bundleId : undefined,

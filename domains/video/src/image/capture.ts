@@ -1,24 +1,20 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
 import { chromium, type Page } from "playwright-core";
 import {
   isToolDisabled,
   ResourceDisabledError,
 } from "../../../../platform/config/runtimeContext.js";
 import { getChromiumLaunchFlags } from "../../../../platform/drivers/chromiumDriver.js";
+import { runFfmpeg } from "../../../../platform/drivers/ffmpegDriver.js";
 import type { AssetRecord, ProjectState } from "../shared/contracts/index.js";
 import { sha256String, shortId } from "../shared/hash.js";
 import type { IVideoWorkspace } from "../shared/interfaces.js";
 import { normalizeSafeRelativePath, resolveContainedPath } from "../shared/paths.js";
-import {
-  resolveConfiguredBrowserExecutable,
-  resolveRuntimeToolCommand,
-} from "../shared/pluginRegistry.js";
+import { resolveConfiguredBrowserExecutable } from "../shared/pluginRegistry.js";
 import { isCommercialSafe } from "../shared/presetCatalog.js";
 import {
   builtScene,
@@ -211,8 +207,6 @@ const SCENE_MIME_TYPES = new Map([
   [".woff2", "font/woff2"],
   [".hdr", "application/octet-stream"],
 ]);
-const runFile = promisify(execFile);
-
 // Install before the demo module runs. Advance any animations in steps of at most 1/60s,
 // independent of screenshot latency, including on machines using software WebGL.
 const demoClock = `(() => {
@@ -490,29 +484,25 @@ export async function recordWebScene(
     }
 
     const outMp4 = path.join(tempDir, "scene.mp4");
-    await runFile(
-      resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
-      [
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-framerate",
-        String(fps),
-        "-i",
-        path.join(tempDir, "frame-%05d.jpg"),
-        "-vf",
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        "+faststart",
-        outMp4,
-      ],
-      { windowsHide: true },
-    );
+    await runFfmpeg([
+      "-y",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-framerate",
+      String(fps),
+      "-i",
+      path.join(tempDir, "frame-%05d.jpg"),
+      "-vf",
+      "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "+faststart",
+      outMp4,
+    ]);
     const probe = probeMedia(outMp4);
     const id = options.assetId ?? shortId("web-scene");
     const { project, asset } = workspace.registerAssetFromFile(projectId, outMp4, {

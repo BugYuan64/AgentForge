@@ -104,11 +104,11 @@ function outputFileHint(role: WorkerRole, directorMode?: DirectorMode): string {
       if (directorMode === "ideation") {
         return [
           '- In `directorMode: "ideation"`, write a `CreativeProposalBundleSchema`-valid bundle to `output/proposals.json`.',
-          "- Produce at least 3 and at most 6 distinct creative proposals. Each must differ in both `styleDirection` and the overall `flowStructure`. Cosmetic reskins are prohibited.",
+          "- Produce at least 3 and at most 4 distinct creative proposals. Each must differ in both `styleDirection` and the overall `flowStructure`. Cosmetic reskins are prohibited.",
           "- Give each proposal a unique `id`, a `title`, and concrete `differentiators`, `toolingAndAssets`, and `tradeoffs`. Set `domain` and `briefSummary`, nominate a `recommendedProposalId`, and explain the comparison in `comparisonSummary`.",
           "- Require `thematicLens`, `visualWorld`, and `authoringMode` in every proposal. Root one or two options in a relevant cultural tradition, historical setting, or physical object world to give the concepts concrete visual anchors.",
           "- Specify `visualWorld.medium`, `semanticColorPairs` (hex colors or two-stop gradients), `typographyVoice`, and `recurringSymbols`. Choose `preset_accelerated`, `hybrid_ai_plus_code`, or `bespoke_custom_world` for `authoringMode`. Include at least one hybrid or bespoke option with a look independent of existing template skins.",
-          "- **Concept-First, Library-Second** (anti-template-gravity). Never force a cultural myth, historical scroll, or bespoke diorama into dark SaaS cards because presets lean that way. For video, carry the original world through `themeOverrides` and `StyleBible`, with custom TSX or hybrid AI art animated with Remotion parallax. Borrow transferable craft from the library.",
+          "- **Concept-First, Library-Second** (anti-template-gravity). Never force a cultural myth, historical scroll, or bespoke diorama into dark SaaS cards because presets lean that way. For video, carry the original world through `themeOverrides` and `StyleBible`, with pure procedural TSX shared worlds (`code_motion`) or anchor-locked diffusion cinema (`diffusion_cinema`). Borrow transferable craft from the library.",
           "- Include up to 3 high-leverage `openQuestions` for the user, each with `id`, `question`, and `whyItMatters`.",
           '- In your final reply, return concise JSON: `{"summary":"...","outputFile":"output/proposals.json"}` (or `{"summary":"...","proposals":{...}}` in a read-only executor).',
         ].join("\n");

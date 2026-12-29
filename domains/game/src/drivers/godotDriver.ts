@@ -12,7 +12,7 @@ import {
   ResourceDisabledError,
   resolveRuntimeToolCommand,
 } from "../../../../platform/config/runtimeContext.js";
-import { buildSafeSpawnInvocation } from "../../../../platform/executors/processUtils.js";
+import { buildSafeSpawnInvocation } from "../../../../platform/core/processUtils.js";
 import {
   defaultToolDriverRegistry,
   type StructuredPluginError,

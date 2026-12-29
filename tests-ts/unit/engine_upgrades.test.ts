@@ -247,7 +247,7 @@ describe("VideoCreator P0/P1/P2 Engine Upgrades", () => {
     expect(filterComplex).toContain("[acomp]");
     expect(filterComplex).toContain("eval=frame");
     expect(filterComplex).toContain("volume=0.7");
-    expect(filterComplex).toContain("alimiter=limit=0.95");
+    expect(filterComplex).toContain("alimiter=limit=0.92:level=disabled");
     expect(filterComplex).toContain("amix=inputs=5:normalize=0");
   });
 

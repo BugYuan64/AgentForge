@@ -17,7 +17,6 @@ import {
   ImageAppliedReferenceSchema,
   ImageDroppedReferenceSchema,
   withWriteLock,
-  withWriteLockAsync,
 } from "./imageWorkspace.js";
 
 export const ImageJobStatusSchema = z.enum([
@@ -172,14 +171,6 @@ function withLedgerLock<T>(projectDir: string, run: () => T): T {
 
 function withLockFile<T>(dir: string, lockFile: string, run: () => T): T {
   return withWriteLock(dir, lockFile, run);
-}
-
-export function withLockFileAsync<T>(
-  dir: string,
-  lockFile: string,
-  run: () => Promise<T> | T,
-): Promise<T> {
-  return withWriteLockAsync(dir, lockFile, run);
 }
 
 function readLedgerUnlocked(projectDir: string, projectId: string): ImageJobsLedgerFile {

@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
+import { runFfmpeg } from "../../../../platform/drivers/ffmpegDriver.js";
 import type { Shot } from "./contracts/index.js";
 import { shortId } from "./hash.js";
-import { resolveRuntimeToolCommand } from "./pluginRegistry.js";
 import { readReferencePixels } from "./reference.js";
 
 export interface BeatSampleFrame {
@@ -135,8 +133,6 @@ export function analyzeFrameImageMetrics(imagePath: string): FrameVisualMetrics 
   return inspectFrame(imagePath).metrics;
 }
 
-const runFile = promisify(execFile);
-
 export async function composePreviewStrip(
   frames: Array<BeatSampleFrame & { imagePath: string }>,
   outputPath: string,
@@ -187,24 +183,20 @@ export async function composePreviewStrip(
   const labels = frames.map((_, i) => `[t${i}]`).join("");
   const tile = `tile=${frames.length}x1:padding=6:margin=6:color=0x111318`;
   try {
-    await runFile(
-      resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
-      [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-nostdin",
-        ...inputs,
-        "-filter_complex",
-        `${scales.join(";")};${labels}concat=n=${frames.length}:v=1:a=0,${tile}`,
-        "-frames:v",
-        "1",
-        "-update",
-        "1",
-        staged,
-      ],
-      { windowsHide: true },
-    );
+    await runFfmpeg([
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-nostdin",
+      ...inputs,
+      "-filter_complex",
+      `${scales.join(";")};${labels}concat=n=${frames.length}:v=1:a=0,${tile}`,
+      "-frames:v",
+      "1",
+      "-update",
+      "1",
+      staged,
+    ]);
     // Read the actual IHDR dimensions after FFmpeg's aspect-ratio rounding.
     const png = fs.readFileSync(staged);
     const report = {

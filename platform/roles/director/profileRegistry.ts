@@ -1,5 +1,6 @@
 import type { PlatformExpertDomain } from "../../contracts/expertSlots.js";
 import type { DomainDirectorProfile } from "../../contracts/roles.js";
+import { registerDomainSkillSearchRoots } from "../../skills/resolver.js";
 
 export class DirectorProfileRegistry {
   private readonly profiles = new Map<PlatformExpertDomain, DomainDirectorProfile>();
@@ -9,6 +10,13 @@ export class DirectorProfileRegistry {
       throw new Error(`Director profile for domain '${profile.domain}' is already registered.`);
     }
     this.profiles.set(profile.domain, profile);
+    const roots = profile.defaultSkillSearchRoots?.();
+    if (roots?.length) {
+      registerDomainSkillSearchRoots(profile.domain, roots);
+      for (const alias of profile.aliases ?? []) {
+        registerDomainSkillSearchRoots(alias, roots);
+      }
+    }
   }
 
   get(domain: PlatformExpertDomain): DomainDirectorProfile | undefined {

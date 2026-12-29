@@ -9,9 +9,9 @@ import {
   type ToolDriverPlugin,
   type ToolProbeReport,
 } from "../../../../platform/plugins/toolDriver.js";
-import { findModelingToolCommand, probeModelingTool } from "../providerRegistry.js";
 import { invokeScultaMcp, listScultaMcpTools, type ScultaMcpAction } from "../scultaClient.js";
 import { inspectGlbFile, validateSvgBlueprint } from "../shared/glbInspect.js";
+import { findModelingToolCommand, probeModelingTool } from "./toolCommand.js";
 
 export interface ScultaClassifiedError {
   code:

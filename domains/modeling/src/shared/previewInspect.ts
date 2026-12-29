@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -8,11 +7,8 @@ import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
-import { resolveFfmpegBinary } from "../../../../platform/drivers/ffmpegDriver.js";
-import {
-  buildSafeSpawnInvocation,
-  sanitizeWorkerEnv,
-} from "../../../../platform/executors/processUtils.js";
+import { sanitizeWorkerEnv } from "../../../../platform/core/processUtils.js";
+import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 
 export const MODELING_PREVIEW_RECEIPT_REL = "renders/stills/latest-verified-preview.json" as const;
@@ -75,14 +71,9 @@ export const ModelingPreviewReceiptSchema = z.object({
 export type ModelingPreviewReceipt = z.infer<typeof ModelingPreviewReceiptSchema>;
 
 function runFfmpegRaw(args: string[], maxBuffer = 8 * 1024 * 1024) {
-  const bin = resolveFfmpegBinary();
-  const inv = buildSafeSpawnInvocation(bin, args);
-  return spawnSync(inv.command, inv.args, {
-    windowsHide: true,
-    windowsVerbatimArguments: inv.windowsVerbatimArguments,
+  return runFfmpegSync(args, {
     env: sanitizeWorkerEnv(),
     maxBuffer,
-    stdio: ["ignore", "pipe", "pipe"],
   });
 }
 

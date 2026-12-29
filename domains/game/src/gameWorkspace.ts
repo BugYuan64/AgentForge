@@ -1,14 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { isToolDisabled, ResourceDisabledError } from "../../../platform/config/runtimeContext.js";
 import {
   type CheckResult,
   type CreationProject,
   type DomainPatchConflict,
   type DomainPatchOperation,
   type DomainPatchResult,
-  type DomainWorkspaceHandler,
   EntityIdSchema,
   type WorkspaceArtifactResolver,
   type WorkspaceRef,
@@ -746,87 +744,6 @@ export function validateGodotScriptSource(content: string | undefined): asserts 
   );
   if (!content || !header || !declaration.test(header)) {
     throw new Error("GDScript requires a valid 'extends' or 'class_name' header");
-  }
-}
-
-export class GameDomainWorkspaceHandler implements DomainWorkspaceHandler {
-  readonly kind = "game" as const;
-
-  private readonly driver: GodotWorkspaceDriver;
-
-  constructor(
-    private readonly dataRoot: string,
-    private readonly options: { bypassDisabledCheck?: boolean } = {},
-  ) {
-    this.driver = new GodotWorkspaceDriver(dataRoot);
-  }
-
-  private assertEngineEnabled(): void {
-    if (!this.options.bypassDisabledCheck && isToolDisabled(this.driver.toolId)) {
-      throw new ResourceDisabledError("gameTools", this.driver.toolId);
-    }
-  }
-
-  ensureWorkspace(
-    project: CreationProject,
-    workspaceId: string,
-    metadata: Record<string, unknown> = {},
-  ) {
-    return this.ensureWorkspaceAtRoot(
-      project,
-      workspaceId,
-      resolveGameWorkspace(this.dataRoot, project.id, workspaceId),
-      metadata,
-    );
-  }
-
-  ensureWorkspaceAtRoot(
-    project: CreationProject,
-    workspaceId: string,
-    rootAbsolutePath: string,
-    metadata: Record<string, unknown> = {},
-  ) {
-    this.assertEngineEnabled();
-    if (
-      metadata.engine !== undefined &&
-      metadata.engine !== this.driver.engineId &&
-      metadata.engine !== this.driver.toolId
-    ) {
-      throw new Error("Expected a Godot 4 workspace");
-    }
-    const ref = this.driver.ensureWorkspace(project, workspaceId, rootAbsolutePath);
-    return { ...ref, metadata: { ...metadata, ...ref.metadata } };
-  }
-
-  getRevision(project: CreationProject, workspaceId: string): number {
-    return this.getRevisionAtRoot(
-      project,
-      workspaceId,
-      resolveGameWorkspace(this.dataRoot, project.id, workspaceId),
-    );
-  }
-
-  getRevisionAtRoot(
-    _project: CreationProject,
-    _workspaceId: string,
-    rootAbsolutePath: string,
-  ): number {
-    return this.driver.readRevision(_project, _workspaceId, rootAbsolutePath);
-  }
-
-  applyPatch(project: CreationProject, patch: DomainPatchOperation): DomainPatchResult {
-    this.assertEngineEnabled();
-    return this.driver.applyPatch(project, patch);
-  }
-
-  applyPatchAtRoot(
-    project: CreationProject,
-    patch: DomainPatchOperation,
-    rootAbsolutePath: string,
-    resolveArtifact?: WorkspaceArtifactResolver,
-  ): DomainPatchResult {
-    this.assertEngineEnabled();
-    return this.driver.stageCandidate(project, patch, rootAbsolutePath, resolveArtifact);
   }
 }
 

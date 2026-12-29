@@ -7,7 +7,6 @@ import {
   DEFAULT_CODEX_WORKER_PROFILE_BASE,
   defaultRoleExecutorRegistry,
   type RoleExecutorRegistry,
-  readCodexUserConfigMeta,
   runRoleExecutor,
   syncCodexWorkerProfile,
   type UnifiedWorkerRunResult,
@@ -86,10 +85,6 @@ function collectCodexImageAttachments(req: RoleExecutionRequest): string[] {
   return collectWorkerAttachments(req).filter((resolved) =>
     /\.(?:png|jpe?g|webp|gif)$/i.test(resolved),
   );
-}
-
-export function readCodexUserMcpIds(): string[] {
-  return readCodexUserConfigMeta().mcpServers.map((s) => s.id);
 }
 
 export function buildCodexExecArgs(

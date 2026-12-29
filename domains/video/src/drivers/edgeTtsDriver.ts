@@ -72,7 +72,7 @@ export const edgeTtsToolDriver = {
       (disabled ? "edge-tts" : resolveRuntimeToolCommand("edge-tts", "edge-tts"));
     const res = spawnSync(command, ["--version"], {
       encoding: "utf8",
-      env: context?.env ?? process.env,
+      env: { ...(context?.env ?? process.env), PYTHONDONTWRITEBYTECODE: "1" },
       windowsHide: true,
       timeout: 5_000,
     });
@@ -100,7 +100,7 @@ export const edgeTtsToolDriver = {
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
     const { stdout, stderr } = await execFileAsync(command, cliArgs, {
       cwd,
-      env: req.env ?? process.env,
+      env: { ...(req.env ?? process.env), PYTHONDONTWRITEBYTECODE: "1" },
       windowsHide: true,
       timeout: timeoutMs,
       encoding: "utf8",

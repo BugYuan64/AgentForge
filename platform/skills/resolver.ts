@@ -2,11 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadRootPluginRegistry, resolveRootPluginConfigPath } from "../config/registryKernel.js";
 import { isSkillDisabled, ResourceDisabledError } from "../config/runtimeContext.js";
-import type { PlatformExpertDomain } from "../contracts/expertSlots.js";
 import type { RoleInstanceTarget } from "../contracts/roles.js";
 import { resolveContainedPlatformPath } from "../core/paths.js";
 import { defaultToolDriverRegistry, type ToolDriverRegistry } from "../plugins/toolDriver.js";
-import { defaultDirectorProfileRegistry } from "../roles/director/profileRegistry.js";
 import { type DomainSkillEntry, discoverDomainSkills } from "./loader.js";
 import {
   formatSkillDesignationSection,
@@ -171,10 +169,20 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function defaultSearchRootsForDomain(domain: string): string[] {
+const domainSkillSearchRoots = new Map<string, string[]>();
+
+export function registerDomainSkillSearchRoots(domain: string, roots: readonly string[]): void {
   const norm = domain.trim().toLowerCase();
-  const profile = defaultDirectorProfileRegistry.get(norm as PlatformExpertDomain);
-  return profile?.defaultSkillSearchRoots?.() ?? [];
+  if (!norm) return;
+  domainSkillSearchRoots.set(norm, [...roots]);
+}
+
+export function getDomainSkillSearchRoots(domain: string): string[] {
+  return [...(domainSkillSearchRoots.get(domain.trim().toLowerCase()) ?? [])];
+}
+
+function defaultSearchRootsForDomain(domain: string): string[] {
+  return getDomainSkillSearchRoots(domain);
 }
 
 function resolveContainedSkillRoots(

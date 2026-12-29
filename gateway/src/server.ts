@@ -11,7 +11,7 @@ import {
   resolvePlatformDataRoot,
 } from "../../platform/config/index.js";
 import { hasActiveJobLeases } from "../../platform/core/activeJobs.js";
-import { isProcessAlive } from "../../platform/executors/processUtils.js";
+import { isProcessAlive } from "../../platform/core/processUtils.js";
 import { buildMcpErrorResult } from "../../platform/mcp/errorEnvelope.js";
 import {
   discoverDomainSkills,

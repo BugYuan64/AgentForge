@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,16 +10,17 @@ import type {
   ImageResolutionTier,
 } from "../../../platform/contracts/pluginRegistry.js";
 import {
+  buildSafeSpawnInvocation,
+  resolveWorkerCommand,
+  sanitizeWorkerEnv,
+} from "../../../platform/core/processUtils.js";
+import { runFfmpegSync, runFfprobeSync } from "../../../platform/drivers/ffmpegDriver.js";
+import {
   buildCodexProfileExecArgs,
   DEFAULT_CODEX_WORKER_PROFILE_BASE,
   syncCodexWorkerProfile,
 } from "../../../platform/executors/isolation.js";
-import {
-  buildSafeSpawnInvocation,
-  resolveWorkerCommand,
-  sanitizeWorkerEnv,
-} from "../../../platform/executors/processUtils.js";
-import { prepareVisionAttachment } from "../../../platform/roles/shared/imageAttachmentPrep.js";
+import { prepareVisionAttachment } from "../../../platform/media-utils/imageAttachmentPrep.js";
 import { resolveImageRequestResolution, resolveProviderImageProfiles } from "./resolution.js";
 
 export interface ImageReferenceEntryLike {
@@ -287,8 +288,7 @@ export function alignImageToTargetResolution(
   const source = path.resolve(filePath);
   let temporaryPath: string | undefined;
   try {
-    const dimensions = execFileSync(
-      "ffprobe",
+    const probe = runFfprobeSync(
       [
         "-v",
         "error",
@@ -300,8 +300,10 @@ export function alignImageToTargetResolution(
         "csv=p=0",
         source,
       ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 10_000 },
-    ).trim();
+      { timeoutMs: 10_000 },
+    );
+    if (probe.error || probe.status !== 0) return false;
+    const dimensions = String(probe.stdout ?? "").trim();
     if (dimensions === `${width},${height}`) return true;
     if (!/^[1-9]\d*,[1-9]\d*$/.test(dimensions)) return false;
 
@@ -309,8 +311,7 @@ export function alignImageToTargetResolution(
       path.dirname(source),
       `.af-codex-img-${randomUUID()}${path.extname(source)}`,
     );
-    execFileSync(
-      "ffmpeg",
+    const enc = runFfmpegSync(
       [
         "-nostdin",
         "-v",
@@ -324,8 +325,9 @@ export function alignImageToTargetResolution(
         "1",
         temporaryPath,
       ],
-      { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, timeout: 60_000 },
+      { timeoutMs: 60_000 },
     );
+    if (enc.error || enc.status !== 0) return false;
     if (!fs.statSync(temporaryPath, { throwIfNoEntry: false })?.size) return false;
     fs.renameSync(temporaryPath, source);
     temporaryPath = undefined;

@@ -4,7 +4,6 @@ export * from "./extensions.js";
 export * from "./gameAdapter.js";
 export * from "./gameProviders.js";
 export {
-  GameDomainWorkspaceHandler,
   GodotWorkspaceDriver,
   listExportPresetNames,
   readExportPresetsConfig,

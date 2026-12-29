@@ -449,7 +449,7 @@ describe("Cross-domain remediation guards (P0/P1/P2)", () => {
         qcPassed: true,
         dryRun: true,
       }),
-    ).rejects.toThrow(/Cannot override persisted modeling QC state/);
+    ).rejects.toThrow(/Cannot override failed persisted modeling QC/);
   });
 
   it("game MCP exposes godot_author(action='author_batch') wired to GameWorkerRoleSlot gate", async () => {

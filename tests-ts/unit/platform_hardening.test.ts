@@ -12,6 +12,7 @@ import { createDefaultPlatformRuntime } from "../../adapters/index.js";
 import { VideoWorkspace } from "../../domains/video/src/shared/workspace.js";
 import { QcVerifier } from "../../domains/video/src/video-code/qc.js";
 import { VideoRenderer } from "../../domains/video/src/video-code/renderer.js";
+import { loadRootPluginRegistry } from "../../platform/config/index.js";
 import {
   type CreationProject,
   CreationProjectSchema,
@@ -56,7 +57,12 @@ async function withRuntime(
   test: (runtime: PlatformRuntime, videoWorkspace: VideoWorkspace) => Promise<void>,
   options: Pick<
     Parameters<typeof createDefaultPlatformRuntime>[0],
-    "workerExecutor" | "resolveWorkerCommand" | "godotProbeOptions" | "executorLimits" | "ownerId"
+    | "workerExecutor"
+    | "resolveWorkerCommand"
+    | "godotProbeOptions"
+    | "executorLimits"
+    | "ownerId"
+    | "getPluginRegistryConfig"
   > = {},
   dataRoot = tempDir(),
 ) {
@@ -666,6 +672,10 @@ describe("platform worker and recovery hardening", () => {
       },
       {
         resolveWorkerCommand: () => ({ command: process.execPath, args: [cliWorkerScript] }),
+        getPluginRegistryConfig: () => {
+          const baseCfg = loadRootPluginRegistry(repoRoot, { hydrateContext: false }).config;
+          return { ...baseCfg, workers: { ...baseCfg.workers, enabled: true } };
+        },
       },
     );
   });
