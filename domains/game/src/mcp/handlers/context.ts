@@ -1,0 +1,85 @@
+import type {
+  DomainSliceLoadResult,
+  loadRootPluginRegistry,
+} from "../../../../../platform/config/registryKernel.js";
+import { CreationProjectSchema } from "../../../../../platform/contracts/index.js";
+import type { ProjectRootRegistry } from "../../../../../platform/core/projectRoots.js";
+import type { PlatformStore } from "../../../../../platform/core/store.js";
+import type {
+  ResourceCardProbeSummary,
+  ResourceCardSummary,
+} from "../../../../../platform/resources/resourceCard.js";
+import type { createFailedRunVerifier } from "../../../../../platform/roles/index.js";
+import type { PersistedWorkerJobManager } from "../../../../../platform/roles/shared/asyncJobs.js";
+import type { GameDomainAdapter, GodotProbeOptions } from "../../gameAdapter.js";
+
+export interface GameServerOptions {
+  repoRoot: string;
+  dataRoot?: string;
+  configPath?: string;
+  probeOptions?: GodotProbeOptions;
+}
+
+export interface GameToolOutcome {
+  data: unknown;
+  inlineImages?: Array<{ path: string; mimeType?: string }>;
+}
+
+export type GameHandlerFn = (args: Record<string, unknown>) => Promise<GameToolOutcome>;
+
+export interface GameResourceCardContext {
+  config: ReturnType<typeof loadRootPluginRegistry>["config"];
+  probesByKey: Map<string, ResourceCardProbeSummary>;
+}
+
+export interface GameHandlerContext {
+  options: GameServerOptions;
+  repoRoot: string;
+  dataRoot: string;
+  configPath: string;
+  defaultFallbackConfigPath: string;
+  explicitCustomConfigPath?: string;
+  rootConfigPath: string;
+  skillsRoots: string[];
+  store: PlatformStore;
+  roleJobManager: PersistedWorkerJobManager;
+  projectRoots: ProjectRootRegistry;
+  loadGameRegistry: () => DomainSliceLoadResult;
+  makeGameFailedRunVerifier: (
+    projectId: string,
+    gameDir?: string,
+  ) => ReturnType<typeof createFailedRunVerifier>;
+  enqueueAsyncGameRoleJob: (
+    role: string,
+    projectId: string,
+    executorId: string | undefined,
+    runner: () => Promise<unknown>,
+  ) => GameToolOutcome;
+  resolveGodotProjectRoot: (
+    toolName: string,
+    projectId: string,
+    workspaceId: string,
+    args: Record<string, unknown>,
+    registerIfExplicit?: boolean,
+  ) => string;
+  effectiveProbeOptions: () => GodotProbeOptions;
+  makeAdapter: () => GameDomainAdapter;
+  loadGameResourceCardContext: (
+    probe?: ReturnType<GameDomainAdapter["probe"]>,
+  ) => GameResourceCardContext | undefined;
+  loadGameResourceCards: (probe?: ReturnType<GameDomainAdapter["probe"]>) => ResourceCardSummary[];
+  bypassOpt: () => boolean;
+  ensureGameEnabled: () => void;
+}
+
+export function makeProjectRecord(projectId: string, name?: string) {
+  const now = new Date().toISOString();
+  return CreationProjectSchema.parse({
+    id: projectId,
+    name: name ?? projectId,
+    goal: "Godot 4.x game project",
+    workspaceKinds: ["game"],
+    createdAt: now,
+    updatedAt: now,
+  });
+}

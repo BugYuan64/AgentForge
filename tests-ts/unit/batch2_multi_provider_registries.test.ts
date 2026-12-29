@@ -367,13 +367,12 @@ describe("Batch 2: TtsProviderRegistry, ModelingProviderRegistry & Symmetric Res
   });
 
   it("projects all 4 creative multi-provider sets symmetrically with live enabled updates and aligned WorkflowNodeRegistry bindings", async () => {
-    // Keep videoResourceSets() backwards compatible with its exact 7 core sets
+    // Keep videoResourceSets() aligned with its 6 core sets (image.render_template moved solely to Image domain)
     expect(videoResourceSets().map((set) => set.id)).toEqual([
       "video.generate_clip",
       "video.render_output",
       "video.image",
       "video.compose",
-      "image.typeset",
       "video.audio_analysis",
       "video.manim",
     ]);

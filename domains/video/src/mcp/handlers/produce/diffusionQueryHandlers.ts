@@ -38,11 +38,8 @@ import {
   type VideoProviderAssetKind,
 } from "../../../video-diffusion/videoGenRegistry.js";
 import type { MediaToolOutcome } from "../context.js";
-import { updateDiffusionCompletionEvidence } from "./diffusionRunHandlers.js";
+import { STALE_ORPHAN_MS, updateDiffusionCompletionEvidence } from "./diffusionRunTypes.js";
 import type { MediaProduceHandlerContext } from "./shared.js";
-
-// Match the stale job window used by diffusion_video completion.
-const STALE_ORPHAN_MS = 120_000;
 
 function writebackPolledDefaults(input: {
   dataRoot: string;

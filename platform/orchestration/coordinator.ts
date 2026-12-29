@@ -14,10 +14,10 @@ import type {
 import type { ArtifactRegistry } from "../core/artifactRegistry.js";
 import type { CheckRegistry } from "../core/checkRegistry.js";
 import { platformShortId } from "../core/hash.js";
+import { isProcessAlive, terminateProcessTree } from "../core/processUtils.js";
 import { PlatformNotFoundError, type PlatformStore } from "../core/store.js";
 import type { WorkspaceRegistry } from "../core/workspaceRegistry.js";
 import type { AdapterRegistry } from "./adapterRegistry.js";
-import { isProcessAlive, terminateProcessTree } from "./cliWorkerExecutor.js";
 import { PlanService } from "./planService.js";
 import { ResourceClaimManager } from "./resourceClaims.js";
 import { ResourceSetRegistry } from "./resourceSetRegistry.js";

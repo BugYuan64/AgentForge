@@ -28,9 +28,358 @@ import type {
 } from "./plugin.js";
 import {
   buildSafeSpawnInvocation,
+  killProcessSignal,
   sanitizeWorkerEnv,
   terminateProcessTree,
 } from "./processUtils.js";
+
+export interface IsolatedSubprocessOptions {
+  binary: string;
+  args: string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  stdin?: string;
+  timeoutSec?: number;
+  idleTimeoutSec?: number;
+  killGraceMs?: number;
+  maxOutputBytes?: number;
+  streamLogPath?: string;
+  streamLogMode?: "raw" | "tagged";
+  streamLogStartEvent?: Record<string, unknown>;
+  signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined) => void;
+  onExit?: (pid: number | undefined) => void;
+  onActivity?: () => void;
+  onHeartbeat?: () => void;
+  inspectStreamLine?: (source: "stdout" | "stderr", line: string) => StreamLineInspection;
+  streamAbortErrorCode?: string;
+}
+
+export interface IsolatedSubprocessOutcome {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  exitSignal: NodeJS.Signals | null;
+  timedOut: boolean;
+  idleTimedOut: boolean;
+  aborted: boolean;
+  spawnError?: string;
+  abortError?: unknown;
+  streamAbort?: { errorCode: string; reason: string };
+}
+
+function appendBoundedUtf8Tail(current: Buffer, chunk: Buffer, maxBytes: number): Buffer {
+  if (chunk.length >= maxBytes) return Buffer.from(chunk.subarray(-maxBytes));
+  return Buffer.concat([
+    current.subarray(Math.max(0, current.length + chunk.length - maxBytes)),
+    chunk,
+  ]);
+}
+
+/**
+ * Low-level isolated subprocess runner shared by `runRoleExecutor` and
+ * Control Plane `createCliWorkerExecutor`. Guarantees stream-log flushing,
+ * idle/wall watchdogs, `onSpawn` throw-to-abort, `onExit` cleanup before
+ * settling, and POSIX process-group SIGKILL escalation.
+ */
+export async function runIsolatedSubprocess(
+  options: IsolatedSubprocessOptions,
+): Promise<IsolatedSubprocessOutcome> {
+  const timeoutMs =
+    options.timeoutSec !== undefined && options.timeoutSec > 0
+      ? Math.max(50, Math.round(options.timeoutSec * 1_000))
+      : 0;
+  const idleTimeoutSec = options.idleTimeoutSec ?? 0;
+  const idleTimeoutMs = idleTimeoutSec > 0 ? Math.max(50, Math.round(idleTimeoutSec * 1_000)) : 0;
+  const killGraceMs = options.killGraceMs ?? 1_000;
+  const maxOutputBytes = options.maxOutputBytes;
+  const streamLogMode = options.streamLogMode ?? "raw";
+  const windows = process.platform === "win32";
+
+  let streamLog: fs.WriteStream | undefined;
+  const resolvedStreamLogPath = options.streamLogPath
+    ? path.resolve(options.streamLogPath)
+    : undefined;
+  if (resolvedStreamLogPath) {
+    fs.mkdirSync(path.dirname(resolvedStreamLogPath), { recursive: true });
+    streamLog = fs.createWriteStream(resolvedStreamLogPath, { flags: "w", encoding: "utf8" });
+    if (options.streamLogStartEvent) {
+      streamLog.write(`${JSON.stringify(options.streamLogStartEvent)}\n`);
+    }
+  }
+
+  try {
+    const invocation = buildSafeSpawnInvocation(options.binary, options.args);
+    return await new Promise<IsolatedSubprocessOutcome>((resolve) => {
+      const child = spawn(invocation.command, invocation.args, {
+        cwd: options.cwd,
+        env: options.env,
+        windowsHide: true,
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        detached: !windows,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderr = "";
+      let stdoutBuf: Buffer = Buffer.alloc(0);
+      let stderrBuf: Buffer = Buffer.alloc(0);
+      let settled = false;
+      let stopping = false;
+      let timedOut = false;
+      let idleTimedOut = false;
+      let aborted = false;
+      let abortError: unknown;
+      let streamAbort: { errorCode: string; reason: string } | undefined;
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      let wallTimer: ReturnType<typeof setTimeout> | undefined;
+      let forceKill: ReturnType<typeof setTimeout> | undefined;
+      const startedAt = Date.now();
+      let lastOutputAt = startedAt;
+      let streamLogNeedsNewline = false;
+      const pendingLines = { stdout: "", stderr: "" };
+      const pid = child.pid;
+
+      const clearTimers = () => {
+        if (wallTimer) clearTimeout(wallTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+      };
+
+      const killRemainingGroup = () => {
+        if (pid === undefined || windows) return;
+        try {
+          killProcessSignal(-pid, "SIGKILL");
+        } catch (error) {
+          abortError ??= error;
+        }
+      };
+
+      const killChild = (reason?: unknown) => {
+        if (reason !== undefined) abortError ??= reason;
+        if (stopping) return;
+        stopping = true;
+        if (pid !== undefined) {
+          try {
+            terminateProcessTree(pid);
+            if (!windows && killGraceMs > 0) {
+              forceKill = setTimeout(() => {
+                forceKill = undefined;
+                killRemainingGroup();
+              }, killGraceMs);
+              forceKill.unref?.();
+            }
+          } catch (error) {
+            abortError ??= error;
+          }
+        } else {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Ignore already-exited child.
+          }
+        }
+      };
+
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (idleTimeoutMs <= 0 || settled) return;
+        idleTimer = setTimeout(() => {
+          idleTimedOut = true;
+          if (streamLogMode === "raw") {
+            streamLog?.write(
+              `${JSON.stringify({
+                event: "agentforge.runner.idle_timeout",
+                ts: new Date().toISOString(),
+                idleTimeoutSec,
+              })}\n`,
+            );
+          }
+          killChild();
+        }, idleTimeoutMs);
+        idleTimer.unref?.();
+      };
+
+      if (timeoutMs > 0) {
+        wallTimer = setTimeout(() => {
+          timedOut = true;
+          if (streamLogMode === "raw") {
+            streamLog?.write(
+              `${JSON.stringify({
+                event: "agentforge.runner.wall_timeout",
+                ts: new Date().toISOString(),
+                timeoutSec: options.timeoutSec,
+              })}\n`,
+            );
+          }
+          killChild();
+        }, timeoutMs);
+        wallTimer.unref?.();
+      }
+
+      const heartbeatTimer =
+        options.onHeartbeat || (streamLog && streamLogMode === "raw")
+          ? setInterval(() => {
+              if (settled) return;
+              options.onHeartbeat?.();
+              if (!streamLog || streamLogMode !== "raw") return;
+              const now = Date.now();
+              streamLog.write(
+                `${streamLogNeedsNewline ? "\n" : ""}${JSON.stringify({
+                  event: "agentforge.runner.heartbeat",
+                  ts: new Date(now).toISOString(),
+                  elapsedSec: Math.round((now - startedAt) / 1_000),
+                  lastOutputAgoSec: Math.round((now - lastOutputAt) / 1_000),
+                })}\n`,
+              );
+              streamLogNeedsNewline = false;
+            }, 15_000)
+          : undefined;
+      heartbeatTimer?.unref?.();
+      resetIdleTimer();
+
+      const onAbort = () => {
+        aborted = true;
+        killChild();
+      };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+
+      const finish = (
+        exitCode: number | null,
+        exitSignal: NodeJS.Signals | null,
+        spawnError?: string,
+      ) => {
+        if (settled) return;
+        settled = true;
+        clearTimers();
+        if (forceKill) {
+          clearTimeout(forceKill);
+          forceKill = undefined;
+          killRemainingGroup();
+        }
+        options.signal?.removeEventListener("abort", onAbort);
+        options.onExit?.(pid);
+        resolve({
+          stdout: maxOutputBytes ? stdoutBuf.toString("utf8") : stdout,
+          stderr: maxOutputBytes ? stderrBuf.toString("utf8") : stderr,
+          exitCode,
+          exitSignal,
+          timedOut,
+          idleTimedOut,
+          aborted,
+          spawnError,
+          abortError,
+          streamAbort,
+        });
+      };
+
+      const inspectChunk = (source: "stdout" | "stderr", text: string) => {
+        const inspectStreamLine = options.inspectStreamLine;
+        if (!inspectStreamLine) {
+          resetIdleTimer();
+          return;
+        }
+        if (timedOut || idleTimedOut || aborted) return;
+        const lines = (pendingLines[source] + text).split("\n");
+        pendingLines[source] = lines.pop() ?? "";
+        for (const rawLine of lines) {
+          const inspection = inspectStreamLine(source, rawLine.replace(/\r$/, ""));
+          if (inspection.fatalError) {
+            streamAbort = {
+              errorCode:
+                inspection.errorCode ?? options.streamAbortErrorCode ?? UPSTREAM_STREAM_ERROR_CODE,
+              reason: inspection.fatalError,
+            };
+            if (streamLogMode === "raw") {
+              streamLog?.write(
+                (text.endsWith("\n") ? "" : "\n") +
+                  JSON.stringify({
+                    event: "agentforge.runner.stream_abort",
+                    ts: new Date().toISOString(),
+                    source,
+                    ...streamAbort,
+                  }) +
+                  "\n",
+              );
+            }
+            killChild();
+            finish(null, null);
+            return;
+          }
+          if (inspection.isProgress === true && !inspection.softError) resetIdleTimer();
+        }
+      };
+
+      const onData = (source: "stdout" | "stderr", text: string, rawChunk?: Buffer) => {
+        if (settled) return;
+        lastOutputAt = Date.now();
+        if (maxOutputBytes && rawChunk) {
+          if (source === "stdout")
+            stdoutBuf = appendBoundedUtf8Tail(stdoutBuf, rawChunk, maxOutputBytes);
+          else stderrBuf = appendBoundedUtf8Tail(stderrBuf, rawChunk, maxOutputBytes);
+        } else if (source === "stdout") {
+          stdout += text;
+        } else {
+          stderr += text;
+        }
+        if (streamLog) {
+          if (streamLogMode === "tagged") {
+            streamLog.write(`[${source}] `);
+            streamLog.write(text);
+            if (text.length > 0 && !text.endsWith("\n")) streamLog.write("\n");
+          } else {
+            streamLog.write(text);
+            if (text) streamLogNeedsNewline = !text.endsWith("\n");
+          }
+        }
+        options.onActivity?.();
+        inspectChunk(source, text);
+      };
+
+      for (const source of ["stdout", "stderr"] as const) {
+        const stream = child[source];
+        const decoder = new StringDecoder("utf8");
+        stream?.on("data", (chunk: Buffer) => onData(source, decoder.write(chunk), chunk));
+        stream?.once("end", () => {
+          const tail = decoder.end();
+          if (tail) onData(source, tail);
+        });
+      }
+
+      let spawnErrMsg: string | undefined;
+      child.once("error", (err) => {
+        spawnErrMsg = err.message;
+        abortError ??= err;
+        finish(null, null, spawnErrMsg);
+      });
+      child.once("close", (code, exitSignal) => {
+        finish(code, exitSignal, spawnErrMsg);
+      });
+
+      try {
+        options.onSpawn?.(pid);
+      } catch (error) {
+        killChild(error);
+      }
+      if (options.signal?.aborted) {
+        onAbort();
+      }
+
+      child.stdin?.on("error", () => {
+        /* A CLI may close stdin early. */
+      });
+      if (options.stdin !== undefined) {
+        child.stdin?.end(options.stdin, "utf8");
+      } else {
+        child.stdin?.end();
+      }
+    });
+  } finally {
+    if (streamLog) {
+      await new Promise<void>((resolve) => streamLog!.end(resolve));
+    }
+  }
+}
 
 export interface RunRoleExecutorOptions {
   registry: RoleExecutorRegistry;
@@ -273,7 +622,6 @@ export async function runRoleExecutor(
     ? snapshotWorkDirFiles(request.workDir)
     : new Map();
   const effectiveTimeoutSec = options.timeoutSec ?? 300;
-  const timeoutMs = Math.max(50, Math.round(effectiveTimeoutSec * 1_000));
   const idleTimeoutSec = resolveEffectiveIdleTimeoutSec({
     kind: plugin.kind,
     effort: request.effort ?? request.def.currentEffort ?? request.def.effort ?? undefined,
@@ -282,29 +630,12 @@ export async function runRoleExecutor(
     nonStreamingReasoning: plugin.nonStreamingReasoning,
   });
   const idleTimeoutMs = idleTimeoutSec > 0 ? Math.max(50, Math.round(idleTimeoutSec * 1_000)) : 0;
-  let streamLog: fs.WriteStream | undefined;
   const resolvedStreamLogPath = options.streamLogPath
     ? path.resolve(options.streamLogPath)
     : undefined;
-  if (resolvedStreamLogPath) {
-    fs.mkdirSync(path.dirname(resolvedStreamLogPath), { recursive: true });
-    streamLog = fs.createWriteStream(resolvedStreamLogPath, { flags: "w", encoding: "utf8" });
-    streamLog.write(
-      `${JSON.stringify({
-        event: "agentforge.runner.start",
-        ts: new Date().toISOString(),
-        executorId: request.executorId,
-        kind: plugin.kind,
-        model: request.model ?? request.def.currentModel ?? request.def.model,
-        effort: request.effort ?? request.def.currentEffort ?? request.def.effort,
-        timeoutSec: effectiveTimeoutSec,
-        idleTimeoutSec,
-      })}\n`,
-    );
-  }
+  const lineState: Record<string, unknown> = {};
 
   try {
-    const invocation = buildSafeSpawnInvocation(prepared.binary, prepared.args);
     const mergedPassEnv = [
       ...new Set([...(request.def.passEnv ?? []), ...(prepared.passEnv ?? [])]),
     ];
@@ -313,199 +644,35 @@ export async function runRoleExecutor(
       { passEnv: mergedPassEnv },
     );
 
-    const execOutcome = await new Promise<{
-      stdout: string;
-      stderr: string;
-      exitCode: number | null;
-      timedOut: boolean;
-      idleTimedOut: boolean;
-      aborted: boolean;
-      spawnError?: string;
-      streamAbort?: { errorCode: string; reason: string };
-    }>((resolve) => {
-      const child = spawn(invocation.command, invocation.args, {
-        cwd: request.workDir,
-        env,
-        windowsHide: true,
-        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-        detached: process.platform !== "win32",
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      options.onSpawn?.(child.pid);
-
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
-      let timedOut = false;
-      let idleTimedOut = false;
-      let aborted = false;
-      let streamAbort: { errorCode: string; reason: string } | undefined;
-      let idleTimer: ReturnType<typeof setTimeout> | undefined;
-      const startedAt = Date.now();
-      let lastOutputAt = startedAt;
-      let streamLogNeedsNewline = false;
-      const lineState: Record<string, unknown> = {};
-      const pendingLines = { stdout: "", stderr: "" };
-
-      const clearTimers = () => {
-        clearTimeout(wallTimer);
-        if (idleTimer) clearTimeout(idleTimer);
-        clearInterval(heartbeatTimer);
-      };
-
-      const killChild = () => {
-        if (child.pid) terminateProcessTree(child.pid);
-        else {
-          try {
-            child.kill("SIGKILL");
-          } catch {
-            // Ignore already-exited child.
-          }
-        }
-      };
-
-      const resetIdleTimer = () => {
-        if (idleTimer) clearTimeout(idleTimer);
-        if (idleTimeoutMs <= 0 || settled) return;
-        idleTimer = setTimeout(() => {
-          idleTimedOut = true;
-          streamLog?.write(
-            `${JSON.stringify({
-              event: "agentforge.runner.idle_timeout",
-              ts: new Date().toISOString(),
-              idleTimeoutSec,
-            })}\n`,
-          );
-          killChild();
-        }, idleTimeoutMs);
-        idleTimer.unref?.();
-      };
-
-      const wallTimer = setTimeout(() => {
-        timedOut = true;
-        streamLog?.write(
-          `${JSON.stringify({
-            event: "agentforge.runner.wall_timeout",
-            ts: new Date().toISOString(),
-            timeoutSec: effectiveTimeoutSec,
-          })}\n`,
-        );
-        killChild();
-      }, timeoutMs);
-      wallTimer.unref?.();
-      const heartbeatTimer = setInterval(() => {
-        if (settled) return;
-        options.onHeartbeat?.();
-        if (!streamLog) return;
-        const now = Date.now();
-        streamLog.write(
-          `${streamLogNeedsNewline ? "\n" : ""}${JSON.stringify({
-            event: "agentforge.runner.heartbeat",
-            ts: new Date(now).toISOString(),
-            elapsedSec: Math.round((now - startedAt) / 1_000),
-            lastOutputAgoSec: Math.round((now - lastOutputAt) / 1_000),
-          })}\n`,
-        );
-        streamLogNeedsNewline = false;
-      }, 15_000);
-      heartbeatTimer.unref();
-      resetIdleTimer();
-
-      const onAbort = () => {
-        aborted = true;
-        killChild();
-      };
-      if (options.signal?.aborted) {
-        onAbort();
-      } else {
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-      }
-
-      const finish = (exitCode: number | null, spawnError?: string) => {
-        if (settled) return;
-        settled = true;
-        clearTimers();
-        options.signal?.removeEventListener("abort", onAbort);
-        options.onSpawn?.(undefined);
-        resolve({
-          stdout,
-          stderr,
-          exitCode,
-          timedOut,
-          idleTimedOut,
-          aborted,
-          spawnError,
-          streamAbort,
-        });
-      };
-
-      const inspectChunk = (source: keyof typeof pendingLines, text: string) => {
-        const inspectStreamLine = plugin.inspectStreamLine;
-        if (!inspectStreamLine) {
-          resetIdleTimer();
-          return;
-        }
-        if (timedOut || idleTimedOut || aborted) return;
-
-        const lines = (pendingLines[source] + text).split("\n");
-        pendingLines[source] = lines.pop() ?? "";
-        for (const rawLine of lines) {
-          const inspection = inspectStreamLine.call(plugin, rawLine.replace(/\r$/, ""), lineState);
-          if (inspection.fatalError) {
-            streamAbort = {
-              errorCode: inspection.errorCode ?? UPSTREAM_STREAM_ERROR_CODE,
-              reason: inspection.fatalError,
-            };
-            streamLog?.write(
-              (text.endsWith("\n") ? "" : "\n") +
-                JSON.stringify({
-                  event: "agentforge.runner.stream_abort",
-                  ts: new Date().toISOString(),
-                  source,
-                  ...streamAbort,
-                }) +
-                "\n",
-            );
-            killChild();
-            finish(null);
-            return;
-          }
-          if (inspection.isProgress === true && !inspection.softError) resetIdleTimer();
-        }
-      };
-
-      const onData = (source: keyof typeof pendingLines, text: string) => {
-        if (settled) return;
-        lastOutputAt = Date.now();
-        if (source === "stdout") stdout += text;
-        else stderr += text;
-        streamLog?.write(text);
-        if (text) streamLogNeedsNewline = !text.endsWith("\n");
-        options.onActivity?.();
-        inspectChunk(source, text);
-      };
-      for (const source of ["stdout", "stderr"] as const) {
-        const stream = child[source];
-        const decoder = new StringDecoder("utf8");
-        stream?.on("data", (chunk: Buffer) => onData(source, decoder.write(chunk)));
-        stream?.once("end", () => {
-          const tail = decoder.end();
-          if (tail) onData(source, tail);
-        });
-      }
-      child.once("error", (err) => {
-        finish(null, err.message);
-      });
-      child.once("close", (code) => {
-        finish(code);
-      });
-
-      child.stdin?.on("error", () => {});
-      if (prepared.stdin !== undefined) {
-        child.stdin?.end(prepared.stdin, "utf8");
-      } else {
-        child.stdin?.end();
-      }
+    const execOutcome = await runIsolatedSubprocess({
+      binary: prepared.binary,
+      args: prepared.args,
+      cwd: request.workDir,
+      env,
+      stdin: prepared.stdin,
+      timeoutSec: effectiveTimeoutSec,
+      idleTimeoutSec: idleTimeoutMs > 0 ? idleTimeoutSec : 0,
+      streamLogPath: resolvedStreamLogPath,
+      streamLogMode: "raw",
+      streamLogStartEvent: {
+        event: "agentforge.runner.start",
+        ts: new Date().toISOString(),
+        executorId: request.executorId,
+        kind: plugin.kind,
+        model: request.model ?? request.def.currentModel ?? request.def.model,
+        effort: request.effort ?? request.def.currentEffort ?? request.def.effort,
+        timeoutSec: effectiveTimeoutSec,
+        idleTimeoutSec,
+      },
+      signal: options.signal,
+      onSpawn: (pid) => options.onSpawn?.(pid),
+      onExit: () => options.onSpawn?.(undefined),
+      onActivity: options.onActivity,
+      onHeartbeat: options.onHeartbeat,
+      streamAbortErrorCode: UPSTREAM_STREAM_ERROR_CODE,
+      inspectStreamLine: plugin.inspectStreamLine
+        ? (_source, line) => plugin.inspectStreamLine!.call(plugin, line, lineState)
+        : undefined,
     });
 
     const durationMs = Math.round(performance.now() - started);
@@ -604,9 +771,6 @@ export async function runRoleExecutor(
       error,
     };
   } finally {
-    if (streamLog) {
-      await new Promise<void>((resolve) => streamLog!.end(resolve));
-    }
     prepared.cleanup?.();
   }
 }

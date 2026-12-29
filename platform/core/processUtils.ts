@@ -202,3 +202,37 @@ export function resolveWorkerCommand(binary: string): string | undefined {
   }
   return undefined;
 }
+
+/**
+ * Resolves a CLI command path relative to `cwd` and `env.PATH` on Windows,
+ * rejecting WindowsApps Store aliases when `rejectWindowsApps` is enabled.
+ */
+export function resolveCliCommandPath(
+  command: string,
+  options?: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    rejectWindowsApps?: boolean;
+  },
+): string {
+  if (process.platform !== "win32") return command;
+  const cwd = options?.cwd ?? process.cwd();
+  const env = options?.env ?? process.env;
+  const rejectWindowsApps = options?.rejectWindowsApps !== false;
+  if (rejectWindowsApps && WINDOWS_APPS_PATTERN.test(path.resolve(cwd, command))) {
+    throw new Error("Windows Store aliases cannot be used as CLI worker commands");
+  }
+  if (path.extname(command)) return command;
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH");
+  const searchDirs = /[\\/:]/.test(command)
+    ? [cwd]
+    : [cwd, ...(env[pathKey ?? "Path"] ?? "").split(path.delimiter).filter(Boolean)];
+  for (const directory of searchDirs) {
+    for (const extension of [".exe", ".com", ".cmd", ".bat"]) {
+      const candidate = path.resolve(cwd, directory.replace(/^"|"$/g, ""), command + extension);
+      if (rejectWindowsApps && WINDOWS_APPS_PATTERN.test(candidate)) continue;
+      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
+    }
+  }
+  return command;
+}

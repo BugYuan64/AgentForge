@@ -178,15 +178,17 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
     expect(probe.tools.some((t) => t.toolId === "chromium")).toBe(true);
     expect(videoAdapter.capabilities().map((c) => c.capability)).toEqual(
       expect.arrayContaining([
-        "image.render_template",
         "video.analyze_audio",
         "video.render_manim",
         "video.render_still",
         "video.render_final",
       ]),
     );
+    expect(videoAdapter.capabilities().map((c) => c.capability)).not.toContain(
+      "image.render_template",
+    );
 
-    // Resource sets cover modeling (7 sets), video/image (7 sets), and game (6 sets with godot_check_report)
+    // Resource sets cover modeling (7 sets), video (6 sets), and game (6 sets with godot_check_report)
     expect(modelingResourceSets().map((s) => s.id)).toEqual([
       "modeling.generate_model",
       "modeling.apply_material",
@@ -197,8 +199,9 @@ describe("Audit Hardening, 4-Domain Completeness & Preflight/Config Contracts", 
       "modeling.qc",
     ]);
     expect(videoResourceSets().map((s) => s.id)).toEqual(
-      expect.arrayContaining(["image.typeset", "video.audio_analysis", "video.manim"]),
+      expect.arrayContaining(["video.audio_analysis", "video.manim"]),
     );
+    expect(videoResourceSets().map((s) => s.id)).not.toContain("image.typeset");
     const headlessSet = gameResourceSets().find((s) => s.id === "game.godot.logic_check");
     expect(headlessSet?.providers[0]?.outputKinds).toContain("godot_check_report");
 

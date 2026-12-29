@@ -296,10 +296,14 @@ describe("Platform Entrypoints, Gateway Hardening, DataRoot Unification & 4-Doma
       });
       expect(String((gameSkill.data as { content?: string }).content)).toContain("Brain");
 
-      // 2. Modeling handoff_bundle defaults to "export" via BOTH CLI (runDomainCli) and direct handler
+      // 2. Modeling & Game handoff_bundle both default to "export" via schema and CLI (runDomainCli)
       const modToolSpecs = createModelingToolSpecs(modCtx);
       const handoffSpec = modToolSpecs.find((t) => t.name === "handoff_bundle")!;
       expect(describeZodToolSchema(handoffSpec).parameters.action?.default).toBe("export");
+      const gameHandoffSpec = createGameToolSpecs(gameCtx).find(
+        (t) => t.name === "handoff_bundle",
+      )!;
+      expect(describeZodToolSchema(gameHandoffSpec).parameters.action?.default).toBe("export");
       const outErr = makeCaptureStream();
       const outStd = makeCaptureStream();
       const code = await runDomainCli({

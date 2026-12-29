@@ -281,7 +281,7 @@ describe("P0 Fix — injector.ts worker tsconfig & MCP entry paths", () => {
 });
 
 describe("P0 Fix — VideoDomainAdapter shadow workspace, video.bind_clip, generate_reference & tts", () => {
-  it("copies outputs inside withShadowWorkspace for image.render_template, video.render_manim, and image.generate_reference without ENOENT", async () => {
+  it("copies outputs inside withShadowWorkspace for video.render_manim and image.generate_reference without ENOENT and no longer declares image.render_template", async () => {
     const dataRoot = makeTempDir();
     const videoWorkspace = new VideoWorkspace(dataRoot);
     videoWorkspace.createProject({
@@ -300,22 +300,6 @@ describe("P0 Fix — VideoDomainAdapter shadow workspace, video.bind_clip, gener
       renderer: new VideoRenderer(videoWorkspace, { repoRoot }),
       qcVerifier: new QcVerifier(videoWorkspace),
       getPluginRegistryConfig: () => PluginRegistryConfigSchema.parse({}),
-      renderImageTemplateFn: async (shadowWorkspace, _root, projectId, opts) => {
-        const written = shadowWorkspace.writeAssetBuffer(projectId, fakePng, {
-          id: opts.assetId ?? "tpl-img-1",
-          kind: "image",
-          filename: "tpl-img-1.png",
-          width: 1200,
-          height: 1600,
-        });
-        return {
-          ...written,
-          absolutePath: shadowWorkspace.resolveAssetAbsolutePath(projectId, written.asset.id),
-          url: "about:blank",
-          width: 1200,
-          height: 1600,
-        };
-      },
       renderManimSceneFn: async (shadowWorkspace, _root, projectId, opts) => {
         const written = shadowWorkspace.writeAssetBuffer(projectId, fakeMp4, {
           id: opts.assetId ?? "manim-clip-1",
@@ -365,19 +349,7 @@ describe("P0 Fix — VideoDomainAdapter shadow workspace, video.bind_clip, gener
       },
     });
 
-    const imgCtx = makeTaskContext({
-      dataRoot,
-      projectId: "proj-shadow",
-      capability: "image.render_template",
-      parameters: { presetId: "launch-orbit" },
-    });
-    const imgRes = await adapter.executeTask(imgCtx);
-    const imgStaged = path.join(
-      imgCtx.stagingDir,
-      imgRes.submission.outputs[0]!.stagedRelativePath,
-    );
-    expect(fs.readFileSync(imgStaged)).toEqual(fakePng);
-    expect(fs.existsSync(path.join(imgCtx.workDir, ".render-shadow"))).toBe(false);
+    expect(adapter.capabilities().map((c) => c.capability)).not.toContain("image.render_template");
 
     const manimCtx = makeTaskContext({
       dataRoot,

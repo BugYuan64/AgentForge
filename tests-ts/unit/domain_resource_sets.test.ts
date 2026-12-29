@@ -14,7 +14,6 @@ describe("domain capability resource sets", () => {
       "video.render_output",
       "video.image",
       "video.compose",
-      "image.typeset",
       "video.audio_analysis",
       "video.manim",
     ]);

@@ -333,7 +333,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       stage: "render",
       kind: "task",
       capability: "image.render_template",
-      resourceSetId: "image.typeset",
+      resourceSetId: "image.render_template",
       requiredPools: ["browserCapture"],
       defaultSkills: ["visual-series-designer"],
     },

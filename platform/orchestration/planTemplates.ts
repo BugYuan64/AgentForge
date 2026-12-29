@@ -26,10 +26,10 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
     name: "Static Series Two-Stage Contact Sheet Workflow (Track A)",
     description:
       "Track A workflow for multi-page social series, covers, and campaign posters: lock copy and Stage-1 still gate first, then typeset independent high-res Safe-Zone PNG masters via image.render_template and verify visual QC.",
-    workspaceKinds: ["video"],
+    workspaceKinds: ["video", "image"],
     tags: ["static-visual", "contact-sheet", "series", "poster", "image", "track-a"],
     createdAt: BUILTIN_TIMESTAMP,
-    updatedAt: BUILTIN_TIMESTAMP,
+    updatedAt: "2026-12-29T00:00:00.000Z",
     tasks: [
       {
         id: "stage1-contact-sheet",
@@ -58,7 +58,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         title: "Typeset Independent High-Res Safe-Zone PNG Master",
         objective:
           "After Stage-1 approval, typeset independent high-resolution PNG masters with exact HTML [data-fit] Safe-Zone typography (never slice low-res contact sheets).",
-        workspaceKind: "video",
+        workspaceKind: "image",
         capability: "image.render_template",
         nodeTypeId: "node.image.render_template",
         parameters: {
@@ -652,10 +652,10 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
     name: "3D Modeling to PBR Studio Still & Launch Poster Workflow",
     description:
       "End-to-end 3D modeling + image DAG: generate and verify watertight GLB geometry, embed catalog PBR material maps directly into the GLB, render a transparent Blender Cycles studio still, and typeset a launch poster PNG.",
-    workspaceKinds: ["modeling", "video"],
+    workspaceKinds: ["modeling", "image"],
     tags: ["3d", "modeling", "blender", "sculta", "pbr", "poster"],
     createdAt: BUILTIN_TIMESTAMP,
-    updatedAt: WORKFLOW_GATES_TIMESTAMP,
+    updatedAt: "2026-12-29T00:00:00.000Z",
     tasks: [
       {
         id: "stage0-select-modeling-provider",
@@ -744,7 +744,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         title: "Typeset Launch Poster with Safe-Zone Typography",
         objective:
           "Composite the rendered 3D studio still into an exact HTML Safe-Zone poster via image.render_template.",
-        workspaceKind: "video",
+        workspaceKind: "image",
         capability: "image.render_template",
         nodeTypeId: "node.image.render_template",
         parameters: {

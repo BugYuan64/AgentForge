@@ -108,6 +108,7 @@ export function createMediaHandlers(options: MediaServerOptions) {
         repoRoot,
         config: optionalAgents,
         pluginRegistry: legacy,
+        jobManager,
       });
     }
     return cachedOrchestrator;
