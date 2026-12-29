@@ -112,6 +112,13 @@ function auditCodexEvent(
   }
 }
 
+const CLAUDE_INTERACTIVE_TOOL_NAMES = new Set([
+  "AskUserQuestion",
+  "request_user_input",
+  "EnterPlanMode",
+  "ExitPlanMode",
+]);
+
 function auditClaudeOutput(
   stdout: string,
   summary: WorkerAuditSummary,
@@ -130,6 +137,18 @@ function auditClaudeOutput(
     const event = envelope ?? parseEvent(line.trim());
     if (event?.type === "result") {
       resultUsage = asObject(event.usage);
+      if (Array.isArray(event.permission_denials)) {
+        for (const entry of event.permission_denials) {
+          const obj = asObject(entry);
+          const toolName =
+            typeof obj?.tool_name === "string"
+              ? obj.tool_name
+              : typeof obj?.tool === "string"
+                ? obj.tool
+                : undefined;
+          if (toolName?.trim()) hits.add(`permission_denied:${toolName.trim()}`);
+        }
+      }
       continue;
     }
     if (event?.type !== "assistant") continue;
@@ -141,6 +160,9 @@ function auditClaudeOutput(
     for (const item of content) {
       const block = asObject(item);
       if (block?.type !== "tool_use" || typeof block.name !== "string") continue;
+      if (CLAUDE_INTERACTIVE_TOOL_NAMES.has(block.name)) {
+        hits.add(`interactive_tool:${block.name}`);
+      }
       const [, serverId, tool] = /^mcp__(.+?)__(.+)$/.exec(block.name) ?? [];
       if (!serverId || !tool) continue;
       summary.mcpCallCount++;

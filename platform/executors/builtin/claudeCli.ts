@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { resolveCommandOnPath } from "../../config/envCheck.js";
 import {
+  INTERACTIVE_PROMPT_ERROR_CODE,
+  type StreamLineInspection,
+} from "../../contracts/executorRuntime.js";
+import {
   inferModelFamily,
   type PlatformExecutorModelCatalog,
 } from "../../contracts/expertSlots.js";
@@ -29,12 +33,21 @@ const MODEL_ENV_KEYS = [
 ] as const;
 
 const CLAUDE_SUPPORTED_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const CLAUDE_INTERACTIVE_DISALLOWED_TOOLS = [
+  "AskUserQuestion",
+  "EnterPlanMode",
+  "ExitPlanMode",
+] as const;
+const CLAUDE_FAST_FAIL_INTERACTIVE_TOOLS = new Set(["AskUserQuestion", "request_user_input"]);
 
 type ClaudeOutputEvent = {
   type?: string;
   result?: unknown;
   structured_output?: unknown;
-  message?: { content?: Array<{ type?: string; text?: unknown } | null> | string };
+  event?: { type?: string; content_block?: { type?: string; name?: unknown } };
+  message?: {
+    content?: Array<{ type?: string; text?: unknown; name?: unknown } | null> | string;
+  };
 };
 
 function parseClaudeOutputEvent(raw: string): ClaudeOutputEvent | undefined {
@@ -134,7 +147,9 @@ function inspectClaudeModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginPr
   return { catalog, resolvedPath };
 }
 
-export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
+export const claudeCliExecutorPlugin: RoleExecutorPlugin & {
+  inspectStreamLine(line: string, state: Record<string, unknown>): StreamLineInspection;
+} = {
   kind: KIND,
   defaultBinary: "claude",
   supportsMultimodal: true,
@@ -190,6 +205,7 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
                 "WebFetch",
                 "WebSearch",
                 "NotebookEdit",
+                ...CLAUDE_INTERACTIVE_DISALLOWED_TOOLS,
                 ...(req.disallowedTools ?? []),
               ]),
             ],
@@ -212,6 +228,7 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
                     "WebFetch",
                     "WebSearch",
                     "NotebookEdit",
+                    ...CLAUDE_INTERACTIVE_DISALLOWED_TOOLS,
                     ...(req.disallowedTools ?? []),
                   ]),
                 ],
@@ -227,6 +244,7 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
                     "WebFetch",
                     "WebSearch",
                     "NotebookEdit",
+                    ...CLAUDE_INTERACTIVE_DISALLOWED_TOOLS,
                     ...(req.disallowedTools ?? []),
                   ]),
                 ],
@@ -274,6 +292,42 @@ export const claudeCliExecutorPlugin: RoleExecutorPlugin = {
       json: typeof output === "object" ? output : extractJsonObject(text),
       rawStdout: stdout,
     };
+  },
+
+  inspectStreamLine(line, _state): StreamLineInspection {
+    if (!line.trim()) return { isProgress: false };
+    const event = parseClaudeOutputEvent(line);
+    if (
+      event?.type === "stream_event" &&
+      event.event?.type === "content_block_start" &&
+      event.event.content_block?.type === "tool_use" &&
+      typeof event.event.content_block.name === "string" &&
+      CLAUDE_FAST_FAIL_INTERACTIVE_TOOLS.has(event.event.content_block.name)
+    ) {
+      return {
+        isProgress: false,
+        fatalError: `Claude CLI attempted interactive prompt tool '${event.event.content_block.name}' in headless mode`,
+        errorCode: INTERACTIVE_PROMPT_ERROR_CODE,
+        tripCircuit: false,
+      };
+    }
+    if (event?.type === "assistant" && Array.isArray(event.message?.content)) {
+      for (const block of event.message.content) {
+        if (
+          block?.type === "tool_use" &&
+          typeof block.name === "string" &&
+          CLAUDE_FAST_FAIL_INTERACTIVE_TOOLS.has(block.name)
+        ) {
+          return {
+            isProgress: false,
+            fatalError: `Claude CLI attempted interactive prompt tool '${block.name}' in headless mode`,
+            errorCode: INTERACTIVE_PROMPT_ERROR_CODE,
+            tripCircuit: false,
+          };
+        }
+      }
+    }
+    return { isProgress: true };
   },
 
   classifyError({ stdout, stderr, exitCode }) {

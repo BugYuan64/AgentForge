@@ -95,6 +95,27 @@ export interface RoleAttemptTraceEntry {
   readonly errorCode?: string;
 }
 
+export const ROLE_NEEDS_INPUT_FILENAME = "needs-input.json" as const;
+
+export const RoleBlockingQuestionSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  question: z.string().trim().min(1).max(400),
+  options: z.array(z.string().trim().min(1).max(160)).min(2).max(8).optional(),
+  defaultOption: z.string().trim().min(1).max(160).optional(),
+  required: z.boolean().default(true),
+  rationale: z.string().trim().min(1).max(300).optional(),
+});
+export type RoleBlockingQuestion = z.infer<typeof RoleBlockingQuestionSchema>;
+
+export const RoleNeedsInputPayloadSchema = z.object({
+  status: z.literal("needs_input"),
+  summary: z.string().trim().min(1).max(600),
+  blockingQuestions: z.array(RoleBlockingQuestionSchema).min(1).max(8),
+  partialArtifacts: z.array(z.string().trim().min(1).max(240)).max(32).optional(),
+  resumeHint: z.string().trim().min(1).max(400).optional(),
+});
+export type RoleNeedsInputPayload = z.infer<typeof RoleNeedsInputPayloadSchema>;
+
 export interface RoleValidationOutcome<TArtifact = unknown> {
   ok: boolean;
   artifact?: TArtifact;
@@ -103,6 +124,7 @@ export interface RoleValidationOutcome<TArtifact = unknown> {
   repairPromptHint?: string;
   repairAttachments?: string[];
   repairAttachmentsOnly?: boolean;
+  needsInput?: RoleNeedsInputPayload;
 }
 
 export interface RoleWorkspaceContext<TTask = unknown> {
@@ -358,6 +380,8 @@ export interface WorkerBatchTaskInput {
   skillSearchRoots?: string[];
   timeoutSec?: number;
   idleTimeoutSec?: number;
+  resolvedAnswers?: Record<string, string>;
+  resumeFromWorkDir?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -379,6 +403,7 @@ export interface WorkerBatchItemResult<TArtifact = unknown> {
   taskId: string;
   slotIndex: number;
   ok: boolean;
+  status?: "completed" | "needs_input" | "failed";
   mode: "dry_run" | "executed";
   executorId: string;
   executorKind: PlatformExecutorKind;
@@ -395,6 +420,9 @@ export interface WorkerBatchItemResult<TArtifact = unknown> {
   artifact?: TArtifact;
   audit?: WorkerAuditSummary;
   validationIssues?: string[];
+  needsInput?: RoleNeedsInputPayload;
+  blockingQuestions?: RoleBlockingQuestion[];
+  resumeWorkDir?: string;
   error?: string;
 }
 
@@ -446,6 +474,7 @@ export interface WorkerBatchRunOutcome<TArtifact = unknown> {
   total: number;
   succeeded: number;
   failed: number;
+  needsInputCount?: number;
   results: WorkerBatchItemResult<TArtifact>[];
 }
 

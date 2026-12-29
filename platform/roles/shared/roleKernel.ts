@@ -1,5 +1,43 @@
-import type { RoleValidationOutcome } from "../../contracts/roles.js";
+import fs from "node:fs";
+import {
+  ROLE_NEEDS_INPUT_FILENAME,
+  type RoleNeedsInputPayload,
+  RoleNeedsInputPayloadSchema,
+  type RoleValidationOutcome,
+} from "../../contracts/roles.js";
+import { resolveContainedPlatformPath } from "../../core/paths.js";
 import type { WorkerAuditSummary } from "../../executors/audit.js";
+
+/**
+ * Inspects `output/needs-input.json` (preferred) or inline `parsedJson` for a valid
+ * structured `needs_input` escalation payload from a headless role executor.
+ */
+export function detectRoleNeedsInput(
+  outputDir: string,
+  parsedJson?: unknown,
+): RoleNeedsInputPayload | undefined {
+  try {
+    const filePath = resolveContainedPlatformPath(outputDir, ROLE_NEEDS_INPUT_FILENAME);
+    const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (stat?.isFile() && !stat.isSymbolicLink()) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+      const checked = RoleNeedsInputPayloadSchema.safeParse(parsed);
+      if (checked.success) return checked.data;
+    }
+  } catch {
+    // Ignore unreadable/invalid escalation draft files and continue normal validation.
+  }
+  if (
+    parsedJson &&
+    typeof parsedJson === "object" &&
+    !Array.isArray(parsedJson) &&
+    (parsedJson as Record<string, unknown>).status === "needs_input"
+  ) {
+    const checked = RoleNeedsInputPayloadSchema.safeParse(parsedJson);
+    if (checked.success) return checked.data;
+  }
+  return undefined;
+}
 
 export interface RoleAttemptExecutionResult {
   ok: boolean;
@@ -50,6 +88,8 @@ export interface ExecutePlatformRoleTaskOptions<TTask, TArtifact> {
 
 export interface ExecutePlatformRoleTaskResult<TArtifact> {
   ok: boolean;
+  status?: "completed" | "needs_input" | "failed";
+  needsInput?: RoleNeedsInputPayload;
   attempts: number;
   durationMs: number;
   artifact?: TArtifact;
@@ -86,6 +126,7 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
     if (options.signal?.aborted) {
       return {
         ok: false,
+        status: "failed",
         attempts: attempt - 1,
         durationMs: Math.round(performance.now() - started),
         rawText: lastRawText,
@@ -109,6 +150,7 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
     if (!exec.ok) {
       return {
         ok: false,
+        status: "failed",
         attempts: attempt,
         durationMs: Math.round(performance.now() - started),
         rawText: lastRawText,
@@ -119,9 +161,26 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
       };
     }
 
+    const needsInput = detectRoleNeedsInput(options.outputDir, exec.parsedJson);
+    if (needsInput) {
+      return {
+        ok: false,
+        status: "needs_input",
+        needsInput,
+        attempts: attempt,
+        durationMs: Math.round(performance.now() - started),
+        rawText: lastRawText,
+        parsedJson: lastParsedJson,
+        audit: lastAudit,
+        validationIssues: [],
+        error: needsInput.summary,
+      };
+    }
+
     if (!options.validator) {
       return {
         ok: true,
+        status: "completed",
         attempts: attempt,
         durationMs: Math.round(performance.now() - started),
         rawText: lastRawText,
@@ -150,10 +209,26 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
       };
     }
 
+    if (validation.needsInput) {
+      return {
+        ok: false,
+        status: "needs_input",
+        needsInput: validation.needsInput,
+        attempts: attempt,
+        durationMs: Math.round(performance.now() - started),
+        rawText: lastRawText,
+        parsedJson: lastParsedJson,
+        audit: lastAudit,
+        validationIssues: [...validation.blockingIssues, ...(validation.warnings ?? [])],
+        error: validation.needsInput.summary,
+      };
+    }
+
     lastValidationIssues = [...validation.blockingIssues, ...(validation.warnings ?? [])];
     if (validation.ok) {
       return {
         ok: true,
+        status: "completed",
         attempts: attempt,
         durationMs: Math.round(performance.now() - started),
         artifact: validation.artifact,
@@ -167,6 +242,7 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
     if (attempt === maxAttempts) {
       return {
         ok: false,
+        status: "failed",
         attempts: attempt,
         durationMs: Math.round(performance.now() - started),
         rawText: lastRawText,
@@ -219,6 +295,7 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
 
   return {
     ok: false,
+    status: "failed",
     attempts: maxAttempts,
     durationMs: Math.round(performance.now() - started),
     audit: lastAudit,

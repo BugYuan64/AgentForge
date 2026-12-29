@@ -37,6 +37,7 @@ export interface RoleExecutorLaunchRequest {
   mcpConfigPath?: string;
   claudeEmptyTools?: boolean;
   jsonSchema?: Record<string, unknown>;
+  timeoutSec?: number;
   extraEnv?: Record<string, string>;
 }
 

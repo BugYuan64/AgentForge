@@ -468,7 +468,15 @@ describe("live preflight", () => {
     expect(passed.allowed).toBe("explicit-provider-test-key");
     expect(passed).not.toHaveProperty("unrelated");
     const claude = JSON.parse(fs.readFileSync(limited.log, "utf8"));
-    expect(claude.args).toEqual(expect.arrayContaining(["plan", "--strict-mcp-config"]));
+    expect(claude.args).toEqual(
+      expect.arrayContaining([
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--strict-mcp-config",
+      ]),
+    );
     for (const probe of [first, passed, claude]) {
       expect(path.basename(probe.cwd)).toMatch(/^vc-preflight-/);
       expect(fs.existsSync(probe.cwd)).toBe(false);

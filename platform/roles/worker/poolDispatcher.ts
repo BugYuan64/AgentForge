@@ -4,13 +4,14 @@ import type {
   PlatformExpertDomain,
   WorkerRoleSlotDescriptor,
 } from "../../contracts/expertSlots.js";
-import type {
-  RoleAttemptTraceEntry,
-  WorkerBatchItemResult,
-  WorkerBatchRunOutcome,
-  WorkerBatchRunRequest,
-  WorkerBatchTaskInput,
-  WorkerPoolRolePort,
+import {
+  ROLE_NEEDS_INPUT_FILENAME,
+  type RoleAttemptTraceEntry,
+  type WorkerBatchItemResult,
+  type WorkerBatchRunOutcome,
+  type WorkerBatchRunRequest,
+  type WorkerBatchTaskInput,
+  type WorkerPoolRolePort,
 } from "../../contracts/roles.js";
 import { platformShortId } from "../../core/hash.js";
 import { resolveContainedPlatformPath } from "../../core/paths.js";
@@ -218,6 +219,8 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
             ]),
           ],
           configPath: request.configPath,
+          resumeFromWorkDir: task.resumeFromWorkDir,
+          resolvedAnswers: task.resolvedAnswers,
         });
         await request.prepareTaskWorkspace?.({
           task,
@@ -272,6 +275,7 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
 
   const succeeded = results.filter((result) => result.ok).length;
   const failed = results.length - succeeded;
+  const needsInputCount = results.filter((result) => result.status === "needs_input").length;
   return {
     ok: failed === 0,
     domain: request.domain,
@@ -281,6 +285,7 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
     total: results.length,
     succeeded,
     failed,
+    ...(needsInputCount > 0 ? { needsInputCount } : {}),
     results,
   };
 }
@@ -424,6 +429,8 @@ async function executeTask<TArtifact>(
         ...new Set([...(request.defaultSkillSearchRoots ?? []), ...(task.skillSearchRoots ?? [])]),
       ],
       configPath: request.configPath,
+      resumeFromWorkDir: task.resumeFromWorkDir,
+      resolvedAnswers: task.resolvedAnswers,
     });
     await request.prepareTaskWorkspace?.({
       task,
@@ -440,6 +447,7 @@ async function executeTask<TArtifact>(
     const basePrompt = [
       `Read AGENTS.md and ${path.relative(workerDir, bundle.briefPath)} before completing the task.`,
       `Allowed write paths: ${JSON.stringify(allowedWritePrefixes)}`,
+      `Headless mode: never invoke interactive prompt tools or ask questions in prose. For genuine blocking ambiguities only, write \`output/${ROLE_NEEDS_INPUT_FILENAME}\` with \`{"status":"needs_input","summary":"...","blockingQuestions":[{"id":"...","question":"...","options":["..."],"defaultOption":"..."}]}\` (preserving any completed partial files in \`output/\`) and stop.`,
       task.brief,
       bundle.skillSection,
     ]
@@ -573,6 +581,7 @@ async function executeTask<TArtifact>(
             idleTimedOut: run.idleTimedOut,
             streamLogPath,
             error: run.error,
+            ...(run.errorCode ? { errorCode: run.errorCode } : {}),
           });
           lastExec = {
             ok: run.ok,
@@ -627,17 +636,27 @@ async function executeTask<TArtifact>(
     if (kernelOutcome.validationIssues.length > 0) {
       result.validationIssues = kernelOutcome.validationIssues;
     }
-    if (kernelOutcome.ok) {
+    if (kernelOutcome.status === "needs_input" && kernelOutcome.needsInput) {
+      result.ok = false;
+      result.status = "needs_input";
+      result.needsInput = kernelOutcome.needsInput;
+      result.blockingQuestions = kernelOutcome.needsInput.blockingQuestions;
+      result.resumeWorkDir = bundle.workerDir;
+      result.error = kernelOutcome.needsInput.summary;
+    } else if (kernelOutcome.ok) {
       result.ok = true;
+      result.status = "completed";
       result.artifact = kernelOutcome.artifact;
     } else {
+      result.status = "failed";
       result.error = kernelOutcome.error ?? "Worker output failed validation.";
     }
   } catch (error) {
+    result.status = "failed";
     result.error = error instanceof Error ? error.message : String(error);
   } finally {
     cleanupSignal();
-    if (request.cleanupWorkerDir === true) {
+    if (request.cleanupWorkerDir === true && result.status !== "needs_input") {
       fs.rmSync(workerDir, { recursive: true, force: true });
     }
   }
@@ -774,10 +793,25 @@ export function startWorkerPoolBatchAsync<TArtifact = unknown>(
                 ? "cancelled"
                 : itemResult.ok
                   ? "succeeded"
-                  : timedOut
-                    ? "timed_out"
-                    : "failed";
+                  : itemResult.status === "needs_input"
+                    ? "needs_input"
+                    : timedOut
+                      ? "timed_out"
+                      : "failed";
               const logPath = itemResult.streamLogPaths?.at(-1);
+              const needsInputPatch =
+                itemResult.status === "needs_input" && itemResult.needsInput
+                  ? {
+                      summary: itemResult.needsInput.summary,
+                      isolatedWorkDir: itemResult.resumeWorkDir ?? itemResult.workerDir,
+                      outputMeta: {
+                        ...(currentJob.outputMeta ?? {}),
+                        ...(extraPatch?.outputMeta ?? {}),
+                        needsInput: itemResult.needsInput,
+                        resumeWorkDir: itemResult.resumeWorkDir ?? itemResult.workerDir,
+                      },
+                    }
+                  : {};
 
               return {
                 executorId: itemResult.executorId,
@@ -788,6 +822,7 @@ export function startWorkerPoolBatchAsync<TArtifact = unknown>(
                 ...(logPath ? { logPath } : {}),
                 ...(itemResult.error ? { error: itemResult.error } : {}),
                 ...(extraPatch ?? {}),
+                ...needsInputPatch,
                 status: extraPatch?.status ?? derivedStatus,
               };
             } finally {
@@ -804,6 +839,7 @@ export function startWorkerPoolBatchAsync<TArtifact = unknown>(
     }
     const succeeded = results.filter((item) => item?.ok).length;
     const failed = results.length - succeeded;
+    const needsInputCount = results.filter((item) => item?.status === "needs_input").length;
     const outcome: WorkerBatchRunOutcome<TArtifact> = {
       ok: failed === 0,
       domain: request.domain,
@@ -813,6 +849,7 @@ export function startWorkerPoolBatchAsync<TArtifact = unknown>(
       total: results.length,
       succeeded,
       failed,
+      ...(needsInputCount > 0 ? { needsInputCount } : {}),
       results,
     };
     await request.onBatchComplete?.(outcome);

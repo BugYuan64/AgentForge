@@ -13,7 +13,7 @@ loadPolicy: always_for_role
 
 - Read `TASK_BRIEF.md` when staged, then consult only task-designated context, attachments, and skills. Identify the expected deliverable, output contract, allowed write prefixes, and verification budget before editing.
 - Work in Zero-MCP mode. Never call MCP servers, scan external directories, or read `MEMORY.md`, global skills, or credentials. Treat staged inputs and host configuration as read-only.
-- If a required input or permission is missing, identify it in the requested result so the orchestrator can stage it or adjust the assignment.
+- In headless mode, never invoke interactive prompt tools or ask questions in prose. For genuine blocking ambiguities only, keep completed partial files under `output/` and write `output/needs-input.json` (`status: "needs_input"`, `summary`, `blockingQuestions[]`) so the External Brain can resolve and resume.
 
 ## Write within scope
 

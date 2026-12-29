@@ -40,6 +40,8 @@ export interface WorkerIsolationSpec {
   jsonSchemaPath?: string;
   /** For `agy_cli`, use embedded server (`--no-server`) to avoid shared-server contention across parallel workers. */
   noServer?: boolean;
+  /** Optional `--print-timeout <N>s` for `agy_cli`. */
+  printTimeoutSec?: number;
 }
 
 export interface CodexUserConfigMeta {
@@ -409,6 +411,8 @@ export function buildClaudeIsolationBundle(
       "--strict-mcp-config",
       "--permission-mode",
       "dontAsk",
+      "--permission-prompts",
+      "none",
       ...(disableBuiltins ? ["--tools", ""] : []),
       ...(allowedTools?.length ? ["--allowedTools", allowedTools.join(",")] : []),
       ...(disallowedTools?.length ? ["--disallowedTools", disallowedTools.join(",")] : []),
@@ -426,7 +430,6 @@ export function buildAgyIsolationSettings(
     ? ["command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
     : ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"];
   const settings: Record<string, unknown> = {
-    ...(allowWorkspaceWrite ? {} : { toolPermission: "request-review" }),
     allowNonWorkspaceAccess: false,
     useG1Credits: false,
     permissions: { deny },
@@ -439,6 +442,9 @@ export function buildAgyIsolationSettings(
       "--output-format",
       "stream-json",
       "--sandbox",
+      ...(spec.printTimeoutSec !== undefined && spec.printTimeoutSec > 0
+        ? ["--print-timeout", `${Math.ceil(spec.printTimeoutSec)}s`]
+        : []),
       ...(allowWorkspaceWrite ? ["--mode", "accept-edits"] : []),
       "--disable-slash-commands",
       ...(spec.noServer !== false ? ["--no-server"] : []),

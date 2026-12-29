@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { RoleContextFileValue, RoleInstanceTarget } from "../../contracts/roles.js";
+import {
+  ROLE_NEEDS_INPUT_FILENAME,
+  type RoleContextFileValue,
+  type RoleInstanceTarget,
+} from "../../contracts/roles.js";
 import { resolveContainedPlatformPath } from "../../core/paths.js";
 import type { ToolDriverRegistry } from "../../plugins/toolDriver.js";
 import { resolveRoleTaskSkills, type SkillStyleMode } from "../../skills/resolver.js";
@@ -60,6 +64,8 @@ export interface AssembleWorkerBundleOptions {
   autoDiscoverByMetadata?: boolean;
   writeEmptyMcpConfig?: boolean;
   createOutputDir?: boolean;
+  resumeFromWorkDir?: string;
+  resolvedAnswers?: Record<string, string>;
 }
 
 export interface AssembledWorkerBundle {
@@ -74,6 +80,8 @@ export interface AssembledWorkerBundle {
   stagedContextPaths: string[];
   stagedAttachmentPaths: string[];
   stagedSkillPaths: string[];
+  restoredDraftPaths?: string[];
+  resolvedAnswersPath?: string;
   roleInstance?: string;
   styleMode: SkillStyleMode;
   matchedStyleSkillIds: string[];
@@ -105,6 +113,34 @@ function sanitizeVisionStem(filePath: string, index: number, prefix?: string): s
     return `${prefix}-${stem}`;
   }
   return `${String(index + 1).padStart(2, "0")}-${stem}`;
+}
+
+function restorePreviousOutputDrafts(resumeFromWorkDir: string, outputDir: string): string[] {
+  const prevOutputDir = path.join(path.resolve(resumeFromWorkDir), "output");
+  const rootStat = fs.lstatSync(prevOutputDir, { throwIfNoEntry: false });
+  if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) return [];
+  const restored: string[] = [];
+  const visit = (relDir: string, depth: number) => {
+    const absDir = relDir ? path.join(prevOutputDir, relDir) : prevOutputDir;
+    for (const entry of fs.readdirSync(absDir)) {
+      if (entry === ".git" || entry === "node_modules" || entry === "__pycache__") continue;
+      const relPosix = relDir ? `${relDir}/${entry}` : entry;
+      if (relPosix === ROLE_NEEDS_INPUT_FILENAME || entry.endsWith(".bak")) continue;
+      const absPath = path.join(prevOutputDir, relPosix);
+      const stat = fs.lstatSync(absPath, { throwIfNoEntry: false });
+      if (!stat || stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        if (depth < 6) visit(relPosix, depth + 1);
+      } else if (stat.isFile()) {
+        const dest = resolveContainedPlatformPath(outputDir, relPosix);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(absPath, dest);
+        restored.push(`output/${relPosix}`);
+      }
+    }
+  };
+  visit("", 1);
+  return restored.sort();
 }
 
 /**
@@ -182,6 +218,30 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
     }
   }
 
+  const restoredDraftPaths =
+    options.resumeFromWorkDir && options.createOutputDir !== false
+      ? restorePreviousOutputDrafts(options.resumeFromWorkDir, outputDir)
+      : [];
+
+  let resolvedAnswersPath: string | undefined;
+  const normalizedAnswers: Record<string, string> = {};
+  if (options.resolvedAnswers) {
+    for (const [rawKey, rawVal] of Object.entries(options.resolvedAnswers)) {
+      const key = rawKey.trim();
+      const val = typeof rawVal === "string" ? rawVal.trim() : "";
+      if (key && val) normalizedAnswers[key] = val;
+    }
+    if (Object.keys(normalizedAnswers).length > 0) {
+      resolvedAnswersPath = resolveContainedPlatformPath(contextDir, "resolved-answers.json");
+      fs.writeFileSync(
+        resolvedAnswersPath,
+        `${JSON.stringify({ schemaVersion: 1, answers: normalizedAnswers }, null, 2)}\n`,
+        "utf8",
+      );
+      stagedContextPaths.push(resolvedAnswersPath);
+    }
+  }
+
   const resolvedSkills = resolveRoleTaskSkills({
     repoRoot: options.repoRoot,
     targetDir: workerDir,
@@ -205,7 +265,7 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
 
   const briefFilename = options.briefFilename ?? "TASK_BRIEF.md";
   const briefPath = resolveContainedPlatformPath(workerDir, briefFilename);
-  const fullBrief = options.buildTaskBrief
+  const baseBrief = options.buildTaskBrief
     ? options.buildTaskBrief({
         workerDir,
         contextDir,
@@ -219,6 +279,26 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
         availableStyleSkillIds: resolvedSkills.availableStyleSkillIds,
       })
     : [options.taskBrief.trim(), resolvedSkills.skillSection].filter(Boolean).join("\n\n");
+  const answerEntries = Object.entries(normalizedAnswers);
+  const resolvedAnswersSection =
+    answerEntries.length > 0
+      ? [
+          "## Resolved User Decisions (Authoritative)",
+          "The External Brain resolved your previous blocking questions. Apply these answers directly without asking again:",
+          ...answerEntries.map(([id, answer]) => `- \`${id}\`: ${answer}`),
+        ].join("\n")
+      : "";
+  const restoredDraftsSection =
+    restoredDraftPaths.length > 0
+      ? [
+          "## Restored Draft Artifacts (Previous Run)",
+          "These draft files from the previous run were copied into `output/` so you can continue in place:",
+          ...restoredDraftPaths.map((p) => `- \`${p}\``),
+        ].join("\n")
+      : "";
+  const fullBrief = [baseBrief, resolvedAnswersSection, restoredDraftsSection]
+    .filter(Boolean)
+    .join("\n\n");
   fs.writeFileSync(briefPath, `${fullBrief}\n`, "utf8");
   refreshWorkspaceIndex(workerDir, { briefFile: briefFilename });
 
@@ -239,6 +319,8 @@ export function assembleWorkerBundle(options: AssembleWorkerBundleOptions): Asse
     stagedContextPaths,
     stagedAttachmentPaths,
     stagedSkillPaths: resolvedSkills.stagedSkillPaths,
+    ...(restoredDraftPaths.length > 0 ? { restoredDraftPaths } : {}),
+    ...(resolvedAnswersPath ? { resolvedAnswersPath } : {}),
     ...(resolvedSkills.roleInstance ? { roleInstance: resolvedSkills.roleInstance } : {}),
     styleMode: resolvedSkills.styleMode,
     matchedStyleSkillIds: resolvedSkills.matchedStyleSkillIds,

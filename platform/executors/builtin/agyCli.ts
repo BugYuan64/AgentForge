@@ -335,6 +335,9 @@ export const agyCliExecutorPlugin: RoleExecutorPlugin & {
         sandbox: req.sandbox,
         extraArgs: req.def.extraArgs,
         jsonSchemaPath,
+        ...(req.timeoutSec !== undefined && req.timeoutSec > 0
+          ? { printTimeoutSec: req.timeoutSec }
+          : {}),
       },
       { modelHasEmbeddedEffort: agyModelHasEmbeddedEffort(model) },
     );

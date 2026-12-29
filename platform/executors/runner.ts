@@ -65,7 +65,7 @@ export interface IsolatedSubprocessOutcome {
   aborted: boolean;
   spawnError?: string;
   abortError?: unknown;
-  streamAbort?: { errorCode: string; reason: string };
+  streamAbort?: { errorCode: string; reason: string; tripCircuit?: boolean };
 }
 
 function appendBoundedUtf8Tail(current: Buffer, chunk: Buffer, maxBytes: number): Buffer {
@@ -289,6 +289,9 @@ export async function runIsolatedSubprocess(
               errorCode:
                 inspection.errorCode ?? options.streamAbortErrorCode ?? UPSTREAM_STREAM_ERROR_CODE,
               reason: inspection.fatalError,
+              ...(inspection.tripCircuit !== undefined
+                ? { tripCircuit: inspection.tripCircuit }
+                : {}),
             };
             if (streamLogMode === "raw") {
               streamLog?.write(
@@ -616,7 +619,12 @@ export async function runRoleExecutor(
     );
   }
 
-  const prepared = await plugin.prepareCliLaunch(request);
+  const prepared = await plugin.prepareCliLaunch({
+    ...request,
+    ...(request.timeoutSec === undefined && options.timeoutSec !== undefined
+      ? { timeoutSec: options.timeoutSec }
+      : {}),
+  });
   // Snapshot workDir AFTER prepareCliLaunch so platform-generated isolation files (e.g. claude-mcp-config.json) are not misattributed to worker writes.
   const beforeFiles = fs.existsSync(request.workDir)
     ? snapshotWorkDirFiles(request.workDir)
@@ -692,9 +700,11 @@ export async function runRoleExecutor(
       allowedWritePrefixes: options.allowedWritePrefixes,
     });
     const { streamAbort } = execOutcome;
+    const shouldTripStreamBreaker = Boolean(streamAbort && streamAbort.tripCircuit !== false);
     const streamFailure = streamAbort && `${streamAbort.errorCode}: ${streamAbort.reason}`;
-    const streamBreakerFailure =
-      streamAbort && `${UPSTREAM_STREAM_ERROR_CODE}: ${streamAbort.reason}`;
+    const streamBreakerFailure = shouldTripStreamBreaker
+      ? `${UPSTREAM_STREAM_ERROR_CODE}: ${streamAbort!.reason}`
+      : undefined;
     const parsed = streamAbort
       ? { rawStdout: execOutcome.stdout }
       : plugin.parseOutput({
@@ -712,7 +722,7 @@ export async function runRoleExecutor(
       execOutcome.exitCode === 0;
     const failureClassification: UpstreamFailureClassification | null = streamBreakerFailure
       ? classifyUpstreamWorkerFailure(streamBreakerFailure)
-      : ok
+      : streamAbort || ok
         ? null
         : plugin.classifyError({
             stdout: execOutcome.stdout,
@@ -767,7 +777,9 @@ export async function runRoleExecutor(
       profileName: prepared.profileName,
       ...(resolvedStreamLogPath ? { streamLogPath: resolvedStreamLogPath } : {}),
       failureClassification,
-      ...(streamAbort ? { errorCode: streamAbort.errorCode, retryable: true } : {}),
+      ...(streamAbort
+        ? { errorCode: streamAbort.errorCode, retryable: streamAbort.tripCircuit !== false }
+        : {}),
       error,
     };
   } finally {

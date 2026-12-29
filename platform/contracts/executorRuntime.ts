@@ -15,6 +15,8 @@ export type ExecutorKind = ExtensibleExecutorKind;
 export type WorkerRole = WorkerRoleId;
 
 export const UPSTREAM_STREAM_ERROR_CODE = "UPSTREAM_STREAM_ERROR" as const;
+export const INTERACTIVE_PROMPT_ERROR_CODE = "INTERACTIVE_PROMPT_DENIED" as const;
+export const PERMISSION_DENIED_ERROR_CODE = "PERMISSION_DENIED" as const;
 
 export interface StreamLineInspection {
   /** True only when the line represents meaningful forward progress (should reset idle watchdog). */
@@ -25,6 +27,8 @@ export interface StreamLineInspection {
   fatalError?: string;
   /** Optional normalized error code (e.g. "UPSTREAM_STREAM_ERROR"). */
   errorCode?: string;
+  /** When false, fatalError aborts the run without tripping WorkerCircuitBreaker or marking retryable. Defaults to true. */
+  tripCircuit?: boolean;
 }
 
 export const EffectiveValueSourceSchema = z.enum([

@@ -17,14 +17,17 @@ import {
   PromptSpecInputSchema,
   ProposalThemeIdSchema,
 } from "../../contracts/index.js";
-import type {
-  DirectorRolePort,
-  DomainDirectorProfile,
-  RoleAttemptTraceEntry,
-  RoleContextFileValue,
-  RoleTaskValidator,
-  RoleValidationOutcome,
-  RoleWorkspaceContext,
+import {
+  type DirectorRolePort,
+  type DomainDirectorProfile,
+  ROLE_NEEDS_INPUT_FILENAME,
+  type RoleAttemptTraceEntry,
+  type RoleBlockingQuestion,
+  type RoleContextFileValue,
+  type RoleNeedsInputPayload,
+  type RoleTaskValidator,
+  type RoleValidationOutcome,
+  type RoleWorkspaceContext,
 } from "../../contracts/roles.js";
 import { platformShortId } from "../../core/hash.js";
 import { resolveContainedPlatformPath } from "../../core/paths.js";
@@ -130,6 +133,8 @@ export interface DispatchPlatformDirectorOptions {
     ctx: RoleWorkspaceContext<DispatchPlatformDirectorOptions>,
   ) => Promise<void> | void;
   maxRepairAttempts?: number;
+  resolvedAnswers?: Record<string, string>;
+  resumeFromWorkDir?: string;
   validator?: RoleTaskValidator<DispatchPlatformDirectorOptions, unknown>;
   executorOverride?: PlatformDirectorExecutor;
   executorRegistry?: RoleExecutorRegistry;
@@ -139,6 +144,7 @@ export interface DispatchPlatformDirectorOptions {
 
 export interface DispatchPlatformDirectorResult {
   mode: "dry_run" | "executed";
+  status?: "completed" | "needs_input";
   role: "director";
   roleInstance?: string;
   directorMode: DirectorMode;
@@ -167,6 +173,9 @@ export interface DispatchPlatformDirectorResult {
   attempts?: number;
   audit?: WorkerAuditSummary;
   summary?: string;
+  needsInput?: RoleNeedsInputPayload;
+  blockingQuestions?: RoleBlockingQuestion[];
+  resumeWorkDir?: string;
   roleExecutionRoster?: RoleExecutionRoster;
   proposals?: CreativeProposalBundle;
   refinedSpec?: RefinedSpecOutput;
@@ -633,6 +642,7 @@ async function runViaUnifiedExecutor(options: {
     timedOut?: boolean;
     idleTimedOut?: boolean;
     streamLogPath?: string;
+    errorCode?: string;
   }
 > {
   const run = await runRoleExecutor({
@@ -679,6 +689,7 @@ async function runViaUnifiedExecutor(options: {
     timedOut: run.timedOut,
     idleTimedOut: run.idleTimedOut,
     streamLogPath: run.streamLogPath,
+    ...(run.errorCode ? { errorCode: run.errorCode } : {}),
   };
 }
 
@@ -813,6 +824,8 @@ export async function dispatchPlatformDirector(
         profile?.defaultSkillSearchRoots?.() ?? ["host/skills"],
       configPath: options.configPath,
       autoDiscoverByMetadata: true,
+      resumeFromWorkDir: options.resumeFromWorkDir,
+      resolvedAnswers: options.resolvedAnswers,
       buildTaskBrief({
         contextDir,
         stagedContextPaths,
@@ -878,6 +891,7 @@ export async function dispatchPlatformDirector(
           "## Output Contract",
           `- Write valid JSON strictly to \`output/${targetFileName}\` (or, if file writes are disabled in your sandbox, return ONLY that raw JSON object in your final response).`,
           "- Zero-MCP mode: no MCP servers are attached; never edit project files directly.",
+          `- Headless mode: never invoke interactive prompt tools or ask questions in plain prose; pick sensible defaults for non-blocking details. ONLY if a genuine blocking ambiguity prevents proceeding, write \`output/${ROLE_NEEDS_INPUT_FILENAME}\` with \`{"status":"needs_input","summary":"...","blockingQuestions":[{"id":"...","question":"...","options":["..."],"defaultOption":"..."}]}\` and stop.`,
           skillSection,
         ]
           .filter(Boolean)
@@ -1172,6 +1186,7 @@ export async function dispatchPlatformDirector(
             idleTimedOut: execRes.idleTimedOut,
             streamLogPath: execRes.streamLogPath ?? streamLogPath,
             error: execRes.error,
+            ...(execRes.errorCode ? { errorCode: execRes.errorCode } : {}),
           });
           if (execRes.ok) {
             emitRoleProgress("director", "done", {
@@ -1379,6 +1394,44 @@ export async function dispatchPlatformDirector(
       },
     });
 
+    if (kernelOutcome.status === "needs_input" && kernelOutcome.needsInput) {
+      return {
+        mode: "executed",
+        status: "needs_input",
+        role: "director",
+        ...(roleInstance ? { roleInstance } : {}),
+        directorMode: mode,
+        domain,
+        projectId: options.projectId,
+        selectedExecutorId,
+        executorKind,
+        ...(selectedCandidateId ? { selectedCandidateId } : {}),
+        ...(resolvedEffectiveModel ? { effectiveModel: resolvedEffectiveModel } : {}),
+        ...(resolvedEffectiveEffort ? { effectiveEffort: resolvedEffectiveEffort } : {}),
+        ...(resolvedModelFamily ? { modelFamily: resolvedModelFamily } : {}),
+        slotEnabled: slot.enabled,
+        availableExecutorIds: slot.availableExecutorIds,
+        maxConcurrency: 1,
+        zeroMcp: true,
+        isolatedWorkDir: bundle.workerDir,
+        resumeWorkDir: bundle.workerDir,
+        stagedSkillPaths: bundle.stagedSkillPaths,
+        styleMode: bundle.styleMode,
+        matchedStyleSkillIds: bundle.matchedStyleSkillIds,
+        availableStyleSkillIds: bundle.availableStyleSkillIds,
+        mcpConfigPath: bundle.mcpConfigPath,
+        outputTargetPath,
+        ...(streamLogPaths.length > 0 ? { streamLogPaths } : {}),
+        ...(attemptTrace.length > 0 ? { attemptTrace } : {}),
+        attempts: kernelOutcome.attempts,
+        audit: kernelOutcome.audit,
+        summary: kernelOutcome.needsInput.summary,
+        needsInput: kernelOutcome.needsInput,
+        blockingQuestions: kernelOutcome.needsInput.blockingQuestions,
+        ...(mode === "ideation" && roleExecutionRoster ? { roleExecutionRoster } : {}),
+      };
+    }
+
     if (!kernelOutcome.ok || !kernelOutcome.artifact) {
       throw new Error(kernelOutcome.error || `Platform director '${selectedExecutorId}' failed`);
     }
@@ -1393,6 +1446,7 @@ export async function dispatchPlatformDirector(
 
     return {
       mode: "executed",
+      status: "completed",
       role: "director",
       ...(roleInstance ? { roleInstance } : {}),
       directorMode: mode,

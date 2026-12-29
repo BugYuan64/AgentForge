@@ -16,6 +16,7 @@ export const WorkerJobStatusSchema = z.enum([
   "failed",
   "timed_out",
   "cancelled",
+  "needs_input",
 ]);
 export type WorkerJobStatus = z.infer<typeof WorkerJobStatusSchema>;
 
