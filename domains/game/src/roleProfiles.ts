@@ -160,6 +160,18 @@ export function registerGameRoleProfiles(): void {
   defaultVisualReviewerRolePort.registerProfile(gameReviewProfile, { replace: true });
   defaultWorkerPoolRolePort.registerSlot(
     {
+      role: "game_world_architect",
+      domain: "game",
+      description:
+        "Single-instance Godot 4 foundation architect (project.godot InputMap/physics/audio buses, autoload EventBus/GameState, shared theme).",
+      defaultSkills: ["game-gdscript-logic", "game-scene-shader", "game-godot-4"],
+      defaultMaxConcurrency: 1,
+      defaultTimeoutSec: 1800,
+    },
+    { replace: true },
+  );
+  defaultWorkerPoolRolePort.registerSlot(
+    {
       role: "game_script_coder",
       domain: "game",
       description: "Parallel Godot 4.x GDScript gameplay & logic worker slot.",

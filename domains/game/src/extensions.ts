@@ -134,12 +134,24 @@ let registered = false;
 
 /**
  * Idempotently registers game-domain extensions against the platform microkernel:
- * open worker role slots (`game_script_coder`, `game_scene_coder`), Director ideation rules,
+ * open worker role slots (`game_world_architect`, `game_script_coder`, `game_scene_coder`), Director ideation rules,
  * and Phase-1 proposal richness auditing.
  */
 export function registerGameDomainExtensions(options: { force?: boolean } = {}): void {
   if (registered && !options.force) return;
 
+  defaultWorkerRoleSlotRegistry.register(
+    {
+      role: "game_world_architect",
+      domain: "game",
+      description:
+        "Single-instance Godot 4 foundation architect (project.godot InputMap/physics/audio buses, autoload EventBus/GameState, shared theme).",
+      defaultSkills: ["game-gdscript-logic", "game-scene-shader", "game-godot-4"],
+      defaultMaxConcurrency: 1,
+      defaultTimeoutSec: 1800,
+    },
+    { replace: true },
+  );
   defaultWorkerRoleSlotRegistry.register(
     {
       role: "game_script_coder",

@@ -27,6 +27,13 @@ export interface GameToolOutcome {
 
 export type GameHandlerFn = (args: Record<string, unknown>) => Promise<GameToolOutcome>;
 
+export interface AsyncGameRoleJobHooks {
+  jobId: string;
+  signal: AbortSignal;
+  updatePid: (pid: number | undefined) => void;
+  touchActivity: () => void;
+}
+
 export interface GameResourceCardContext {
   config: ReturnType<typeof loadRootPluginRegistry>["config"];
   probesByKey: Map<string, ResourceCardProbeSummary>;
@@ -53,7 +60,8 @@ export interface GameHandlerContext {
     role: string,
     projectId: string,
     executorId: string | undefined,
-    runner: () => Promise<unknown>,
+    runner: (hooks: AsyncGameRoleJobHooks) => Promise<unknown>,
+    workspaceRoot?: string,
   ) => GameToolOutcome;
   resolveGodotProjectRoot: (
     toolName: string,

@@ -12,6 +12,7 @@ import {
   ResourceDisabledError,
   resolveRuntimeToolCommand,
 } from "../../../../platform/config/runtimeContext.js";
+import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import { buildSafeSpawnInvocation } from "../../../../platform/core/processUtils.js";
 import {
   defaultToolDriverRegistry,
@@ -722,6 +723,39 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
       const run = await runGodotSubprocess({
         command: godot.resolvedPath,
         args: effectiveArgs,
+        cwd: req.cwd,
+        env: req.env,
+        timeoutMs,
+        signal: req.signal,
+      });
+      return {
+        ok: run.ok && !run.firstDiagnostic,
+        stdout: run.stdout,
+        stderr: run.stderr,
+        exitCode: run.exitCode,
+        error: run.error ?? run.firstDiagnostic,
+        data: {
+          timedOut: run.timedOut,
+          aborted: run.aborted,
+          errors: extractGodotErrorLines(`${run.stdout}\n${run.stderr}`),
+        },
+      };
+    }
+
+    if (req.action === "check_script") {
+      const scriptPath = req.args?.scriptPath;
+      if (typeof scriptPath !== "string" || !scriptPath.trim()) {
+        throw new Error("godot check_script requires scriptPath.");
+      }
+      const relativePath = scriptPath.startsWith("res://")
+        ? scriptPath.slice(6)
+        : path.isAbsolute(scriptPath)
+          ? path.relative(root, scriptPath)
+          : scriptPath;
+      const scriptAbsPath = resolveContainedPlatformPath(root, relativePath);
+      const run = await runGodotSubprocess({
+        command: godot.resolvedPath,
+        args: ["--headless", "--path", root, "--check-only", "--script", scriptAbsPath],
         cwd: req.cwd,
         env: req.env,
         timeoutMs,

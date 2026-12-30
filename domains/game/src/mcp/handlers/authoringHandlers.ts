@@ -1,8 +1,11 @@
 import path from "node:path";
+import { z } from "zod";
+import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
 import { defaultBrainGatePort } from "../../../../../platform/roles/index.js";
+import type { GodotProjectPatch } from "../../gameWorkspace.js";
 import {
   authorGameWorkspace,
   importGameAssets,
@@ -16,7 +19,12 @@ import {
   GameWorkerRoleSchema,
   GameWorkerTaskSpecSchema,
 } from "../../shared/gameWorkers.js";
-import { type GameHandlerContext, type GameHandlerFn, makeProjectRecord } from "./context.js";
+import {
+  type AsyncGameRoleJobHooks,
+  type GameHandlerContext,
+  type GameHandlerFn,
+  makeProjectRecord,
+} from "./context.js";
 
 export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string, GameHandlerFn> {
   const {
@@ -28,6 +36,7 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
     makeGameFailedRunVerifier,
     enqueueAsyncGameRoleJob,
     resolveGodotProjectRoot,
+    effectiveProbeOptions,
     bypassOpt,
     ensureGameEnabled,
   } = ctx;
@@ -40,79 +49,103 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
     const project = makeProjectRecord(projectId);
     const action = typeof args.action === "string" ? args.action : "patch";
     if (action === "author_batch") {
+      const runBatch = async (hooks?: AsyncGameRoleJobHooks) => {
+        const rawTasks = Array.isArray(args.workerTasks) ? args.workerTasks : [];
+        if (rawTasks.length === 0) {
+          throw new Error("godot_author(action='author_batch') requires non-empty 'workerTasks'.");
+        }
+        const parsedTasks = rawTasks.map((entry) => GameWorkerTaskSpecSchema.parse(entry));
+        const role = args.role ? GameWorkerRoleSchema.parse(args.role) : parsedTasks[0]!.role;
+        const manifest = readGameDesignManifest(root);
+        const manifestSummary = manifest
+          ? JSON.stringify({
+              genre: manifest.genre,
+              dimension: manifest.dimension,
+              coreLoop: manifest.coreLoop,
+              artDirection: manifest.artDirection,
+              playerControls: manifest.playerControls,
+            })
+          : undefined;
+        const batch = await dispatchGameWorkerBatch({
+          repoRoot,
+          dataRoot,
+          projectRoot: root,
+          configPath: options.configPath,
+          role,
+          tasks: parsedTasks,
+          maxConcurrencyOverride:
+            typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
+          allocationOverride: Array.isArray(args.allocationSet)
+            ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
+            : undefined,
+          attachments: z.array(z.string()).optional().parse(args.attachments),
+          resumeFromWorkDir:
+            typeof args.resumeFromWorkDir === "string" ? args.resumeFromWorkDir : undefined,
+          resolvedAnswers: z.record(z.string(), z.string()).optional().parse(args.resolvedAnswers),
+          dryRun: args.dryRun === true,
+          manifestSummary,
+          runGodotHeadlessCheck: args.runGodotHeadlessCheck !== false,
+          godotProbeOptions: effectiveProbeOptions(),
+          signal: hooks?.signal,
+          onSpawn: hooks?.updatePid,
+          onActivity: hooks?.touchActivity,
+        });
+        hooks?.signal.throwIfAborted();
+        if (args.dryRun !== true) {
+          for (const item of batch.results) {
+            const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId,
+              role: "worker",
+              roleInstance: item.role,
+              action: "godot_author(author_batch)",
+              roleEnabled: true,
+              readyExecutorIds: [],
+              usedPlatformRole: true,
+              executorId: item.executorId,
+              model: item.model,
+              runId:
+                hooks?.jobId ??
+                (item.isolatedWorkDir ? path.basename(item.isolatedWorkDir) : undefined),
+              outcome: item.status === "succeeded" || item.ok ? "succeeded" : "failed",
+            });
+            recordGameRoleProvenance(root, gateRes.provenance);
+          }
+        }
+        if (args.apply === true && args.dryRun !== true && batch.stagedFiles.length > 0) {
+          const applied = authorGameWorkspace({
+            dataRoot,
+            project,
+            workspaceId,
+            projectRoot: root,
+            baseRevision: typeof args.baseRevision === "number" ? args.baseRevision : undefined,
+            allowAutoRebase: args.allowAutoRebase === true,
+            allowSystemCalls: args.allowSystemCalls === true,
+            allowBrokenReferences: args.allowBrokenReferences === true,
+            summary:
+              typeof args.summary === "string"
+                ? args.summary
+                : `Apply ${batch.stagedFiles.length} game worker file(s)`,
+            payload: {
+              writeFiles: batch.stagedFiles,
+              registerScripts: batch.registerScripts,
+              registerScenes: batch.registerScenes,
+            },
+            bypassDisabledCheck: bypassOpt(),
+          });
+          return { ...batch, applied };
+        }
+        return batch;
+      };
       if (args.async === true && args.dryRun !== true) {
         return enqueueAsyncGameRoleJob(
           typeof args.role === "string" ? args.role : "game_script_coder",
           projectId,
           undefined,
-          async () => (await godotAuthor({ ...args, async: false })).data,
+          runBatch,
+          root,
         );
       }
-      const rawTasks = Array.isArray(args.workerTasks) ? args.workerTasks : [];
-      if (rawTasks.length === 0) {
-        throw new Error("godot_author(action='author_batch') requires non-empty 'workerTasks'.");
-      }
-      const parsedTasks = rawTasks.map((entry) => GameWorkerTaskSpecSchema.parse(entry));
-      const role = args.role ? GameWorkerRoleSchema.parse(args.role) : parsedTasks[0]!.role;
-      const manifest = readGameDesignManifest(root);
-      const manifestSummary = manifest
-        ? JSON.stringify({
-            genre: manifest.genre,
-            dimension: manifest.dimension,
-            coreLoop: manifest.coreLoop,
-            artDirection: manifest.artDirection,
-            playerControls: manifest.playerControls,
-          })
-        : undefined;
-      const batch = await dispatchGameWorkerBatch({
-        repoRoot,
-        dataRoot,
-        projectRoot: root,
-        configPath: options.configPath,
-        role,
-        tasks: parsedTasks,
-        maxConcurrencyOverride:
-          typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
-        dryRun: args.dryRun === true,
-        manifestSummary,
-      });
-      let applied: unknown;
-      if (args.apply === true && args.dryRun !== true && batch.stagedFiles.length > 0) {
-        applied = authorGameWorkspace({
-          dataRoot,
-          project,
-          workspaceId,
-          projectRoot: root,
-          baseRevision: typeof args.baseRevision === "number" ? args.baseRevision : undefined,
-          allowAutoRebase: args.allowAutoRebase === true,
-          allowSystemCalls: args.allowSystemCalls === true,
-          allowBrokenReferences: args.allowBrokenReferences === true,
-          summary:
-            typeof args.summary === "string"
-              ? args.summary
-              : `Apply ${batch.stagedFiles.length} game worker file(s)`,
-          payload: {
-            writeFiles: batch.stagedFiles,
-            registerScripts: batch.registerScripts,
-            registerScenes: batch.registerScenes,
-          },
-          bypassDisabledCheck: bypassOpt(),
-        });
-      }
-      if (args.dryRun !== true) {
-        const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
-          projectId,
-          role: "worker",
-          roleInstance: role,
-          action: "godot_author(author_batch)",
-          roleEnabled: true,
-          readyExecutorIds: [],
-          usedPlatformRole: true,
-          outcome: batch.ok ? "succeeded" : "failed",
-        });
-        recordGameRoleProvenance(root, gateRes.provenance);
-      }
-      return { data: applied ? { ...batch, applied } : batch };
+      return { data: await runBatch() };
     }
     if (action !== "patch") {
       throw new Error(`Unsupported godot_author action '${action}'`);
@@ -149,9 +182,20 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
       payload: patchPayload,
       bypassDisabledCheck: bypassOpt(),
     });
+    const { writeFiles, registerScenes, registerScripts } = patchPayload as GodotProjectPatch;
+    const authoredPaths = [
+      ...(writeFiles ?? []).map((file) => file.relativePath),
+      ...(registerScenes ?? []),
+      ...(registerScripts ?? []),
+    ];
+    const roleInstance =
+      authoredPaths.length > 0 &&
+      authoredPaths.every((file) => /\.(tscn|tres|gdshader)$/i.test(file))
+        ? "game_scene_coder"
+        : "game_script_coder";
     const workerState = resolveReadyGameRoleExecutors(
       repoRoot,
-      "game_script_coder",
+      roleInstance,
       explicitCustomConfigPath,
     );
     const workerRunId =
@@ -161,7 +205,7 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
     const patchGate = defaultBrainGatePort.evaluateRoleDispatchGate({
       projectId,
       role: "worker",
-      roleInstance: "game_script_coder",
+      roleInstance,
       action: "godot_author(patch)",
       roleEnabled: workerState.enabled,
       readyExecutorIds: workerState.readyExecutorIds,

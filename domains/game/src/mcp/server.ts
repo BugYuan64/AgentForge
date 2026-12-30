@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { resolvePlatformDataRoot } from "../../../../platform/config/dataRoot.js";
 import {
@@ -53,6 +54,17 @@ import { createVerifyAndExportHandlers } from "./handlers/verifyAndExportHandler
 import { GAME_TOOL_DEFINITIONS } from "./schemas.js";
 
 export type { GameServerOptions, GameToolOutcome };
+
+function roleResultNeedsInput(result: unknown): boolean {
+  if (Array.isArray(result)) return result.some(roleResultNeedsInput);
+  if (!result || typeof result !== "object") return false;
+  const { status, needsInput, results } = result as Record<string, unknown>;
+  return (
+    status === "needs_input" ||
+    Boolean(needsInput) ||
+    (Array.isArray(results) && results.some(roleResultNeedsInput))
+  );
+}
 
 export function createGameHandlers(options: GameServerOptions) {
   registerGameDomainExtensions();
@@ -109,24 +121,30 @@ export function createGameHandlers(options: GameServerOptions) {
       loadProvenance: () => (gameDir ? loadGameRoleProvenance(gameDir) : []),
     });
 
-  const enqueueAsyncGameRoleJob = (
-    role: string,
-    projectId: string,
-    executorId: string | undefined,
-    runner: () => Promise<unknown>,
-  ): GameToolOutcome => {
+  const enqueueAsyncGameRoleJob: GameHandlerContext["enqueueAsyncGameRoleJob"] = (
+    role,
+    projectId,
+    executorId,
+    runner,
+    workspaceRoot,
+  ) => {
     const queued = roleJobManager.createJob({
       projectId,
       domain: "game",
       role,
       executorId: executorId ?? "auto",
     });
-    const job = roleJobManager.startJob(queued, async () => {
+    const job = roleJobManager.startJob(queued, async (signal, updatePid, touchActivity) => {
       try {
-        const result = await runner();
-        return { outputMeta: { result } };
+        await yieldToEventLoop(undefined, { signal });
+        const result = await runner({ jobId: queued.jobId, signal, updatePid, touchActivity });
+        signal.throwIfAborted();
+        return {
+          status: roleResultNeedsInput(result) ? "needs_input" : "succeeded",
+          outputMeta: { result },
+        };
       } catch (err) {
-        const gameDir = projectRoots.get(projectId);
+        const gameDir = workspaceRoot ?? projectRoots.get(projectId);
         if (gameDir) {
           recordGameRoleProvenance(
             gameDir,
@@ -143,7 +161,7 @@ export function createGameHandlers(options: GameServerOptions) {
               roleEnabled: true,
               readyExecutorIds: [],
               usedPlatformRole: true,
-              outcome: "failed",
+              outcome: signal.aborted ? "cancelled" : "failed",
               runId: queued.jobId,
             }).provenance,
           );
@@ -188,6 +206,9 @@ export function createGameHandlers(options: GameServerOptions) {
 
   const effectiveProbeOptions = (): GodotProbeOptions => {
     if (options.probeOptions) return options.probeOptions;
+    if (!explicitCustomConfigPath && !fs.existsSync(rootConfigPath) && !fs.existsSync(configPath)) {
+      return {};
+    }
     const { config } = loadGameRegistry();
     const godotSlot = config.pools.gameTools?.find((t) => t.id === "godot");
     const templatesSlot = config.pools.gameTools?.find((t) => t.id === "godot-export-templates");

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { validateGodotScriptSource } from "../gameWorkspace.js";
 
 export interface GameSourceIssue {
@@ -17,6 +19,32 @@ export interface GameSourceValidationResult {
 
 const DEFAULT_MAX_SOURCE_BYTES = 256 * 1024;
 const VALID_SHADER_TYPES = new Set(["canvas_item", "spatial", "particles", "sky", "fog"]);
+const FENCE_LANGUAGES_BY_EXTENSION: Readonly<Record<string, readonly string[]>> = {
+  ".gd": ["gdscript", "gd"],
+  ".tscn": ["tscn"],
+  ".tres": ["tres"],
+  ".gdshader": ["gdshader", "glsl", "shader"],
+  ".glsl": ["glsl", "gdshader", "shader"],
+  ".shader": ["shader", "gdshader", "glsl"],
+  ".txt": ["text"],
+};
+const GAME_FENCE_LANGUAGES = new Set(["", ...Object.values(FENCE_LANGUAGES_BY_EXTENSION).flat()]);
+const SKIPPED_SCRIPT_DIRECTORIES = new Set([
+  ".godot",
+  ".vc-game",
+  "exports",
+  "reports",
+  "node_modules",
+]);
+const GODOT_STRING_ESCAPES: Readonly<Record<string, string>> = {
+  a: "\x07",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+};
 
 const BLOCKED_GDSCRIPT_PATTERNS: ReadonlyArray<{
   code: string;
@@ -45,31 +73,53 @@ const BLOCKED_GDSCRIPT_PATTERNS: ReadonlyArray<{
   },
 ];
 
-function stripGdscriptCommentsAndStrings(source: string): string {
+interface GdscriptLiteral {
+  value: string;
+  end: number;
+}
+
+function decodeGodotString(raw: string): string {
+  return raw.replace(
+    /\\(?:u([\da-fA-F]{4})|U([\da-fA-F]{6})|(\r?\n|[^\r\n]))/g,
+    (match: string, shortHex?: string, longHex?: string, escapedCharacter?: string) => {
+      const hex = shortHex ?? longHex;
+      if (hex !== undefined) {
+        const codePoint = Number.parseInt(hex, 16);
+        return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : match;
+      }
+      if (escapedCharacter === undefined) return match;
+      if (escapedCharacter.endsWith("\n")) return "";
+      return GODOT_STRING_ESCAPES[escapedCharacter] ?? escapedCharacter;
+    },
+  );
+}
+
+function stripGdscriptCommentsAndStrings(
+  source: string,
+  literals?: Map<number, GdscriptLiteral>,
+): string {
   let out = "";
   let i = 0;
   let quote: string | undefined;
-  let triple = false;
+  let quoteStart = 0;
   while (i < source.length) {
     const ch = source[i]!;
     const next3 = source.slice(i, i + 3);
     if (quote) {
       if (ch === "\\") {
-        out += "  ";
+        out += source.slice(i, i + 2).replace(/[^\r\n]/g, " ");
         i += 2;
         continue;
       }
-      if (triple && next3 === quote.repeat(3)) {
-        out += "   ";
+      if (source.startsWith(quote, i)) {
+        const end = i + quote.length;
+        literals?.set(quoteStart, {
+          value: decodeGodotString(source.slice(quoteStart + quote.length, i)),
+          end,
+        });
+        out += " ".repeat(quote.length);
         quote = undefined;
-        triple = false;
-        i += 3;
-        continue;
-      }
-      if (!triple && ch === quote) {
-        out += " ";
-        quote = undefined;
-        i += 1;
+        i = end;
         continue;
       }
       out += ch === "\n" ? "\n" : " ";
@@ -83,18 +133,12 @@ function stripGdscriptCommentsAndStrings(source: string): string {
       }
       continue;
     }
-    if (next3 === '"""' || next3 === "'''") {
-      quote = ch;
-      triple = true;
-      out += "   ";
-      i += 3;
-      continue;
-    }
     if (ch === '"' || ch === "'") {
-      quote = ch;
-      triple = false;
-      out += " ";
-      i += 1;
+      quote = next3 === ch.repeat(3) ? next3 : ch;
+      quoteStart = i;
+      // Keep one placeholder per literal so its position survives whitespace matching.
+      out += (literals ? '"' : " ") + " ".repeat(quote.length - 1);
+      i += quote.length;
       continue;
     }
     out += ch;
@@ -109,6 +153,211 @@ function lineOfIndex(source: string, index: number): number {
     if (source[i] === "\n") line += 1;
   }
   return line;
+}
+
+export function extractFencedGameCode(raw: string, targetPath: string): string {
+  const extension = path.extname(targetPath).toLowerCase();
+  const preferred = FENCE_LANGUAGES_BY_EXTENSION[extension] ?? [];
+  const fences = /^[\t ]*(\x60{3,})([^\r\n\x60]*)\r?\n([\s\S]*?)^[\t ]*\1\x60*[\t ]*(?=\r?$)/gm;
+  let matched: string | undefined;
+  let fallback: string | undefined;
+  for (const [, , label, content] of raw.matchAll(fences)) {
+    const language = label!.trim().toLowerCase();
+    if (!GAME_FENCE_LANGUAGES.has(language)) continue;
+    if (language && language === extension.slice(1)) return content!.trim();
+    if (preferred.includes(language)) matched ??= content!.trim();
+    fallback ??= content!.trim();
+  }
+  return matched ?? fallback ?? raw.trim();
+}
+
+function readOptionalGameFile(root: string, name: string): string {
+  const filename = path.join(root, name);
+  if (!fs.lstatSync(filename, { throwIfNoEntry: false })?.isFile()) return "";
+  return fs.readFileSync(filename, "utf8");
+}
+
+function readInputActions(projectRoot: string): Set<string> {
+  const actions = new Set<string>();
+  let inInput = false;
+  for (const line of readOptionalGameFile(projectRoot, "project.godot").split(/\r?\n/)) {
+    const section = /^\s*\[([^\]]+)\]\s*(?:;.*)?$/.exec(line);
+    if (section) {
+      inInput = section[1] === "input";
+    } else if (inInput) {
+      const key = /^\s*(?:"((?:[^"\\]|\\.)*)"|([^"=;#[\]]+?))\s*=/.exec(line);
+      if (key) actions.add(key[1] === undefined ? key[2]! : decodeGodotString(key[1]));
+    }
+  }
+  return actions;
+}
+
+function readAudioBuses(projectRoot: string): Set<string> {
+  const buses = new Set(["Master"]);
+  const workspaceSource = readOptionalGameFile(projectRoot, "workspace.json");
+  if (workspaceSource.trim()) {
+    try {
+      const workspace = JSON.parse(workspaceSource.replace(/^\uFEFF/, "")) as {
+        audioBuses?: unknown;
+      } | null;
+      if (Array.isArray(workspace?.audioBuses)) {
+        for (const name of workspace.audioBuses) {
+          if (typeof name === "string" && name.trim()) buses.add(name.trim());
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      // A malformed workspace file can still have a valid bus layout.
+    }
+  }
+  const layout = readOptionalGameFile(projectRoot, "default_bus_layout.tres");
+  for (const match of layout.matchAll(/^[\t ]*bus\/\d+\/name\s*=\s*&?"((?:[^"\\]|\\.)*)"/gm)) {
+    buses.add(decodeGodotString(match[1]!));
+  }
+  return buses;
+}
+
+function* walkGameScripts(directory: string): Generator<string> {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const filename = path.join(directory, entry.name);
+    const name = entry.name.toLowerCase();
+    if (entry.isDirectory() && !SKIPPED_SCRIPT_DIRECTORIES.has(name)) {
+      yield* walkGameScripts(filename);
+    } else if (entry.isFile() && name.endsWith(".gd")) {
+      yield filename;
+    }
+  }
+}
+
+function* literalCallArguments(
+  code: string,
+  literals: ReadonlyMap<number, GdscriptLiteral>,
+  start: number,
+  limit: number,
+): Generator<GdscriptLiteral> {
+  const literalStart = /\s*&?"/y;
+  let depth = 0;
+  for (let i = start; i < code.length; i++) {
+    const char = code[i]!;
+    if (depth === 0 && (char === "," || char === ")")) {
+      literalStart.lastIndex = start;
+      const literal = literalStart.test(code)
+        ? literals.get(literalStart.lastIndex - 1)
+        : undefined;
+      if (literal && literal.end <= i && !code.slice(literal.end, i).trim()) yield literal;
+      if (char === ")" || --limit === 0) return;
+      start = i + 1;
+    } else if ("([{".includes(char)) {
+      depth++;
+    } else if (")]}".includes(char)) {
+      depth--;
+    }
+  }
+}
+
+function isStubGameScript(code: string): boolean {
+  const declaration = /\s*(?:extends|class_name)[\t ]+[^;\r\n]+(?=\r?$)/my;
+  const functionStart = /\s*(?:static[\t ]+)?func[\t ]+\w+[\t ]*\(/y;
+  const passBody =
+    /[\t ]*(?:->[\t ]*[^;\r\n:]+)?[\t ]*:[\t ]*(?:\r?\n\s+)?pass[\t ]*;?[\t ]*(?=\r?$)/my;
+  let start = 0;
+  while (start < code.length) {
+    declaration.lastIndex = start;
+    if (declaration.test(code)) {
+      start = declaration.lastIndex;
+      continue;
+    }
+    functionStart.lastIndex = start;
+    if (!functionStart.test(code)) return !code.slice(start).trim();
+
+    let depth = 1;
+    let end = functionStart.lastIndex;
+    for (; end < code.length && depth > 0; end++) {
+      if (code[end] === "(") depth++;
+      if (code[end] === ")") depth--;
+    }
+    passBody.lastIndex = end;
+    if (depth > 0 || !passBody.test(code)) return false;
+    start = passBody.lastIndex;
+  }
+  return true;
+}
+
+export function validateCrossFileGameReferences(
+  projectRoot: string,
+  options?: { strictInputMap?: boolean },
+): GameSourceIssue[] {
+  const issues: GameSourceIssue[] = [];
+  const scripts = path.join(projectRoot, "scripts");
+  if (!fs.lstatSync(scripts, { throwIfNoEntry: false })?.isDirectory()) return issues;
+
+  const actions = readInputActions(projectRoot);
+  const buses = readAudioBuses(projectRoot);
+  for (const filename of walkGameScripts(scripts)) {
+    const relativePath = path.relative(projectRoot, filename).split(path.sep).join("/");
+    const source = fs.readFileSync(filename, "utf8");
+    const literals = new Map<number, GdscriptLiteral>();
+    const code = stripGdscriptCommentsAndStrings(source, literals);
+    const undeclaredBus = (bus: string, index: number) => {
+      if (!buses.has(bus)) {
+        issues.push({
+          code: "GDSCRIPT_UNDECLARED_AUDIO_BUS",
+          severity: "warning",
+          relativePath,
+          line: lineOfIndex(source, index),
+          message: `Audio bus '${bus}' is not declared in the workspace or bus layout.`,
+        });
+      }
+    };
+
+    const calls =
+      /(?<!\.)\b(?:Input\s*\.\s*(is_action_pressed|is_action_just_pressed|is_action_just_released|get_action_strength|get_axis|get_vector)|AudioServer\s*\.\s*get_bus_index)\s*\(/g;
+    for (const match of code.matchAll(calls)) {
+      const method = match[1];
+      const limit = method === "get_vector" ? 4 : method === "get_axis" ? 2 : 1;
+      for (const { value } of literalCallArguments(
+        code,
+        literals,
+        match.index + match[0].length,
+        limit,
+      )) {
+        if (method === undefined) {
+          undeclaredBus(value, match.index);
+        } else if (!value.startsWith("ui_") && !actions.has(value)) {
+          issues.push({
+            code: "GDSCRIPT_UNDECLARED_INPUT_ACTION",
+            severity: options?.strictInputMap ? "error" : "warning",
+            relativePath,
+            line: lineOfIndex(source, match.index),
+            message: `Input action '${value}' is not declared in project.godot.`,
+          });
+        }
+      }
+    }
+    for (const match of code.matchAll(/\.\s*bus\s*=\s*&?"/g)) {
+      const literal = literals.get(match.index + match[0].length - 1);
+      if (literal && /^[\t ]*(?:[;\r\n]|$)/.test(code.slice(literal.end))) {
+        undeclaredBus(literal.value, match.index);
+      }
+    }
+
+    const lowerPath = relativePath.toLowerCase();
+    if (
+      lowerPath !== "scripts/main.gd" &&
+      !/\/(?:test|tests)\//.test(lowerPath) &&
+      isStubGameScript(code)
+    ) {
+      issues.push({
+        code: "GDSCRIPT_STUB_ONLY",
+        severity: "warning",
+        relativePath,
+        line: 1,
+        message: "Gameplay script contains only stub declarations or pass statements.",
+      });
+    }
+  }
+  return issues;
 }
 
 function makeResult(issues: GameSourceIssue[]): GameSourceValidationResult {
