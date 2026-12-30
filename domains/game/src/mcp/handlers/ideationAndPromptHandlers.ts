@@ -22,6 +22,7 @@ import {
   defaultBrainGatePort,
   defaultDirectorRolePort,
 } from "../../../../../platform/roles/index.js";
+import { buildGameCatalogInventory } from "../../gamePresets.js";
 import { analyzeGameProjectDirection } from "../../shared/gameAdvisories.js";
 import {
   compileGameDesignManifest,
@@ -226,6 +227,12 @@ export function createIdeationAndPromptHandlers(
         if (fs.statSync(catalogPath, { throwIfNoEntry: false })?.isFile()) {
           contextFiles["catalog-inventory.json"] = { kind: "copy", sourcePath: catalogPath };
         }
+      }
+      if (!contextFiles["catalog-inventory.json"]) {
+        contextFiles["catalog-inventory.json"] = {
+          kind: "inline",
+          content: `${JSON.stringify(buildGameCatalogInventory(repoRoot), null, 2)}\n`,
+        };
       }
       const resolvedAnswers = z
         .record(z.string(), z.string())

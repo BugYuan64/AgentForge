@@ -437,6 +437,10 @@ export const AssetPackCategorySchema = z.enum([
   "manim",
   "workflows",
   "methodology-packs",
+  "rigs",
+  "systems",
+  "ui",
+  "test-harnesses",
 ]);
 export type AssetPackCategory = z.infer<typeof AssetPackCategorySchema>;
 

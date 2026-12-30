@@ -1171,6 +1171,34 @@
       "notes": "Built-in 3D models, PBR materials, HDRIs, and Blender rigs owned by domains/modeling."
     },
     {
+      "id": "builtin-game-presets",
+      "name": "Built-in Godot 4 Game Presets (Rigs, Systems, UI, Shaders, Test Harnesses)",
+      "adapterId": "asset_pack_fs",
+      "enabled": true,
+      "tags": [
+        "category:asset_pack",
+        "domain:game",
+        "transport:fs_pack"
+      ],
+      "binding": {
+        "kind": "fs_pack",
+        "rootPath": "domains/game/presets",
+        "source": "builtin_presets"
+      },
+      "config": {
+        "categories": [
+          "rigs",
+          "systems",
+          "ui",
+          "shaders",
+          "test-harnesses"
+        ],
+        "priority": 100,
+        "licenseNote": "MIT (see per-category catalog.json and LICENSE)"
+      },
+      "notes": "Style-neutral Godot 4.x GDScript, TSCN, and shader building blocks owned by domains/game."
+    },
+    {
       "id": "builtin-production-presets",
       "name": "Built-in Production Presets (Media Categories)",
       "adapterId": "asset_pack_fs",
@@ -1713,6 +1741,22 @@
         "description": "Route VideoCreator video-diffusion shots through enabled videoProviders such as kling-cli or comfyui-video-mcp. Plan keyframes, review drafts, import verified clips and animate a still plate when video generation is unavailable."
       },
       {
+        "id": "game-audio-feel-and-juice",
+        "name": "game-audio-feel-and-juice",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/domain/game-audio-feel-and-juice/SKILL.md",
+        "tags": [
+          "game",
+          "audio",
+          "feel",
+          "juice",
+          "domain",
+          "workflow"
+        ],
+        "description": "Tune input response and event-driven audio, motion, and visual feedback for the game's specified feel and accessibility needs."
+      },
+      {
         "id": "game-director-workflow",
         "name": "game-director-workflow",
         "enabled": true,
@@ -1767,6 +1811,38 @@
           "workflow"
         ],
         "description": "Plan Godot 4.x games in GDScript, import immutable GLB assets, and verify logic, rendering, and optional exports."
+      },
+      {
+        "id": "game-headless-testing-and-capture",
+        "name": "game-headless-testing-and-capture",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/domain/game-headless-testing-and-capture/SKILL.md",
+        "tags": [
+          "game",
+          "headless",
+          "testing",
+          "capture",
+          "domain",
+          "workflow"
+        ],
+        "description": "Verify Godot import, parsing, and gameplay logic, then collect reproducible graphical evidence for state changes and hitboxes."
+      },
+      {
+        "id": "game-release-packaging",
+        "name": "game-release-packaging",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/domain/game-release-packaging/SKILL.md",
+        "tags": [
+          "game",
+          "release",
+          "packaging",
+          "export",
+          "domain",
+          "workflow"
+        ],
+        "description": "Configure and verify Godot release, debug, and resource-pack exports for the requested platform and build."
       },
       {
         "id": "game-scene-shader",
@@ -2228,6 +2304,21 @@
         "description": "Direct traditional East Asian craft macro shots for video_diffusion. 用宣纸、瓷、绣、漆、木刻和剪纸的受力细节组织微距转场、首尾帧交接、同步拟音与书法后合成。"
       },
       {
+        "id": "style-handdrawn-2d-storybook",
+        "name": "style-handdrawn-2d-storybook",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/styles/style-handdrawn-2d-storybook/SKILL.md",
+        "tags": [
+          "style",
+          "handdrawn",
+          "2d",
+          "storybook",
+          "game"
+        ],
+        "description": "Craft hand-drawn 2D storybook scenes with readable ink and wash, expressive poses, and clear interactive cues."
+      },
+      {
         "id": "style-hard-surface-industrial-pbr",
         "name": "style-hard-surface-industrial-pbr",
         "enabled": true,
@@ -2242,6 +2333,21 @@
           "modeling"
         ],
         "description": "Present precision industrial 3D hardware with physically plausible metallic/anodized PBR shaders, clean edge-bevel highlights, and calibrated darkroom studio sweeps."
+      },
+      {
+        "id": "style-isometric-tactile-grid",
+        "name": "style-isometric-tactile-grid",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/styles/style-isometric-tactile-grid/SKILL.md",
+        "tags": [
+          "style",
+          "isometric",
+          "tactile",
+          "grid",
+          "game"
+        ],
+        "description": "Craft tactile isometric grid play with legible cells, grounded pieces, and clear placement feedback."
       },
       {
         "id": "style-lowpoly-tactile-3d",
@@ -2330,6 +2436,21 @@
           "modeling"
         ],
         "description": "Use matte clay or plaster studio lighting to reveal silhouette, bevels, and surface defects."
+      },
+      {
+        "id": "style-stylized-3d-cel",
+        "name": "style-stylized-3d-cel",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/styles/style-stylized-3d-cel/SKILL.md",
+        "tags": [
+          "style",
+          "stylized",
+          "3d",
+          "cel",
+          "game"
+        ],
+        "description": "Craft stylized 3D cel shading with controlled light bands, stable contours, and readable play-space depth."
       },
       {
         "id": "tech-explainer",

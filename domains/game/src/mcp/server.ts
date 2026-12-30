@@ -371,6 +371,24 @@ export function createGameMcpServer(options: GameServerOptions) {
       ],
     }),
   );
+  server.registerResource(
+    "game-presets",
+    "videocreator://game-presets",
+    { mimeType: "application/json" },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify(
+            (await ctx.handlers.game_skills!({ action: "list_presets" })).data,
+            null,
+            2,
+          ),
+        },
+      ],
+    }),
+  );
 
   const originalClose = server.close.bind(server);
   server.close = async () => {

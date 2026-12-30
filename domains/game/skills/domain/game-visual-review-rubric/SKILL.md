@@ -9,30 +9,27 @@ loadPolicy: auto_on_domain_task
 
 # Game Visual Review Rubric
 
-When no domain style skill is staged, evaluate art direction, palette, and UI presentation strictly against the user's concrete prompt and `game-design-manifest.json` with zero assumed preset style.
+Evaluate the current playable slice against the user's prompt and `context/game-design-manifest.json`. Give explicit user directives precedence over any opted-in style skill. Read `context/game-review-context.json` for capture coverage, machine checks, and prior-round findings.
 
 ## Evidence
 
-- Inspect live graphical captures from the current build across staged gameplay states. Sample normal play, high action density, relevant HUD state changes, and win, fail, or retry screens when in scope.
-- Read headless import, parse, and logic results alongside the captures. Use headless results as machine evidence and real graphical captures for visual findings.
-- Check figure-ground readability at the intended viewport. Verify that player, interactables, hazards, and effects have distinct silhouettes and remain recognizable at peak action.
-- Check HUD safe zones, text, priority, and visibility over bright and busy backgrounds. Inspect a staged hitbox overlay or paired capture when needed to establish alignment between visible attack, obstacle, or actor edges and collision or damage feedback.
-- Cite the capture, gameplay state, and target ID for each defect. Request a specific recapture or adjustment for failures in legibility, hitbox alignment, or feedback timing.
+- Inspect live gameplay captures for normal play, peak action, relevant HUD changes and win, fail, or retry screens in scope. Inspect the native captures for fine detail and use the contact sheet to compare states.
+- Pair clean and `debugCollisions` captures of the same interaction and timing when judging collision and damage bounds. Cite the capture, state, and target ID for each defect, and specify the fix or recapture that would verify it.
+- Report headless import, parse, and logic results as machine evidence. Inspect `game_qc` for unhealthy pixels, possibly frozen captures, and cross-file InputMap or audio-bus issues. Apply the role-core machine QC conflict rule.
+- If the graphical session is unavailable or captures are missing, return `needs_brain_visual_review` with a blocking `graphics_unavailable` issue. Request real graphical evidence for the missing states before approval.
 
-## Unavailable graphics
+## Scorecard and approval
 
-If the graphical session is unavailable or live gameplay captures are missing, return `needs_brain_visual_review` with a blocking issue in category `graphics_unavailable`. Request captures from a real Godot graphical session and report any headless failures separately. In this case, graphical review remains unavailable and approval is forbidden.
+- Score all five `gameScorecard` axes from 0 to 10 using the [scorecard and redlines](references/game-five-axis-scorecard-and-redlines.md).
+  - `figureGroundReadability` covers separation of terrain, actors, interactables, hazards, and effects.
+  - `hudSafeZones` covers legibility, viewport margins, and clear play focus.
+  - `hitboxAlignment` covers visible bounds, damage timing, and collision feedback.
+  - `stateClarity` covers actionable feedback and transitions through play and end states.
+  - `visualCohesion` covers consistency with the prompt and manifest across scenes, lighting, and effects.
+- Set `domainAssessment.hitboxBasis` to `hitbox_overlay` when the capture context records an overlay, or `visual_only` otherwise. A visual-only `hitboxAlignment` score is capped at 7.
+- Require every axis to reach 6/10 for approval. Failed Game QC or headless verification and unresolved prior findings above suggestion severity block approval.
 
-With sufficient visual evidence, apply the role-core machine QC conflict rule and report concrete visual defects in the staged JSON schema.
+## Review rounds
 
-- Record which gameplay states the captures cover so any unverified state is visible in the handoff.
-
-## Structured Scorecard (`gameScorecard`, 0–10 per axis)
-Inspect `context/game-design-manifest.json` and `context/game-review-context.json` alongside every real graphical capture and score all five `gameScorecard` axes from 0 to 10:
-- `figureGroundReadability`: instant separation between background, terrain, player, interactables, and hazards.
-- `hudSafeZones`: legible HUD contrast, safe viewport margins, and zero collision with play focus.
-- `hitboxAlignment`: visible actor/hazard silhouettes align faithfully with collision/damage bounds.
-- `stateClarity`: clear visual feedback across normal play, action spikes, damage, win, fail, and retry screens.
-- `visualCohesion`: unified art direction, lighting, and shader consistency faithful to the user prompt and manifest.
-
-Never return `verdict: "approve"` if any `gameScorecard` axis is below 6.
+- Include a `findingResolutions` entry keyed by `findingId` for each staged `openFindings` entry, in automated review and manual `submit_review` alike. Use `resolved` with a current `evidenceRef`, `waived` with a specific `note`, or `still_open` when evidence remains insufficient.
+- Record the tested and missing states, any new issues, and the capture that demonstrates each fix. Recheck states affected by the fix at their supported viewport sizes.

@@ -2,6 +2,7 @@ export * from "./drivers/index.js";
 export * from "./engineRegistry.js";
 export * from "./extensions.js";
 export * from "./gameAdapter.js";
+export * from "./gamePresets.js";
 export * from "./gameProviders.js";
 export {
   GodotWorkspaceDriver,

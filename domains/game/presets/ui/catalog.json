@@ -1,0 +1,59 @@
+{
+  "assets": [
+    {
+      "id": "safe_zone_hud",
+      "name": "Safe-zone HUD controller",
+      "relativePath": "safe_zone_hud.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Updates the companion scene's score, health, state, and prompt labels and emits pause, resume, and retry requests. Attach this script to the scene's CanvasLayer root.",
+      "useCases": [
+        "HUD binding",
+        "Pause and retry controls"
+      ],
+      "tagsZh": [
+        "界面绑定",
+        "安全区",
+        "暂停"
+      ],
+      "installTarget": "scripts/ui/safe_zone_hud.gd",
+      "sha256": "1b3a959adcd561ab95c0c0f95049e592d0fe2fb7435f779277d33d6451bb2367"
+    },
+    {
+      "id": "safe_zone_hud_scene",
+      "name": "Safe-zone HUD scene",
+      "relativePath": "safe_zone_hud.tscn",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Standalone CanvasLayer layout with 5% viewport margins, status labels, a prompt region, and a pause/retry overlay. For live controls, attach res://scripts/ui/safe_zone_hud.gd to the SafeZoneHud root.",
+      "useCases": [
+        "Safe-zone layout",
+        "HUD and overlay assembly"
+      ],
+      "tagsZh": [
+        "界面布局",
+        "安全区",
+        "重试"
+      ],
+      "installTarget": "scenes/ui/safe_zone_hud.tscn",
+      "sha256": "6dc461cdfe45a7121fb8d839e33bb64cdda14ae8fbda37108fbb234c83a3bc7f"
+    },
+    {
+      "id": "hitbox_debug_overlay",
+      "name": "2D collision bounds overlay",
+      "relativePath": "hitbox_debug_overlay.gd",
+      "license": "MIT",
+      "dimension": "2d",
+      "summary": "Draws the local bounds of enabled CollisionShape2D nodes in their world transforms when toggled on.",
+      "useCases": [
+        "Collision debugging",
+        "Visual QA"
+      ],
+      "tagsZh": [
+        "碰撞框",
+        "调试覆盖层"
+      ],
+      "sha256": "c5154d78c7719392ea1bf07f8e1cf02c1d6c30ce02f2c0ccd3bb45201183c565"
+    }
+  ]
+}

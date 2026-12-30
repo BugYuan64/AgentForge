@@ -1,0 +1,39 @@
+{
+  "assets": [
+    {
+      "id": "slice_test_base",
+      "name": "Slice test base",
+      "relativePath": "slice_test_base.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "SceneTree test base with assertions, physics frame waits, input simulation, and a process exit code.",
+      "useCases": [
+        "Headless gameplay tests",
+        "Input and physics checks"
+      ],
+      "tagsZh": [
+        "切片测试",
+        "断言",
+        "物理帧"
+      ],
+      "sha256": "40f6c22693e6a7ac33e8e1765bfc3c95819357d1fbd717aad4dee848c7079790"
+    },
+    {
+      "id": "state_capture_hook_template",
+      "name": "State capture hook template",
+      "relativePath": "state_capture_hook_template.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Implements _vc_enter_state and emits the requested state for a game-specific capture fixture.",
+      "useCases": [
+        "Visual capture fixtures",
+        "State-driven QA"
+      ],
+      "tagsZh": [
+        "状态截图",
+        "捕获钩子"
+      ],
+      "sha256": "edd1a3ae9f6bb4950814d057d96eca28a83b2353a4018525a436302efa795b73"
+    }
+  ]
+}

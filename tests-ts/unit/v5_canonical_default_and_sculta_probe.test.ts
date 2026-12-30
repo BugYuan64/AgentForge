@@ -20,7 +20,7 @@ describe("Canonical v5 resource registry", () => {
     expect(sourceSchemaVersion).toBe(5);
     expect(configPath).toBe(path.join(repoRoot, canonicalConfigPath));
     const entries = Array.isArray(unified.skills) ? undefined : unified.skills?.entries;
-    expect(entries).toHaveLength(65);
+    expect(entries).toHaveLength(71);
 
     const sculta = unified.resources.find((resource) => resource.id === "sculta-mcp");
     expect(sculta?.config.probeArgs).toEqual(["--version"]);
@@ -59,7 +59,7 @@ describe("Canonical v5 resource registry", () => {
         path.relative(repoRoot, path.join(entry.parentPath, entry.name)).replaceAll(path.sep, "/"),
       );
 
-    expect(canonicalSkills).toHaveLength(65);
+    expect(canonicalSkills).toHaveLength(71);
     expect(canonicalSkills.map((skill) => skill.path).sort()).toEqual(skillPaths.sort());
   });
 

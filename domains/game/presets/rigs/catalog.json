@@ -1,0 +1,73 @@
+{
+  "assets": [
+    {
+      "id": "topdown_controller_2d",
+      "name": "Top-down 2D controller",
+      "relativePath": "topdown_controller_2d.gd",
+      "license": "MIT",
+      "dimension": "2d",
+      "summary": "CharacterBody2D movement with acceleration, friction, and optional dash. Uses move_left/right/up/down and action_dash with built-in UI action fallbacks.",
+      "useCases": [
+        "Top-down movement",
+        "Dash tuning"
+      ],
+      "tagsZh": [
+        "俯视移动",
+        "冲刺"
+      ],
+      "sha256": "f5991dd40a8777cc37e9a833ba6e5593bdb2898b3894064d904a174d3fc1d14b"
+    },
+    {
+      "id": "platformer_controller_2d",
+      "name": "2D platformer controller",
+      "relativePath": "platformer_controller_2d.gd",
+      "license": "MIT",
+      "dimension": "2d",
+      "summary": "CharacterBody2D movement with gravity, coyote time, buffered jumps, and variable jump height. Uses move_left/right and action_jump with UI fallbacks.",
+      "useCases": [
+        "Platformer movement",
+        "Jump tuning"
+      ],
+      "tagsZh": [
+        "平台跳跃",
+        "跳跃缓冲"
+      ],
+      "sha256": "13c2e053dd9336250d747721733d637abaa9e8222c68b9addc7cb0a40b5a8f02"
+    },
+    {
+      "id": "character_controller_3d",
+      "name": "3D character controller",
+      "relativePath": "character_controller_3d.gd",
+      "license": "MIT",
+      "dimension": "3d",
+      "summary": "CharacterBody3D movement relative to an assigned or active camera, with gravity and coyote-time jumping. Uses movement and jump actions with UI fallbacks.",
+      "useCases": [
+        "Third-person movement",
+        "Camera-relative controls"
+      ],
+      "tagsZh": [
+        "三维控制器",
+        "相机相对移动"
+      ],
+      "sha256": "2b7a698028d93477f4eac3ac67090531455d82463de8a7ac3d2fec77a1e39cc0"
+    },
+    {
+      "id": "camera_feel_rig",
+      "name": "Camera feedback rig",
+      "relativePath": "camera_feel_rig.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Bounded Camera2D or Camera3D shake with reduced motion and temporary hitstop with time-scale restoration. Use one hitstop owner per scene.",
+      "useCases": [
+        "Impact feedback",
+        "Reduced-motion support"
+      ],
+      "tagsZh": [
+        "相机震动",
+        "顿帧",
+        "减少动态效果"
+      ],
+      "sha256": "de31dd48a8d4d992142216e62b2b7d36546934c456ad54a453d18bdd5f181946"
+    }
+  ]
+}

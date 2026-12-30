@@ -1,0 +1,73 @@
+{
+  "assets": [
+    {
+      "id": "event_bus",
+      "name": "Gameplay event bus",
+      "relativePath": "event_bus.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Typed signals for gameplay state, score, health, damage, outcomes, reset, and sound cues.",
+      "useCases": [
+        "Scene-local messaging",
+        "Autoload event bus"
+      ],
+      "tagsZh": [
+        "事件总线",
+        "信号"
+      ],
+      "sha256": "6c034e70e698a8fb10e3c15f260e3a3e46cbc96d8b0a9e4b56072268f8788170"
+    },
+    {
+      "id": "game_state_machine",
+      "name": "Game state machine",
+      "relativePath": "game_state_machine.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Deterministic BOOT, PLAY, PAUSE, WIN, FAIL, and RETRY transitions with synchronous reset notifications.",
+      "useCases": [
+        "Game loop coordination",
+        "Pause and retry flow"
+      ],
+      "tagsZh": [
+        "状态机",
+        "暂停",
+        "重试"
+      ],
+      "sha256": "1002f26fb1f38df7826524b4e49f730701df86875d7e6629c009b735737b5b50"
+    },
+    {
+      "id": "audio_manager",
+      "name": "Bus-aware audio manager",
+      "relativePath": "audio_manager.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Background music player and pooled sound effect voices routed to BGM, SFX, or UI with fallback to Master.",
+      "useCases": [
+        "Audio playback",
+        "Mixer routing"
+      ],
+      "tagsZh": [
+        "音频管理",
+        "音频总线"
+      ],
+      "sha256": "3ca7b337b80dd67aca59aaf8cf1c34916b7f8025f96dd44d63ea0f6247dda1f8"
+    },
+    {
+      "id": "procedural_sfx",
+      "name": "Procedural sound effects",
+      "relativePath": "procedural_sfx.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "summary": "Synthesizes click, jump, hit, score, win, and fail cues with AudioStreamGenerator using frequency sweeps and optional noise.",
+      "useCases": [
+        "Audio feedback for prototypes",
+        "Generated interface sounds"
+      ],
+      "tagsZh": [
+        "程序化音效",
+        "交互反馈"
+      ],
+      "sha256": "138f4ae59652d19d3bfc97f432ca063d85e5b6c55c623891f59e5a9461d2e893"
+    }
+  ]
+}

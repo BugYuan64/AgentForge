@@ -16,6 +16,7 @@ import { resolveGamePath, validateGodotWorkspace } from "../gameWorkspace.js";
 import "../roleProfiles.js";
 import { godotToolDriver } from "../drivers/godotDriver.js";
 import { type GodotProbeOptions, probeGodotEnvironment } from "../gameAdapter.js";
+import { buildGameCatalogInventory } from "../gamePresets.js";
 import { runGameHeadlessCheck } from "./gameService.js";
 import { extractFencedGameCode, validateGamePatchFiles } from "./gdscriptSandbox.js";
 
@@ -134,6 +135,7 @@ function isRegularNonSymlinkFile(filePath: string): boolean {
 export function buildGameWorkerContextFiles(
   projectRoot: string,
   task: Pick<GameWorkerTaskSpec, "contextFiles">,
+  repoRoot?: string,
 ): Record<string, RoleContextFileValue> {
   const files: Record<string, RoleContextFileValue> = {};
   const maybeCopy = (relSource: string, contextKey: string) => {
@@ -145,6 +147,12 @@ export function buildGameWorkerContextFiles(
   maybeCopy("prompts/game-design-manifest.json", "game-design-manifest.json");
   maybeCopy("prompts/refined-spec.json", "refined-spec.json");
   maybeCopy("prompts/catalog-inventory.json", "catalog-inventory.json");
+  if (!files["catalog-inventory.json"] && repoRoot) {
+    files["catalog-inventory.json"] = {
+      kind: "inline",
+      content: `${JSON.stringify(buildGameCatalogInventory(repoRoot), null, 2)}\n`,
+    };
+  }
   maybeCopy("workspace.json", "workspace.json");
   maybeCopy("project.godot", "project.godot");
 
@@ -372,7 +380,7 @@ export async function dispatchGameWorkerBatch(input: {
           normalizedPaths,
           manifestSummary: input.manifestSummary,
         }),
-        contextFiles: buildGameWorkerContextFiles(input.projectRoot, task),
+        contextFiles: buildGameWorkerContextFiles(input.projectRoot, task, input.repoRoot),
         ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
         ...((task.resumeFromWorkDir ?? input.resumeFromWorkDir)
           ? { resumeFromWorkDir: task.resumeFromWorkDir ?? input.resumeFromWorkDir }

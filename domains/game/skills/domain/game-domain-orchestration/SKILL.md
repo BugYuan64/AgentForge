@@ -11,19 +11,26 @@ loadPolicy: auto_on_domain_task
 
 The Game domain owns Godot 4.x / GDScript playable vertical slices, scene architecture, cross-domain asset ingestion (`agentforge.handoff.v1`), deterministic headless verification, graphical capture, and release export packaging.
 
-## Domain positioning (style-neutral default · prompt-driven execution)
+## Prompt and scope
 
-- **Style-neutral default**: without a loaded style skill, impose zero preset art direction (no forced pixel/arcade, low-poly, or dark neon look); keep engineering focused on core loop mechanics, responsive controls, collision invariants, HUD safe zones, and export readiness.
-- **Concrete prompt end-to-end execution**: when the user supplies concrete prompt content (genre, mechanics, visual aesthetic, camera, controls, audio, or constraints), carry it verbatim through the full Game pipeline (`game_ideation`/`direct_refine` → `game_prompt` → `godot_scaffold`/`godot_import_asset`/`godot_author` → `godot_verify` → `godot_export`) without imposing any unrequested style.
-- **On-demand styles**: load `domains/game/skills/styles/*` strictly on demand when explicitly requested or matched by the job brief; explicit user prompt directives always take precedence over any style skill.
+- Carry the user's genre, controls, mechanics, camera, audio, and visual constraints into `game-design-manifest.json` and through acceptance. Style is prompt-driven by default. Load a style skill only by explicit request or brief match, and give the user's directives precedence.
+- The Brain probes Godot through `game_env`, manages proposal selection and imports through `godot_import_asset`, and gates delivery. Pass the user's absolute `projectDir` to `godot_scaffold` and keep game outputs inside that directory.
+- The Director uses `game_ideation(dispatch_director)` for 3–4 playable slice proposals and `game_prompt` for the selected or directly refined manifest. Define the playable loop, acceptance evidence and module ownership using the [vertical slice feasibility matrix](../game-director-workflow/references/vertical-slice-feasibility-matrix.md).
 
-## Four-role orchestration
+## Worker stages
 
-1. **Brain (`role-brain-core`)**: verifies Godot availability via `game_env`, initializes workspace in `projectDir` (`godot_scaffold`), manages proposal approval and asset imports (`godot_import_asset`), and gates `godot_export`.
-2. **Director (`role-director-core` + `game-director-workflow`)**: runs `game_ideation(dispatch_director)` to produce 3–4 playable slice proposals, then compiles `game-design-manifest.json` via `game_prompt`.
-3. **Worker (`role-worker-core` + `game-godot-4` / `game-gdscript-logic` / `game-scene-shader`)**: authors scenes and GDScript modules (`game_script_coder` / `game_scene_coder`) via `godot_author` and resolves headless lint/parse/logic findings.
-4. **Visual Reviewer (`role-visual-reviewer-core` + `game-visual-review-rubric`)**: inspects real graphical gameplay captures via `godot_verify(visual_review)` while keeping headless verification strictly separate from graphical acceptance (`unavailable` never counts as `passed`).
+1. Assign a single `worker:game_world_architect` in Stage 1 to own InputMap, collision layers, autoload wiring, `default_bus_layout.tres`, `event_bus.gd`, and `game_state_machine.gd`. Apply `project.godot` settings through the workspace patch and integrate the shared resources before dependent authoring.
+2. Parallelize `worker:game_script_coder` and `worker:game_scene_coder` after the foundation. Give each path one writer and stage declared imports before use. See [GDScript pitfalls](../game-gdscript-logic/references/godot-4-pitfalls-and-patterns.md) and [HUD and hitbox craft](../game-scene-shader/references/hud-safe-zones-and-hitbox-craft.md).
+3. Use `godot_author(action="author_batch")` with its default smoke repair enabled. When Godot is available, validation overlays staged files on a lightweight copy of the workspace config, scenes, scripts, and assets. It runs `--check-only` for staged scripts and headless `--import` plus boot for foundation and scene/resource/shader outputs. The overlay omits caches and large files. Apply validated outputs against the current revision and recheck the full integrated workspace.
+4. If a decision blocks a worker, keep partial drafts in `output/` and emit `output/needs-input.json` with stable question IDs. On `needs_input`, collect answers, pass the returned `resumeWorkDir` as `resumeFromWorkDir`, and supply `resolvedAnswers` keyed by question ID. Revalidate restored drafts before applying.
 
-## Subscribed resource categories
+## Acceptance and delivery
 
-- `category:game_tool`, `category:asset_pack` (plus shared Layer-1 `executors` pool).
+- Record workspace lint and headless import, parse, and logic checks. Use [headless testing and capture](../game-headless-testing-and-capture/SKILL.md) to stage interactive `capture_sheet` states, run `game_qc` for pixel health and cross-file references, and record timed evidence with `record_movie` when needed.
+- The Visual Reviewer runs `godot_verify(check="visual_review")` against real captures and the staged manifest. Follow the [game visual review rubric](../game-visual-review-rubric/SKILL.md) for score floors, hitbox evidence, and prior finding closure. Keep unavailable graphics recorded as `unavailable`.
+- Reuse [audio and game feel](../game-audio-feel-and-juice/SKILL.md) for feedback work. For requested exports, follow [release packaging](../game-release-packaging/SKILL.md) for templates, the approved slice receipt, and package verification.
+
+## Resources and neutral presets
+
+- Game subscribes to `category:game_tool` and `category:asset_pack` alongside shared Layer-1 `executors`.
+- The `builtin-game-presets` catalog covers neutral `rigs`, `systems`, `ui`, `shaders`, and `test-harnesses`. The `game_skills` contract uses `list_presets` to browse and `read_preset` with `category` and `presetId` to inspect an item. Use these actions when the server supports them and the pack is available. Check license, file readiness, and workspace integration before adopting a preset.

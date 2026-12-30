@@ -36,6 +36,13 @@ import {
 import { matchDomainStyleSkills } from "../../../../../platform/skills/resolver.js";
 import { defaultGodotTemplatesDir } from "../../drivers/godotDriver.js";
 import { probeGodotEnvironment } from "../../gameAdapter.js";
+import {
+  findGamePreset,
+  type GamePresetCategory,
+  inspectGamePresetReadiness,
+  listGamePresets,
+  matchesGamePresetQuery,
+} from "../../gamePresets.js";
 import { probeGodotGraphicsAsync } from "../../shared/gameService.js";
 import type { GameHandlerContext, GameHandlerFn } from "./context.js";
 
@@ -329,6 +336,49 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
             skillId,
             typeof args.subPath === "string" ? args.subPath : undefined,
           ),
+        };
+      }
+      if (action === "list_presets") {
+        const category =
+          typeof args.category === "string"
+            ? (z
+                .enum(["rigs", "systems", "ui", "shaders", "test-harnesses"])
+                .parse(args.category) as GamePresetCategory)
+            : undefined;
+        const query = typeof args.query === "string" ? args.query : "";
+        const presets = listGamePresets(repoRoot, category)
+          .filter((item) => (!query.trim() ? true : matchesGamePresetQuery(item, query)))
+          .map((item) => ({
+            ...item,
+            readiness: inspectGamePresetReadiness(repoRoot, item.category, item),
+          }));
+        return {
+          data: {
+            category: category ?? "all",
+            total: presets.length,
+            presets,
+          },
+        };
+      }
+      if (action === "read_preset") {
+        const category = z
+          .enum(["rigs", "systems", "ui", "shaders", "test-harnesses"])
+          .parse(args.category) as GamePresetCategory;
+        const presetId = String(args.presetId ?? "");
+        if (!presetId) throw new Error("read_preset requires 'presetId'");
+        const preset = findGamePreset(repoRoot, category, presetId);
+        const readiness = inspectGamePresetReadiness(repoRoot, category, preset, {
+          verifyChecksum: true,
+        });
+        if (!readiness.ready || !readiness.primaryPath) {
+          throw new Error(readiness.reason ?? `Preset '${presetId}' is not ready`);
+        }
+        return {
+          data: {
+            preset,
+            readiness,
+            content: fs.readFileSync(readiness.primaryPath, "utf8"),
+          },
         };
       }
       throw new Error(`Unknown game_skills action '${action}'`);
