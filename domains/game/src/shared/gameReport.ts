@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
+  classifyReviewOutcome,
+  ReviewOutcomeClassSchema,
+} from "../../../../platform/contracts/expertSlots.js";
+import {
   PlatformGameScorecardSchema,
   type RoleProvenanceEntry,
   RoleProvenanceEntrySchema,
@@ -9,7 +13,10 @@ import {
   RoleProvenanceSummarySchema,
 } from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
-import { atomicWritePlatformFile } from "../../../../platform/core/paths.js";
+import {
+  atomicWritePlatformFile,
+  resolveContainedPlatformPath,
+} from "../../../../platform/core/paths.js";
 import { defaultBrainGatePort } from "../../../../platform/roles/index.js";
 import { computeGameWorkspaceContentHash, GameJobLedger } from "./gameJobLedger.js";
 
@@ -29,6 +36,10 @@ export const GameReportReviewEntrySchema = z.object({
   summary: z.string(),
   blockingCount: z.number().int().nonnegative(),
   gameScorecard: PlatformGameScorecardSchema.optional(),
+  contentHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/i)
+    .optional(),
   createdAt: z.string(),
 });
 
@@ -44,6 +55,7 @@ export const GameReportPackageSchema = z.object({
   roleProvenance: RoleProvenanceSummarySchema.optional(),
   deliveryGateStatus: z
     .enum([
+      "stale",
       "tech_qc_failed",
       "pending_visual_review",
       "visual_review_failed",
@@ -51,6 +63,8 @@ export const GameReportPackageSchema = z.object({
       "approved_with_role_bypass_warning",
     ])
     .optional(),
+  reviewOutcomeClass: ReviewOutcomeClassSchema.optional(),
+  currentVisualReviewId: z.string().optional(),
   schemaVersion: z.literal(1).default(1),
   reportId: z.string().min(1),
   projectId: z.string().min(1),
@@ -61,6 +75,7 @@ export const GameReportPackageSchema = z.object({
   effectiveState: z.enum(["passed", "failed", "unverified", "stale"]),
   artifacts: z.array(GameReportArtifactRefSchema).default([]),
   visualReviews: z.array(GameReportReviewEntrySchema).default([]),
+  orphanFiles: z.array(z.string()).default([]),
   unverifiedItems: z.array(z.string()).default([]),
   warnings: z.array(z.string()).default([]),
   reportJsonPath: z.string().optional(),
@@ -69,15 +84,20 @@ export const GameReportPackageSchema = z.object({
 });
 export type GameReportPackage = z.infer<typeof GameReportPackageSchema>;
 
+const ReportIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9._-]+$/, "Invalid game report ID")
+  .refine((id) => id !== "." && id !== "..", "Invalid game report ID");
+
 const LatestPointerSchema = z.object({
-  reportId: z.string().min(1),
+  reportId: ReportIdSchema,
   reportJsonSha256: z.string().regex(/^[a-f0-9]{64}$/i),
   createdAt: z.string(),
 });
 
 function collectIfFile(refs: GameReportArtifactRef[], key: string, filePath: string): boolean {
-  const stat = fs.statSync(filePath, { throwIfNoEntry: false });
-  if (!stat?.isFile()) return false;
+  const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) return false;
   const digest = sha256FileStream(filePath);
   refs.push({
     key,
@@ -86,6 +106,77 @@ function collectIfFile(refs: GameReportArtifactRef[], key: string, filePath: str
     bytes: digest.size,
   });
   return true;
+}
+
+const ORPHAN_SCAN_DIRS = new Set(["scenes", "scripts", "assets"]);
+const ORPHAN_EXCLUDED_DIRS = new Set([
+  ".godot",
+  ".vc-game",
+  ".git",
+  "node_modules",
+  "exports",
+  "reports",
+]);
+const ORPHAN_FILE_EXTENSION = /\.(?:gd|tscn|tres|gdshader|glb|gltf|png|jpe?g|webp|wav|ogg|mp3)$/i;
+const REFERENCE_FILE_EXTENSION = /\.(?:tscn|tres|gd)$/i;
+const WorkspaceReferencesSchema = z.object({
+  mainScene: z.string().optional(),
+  autoloads: z.record(z.string(), z.string()).optional(),
+  scenes: z.array(z.string()).optional(),
+  assets: z.array(z.object({ relativePath: z.string() })).optional(),
+});
+
+function collectOrphanFiles(projectRoot: string, workspacePath?: string): string[] {
+  if (!fs.lstatSync(projectRoot, { throwIfNoEntry: false })?.isDirectory()) return [];
+
+  const referenced = new Set<string>();
+  const addReference = (value: string) => {
+    const relativePath = value.replace(/^\*?(?:res:\/\/)?/, "").replaceAll("\\", "/");
+    referenced.add(path.posix.normalize(relativePath));
+  };
+  if (workspacePath) {
+    try {
+      const workspace = WorkspaceReferencesSchema.parse(
+        JSON.parse(fs.readFileSync(workspacePath, "utf8")),
+      );
+      if (workspace.mainScene) addReference(workspace.mainScene);
+      for (const resource of Object.values(workspace.autoloads ?? {})) addReference(resource);
+      for (const scene of workspace.scenes ?? []) addReference(scene);
+      for (const asset of workspace.assets ?? []) addReference(asset.relativePath);
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof z.ZodError)) throw error;
+      // Keep scanning resource references when the workspace manifest is malformed.
+    }
+  }
+
+  const candidates: string[] = [];
+  const scan = (relativeDir: string, collectCandidates: boolean) => {
+    const dir = path.join(projectRoot, relativeDir);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const relativePath = path.posix.join(relativeDir, entry.name);
+      if (entry.isDirectory() && !ORPHAN_EXCLUDED_DIRS.has(entry.name)) {
+        scan(relativePath, collectCandidates || ORPHAN_SCAN_DIRS.has(relativePath));
+      }
+      if (!entry.isFile()) continue;
+      if (collectCandidates && ORPHAN_FILE_EXTENSION.test(entry.name))
+        candidates.push(relativePath);
+      if (relativePath === "project.godot" || REFERENCE_FILE_EXTENSION.test(entry.name)) {
+        const source = fs.readFileSync(path.join(projectRoot, relativePath), "utf8");
+        // Quoted resource paths can contain spaces. Also accept bare res:// references.
+        for (const match of source.matchAll(
+          /(["'])\*?res:\/\/([^\r\n]*?)\1|res:\/\/([^\s"');,]+)/g,
+        )) {
+          const resource = match[2] ?? match[3];
+          if (resource) addReference(resource);
+        }
+      }
+    }
+  };
+  scan("", false);
+  return candidates
+    .filter((file) => !referenced.has(file))
+    .sort()
+    .slice(0, 50);
 }
 
 function renderReportMarkdown(pkg: GameReportPackage): string {
@@ -121,6 +212,27 @@ function renderReportMarkdown(pkg: GameReportPackage): string {
       "> [!CAUTION]",
       `> **ROLE BYPASS DETECTED — DELIVERY REPORT DOWNGRADED** — ${pkg.roleProvenance.warningBanner ?? ""}`,
     );
+  }
+  if (pkg.roleProvenance?.entries.length) {
+    lines.push(
+      "",
+      "## Role Provenance",
+      "",
+      "| Role | Instance | Action | Outcome | Executor | Model | Run ID |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    );
+    for (const entry of pkg.roleProvenance.entries) {
+      const cells = [
+        entry.role,
+        entry.roleInstance,
+        entry.action,
+        entry.outcome ?? entry.authoredBy,
+        entry.executorId,
+        entry.model,
+        entry.runId ?? entry.failedRunId,
+      ].map((value) => (value ?? "—").replace(/[\\|]/g, "\\$&").replace(/[\r\n]+/g, " "));
+      lines.push(`| ${cells.join(" | ")} |`);
+    }
   }
   if (pkg.visualReviews.length > 0) {
     lines.push("", "## Visual Reviews", "");
@@ -169,7 +281,8 @@ export function buildGameReport(input: {
   const unverifiedItems: string[] = [];
   const warnings: string[] = [];
 
-  collectIfFile(artifacts, "workspace.json", path.join(projectRoot, "workspace.json"));
+  const workspacePath = path.join(projectRoot, "workspace.json");
+  const hasWorkspace = collectIfFile(artifacts, "workspace.json", workspacePath);
   collectIfFile(artifacts, "project.godot", path.join(projectRoot, "project.godot"));
   collectIfFile(
     artifacts,
@@ -181,7 +294,8 @@ export function buildGameReport(input: {
     "prompts/game-design-manifest.json",
     path.join(projectRoot, "prompts", "game-design-manifest.json"),
   );
-  collectIfFile(artifacts, "jobs.json", ledger.ledgerPath);
+  const hasJobLedger = collectIfFile(artifacts, "jobs.json", ledger.ledgerPath);
+  collectIfFile(artifacts, "qc/latest.json", path.join(stateDir, "qc", "latest.json"));
   const hasReceipt = collectIfFile(artifacts, "latest-verified-slice.json", ledger.receiptPath);
 
   const receipt = hasReceipt ? ledger.readSliceReceipt() : undefined;
@@ -195,17 +309,28 @@ export function buildGameReport(input: {
       unverifiedItems.push(`Graphical capture verdict is '${receipt.captureVerdict}'`);
     }
     unverifiedItems.push(...receipt.unverifiedItems);
+    const capturePath = receipt.contactSheetPath ?? receipt.capturePaths[0];
+    if (capturePath) {
+      const captureDir = path.dirname(capturePath);
+      if (fs.lstatSync(captureDir, { throwIfNoEntry: false })?.isDirectory()) {
+        for (const name of [
+          "capture-manifest.json",
+          "contact-sheet.png",
+          "game-review-sheet.png",
+        ]) {
+          collectIfFile(artifacts, name, path.join(captureDir, name));
+        }
+      }
+    }
   }
 
-  const latestExportJob = ledger
-    .list({ status: "completed" })
-    .find((j) => j.kind === "export_release" || j.kind === "export_debug");
+  const latestExportJob = (hasJobLedger ? ledger.list({ status: "completed" }) : []).find(
+    (j) => j.kind === "export_release" || j.kind === "export_debug",
+  );
   if (
-    latestExportJob?.targetPath &&
-    fs.statSync(latestExportJob.targetPath, { throwIfNoEntry: false })?.isFile()
+    !latestExportJob?.targetPath ||
+    !collectIfFile(artifacts, `export:${latestExportJob.jobId}`, latestExportJob.targetPath)
   ) {
-    collectIfFile(artifacts, `export:${latestExportJob.jobId}`, latestExportJob.targetPath);
-  } else {
     unverifiedItems.push("No verified export package artifact found");
   }
 
@@ -222,8 +347,19 @@ export function buildGameReport(input: {
         ? "passed"
         : "unverified";
 
-  const latestReview = visualReviews.at(-1);
-  const scores = latestReview?.gameScorecard;
+  const latestCurrentReview = visualReviews.findLast(
+    (entry) => !entry.contentHash || entry.contentHash.toLowerCase() === initialHash.toLowerCase(),
+  );
+  if (visualReviews.length > 0 && !latestCurrentReview) {
+    warnings.push(
+      "All recorded visual reviews belong to a previous workspace contentHash and were ignored for delivery gating.",
+    );
+  }
+  const orphanFiles = collectOrphanFiles(projectRoot, hasWorkspace ? workspacePath : undefined);
+  if (orphanFiles.length > 0) {
+    warnings.push("Unreferenced workspace files were found. See orphanFiles for up to 50 paths.");
+  }
+  const scores = latestCurrentReview?.gameScorecard;
   let gameScorecard: GameReportPackage["gameScorecard"];
   if (scores) {
     const values = Object.values(scores);
@@ -240,7 +376,7 @@ export function buildGameReport(input: {
     input.roleProvenanceEntries ??
     (() => {
       const target = path.join(stateDir, "role-provenance.jsonl");
-      if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return [];
+      if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) return [];
       const parsed: RoleProvenanceEntry[] = [];
       for (const rawLine of fs.readFileSync(target, "utf8").split(/\r?\n/)) {
         const line = rawLine.trim();
@@ -262,10 +398,10 @@ export function buildGameReport(input: {
   let deliveryGateStatus: GameReportPackage["deliveryGateStatus"] = "pending_visual_review";
   if (recordedState === "failed") {
     deliveryGateStatus = "tech_qc_failed";
-  } else if (latestReview && latestReview.verdict !== "needs_brain_visual_review") {
+  } else if (latestCurrentReview && latestCurrentReview.verdict !== "needs_brain_visual_review") {
     if (
-      latestReview.verdict === "revise" ||
-      latestReview.blockingCount > 0 ||
+      latestCurrentReview.verdict === "revise" ||
+      latestCurrentReview.blockingCount > 0 ||
       gameScorecard?.passedFloor === false
     ) {
       deliveryGateStatus = "visual_review_failed";
@@ -278,6 +414,11 @@ export function buildGameReport(input: {
     warnings.push(roleProvenance.warningBanner ?? "Role bypass detected.");
     unverifiedItems.push(roleProvenance.warningBanner ?? "Role bypass detected.");
   }
+  const reviewOutcomeClass = classifyReviewOutcome({
+    deliveryGateStatus,
+    // The aggregate review entries do not carry issue categories for blocking findings.
+    issues: latestCurrentReview?.blockingCount === 0 ? [] : undefined,
+  });
 
   const reportId = platformShortId("grep");
   const reportDir = path.join(stateDir, "reports", reportId);
@@ -295,9 +436,12 @@ export function buildGameReport(input: {
     effectiveState: recordedState,
     artifacts,
     visualReviews,
+    orphanFiles,
+    ...(latestCurrentReview ? { currentVisualReviewId: latestCurrentReview.reviewId } : {}),
     ...(gameScorecard ? { gameScorecard } : {}),
     ...(roleProvenance ? { roleProvenance } : {}),
     deliveryGateStatus,
+    ...(reviewOutcomeClass ? { reviewOutcomeClass } : {}),
     unverifiedItems: [...new Set(unverifiedItems)],
     warnings,
     reportJsonPath,
@@ -335,31 +479,43 @@ export function showGameReport(input: {
   projectId: string;
   projectRoot: string;
   stateDir?: string;
+  reportId?: string;
 }): GameReportPackage {
   const projectRoot = path.resolve(input.projectRoot);
   const stateDir = path.resolve(input.stateDir ?? path.join(projectRoot, ".vc-game"));
-  const latestPath = path.join(stateDir, "reports", "latest.json");
-  if (!fs.existsSync(latestPath)) {
-    throw new Error(`No game delivery report found at '${latestPath}'. Run build_report first.`);
+  let reportId: string;
+  let pointer: z.infer<typeof LatestPointerSchema> | undefined;
+  if (input.reportId !== undefined) {
+    reportId = ReportIdSchema.parse(input.reportId);
+  } else {
+    const latestPath = resolveContainedPlatformPath(stateDir, "reports/latest.json");
+    if (!fs.lstatSync(latestPath, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`No game delivery report found at '${latestPath}'. Run build_report first.`);
+    }
+    pointer = LatestPointerSchema.parse(JSON.parse(fs.readFileSync(latestPath, "utf8")));
+    reportId = pointer.reportId;
   }
-  const pointer = LatestPointerSchema.parse(JSON.parse(fs.readFileSync(latestPath, "utf8")));
-  const reportJsonPath = path.join(stateDir, "reports", pointer.reportId, "report.json");
-  if (!fs.existsSync(reportJsonPath)) {
-    throw new Error(`Latest report file '${reportJsonPath}' is missing.`);
+  const reportJsonPath = resolveContainedPlatformPath(stateDir, `reports/${reportId}/report.json`);
+  if (!fs.lstatSync(reportJsonPath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Game report file '${reportJsonPath}' is missing.`);
   }
   const rawJson = fs.readFileSync(reportJsonPath, "utf8");
-  const liveReportSha = sha256Buffer(rawJson);
   const parsed = GameReportPackageSchema.parse(JSON.parse(rawJson));
   const warnings = [...parsed.warnings];
   let effectiveState = parsed.recordedState;
 
-  if (liveReportSha.toLowerCase() !== pointer.reportJsonSha256.toLowerCase()) {
+  if (pointer && sha256Buffer(rawJson).toLowerCase() !== pointer.reportJsonSha256.toLowerCase()) {
     warnings.push("Report JSON SHA-256 does not match reports/latest.json pointer (tampered).");
     effectiveState = "unverified";
   }
 
   for (const ref of parsed.artifacts) {
-    const stat = fs.statSync(ref.path, { throwIfNoEntry: false });
+    const stat = fs.lstatSync(ref.path, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+      warnings.push(`Referenced report artifact '${ref.key}' is a symlink: ${ref.path}`);
+      effectiveState = "unverified";
+      continue;
+    }
     if (!stat?.isFile()) {
       warnings.push(`Referenced report artifact '${ref.key}' is missing: ${ref.path}`);
       effectiveState = "unverified";
@@ -372,17 +528,40 @@ export function showGameReport(input: {
     }
   }
 
-  const liveHash = computeGameWorkspaceContentHash(projectRoot);
-  if (liveHash.toLowerCase() !== parsed.contentHash.toLowerCase()) {
-    warnings.push("Workspace contentHash changed since this report was generated.");
-    if (effectiveState !== "unverified") {
-      effectiveState = "stale";
+  try {
+    const liveHash = computeGameWorkspaceContentHash(projectRoot);
+    if (liveHash.toLowerCase() !== parsed.contentHash.toLowerCase()) {
+      warnings.push("Workspace contentHash changed since this report was generated.");
+      if (effectiveState !== "unverified") {
+        effectiveState = "stale";
+      }
     }
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !error.message.startsWith("Symlink rejected while hashing game workspace:")
+    ) {
+      throw error;
+    }
+    warnings.push(error.message);
+    effectiveState = "unverified";
+  }
+
+  let deliveryGateStatus = parsed.deliveryGateStatus;
+  if (effectiveState === "stale") {
+    deliveryGateStatus = "stale";
+  } else if (
+    effectiveState === "unverified" &&
+    (deliveryGateStatus === "delivery_approved" ||
+      deliveryGateStatus === "approved_with_role_bypass_warning")
+  ) {
+    deliveryGateStatus = "pending_visual_review";
   }
 
   return {
     ...parsed,
     effectiveState,
+    deliveryGateStatus,
     warnings: [...new Set(warnings)],
   };
 }

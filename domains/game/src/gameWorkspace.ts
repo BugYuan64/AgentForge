@@ -56,6 +56,7 @@ const PhysicsLayersSchema = z.record(
 const WorkspaceDimensionSchema = z.enum(["2d", "3d"]);
 const CreationModeSchema = z.enum(["direct_generate", "guided_debug"]);
 const ViewportSizeSchema = z.tuple([z.number().int().positive(), z.number().int().positive()]);
+const defaultBusLayoutPath = "default_bus_layout.tres";
 
 const WorkspaceSchema = z.object({
   schemaVersion: z.literal(1),
@@ -266,7 +267,37 @@ function buildGodotInputEvent(binding: string): string {
     }
     return `Object(InputEventJoypadButton,"button_index":${buttonIndex})`;
   }
+  const axisMatch = /^joy(?:pad)?_axis_([0-9])_(pos|neg)$/.exec(normalized);
+  if (axisMatch) {
+    const axisValue = axisMatch[2] === "neg" ? "-1.0" : "1.0";
+    return `Object(InputEventJoypadMotion,"axis":${axisMatch[1]},"axis_value":${axisValue})`;
+  }
+  const triggerMatch = /^joy(?:pad)?_([lr])t$/.exec(normalized);
+  if (triggerMatch) {
+    const axis = triggerMatch[1] === "l" ? 4 : 5;
+    return `Object(InputEventJoypadMotion,"axis":${axis},"axis_value":1.0)`;
+  }
   return `Object(InputEventKey,"physical_keycode":${inputKeycode(binding)})`;
+}
+
+export function buildDefaultBusLayoutTres(buses: readonly string[]): string {
+  const names = new Set(buses.map((bus) => bus.trim()));
+  names.delete("");
+  names.delete("Master");
+  const lines = ['[gd_resource type="AudioBusLayout" format=3]', "", "[resource]"];
+  let index = 0;
+  for (const name of names) {
+    const bus = `bus/${++index}`;
+    lines.push(
+      `${bus}/name = &${JSON.stringify(name)}`,
+      `${bus}/solo = false`,
+      `${bus}/mute = false`,
+      `${bus}/bypass_fx = false`,
+      `${bus}/volume_db = 0.0`,
+      `${bus}/send = &"Master"`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
 }
 
 type Settings = Map<string, Map<string, string>>;
@@ -315,7 +346,11 @@ function configEntries(config: string) {
   return entries;
 }
 
-function mergeGodotConfig(source: string, settings: Settings): string {
+function mergeGodotConfig(
+  source: string,
+  settings: Settings,
+  deletions?: Map<string, Set<string>>,
+): string {
   const config = source.replace(/^\uFEFF/, "");
   const newline = config.includes("\r\n") ? "\r\n" : "\n";
   const edits: Array<{ start: number; end: number; text: string }> = [];
@@ -336,7 +371,17 @@ function mergeGodotConfig(source: string, settings: Settings): string {
     }
     const values = settings.get(section);
     const value = values?.get(entry.key);
-    if (value === undefined) continue;
+    if (value === undefined) {
+      if (deletions?.get(section)?.has(entry.key)) {
+        const lineBreak = config.indexOf("\n", entry.end);
+        edits.push({
+          start: entry.start,
+          end: lineBreak === -1 ? config.length : lineBreak + 1,
+          text: "",
+        });
+      }
+      continue;
+    }
     const trailingSpace = config.slice(entry.valueStart, entry.end).match(/[\t ]*$/)?.[0] ?? "";
     edits.push({ start: entry.valueStart, end: entry.end, text: value + trailingSpace });
     values?.delete(entry.key);
@@ -364,10 +409,12 @@ export function buildGodotProjectConfig(
     | "dimension"
     | "viewportSize"
     | "renderingMethod"
+    | "audioBuses"
     | "physicsLayers"
   >,
   existing?: string,
   incoming?: string,
+  deletions?: Map<string, Set<string>>,
 ): string {
   const settings: Settings = new Map();
   const overlay = incoming?.replace(/^\uFEFF/, "") ?? "";
@@ -390,7 +437,19 @@ export function buildGodotProjectConfig(
     const display = settings.get("display") ?? new Map<string, string>();
     display.set("window/size/viewport_width", String(state.viewportSize[0]));
     display.set("window/size/viewport_height", String(state.viewportSize[1]));
+    const existingDisplay = parseGodotIniSections(existing ?? "").get("display");
+    for (const [key, value] of [
+      ["window/stretch/mode", '"canvas_items"'],
+      ["window/stretch/aspect", '"keep"'],
+    ] as const) {
+      if (!display.has(key) && !existingDisplay?.has(key)) display.set(key, value);
+    }
     settings.set("display", display);
+  }
+  if (state.audioBuses?.length) {
+    const audio = settings.get("audio") ?? new Map<string, string>();
+    audio.set("buses/default_bus_layout", JSON.stringify(`res://${defaultBusLayoutPath}`));
+    settings.set("audio", audio);
   }
   if (state.renderingMethod) {
     const rendering = settings.get("rendering") ?? new Map<string, string>();
@@ -413,7 +472,7 @@ export function buildGodotProjectConfig(
     const key = /^[\w./]+$/.test(action) ? action : JSON.stringify(action);
     settings.get("input")!.set(key, `{"deadzone": 0.5, "events": [${events.join(", ")}]}`);
   }
-  return mergeGodotConfig(existing ?? "; Engine configuration file.\n", settings);
+  return mergeGodotConfig(existing ?? "; Engine configuration file.\n", settings, deletions);
 }
 
 function parseGodotIniSections(text: string): Map<string, Map<string, string>> {
@@ -642,6 +701,73 @@ function hasGlbMagic(filename: string): boolean {
   return isFile(filename) && fileHeader(filename, 4).toString("ascii") === "glTF";
 }
 
+const ignoredGodotDirectories = new Set([
+  ".godot",
+  ".vc-game",
+  "exports",
+  "reports",
+  "node_modules",
+]);
+
+function* listGodotSourceFiles(root: string): Generator<string> {
+  if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+  const directories = [""];
+  while (directories.length > 0) {
+    const directory = directories.pop()!;
+    for (const entry of fs.readdirSync(path.join(root, directory), { withFileTypes: true })) {
+      const relative = directory ? `${directory}/${entry.name}` : entry.name;
+      if (entry.isDirectory() && !ignoredGodotDirectories.has(entry.name.toLowerCase())) {
+        directories.push(relative);
+      } else if (entry.isFile() && /\.(?:gd|tscn|tres)$/i.test(entry.name)) {
+        yield relative;
+      }
+    }
+  }
+}
+
+const godotQuotedString = /"(?:[^"\\]|\\[\s\S])*"/.source;
+const godotResourceId = String.raw`(?:${godotQuotedString}|[\w.-]+)`;
+
+function* godotResourceReferences(source: string) {
+  // Consume quoted strings and comments so resource syntax inside them is skipped.
+  const tokens = new RegExp(
+    String.raw`^[\t ]*\[(?<tag>ext_resource|sub_resource)\s+(?<attributes>(?:${godotQuotedString}|[^"\]\r\n])*)\]|;[^\r\n]*|\b(?<call>ExtResource|SubResource)\s*\(\s*(?<id>${godotResourceId})\s*\)|${godotQuotedString}`,
+    "gm",
+  );
+  const attribute = new RegExp(String.raw`(\w+)\s*=\s*(${godotResourceId})`, "g");
+  for (const token of source.matchAll(tokens)) {
+    const { tag, attributes, call, id } = token.groups!;
+    if (tag && attributes) {
+      const fields = new Map(
+        Array.from(attributes.matchAll(attribute), ([, key, value]) => [
+          key,
+          unquoteGodotString(value),
+        ]),
+      );
+      yield { tag, id: fields.get("id"), resource: fields.get("path") };
+    } else if (call && id) {
+      yield { call, id: unquoteGodotString(id) };
+    }
+  }
+}
+
+function* gdscriptResourcePaths(source: string): Generator<string> {
+  const string = String.raw`(?:"""(?:\\[\s\S]|"(?!"")|[^"\\])*"""|'''(?:\\[\s\S]|'(?!'')|[^'\\])*'''|${godotQuotedString}|'(?:[^'\\]|\\[\s\S])*')`;
+  const trivia = /(?:\s|#[^\r\n]*(?=[\r\n]|$))*/.source;
+  // Match a complete literal argument before advancing over unrelated strings.
+  const tokens = new RegExp(
+    String.raw`#[^\r\n]*|(?<!\p{ID_Continue})(?:preload|load)${trivia}\(${trivia}(?<literal>${string})${trivia}\)|${string}`,
+    "gu",
+  );
+  for (const match of source.matchAll(tokens)) {
+    const literal = match.groups?.literal;
+    if (!literal) continue;
+    const quotes = literal.startsWith(literal[0]!.repeat(3)) ? 3 : 1;
+    const resource = literal.slice(quotes, -quotes).replace(/\\(["'\\])/g, "$1");
+    if (resource.startsWith("res://")) yield resource;
+  }
+}
+
 export function validateGodotWorkspace(
   root: string,
 ): Pick<CheckResult, "verdict" | "summary" | "metrics"> {
@@ -670,15 +796,12 @@ export function validateGodotWorkspace(
   }
   const scenes = new Set(state?.scenes ?? []);
   if (state?.mainScene) scenes.add(state.mainScene);
-  const scenesDir = resolveGamePath(root, "scenes");
-  if (fs.statSync(scenesDir, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const entry of fs.readdirSync(scenesDir, { recursive: true, withFileTypes: true })) {
-      if (entry.isFile() && /\.tscn$/i.test(entry.name)) {
-        scenes.add(
-          path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
-        );
-      }
-    }
+  const scripts = new Set(state?.scripts ?? []);
+  const resources = new Set<string>();
+  for (const relative of listGodotSourceFiles(root)) {
+    if (/\.tscn$/i.test(relative)) scenes.add(relative);
+    else if (/\.gd$/i.test(relative)) scripts.add(relative);
+    else resources.add(relative);
   }
   const application = config
     .split(/^\s*\[application\]\s*(?:;[^\r\n]*)?$/m)[1]
@@ -693,14 +816,61 @@ export function validateGodotWorkspace(
   for (const scene of scenes) {
     const filename = verifyFile(scene, "Scene");
     if (!filename || !/\.tscn$/i.test(filename)) continue;
-    const source = fs.readFileSync(filename, "utf8");
-    for (const match of source.matchAll(
-      /^\s*\[ext_resource\b[^\r\n]*?\bpath\s*=\s*("(?:[^"\\]|\\.)*\.(?:glb|gltf|gd|tscn|tres|res|gdshader|png|jpg|jpeg|webp|svg|wav|ogg|mp3|ttf|otf|woff2|hdr|exr)")/gim,
+    const declarations = new Set<string>();
+    const references = new Map<string, { call: string; id: string }>();
+    for (const { tag, call, id, resource } of godotResourceReferences(
+      fs.readFileSync(filename, "utf8"),
     )) {
-      verifyFile(JSON.parse(match[1]!) as string, scene);
+      if (id !== undefined) {
+        if (tag)
+          declarations.add(`${tag === "ext_resource" ? "ExtResource" : "SubResource"}:${id}`);
+        if (call) references.set(`${call}:${id}`, { call, id });
+      }
+      if (
+        tag === "ext_resource" &&
+        resource &&
+        /\.(?:glb|gltf|gd|tscn|tres|res|gdshader|png|jpg|jpeg|webp|svg|wav|ogg|mp3|ttf|otf|woff2|hdr|exr)$/i.test(
+          resource,
+        )
+      ) {
+        verifyFile(resource, scene);
+      }
+    }
+    for (const [key, { call, id }] of references) {
+      if (!declarations.has(key)) errors.push(`${scene}: undefined ${call}('${id}')`);
     }
   }
-  for (const script of state?.scripts ?? []) verifyFile(script, "Script");
+  for (const script of scripts) {
+    const filename = verifyFile(script, "Script");
+    if (!filename || !/\.gd$/i.test(filename)) continue;
+    for (const resource of new Set(gdscriptResourcePaths(fs.readFileSync(filename, "utf8")))) {
+      verifyFile(resource, script);
+    }
+  }
+  const busLayout = unquoteGodotString(
+    parseGodotIniSections(config).get("audio")?.get("buses/default_bus_layout"),
+  );
+  if (busLayout !== undefined) {
+    const filename = verifyFile(busLayout, "project.godot buses/default_bus_layout");
+    if (filename && /\.tres$/i.test(filename)) {
+      const source = fs.readFileSync(filename, "utf8");
+      if (!/^(?:\s|;[^\r\n]*)*\[gd_resource\b[^\r\n]*\btype\s*=\s*"AudioBusLayout"/.test(source)) {
+        errors.push(`${busLayout}: expected an AudioBusLayout resource`);
+      }
+      resources.add(busLayout.replace(/^res:\/\//, ""));
+    }
+  }
+  for (const resource of resources) {
+    const filename = verifyFile(resource, "Resource");
+    if (!filename) continue;
+    for (const { tag, resource: dependency } of godotResourceReferences(
+      fs.readFileSync(filename, "utf8"),
+    )) {
+      if (tag === "ext_resource" && dependency?.startsWith("res://")) {
+        verifyFile(dependency, resource);
+      }
+    }
+  }
   for (const [name, resource] of Object.entries(state?.autoloads ?? {})) {
     verifyFile(resource.replace(/^\*/, ""), `Autoload '${name}'`);
   }
@@ -901,7 +1071,8 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
       }
       const retainedAutoloads = Object.fromEntries(
         Object.entries(current.autoloads).filter(
-          ([, resource]) => !deletedKeys.has(resource.replace(/^\*/, "").toLowerCase()),
+          ([, resource]) =>
+            !deletedKeys.has(resource.replace(/^\*?(?:res:\/\/)?/, "").toLowerCase()),
         ),
       );
       const nextMainScene = payload.mainScene
@@ -958,6 +1129,24 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
           : {}),
         ...(payload.latestExport !== undefined ? { latestExport: payload.latestExport } : {}),
       };
+      if (
+        next.audioBuses?.length &&
+        (payload.audioBuses !== undefined ||
+          (!targetKeys.has(defaultBusLayoutPath) &&
+            !fs.existsSync(resolveGamePath(root, defaultBusLayoutPath))))
+      ) {
+        if (
+          deletedKeys.has(defaultBusLayoutPath) ||
+          (targetKeys.has(defaultBusLayoutPath) && !files.has(defaultBusLayoutPath))
+        ) {
+          throw new PlatformPathError(`Conflicting write or delete for '${defaultBusLayoutPath}'`);
+        }
+        files.set(defaultBusLayoutPath, buildDefaultBusLayoutTres(next.audioBuses));
+      }
+      const removedAutoloads = Object.keys(current.autoloads).filter(
+        (key) => !Object.hasOwn(next.autoloads, key),
+      );
+      const deletions = new Map([["autoload", new Set(removedAutoloads)]]);
       const configPath = resolveGamePath(root, "project.godot");
       const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : undefined;
       let config: string;
@@ -967,6 +1156,7 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
           next,
           existing,
           files.get("project.godot")?.toString(),
+          deletions,
         );
       } catch (error) {
         return patchConflict(patch, revision, "schema_invalid", String(error));

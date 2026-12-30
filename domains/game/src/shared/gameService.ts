@@ -306,19 +306,24 @@ export async function probeGodotGraphicsAsync(
 
 export function compileGameDesignManifest(input: {
   projectId: string;
-  spec: GamePromptSpec;
+  spec: GamePromptSpec & { dimension?: "2d" | "3d" };
   bible?: ProjectBible;
   compiled: CompiledPrompt;
   specId?: string;
   proposalBundleId?: string;
   proposalOptionId?: string;
 }): GameDesignManifest {
-  const cameraText = input.spec.cameraViewportSpec ?? "";
-  const dimension: "2d" | "3d" | undefined = /\b2d\b/i.test(cameraText)
-    ? "2d"
-    : /\b3d\b/i.test(cameraText)
-      ? "3d"
-      : undefined;
+  const probeText = [
+    input.spec.cameraViewportSpec ?? "",
+    input.spec.genre ?? "",
+    input.spec.artDirection ?? "",
+    input.spec.coreLoop,
+  ].join(" ");
+  const has2d = /\b2d\b|二维|横版|平台跳跃|俯视角|顶视|像素|弹幕/i.test(probeText);
+  const has3d = /\b3d\b|三维|第一人称|第三人称|等距\s*3d|低模/i.test(probeText);
+  const dimension: "2d" | "3d" | undefined =
+    input.spec.dimension ??
+    (has2d && !has3d ? "2d" : has3d && !has2d ? "3d" : has2d ? "2d" : has3d ? "3d" : undefined);
   return {
     schemaVersion: 1,
     projectId: input.projectId,
@@ -1647,9 +1652,7 @@ export function buildGameDeliveryReport(input: {
   visualReviews?: Parameters<typeof buildGameReport>[0]["visualReviews"];
 }): GameReportPackage {
   const ws = readGameWorkspace(input.projectRoot);
-  const storedReviews =
-    input.visualReviews ??
-    readGameVisualReviews(input.projectRoot).map(({ contentHash: _ch, ...rest }) => rest);
+  const storedReviews = input.visualReviews ?? readGameVisualReviews(input.projectRoot);
   return buildGameReport({
     projectId: input.projectId,
     projectRoot: input.projectRoot,
@@ -1663,11 +1666,13 @@ export function buildGameDeliveryReport(input: {
 export function showGameDeliveryReport(input: {
   projectId: string;
   projectRoot: string;
+  reportId?: string;
 }): GameReportPackage {
   return showGameReport({
     projectId: input.projectId,
     projectRoot: input.projectRoot,
     stateDir: resolveGameStateDir(input.projectRoot),
+    ...(input.reportId ? { reportId: input.reportId } : {}),
   });
 }
 

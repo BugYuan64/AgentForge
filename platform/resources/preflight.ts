@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   findBrowserExecutable,
@@ -74,6 +75,25 @@ function resolveToolCommand(repoRoot: string, command: string): string | undefin
   return resolveWorkerCommand(trimmed) ?? resolveCommandOnPath(trimmed);
 }
 
+function defaultGodotExportTemplatesDir(): string {
+  const home = os.homedir();
+  if (process.platform === "win32") {
+    return path.join(
+      process.env.APPDATA || path.join(home, "AppData", "Roaming"),
+      "Godot",
+      "export_templates",
+    );
+  }
+  if (process.platform === "darwin") {
+    return path.join(home, "Library", "Application Support", "Godot", "export_templates");
+  }
+  return path.join(
+    process.env.XDG_DATA_HOME || path.join(home, ".local", "share"),
+    "godot",
+    "export_templates",
+  );
+}
+
 function probeToolTarget(
   tool: ToolchainPlugin,
   repoRoot: string,
@@ -127,23 +147,13 @@ function probeToolTarget(
   }
 
   if (tool.id === "godot-export-templates") {
-    const rawDir = tool.command?.trim();
-    const dir = rawDir
-      ? path.isAbsolute(rawDir)
-        ? rawDir
-        : path.resolve(repoRoot, rawDir)
-      : undefined;
-    const exists = Boolean(dir && fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory());
-    if (!exists || !dir) {
-      return {
-        target: tool.id,
-        kind: "tool",
-        status: "blocked",
-        detail: "Godot export templates root directory not configured or missing.",
-        latencyMs: Math.round(performance.now() - started),
-      };
-    }
-    const versions = findGodotTemplateVersions(dir);
+    const rawDir =
+      tool.command?.trim() ||
+      process.env.GODOT_EXPORT_TEMPLATES_DIR?.trim() ||
+      defaultGodotExportTemplatesDir();
+    const dir = path.resolve(repoRoot, rawDir);
+    const exists = fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory();
+    const versions = exists ? findGodotTemplateVersions(dir) : [];
     const godotTool = tools.find((entry) => entry.id === "godot" && entry.enabled);
     const godotPath = godotTool?.command
       ? resolveToolCommand(repoRoot, godotTool.command)
@@ -156,11 +166,11 @@ function probeToolTarget(
       target: tool.id,
       kind: "tool",
       status: matched ? "ready" : "blocked",
-      resolvedPath: dir,
+      resolvedPath: exists ? dir : undefined,
       detail: matched
         ? `Export templates ready at ${dir} (versions: ${versions.join(", ")}${godotVersion ? `; matched Godot ${godotVersion}` : ""}).`
         : godotVersion
-          ? `Export templates at ${dir} have [${versions.join(", ")}], expected exact match for Godot '${godotVersion}'.`
+          ? `Installed Godot export template versions: [${versions.join(", ")}], expected '${godotVersion}' under '${dir}'.`
           : `No non-empty Godot export templates found under ${dir}.`,
       latencyMs: Math.round(performance.now() - started),
     };
