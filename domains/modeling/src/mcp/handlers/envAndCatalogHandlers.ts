@@ -9,6 +9,11 @@ import {
   ResourceDisabledError,
 } from "../../../../../platform/config/runtimeContext.js";
 import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
+import {
+  type PreflightTargetSpec,
+  runExecutorPreflight,
+} from "../../../../../platform/executors/preflight.js";
+import type { ExecutorDefinition } from "../../../../../platform/executors/runtime.js";
 import { describeResourceFromConfig } from "../../../../../platform/resources/resourceCard.js";
 import { listRoleModelCatalog, switchRoleModel } from "../../../../../platform/roles/index.js";
 import {
@@ -19,10 +24,108 @@ import {
 import { matchDomainStyleSkills } from "../../../../../platform/skills/resolver.js";
 import type { ModelingPresetSource } from "../../modelingPresets.js";
 import {
+  firstNonEmptyString,
   listModelingCatalog,
   type ModelingHandlerContext,
   type ModelingToolHandler,
 } from "./context.js";
+
+interface ModelingPreflightCandidate {
+  candidateId?: string;
+  executorId?: string;
+  target?: string;
+  adapterId?: string;
+  enabled?: boolean;
+  model?: string | null;
+  effort?: string | null;
+  currentModel?: string | null;
+  currentEffort?: string | null;
+}
+
+interface ModelingPreflightRole {
+  candidates?: ModelingPreflightCandidate[];
+  adapters?: ModelingPreflightCandidate[];
+}
+
+interface ModelingPreflightConfig {
+  executors?: Record<string, ExecutorDefinition>;
+  roles?: {
+    director?: ModelingPreflightRole;
+    visualReviewer?: ModelingPreflightRole;
+    workers?: ModelingPreflightRole & {
+      allocationSet?: ModelingPreflightCandidate[];
+      lastUsed?: { allocationSet?: ModelingPreflightCandidate[] };
+      slots?: Record<string, ModelingPreflightRole | undefined>;
+    };
+  };
+}
+
+async function probeModelingExecutorCandidates(registry: unknown, probeMode: "fast" | "live") {
+  const loaded = registry as
+    | (ModelingPreflightConfig & {
+        config?: ModelingPreflightConfig;
+        rootConfig?: ModelingPreflightConfig;
+      })
+    | undefined;
+  const roles = loaded?.rootConfig?.roles ?? loaded?.config?.roles ?? loaded?.roles;
+  const executors = loaded?.rootConfig?.executors ?? loaded?.config?.executors ?? loaded?.executors;
+  if (!roles || !executors || Object.keys(executors).length === 0) return undefined;
+
+  const { director, visualReviewer, workers } = roles;
+  const roleEntries = [
+    ...Object.entries({ director, visualReviewer, workers }),
+    ...Object.entries(workers?.slots ?? {}),
+  ];
+  const candidateLists = roleEntries.flatMap(([role, binding]) => [
+    [role, binding?.candidates] as const,
+    [role, binding?.adapters] as const,
+  ]);
+  candidateLists.push(
+    ["workers", workers?.allocationSet],
+    ["workers", workers?.lastUsed?.allocationSet],
+  );
+  const candidateSpecs: PreflightTargetSpec[] = [];
+  const seen = new Set<string>();
+  for (const [role, candidates] of candidateLists) {
+    if (!Array.isArray(candidates)) continue;
+    for (const candidate of candidates) {
+      if (!candidate || candidate.enabled === false) continue;
+      const target = firstNonEmptyString(
+        candidate.executorId,
+        candidate.target,
+        candidate.adapterId,
+      );
+      if (!target) continue;
+      const model = firstNonEmptyString(candidate.currentModel, candidate.model);
+      const effort = firstNonEmptyString(candidate.currentEffort, candidate.effort);
+      const key = `${target}|${model ?? ""}|${effort ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidateSpecs.push({
+        target,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        label: `${role}:${firstNonEmptyString(candidate.candidateId) ?? target}`,
+      });
+    }
+  }
+  if (candidateSpecs.length === 0) return undefined;
+
+  const started = performance.now();
+  const results = await runExecutorPreflight({
+    targets: [],
+    targetSpecs: candidateSpecs,
+    executors,
+    probeMode,
+  });
+  return {
+    ok: results.every((result) => result.status !== "blocked"),
+    checkedAt: new Date().toISOString(),
+    probeMode,
+    totalLatencyMs: Math.round(performance.now() - started),
+    results,
+  };
+}
 
 export function createEnvAndCatalogHandlers(
   ctx: ModelingHandlerContext,
@@ -102,13 +205,22 @@ export function createEnvAndCatalogHandlers(
         return { data: loadModelingRegistry() };
       }
       if (action === "preflight") {
-        const registry = loadModelingRegistry();
-        return {
-          data: {
-            probe: adapter.probe(),
-            registry,
-          },
-        };
+        let registry: unknown;
+        try {
+          registry = loadModelingRegistry();
+        } catch (error) {
+          return {
+            data: { probe: adapter.probe(), registry, executorPreflightError: String(error) },
+          };
+        }
+        const data = { probe: adapter.probe(), registry };
+        const probeMode = args.probeMode === "live" ? "live" : "fast";
+        try {
+          const executorPreflight = await probeModelingExecutorCandidates(registry, probeMode);
+          return { data: executorPreflight ? { ...data, executorPreflight } : data };
+        } catch (error) {
+          return { data: { ...data, executorPreflightError: String(error) } };
+        }
       }
       if (action === "list_models") {
         let sourceMode: string | undefined;

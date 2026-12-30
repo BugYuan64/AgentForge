@@ -365,7 +365,7 @@ export function resolveRoleExecutionPlan(
   const binding = deps.config.workers[role] ?? {
     enabled: true,
     primary: workerPoolPrimary ?? deps.config.workers.director.primary,
-    timeoutSec: 180,
+    timeoutSec: 1800,
     maxRetries: 1,
     skills: [],
     mcps: [],

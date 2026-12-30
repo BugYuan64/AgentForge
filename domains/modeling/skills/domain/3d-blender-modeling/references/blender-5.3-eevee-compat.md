@@ -21,6 +21,7 @@ Load this reference whenever authoring or reviewing headless `bpy` scripts targe
       out = tree.nodes.new("CompositorNodeComposite")
   ```
 - In Blender 5.3+, `CompositorNodeGlare` moved `glare_type`, `quality`, `threshold`, `mix`, and `size` to input sockets (`Type`, `Quality`, `Threshold`, `Strength`, `Size`). Always check `"glare_type" in glare.bl_rna.properties` vs `"Type" in glare.inputs`, or call `blender_helper.setup_compositor_glare(...)`.
+- **Legacy Map Range.** Prefer `ShaderNodeMapRange` in a material shader tree when the remap can happen there. In a compositor tree, check whether `CompositorNodeMapRange` is available and use compositor Math nodes for the remap if needed. Guard optional compositor construction. If a legacy node fails to build in Blender 5.3+, log the error and set `scene.compositing_node_group = None` so the headless render can continue.
 
 ## 2. Cycles GPU Auto-Detection & OpenImageDenoise in 5.3+
 - Never hardcode `scene.cycles.device = "CPU"` unless debugging; call `blender_helper.configure_cycles_device(scene, device_mode="auto")` which matches backend-specific devices (`OPTIX → CUDA → HIP → METAL → ONEAPI`) cleanly (avoiding the AMD HIP / OPTIX mismatch) with CPU fallback.
@@ -42,3 +43,12 @@ Load this reference whenever authoring or reviewing headless `bpy` scripts targe
 
 ## 6. Optics & DoF Guardrail
 - Avoid `cam.data.dof.aperture_fstop < 2.8` on primary showcase/inspection cameras; verify `focus_distance` equals `(hero_target - cam.location).length`.
+
+## 7. UV-Bounded Tangent Normal Overlays
+- Set the Image Texture node's `extension = "EXTEND"` and paint a 2px flat tangent-normal border `(0.5, 0.5, 1.0)` (8-bit RGB `(128, 128, 255)`). On finite UV projections such as puddle ripples, `CLIP` samples black outside `[0, 1]`. The normal map interprets that sample as a tilted normal, producing a hard straight seam that can cut diagonally across the surface.
+
+## 8. Cycles Glass for Architecture and Vehicles
+- Use Light Path → Is Shadow Ray as the Mix Shader factor, with Transparent BSDF on the shadow-ray branch. On the other branch, use Fresnel to mix Glossy BSDF with transparency or thin-walled refraction. Check crisp exterior sky reflections and clean transmitted shadows inside the enclosure. This setup reduces dark interior shadow noise and fireflies from trapped paths.
+
+## 9. glTF Tangent Export
+- Apply a Triangulate modifier or run `bmesh.ops.triangulate` before exporting with `export_tangents=True`. Fix the triangulation of n-gons and curved body panels before baking tangent-space normals and keep it through export to avoid missing tangents or inconsistent handedness.

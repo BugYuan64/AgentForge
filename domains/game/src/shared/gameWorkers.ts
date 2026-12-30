@@ -26,7 +26,7 @@ export const GameWorkerTaskSpecSchema = z.object({
   contextFiles: z.record(z.string(), z.string()).default({}),
   styleSkills: z.array(z.string().min(1)).max(6).optional(),
   userStyleNotes: z.string().max(1500).optional(),
-  timeoutSec: z.number().int().min(10).max(900).optional(),
+  timeoutSec: z.number().int().min(10).max(7200).optional(),
 });
 export type GameWorkerTaskSpec = z.infer<typeof GameWorkerTaskSpecSchema>;
 
@@ -150,7 +150,7 @@ export async function dispatchGameWorkerBatch(input: {
       autoMatchStyles: task.styleSkills === undefined,
       toolDriverIds: ["godot"],
       skillSearchRoots: ["domains/game/skills/domain", "domains/game/skills/styles", "host/skills"],
-      timeoutSec: task.timeoutSec ?? 240,
+      timeoutSec: task.timeoutSec,
       metadata: {
         role: task.role,
         normalizedPath,

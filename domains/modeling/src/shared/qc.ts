@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ModelingPromptSpec } from "../../../../platform/contracts/index.js";
 import {
   platformShortId,
+  sha256Buffer,
   sha256CanonicalJson,
   sha256FileStream,
 } from "../../../../platform/core/hash.js";
@@ -13,6 +14,7 @@ import {
 } from "../../../../platform/core/paths.js";
 import { runFfprobeSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { inspectGlbFile, validateSvgBlueprint } from "./glbInspect.js";
+import { readModelingParityManifest } from "./modelingParity.js";
 import { analyzeModelingFrame, composeModelingPreviewStrip } from "./previewInspect.js";
 import { loadCompiledModelingSpec } from "./promptBridge.js";
 
@@ -44,6 +46,8 @@ export const ModelingQcReportSchema = z.object({
   contentHash: z.string().min(1),
   contentHashSource: z.enum(["caller", "computed"]).optional(),
   compiledSpecHash: z.string().optional(),
+  parityManifestPath: z.string().optional(),
+  parityManifestSha256: z.string().optional(),
   lightingProvenance: ModelingLightingProvenanceSchema.optional(),
   state: z.enum(["passed", "failed"]),
   checks: z.array(ModelingQcCheckSchema),
@@ -181,6 +185,8 @@ export interface RunModelingQcOptions extends VideoQcExpectations {
   targetDelivery?: ModelingPromptSpec["targetDelivery"];
   requireRealTimeParity?: boolean;
   lightingProvenance?: z.infer<typeof ModelingLightingProvenanceSchema>;
+  parityManifestPath?: string;
+  hdriPath?: string;
   htmlHudAudit?: {
     expectedMode?: string;
     overlayAreaRatio?: number;
@@ -445,6 +451,91 @@ export function runModelingQc(options: RunModelingQcOptions): ModelingQcReport {
     });
   }
 
+  let parity: ReturnType<typeof readModelingParityManifest>;
+  const expectedLightingSha256 = lightingProvenance?.sha256;
+  if (
+    options.parityManifestPath !== undefined ||
+    options.hdriPath !== undefined ||
+    expectedLightingSha256 !== undefined
+  ) {
+    const warnings: string[] = [];
+    const explicitManifest = options.parityManifestPath !== undefined;
+    try {
+      parity = readModelingParityManifest(options.parityManifestPath ?? options.projectDir, {
+        strict: explicitManifest,
+      });
+    } catch {
+      // An invalid explicit manifest is reported below, alongside a missing one.
+    }
+    if (explicitManifest && !parity) {
+      warnings.push(`Could not load parity manifest: ${options.parityManifestPath}.`);
+    }
+
+    const declaredHdriPath = options.hdriPath ?? parity?.manifest.world?.hdriPath;
+    const expectedManifestSha256 = parity?.manifest.world?.hdriSha256;
+    const hdriCandidates: string[] = [];
+    if (declaredHdriPath?.trim()) {
+      if (options.hdriPath !== undefined || path.isAbsolute(declaredHdriPath)) {
+        hdriCandidates.push(path.resolve(declaredHdriPath));
+      }
+      if (parity) hdriCandidates.push(path.resolve(path.dirname(parity.path), declaredHdriPath));
+      if (options.projectDir)
+        hdriCandidates.push(path.resolve(options.projectDir, declaredHdriPath));
+    }
+    const hdriPath = hdriCandidates.find((candidate) =>
+      fs.statSync(candidate, { throwIfNoEntry: false })?.isFile(),
+    );
+    const actualHdriSha256 = hdriPath ? sha256FileStream(hdriPath).sha256 : undefined;
+    const mismatch = [expectedManifestSha256, expectedLightingSha256].some(
+      (expected) =>
+        expected !== undefined &&
+        actualHdriSha256 !== undefined &&
+        expected.trim().toLowerCase() !== actualHdriSha256,
+    );
+    if (options.hdriPath !== undefined && !hdriPath) {
+      warnings.push(`HDRI file not found: ${options.hdriPath}.`);
+    } else if (
+      parity &&
+      !hdriPath &&
+      (expectedManifestSha256 !== undefined || expectedLightingSha256 !== undefined)
+    ) {
+      warnings.push("Could not locate the HDRI file to verify its declared SHA-256.");
+    }
+
+    if (mismatch) {
+      checks.push({
+        id: "parity_hdri_consistency",
+        verdict: "failed",
+        blocking: true,
+        summary: [
+          "HDRI SHA-256 mismatch with the parity manifest or lighting provenance.",
+          ...warnings,
+        ].join(" "),
+        details: { expectedManifestSha256, expectedLightingSha256, actualHdriSha256, hdriPath },
+      });
+    } else if (warnings.length > 0) {
+      checks.push({
+        id: "parity_hdri_consistency",
+        verdict: "warning",
+        blocking: false,
+        summary: warnings.join(" "),
+      });
+    } else if (parity || (actualHdriSha256 && expectedLightingSha256)) {
+      let summary = "Recorded parity manifest check (no expected HDRI SHA-256 declared).";
+      if (actualHdriSha256 && expectedManifestSha256) {
+        summary = "Verified HDRI SHA-256 matches parity manifest.";
+      } else if (actualHdriSha256 && expectedLightingSha256) {
+        summary = "Verified HDRI SHA-256 matches lighting provenance.";
+      }
+      checks.push({
+        id: "parity_hdri_consistency",
+        verdict: "passed",
+        blocking: false,
+        summary,
+      });
+    }
+  }
+
   if (checks.length === 0) {
     checks.push({
       id: "no_inputs_provided",
@@ -504,6 +595,8 @@ export function runModelingQc(options: RunModelingQcOptions): ModelingQcReport {
       }),
     contentHashSource: callerContentHash ? "caller" : "computed",
     compiledSpecHash,
+    parityManifestPath: parity?.path,
+    parityManifestSha256: parity ? sha256Buffer(parity.bytes) : undefined,
     lightingProvenance,
     state: failedBlocking ? "failed" : "passed",
     checks,

@@ -44,6 +44,7 @@ export interface RoleAttemptExecutionResult {
   rawText?: string;
   parsedJson?: unknown;
   error?: string;
+  errorCode?: string;
   audit?: WorkerAuditSummary;
   durationMs?: number;
 }
@@ -55,6 +56,7 @@ export interface ExecutePlatformRoleTaskOptions<TTask, TArtifact> {
   basePrompt: string;
   initialAttachments: readonly string[];
   maxRepairAttempts?: number;
+  recoverOnErrorCodes?: readonly string[];
   compactRepairPrompt?: boolean;
   buildRepairPrompt?: (ctx: {
     attempt: number;
@@ -89,6 +91,8 @@ export interface ExecutePlatformRoleTaskOptions<TTask, TArtifact> {
 export interface ExecutePlatformRoleTaskResult<TArtifact> {
   ok: boolean;
   status?: "completed" | "needs_input" | "failed";
+  recoveredFromFailure?: boolean;
+  recoveredErrorCode?: string;
   needsInput?: RoleNeedsInputPayload;
   attempts: number;
   durationMs: number;
@@ -106,7 +110,7 @@ export interface ExecutePlatformRoleTaskResult<TArtifact> {
  *
  * Enforces:
  * 1. Bounded attempt loop (`1 + maxRepairAttempts`)
- * 2. Hard validator execution after each successful executor run
+ * 2. Hard validator execution after executor success or an opted-in failure
  * 3. Automatic repair prompt + repair attachment feedback when validation rejects
  * 4. Zero domain-specific branching inside `platform/`
  */
@@ -148,6 +152,44 @@ export async function executePlatformRoleTask<TTask, TArtifact = unknown>(
     lastParsedJson = exec.parsedJson;
 
     if (!exec.ok) {
+      if (
+        options.validator &&
+        exec.errorCode !== undefined &&
+        options.recoverOnErrorCodes?.includes(exec.errorCode)
+      ) {
+        try {
+          const validation = await options.validator.validate({
+            task: options.task,
+            attempt,
+            workerDir: options.workerDir,
+            outputDir: options.outputDir,
+            rawText: exec.rawText,
+            parsedJson: exec.parsedJson,
+            stagedAttachments: attachments,
+          });
+          if (validation.ok === true && !validation.needsInput) {
+            return {
+              ok: true,
+              status: "completed",
+              recoveredFromFailure: true,
+              recoveredErrorCode: exec.errorCode,
+              attempts: attempt,
+              durationMs: Math.round(performance.now() - started),
+              artifact: validation.artifact,
+              rawText: lastRawText,
+              parsedJson: lastParsedJson,
+              audit: lastAudit,
+              validationIssues: [
+                ...validation.blockingIssues,
+                ...(validation.warnings ?? []),
+                `Recovered valid staged output after executor failure (${exec.errorCode}): ${exec.error ?? "executor error"}`,
+              ],
+            };
+          }
+        } catch {
+          // Keep the original executor failure if recovery validation throws.
+        }
+      }
       return {
         ok: false,
         status: "failed",

@@ -425,13 +425,26 @@ export function createRenderAndAuthorHandlers(
         );
         const scOpts = readOptionBag(args, "showcaseOptions");
         const projectDir = resolveOptionalProjectDir(args);
+        const rawOutputHtmlPath = stringOption(
+          scOpts.outputHtmlPath ?? args.outputHtmlPath,
+        )?.trim();
+        const autoTranscodeInlinePreview =
+          (scOpts.autoTranscodeInlinePreview ?? args.autoTranscodeInlinePreview) === true;
         const failedRunId = stringOption(scOpts.failedRunId ?? args.failedRunId)?.trim();
         const bypassReason = stringOption(scOpts.bypassRoleReason ?? args.bypassRoleReason)?.trim();
         const outFilename =
           typeof args.outputFilename === "string" && args.outputFilename.trim()
             ? args.outputFilename.trim()
             : "showcase.html";
-        const outputHtmlPath = resolveContainedPlatformPath(outDir, outFilename);
+        const outputRoot =
+          rawOutputHtmlPath && args.outputDir === undefined && projectDir ? projectDir : outDir;
+        // The containment helper accepts relative paths and rejects traversal and symlinks.
+        const outputHtmlPath = resolveContainedPlatformPath(
+          outputRoot,
+          rawOutputHtmlPath && path.isAbsolute(rawOutputHtmlPath)
+            ? path.relative(outputRoot, rawOutputHtmlPath)
+            : rawOutputHtmlPath || outFilename,
+        );
         const resolvedEntry = scOpts.entryScriptPath ?? args.entryScriptPath ?? args.scriptPath;
         const resolvedGlb = scOpts.glbPath ?? args.glbPath ?? args.inputGlbPath;
         const resolvedTitle = scOpts.title ?? args.title;
@@ -453,6 +466,7 @@ export function createRenderAndAuthorHandlers(
             .optional()
             .parse(scOpts.cyclesStills ?? args.cyclesStills),
           maxInlineVideoBytes: numberOption(scOpts.maxInlineVideoBytes ?? args.maxInlineVideoBytes),
+          autoTranscodeInlinePreview,
           title: typeof resolvedTitle === "string" ? resolvedTitle : undefined,
           htmlTemplatePath: typeof resolvedTemplate === "string" ? resolvedTemplate : undefined,
           minify: (scOpts.minify ?? args.minify) === true,

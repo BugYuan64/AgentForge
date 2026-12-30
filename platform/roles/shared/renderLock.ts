@@ -19,7 +19,7 @@ export interface RenderLockOptions {
   label?: string;
   /** Lease TTL in milliseconds (auto-renewed while held). Default 120_000. */
   ttlMs?: number;
-  /** Maximum time to wait for a slot before failing. Default 600_000. */
+  /** Maximum time to wait for a slot before failing. Default 1_800_000. */
   waitTimeoutMs?: number;
   /** Initial poll delay while waiting for a slot. Default 75. */
   pollIntervalMs?: number;
@@ -59,7 +59,7 @@ interface LockFileRecord {
 }
 
 const DEFAULT_TTL_MS = 120_000;
-const DEFAULT_WAIT_TIMEOUT_MS = 600_000;
+const DEFAULT_WAIT_TIMEOUT_MS = 1_800_000;
 const DEFAULT_POLL_MS = 75;
 
 function sanitizeLockName(raw: string): string {

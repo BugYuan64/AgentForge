@@ -229,7 +229,7 @@ export const GAME_TOOL_DEFINITIONS = [
         .default("workspace_lint"),
       async: z.boolean().optional(),
       batchId: z.string().optional(),
-      timeoutMs: z.number().int().positive().max(120_000).optional(),
+      timeoutMs: z.number().int().positive().max(1_800_000).optional(),
       testScript: z.string().optional(),
       testScripts: z.array(z.string()).optional(),
       scenes: z.array(z.string()).optional(),

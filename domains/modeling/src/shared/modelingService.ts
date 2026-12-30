@@ -48,6 +48,7 @@ import { MODELING_QC_LATEST_REL, type ModelingQcReport } from "./qc.js";
 
 export const MODELING_REVIEW_HISTORY_REL = "qc/reviews/history.json" as const;
 export const MODELING_ROLE_PROVENANCE_REL = "modeling/role-provenance.jsonl" as const;
+const OPEN_FINDING_MAX_MESSAGE_CHARS = 1800;
 const modelingReviewLock = new SingleInstanceSlotLock();
 
 export type ModelingReviewEntry = Pick<
@@ -128,6 +129,13 @@ export function persistRefinedModelingSpec(
   return { refinedSpecPath, revisionPath, refinedSpecHash };
 }
 
+function truncateFindingMessage(raw: string): string {
+  return raw
+    .trim()
+    .slice(0, OPEN_FINDING_MAX_MESSAGE_CHARS)
+    .replace(/[\uD800-\uDBFF]$/u, "");
+}
+
 export function extractOpenFindingsFromReviewHistory(
   history: ModelingReviewEntry[],
   callerIssues?: string[],
@@ -136,7 +144,11 @@ export function extractOpenFindingsFromReviewHistory(
   const closed = new Set<string>();
   for (const { round, report, openFindings } of history) {
     for (const finding of openFindings ?? []) {
-      if (!closed.has(finding.findingId)) findings.set(finding.findingId, finding);
+      if (closed.has(finding.findingId)) continue;
+      findings.set(finding.findingId, {
+        ...finding,
+        message: truncateFindingMessage(finding.message) || "Visual review finding",
+      });
     }
     (report.issues ?? []).forEach((issue, index) => {
       if (issue.severity !== "blocking") return;
@@ -155,7 +167,7 @@ export function extractOpenFindingsFromReviewHistory(
         targetId: issue.targetId,
         severity: "blocking",
         category: issue.category,
-        message: issue.message,
+        message: truncateFindingMessage(issue.message) || "Visual review finding",
         round,
         source: "issue",
       });
@@ -170,7 +182,7 @@ export function extractOpenFindingsFromReviewHistory(
         targetId: report.projectId,
         severity: (status[1] ?? status[2])?.toLowerCase() === "fail" ? "blocking" : "partial",
         category: "style_fidelity",
-        message: finding.trim(),
+        message: truncateFindingMessage(finding),
         round,
         source: "finding",
       });
@@ -197,10 +209,7 @@ export function extractOpenFindingsFromReviewHistory(
   const latest = history.at(-1);
   for (const issue of callerIssues ?? []) {
     if (open.length >= 32) break;
-    const message = issue
-      .trim()
-      .slice(0, 600)
-      .replace(/[\uD800-\uDBFF]$/u, "");
+    const message = truncateFindingMessage(issue);
     const key = message.toLowerCase();
     const findingId = `caller_${sha256CanonicalJson(key).slice(0, 16)}`;
     if (!message || seen.has(key) || closed.has(findingId)) continue;
@@ -1125,7 +1134,7 @@ async function runModelingVisualReview(options: ModelingVisualReviewOptions) {
       previousIssues: Array.isArray(evidenceInput.previousIssues)
         ? evidenceInput.previousIssues.map((issue: unknown) =>
             typeof issue === "string"
-              ? issue.slice(0, 600).replace(/[\uD800-\uDBFF]$/u, "")
+              ? issue.slice(0, 1800).replace(/[\uD800-\uDBFF]$/u, "")
               : issue,
           )
         : evidenceInput.previousIssues,

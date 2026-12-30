@@ -135,7 +135,7 @@ export const RoleBindingSchema = z.object({
   candidates: z.array(SlotCandidateEntrySchema).optional(),
   maxConcurrency: z.number().int().min(1).max(16).optional(),
   requiresMultimodal: z.boolean().optional(),
-  timeoutSec: z.number().int().min(10).max(900).default(180),
+  timeoutSec: z.number().int().min(10).max(7200).default(1800),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
   mcps: z.array(z.string().min(1)).default([]),
@@ -151,8 +151,8 @@ export const DynamicRoleOverrideSchema = z.object({
   mcps: z.array(z.string().min(1)).optional(),
   attachments: z.array(z.string().min(1)).optional(),
   includeVideoCreatorMcp: z.boolean().optional(),
-  timeoutSec: z.number().int().min(10).max(900).optional(),
-  idleTimeoutSec: z.number().finite().positive().max(900).optional(),
+  timeoutSec: z.number().int().min(10).max(7200).optional(),
+  idleTimeoutSec: z.number().finite().positive().max(3600).optional(),
 });
 export type DynamicRoleOverride = z.infer<typeof DynamicRoleOverrideSchema>;
 

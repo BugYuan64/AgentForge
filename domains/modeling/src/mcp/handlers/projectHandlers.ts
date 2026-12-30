@@ -24,7 +24,7 @@ import {
   stringOption,
 } from "./context.js";
 
-const MAX_ROLE_JOB_WAIT_MS = 120_000;
+const MAX_ROLE_JOB_WAIT_MS = 1_800_000;
 
 export function createProjectHandlers(
   ctx: ModelingHandlerContext,

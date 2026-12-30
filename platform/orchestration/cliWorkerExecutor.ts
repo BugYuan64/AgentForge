@@ -157,7 +157,7 @@ export function createCliWorkerExecutor(options: {
       const idleTimeoutSec =
         typeof rawIdleSec === "number" && Number.isFinite(rawIdleSec) && rawIdleSec > 0
           ? Math.min(unit.task.budget.timeoutSec, Math.max(0.05, rawIdleSec))
-          : Math.min(unit.task.budget.timeoutSec, 240);
+          : Math.min(unit.task.budget.timeoutSec, 900);
 
       const outcome = await runIsolatedSubprocess({
         binary: command,

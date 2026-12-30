@@ -1337,7 +1337,7 @@
         "effort": "max"
       },
       "maxConcurrency": 1,
-      "timeoutSec": 180,
+      "timeoutSec": 1800,
       "maxRetries": 1,
       "skills": [
         "role-director-core"
@@ -1423,7 +1423,7 @@
       "maxConcurrency": 1,
       "requiresMultimodal": true,
       "heterogeneousPolicy": "warn_same_family",
-      "timeoutSec": 180,
+      "timeoutSec": 1800,
       "maxRetries": 1,
       "skills": [
         "visual-qc-review"
@@ -1497,7 +1497,8 @@
             "effort": "max"
           }
         ]
-      }
+      },
+      "timeoutSec": 1800
     }
   },
   "skills": {

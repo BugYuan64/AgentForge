@@ -912,8 +912,8 @@ describe("Gateway active-job eviction guard, role timeouts, shard advisory, and 
       configPath: cfgPath,
       role: "visual_reviewer",
     });
-    expect(directorSlot.timeoutSec).toBe(420);
-    expect(reviewerSlot.timeoutSec).toBe(420);
+    expect(directorSlot.timeoutSec).toBe(1800);
+    expect(reviewerSlot.timeoutSec).toBe(1800);
     expect(RECOMMENDED_MAX_SHOTS_PER_CODER_SHARD).toBe(4);
 
     const ideationText =

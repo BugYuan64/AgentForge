@@ -165,7 +165,7 @@ export function registerGameRoleProfiles(): void {
       description: "Parallel Godot 4.x GDScript gameplay & logic worker slot.",
       defaultSkills: ["game-gdscript-logic", "game-godot-4"],
       defaultMaxConcurrency: 4,
-      defaultTimeoutSec: 240,
+      defaultTimeoutSec: 1800,
     },
     { replace: true },
   );
@@ -176,7 +176,7 @@ export function registerGameRoleProfiles(): void {
       description: "Parallel Godot 4.x TSCN scene, HUD & shader worker slot.",
       defaultSkills: ["game-scene-shader", "game-godot-4"],
       defaultMaxConcurrency: 4,
-      defaultTimeoutSec: 240,
+      defaultTimeoutSec: 1800,
     },
     { replace: true },
   );

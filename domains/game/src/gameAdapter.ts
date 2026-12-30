@@ -705,7 +705,7 @@ export class GameDomainAdapter implements DomainAdapter {
   private async headlessCheck(context: AdapterTaskContext, root: string, staging: string) {
     const signal = AbortSignal.any([
       context.signal,
-      AbortSignal.timeout((context.task.budget?.timeoutSec ?? 300) * 1000),
+      AbortSignal.timeout((context.task.budget?.timeoutSec ?? 1800) * 1000),
     ]);
     const run = await runGameHeadlessCheck({
       projectRoot: root,
@@ -734,7 +734,7 @@ export class GameDomainAdapter implements DomainAdapter {
     const params = context.task.parameters;
     const signal = AbortSignal.any([
       context.signal,
-      AbortSignal.timeout((context.task.budget?.timeoutSec ?? 300) * 1000),
+      AbortSignal.timeout((context.task.budget?.timeoutSec ?? 1800) * 1000),
     ]);
     const run = await runGameVisualCapture({
       projectRoot: root,
@@ -793,7 +793,7 @@ export class GameDomainAdapter implements DomainAdapter {
     const safeFilename = filenameOnly(filename);
     const signal = AbortSignal.any([
       context.signal,
-      AbortSignal.timeout((context.task.budget?.timeoutSec ?? 300) * 1000),
+      AbortSignal.timeout((context.task.budget?.timeoutSec ?? 1800) * 1000),
     ]);
     const res = await exportGameProject({
       projectRoot: root,

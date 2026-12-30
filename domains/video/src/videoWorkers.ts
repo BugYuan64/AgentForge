@@ -109,7 +109,7 @@ export const VideoWorkerTaskInputSchema = z.object({
   designatedSkills: z.array(z.string().min(1)).max(8).optional(),
   styleSkills: z.array(z.string().min(1)).max(6).optional(),
   userStyleNotes: z.string().max(1500).optional(),
-  timeoutSec: z.number().int().min(10).max(900).optional(),
+  timeoutSec: z.number().int().min(10).max(7200).optional(),
 });
 export type VideoWorkerTaskInput = z.infer<typeof VideoWorkerTaskInputSchema>;
 
@@ -419,7 +419,7 @@ function prepareVideoWorkerBatch(input: VideoWorkerBatchInput) {
       styleSkills: task.styleSkills,
       autoMatchStyles: task.styleSkills === undefined,
       skillSearchRoots: [...VIDEO_SKILL_SEARCH_ROOTS],
-      timeoutSec: task.timeoutSec ?? (isWorldArchitect ? 360 : isShotCoder ? 240 : 180),
+      timeoutSec: task.timeoutSec,
       metadata: {
         roleInstance: input.roleInstance,
         shotId: shotIds.length === 1 ? shotIds[0] : undefined,

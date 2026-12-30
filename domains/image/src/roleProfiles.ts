@@ -110,7 +110,7 @@ export function registerImageRoleProfiles(): void {
       description: "Parallel HTML/CSS/SVG precision image template coder worker slot.",
       defaultSkills: ["image-precision-render"],
       defaultMaxConcurrency: 4,
-      defaultTimeoutSec: 180,
+      defaultTimeoutSec: 1800,
     },
     { replace: true },
   );

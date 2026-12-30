@@ -43,7 +43,7 @@ export const HtmlShowcaseWorkerTaskInputSchema = z.object({
   attachments: z.array(z.string().min(1)).optional(),
   styleSkills: z.array(z.string().min(1)).optional(),
   userStyleNotes: z.string().max(1500).optional(),
-  timeoutSec: z.number().int().min(10).max(900).optional(),
+  timeoutSec: z.number().int().min(10).max(7200).optional(),
 });
 
 export interface HtmlShowcaseWorkerItemResult extends WorkerBatchItemResult<string> {

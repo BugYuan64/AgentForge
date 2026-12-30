@@ -46,7 +46,7 @@ export function resolveScultaCompanionEndpoint(
     url: slot.url,
     env: slot.env,
     passEnv: slot.passEnv,
-    timeoutSec: slot.timeoutSec ?? 180,
+    timeoutSec: slot.timeoutSec ?? 1800,
   };
 }
 

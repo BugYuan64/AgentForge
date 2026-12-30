@@ -31,7 +31,7 @@ export const ImageTemplateWorkerTaskInputSchema = z.object({
   renderToAsset: z.boolean().default(false),
   assetId: EntityIdSchema.optional(),
   seriesPage: z.number().int().positive().max(64).optional(),
-  timeoutSec: z.number().int().min(10).max(900).optional(),
+  timeoutSec: z.number().int().min(10).max(7200).optional(),
 });
 export type ImageTemplateWorkerTaskInput = z.infer<typeof ImageTemplateWorkerTaskInputSchema>;
 
@@ -221,7 +221,7 @@ export async function dispatchImageTemplateWorkerBatch(input: {
         "domains/image/skills/styles",
         "host/skills",
       ],
-      timeoutSec: task.timeoutSec ?? 180,
+      timeoutSec: task.timeoutSec,
       metadata: { width, height },
     };
   });

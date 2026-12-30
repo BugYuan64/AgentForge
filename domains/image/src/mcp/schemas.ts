@@ -237,7 +237,7 @@ export const schemas = {
     notes: z.string().max(1000).optional(),
     jobId: z.string().min(1).max(120).optional(),
     batchId: z.string().min(1).max(120).optional(),
-    timeoutMs: z.number().int().positive().max(120_000).optional(),
+    timeoutMs: z.number().int().positive().max(1_800_000).optional(),
     jobStatus: ImageJobStatusSchema.optional(),
     limit: z.number().int().min(1).max(200).optional(),
     reason: z.string().max(500).optional(),

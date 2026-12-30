@@ -31,6 +31,7 @@ export interface BuildHtmlShowcaseOptions {
   cyclesVideoPath?: string;
   cyclesStills?: Array<{ label: string; path: string }>;
   maxInlineVideoBytes?: number;
+  autoTranscodeInlinePreview?: boolean;
   singleFileOffline?: boolean;
   title?: string;
   htmlTemplatePath?: string;
@@ -86,6 +87,21 @@ export interface HtmlShowcaseHudAudit {
   cleanGalleryPassed: boolean;
 }
 
+export interface HtmlShowcaseVideoAudit {
+  videoCount: number;
+  videos: Array<{
+    index: number;
+    readyState: number;
+    networkState: number;
+    errorCode: number | null;
+    videoWidth: number;
+    videoHeight: number;
+    duration: number | null;
+    hasSrc: boolean;
+  }>;
+  allHealthy: boolean;
+}
+
 export interface VerifyHtmlWebglResult {
   ok: boolean;
   htmlPath: string;
@@ -101,6 +117,7 @@ export interface VerifyHtmlWebglResult {
   presetScreenshots?: Record<string, string>;
   paritySheetPath?: string;
   hudAudit?: HtmlShowcaseHudAudit;
+  videoAudit?: HtmlShowcaseVideoAudit;
   overlayHidden?: boolean;
   overlayWaitMs?: number;
   motionDelta?: number;
@@ -190,6 +207,65 @@ function readShowcaseTexture(
     }
   }
   return undefined;
+}
+
+function transcodeInlinePreview(
+  videoPath: string,
+  maxBytes: number,
+  warnings: string[],
+): Buffer | undefined {
+  const tempRoot = os.tmpdir();
+  let tempDir: string | undefined;
+  try {
+    tempDir = fs.mkdtempSync(path.join(tempRoot, "agentforge-inline-video-"));
+    const tempOut = path.join(tempDir, "preview.mp4");
+    const result = runFfmpegSync([
+      "-y",
+      "-i",
+      videoPath,
+      "-vf",
+      "scale='min(1280,iw)':-2",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "medium",
+      "-crf",
+      "21",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "+faststart",
+      "-an",
+      tempOut,
+    ]);
+    if (result.error || result.status !== 0) {
+      throw new Error(result.error?.message ?? `FFmpeg exited with status ${result.status}`);
+    }
+    const tempStat = fs.statSync(tempOut, { throwIfNoEntry: false });
+    if (!tempStat?.isFile() || tempStat.size === 0) {
+      throw new Error("FFmpeg produced no preview video");
+    }
+    if (tempStat.size > maxBytes) {
+      throw new Error(
+        `the preview is ${tempStat.size} bytes and exceeds the ${maxBytes}-byte limit`,
+      );
+    }
+    const preview = fs.readFileSync(tempOut);
+    warnings.push(
+      `Cycles video was auto-transcoded to an inline preview (${preview.length} bytes, limit ${maxBytes} bytes).`,
+    );
+    return preview;
+  } catch (error) {
+    warnings.push(
+      `Could not inline the auto-transcoded Cycles preview: ${error instanceof Error ? error.message : String(error)}.`,
+    );
+    return undefined;
+  } finally {
+    if (tempDir) {
+      const containedTempDir = resolveContainedPlatformPath(tempRoot, path.basename(tempDir));
+      fs.rmSync(containedTempDir, { recursive: true, force: true });
+    }
+  }
 }
 
 /**
@@ -294,8 +370,13 @@ export async function buildHtmlShowcase(
   const videoStat = videoPath ? fs.statSync(videoPath, { throwIfNoEntry: false }) : undefined;
   if (videoPath && videoStat?.isFile()) {
     const maxBytes = options.maxInlineVideoBytes ?? 16 * 1024 * 1024;
+    let video: Buffer | undefined;
     if (videoStat.size <= maxBytes) {
-      const video = fs.readFileSync(videoPath);
+      video = fs.readFileSync(videoPath);
+    } else if (options.autoTranscodeInlinePreview === true) {
+      video = transcodeInlinePreview(videoPath, maxBytes, warnings);
+    }
+    if (video) {
       embeddedVideoBytes = video.length;
       data.__AGENTFORGE_CYCLES_VIDEO_URL__ = `data:video/mp4;base64,${video.toString("base64")}`;
     } else {
@@ -494,7 +575,8 @@ function composeParitySheet(imagePaths: string[], outputPath: string): void {
   }
 }
 
-function areShowcaseLoadingOverlaysHidden(): boolean {
+// Send browser source directly so host-side transpilation cannot inject runtime helpers.
+const ARE_SHOWCASE_LOADING_OVERLAYS_HIDDEN_EXPR = `(() => {
   const overlays = document.querySelectorAll(
     "[data-loading-overlay], #loading-overlay, .loading-overlay",
   );
@@ -511,20 +593,19 @@ function areShowcaseLoadingOverlaysHidden(): boolean {
       rect.height === 0
     );
   });
-}
+})()`;
 
-// Playwright serializes this function into the browser.
-function inspectShowcaseHud(expectedMode: ModelingHtmlHudMode): HtmlShowcaseHudAudit {
-  type Rect = { left: number; top: number; right: number; bottom: number };
+function buildInspectShowcaseHudExpr(expectedMode: ModelingHtmlHudMode): string {
+  return String.raw`((expectedMode) => {
   const width = window.innerWidth;
   const height = window.innerHeight;
   const viewport = { left: 0, top: 0, right: width, bottom: height };
   const hero = { left: width * 0.25, top: height * 0.2, right: width * 0.75, bottom: height * 0.8 };
-  const rects: Rect[] = [];
+  const rects = [];
   const telemetry = /\b\d[\d,]*\s*(?:tris|triangles|meshes|draws|vertices)\b|blender\s*\d+\.\d+/gi;
-  const intersects = (a: Rect, b: Rect) =>
+  const intersects = (a, b) =>
     a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-  const addRect = (rect: Rect, clip: Rect) => {
+  const addRect = (rect, clip) => {
     const left = Math.max(rect.left, clip.left);
     const top = Math.max(rect.top, clip.top);
     const right = Math.min(rect.right, clip.right);
@@ -534,9 +615,9 @@ function inspectShowcaseHud(expectedMode: ModelingHtmlHudMode): HtmlShowcaseHudA
     return true;
   };
   const range = document.createRange();
-  const transparent = (color: string) => color === "transparent" || color === "rgba(0, 0, 0, 0)";
-  const telemetryTextMatches = new Set<string>();
-  function visit(element: Element, overlay: boolean, clip: Rect): string {
+  const transparent = (color) => color === "transparent" || color === "rgba(0, 0, 0, 0)";
+  const telemetryTextMatches = new Set();
+  function visit(element, overlay, clip) {
     if (element.matches("canvas, script, style, template, [hidden], dialog:not([open])")) return "";
     const style = getComputedStyle(element);
     if (
@@ -578,7 +659,7 @@ function inspectShowcaseHud(expectedMode: ModelingHtmlHudMode): HtmlShowcaseHudA
         );
       if (paintsBox) addRect(bounds, parentClip);
     }
-    const text: string[] = [];
+    const text = [];
     for (const node of element.childNodes) {
       if (node instanceof Element) {
         text.push(visit(node, positioned, innerClip));
@@ -607,8 +688,8 @@ function inspectShowcaseHud(expectedMode: ModelingHtmlHudMode): HtmlShowcaseHudA
   );
   let area = 0;
   for (let i = 1; i < edges.length; i++) {
-    const left = edges[i - 1]!;
-    const right = edges[i]!;
+    const left = edges[i - 1];
+    const right = edges[i];
     const spanning = rects
       .filter((r) => r.left < right && r.right > left)
       .sort((a, b) => a.top - b.top);
@@ -628,6 +709,38 @@ function inspectShowcaseHud(expectedMode: ModelingHtmlHudMode): HtmlShowcaseHudA
     cleanGalleryPassed:
       !overlapsHeroCenter && telemetryTextMatches.size === 0 && overlayAreaRatio <= 0.22,
   };
+})(${JSON.stringify(expectedMode)})`;
+}
+
+function buildInspectShowcaseVideosExpr(waitMs: number): string {
+  return `(async () => {
+  const deadline = performance.now() + ${JSON.stringify(waitMs)};
+  while (true) {
+    const videos = Array.from(document.querySelectorAll("video"), (video, index) => ({
+      index,
+      readyState: video.readyState,
+      networkState: video.networkState,
+      errorCode: video.error?.code ?? null,
+      videoWidth: video.videoWidth,
+      videoHeight: video.videoHeight,
+      duration: Number.isFinite(video.duration) ? video.duration : null,
+      hasSrc: Boolean(
+        video.currentSrc || video.srcObject || video.getAttribute("src")?.trim() ||
+        Array.from(video.querySelectorAll(":scope > source[src]")).some(
+          (source) => source.getAttribute("src")?.trim(),
+        ),
+      ),
+    }));
+    const remainingMs = deadline - performance.now();
+    if (
+      remainingMs <= 0 ||
+      !videos.some((video) => video.hasSrc && video.readyState === 0 && video.errorCode === null)
+    ) {
+      return videos;
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.min(50, remainingMs)));
+  }
+})()`;
 }
 
 /**
@@ -751,6 +864,7 @@ export async function verifyHtmlShowcaseWebgl(
   let motionSource: VerifyHtmlWebglResult["motionSource"];
   let motionVerified = false;
   let hudAudit: HtmlShowcaseHudAudit | undefined;
+  let videoAudit: HtmlShowcaseVideoAudit | undefined;
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -790,11 +904,15 @@ export async function verifyHtmlShowcaseWebgl(
       Boolean((window as ShowcaseWindow).__SHOWCASE__),
     );
     if (hasShowcaseHook) {
+      const readyTimeoutMs =
+        timeoutMs > 45_000
+          ? Math.min(60_000, Math.round(timeoutMs / 2))
+          : Math.min(10_000, timeoutMs / 2);
       try {
         await page.waitForFunction(
           () => (window as ShowcaseWindow).__SHOWCASE__?.ready === true,
           undefined,
-          { timeout: Math.min(10_000, timeoutMs / 2) },
+          { timeout: readyTimeoutMs },
         );
       } catch (error) {
         if (!(error instanceof errors.TimeoutError)) throw error;
@@ -806,12 +924,16 @@ export async function verifyHtmlShowcaseWebgl(
       blockingIssues.push("Strict parity verification requires window.__SHOWCASE__ QA hooks.");
     }
 
-    overlayHidden = await page.evaluate(areShowcaseLoadingOverlaysHidden);
+    overlayHidden = await page.evaluate<boolean>(ARE_SHOWCASE_LOADING_OVERLAYS_HIDDEN_EXPR);
     if (!overlayHidden) {
       const waitStarted = performance.now();
+      const overlayTimeoutMs =
+        timeoutMs > 45_000
+          ? Math.min(15_000, Math.round(timeoutMs / 4))
+          : Math.min(3_000, timeoutMs);
       try {
-        await page.waitForFunction(areShowcaseLoadingOverlaysHidden, undefined, {
-          timeout: Math.min(3_000, timeoutMs),
+        await page.waitForFunction(ARE_SHOWCASE_LOADING_OVERLAYS_HIDDEN_EXPR, undefined, {
+          timeout: overlayTimeoutMs,
         });
         overlayHidden = true;
       } catch (error) {
@@ -827,7 +949,9 @@ export async function verifyHtmlShowcaseWebgl(
     const effectiveHudMode: ModelingHtmlHudMode =
       expectedHudMode ?? showcaseStats?.hudMode ?? "clean_gallery";
     if (expectedHudMode || hasShowcaseHook) {
-      hudAudit = await page.evaluate(inspectShowcaseHud, effectiveHudMode);
+      hudAudit = await page.evaluate<HtmlShowcaseHudAudit>(
+        buildInspectShowcaseHudExpr(effectiveHudMode),
+      );
       if (expectedHudMode === "clean_gallery" && !hudAudit.cleanGalleryPassed) {
         const reasons: string[] = [];
         if (hudAudit.overlapsHeroCenter) reasons.push("overlay overlaps hero center");
@@ -970,6 +1094,36 @@ export async function verifyHtmlShowcaseWebgl(
     canvasHeight = canvasInfo.height;
     webglAvailable = parityStrict ? canvasInfo.webgl2 : canvasInfo.webgl;
 
+    const videos = await page.evaluate<HtmlShowcaseVideoAudit["videos"]>(
+      buildInspectShowcaseVideosExpr(Math.min(3_000, timeoutMs)),
+    );
+    if (videos.length > 0) {
+      const allHealthy = videos.every(
+        (video) =>
+          video.errorCode === null &&
+          (!video.hasSrc ||
+            (video.readyState >= 1 && video.videoWidth > 0 && video.videoHeight > 0)),
+      );
+      videoAudit = { videoCount: videos.length, videos, allHealthy };
+      if (!allHealthy) {
+        for (const video of videos) {
+          if (video.errorCode !== null) {
+            blockingIssues.push(
+              `Showcase video at index ${video.index} reported media error code ${video.errorCode}.`,
+            );
+          } else if (video.hasSrc && video.readyState === 0) {
+            warnings.push(
+              `Showcase video at index ${video.index} did not load metadata within the wait period.`,
+            );
+          } else if (video.hasSrc && (video.videoWidth <= 0 || video.videoHeight <= 0)) {
+            warnings.push(
+              `Showcase video at index ${video.index} has no positive video dimensions.`,
+            );
+          }
+        }
+      }
+    }
+
     if (!canvasInfo.found || canvasWidth <= 0 || canvasHeight <= 0) {
       blockingIssues.push("No active non-zero <canvas> rendered in HTML showcase.");
     } else if (parityStrict && !canvasInfo.webgl2) {
@@ -1057,6 +1211,7 @@ export async function verifyHtmlShowcaseWebgl(
     ...(presetScreenshots.size ? { presetScreenshots: Object.fromEntries(presetScreenshots) } : {}),
     ...(paritySheetPath ? { paritySheetPath } : {}),
     ...(hudAudit ? { hudAudit } : {}),
+    ...(videoAudit ? { videoAudit } : {}),
     overlayHidden,
     overlayWaitMs,
     ...(motionDelta !== undefined ? { motionDelta } : {}),

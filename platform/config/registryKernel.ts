@@ -459,6 +459,12 @@ function synchronizeTopLevelRolesAndLegacyWorkers(
       ...(config.roles?.workers?.maxConcurrency !== undefined
         ? { maxConcurrency: config.roles.workers.maxConcurrency }
         : {}),
+      ...(config.roles?.workers?.timeoutSec !== undefined
+        ? { timeoutSec: config.roles.workers.timeoutSec }
+        : {}),
+      ...(config.roles?.workers?.idleTimeoutSec !== undefined
+        ? { idleTimeoutSec: config.roles.workers.idleTimeoutSec }
+        : {}),
       ...(normalizedWorkersAdapters ? { adapters: normalizedWorkersAdapters } : {}),
       ...(normalizedWorkersLastUsed ? { lastUsed: normalizedWorkersLastUsed } : {}),
       ...(Object.keys(coderSlotsInput).length > 0 ? { slots: coderSlotsInput } : {}),

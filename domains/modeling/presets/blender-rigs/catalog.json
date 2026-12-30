@@ -114,6 +114,52 @@
         "video",
         "image"
       ]
+    },
+    {
+      "id": "procedural-texture-baker",
+      "name": "Tileable procedural PBR texture baker",
+      "relativePath": "presets/blender-rigs/texture_baker.py",
+      "sha256": "0374ccf014ad2a707a5c2f4167f2dc6401af4addd2737ee6dac273358ef242c1",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "useCases": ["无缝贴图", "程序化材质", "PBR", "glTF", "texture baking", "rock", "asphalt", "brushed metal"],
+      "example": "from texture_baker import bake_smooth_damp_asphalt\nmaps = bake_smooth_damp_asphalt('textures', size=512, seed=42, wetness=0.45)",
+      "summary": "Bakes tileable Base Color, roughness, and OpenGL normal PNGs for rock, damp asphalt, and brushed rotors.",
+      "whyGood": "Seeded periodic noise makes each texture set repeatable, with feathered damp patches and concentric machining marks available from NumPy alone.",
+      "tagsZh": [
+        "无缝贴图",
+        "程序化材质",
+        "法线贴图",
+        "PBR"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "game",
+        "image"
+      ]
+    },
+    {
+      "id": "camera-frustum-checks",
+      "name": "Camera azimuth, foreground clearance, and focus checks",
+      "relativePath": "presets/blender-rigs/camera_frustum.py",
+      "sha256": "a6232fa30a6d8abe8f2451a5ad1c09a18f42689e779c0fe8604c5609696bc257",
+      "creator": "VideoCreator",
+      "license": "CC0-1.0",
+      "useCases": ["相机方位", "前景遮挡", "景深", "camera", "clearance", "focus"],
+      "example": "from camera_frustum import camera_azimuth_deg, check_foreground_obstructions\nview = camera_azimuth_deg((2,-4,1), (0,0,0))\nchecks = check_foreground_obstructions((2,-4,1), (0,0,0), [('stand', (1,-2,0.5), 0.2)])",
+      "summary": "Classifies camera azimuth, measures clearance to spheres and boxes, and configures diagnostic depth of field.",
+      "whyGood": "Target-relative angles and finite segment checks work in plain Python, and the focus helper uses an f/2.8 aperture floor by default.",
+      "tagsZh": [
+        "相机方位",
+        "前景遮挡",
+        "景深检查"
+      ],
+      "domains": [
+        "modeling",
+        "video",
+        "image"
+      ]
     }
   ]
 }

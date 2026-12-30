@@ -172,7 +172,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = options.dataRoot ? path.resolve(options.dataRoot) : undefined;
   const idleTtlMs = options.idleTtlMs ?? 10 * 60 * 1000;
-  const callTimeoutMs = options.callTimeoutMs ?? 15 * 60 * 1000;
+  const callTimeoutMs = options.callTimeoutMs ?? 60 * 60 * 1000;
   const children = new Map<GatewayDomain, ManagedChild>();
   const pendingSpawns = new Map<GatewayDomain, Promise<ManagedChild>>();
 

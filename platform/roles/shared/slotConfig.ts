@@ -149,6 +149,8 @@ const ExpertRegistrySchema = z.object({
           fallback: z.string().min(1).optional(),
           fallbackCandidateId: z.string().min(1).max(96).optional(),
           maxConcurrency: z.number().int().min(1).optional(),
+          timeoutSec: z.number().int().min(10).max(7200).optional(),
+          idleTimeoutSec: z.number().int().min(0).max(3600).optional(),
           adapters: z.array(z.unknown()).optional(),
           lastUsed: z.unknown().optional(),
           slots: z.record(z.unknown()).optional(),
@@ -174,6 +176,8 @@ interface NormalizedRoleRegistryView {
   workersFallback?: string;
   workersFallbackCandidateId?: string;
   workersMaxConcurrency?: number;
+  workersTimeoutSec?: number;
+  workersIdleTimeoutSec?: number;
   workersAdapters?: unknown[];
   workersLastUsed?: WorkerLastUsedSelection;
   executors: Record<string, unknown>;
@@ -246,6 +250,8 @@ function normalizeExpertRegistry(
     workersFallback: data.roles?.workers?.fallback,
     workersFallbackCandidateId: data.roles?.workers?.fallbackCandidateId,
     workersMaxConcurrency: data.roles?.workers?.maxConcurrency,
+    workersTimeoutSec: data.roles?.workers?.timeoutSec,
+    workersIdleTimeoutSec: data.roles?.workers?.idleTimeoutSec,
     workersAdapters: data.roles?.workers?.adapters,
     workersLastUsed: parsedWorkersLastUsed?.success ? parsedWorkersLastUsed.data : undefined,
     executors,
@@ -454,18 +460,28 @@ function loadPlatformRoleSlotConfigFromPair(
   const rawMcps = Array.isArray(binding.mcps)
     ? binding.mcps.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
     : [];
+  const inheritedWorkerTimeoutSec = !isSingleInstance
+    ? (local.workersTimeoutSec ?? base.workersTimeoutSec)
+    : undefined;
+  const inheritedWorkerIdleTimeoutSec = !isSingleInstance
+    ? (local.workersIdleTimeoutSec ?? base.workersIdleTimeoutSec)
+    : undefined;
   const timeoutSec =
     options.timeoutSecOverride ??
     (typeof binding.timeoutSec === "number" && Number.isFinite(binding.timeoutSec)
-      ? Math.max(10, Math.min(1800, Math.round(binding.timeoutSec)))
-      : isSingleInstance
-        ? 420
-        : (registeredDesc?.defaultTimeoutSec ?? 180));
+      ? Math.max(10, Math.min(7200, Math.round(binding.timeoutSec)))
+      : inheritedWorkerTimeoutSec !== undefined
+        ? Math.max(10, Math.min(7200, Math.round(inheritedWorkerTimeoutSec)))
+        : isSingleInstance
+          ? 1800
+          : (registeredDesc?.defaultTimeoutSec ?? 1800));
   const idleTimeoutSec =
     options.idleTimeoutSecOverride ??
     (typeof binding.idleTimeoutSec === "number" && Number.isFinite(binding.idleTimeoutSec)
-      ? Math.max(0, Math.min(1800, Math.round(binding.idleTimeoutSec)))
-      : undefined);
+      ? Math.max(0, Math.min(3600, Math.round(binding.idleTimeoutSec)))
+      : inheritedWorkerIdleTimeoutSec !== undefined
+        ? Math.max(0, Math.min(3600, Math.round(inheritedWorkerIdleTimeoutSec)))
+        : undefined);
   const maxRetries =
     typeof binding.maxRetries === "number" && Number.isFinite(binding.maxRetries)
       ? Math.max(0, Math.min(3, Math.round(binding.maxRetries)))

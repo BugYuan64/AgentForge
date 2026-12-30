@@ -30,9 +30,12 @@ glTF 2.0 / `.glb` carries standard PBR values, image textures bound to UV sets t
    - Bind one canonical `ShaderNodeTexImage` per glTF channel to avoid `More than one shader node tex image used for a texture`.
      Bake or simplify the export graph when several image nodes feed the same channel.
    - For Class-A clearcoat on sheetmetal, keep the base normal strength near `0.0` and apply micro-droplet or fine-grain normals only to `Coat Normal` in Blender and `clearcoatNormalMap` in Three.js. This keeps base reflections smooth.
+   - For UV-bounded dynamic normal or ripple overlays, use `extension = "EXTEND"` and add a 2px flat tangent-normal border `(0.5, 0.5, 1.0)` (8-bit RGB `(128, 128, 255)`). This keeps out-of-bounds UVs from sampling black and producing a hard normal seam.
 3. **Compact 2K Texture Packing.** Use `export_image_format="JPEG", export_image_quality=92` for opaque baked PBR maps that tolerate lossy compression, or WebP on compatible targets. Keep the full `2048px` resolution. For cutouts, use RGBA PNG or alpha-preserving WebP on compatible targets and verify the exported alpha channel, `alphaMode: "MASK"`, and intended `alphaCutoff`.
 4. **Vertex Color Mask & Parity Export.**
    - For procedural alpha or shoreline masks baked to vertex colors, make the mask layer active and use `export_vertex_color="ACTIVE"` and `export_all_vertex_colors=True`. Verify the mask exports as `COLOR_0`.
+   - Feather wet-asphalt and puddle roughness masks with `smoothstep` or blur. Hard binary `0.0`/`1.0` boundaries look like plastic cutouts under grazing WebGL2 specular reflections. Inspect the exported shoreline at grazing angles and check that the smooth roughness transition aligns with any `COLOR_0` alpha or mask data.
+   - Apply a Triangulate modifier or `bmesh.ops.triangulate` before baking tangent-space normals, then export the same triangulation with `export_tangents=True` so curved panels and n-gons retain consistent tangent handedness.
    - Export `parity.json` alongside the `.glb` via `--export-parity` so Three.js can match the Cycles camera vertical FOV and HDRI azimuth 1:1.
 5. **Real-Time Proxy Separation for Heavy Cycles Effects**:
    - Particle hair, 70k individual grass blades, and heavy path-traced caustics cannot export 1:1 into WebGL. Bake clean surface detail onto hero meshes, convert key foliage/fur silhouettes into lightweight cards/proxies if needed, and keep total real-time GLB within `polycountBudget`.

@@ -330,7 +330,7 @@ export function createVerifyAndExportHandlers(
           : [];
       if (ids.length === 0) throw new Error("role_job_wait requires jobId or batchId.");
       const timeoutMs =
-        typeof args.timeoutMs === "number" ? Math.min(args.timeoutMs, 120_000) : 60_000;
+        typeof args.timeoutMs === "number" ? Math.min(args.timeoutMs, 1_800_000) : 60_000;
       return { data: { check, ...(await roleJobManager.waitForJobs(ids, timeoutMs)) } };
     }
     if (check === "role_job_cancel") {

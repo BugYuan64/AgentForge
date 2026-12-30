@@ -35,7 +35,7 @@ export const scultaBatchOptions = z.object({
 export const MODELING_TOOL_DEFINITIONS = [
   {
     name: "modeling_env",
-    description: "Plugins, resource cards, and role models.",
+    description: "Resources and role models.",
     inputSchema: z.object({
       action: z
         .enum([
@@ -71,7 +71,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "modeling_catalog",
-    description: "Find presets and skills.",
+    description: "Presets and skills.",
     inputSchema: z.object({
       action: z.enum(["search", "list_skills", "read_skill"]).default("search"),
       source: z.enum(["models", "materials", "hdri", "blender-rigs"]).optional(),
@@ -113,7 +113,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "modeling_prompt",
-    description: "Manage prompt specs.",
+    description: "Prompt specs.",
     inputSchema: z.object({
       action: z
         .enum(["evaluate", "compile", "expand_contract", "save", "get", "list"])
@@ -130,7 +130,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "generate_glb",
-    description: "Build GLB models.",
+    description: "Build GLB.",
     inputSchema: z.object({
       presetModelId: z.string().optional(),
       materialId: z.string().optional(),
@@ -276,6 +276,8 @@ export const MODELING_TOOL_DEFINITIONS = [
           .optional(),
         inputGlbPath: z.string().optional(),
         showcaseOptions: z.record(z.string(), z.unknown()).optional(),
+        outputHtmlPath: z.string().optional(),
+        autoTranscodeInlinePreview: z.boolean().optional(),
         renderOptions: z.record(z.string(), z.unknown()).optional(),
         screenImagePath: z.string().optional(),
         presetModelId: z.string().optional(),
@@ -328,7 +330,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "handoff_bundle",
-    description: "Exchange 3D handoff bundles.",
+    description: "3D handoffs.",
     inputSchema: z.object({
       action: z.enum(["export", "import"]).default("export"),
       glbPath: z.string().optional(),
@@ -350,7 +352,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "modeling_project",
-    description: "Projects, jobs, reports, cleanup.",
+    description: "Jobs, reports, cleanup.",
     inputSchema: z.object({
       action: z
         .enum([

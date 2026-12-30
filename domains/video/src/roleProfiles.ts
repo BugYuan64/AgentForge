@@ -667,21 +667,21 @@ export function registerVideoRoleProfiles(): void {
       description: "Parallel Remotion TSX shot coding worker slot.",
       defaultSkills: ["ui-demo", "data-viz"],
       defaultMaxConcurrency: 4,
-      defaultTimeoutSec: 240,
+      defaultTimeoutSec: 1800,
     },
     {
       roles: ["video_template_filler", "template_filler"],
       description: "Parallel template props filling worker slot.",
       defaultSkills: ["marketing-batch", "motion-poster"],
       defaultMaxConcurrency: 4,
-      defaultTimeoutSec: 180,
+      defaultTimeoutSec: 1800,
     },
     {
       roles: ["video_world_architect"],
       description: "Shared procedural world design and implementation worker slot.",
       defaultSkills: ["procedural-world-craft", "custom-shot-authoring"],
       defaultMaxConcurrency: 1,
-      defaultTimeoutSec: 360,
+      defaultTimeoutSec: 1800,
     },
   ]) {
     const { roles, ...slotConfig } = slot;

@@ -7,6 +7,7 @@ export interface GlbMaterialChannelCoverage {
   name: string;
   usedPrimitiveCount: number;
   hasBaseColorTexture: boolean;
+  hasBaseColorFactor?: boolean;
   hasNormalTexture: boolean;
   hasMetallicRoughnessTexture: boolean;
   hasOcclusionTexture: boolean;
@@ -425,6 +426,11 @@ function describeMaterialBindings(
     return true;
   };
   const hasBaseColorTexture = addTexture(pbr?.baseColorTexture);
+  const rawBaseColorFactor = pbr?.baseColorFactor;
+  const hasBaseColorFactor =
+    Array.isArray(rawBaseColorFactor) &&
+    rawBaseColorFactor.length === 4 &&
+    rawBaseColorFactor.every((n) => typeof n === "number" && Number.isFinite(n));
   const hasNormalTexture = addTexture(material.normalTexture);
   const hasMetallicRoughnessTexture = addTexture(pbr?.metallicRoughnessTexture);
   const hasOcclusionTexture = addTexture(material.occlusionTexture);
@@ -443,6 +449,7 @@ function describeMaterialBindings(
         : `material_${materialIndex}`,
     usedPrimitiveCount: 0,
     hasBaseColorTexture,
+    hasBaseColorFactor,
     hasNormalTexture,
     hasMetallicRoughnessTexture,
     hasOcclusionTexture,
@@ -848,6 +855,20 @@ export function inspectGlbBuffer(
     if (options.polycountBudget !== undefined && totalTris > options.polycountBudget) {
       report.errors.push(
         `Triangle count (${totalTris}) exceeds polycountBudget (${options.polycountBudget}).`,
+      );
+    }
+    const defaultWhiteMaterials = report.sceneDiagnostics.materialCoverage.filter(
+      (material) =>
+        !material.hasBaseColorTexture &&
+        !material.hasBaseColorFactor &&
+        !material.hasEmissiveTexture,
+    );
+    if (defaultWhiteMaterials.length > 0) {
+      const names = defaultWhiteMaterials.slice(0, 8).map((material) => material.name);
+      const remaining = defaultWhiteMaterials.length - names.length;
+      const suffix = remaining > 0 ? ` (+${remaining} more)` : "";
+      warnings.push(
+        `Active material(s) lack both baseColorTexture and baseColorFactor (may export as flat default white): ${names.join(", ")}${suffix}.`,
       );
     }
   } catch (error) {

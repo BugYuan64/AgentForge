@@ -17,7 +17,7 @@ Author a self-contained, interactive Three.js WebGL2 viewer that renders a baked
 - Write the runnable TypeScript/ESM entrypoint to `output/showcase.ts` (or the requested `outputFilename`). Split custom GLSL shaders or HUD helpers cleanly into sibling files under `output/` (`output/*.ts`, `output/*.glsl`).
 - Bundle dependencies from local `three` and `three/examples/jsm/...` imports via host `esbuild`.
 - Load the host-injected baked GLB asset via `(window as { __AGENTFORGE_GLB_BASE64__?: string }).__AGENTFORGE_GLB_BASE64__` decoded into an `ArrayBuffer` and passed to `GLTFLoader.parse(...)` (with optional `?glb=` fallback when running outside inline bundle mode).
-- **Optional Host Payloads.** Decode `window.__AGENTFORGE_HDRI_BASE64__` as the same-source `.hdr` used by Cycles, parse it with `RGBELoader`, and prefilter it with `PMREMGenerator`. Apply camera and environment settings from `window.__AGENTFORGE_PARITY_MANIFEST__` and use `window.__AGENTFORGE_CYCLES_VIDEO_URL__` and `window.__AGENTFORGE_CYCLES_STILLS__` for the comparison view when provided.
+- **Optional Host Payloads.** Decode `window.__AGENTFORGE_HDRI_BASE64__` as the same-source `.hdr` used by Cycles, load it with `HDRLoader` from `three/addons/loaders/HDRLoader.js` (r180+), and prefilter it with `PMREMGenerator`. Apply camera and environment settings from `window.__AGENTFORGE_PARITY_MANIFEST__` and use `window.__AGENTFORGE_CYCLES_VIDEO_URL__` and `window.__AGENTFORGE_CYCLES_STILLS__` for the comparison view when provided.
 
 ## 2. WebGL2 Visual & Dynamic Craft Guardrails
 
@@ -28,6 +28,12 @@ Author a self-contained, interactive Three.js WebGL2 viewer that renders a baked
 - **Optical & Interaction Discipline.** Provide smooth `OrbitControls` with sensible polar and distance bounds so the camera stays inside architectural shells and above water floors. Include at least three preset viewpoints (wide establishing, hero detail, atmospheric angle).
 - **Zero-CDN & Deterministic QA.** Use zero external `http(s)://` script or asset URLs, as checked by `verify_html_webgl`. Keep the collapsible HUD compact and clear of the subject. Make `window.__SHOWCASE__.setPreset(id)` restore the selected preset's camera and render state on every call for automated Cycles vs. WebGL2 comparisons.
 - **Zero Errors & Clean Lifecycle**: guard WebGL context loss, resize cleanly on `window.resize`, and avoid per-frame geometry/material allocations inside the render loop.
+
+### Three.js r152+ Color & Texture Gotchas
+
+- With default color management, `THREE.Color.set("#hex")` and `new THREE.Color("#hex")` already convert sRGB to the linear working color space. Skip a second `.convertSRGBToLinear()` call to preserve albedo, fog, and light tints.
+- `HDRLoader.parse(arrayBuffer)` returns a descriptor with `width`, `height`, `data`, and `type`. In Three.js 0.187.0 it leaves `format` unset. Build `new THREE.DataTexture(tex.data, tex.width, tex.height, tex.format ?? THREE.RGBAFormat, tex.type)`, copy the descriptor's `colorSpace`, `flipY`, `magFilter`, `minFilter`, and `generateMipmaps`, and set `needsUpdate = true`. Alternatively, `await loader.loadAsync(blobUrl)` returns the configured texture. With either path, set `mapping = THREE.EquirectangularReflectionMapping` before `PMREMGenerator.fromEquirectangular(texture)`.
+- Large `clearcoatNormalMap` repeats on micro-droplets or flakes can shimmer with moiré and lose detail as distant mip levels average the normals. Use moderate repeats and cap anisotropy at `Math.min(6, renderer.capabilities.getMaxAnisotropy())`. Fade `clearcoatNormalScale` with camera distance or keep the fine normal amplitude subtle.
 
 ## 3. PineCourt-Grade WebGL2 Lookdev Parity
 

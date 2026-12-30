@@ -97,8 +97,8 @@ export const RegistryRoleBindingSchema = z.object({
   maxConcurrency: z.number().int().min(1).optional(),
   requiresMultimodal: z.boolean().optional(),
   heterogeneousPolicy: z.enum(["warn_same_family", "strict_heterogeneous"]).optional(),
-  timeoutSec: z.number().int().min(10).max(1800).default(180),
-  idleTimeoutSec: z.number().int().min(0).max(1800).optional(),
+  timeoutSec: z.number().int().min(10).max(7200).default(1800),
+  idleTimeoutSec: z.number().int().min(0).max(3600).optional(),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
   mcps: z.array(z.string().min(1)).default([]),
@@ -288,6 +288,8 @@ export const VideoProviderPluginSchema = z.object({
   failoverGroup: z.string().min(1).max(64).optional(),
   /** Abort polling with UPSTREAM_QUEUE_STALLED if a job remains queued with zero progress past this threshold (seconds). */
   queueStallTimeoutSec: z.number().int().min(60).max(3600).optional(),
+  /** Abort polling with UPSTREAM_RUNNING_STALLED if a running job reports the same numeric progress with zero advancement past this threshold (seconds). */
+  runningStallTimeoutSec: z.number().int().min(60).max(3600).optional(),
   timeoutSec: z.number().int().min(10).max(1800).default(300),
   submitTimeoutSec: z.number().int().min(10).max(600).optional(),
   queueTimeoutSec: z.number().int().min(30).max(3600).optional(),
@@ -548,6 +550,10 @@ export const RolesWorkersSectionSchema = z.object({
   fallbackCandidateId: z.string().min(1).max(96).optional(),
   /** Optional concurrency cap for workers (unlimited when omitted). */
   maxConcurrency: z.number().int().min(1).optional(),
+  /** Default wall timeout (sec) inherited by worker slots that do not override it. */
+  timeoutSec: z.number().int().min(10).max(7200).optional(),
+  /** Default idle-stall timeout (sec) inherited by worker slots that do not override it. */
+  idleTimeoutSec: z.number().int().min(0).max(3600).optional(),
   /** Unified role-level adapter registry shared across parallel worker slots. */
   adapters: z.array(PlatformExpertSlotCandidateSchema).optional(),
   /** Last-used default compute selection (or explicit allocationSet) recorded on the Worker role interface. */

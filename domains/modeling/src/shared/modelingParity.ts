@@ -66,6 +66,7 @@ export const ModelingParityManifestSchema = z.object({
   world: z
     .object({
       hdriPath: z.string().nullable().optional(),
+      hdriSha256: z.string().optional(),
       strength: finiteNumber.optional(),
       rotationDegZ: finiteNumber.optional(),
       hdriRotationRad: finiteNumber.optional(),
@@ -202,7 +203,7 @@ export function formatAssemblyContractGuidance(contract: ModelingAssemblyContrac
 export function generateParityStarterShowcaseTs(parity?: ModelingParityManifest): string {
   return `import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
-import { RGBELoader } from "three/addons/loaders/RGBELoader.js";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 
 type Vec3 = [number, number, number];
@@ -599,7 +600,7 @@ async function loadEmbeddedTexture(embedded: string, hdr: boolean): Promise<THRE
   const isRadiance = magic[0] === 0x23 && magic[1] === 0x3f;
   const blobUrl = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
   try {
-    const loader = isExr ? new EXRLoader() : hdr || isRadiance ? new RGBELoader() : new THREE.TextureLoader();
+    const loader = isExr ? new EXRLoader() : hdr || isRadiance ? new HDRLoader() : new THREE.TextureLoader();
     return await loader.loadAsync(blobUrl);
   } finally {
     URL.revokeObjectURL(blobUrl);

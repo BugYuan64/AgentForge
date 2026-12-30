@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { UPSTREAM_STREAM_ERROR_CODE } from "../../contracts/executorRuntime.js";
 import {
   type PlatformExecutorKind,
   type PlatformExpertDomain,
@@ -145,6 +146,8 @@ export interface DispatchPlatformVisualReviewResult {
   streamLogPaths?: string[];
   attemptTrace?: RoleAttemptTraceEntry[];
   attempts?: number;
+  recoveredFromFailure?: boolean;
+  recoveredErrorCode?: string;
   audit?: WorkerAuditSummary;
   report?: PlatformVisualReviewReport;
 }
@@ -296,7 +299,6 @@ async function runMultimodalReviewerViaPlugin(options: {
   onHeartbeat?: () => void;
 }): Promise<
   RoleAttemptExecutionResult & {
-    errorCode?: string;
     timedOut?: boolean;
     idleTimedOut?: boolean;
     streamLogPath?: string;
@@ -810,13 +812,13 @@ export async function dispatchPlatformVisualReview(
     const maxFallbackHops = Math.max(0, Math.floor(options.maxFallbackHops ?? 2));
     const effectiveTimeoutSec =
       options.timeoutSec === undefined && !options.executorOverride
-        ? Math.max(slot.timeoutSec, 420)
+        ? Math.max(slot.timeoutSec, 1800)
         : slot.timeoutSec;
     const failoverBudgetMs =
       Math.max(
         effectiveTimeoutSec,
         options.failoverBudgetSec ??
-          Math.min(Math.round(effectiveTimeoutSec * (1 + Math.min(2, maxFallbackHops))), 2700),
+          Math.min(Math.round(effectiveTimeoutSec * (1 + Math.min(2, maxFallbackHops))), 7200),
       ) * 1_000;
     const dispatchStartedMs = performance.now();
 
@@ -830,6 +832,7 @@ export async function dispatchPlatformVisualReview(
       basePrompt: bundle.fullBrief,
       initialAttachments: bundle.stagedAttachmentPaths,
       maxRepairAttempts: options.maxRepairAttempts ?? 1,
+      recoverOnErrorCodes: [UPSTREAM_STREAM_ERROR_CODE],
       signal: options.signal,
       async executeAttempt({
         attempt,
@@ -867,6 +870,7 @@ export async function dispatchPlatformVisualReview(
             parsedJson: overridden.output,
             rawText: overridden.rawText,
             error: overridden.error,
+            ...(overridden.errorCode !== undefined ? { errorCode: overridden.errorCode } : {}),
             audit: overridden.audit,
             durationMs: overridden.durationMs,
           };
@@ -1017,8 +1021,17 @@ export async function dispatchPlatformVisualReview(
           );
         }
         if (attemptErrors.length > 0) {
+          const streamError = attemptTrace.some(
+            (entry) =>
+              entry.attempt === attempt &&
+              !entry.ok &&
+              entry.errorCode === UPSTREAM_STREAM_ERROR_CODE,
+          );
           return {
             ...lastExec,
+            ...(lastExec.errorCode === undefined && streamError
+              ? { errorCode: UPSTREAM_STREAM_ERROR_CODE }
+              : {}),
             ok: false,
             error: `Visual reviewer attempts failed (${attemptErrors.join(" | ")})`,
           };
@@ -1287,6 +1300,9 @@ export async function dispatchPlatformVisualReview(
       ...(streamLogPaths.length > 0 ? { streamLogPaths } : {}),
       ...(attemptTrace.length > 0 ? { attemptTrace } : {}),
       attempts: kernelOutcome.attempts,
+      ...(kernelOutcome.recoveredFromFailure
+        ? { recoveredFromFailure: true, recoveredErrorCode: kernelOutcome.recoveredErrorCode }
+        : {}),
       audit: kernelOutcome.audit,
       report: kernelOutcome.artifact,
     };

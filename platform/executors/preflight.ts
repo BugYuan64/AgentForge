@@ -18,7 +18,7 @@ import {
   readCodexUserConfigMeta,
   syncCodexWorkerProfile,
 } from "./isolation.js";
-import type { RoleExecutorRegistry } from "./plugin.js";
+import { normalizeExecutorEffort, type RoleExecutorRegistry } from "./plugin.js";
 import { agyModelEffort, type ExecutorDefinition, resolveExecutorRuntime } from "./runtime.js";
 
 const workerCommand = buildSafeSpawnInvocation;
@@ -26,8 +26,18 @@ const workerProcessEnv = sanitizeWorkerEnv;
 
 export type PreflightTargetStatus = "ready" | "degraded" | "blocked" | "disabled";
 
+export interface PreflightTargetSpec {
+  target: string;
+  model?: string;
+  effort?: string;
+  label?: string;
+}
+
 export interface PreflightTargetResult {
   target: string;
+  label?: string;
+  requestedModel?: string;
+  requestedEffort?: string;
   kind: "executor" | "tool" | "mcp" | "diffusion" | "video_diffusion" | "unknown";
   status: PreflightTargetStatus;
   detail: string;
@@ -211,8 +221,9 @@ export async function probeExecutorTarget(
       id: target,
       kind: def.kind,
       binary: def.binary,
-      model: def.model,
-      effort: def.effort,
+      model: runtime.effectiveModelSource === "call_override" ? runtime.effectiveModel : def.model,
+      effort:
+        runtime.effectiveEffortSource === "call_override" ? runtime.effectiveEffort : def.effort,
       extraArgs: def.extraArgs,
       passEnv: def.passEnv,
       apiBaseUrl: def.apiBaseUrl,
@@ -555,6 +566,7 @@ export async function checkLiveHandshake(
 
 export async function runExecutorPreflight(options: {
   targets: readonly string[];
+  targetSpecs?: readonly PreflightTargetSpec[];
   executors: Record<string, ExecutorDefinition>;
   codexHome?: string;
   probeMode?: "fast" | "live";
@@ -564,8 +576,26 @@ export async function runExecutorPreflight(options: {
   const { probeMode = "fast", liveProbeTimeoutMs = 20_000 } = options;
   const executorRegistry = options.executorRegistry ?? defaultRoleExecutorRegistry;
   const codexHome = options.codexHome ? path.resolve(options.codexHome) : undefined;
+  const legacyTargets: PreflightTargetSpec[] = options.targets.map((target) => ({ target }));
+  const targetSpecs = options.targetSpecs?.length
+    ? [
+        ...new Map(
+          [...legacyTargets, ...options.targetSpecs].map((spec) => [
+            JSON.stringify([spec.target, spec.model, spec.effort]),
+            spec,
+          ]),
+        ).values(),
+      ]
+    : legacyTargets;
   return Promise.all(
-    options.targets.map(async (target): Promise<PreflightTargetResult> => {
+    targetSpecs.map(async (spec): Promise<PreflightTargetResult> => {
+      const { target, model: requestedModel, effort: requestedEffort, label } = spec;
+      const targetInfo = {
+        target,
+        ...(label !== undefined ? { label } : {}),
+        ...(requestedModel !== undefined ? { requestedModel } : {}),
+        ...(requestedEffort !== undefined ? { requestedEffort } : {}),
+      };
       const def = Object.hasOwn(options.executors, target)
         ? options.executors[target]
         : Object.hasOwn(KNOWN_EXECUTOR_DEFAULTS, target)
@@ -573,7 +603,7 @@ export async function runExecutorPreflight(options: {
           : undefined;
       if (!def) {
         return {
-          target,
+          ...targetInfo,
           kind: "unknown",
           status: "blocked",
           detail: `Executor '${target}' was not found.`,
@@ -582,7 +612,7 @@ export async function runExecutorPreflight(options: {
       }
       if (def.enabled === false) {
         return {
-          target,
+          ...targetInfo,
           kind: "executor",
           status: "disabled",
           detail: `Resource '${target}' is disabled in the plugin registry.`,
@@ -599,14 +629,21 @@ export async function runExecutorPreflight(options: {
         probeAgy: def.kind === "agy_cli" ? ("if_missing" as const) : false,
         executorRegistry,
       };
-      const runtime = resolveExecutorRuntime(target, def, undefined, runtimeOptions);
+      const overrides =
+        requestedModel || requestedEffort
+          ? {
+              modelOverride: requestedModel,
+              effortOverride: normalizeExecutorEffort(requestedEffort),
+            }
+          : undefined;
+      const runtime = resolveExecutorRuntime(target, def, overrides, runtimeOptions);
       const { open, kind, reason, cooldownUntil } = defaultWorkerCircuitBreaker.check(
         target,
         runtime.effectiveModel,
       );
       if (open) {
         return {
-          target,
+          ...targetInfo,
           kind: "executor",
           status: circuitStatus(kind),
           detail: `Worker circuit is open (${kind}) until ${cooldownUntil}. ${reason}`,
@@ -617,8 +654,12 @@ export async function runExecutorPreflight(options: {
           latencyMs: Math.round(performance.now() - started),
         };
       }
-      const result = await probeExecutorTarget(target, def, runtime, codexHome, executorRegistry);
-      result.latencyMs = Math.round(performance.now() - started);
+      const probe = await probeExecutorTarget(target, def, runtime, codexHome, executorRegistry);
+      const result = {
+        ...probe,
+        ...targetInfo,
+        latencyMs: Math.round(performance.now() - started),
+      };
       const model =
         runtime.effectiveModelSource === "cli_default" ? undefined : runtime.effectiveModel;
       return probeMode === "live"

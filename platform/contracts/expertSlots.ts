@@ -43,7 +43,7 @@ export const WorkerRoleSlotDescriptorSchema = z.object({
   description: z.string().min(1).max(300),
   defaultSkills: z.array(z.string().min(1).max(80)).default([]),
   defaultMaxConcurrency: z.number().int().min(1).default(4),
-  defaultTimeoutSec: z.number().int().min(10).max(1800).default(180),
+  defaultTimeoutSec: z.number().int().min(10).max(7200).default(1800),
   preferShellCapable: z.boolean().optional(),
 });
 export type WorkerRoleSlotDescriptor = z.infer<typeof WorkerRoleSlotDescriptorSchema>;
@@ -279,8 +279,8 @@ export const PlatformExpertSlotConfigSchema = z.object({
     .enum(["warn_same_family", "strict_heterogeneous"])
     .default("warn_same_family"),
   zeroMcpDefault: z.boolean().default(true),
-  timeoutSec: z.number().int().min(10).max(1800).default(180),
-  idleTimeoutSec: z.number().int().min(0).max(1800).optional(),
+  timeoutSec: z.number().int().min(10).max(7200).default(1800),
+  idleTimeoutSec: z.number().int().min(0).max(3600).optional(),
   maxRetries: z.number().int().min(0).max(3).default(1),
   skills: z.array(z.string().min(1)).default([]),
   mcps: z.array(z.string().min(1)).default([]),
@@ -321,7 +321,7 @@ export const PlatformOpenFindingSchema = z.object({
   targetId: z.string().trim().min(1).max(120),
   severity: z.enum(["blocking", "partial", "suggestion"]).default("blocking"),
   category: z.string().trim().min(1).max(64).default("style_fidelity"),
-  message: z.string().trim().min(1).max(600),
+  message: z.string().trim().min(1).max(1800),
   round: z.number().int().min(1),
   source: z.enum(["issue", "finding", "caller"]).default("issue"),
   evidenceRef: z.string().trim().min(1).max(240).optional(),
@@ -421,7 +421,7 @@ export const PlatformVisualEvidenceBundleSchema = z.object({
     .array(z.string().min(1).max(VISUAL_REVIEW_CHECK_MAX_CHARS))
     .max(VISUAL_REVIEW_CHECK_MAX_COUNT)
     .default([]),
-  previousIssues: z.array(z.string().min(1).max(600)).max(24).default([]),
+  previousIssues: z.array(z.string().min(1).max(1800)).max(24).default([]),
   openFindings: z.array(PlatformOpenFindingSchema).max(32).optional(),
   notes: z.string().max(1200).optional(),
 });

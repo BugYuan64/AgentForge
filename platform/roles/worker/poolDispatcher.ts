@@ -238,19 +238,21 @@ export async function dispatchWorkerPoolBatch<TArtifact = unknown>(
       results.push(item);
     }
   } else {
-    const defaultTimeoutSec = slotRegistry.get(request.slotRole)?.defaultTimeoutSec;
-    const defaultIdleTimeoutSec = (() => {
+    const resolvedSlot = (() => {
       try {
         return loadPlatformRoleSlotConfig({
           repoRoot: request.repoRoot,
           role: request.slotRole,
           configPath: request.configPath,
           registry,
-        }).idleTimeoutSec;
+        });
       } catch {
         return undefined;
       }
     })();
+    const defaultTimeoutSec =
+      resolvedSlot?.timeoutSec ?? slotRegistry.get(request.slotRole)?.defaultTimeoutSec;
+    const defaultIdleTimeoutSec = resolvedSlot?.idleTimeoutSec;
     let cursor = 0;
     await Promise.all(
       allocationSet.slice(0, concurrency).map(async (slot) => {
@@ -382,14 +384,14 @@ async function executeTask<TArtifact>(
 
   let stickyTarget: ResolvedWorkerAllocationSlot | undefined;
   const attemptTrace: RoleAttemptTraceEntry[] = [];
-  const baseTimeoutSec = task.timeoutSec ?? defaultTimeoutSec ?? 180;
+  const baseTimeoutSec = task.timeoutSec ?? defaultTimeoutSec ?? 1800;
   const minHopSec = 90;
   const effectiveTargetCount = Math.max(1, attemptTargets.slice(0, 1 + maxFallbackHops).length);
   const failoverBudgetMs =
     Math.max(
       baseTimeoutSec,
       request.failoverBudgetSec ??
-        Math.min(Math.round(baseTimeoutSec * effectiveTargetCount), 1800),
+        Math.min(Math.round(baseTimeoutSec * effectiveTargetCount), 7200),
     ) * 1_000;
   const taskStartedMs = performance.now();
 
@@ -697,7 +699,18 @@ export function startWorkerPoolBatchAsync<TArtifact = unknown>(
     .replace(/[^A-Za-z0-9_-]+/g, "_")
     .slice(0, 48);
   const batchId = rawRunId || platformShortId("wbatch");
-  const defaultTimeoutSec = slotRegistry.get(request.slotRole)?.defaultTimeoutSec;
+  const defaultTimeoutSec = (() => {
+    try {
+      return loadPlatformRoleSlotConfig({
+        repoRoot: request.repoRoot,
+        role: request.slotRole,
+        configPath: request.configPath,
+        registry,
+      }).timeoutSec;
+    } catch {
+      return slotRegistry.get(request.slotRole)?.defaultTimeoutSec;
+    }
+  })();
 
   const planned = request.tasks.map((task, index) => {
     const taskIdSegment = task.id

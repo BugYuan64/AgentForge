@@ -999,7 +999,7 @@ export async function dispatchPlatformDirector(
     const minFallbackReserveSec = hasFallbackTarget ? Math.min(180, slot.timeoutSec) : 0;
     const defaultFailoverBudgetSec = Math.min(
       Math.max(Math.round(slot.timeoutSec * 1.5), slot.timeoutSec + minFallbackReserveSec),
-      2700,
+      7200,
     );
     const failoverBudgetMs =
       Math.max(slot.timeoutSec, options.failoverBudgetSec ?? defaultFailoverBudgetSec) * 1_000;
