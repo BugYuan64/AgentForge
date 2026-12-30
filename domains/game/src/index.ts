@@ -21,3 +21,4 @@ export * from "./shared/gameReport.js";
 export * from "./shared/gameService.js";
 export * from "./shared/gameWorkers.js";
 export * from "./shared/gdscriptSandbox.js";
+export * from "./shared/promptBridge.js";

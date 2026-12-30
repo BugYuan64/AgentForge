@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { isToolDisabled, ResourceDisabledError } from "../../../platform/config/index.js";
 import type {
   AdapterEnvironmentProbe,
@@ -15,10 +16,14 @@ import type {
   PlanTaskRecord,
   StagedOutputFile,
 } from "../../../platform/contracts/index.js";
+import { normalizeVisualReviewerChecks } from "../../../platform/contracts/index.js";
 import { sha256Buffer } from "../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../platform/core/paths.js";
 import { workspaceClaimKey } from "../../../platform/core/workspaceRegistry.js";
-import { defaultVisualReviewerRolePort } from "../../../platform/roles/index.js";
+import {
+  defaultBrainGatePort,
+  defaultVisualReviewerRolePort,
+} from "../../../platform/roles/index.js";
 import {
   buildGodotProjectConfig,
   type GodotProjectPatch,
@@ -29,13 +34,23 @@ import {
   validateGodotScriptSource,
   validateGodotWorkspace,
 } from "./gameWorkspace.js";
+import { evaluateGameApprovalPolicy } from "./roleProfiles.js";
+import { classifyGameAssetKind, prepareGameAssetImports } from "./shared/assetPipeline.js";
 import {
   buildGameDeliveryReport,
   checkGameExportReadiness,
   exportGameProject,
+  extractOpenFindingsFromGameReviewHistory,
   findLatestPersistedCaptures,
   type GodotRuntimeProbeOptions,
+  gameReviewLock,
   probeGodotViaDriver,
+  readGameDesignManifest,
+  readGameVisualReviews,
+  recordGameRoleProvenance,
+  recordGameVisualReview,
+  runGameBatchCheck,
+  runGameCaptureSheet,
   runGameHeadlessCheck,
   runGameVisualCapture,
   starterSceneForDimension,
@@ -56,6 +71,51 @@ const sceneManifest = "godot_scene_manifest";
 const checkReport = "godot_check_report";
 const mainScene = "scenes/main.tscn";
 const mainScript = "scripts/main.gd";
+const capturePlanSchema = z.object({
+  debugCollisions: z.boolean().optional(),
+  actions: z
+    .array(
+      z.object({
+        action: z.string().min(1),
+        holdFrames: z.number().int().positive().optional(),
+        waitAfterFrames: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .optional(),
+  mouseClick: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      buttonIndex: z.number().int().positive().optional(),
+      waitAfterFrames: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  callMethod: z
+    .object({
+      nodePath: z.string().optional(),
+      method: z.string().min(1),
+      args: z.array(z.unknown()).optional(),
+    })
+    .optional(),
+});
+const captureStateSchema = capturePlanSchema.extend({
+  label: z.string().min(1),
+  scene: z.string().optional(),
+  waitFrames: z.number().int().positive().optional(),
+});
+
+function taskSignal(context: AdapterTaskContext): AbortSignal {
+  return AbortSignal.any([
+    context.signal,
+    AbortSignal.timeout((context.task.budget?.timeoutSec ?? 1800) * 1000),
+  ]);
+}
+
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : undefined;
+}
 
 function optionalString(params: Record<string, unknown>, key: string): string | undefined {
   const value = params[key];
@@ -274,6 +334,22 @@ export class GameDomainAdapter implements DomainAdapter {
         false,
       ],
       [
+        "capture_sheet",
+        "Capture a manifest and rendered PNGs for multiple game states.",
+        ["godot_capture_manifest", "image"],
+        ["godot", "godot-graphics-session"],
+        false,
+        false,
+      ],
+      [
+        "batch_check",
+        "Run and report headless checks across game scenes and test scripts.",
+        [checkReport],
+        ["godot"],
+        false,
+        false,
+      ],
+      [
         "visual_review",
         "Dispatch multimodal visual review over persisted captures.",
         ["visual_review_report"],
@@ -373,7 +449,7 @@ export class GameDomainAdapter implements DomainAdapter {
       case "game.godot.scaffold":
         return this.scaffold(context, staging, root, patch);
       case "game.godot.import_asset":
-        return this.importAsset(context, staging, patch);
+        return this.importAsset(context, root, staging, patch);
       case "game.godot.write_script":
         return this.writeScript(context, staging, patch);
       case "game.godot.author_scene":
@@ -382,8 +458,14 @@ export class GameDomainAdapter implements DomainAdapter {
         return this.headlessCheck(context, root, staging);
       case "game.godot.visual_capture":
         return this.visualCapture(context, root, staging);
+      case "game.godot.capture_sheet":
+        return this.captureSheet(context, root, staging);
+      case "game.godot.batch_check":
+        return this.batchCheck(context, root, staging);
       case "game.godot.visual_review":
-        return this.visualReview(context, root, staging);
+        return gameReviewLock.withExclusiveSlot(context.project.id, "visual_reviewer", () =>
+          this.visualReview(context, root, staging),
+        );
       case "game.godot.export":
         return this.exportProject(context, root, staging);
       case "game.godot.report":
@@ -547,65 +629,132 @@ export class GameDomainAdapter implements DomainAdapter {
 
   private importAsset(
     context: AdapterTaskContext,
+    root: string,
     staging: string,
     makePatch: (payload: GodotProjectPatch, summary: string) => DomainPatchOperation,
   ) {
     const params = context.task.parameters;
     const key = optionalString(params, "inputKey");
-    const input = key
-      ? Object.hasOwn(context.inputArtifacts, key)
-        ? context.inputArtifacts[key]
-        : undefined
-      : Object.values(context.inputArtifacts).find((artifact) => /\.glb$/i.test(artifact.filename));
-    if (!input) throw new Error("Godot asset import requires a GLB input artifact");
-    const filename = filenameOnly(optionalString(params, "filename") ?? input.filename, ".glb");
-    const bytes = fs.readFileSync(input.stagedInputPath);
-    if (sha256Buffer(bytes) !== input.sha256) {
-      throw new Error(`Immutable input artifact '${input.artifactId}' failed its SHA-256 check`);
+    const filenameOverride = optionalString(params, "filename");
+    const sceneName = optionalString(params, "sceneName");
+    const { inputArtifacts } = context;
+    const selected = key && Object.hasOwn(inputArtifacts, key) ? inputArtifacts[key] : undefined;
+    const inputs = key
+      ? selected
+        ? [selected]
+        : []
+      : [
+          ...new Map(
+            Object.values(inputArtifacts)
+              .filter((asset) => classifyGameAssetKind(asset.filename) !== "other")
+              .map((asset) => [asset.artifactId, asset]),
+          ).values(),
+        ];
+    if (inputs.length === 0)
+      throw new Error("Godot asset import requires a supported input artifact");
+    if (inputs.length > 1 && (filenameOverride || sceneName)) {
+      throw new Error("Godot filename and sceneName overrides require a single input artifact");
     }
-    if (bytes.subarray(0, 4).toString("ascii") !== "glTF") {
-      throw new Error(`Input '${input.filename}' has invalid GLB magic`);
+
+    const singleGlb = inputs.length === 1 && /\.glb$/i.test(inputs[0]!.filename);
+    const sources = inputs.map((input, index) => {
+      const filename =
+        filenameOverride || singleGlb
+          ? filenameOnly(filenameOverride ?? input.filename, singleGlb ? ".glb" : undefined)
+          : path.posix.basename(input.filename.replaceAll("\\", "/"));
+      if (classifyGameAssetKind(filename) === "other") {
+        throw new Error(`Unsupported Godot asset filename '${filename}'`);
+      }
+      const bytes = fs.readFileSync(input.stagedInputPath);
+      if (sha256Buffer(bytes) !== input.sha256) {
+        throw new Error(`Immutable input artifact '${input.artifactId}' failed its SHA-256 check`);
+      }
+      let sourcePath = input.stagedInputPath;
+      if (path.basename(sourcePath) !== filename) {
+        const relativePath = `import-sources/${index}/${filename}`;
+        stageFile(context.workDir, relativePath, bytes);
+        sourcePath = resolveGamePath(context.workDir, relativePath);
+      }
+      return { input, sourcePath, bytes };
+    });
+    const wrapperName = singleGlb
+      ? filenameOnly(sceneName ?? path.parse(sources[0]!.sourcePath).name)
+      : undefined;
+    const wrapperPath = wrapperName
+      ? `scenes/${wrapperName.endsWith(".tscn") ? wrapperName : `${wrapperName}.tscn`}`
+      : undefined;
+    const prepared = prepareGameAssetImports({
+      projectRoot: root,
+      filePaths: sources.map(({ sourcePath }) => sourcePath),
+      settings: {
+        targetSubDir: optionalString(params, "targetSubDir"),
+        generateWrapperScene: params.generateWrapperScene !== false,
+        sceneName: wrapperPath,
+        wrapNodeName:
+          optionalString(params, "wrapNodeName") ??
+          (wrapperPath ? path.posix.parse(wrapperPath).name : undefined),
+      },
+    });
+    const destinations = new Set<string>();
+    const assetBytes = new Map<string, Buffer>();
+    const assets = prepared.registerAssets.map((asset, index) => {
+      const { input, bytes } = sources[index]!;
+      if (asset.sha256 !== input.sha256) {
+        throw new Error(`Immutable input artifact '${input.artifactId}' failed its SHA-256 check`);
+      }
+      if (
+        prepared.assets[index]?.reused &&
+        sha256Buffer(fs.readFileSync(resolveGamePath(root, asset.relativePath))) !== input.sha256
+      ) {
+        throw new Error(`Existing Godot asset '${asset.relativePath}' failed its SHA-256 check`);
+      }
+      for (const destination of [asset.relativePath, prepared.assets[index]?.wrapperScenePath]) {
+        if (!destination) continue;
+        const normalized = resolveGamePath(root, destination).toLowerCase();
+        if (destinations.has(normalized))
+          throw new Error(`Multiple Godot imports target '${destination}'`);
+        destinations.add(normalized);
+      }
+      assetBytes.set(asset.relativePath, bytes);
+      return { ...asset, artifactId: input.artifactId, kind: singleGlb ? input.kind : asset.kind };
+    });
+    const writeFiles = prepared.writeFiles.map((file) => {
+      const bytes = assetBytes.get(file.relativePath);
+      return bytes
+        ? { ...file, content: bytes.toString("base64"), encoding: "base64" as const }
+        : file;
+    });
+    for (const [relativePath, bytes] of assetBytes) {
+      stageFile(staging, relativePath, bytes);
     }
-    const relativePath = `assets/models/${filename}`;
-    const sceneName = filenameOnly(
-      optionalString(params, "sceneName") ?? path.parse(filename).name,
-    );
-    const scenePath = `scenes/${sceneName.endsWith(".tscn") ? sceneName : `${sceneName}.tscn`}`;
-    const nodeName = path.posix.parse(scenePath).name.replace(/[^\w -]/g, "_");
-    const scene = `[gd_scene load_steps=2 format=3]\n\n[ext_resource type="PackedScene" path="res://${relativePath}" id="1_model"]\n\n[node name="${nodeName}" instance=ExtResource("1_model")]\n`;
-    const asset = {
-      artifactId: input.artifactId,
-      relativePath,
-      kind: input.kind,
-      sha256: input.sha256,
-    };
+    for (const scene of prepared.registerScenes) {
+      const file = writeFiles.find((entry) => entry.relativePath === scene);
+      stageFile(
+        staging,
+        scene,
+        file ? file.content : fs.readFileSync(resolveGamePath(root, scene)),
+      );
+    }
     const manifest = "scene-manifest.json";
-    stageFile(staging, relativePath, bytes);
-    stageFile(staging, scenePath, scene);
     stageJson(staging, manifest, {
       schemaVersion: 1,
       engine: "godot4",
-      scenes: [scenePath],
-      assets: [asset],
+      scenes: prepared.registerScenes,
+      assets,
     });
-    const summary = `Imported Godot model '${filename}'`;
+    const summary = singleGlb
+      ? `Imported Godot model '${path.basename(assets[0]!.relativePath)}'`
+      : `Imported ${assets.length} Godot asset(s)`;
     return submission(
       context,
       summary,
       [
         output(manifest, sceneManifest, "application/json"),
-        output(scenePath, "godot_scene", "text/plain"),
+        ...prepared.registerScenes.map((scene) => output(scene, "godot_scene", "text/plain")),
       ],
       [
         makePatch(
-          {
-            registerAssets: [asset],
-            registerScenes: [scenePath],
-            writeFiles: [
-              { relativePath, content: bytes.toString("base64"), encoding: "base64" },
-              { relativePath: scenePath, content: scene },
-            ],
-          },
+          { registerAssets: assets, registerScenes: prepared.registerScenes, writeFiles },
           summary,
         ),
       ],
@@ -753,32 +902,180 @@ export class GameDomainAdapter implements DomainAdapter {
     return submission(context, run.capture.summary, [output("capture.png", "image", "image/png")]);
   }
 
+  private async captureSheet(context: AdapterTaskContext, root: string, staging: string) {
+    const params = context.task.parameters;
+    const captureOptions = z
+      .object({
+        capturePlan: capturePlanSchema.optional(),
+        includeHitboxOverlay: z.boolean().optional(),
+      })
+      .passthrough()
+      .optional()
+      .parse(params.captureOptions);
+    const signal = taskSignal(context);
+    const { sheet } = await runGameCaptureSheet({
+      projectRoot: root,
+      repoRoot: this.deps.repoRoot,
+      states: z.array(captureStateSchema).optional().parse(params.states),
+      scene: optionalString(params, "scene"),
+      label: optionalString(params, "label"),
+      waitFrames: z.number().int().positive().optional().parse(params.waitFrames),
+      captureOptions: capturePlanSchema
+        .optional()
+        .parse(captureOptions?.capturePlan ?? captureOptions),
+      includeHitboxOverlay:
+        params.includeHitboxOverlay === true || captureOptions?.includeHitboxOverlay === true,
+      headlessOnly: params.headlessOnly === true,
+      timeoutMs: z.number().int().positive().optional().parse(params.timeoutMs),
+      signal,
+      probeOptions: this.deps.probeOptions,
+    });
+    signal.throwIfAborted();
+    const manifest = "capture-manifest.json";
+    stageFile(staging, manifest, fs.readFileSync(sheet.manifestPath));
+    const outputs = [output(manifest, "godot_capture_manifest", "application/json")];
+    const images = [
+      ...sheet.capturePaths,
+      ...(sheet.contactSheetPath ? [sheet.contactSheetPath] : []),
+    ];
+    for (const image of images) {
+      const filename = path.basename(image);
+      stageFile(staging, filename, fs.readFileSync(image));
+      outputs.push(output(filename, "image", "image/png"));
+    }
+    return submission(context, sheet.summary, outputs);
+  }
+
+  private async batchCheck(context: AdapterTaskContext, root: string, staging: string) {
+    const params = context.task.parameters;
+    const signal = taskSignal(context);
+    const run = await runGameBatchCheck({
+      projectRoot: root,
+      repoRoot: this.deps.repoRoot,
+      testScripts: stringList(params.testScripts),
+      scenes: stringList(params.scenes),
+      retryFailedOnly: params.retryFailedOnly === true,
+      quitAfter: z.number().int().positive().optional().parse(params.quitAfter),
+      timeoutMs: z.number().int().positive().optional().parse(params.timeoutMs),
+      signal,
+      probeOptions: this.deps.probeOptions,
+    });
+    signal.throwIfAborted();
+    const report = "batch-check-report.json";
+    stageJson(staging, report, run);
+    return submission(context, run.job.summary ?? "Godot batch check completed.", [
+      output(report, checkReport, "application/json"),
+    ]);
+  }
+
   private async visualReview(context: AdapterTaskContext, root: string, staging: string) {
+    const signal = taskSignal(context);
+    signal.throwIfAborted();
+    const { parameters } = context.task;
     const latest = findLatestPersistedCaptures(root);
+    const history = readGameVisualReviews(root);
+    const round = history.length + 1;
+    const openFindings = extractOpenFindingsFromGameReviewHistory(
+      history,
+      stringList(parameters.previousIssues),
+    );
+    const previousIssues = [...new Set(openFindings.map((finding) => finding.message))].slice(
+      0,
+      24,
+    );
+    const manifest = readGameDesignManifest(root);
+    const styleFidelityChecks = normalizeVisualReviewerChecks([
+      ...(stringList(parameters.styleFidelityChecks) ?? []),
+      ...(stringList(manifest?.executionTokens?.forVisualReviewer) ?? []),
+      ...(manifest?.verificationCriteria ?? []),
+    ]);
+    const evidenceImages = latest.capturePaths.slice(0, 32).map((capturePath) => ({
+      path: capturePath,
+      kind: "keyframe" as const,
+    }));
+    const policyContext = {
+      graphicalSessionAvailable: evidenceImages.length > 0,
+      hasHitboxOverlay: latest.hasHitboxOverlay,
+      openFindings,
+    };
+    const reviewContext = {
+      projectId: context.project.id,
+      workspaceId: workspaceId(context.project, context.task),
+      round,
+      captureCount: evidenceImages.length,
+      captureSha256Map: latest.captureSha256Map,
+      previousIssues,
+      styleFidelityChecks,
+      ...policyContext,
+    };
+    const contextFiles = {
+      ...(manifest ? { "game-design-manifest.json": manifest } : {}),
+      "game-review-context.json": reviewContext,
+    };
     const review = await defaultVisualReviewerRolePort.review({
       repoRoot: this.deps.repoRoot,
       dataRoot: this.deps.dataRoot,
+      projectDir: root,
       evidence: {
         domain: "game",
         projectId: context.project.id,
-        round: 1,
-        previousIssues: [],
-        graphicalSessionAvailable: latest.capturePaths.length > 0,
-        evidenceImages: latest.capturePaths.map((p) => ({ path: p, kind: "keyframe" as const })),
-        styleFidelityChecks: Array.isArray(context.task.parameters.styleFidelityChecks)
-          ? context.task.parameters.styleFidelityChecks.filter(
-              (s): s is string => typeof s === "string",
-            )
-          : [],
+        round,
+        previousIssues,
+        openFindings,
+        graphicalSessionAvailable: policyContext.graphicalSessionAvailable,
+        evidenceImages,
+        styleFidelityChecks,
       },
+      contextFiles: Object.fromEntries(
+        Object.entries(contextFiles).map(([filename, value]) => {
+          const content = `${JSON.stringify(value, null, 2)}\n`;
+          stageFile(staging, `context/${filename}`, content);
+          return [filename, { kind: "inline" as const, content }];
+        }),
+      ),
       skillSearchRoots: ["host/skills", "domains/game/skills/domain", "domains/game/skills/styles"],
-      dryRun: context.task.parameters.dryRun === true,
+      dryRun: parameters.dryRun === true,
+      signal,
     });
+    signal.throwIfAborted();
+    const report =
+      review.report &&
+      evaluateGameApprovalPolicy(review.report, {
+        ...policyContext,
+        captureCount: review.evidenceImagePaths.length,
+      });
+    if (report && parameters.dryRun !== true) {
+      recordGameVisualReview(root, {
+        reviewId: report.reviewId,
+        round,
+        reviewer: report.reviewerExecutor,
+        verdict: report.verdict,
+        summary: report.summary,
+        blockingCount: report.issues.filter((issue) => issue.severity === "blocking").length,
+        gameScorecard: report.gameScorecard,
+        report,
+        openFindings,
+      });
+      const gate = defaultBrainGatePort.evaluateRoleDispatchGate({
+        projectId: context.project.id,
+        role: "visual_reviewer",
+        roleInstance: "game_playability_critic",
+        action: context.task.capability,
+        roleEnabled: review.slotEnabled,
+        readyExecutorIds: review.availableExecutorIds,
+        usedPlatformRole: true,
+        outcome: "succeeded",
+        executorId: review.selectedExecutorId,
+        model: review.effectiveModel,
+        runId: report.reviewId,
+      });
+      recordGameRoleProvenance(root, gate.provenance);
+    }
     const rel = "visual-review-report.json";
-    stageJson(staging, rel, review);
+    stageJson(staging, rel, { ...review, ...(report ? { report } : {}) });
     return submission(
       context,
-      `Visual review verdict: ${review.report?.verdict ?? "needs_brain_visual_review"}`,
+      `Visual review verdict: ${report?.verdict ?? "needs_brain_visual_review"}`,
       [output(rel, "visual_review_report", "application/json")],
     );
   }

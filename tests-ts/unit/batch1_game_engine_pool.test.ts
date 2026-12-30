@@ -416,6 +416,8 @@ describe("Batch 1: Extensible Game Engine Pool & Independent Routing", () => {
       "game.godot.author_scene",
       "game.godot.logic_check",
       "game.godot.visual_capture",
+      "game.godot.capture_sheet",
+      "game.godot.batch_check",
       "game.godot.visual_review",
       "game.godot.export",
       "game.godot.report",

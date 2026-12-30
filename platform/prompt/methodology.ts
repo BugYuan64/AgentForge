@@ -74,6 +74,12 @@ const IMAGE_COLOR_OR_LIGHT_RE =
 const GAME_CAMERA_OR_VIEW_RE =
   /\b(?:2d|3d|top[- ]?down|side[- ]?scroll\w*|isometric|orthographic|first[- ]?person|third[- ]?person|overhead|platformer|roguelike|arena|camera|viewport|hud|follow[- ]?cam|fixed[- ]?cam|grid|board|tactical)\b/i;
 
+const GAME_STRUCTURE_AND_LOOP_RE =
+  /\b(?:core[-\s]+loop|waves?|levels?|win(?:s|ning)?|fail(?:s|ed|ing|ures?)?|retr(?:y|ies)|restarts?|state[-\s]+machines?|boss(?:es)?|scores?)\b|核心循环|关卡|波次|胜利|失败|重开|重置|状态机|得分/i;
+
+const GAME_DELIVERY_AND_CONSTRAINTS_RE =
+  /\b(?:godot|gdscript|(?:60|30)\s*fps|wasd|gamepads?|controllers?|joysticks?|hitboxes?|pck|wasm|html5|windows|linux)\b|手柄|键鼠|碰撞箱|打包|导出/i;
+
 export interface EnrichmentEvaluationOptions {
   now?: string;
   requirePerSceneReference?: boolean;
@@ -1866,6 +1872,7 @@ export function assessPromptEntryClarity(brief: MetaPromptBrief): PromptEntryAss
   const hasStructureOrPacing =
     STRUCTURE_AND_PACING_CLARITY_RE.test(fullText) ||
     (parsedBrief.targetDomain === "modeling" && MODELING_STRUCTURE_AND_VIEW_RE.test(fullText)) ||
+    (parsedBrief.targetDomain === "game" && GAME_STRUCTURE_AND_LOOP_RE.test(fullText)) ||
     parsedBrief.totalDurationSec !== undefined ||
     parsedBrief.sceneCountHint !== undefined;
 
@@ -1873,6 +1880,7 @@ export function assessPromptEntryClarity(brief: MetaPromptBrief): PromptEntryAss
     DELIVERY_AND_CONSTRAINTS_CLARITY_RE.test(fullText) ||
     (parsedBrief.targetDomain === "modeling" &&
       MODELING_DELIVERY_AND_CONSTRAINTS_RE.test(fullText)) ||
+    (parsedBrief.targetDomain === "game" && GAME_DELIVERY_AND_CONSTRAINTS_RE.test(fullText)) ||
     Boolean(parsedBrief.aspectRatio) ||
     parsedBrief.fps !== undefined ||
     (parsedBrief.preservedConstraints?.length ?? 0) > 0;
@@ -2106,6 +2114,9 @@ export function buildMetaPromptExpansionContract(
     entryAssessment,
     targetDurationSec: parsedBrief.totalDurationSec,
     shotCount: parsedBrief.sceneCountHint,
+    ...(parsedBrief.targetDomain === "game" && parsedBrief.sceneCountHint !== undefined
+      ? { targetFileCount: parsedBrief.sceneCountHint }
+      : {}),
   });
   const isMedia = parsedBrief.targetDomain === "video" || parsedBrief.targetDomain === "image";
   const proposalCountRange: [3, 4] | [3, 6] = isMedia ? [3, 4] : [3, 6];

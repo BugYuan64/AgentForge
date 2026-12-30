@@ -1,4 +1,5 @@
 import path from "node:path";
+import { z } from "zod";
 import {
   PlatformGameScorecardSchema,
   type PlatformOpenFinding,
@@ -6,6 +7,7 @@ import {
   type PlatformVisualReviewReport,
   PlatformVisualReviewReportSchema,
 } from "../../../platform/contracts/expertSlots.js";
+import { CreativeProposalOptionSchema } from "../../../platform/contracts/proposals.js";
 import type {
   DomainDirectorProfile,
   DomainReviewProfile,
@@ -16,6 +18,11 @@ import {
   defaultVisualReviewerRolePort,
   defaultWorkerPoolRolePort,
 } from "../../../platform/roles/index.js";
+import {
+  adaptRefinedGameSpecToPromptInput,
+  formatGamePromptSchemaError,
+  normalizeGamePromptSpecFields,
+} from "./shared/promptBridge.js";
 
 const GAME_SKILL_SEARCH_ROOTS = [
   "domains/game/skills/domain",
@@ -199,7 +206,95 @@ const GAME_REFINE_RULES = [
   "3. Specify tactile Game Feel through input buffering, coyote time, hitstop, shake, and feedback where appropriate.",
   "4. Set camera behavior and viewport framing across gameplay states.",
   "5. Plan separate headless and graphical verification and record `antiDriftNegatives`.",
+  "6. Return a spec with coreLoop and a non-empty winConditions array. Use architectureContract.modules for unique moduleId, ownedPaths, and dependsOn entries. Describe observable captureStates.",
 ].join("\n");
+
+const GAME_PLAN_RULES = [
+  "## Godot 4.x / GDScript DAG plan",
+  "- Return a PlanDraft with domains including game, stable task IDs, workspaceKind game, and explicit dependsOn edges. Preserve the user's scope, engine, controls, and acceptance criteria.",
+  "- Stage game.godot.scaffold first. Assign one game_world_architect to project.godot, InputMap, autoloads, collision layers, shared scenes, theme, and audio buses. Give each owned path one writer.",
+  "- After the foundation, parallelize game.godot.write_script with game_script_coder and game.godot.author_scene with game_scene_coder where ownership permits. Import declared handoff assets before dependent tasks. Integrate the playable loop with explicit win, fail, and retry states.",
+  "- Gate integration on game.godot.workspace_lint and game.godot.headless_check. Separately require game.godot.visual_capture and game.godot.visual_review for graphical approval, including HUD and hitbox checks. Record unavailable graphical sessions as unavailable.",
+  "- For an export, depend on the appropriate verification gates and game.godot.export_readiness with version-matched templates before game.godot.export.",
+].join("\n");
+
+const recordSchema = z.record(z.string(), z.unknown());
+
+function validateGameRefinement(raw: Record<string, unknown>): string[] {
+  let spec: ReturnType<typeof adaptRefinedGameSpecToPromptInput>["spec"];
+  try {
+    spec = adaptRefinedGameSpecToPromptInput(raw).spec;
+  } catch (error) {
+    return [error instanceof z.ZodError ? formatGamePromptSchemaError(error) : String(error)];
+  }
+
+  const issues: string[] = [];
+  if (!spec.coreLoop.trim()) issues.push("coreLoop must describe a non-empty gameplay loop.");
+  if (!spec.winConditions.some((condition) => condition.trim())) {
+    issues.push("winConditions must include at least one non-empty condition.");
+  }
+
+  const modules = spec.architectureContract?.modules ?? [];
+  const moduleIndices = new Map<string, number>();
+  const ownedPaths = new Map<string, string>();
+  const dependencies = new Map<string, Set<string>>();
+  for (const [index, module] of modules.entries()) {
+    const field = `architectureContract.modules[${index}]`;
+    const moduleId = module.moduleId.trim();
+    if (!moduleId) {
+      issues.push(`${field}.moduleId must be a non-empty ID.`);
+      continue;
+    }
+    const previousIndex = moduleIndices.get(moduleId);
+    if (previousIndex === undefined) moduleIndices.set(moduleId, index);
+    else issues.push(`${field}.moduleId duplicates "${moduleId}" at index ${previousIndex}.`);
+
+    const edges = dependencies.get(moduleId) ?? new Set<string>();
+    for (const dependency of module.dependsOn) edges.add(dependency.trim());
+    dependencies.set(moduleId, edges);
+
+    for (const [ownedIndex, ownedPath] of module.ownedPaths.entries()) {
+      const location = `${field}.ownedPaths[${ownedIndex}]`;
+      if (!ownedPath.trim()) {
+        issues.push(`${location} must be a non-empty path.`);
+        continue;
+      }
+      const normalized = path.posix.normalize(
+        ownedPath
+          .trim()
+          .replaceAll("\\", "/")
+          .replace(/^res:\/\//, ""),
+      );
+      const key = process.platform === "win32" ? normalized.toLowerCase() : normalized;
+      const owner = ownedPaths.get(key);
+      if (owner === undefined) ownedPaths.set(key, location);
+      else issues.push(`${location} duplicates "${ownedPath}" at ${owner}.`);
+    }
+  }
+
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  function visit(moduleId: string) {
+    if (visited.has(moduleId)) return;
+    visiting.add(moduleId);
+    for (const dependency of dependencies.get(moduleId) ?? []) {
+      const field = `architectureContract.modules[${moduleIndices.get(moduleId)}].dependsOn`;
+      if (!moduleIndices.has(dependency)) {
+        issues.push(`${field} references unknown module "${dependency}".`);
+      } else if (visiting.has(dependency)) {
+        const chain = [...visiting];
+        const cycle = [...chain.slice(chain.indexOf(dependency)), dependency];
+        issues.push(`${field} creates a cycle: ${cycle.join(" -> ")}.`);
+      } else {
+        visit(dependency);
+      }
+    }
+    visiting.delete(moduleId);
+    visited.add(moduleId);
+  }
+  for (const moduleId of dependencies.keys()) visit(moduleId);
+  return issues;
+}
 
 export const gameDirectorProfile: DomainDirectorProfile = {
   domain: "game",
@@ -208,7 +303,68 @@ export const gameDirectorProfile: DomainDirectorProfile = {
   buildModeRules({ mode }) {
     if (mode === "ideation") return GAME_IDEATION_RULES;
     if (mode === "refine") return GAME_REFINE_RULES;
-    return "";
+    return GAME_PLAN_RULES;
+  },
+  defaultMaxRepairAttempts: (mode) => (mode === "refine" ? 2 : 1),
+  normalizeOutput(mode, raw) {
+    if (mode !== "refine") return raw;
+    const payload = recordSchema.safeParse(raw.refinedSpec).data ?? raw;
+    const fields = recordSchema.safeParse(payload.spec).data;
+    if (!fields) return raw;
+    // The shared Director validates the nested spec before running the game validator.
+    const normalized = normalizeGamePromptSpecFields(fields);
+    const refined = { ...payload, spec: { ...normalized, domain: normalized.domain ?? "game" } };
+    return payload === raw ? refined : { ...raw, refinedSpec: refined };
+  },
+  normalizeProposalOption(raw, base) {
+    const list = (value: unknown) =>
+      typeof value === "string" && value.trim() ? [value.trim()] : value;
+    const authoringMode = raw.authoringMode ?? raw.authoring_mode;
+    const modeToken =
+      typeof authoringMode === "string"
+        ? authoringMode
+            .trim()
+            .toLowerCase()
+            .replace(/[\s-]+/g, "_")
+        : authoringMode;
+    const aliasedStyle = raw.style_direction ?? raw.artDirection ?? raw.art_direction;
+    return {
+      ...base,
+      styleDirection:
+        base.styleDirection || (typeof aliasedStyle === "string" ? aliasedStyle.trim() : ""),
+      flowStructure:
+        raw.flowStructure === undefined && raw.flow_structure !== undefined
+          ? list(raw.flow_structure)
+          : base.flowStructure,
+      toolingAndAssets:
+        raw.toolingAndAssets === undefined && raw.tooling_and_assets !== undefined
+          ? list(raw.tooling_and_assets)
+          : base.toolingAndAssets,
+      preservedUserConstraints:
+        list(
+          raw.preservedUserConstraints ??
+            raw.preserved_user_constraints ??
+            raw.userConstraints ??
+            raw.constraints,
+        ) ?? base.preservedUserConstraints,
+      authoringMode:
+        CreativeProposalOptionSchema.shape.authoringMode.safeParse(modeToken).data ??
+        base.authoringMode,
+    };
+  },
+  validateOutput({ mode, rawObj, parsedArtifact }) {
+    const blockingIssues =
+      mode === "refine"
+        ? validateGameRefinement(recordSchema.safeParse(rawObj.refinedSpec).data ?? rawObj)
+        : [];
+    if (!blockingIssues.length) return { ok: true, artifact: parsedArtifact, blockingIssues };
+    return {
+      ok: false,
+      blockingIssues,
+      repairPromptHint: ["Fix these fields in output/refined-spec.json:", ...blockingIssues].join(
+        "\n",
+      ),
+    };
   },
   defaultWorkflowSkills: () => ["game-director-workflow", "game-godot-4"],
   defaultToolingFallback: () => ["godot"],

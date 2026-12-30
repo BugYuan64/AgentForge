@@ -765,31 +765,129 @@ function buildModelingBlocks(
   return blocks;
 }
 
-function buildGameBlocks(spec: GamePromptSpec): PromptBlock[] {
+function formatGameArchitecture(
+  contract: NonNullable<GamePromptSpec["architectureContract"]>,
+): string[] {
+  const autoloads = Object.entries(contract.autoloads ?? {});
+  const inputActions = Object.entries(contract.inputActions ?? {});
+  const physicsLayers = Object.entries(contract.physicsLayers ?? {});
   const lines = [
+    autoloads.length
+      ? `Autoloads: ${autoloads.map(([name, path]) => `${name} = ${path}`).join("; ")}`
+      : undefined,
+    contract.eventBusSignals?.length
+      ? `Event bus signals: ${contract.eventBusSignals.join(", ")}`
+      : undefined,
+    inputActions.length
+      ? `Input actions: ${inputActions.map(([action, bindings]) => `${action} = ${bindings.join(", ")}`).join("; ")}`
+      : undefined,
+    physicsLayers.length
+      ? `Physics layers: ${physicsLayers.map(([layer, name]) => `${layer} = ${name}`).join("; ")}`
+      : undefined,
+    contract.audioBuses?.length ? `Audio buses: ${contract.audioBuses.join(", ")}` : undefined,
+    ...(contract.modules ?? []).map((module) =>
+      [
+        `Module ${module.moduleId}: ${module.role}`,
+        module.ownedPaths.length ? `owns ${module.ownedPaths.join(", ")}` : undefined,
+        module.dependsOn.length ? `depends on ${module.dependsOn.join(", ")}` : undefined,
+        module.acceptanceChecks.length
+          ? `acceptance checks: ${module.acceptanceChecks.join(", ")}`
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join("; "),
+    ),
+  ].filter((line): line is string => line !== undefined);
+  return lines.length ? ["Architecture contract:", ...lines.map((line) => `- ${line}`)] : [];
+}
+
+function buildGameBlocks(spec: GamePromptSpec): PromptBlock[] {
+  const immutableLines = [
     spec.title ? `Title: ${spec.title}` : undefined,
     `Core loop: ${spec.coreLoop}`,
-    clean(spec.genre) ? `Genre: ${clean(spec.genre)}` : undefined,
+    spec.dimension ? `Dimension: ${spec.dimension}` : undefined,
+    clean(spec.targetEngineId) ? `Target engine: ${clean(spec.targetEngineId)}` : undefined,
+    spec.playerControls.length ? `Controls: ${spec.playerControls.join("; ")}` : undefined,
+    spec.winConditions.length ? `Win conditions: ${spec.winConditions.join("; ")}` : undefined,
+  ].filter(Boolean);
+
+  const criticalLines = [
     clean(spec.artDirection) ? `Art direction: ${clean(spec.artDirection)}` : undefined,
     clean(spec.figureGroundReadability)
       ? `Figure-ground readability: ${clean(spec.figureGroundReadability)}`
       : undefined,
-    spec.numericEconomy?.length ? `Numeric economy: ${spec.numericEconomy.join("; ")}` : undefined,
     clean(spec.cameraViewportSpec)
       ? `Camera & viewport: ${clean(spec.cameraViewportSpec)}`
       : undefined,
-    spec.playerControls.length ? `Controls: ${spec.playerControls.join("; ")}` : undefined,
+    spec.viewportSize ? `Viewport size: ${spec.viewportSize.join(" x ")}` : undefined,
+    spec.renderingMethod ? `Rendering method: ${spec.renderingMethod}` : undefined,
+    ...(spec.architectureContract ? formatGameArchitecture(spec.architectureContract) : []),
+    ...(spec.captureStates?.length ? ["Capture states:"] : []),
+    ...(spec.captureStates ?? []).map((state) => {
+      const actions = state.actions?.map((step) =>
+        [
+          step.action,
+          step.holdFrames !== undefined ? `hold ${step.holdFrames} frames` : undefined,
+          step.waitAfterFrames !== undefined
+            ? `wait ${step.waitAfterFrames} frames afterward`
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(", "),
+      );
+      return [
+        `- ${state.label}`,
+        state.scene ? `scene: ${state.scene}` : undefined,
+        actions?.length ? `actions: ${actions.join(" → ")}` : undefined,
+        state.debugCollisions !== undefined
+          ? `debug collisions: ${state.debugCollisions}`
+          : undefined,
+        state.callMethod ? `call: ${state.callMethod}` : undefined,
+        state.expectedVisualCue ? `expected visual cue: ${state.expectedVisualCue}` : undefined,
+      ]
+        .filter(Boolean)
+        .join("; ");
+    }),
+  ].filter(Boolean);
+
+  const normalLines = [
+    clean(spec.genre) ? `Genre: ${clean(spec.genre)}` : undefined,
+    spec.numericEconomy?.length ? `Numeric economy: ${spec.numericEconomy.join("; ")}` : undefined,
     spec.gameFeel.length ? `Game feel / juice: ${spec.gameFeel.join("; ")}` : undefined,
     spec.levels.length ? `Levels / pacing: ${spec.levels.join("; ")}` : undefined,
     spec.entities.length ? `Entities: ${spec.entities.join(", ")}` : undefined,
     spec.audioCues.length ? `Audio cues: ${spec.audioCues.join("; ")}` : undefined,
-    spec.winConditions.length ? `Win conditions: ${spec.winConditions.join("; ")}` : undefined,
     spec.verificationCriteria.length
       ? `Verification criteria: ${spec.verificationCriteria.join("; ")}`
       : undefined,
-    clean(spec.targetEngineId) ? `Target engine: ${clean(spec.targetEngineId)}` : undefined,
+    ...(spec.catalogBindings?.length ? ["Catalog bindings:"] : []),
+    ...(spec.catalogBindings ?? []).map((binding) =>
+      [
+        `- ${binding.id}: ${binding.category} from ${binding.source} (${binding.assetId})`,
+        binding.usage ? `usage: ${binding.usage}` : undefined,
+        binding.targetPath ? `target: ${binding.targetPath}` : undefined,
+      ]
+        .filter(Boolean)
+        .join("; "),
+    ),
   ].filter(Boolean);
-  return [{ text: `## Interactive Game Spec\n${lines.join("\n")}`, priority: "immutable" }];
+
+  const blocks: PromptBlock[] = [
+    { text: `## Interactive Game Spec\n${immutableLines.join("\n")}`, priority: "immutable" },
+  ];
+  if (criticalLines.length) {
+    blocks.push({
+      text: `## Game Presentation & Architecture\n${criticalLines.join("\n")}`,
+      priority: "critical",
+    });
+  }
+  if (normalLines.length) {
+    blocks.push({
+      text: `## Game Content & Verification\n${normalLines.join("\n")}`,
+      priority: "normal",
+    });
+  }
+  return blocks;
 }
 
 function fitBlocksToLimit(
@@ -1300,6 +1398,41 @@ export function buildExecutionTokens(
     reviewerChecks.push(
       "Verify figure-ground contrast: calm backdrop, legible interactive/hazard silhouettes, unobstructed HUD safe zones, and honest graphical capture status.",
     );
+    const figureGround = clean(spec.figureGroundReadability);
+    structuredReviewerChecks.push(
+      {
+        id: "figure_ground_readability",
+        requirement: figureGround
+          ? safeTruncate(
+              `Verify figure-ground readability against the declared guidance: ${figureGround}`,
+              480,
+            )
+          : "Verify that characters, hazards, and interactable elements remain distinct from the backdrop.",
+        sourcePointer: "spec.figureGroundReadability",
+      },
+      {
+        id: "hud_safe_zones",
+        requirement:
+          "Confirm the HUD stays legible within viewport safe zones and leaves gameplay cues unobstructed.",
+        sourcePointer: "spec.cameraViewportSpec",
+      },
+      {
+        id: "hitbox_alignment",
+        requirement:
+          "Compare collision debug overlays with visible interaction boundaries and contact cues to verify hitbox alignment.",
+      },
+    );
+    for (const [index, state] of (spec.captureStates ?? []).entries()) {
+      const cue = clean(state.expectedVisualCue);
+      structuredReviewerChecks.push({
+        id: `capture_state_${index + 1}`,
+        requirement: cue
+          ? safeTruncate(`Verify the capture shows the expected visual cue: ${cue}`, 480)
+          : "Verify the capture visibly depicts the specified game state.",
+        sourcePointer: `spec.captureStates[${index}]`,
+        evidenceViews: [state.label],
+      });
+    }
   } else if (spec.domain === "image") {
     reviewerChecks.push(
       "Verify focal value grouping, calm safe zones, exact typography policy, and micro-surface fidelity without AI smoothing artifacts.",
@@ -1379,6 +1512,22 @@ export function buildExecutionTokens(
       gameFeelTokens,
       ...(spec.domain === "game"
         ? {
+            ...(spec.dimension ? { dimension: spec.dimension } : {}),
+            ...(spec.viewportSize ? { viewportSize: spec.viewportSize } : {}),
+            ...(spec.renderingMethod ? { renderingMethod: spec.renderingMethod } : {}),
+            ...(spec.architectureContract?.autoloads
+              ? { autoloads: spec.architectureContract.autoloads }
+              : {}),
+            ...(spec.architectureContract?.inputActions
+              ? { inputActions: spec.architectureContract.inputActions }
+              : {}),
+            ...(spec.architectureContract?.physicsLayers
+              ? { physicsLayers: spec.architectureContract.physicsLayers }
+              : {}),
+            ...(spec.captureStates
+              ? { captureStates: spec.captureStates.map((state) => state.label) }
+              : {}),
+            ...(antiDriftNegatives.length ? { antiDriftNegatives } : {}),
             playerControls: spec.playerControls
               .map((entry) => clean(entry))
               .filter((entry): entry is string => Boolean(entry))

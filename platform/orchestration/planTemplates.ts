@@ -767,11 +767,11 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
     id: "dag-godot-4-playable-slice",
     name: "Godot 4.x Playable Slice & Dual-Track Verification Workflow",
     description:
-      "End-to-end Godot 4.x playable-slice DAG: lock engine, enrich game design manifest, scaffold config_version=5 workspace, author scripts and scenes, verify headless + graphical capture, pass visual review & slice gate.",
+      "Lock the Godot 4.x engine, enrich the game design, scaffold and author the playable slice, then verify headlessly and graphically, review, approve, and report.",
     workspaceKinds: ["game"],
     tags: ["game", "godot", "gdscript", "headless", "playable", "slice-gate"],
     createdAt: BUILTIN_TIMESTAMP,
-    updatedAt: "2026-12-24T00:00:00.000Z",
+    updatedAt: "2026-12-30T00:00:00.000Z",
     tasks: [
       {
         id: "stage0-select-game-engine",
@@ -796,7 +796,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
           kind: "game_design_manifest",
           description: "Reviewed game design contract.",
         },
-        executorPolicy: { skills: ["game-godot-4"] },
+        executorPolicy: { skills: ["game-director-workflow", "game-godot-4"] },
       },
       {
         id: "stage2-godot-scaffold",
@@ -838,8 +838,43 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
         executorPolicy: {
           mode: "adapter",
-          skills: ["game-godot-4"],
+          skills: ["game-gdscript-logic", "game-godot-4"],
         },
+      },
+      {
+        id: "author_scenes",
+        title: "Author the Playable Scene",
+        objective: "Build the main Godot scene and connect the gameplay script.",
+        workspaceKind: "game",
+        capability: "game.godot.author_scene",
+        nodeTypeId: "node.game.author_scenes",
+        dependsOn: ["stage2-godot-scaffold"],
+        parameters: {
+          sceneName: "main",
+          content: `\
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_main"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Camera" type="Camera3D" parent="."]
+position = Vector3(0, 0, 4)
+current = true
+
+[node name="Light" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-30, -30, 0)
+
+[node name="Box" type="MeshInstance3D" parent="."]
+mesh = SubResource("BoxMesh_main")
+`,
+        },
+        outputSpec: { kind: "godot_scene", description: "Authored Godot gameplay scene." },
+        checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
+        executorPolicy: { mode: "adapter", skills: ["game-scene-shader", "game-godot-4"] },
       },
       {
         id: "stage4-headless-verify",
@@ -850,7 +885,7 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         capability: "game.godot.headless_check",
         nodeTypeId: "node.game.headless_verify",
         parameters: {},
-        dependsOn: ["stage3-write-core-script"],
+        dependsOn: ["stage3-write-core-script", "author_scenes"],
         outputSpec: {
           kind: "godot_check_report",
           description: "Godot headless import and GDScript verification report.",
@@ -880,17 +915,221 @@ export const BUILT_IN_PLAN_TEMPLATES: PlanTemplate[] = [
         },
       },
       {
+        id: "visual_review",
+        title: "Review Captured Gameplay",
+        objective: "Review the graphical captures against the game design and prior findings.",
+        workspaceKind: "game",
+        capability: "game.godot.visual_review",
+        nodeTypeId: "node.game.visual_review",
+        dependsOn: ["stage5-visual-capture"],
+        outputSpec: {
+          kind: "visual_review_report",
+          description: "Game visual review and scorecard.",
+        },
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-visual-review-rubric", "visual-qc-review", "game-godot-4"],
+        },
+      },
+      {
         id: "stage6-slice-gate",
         title: "Approve Playable Slice Before Release Export",
         objective:
-          "Inspect latest-verified-slice.json, headless report, and capture evidence before approving export.",
+          "Inspect the headless report, capture evidence, and visual review before approving export.",
         workspaceKind: "game",
         capability: WORKFLOW_DECISION_GATE_CAPABILITY,
         nodeTypeId: "node.game.slice_gate",
-        dependsOn: ["stage4-headless-verify", "stage5-visual-capture"],
+        dependsOn: ["stage4-headless-verify", "stage5-visual-capture", "visual_review"],
         outputSpec: {
           kind: "slice_approval",
           description: "Explicit slice verdict bound to workspace contentHash.",
+        },
+        executorPolicy: { skills: ["game-godot-4", "visual-qc-review"] },
+      },
+      {
+        id: "delivery_report",
+        title: "Build the Playable Slice Delivery Report",
+        objective: "Aggregate workspace state, verification evidence, and visual review findings.",
+        workspaceKind: "game",
+        capability: "game.godot.report",
+        nodeTypeId: "node.game.report",
+        dependsOn: ["stage6-slice-gate"],
+        outputSpec: {
+          kind: "game_report",
+          description: "SHA-256 verified delivery report package.",
+        },
+        executorPolicy: { mode: "adapter", skills: ["game-godot-4"] },
+      },
+    ],
+  }),
+  PlanTemplateSchema.parse({
+    id: "dag-image-to-game-2d-slice",
+    name: "Image Asset to Godot 4.x 2D Playable Slice",
+    description:
+      "Generate a 2D plate in Image Studio, import it into a Godot 4.x 2D workspace, and verify and review the playable slice.",
+    workspaceKinds: ["image", "game"],
+    tags: ["cross-domain", "image", "2d", "game", "godot"],
+    createdAt: "2026-12-30T00:00:00.000Z",
+    updatedAt: "2026-12-30T00:00:00.000Z",
+    tasks: [
+      {
+        id: "generate_plate",
+        title: "Generate the 2D Game Plate",
+        objective: "Generate a PNG background plate for a top-down 2D playfield.",
+        workspaceKind: "image",
+        capability: "image.generate",
+        nodeTypeId: "node.image.generate",
+        dependsOn: [],
+        parameters: {
+          prompt:
+            "A top-down game arena background with an open playfield and no characters or interface elements.",
+          outputFilename: "game-plate.png",
+          width: 1024,
+          height: 576,
+        },
+        outputSpec: { kind: "image_png", description: "PNG plate for the Godot 2D scene." },
+        executorPolicy: { mode: "adapter", skills: ["image-generation-pipeline"] },
+      },
+      {
+        id: "scaffold_2d",
+        title: "Scaffold the Godot 2D Workspace",
+        objective: "Initialize a Godot project with a Node2D main scene.",
+        workspaceKind: "game",
+        capability: "game.godot.scaffold",
+        nodeTypeId: "node.game.scaffold",
+        dependsOn: [],
+        parameters: { dimension: "2d" },
+        outputSpec: { kind: "godot_scene_manifest", description: "Initialized 2D workspace." },
+        checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
+        executorPolicy: { mode: "adapter", skills: ["game-godot-4"] },
+      },
+      {
+        id: "import_plate",
+        title: "Import the Verified Image Plate",
+        objective: "Verify the upstream PNG digest and register the plate as a Godot texture.",
+        workspaceKind: "game",
+        capability: "game.godot.import_asset",
+        nodeTypeId: "node.game.import_assets",
+        dependsOn: ["generate_plate", "scaffold_2d"],
+        inputArtifacts: [{ artifactId: "generate_plate", alias: "plate", required: true }],
+        parameters: { inputKey: "plate", filename: "game-plate.png" },
+        outputSpec: {
+          kind: "godot_scene_manifest",
+          description: "Registered texture and source digest.",
+        },
+        checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
+        executorPolicy: { mode: "adapter", skills: ["game-godot-4"] },
+      },
+      {
+        id: "author_scripts",
+        title: "Author 2D Player Movement",
+        objective: "Move the player with arrow keys and keep it inside the playfield.",
+        workspaceKind: "game",
+        capability: "game.godot.write_script",
+        nodeTypeId: "node.game.author_scripts",
+        dependsOn: ["scaffold_2d"],
+        parameters: {
+          filename: "main.gd",
+          content: `\
+extends Node2D
+
+func _process(delta: float) -> void:
+\tvar direction := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+\t$Player.position = ($Player.position + direction * 240.0 * delta).clamp(Vector2(16, 16), Vector2(1008, 560))
+`,
+        },
+        outputSpec: { kind: "godot_script", description: "Validated Node2D movement script." },
+        checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
+        executorPolicy: { mode: "adapter", skills: ["game-gdscript-logic", "game-godot-4"] },
+      },
+      {
+        id: "author_scenes",
+        title: "Compose the 2D Playfield",
+        objective: "Bind the imported plate and player script into the main Godot scene.",
+        workspaceKind: "game",
+        capability: "game.godot.author_scene",
+        nodeTypeId: "node.game.author_scenes",
+        dependsOn: ["import_plate", "author_scripts"],
+        parameters: {
+          sceneName: "main",
+          content: `\
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1"]
+[ext_resource type="Texture2D" path="res://assets/textures/game-plate.png" id="2"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Background" type="TextureRect" parent="."]
+offset_right = 1024.0
+offset_bottom = 576.0
+mouse_filter = 2
+texture = ExtResource("2")
+expand_mode = 1
+
+[node name="Player" type="Polygon2D" parent="."]
+position = Vector2(512, 288)
+color = Color(1, 0.85, 0.2, 1)
+polygon = PackedVector2Array(0, -14, 12, 0, 0, 14, -12, 0)
+`,
+        },
+        outputSpec: { kind: "godot_scene", description: "2D main scene using the imported plate." },
+        checks: [{ checkerId: "game.godot.workspace_lint", required: true }],
+        executorPolicy: { mode: "adapter", skills: ["game-scene-shader", "game-godot-4"] },
+      },
+      {
+        id: "headless_verify",
+        title: "Verify Godot Import and Script Parsing",
+        objective: "Verify the imported texture, main scene, and GDScript headlessly.",
+        workspaceKind: "game",
+        capability: "game.godot.headless_check",
+        nodeTypeId: "node.game.headless_verify",
+        dependsOn: ["author_scenes"],
+        outputSpec: { kind: "godot_check_report", description: "Headless verification results." },
+        executorPolicy: { mode: "adapter", skills: ["game-godot-4"] },
+      },
+      {
+        id: "visual_capture",
+        title: "Capture the Rendered 2D Playfield",
+        objective: "Capture a graphical PNG of the assembled game scene.",
+        workspaceKind: "game",
+        capability: "game.godot.visual_capture",
+        nodeTypeId: "node.game.visual_capture",
+        dependsOn: ["headless_verify"],
+        outputSpec: { kind: "image", description: "Rendered 2D gameplay capture." },
+        executorPolicy: { mode: "adapter", skills: ["game-godot-4"] },
+      },
+      {
+        id: "visual_review",
+        title: "Review the 2D Playable Slice",
+        objective:
+          "Review player visibility, background composition, and the readability of the game state.",
+        workspaceKind: "game",
+        capability: "game.godot.visual_review",
+        nodeTypeId: "node.game.visual_review",
+        dependsOn: ["visual_capture"],
+        outputSpec: {
+          kind: "visual_review_report",
+          description: "Visual review and game scorecard.",
+        },
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-visual-review-rubric", "visual-qc-review", "game-godot-4"],
+        },
+      },
+      {
+        id: "slice_gate",
+        title: "Approve the 2D Playable Slice",
+        objective:
+          "Approve the slice after reviewing the headless report, capture, and visual review.",
+        workspaceKind: "game",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.game.slice_gate",
+        dependsOn: ["headless_verify", "visual_capture", "visual_review"],
+        outputSpec: {
+          kind: "slice_approval",
+          description: "Explicit approval of the 2D playable slice.",
         },
         executorPolicy: { skills: ["game-godot-4", "visual-qc-review"] },
       },

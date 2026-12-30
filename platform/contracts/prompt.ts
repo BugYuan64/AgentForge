@@ -1302,15 +1302,67 @@ export const ModelingPromptSpecSchema = z.object({
 });
 export type ModelingPromptSpec = z.infer<typeof ModelingPromptSpecSchema>;
 
+export const GameArchitectureModuleSchema = z.object({
+  moduleId: z.string(),
+  role: z.string(),
+  ownedPaths: z.array(z.string()).default([]),
+  dependsOn: z.array(z.string()).default([]),
+  acceptanceChecks: z.array(z.string()).default([]),
+});
+export type GameArchitectureModule = z.infer<typeof GameArchitectureModuleSchema>;
+
+export const GameArchitectureContractSchema = z.object({
+  autoloads: z.record(z.string(), z.string()).optional(),
+  eventBusSignals: z.array(z.string()).optional(),
+  inputActions: z.record(z.string(), z.array(z.string())).optional(),
+  physicsLayers: z.record(z.string(), z.string()).optional(),
+  audioBuses: z.array(z.string()).optional(),
+  modules: z.array(GameArchitectureModuleSchema).optional(),
+});
+export type GameArchitectureContract = z.infer<typeof GameArchitectureContractSchema>;
+
+export const GameCaptureActionStepSchema = z.object({
+  action: z.string(),
+  holdFrames: z.number().int().positive().optional(),
+  waitAfterFrames: z.number().int().positive().optional(),
+});
+export type GameCaptureActionStep = z.infer<typeof GameCaptureActionStepSchema>;
+
+export const GameCaptureStateSpecSchema = z.object({
+  label: z.string(),
+  scene: z.string().optional(),
+  actions: z.array(GameCaptureActionStepSchema).optional(),
+  debugCollisions: z.boolean().optional(),
+  callMethod: z.string().optional(),
+  expectedVisualCue: z.string().optional(),
+});
+export type GameCaptureStateSpec = z.infer<typeof GameCaptureStateSpecSchema>;
+
+export const GameCatalogBindingSchema = z.object({
+  id: z.string(),
+  category: z.string(),
+  source: z.enum(["catalog", "handoff", "user"]).default("catalog"),
+  assetId: z.string(),
+  usage: z.string().optional(),
+  targetPath: z.string().optional(),
+});
+export type GameCatalogBinding = z.infer<typeof GameCatalogBindingSchema>;
+
 export const GamePromptSpecSchema = z.object({
   domain: z.literal("game"),
   title: z.string().max(120).optional(),
   coreLoop: z.string().min(1).max(1200),
+  dimension: z.enum(["2d", "3d"]).optional(),
   genre: z.string().max(120).optional(),
   artDirection: z.string().max(600).optional(),
   figureGroundReadability: z.string().max(400).optional(),
   numericEconomy: z.array(z.string().min(1).max(180)).max(16).optional(),
   cameraViewportSpec: z.string().max(320).optional(),
+  viewportSize: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+  renderingMethod: z.enum(["forward_plus", "mobile", "gl_compatibility"]).optional(),
+  architectureContract: GameArchitectureContractSchema.optional(),
+  captureStates: z.array(GameCaptureStateSpecSchema).max(16).optional(),
+  catalogBindings: z.array(GameCatalogBindingSchema).max(32).optional(),
   playerControls: z.array(z.string().min(1).max(160)).max(16).default([]),
   gameFeel: z.array(z.string().min(1).max(160)).max(16).default([]),
   levels: z.array(z.string().min(1).max(240)).max(16).default([]),
@@ -1374,6 +1426,19 @@ export const ReferenceBindingRecordSchema = z.object({
 });
 export type ReferenceBindingRecord = z.infer<typeof ReferenceBindingRecordSchema>;
 
+const VisualReviewerCheckSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  requirement: z.string().trim().min(1).max(480),
+  sourcePointer: z.string().trim().min(1).max(120).optional(),
+  evidenceViews: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+});
+
+const GameCaptureReviewerCheckSchema = VisualReviewerCheckSchema.extend({
+  sourcePointer: z.string().regex(/^spec\.captureStates\[\d+\]$/),
+  // Evidence references the capture label verbatim.
+  evidenceViews: z.tuple([GameCaptureStateSpecSchema.shape.label]),
+});
+
 export const ExecutionTokensSchema = z.object({
   forDiffusion: z.object({
     conciseStyleDirectives: z.array(z.string().min(1).max(240)).max(12).default([]),
@@ -1421,20 +1486,21 @@ export const ExecutionTokensSchema = z.object({
     entities: z.array(z.string().min(1).max(160)).max(24).optional(),
     numericEconomy: z.array(z.string().min(1).max(180)).max(16).optional(),
     semanticColorPairs: z.array(z.string().min(1).max(120)).max(16).optional(),
+    dimension: z.enum(["2d", "3d"]).optional(),
+    viewportSize: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+    renderingMethod: z.enum(["forward_plus", "mobile", "gl_compatibility"]).optional(),
+    autoloads: z.record(z.string(), z.string()).optional(),
+    inputActions: z.record(z.string(), z.array(z.string())).optional(),
+    physicsLayers: z.record(z.string(), z.string()).optional(),
+    captureStates: z.array(z.string()).max(16).optional(),
+    antiDriftNegatives: z.array(z.string()).max(32).optional(),
   }),
   forVisualReviewer: z
     .array(z.string().min(1).max(VISUAL_REVIEW_CHECK_MAX_CHARS))
     .max(VISUAL_REVIEW_CHECK_MAX_COUNT)
     .default([]),
   forVisualReviewerChecks: z
-    .array(
-      z.object({
-        id: z.string().trim().min(1).max(80),
-        requirement: z.string().trim().min(1).max(480),
-        sourcePointer: z.string().trim().min(1).max(120).optional(),
-        evidenceViews: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
-      }),
-    )
+    .array(z.union([GameCaptureReviewerCheckSchema, VisualReviewerCheckSchema]))
     .max(32)
     .optional(),
 });

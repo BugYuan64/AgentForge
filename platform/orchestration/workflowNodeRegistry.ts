@@ -492,7 +492,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       kind: "hybrid",
       controllable: true,
       capability: WORKFLOW_DECISION_GATE_CAPABILITY,
-      defaultSkills: ["game-godot-4"],
+      defaultSkills: ["game-director-workflow", "game-godot-4"],
       controlGate: {
         optionSource: "artifact_review",
         selectionCardinality: "single",
@@ -545,7 +545,18 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       capability: "game.godot.write_script",
       resourceSetId: "game.godot.write_script",
       requiredPools: ["gameTools"],
-      defaultSkills: ["game-godot-4"],
+      defaultSkills: ["game-gdscript-logic", "game-godot-4"],
+    },
+    {
+      id: "node.game.author_foundation",
+      name: "Author game foundation",
+      domain: "game",
+      stage: "authoring",
+      kind: "task",
+      capability: "game.godot.author_scene",
+      resourceSetId: "game.godot.author_scene",
+      defaultSkills: ["game-gdscript-logic", "game-scene-shader", "game-godot-4"],
+      requiredPools: ["gameTools"],
     },
     {
       id: "node.game.author_scenes",
@@ -558,7 +569,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       capability: "game.godot.author_scene",
       resourceSetId: "game.godot.author_scene",
       requiredPools: ["gameTools"],
-      defaultSkills: ["game-godot-4"],
+      defaultSkills: ["game-scene-shader", "game-godot-4"],
     },
     {
       id: "node.game.headless_verify",
@@ -583,6 +594,17 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       defaultSkills: ["game-godot-4"],
     },
     {
+      id: "node.game.capture_sheet",
+      name: "Capture multiple game states",
+      domain: "game",
+      stage: "preview",
+      kind: "task",
+      capability: "game.godot.capture_sheet",
+      resourceSetId: "game.godot.capture_sheet",
+      defaultSkills: ["game-godot-4"],
+      requiredPools: ["gameTools"],
+    },
+    {
       id: "node.game.visual_review",
       name: "Review game visual evidence",
       description:
@@ -593,7 +615,7 @@ export const BUILT_IN_WORKFLOW_NODES: WorkflowNodeDefinition[] = (
       capability: "game.godot.visual_review",
       resourceSetId: "game.godot.visual_review",
       requiredPools: ["gameTools"],
-      defaultSkills: ["visual-qc-review", "game-godot-4"],
+      defaultSkills: ["game-visual-review-rubric", "visual-qc-review", "game-godot-4"],
     },
     {
       id: "node.game.slice_gate",

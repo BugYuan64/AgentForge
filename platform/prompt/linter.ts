@@ -483,6 +483,20 @@ export function lintPromptSpec(
           "The game spec defines no win, failure, or reset conditions.",
           "Define observable win/loss states and a fast restart path.",
         );
+      } else if (
+        !spec.winConditions.some((condition) =>
+          /\b(?:fail(?:s|ed|ing|ures?)?|loss(?:es)?|lose[sn]?|losing|resets?|retr(?:y|ies)|restarts?|game[- ]over)\b|失败|战败|输掉|重置|重试|重开|重新开始|游戏结束/i.test(
+            condition,
+          ),
+        )
+      ) {
+        report(
+          "MISSING_GAME_FAILURE_PATH",
+          "suggestion",
+          "winConditions",
+          "The win conditions describe no failure, loss, reset, or retry path.",
+          "Specify when the player loses or how they can retry the game loop.",
+        );
       }
       if (!spec.cameraViewportSpec?.trim()) {
         report(
@@ -492,6 +506,28 @@ export function lintPromptSpec(
           "The game spec omits camera perspective and viewport framing.",
           "Declare 2D/3D camera perspective, zoom/FOV, deadzone or follow behavior, and world bounds.",
         );
+      } else if (
+        (spec.dimension === "2d" && /\b(?:camera)?3d\b/i.test(spec.cameraViewportSpec)) ||
+        (spec.dimension === "3d" && /\b(?:camera)?2d\b/i.test(spec.cameraViewportSpec))
+      ) {
+        report(
+          "GAME_CAMERA_DIMENSION_MISMATCH",
+          "warning",
+          "cameraViewportSpec",
+          `The camera and viewport description conflicts with the declared ${spec.dimension.toUpperCase()} dimension.`,
+          "Align the camera and viewport description with the declared game dimension.",
+        );
+      }
+      for (const [index, module] of (spec.architectureContract?.modules ?? []).entries()) {
+        if (module.acceptanceChecks.length === 0) {
+          report(
+            "MISSING_GAME_MODULE_ACCEPTANCE_CHECKS",
+            "suggestion",
+            `architectureContract.modules[${index}].acceptanceChecks`,
+            "The architecture module has no acceptance checks.",
+            "Add an observable check for the module's responsibilities.",
+          );
+        }
       }
       if (!spec.figureGroundReadability?.trim()) {
         report(

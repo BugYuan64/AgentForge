@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import {
   DomainPluginRegistryFileSchema,
@@ -5,30 +7,112 @@ import {
 } from "../../../../../platform/config/registryCore.js";
 import { saveDomainSliceRegistry } from "../../../../../platform/config/registryKernel.js";
 import {
+  getActiveToolConfig,
   isSkillDisabled,
+  isToolDisabled,
   ResourceDisabledError,
+  resolveRuntimeToolCommand,
 } from "../../../../../platform/config/runtimeContext.js";
 import {
   PlatformSlotRoleSchema,
   WorkerAllocationSlotSchema,
 } from "../../../../../platform/contracts/index.js";
+import {
+  type PreflightTargetSpec,
+  runExecutorPreflight,
+} from "../../../../../platform/executors/preflight.js";
 import { describeResourceFromConfig } from "../../../../../platform/resources/resourceCard.js";
-import { listRoleModelCatalog, switchRoleModel } from "../../../../../platform/roles/index.js";
+import {
+  buildRoleExecutionRoster,
+  listRoleModelCatalog,
+  loadPlatformRoleSlotConfig,
+  switchRoleModel,
+} from "../../../../../platform/roles/index.js";
 import {
   discoverDomainSkills,
   groupSkillsByTier,
   readDomainSkill,
 } from "../../../../../platform/skills/loader.js";
 import { matchDomainStyleSkills } from "../../../../../platform/skills/resolver.js";
+import { defaultGodotTemplatesDir } from "../../drivers/godotDriver.js";
 import { probeGodotEnvironment } from "../../gameAdapter.js";
 import { probeGodotGraphicsAsync } from "../../shared/gameService.js";
 import type { GameHandlerContext, GameHandlerFn } from "./context.js";
+
+const GAME_WORKER_SLOTS = [
+  "game_world_architect",
+  "game_script_coder",
+  "game_scene_coder",
+] as const;
+
+async function probeGameExecutorCandidates(
+  registry: ReturnType<GameHandlerContext["loadGameRegistry"]> | undefined,
+  roleConfig: Parameters<typeof buildRoleExecutionRoster>[0],
+  probeMode: "fast" | "live",
+) {
+  const { director, visualReviewer, workers } = buildRoleExecutionRoster(roleConfig);
+  const config = registry?.rootConfig;
+  const executors = { ...config?.workers?.executors, ...config?.executors };
+  const targetSpecs: PreflightTargetSpec[] = [];
+  for (const [role, binding] of Object.entries({ director, visualReviewer, workers })) {
+    for (const candidate of binding.registeredAdapters) {
+      if (!candidate.enabled) continue;
+      targetSpecs.push({
+        target: candidate.adapterId,
+        model: candidate.model ?? undefined,
+        effort: candidate.effort ?? undefined,
+        label: `${role}:${candidate.candidateId}`,
+      });
+    }
+  }
+  for (const role of GAME_WORKER_SLOTS) {
+    for (const candidate of loadPlatformRoleSlotConfig({ ...roleConfig, role }).candidates) {
+      if (!candidate.effectiveEnabled) continue;
+      targetSpecs.push({
+        target: candidate.executorId,
+        model: candidate.effectiveModel,
+        effort: candidate.effectiveEffort,
+        label: `${role}:${candidate.candidateId}`,
+      });
+    }
+  }
+  for (const slot of workers.lastUsed.allocationSet ?? []) {
+    const candidates = workers.registeredAdapters.filter(
+      (candidate) => candidate.adapterId === slot.adapterId,
+    );
+    const candidate = candidates.find((entry) =>
+      slot.candidateId ? entry.candidateId === slot.candidateId : entry.enabled,
+    );
+    if (
+      candidate?.enabled === false ||
+      (!candidate && candidates.length) ||
+      executors[slot.adapterId]?.enabled === false
+    )
+      continue;
+    targetSpecs.push({
+      target: slot.adapterId,
+      model: slot.model ?? candidate?.model ?? undefined,
+      effort: slot.effort ?? candidate?.effort ?? undefined,
+      label: `workers:${slot.candidateId ?? slot.adapterId}`,
+    });
+  }
+  const started = performance.now();
+  const results = await runExecutorPreflight({ targets: [], targetSpecs, executors, probeMode });
+  return {
+    ok: results.every((result) => result.status !== "blocked"),
+    checkedAt: new Date().toISOString(),
+    probeMode,
+    totalLatencyMs: Math.round(performance.now() - started),
+    results,
+  };
+}
 
 export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<string, GameHandlerFn> {
   const {
     repoRoot,
     dataRoot,
     configPath,
+    rootConfigPath,
     defaultFallbackConfigPath,
     explicitCustomConfigPath,
     skillsRoots,
@@ -38,11 +122,18 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
     loadGameResourceCardContext,
     loadGameResourceCards,
   } = ctx;
+  const roleConfig = { repoRoot, configPath: explicitCustomConfigPath };
+  const getRegistry = () =>
+    explicitCustomConfigPath || fs.existsSync(rootConfigPath) || fs.existsSync(configPath)
+      ? loadGameRegistry()
+      : undefined;
 
   return {
     game_env: async (args) => {
       const action = String(args.action ?? "info");
       if (action === "info") {
+        const registry = getRegistry();
+        const { director, visualReviewer, workers } = buildRoleExecutionRoster(roleConfig);
         const probe = makeAdapter().probe();
         return {
           data: {
@@ -51,9 +142,50 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
             engine: "godot4",
             repoRoot,
             dataRoot,
-            configPath,
+            configPath: registry?.configPath ?? configPath,
+            sourceMode: registry?.sourceMode ?? null,
+            hasLocalOverride: registry?.hasLocalOverride ?? false,
+            localOverridePath: registry?.localOverridePath ?? null,
+            rolesSummary: { director, visualReviewer, workers },
             probe,
             resourceCards: loadGameResourceCards(probe),
+          },
+        };
+      }
+      if (action === "preflight") {
+        const registry = getRegistry();
+        const options = effectiveProbeOptions();
+        const probe = probeGodotEnvironment(options);
+        const probeMode = args.probeMode === "live" ? "live" : "fast";
+        const [graphics, executorPreflight] = await Promise.all([
+          probeGodotGraphicsAsync(options),
+          probeGameExecutorCandidates(registry, roleConfig, probeMode),
+        ]);
+        const expectedVersion = probe.godot.version ?? null;
+        const templateRoot = path.resolve(
+          probe.exportTemplates.resolvedPath ||
+            options.exportTemplatesDir ||
+            process.env.GODOT_EXPORT_TEMPLATES_DIR ||
+            (!isToolDisabled("godot-export-templates")
+              ? resolveRuntimeToolCommand("godot-export-templates", "")
+              : "") ||
+            getActiveToolConfig("godot-export-templates")?.command ||
+            defaultGodotTemplatesDir(),
+        );
+        const expectedDir = expectedVersion ? path.join(templateRoot, expectedVersion) : null;
+        const installHint = expectedVersion
+          ? `Install Godot ${expectedVersion} export templates via Editor > Manage Export Templates, or place the extracted template files in "${expectedDir}".`
+          : `Enable and configure a Godot 4.x binary, then rerun preflight for its exact template version. Export template root: "${templateRoot}".`;
+        return {
+          data: {
+            probe: {
+              ...probe,
+              hasGraphicalSession: graphics.available,
+              graphicsDetail: graphics.detail,
+            },
+            graphics,
+            executorPreflight,
+            templateSetupHint: { expectedVersion, expectedDir, installHint },
           },
         };
       }

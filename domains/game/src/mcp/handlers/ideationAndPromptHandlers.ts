@@ -1,15 +1,17 @@
+import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import {
   CreativeProposalBundleSchema,
   DirectorModeSchema,
   evaluateProposalBundleRichness,
-  GamePromptSpecSchema,
   MetaPromptBriefSchema,
-  ProjectBibleSchema,
+  type RoleContextFileValue,
 } from "../../../../../platform/contracts/index.js";
-import { platformShortId } from "../../../../../platform/core/hash.js";
+import { platformShortId, sha256Buffer } from "../../../../../platform/core/hash.js";
 import { resolveContainedPlatformPath } from "../../../../../platform/core/paths.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
+import { PlatformStore } from "../../../../../platform/core/store.js";
 import { compilePromptSpec } from "../../../../../platform/prompt/compiler.js";
 import {
   buildMetaPromptExpansionContract,
@@ -20,13 +22,27 @@ import {
   defaultBrainGatePort,
   defaultDirectorRolePort,
 } from "../../../../../platform/roles/index.js";
+import { analyzeGameProjectDirection } from "../../shared/gameAdvisories.js";
 import {
+  compileGameDesignManifest,
   inheritProposalIntoGameSpec,
-  persistGameManifestFiles,
   recordGameRoleProvenance,
   resolveReadyGameRoleExecutors,
 } from "../../shared/gameService.js";
-import type { GameHandlerContext, GameHandlerFn } from "./context.js";
+import {
+  adaptRefinedGameSpecToPromptInput,
+  normalizeGamePromptSpecFields,
+  persistCompiledGameSpec,
+  persistRefinedGameSpec,
+} from "../../shared/promptBridge.js";
+import type {
+  AsyncGameRoleJobHooks,
+  GameHandlerContext,
+  GameHandlerFn,
+  GameToolOutcome,
+} from "./context.js";
+
+const jsonObjectSchema = z.record(z.string(), z.unknown());
 
 export function createIdeationAndPromptHandlers(
   ctx: GameHandlerContext,
@@ -42,7 +58,10 @@ export function createIdeationAndPromptHandlers(
     resolveGodotProjectRoot,
   } = ctx;
 
-  const gameIdeation: GameHandlerFn = async (args) => {
+  const gameIdeation = async (
+    args: Record<string, unknown>,
+    hooks?: AsyncGameRoleJobHooks,
+  ): Promise<GameToolOutcome> => {
     const action = String(args.action ?? "list");
     if (action === "save") {
       const projectId = String(args.projectId ?? "game-default");
@@ -152,30 +171,73 @@ export function createIdeationAndPromptHandlers(
     }
     if (action === "dispatch_director") {
       const targetProjectId = String(args.projectId ?? "game-default");
+      const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
+      const gameDir =
+        typeof args.projectDir === "string" && args.projectDir.trim()
+          ? resolveGodotProjectRoot("game_ideation", targetProjectId, "main", args)
+          : projectRoots.get(targetProjectId);
       if (args.async === true && args.dryRun !== true) {
         return enqueueAsyncGameRoleJob(
           "game_designer",
           targetProjectId,
           typeof args.executorId === "string" ? args.executorId : undefined,
-          async () => (await gameIdeation({ ...args, async: false })).data,
+          async (jobHooks) => (await gameIdeation({ ...args, async: false }, jobHooks)).data,
+          gameDir,
         );
       }
-      const directorMode = DirectorModeSchema.parse(args.directorMode ?? "ideation");
-      const gameDir =
-        typeof args.projectDir === "string" && args.projectDir.trim()
-          ? resolveGodotProjectRoot(
-              "game_ideation",
-              String(args.projectId ?? "game-default"),
-              "main",
-              args,
-            )
-          : projectRoots.get(String(args.projectId ?? "game-default"));
+      function withProposalStore<T>(useStore: (proposalStore: PlatformStore) => T): T {
+        if (!hooks) return useStore(store);
+        // The async job can outlive the one-shot CLI's handler store.
+        const jobStore = new PlatformStore(dataRoot);
+        try {
+          return useStore(jobStore);
+        } finally {
+          jobStore.close();
+        }
+      }
+      hooks?.signal.throwIfAborted();
+      const bundleId = typeof args.bundleId === "string" ? args.bundleId : undefined;
+      const contextFiles: Record<string, RoleContextFileValue> = {
+        ...z.record(z.string(), z.string()).optional().parse(args.contextFiles),
+      };
+      const selectedBundle =
+        directorMode === "refine"
+          ? withProposalStore((proposalStore) => {
+              const selected = bundleId
+                ? proposalStore.getProposalBundle(bundleId)
+                : proposalStore
+                    .listProposalBundles({ projectId: targetProjectId, domain: "game" })
+                    .find((record) => record.selectedProposalId);
+              return selected?.domain === "game" &&
+                selected.projectId === targetProjectId &&
+                selected.selectedProposalId
+                ? selected
+                : undefined;
+            })
+          : undefined;
+      if (selectedBundle) {
+        contextFiles["selected-proposal.json"] = {
+          kind: "inline",
+          content: JSON.stringify(selectedBundle),
+        };
+      }
+      if (gameDir && fs.existsSync(gameDir)) {
+        const catalogPath = resolveContainedPlatformPath(gameDir, "prompts/catalog-inventory.json");
+        if (fs.statSync(catalogPath, { throwIfNoEntry: false })?.isFile()) {
+          contextFiles["catalog-inventory.json"] = { kind: "copy", sourcePath: catalogPath };
+        }
+      }
+      const resolvedAnswers = z
+        .record(z.string(), z.string())
+        .optional()
+        .parse(args.resolvedAnswers);
       let directorResult: Awaited<ReturnType<typeof defaultDirectorRolePort.dispatch>>;
       try {
         directorResult = await defaultDirectorRolePort.dispatch({
           repoRoot,
           dataRoot,
-          projectId: String(args.projectId ?? "game-default"),
+          configPath: explicitCustomConfigPath,
+          projectId: targetProjectId,
           domain: "game",
           mode: directorMode,
           brief: String(args.brief ?? args.notes ?? ""),
@@ -186,10 +248,7 @@ export function createIdeationAndPromptHandlers(
                 >[0]["entryMode"])
               : undefined,
           userStyleNotes: typeof args.userStyleNotes === "string" ? args.userStyleNotes : undefined,
-          contextFiles:
-            args.contextFiles && typeof args.contextFiles === "object"
-              ? (args.contextFiles as Record<string, string>)
-              : undefined,
+          contextFiles,
           capabilitiesSnapshot: args.capabilitiesSnapshot,
           attachments: Array.isArray(args.attachments)
             ? args.attachments.filter((a): a is string => typeof a === "string")
@@ -203,20 +262,27 @@ export function createIdeationAndPromptHandlers(
           styleSkills: Array.isArray(args.styleSkills)
             ? args.styleSkills.filter((s): s is string => typeof s === "string")
             : undefined,
+          autoMatchStyles: args.autoMatchStyles !== false,
           skillSearchRoots: [
             "host/skills",
             "domains/game/skills/domain",
             "domains/game/skills/styles",
           ],
           dryRun: args.dryRun === true,
+          resumeFromWorkDir:
+            typeof args.resumeFromWorkDir === "string" ? args.resumeFromWorkDir : undefined,
+          resolvedAnswers,
+          signal: hooks?.signal,
+          onSpawn: hooks?.updatePid,
+          onActivity: hooks?.touchActivity,
         });
       } catch (err) {
         const failedRunId = platformShortId("director-fail");
-        if (gameDir && args.dryRun !== true) {
+        if (gameDir && args.dryRun !== true && !hooks?.signal.aborted) {
           recordGameRoleProvenance(
             gameDir,
             defaultBrainGatePort.evaluateRoleDispatchGate({
-              projectId: String(args.projectId ?? "game-default"),
+              projectId: targetProjectId,
               role: "director",
               roleInstance: "game_designer",
               action: "game_ideation(dispatch_director)",
@@ -233,36 +299,83 @@ export function createIdeationAndPromptHandlers(
         }
         throw err;
       }
-      if (gameDir && args.dryRun !== true) {
-        const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
-          projectId: String(args.projectId ?? "game-default"),
-          role: "director",
-          roleInstance: "game_designer",
-          action: "game_ideation(dispatch_director)",
-          roleEnabled: true,
-          readyExecutorIds: [],
-          usedPlatformRole: true,
-          outcome: "succeeded",
-          executorId: directorResult.selectedExecutorId,
-          model: directorResult.effectiveModel,
-          runId: path.basename(directorResult.isolatedWorkDir),
-        });
-        recordGameRoleProvenance(gameDir, gateRes.provenance);
+      hooks?.signal.throwIfAborted();
+      const completed = args.dryRun !== true && directorResult.status !== "needs_input";
+      const directorRunId = completed ? path.basename(directorResult.isolatedWorkDir) : undefined;
+      const roleProvenance = completed
+        ? defaultBrainGatePort.evaluateRoleDispatchGate({
+            projectId: targetProjectId,
+            role: "director",
+            roleInstance: "game_designer",
+            action: "game_ideation(dispatch_director)",
+            roleEnabled: true,
+            readyExecutorIds: [],
+            usedPlatformRole: true,
+            outcome: "succeeded",
+            executorId: directorResult.selectedExecutorId,
+            model: directorResult.effectiveModel,
+            runId: directorRunId,
+          }).provenance
+        : undefined;
+      const proposals = directorResult.proposals;
+      const savedBundle =
+        completed && directorMode === "ideation" && proposals
+          ? withProposalStore((proposalStore) =>
+              proposalStore.saveProposalBundle({
+                id: bundleId,
+                projectId: targetProjectId,
+                title: typeof args.title === "string" ? args.title : undefined,
+                bundle: proposals,
+                directorRunId,
+                roleProvenance,
+              }),
+            )
+          : undefined;
+      const refinedSpec = directorResult.rawRefinedPayload ?? directorResult.refinedSpec;
+      const persisted =
+        completed && directorMode === "refine" && gameDir && fs.existsSync(gameDir) && refinedSpec
+          ? persistRefinedGameSpec(gameDir, refinedSpec, {
+              projectId: targetProjectId,
+              directorRunId,
+              bundleId: selectedBundle?.id,
+              selectedProposalId: selectedBundle?.selectedProposalId,
+            })
+          : undefined;
+      if (gameDir && roleProvenance) {
+        recordGameRoleProvenance(gameDir, roleProvenance);
       }
+      const optionIds = proposals?.proposals.map((proposal) => proposal.id);
       const gate =
         directorMode === "ideation"
           ? defaultBrainGatePort.evaluateProposalGate({
-              availableOptionIds: directorResult.proposals?.proposals.map((p) => p.id),
+              bundleId: savedBundle?.id,
+              selectedOptionId: savedBundle?.selectedProposalId,
+              availableOptionIds: optionIds,
             })
           : undefined;
       return {
         data: {
           ...directorResult,
+          ...(savedBundle ? { bundleId: savedBundle.id, savedBundle } : {}),
+          ...(persisted
+            ? {
+                refinedSpecPath: persisted.refinedSpecPath,
+                refinedSpecRevisionPath: persisted.revisionPath,
+                refinedSpecHash: persisted.refinedSpecHash,
+              }
+            : {}),
           ...(gate
             ? {
                 proposalGate: {
                   status: gate.status,
                   requiresUserConfirmation: gate.status === "awaiting_user_selection",
+                  ...(savedBundle
+                    ? {
+                        bundleId: savedBundle.id,
+                        selectedProposalId: savedBundle.selectedProposalId,
+                      }
+                    : {}),
+                  ...(optionIds ? { optionIds } : {}),
                   message: gate.message,
                 },
               }
@@ -297,15 +410,38 @@ export function createIdeationAndPromptHandlers(
       if (!found) throw new Error(`Prompt spec '${String(args.specId)}' not found`);
       return { data: found };
     }
-    let spec = GamePromptSpecSchema.parse({
-      ...(args.spec as Record<string, unknown>),
-      domain: "game",
+    const refinedSpecPath =
+      typeof args.refinedSpecPath === "string" && args.refinedSpecPath.trim()
+        ? path.resolve(args.refinedSpecPath)
+        : undefined;
+    const refinement = refinedSpecPath
+      ? jsonObjectSchema.parse(
+          JSON.parse(fs.readFileSync(refinedSpecPath, "utf8").replace(/^\uFEFF/, "")),
+        )
+      : {};
+    const explicitSpec = args.spec === undefined ? {} : normalizeGamePromptSpecFields(args.spec);
+    const refinedFields = normalizeGamePromptSpecFields(
+      refinement.spec === undefined ? refinement : refinement.spec,
+    );
+    const refinedMetadata = jsonObjectSchema.safeParse(refinement._meta).data;
+    let { spec, bible: effectiveBible } = adaptRefinedGameSpecToPromptInput({
+      ...refinement,
+      spec: { ...refinedFields, ...explicitSpec, domain: "game" },
+      bible: args.bible === undefined ? refinement.bible : args.bible,
     });
-    let effectiveBible = args.bible ? ProjectBibleSchema.parse(args.bible) : undefined;
     const proposalBundleId =
-      typeof args.proposalBundleId === "string" ? args.proposalBundleId : undefined;
+      typeof args.proposalBundleId === "string"
+        ? args.proposalBundleId
+        : typeof refinedMetadata?.bundleId === "string"
+          ? refinedMetadata.bundleId
+          : undefined;
     let proposalOptionId =
-      typeof args.proposalOptionId === "string" ? args.proposalOptionId : undefined;
+      typeof args.proposalOptionId === "string"
+        ? args.proposalOptionId
+        : proposalBundleId === refinedMetadata?.bundleId &&
+            typeof refinedMetadata?.selectedProposalId === "string"
+          ? refinedMetadata.selectedProposalId
+          : undefined;
     let inheritedFields: string[] = [];
     if (proposalBundleId) {
       const bundleRecord = store.getProposalBundle(proposalBundleId);
@@ -316,7 +452,7 @@ export function createIdeationAndPromptHandlers(
           bundleRecord,
           optionId: proposalOptionId,
         });
-        spec = merged.spec;
+        spec = { ...spec, ...merged.spec };
         effectiveBible = merged.bible;
         proposalOptionId = merged.proposalOptionId;
         inheritedFields = merged.inheritedFields;
@@ -340,31 +476,51 @@ export function createIdeationAndPromptHandlers(
         : resolveContainedPlatformPath(path.join(dataRoot, "prompts"), safeProjId);
     };
 
+    const persistCompilation = (
+      compiled: ReturnType<typeof compilePromptSpec>,
+      specId?: string,
+    ) => {
+      const projectId = String(args.projectId ?? "game-default");
+      const identity = { projectId, specId, proposalBundleId, proposalOptionId };
+      const manifest = compileGameDesignManifest({
+        ...identity,
+        spec,
+        bible: effectiveBible,
+        compiled,
+      });
+      return persistCompiledGameSpec(
+        resolveOutRoot(),
+        {
+          ...identity,
+          compiledAt: compiled.createdAt,
+          domain: "game",
+          bible: effectiveBible,
+          spec,
+          positivePrompt: compiled.positivePrompt,
+          negativePrompt: compiled.negativePrompt,
+          executionTokens: compiled.executionTokens,
+          digest: sha256Buffer(compiled.positivePrompt),
+        },
+        manifest,
+      );
+    };
+
     if (action === "evaluate" || action === "gate") {
       const audit = evaluateMetaPromptEnrichment(spec, effectiveBible);
       return {
         data:
           action === "gate"
             ? { gatePassed: audit.passed, overallScore: audit.overallScore, audit }
-            : audit,
+            : { ...audit, advisories: analyzeGameProjectDirection({ spec }) },
       };
     }
     if (action === "compile") {
       const compiled = compilePromptSpec(spec, { bible: effectiveBible });
-      const persisted = persistGameManifestFiles({
-        outRoot: resolveOutRoot(),
-        projectId: String(args.projectId ?? "game-default"),
-        spec,
-        bible: effectiveBible,
-        compiled,
-        proposalBundleId,
-        proposalOptionId,
-      });
+      const persisted = persistCompilation(compiled);
       return {
         data: {
           ...compiled,
-          persistedSpecPath: persisted.compiledSpecPath,
-          designManifestPath: persisted.designManifestPath,
+          ...persisted,
           ...(inheritedFields.length ? { inheritedFields, proposalOptionId } : {}),
         },
       };
@@ -380,22 +536,13 @@ export function createIdeationAndPromptHandlers(
         spec,
         compiled,
       });
-      const persisted = persistGameManifestFiles({
-        outRoot: resolveOutRoot(),
-        projectId: String(args.projectId ?? "game-default"),
-        spec,
-        bible: effectiveBible,
-        compiled,
-        specId: saved.id,
-        proposalBundleId,
-        proposalOptionId,
-      });
+      const persisted = persistCompilation(compiled, saved.id);
       return {
         data: {
           record: saved,
           audit,
-          persistedSpecPath: persisted.compiledSpecPath,
-          designManifestPath: persisted.designManifestPath,
+          advisories: analyzeGameProjectDirection({ spec }),
+          ...persisted,
           ...(inheritedFields.length ? { inheritedFields, proposalOptionId } : {}),
         },
       };
