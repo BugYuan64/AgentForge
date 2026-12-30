@@ -16,6 +16,7 @@ export * from "./shared/gameAdvisories.js";
 export * from "./shared/gameCapture.js";
 export * from "./shared/gameCleanup.js";
 export * from "./shared/gameJobLedger.js";
+export * from "./shared/gameQc.js";
 export * from "./shared/gameReport.js";
 export * from "./shared/gameService.js";
 export * from "./shared/gameWorkers.js";

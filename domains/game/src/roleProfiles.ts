@@ -1,5 +1,9 @@
+import path from "node:path";
 import {
   PlatformGameScorecardSchema,
+  type PlatformOpenFinding,
+  type PlatformVisualReviewIssue,
+  type PlatformVisualReviewReport,
   PlatformVisualReviewReportSchema,
 } from "../../../platform/contracts/expertSlots.js";
 import type {
@@ -20,6 +24,148 @@ const GAME_SKILL_SEARCH_ROOTS = [
 ] as const;
 
 const GAME_SCORECARD_AXES = PlatformGameScorecardSchema.keyof().options;
+
+export interface GameApprovalPolicyContext {
+  graphicalSessionAvailable?: boolean;
+  captureCount?: number;
+  qcPassed?: boolean;
+  headlessPassed?: boolean;
+  openFindings?: PlatformOpenFinding[];
+  hasHitboxOverlay?: boolean;
+}
+
+export function isGameReviewFindingClosed(
+  finding: PlatformOpenFinding,
+  report: PlatformVisualReviewReport,
+): boolean {
+  const scoreFloor = /^Scores below 6\/10 include ([a-z0-9_, ]+)\.?$/i.exec(finding.message.trim());
+  if (scoreFloor && report.gameScorecard) {
+    const scores: Record<string, number> = report.gameScorecard;
+    const axes = scoreFloor[1]!
+      .split(",")
+      .map((axis) => axis.trim())
+      .filter(Boolean);
+    if (
+      axes.length > 0 &&
+      axes.every((axis) => Object.hasOwn(scores, axis) && scores[axis]! >= 6)
+    ) {
+      return true;
+    }
+  }
+  const resolution = report.findingResolutions?.findLast(
+    (entry) => entry.findingId === finding.findingId,
+  );
+  return Boolean(
+    (resolution?.status === "resolved" && resolution.evidenceRef?.trim()) ||
+      (resolution?.status === "waived" && resolution.note?.trim()),
+  );
+}
+
+export function evaluateGameApprovalPolicy(
+  report: PlatformVisualReviewReport,
+  context: GameApprovalPolicyContext,
+): PlatformVisualReviewReport {
+  const issues = [...report.issues];
+  const affectedTargetIds = new Set(report.affectedTargetIds);
+  const domainAssessment = { ...report.domainAssessment };
+  const gameScorecard = report.gameScorecard ? { ...report.gameScorecard } : undefined;
+  const addBlocking = (
+    category: PlatformVisualReviewIssue["category"],
+    message: string,
+    suggestedFix: string,
+  ) => {
+    affectedTargetIds.add(report.projectId);
+    const boundedMessage = message.slice(0, 320);
+    if (
+      issues.some(
+        (issue) =>
+          issue.severity === "blocking" &&
+          issue.category === category &&
+          issue.message === boundedMessage,
+      )
+    ) {
+      return;
+    }
+    issues.push({
+      targetId: report.projectId,
+      severity: "blocking",
+      category,
+      message: boundedMessage,
+      suggestedFix,
+    });
+  };
+
+  const graphicsUnavailable =
+    context.graphicalSessionAvailable === false || context.captureCount === 0;
+  if (graphicsUnavailable) {
+    addBlocking(
+      "graphics_unavailable",
+      "No real graphical display screenshots were captured.",
+      "Capture screenshots in a real graphical session and submit them for review.",
+    );
+  }
+
+  if (context.hasHitboxOverlay !== undefined) {
+    domainAssessment.hitboxBasis = context.hasHitboxOverlay ? "hitbox_overlay" : "visual_only";
+    if (!context.hasHitboxOverlay && gameScorecard && gameScorecard.hitboxAlignment > 7) {
+      gameScorecard.hitboxAlignment = 7;
+    }
+  }
+
+  if (context.qcPassed === false || context.headlessPassed === false) {
+    addBlocking(
+      "style_fidelity",
+      "Cannot approve while game QC or headless verification is failed.",
+      "Fix the verification failures and rerun the affected checks before visual approval.",
+    );
+  }
+
+  const failingAxes = gameScorecard
+    ? GAME_SCORECARD_AXES.filter((axis) => gameScorecard[axis] < 6)
+    : [];
+  if (failingAxes.length > 0) {
+    addBlocking(
+      "style_fidelity",
+      `Scores below 6/10 include ${failingAxes.join(", ")}.`,
+      "Revise the visuals on each listed axis and submit updated capture evidence.",
+    );
+  }
+
+  const trackedFindings = (context.openFindings ?? []).filter(
+    (finding) => finding.severity !== "suggestion",
+  );
+  if (trackedFindings.length > 0) {
+    const unresolvedIds = trackedFindings
+      .filter((finding) => !isGameReviewFindingClosed(finding, report))
+      .map((finding) => finding.findingId);
+    domainAssessment.openFindingClosure = {
+      trackedCount: trackedFindings.length,
+      unresolvedIds,
+      passed: unresolvedIds.length === 0,
+    };
+    if (unresolvedIds.length > 0) {
+      addBlocking(
+        "continuity",
+        `Unresolved prior-round open findings block approval: ${unresolvedIds.join(", ")}.`,
+        "Return a findingResolution with current evidence for each resolved finding or a note for each waiver.",
+      );
+    }
+  }
+
+  let verdict = report.verdict;
+  if (graphicsUnavailable) verdict = "needs_brain_visual_review";
+  else if (verdict === "approve" && issues.some((issue) => issue.severity === "blocking"))
+    verdict = "revise";
+  return {
+    ...report,
+    verdict,
+    issues,
+    affectedTargetIds: [...affectedTargetIds],
+    ...(graphicsUnavailable ? { multimodalVerified: false } : {}),
+    ...(gameScorecard ? { gameScorecard } : {}),
+    ...(Object.keys(domainAssessment).length > 0 ? { domainAssessment } : {}),
+  };
+}
 
 function normalizeGameScorecard(raw: unknown): Record<string, number> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -75,6 +221,8 @@ export const gameReviewProfile: DomainReviewProfile = {
   evidencePromptHints: [
     "Inspect live graphical captures across gameplay states alongside context/game-design-manifest.json and headless verification results.",
     "Verify figure-ground contrast, interactive and hazard readability, HUD safe zones, and hitbox/visual alignment.",
+    "Use context/game-review-context.json to set domainAssessment.hitboxBasis to 'hitbox_overlay' when an overlay was captured or 'visual_only' otherwise. Cap a visual-only hitboxAlignment score at 7.",
+    "Return findingResolutions for prior findings. A resolved finding needs a current evidenceRef, and a waived finding needs a note explaining the waiver.",
     "Score the five gameScorecard axes from 0..10: figureGroundReadability, hudSafeZones, hitboxAlignment, stateClarity, and visualCohesion. Never return verdict 'approve' if any axis is below 6.",
   ],
   normalizeRawOutput(body) {
@@ -87,53 +235,37 @@ export const gameReviewProfile: DomainReviewProfile = {
   preCheckGate(evidence, { selectedExecutorId, evidenceImagePaths, now }) {
     if (evidence.graphicalSessionAvailable !== false && evidenceImagePaths.length > 0) return null;
 
-    return PlatformVisualReviewReportSchema.parse({
-      reviewId: platformShortId("review"),
-      domain: "game",
-      projectId: evidence.projectId,
-      round: evidence.round,
-      reviewerExecutor: selectedExecutorId,
-      multimodalVerified: false,
-      verdict: "needs_brain_visual_review",
-      summary:
-        "Graphical capture is unavailable for this Godot project. Headless checks never count as visual approval.",
-      issues: [
-        {
-          targetId: evidence.projectId,
-          severity: "blocking",
-          category: "graphics_unavailable",
-          message: "No real graphical display screenshots were captured.",
-          suggestedFix:
-            "Capture screenshots in a real graphical session or have the External Brain inspect live runtime frames.",
-        },
-      ],
-      affectedTargetIds: [evidence.projectId],
-      evidenceImagePaths,
-      createdAt: now,
-    });
+    return evaluateGameApprovalPolicy(
+      PlatformVisualReviewReportSchema.parse({
+        reviewId: platformShortId("review"),
+        domain: "game",
+        projectId: evidence.projectId,
+        round: evidence.round,
+        reviewerExecutor: selectedExecutorId,
+        multimodalVerified: false,
+        verdict: "needs_brain_visual_review",
+        summary: "Graphical capture is unavailable for this Godot project.",
+        evidenceImagePaths,
+        createdAt: now,
+      }),
+      {
+        graphicalSessionAvailable: evidence.graphicalSessionAvailable,
+        captureCount: evidenceImagePaths.length,
+        qcPassed: evidence.qcPassed,
+        openFindings: evidence.openFindings,
+      },
+    );
   },
   evaluateDomainVerdict(report, evidence) {
-    if (report.verdict !== "approve") return report;
-    const failingAxes = Object.entries(report.gameScorecard ?? {})
-      .filter(([, score]) => score < 6)
-      .map(([axis]) => axis);
-    if (failingAxes.length === 0) return report;
-
-    return PlatformVisualReviewReportSchema.parse({
-      ...report,
-      verdict: "revise",
-      issues: [
-        ...report.issues,
-        {
-          targetId: evidence.projectId,
-          severity: "blocking",
-          category: "readability_hud",
-          message: `Game scorecard axes below 6/10: ${failingAxes.join(", ")}.`,
-          suggestedFix:
-            "Improve readability, HUD safe zones, hitbox clarity, state feedback, or visual cohesion on each listed axis and re-capture.",
-        },
-      ],
-      affectedTargetIds: [...new Set([...report.affectedTargetIds, evidence.projectId])],
+    return evaluateGameApprovalPolicy(report, {
+      graphicalSessionAvailable: evidence.graphicalSessionAvailable,
+      captureCount: report.evidenceImagePaths.length,
+      qcPassed: evidence.qcPassed,
+      openFindings: evidence.openFindings,
+      hasHitboxOverlay:
+        report.evidenceImagePaths.length > 0
+          ? report.evidenceImagePaths.some((p) => /hitbox/i.test(path.basename(p)))
+          : undefined,
     });
   },
   validateReport({ report, rawBody }) {

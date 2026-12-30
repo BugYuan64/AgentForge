@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ import {
 } from "../../../../platform/config/runtimeContext.js";
 import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import { buildSafeSpawnInvocation } from "../../../../platform/core/processUtils.js";
+import { runFfmpeg } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
   defaultToolDriverRegistry,
   type StructuredPluginError,
@@ -52,7 +54,66 @@ const GRAPHICS_STARTUP_ERROR_RES = [
   /(?:unable|failed) to initialize (?:the )?video driver|display\s*server.*(?:fail|unavailable)/i,
   /(?:vulkan|open\s*gl|egl).*(?:fail|error|unavailable|not supported)|(?:fail|error|cannot|unable).*(?:vulkan|open\s*gl|egl)/i,
   /headless.*(?:error|fail|only|mode|display)|(?:error|fail).*headless|\bdummy renderer\b/i,
+  /movie maker.*(?:dummy|headless)|(?:dummy|headless).*movie maker/i,
 ];
+
+const GODOT_CAPTURE_PLAN_SCRIPT = `
+func load_plan(plan_path: String) -> Variant:
+\tvar file := FileAccess.open(plan_path, FileAccess.READ)
+\tif file == null:
+\t\tprinterr("Cannot read capture plan: " + plan_path)
+\t\treturn null
+\tvar plan: Variant = JSON.parse_string(file.get_as_text())
+\tif not plan is Dictionary:
+\t\tprinterr("Capture plan must contain a JSON object: " + plan_path)
+\t\treturn null
+\treturn plan
+
+func apply_plan(plan: Dictionary) -> void:
+\tfor _i in range(2):
+\t\tawait process_frame
+\tfor _i in range(2):
+\t\tawait physics_frame
+\tif plan.has("callMethod"):
+\t\tvar call: Dictionary = plan["callMethod"]
+\t\tvar target := current_scene
+\t\tvar node_path: String = call.get("nodePath", "")
+\t\tif target != null and not node_path.is_empty():
+\t\t\ttarget = target.get_node_or_null(NodePath(node_path))
+\t\tvar method: String = call["method"]
+\t\tif target != null and target.has_method(method):
+\t\t\ttarget.callv(method, call.get("args", []))
+\tfor action_step in plan.get("actions", []):
+\t\tvar step: Dictionary = action_step
+\t\tvar press := InputEventAction.new()
+\t\tpress.action = step["action"]
+\t\tpress.pressed = true
+\t\tpress.strength = 1.0
+\t\tInput.parse_input_event(press)
+\t\tfor _i in range(int(step.get("holdFrames", 6))):
+\t\t\tawait physics_frame
+\t\tvar release := InputEventAction.new()
+\t\trelease.action = press.action
+\t\trelease.pressed = false
+\t\trelease.strength = 0.0
+\t\tInput.parse_input_event(release)
+\t\tfor _i in range(int(step.get("waitAfterFrames", 2))):
+\t\t\tawait physics_frame
+\tif plan.has("mouseClick"):
+\t\tvar click: Dictionary = plan["mouseClick"]
+\t\tvar press := InputEventMouseButton.new()
+\t\tpress.position = Vector2(click["x"], click["y"])
+\t\tpress.global_position = press.position
+\t\tpress.button_index = int(click.get("buttonIndex", MOUSE_BUTTON_LEFT)) as MouseButton
+\t\tpress.pressed = true
+\t\tInput.parse_input_event(press)
+\t\tawait physics_frame
+\t\tvar release := press.duplicate() as InputEventMouseButton
+\t\trelease.pressed = false
+\t\tInput.parse_input_event(release)
+\t\tfor _i in range(int(click.get("waitAfterFrames", 2))):
+\t\t\tawait physics_frame
+`;
 
 export const GODOT_CAPTURE_SCRIPT = `extends SceneTree
 
@@ -69,10 +130,20 @@ func capture() -> void:
 \t\tprinterr("Capture script requires scene path and output PNG path")
 \t\tquit(1)
 \t\treturn
+\tvar plan: Variant = null
+\tif args.size() >= 4:
+\t\tplan = load_plan(args[3])
+\t\tif plan == null:
+\t\t\tquit(1)
+\t\t\treturn
+\t\tif plan.get("debugCollisions", false):
+\t\t\tdebug_collisions_hint = true
 \tif change_scene_to_file(args[0]) != OK:
 \t\tprinterr("Failed to open scene: " + args[0])
 \t\tquit(1)
 \t\treturn
+\tif plan != null:
+\t\tawait apply_plan(plan)
 \tvar wait_frames := 2
 \tif args.size() >= 3 and args[2].is_valid_int():
 \t\twait_frames = max(1, int(args[2]))
@@ -84,7 +155,36 @@ func capture() -> void:
 \t\tquit(1)
 \t\treturn
 \tquit(0 if image.save_png(args[1]) == OK else 1)
-`;
+
+${GODOT_CAPTURE_PLAN_SCRIPT}`;
+
+const GODOT_MOVIE_SCRIPT = `extends SceneTree
+
+func _initialize() -> void:
+\tif DisplayServer.get_name() == "headless":
+\t\tprinterr("Godot started in headless mode")
+\t\tquit(1)
+\t\treturn
+\trecord.call_deferred()
+
+func record() -> void:
+\tvar args := OS.get_cmdline_user_args()
+\tvar plan: Variant = load_plan(args[1])
+\tif plan == null:
+\t\tquit(1)
+\t\treturn
+\tif plan.get("debugCollisions", false):
+\t\tdebug_collisions_hint = true
+\tvar scene := args[0]
+\tif scene.is_empty():
+\t\tscene = ProjectSettings.get_setting("application/run/main_scene", "")
+\tif scene.is_empty() or change_scene_to_file(scene) != OK:
+\t\tprinterr("Failed to open movie scene: " + scene)
+\t\tquit(1)
+\t\treturn
+\tawait apply_plan(plan)
+
+${GODOT_CAPTURE_PLAN_SCRIPT}`;
 
 export function defaultGodotTemplatesDir(): string {
   if (process.platform === "win32") {
@@ -591,6 +691,31 @@ function listCompatProfile(probe: ToolProbeReport<GodotCompatProfile>): GodotCom
   };
 }
 
+function clampMovieSetting(value: unknown, fallback: number, max: number): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(max, Math.max(1, Math.trunc(value)))
+    : fallback;
+}
+
+function movieOutputPaths(outputPath: string, frames: number): string[] {
+  if (path.extname(outputPath).toLowerCase() !== ".png") {
+    const stat = fs.statSync(outputPath, { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size > 0 ? [outputPath] : [];
+  }
+  // Godot writes numbered PNGs for its PNG movie format.
+  const { dir, name } = path.parse(outputPath);
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => {
+      if (!entry.isFile() || !entry.name.startsWith(name)) return false;
+      const frame = entry.name.slice(name.length).match(/^(\d+)\.png$/i);
+      return frame !== null && Number(frame[1]) <= frames;
+    })
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map((filename) => path.join(dir, filename));
+}
+
 export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
   id: "godot",
   pool: "gameTools",
@@ -779,6 +904,7 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
       const sceneResource = req.args?.sceneResource;
       const outputPath = req.args?.outputPath;
       const scriptPath = req.args?.scriptPath;
+      const planJsonPath = req.args?.planJsonPath;
       const waitFrames =
         typeof req.args?.waitFrames === "number" && Number.isInteger(req.args.waitFrames)
           ? Math.max(1, req.args.waitFrames)
@@ -810,6 +936,7 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
             sceneResource,
             path.resolve(outputPath),
             String(waitFrames),
+            ...(typeof planJsonPath === "string" ? [path.resolve(planJsonPath)] : []),
           ],
           cwd: req.cwd,
           env: req.env,
@@ -836,7 +963,130 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
       }
     }
 
-    if (req.action === "export_release" || req.action === "export_debug") {
+    if (req.action === "record_movie") {
+      const output = req.args?.outputPath;
+      if (typeof output !== "string" || !/\.(avi|png|mp4)$/i.test(output)) {
+        throw new Error("godot record_movie requires an .avi, .png, or .mp4 outputPath.");
+      }
+      const outputPath = path.resolve(output);
+      const { dir, name, ext } = path.parse(outputPath);
+      const outputFormat = ext.toLowerCase();
+      const fps = clampMovieSetting(req.args?.fps, 30, 60);
+      const frames = clampMovieSetting(req.args?.frames, 90, 600);
+      const sceneResource = req.args?.sceneResource;
+      if (
+        sceneResource !== undefined &&
+        (typeof sceneResource !== "string" || !sceneResource.startsWith("res://"))
+      ) {
+        throw new Error("godot record_movie sceneResource must be a res:// scene path.");
+      }
+      const capturePlan = req.args?.capturePlan;
+      const rawOutputPath =
+        outputFormat === ".mp4" ? path.join(dir, `.${name}-${randomUUID()}.avi`) : outputPath;
+      const mp4Path =
+        outputFormat === ".mp4"
+          ? outputPath
+          : outputFormat === ".avi" && req.args?.transcodeMp4 === true
+            ? path.join(dir, `${name}.mp4`)
+            : undefined;
+      fs.mkdirSync(dir, { recursive: true });
+      const tempDriverDir =
+        capturePlan === undefined
+          ? undefined
+          : fs.mkdtempSync(path.join(os.tmpdir(), "vc-godot-moviedrv-"));
+      try {
+        const args = [
+          "--path",
+          root,
+          "--write-movie",
+          rawOutputPath,
+          "--fixed-fps",
+          String(fps),
+          "--quit-after",
+          String(frames),
+        ];
+        if (tempDriverDir) {
+          const scriptPath = path.join(tempDriverDir, "movie-driver.gd");
+          const planJsonPath = path.join(tempDriverDir, "capture-plan.json");
+          fs.writeFileSync(scriptPath, GODOT_MOVIE_SCRIPT, "utf8");
+          fs.writeFileSync(planJsonPath, JSON.stringify(capturePlan), "utf8");
+          args.push("--script", scriptPath, "--", sceneResource ?? "", planJsonPath);
+        } else if (sceneResource) {
+          args.push(sceneResource);
+        }
+
+        const run = await runGodotSubprocess({
+          command: godot.resolvedPath,
+          args,
+          cwd: req.cwd,
+          env: req.env,
+          timeoutMs,
+          signal: req.signal,
+          graphical: true,
+        });
+        const result: ToolInvokeResult = {
+          ok: run.ok && !run.firstDiagnostic && !run.firstGraphicsDiagnostic,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          exitCode: run.exitCode,
+          error: run.firstGraphicsDiagnostic ?? run.error ?? run.firstDiagnostic,
+          data: {
+            fps,
+            frames,
+            timedOut: run.timedOut,
+            aborted: run.aborted,
+            firstGraphicsDiagnostic: run.firstGraphicsDiagnostic,
+            errors: extractGodotErrorLines(`${run.stdout}\n${run.stderr}`),
+          },
+        };
+        if (!result.ok) return result;
+
+        const outputPaths = movieOutputPaths(rawOutputPath, frames);
+        if (outputPaths.length === 0) {
+          return { ...result, ok: false, error: "Godot did not produce any movie output." };
+        }
+        if (!mp4Path) return { ...result, outputPaths };
+
+        try {
+          await runFfmpeg(
+            [
+              "-y",
+              "-i",
+              rawOutputPath,
+              "-c:v",
+              "libx264",
+              "-pix_fmt",
+              "yuv420p",
+              "-movflags",
+              "+faststart",
+              mp4Path,
+            ],
+            { cwd: req.cwd, env: req.env, timeoutMs, signal: req.signal },
+          );
+          if (outputFormat === ".mp4") fs.rmSync(rawOutputPath, { force: true });
+          return {
+            ...result,
+            outputPaths: outputFormat === ".mp4" ? [mp4Path] : [outputPath, mp4Path],
+          };
+        } catch (error) {
+          return {
+            ...result,
+            ok: false,
+            outputPaths,
+            error: error instanceof Error ? error.message : String(error),
+            data: { ...result.data, aborted: req.signal?.aborted === true },
+          };
+        }
+      } finally {
+        if (tempDriverDir) fs.rmSync(tempDriverDir, { recursive: true, force: true });
+      }
+    }
+
+    if (
+      req.action === "export_release" ||
+      req.action === "export_debug" ||
+      req.action === "export_pack"
+    ) {
       const preset = req.args?.preset;
       const outputPath = req.args?.outputPath;
       if (
@@ -847,7 +1097,7 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
       ) {
         throw new Error(`godot ${req.action} requires preset and outputPath.`);
       }
-      const flag = req.action === "export_debug" ? "--export-debug" : "--export-release";
+      const flag = `--${req.action.replace("_", "-")}`;
       fs.mkdirSync(path.dirname(path.resolve(outputPath)), { recursive: true });
       const run = await runGodotSubprocess({
         command: godot.resolvedPath,

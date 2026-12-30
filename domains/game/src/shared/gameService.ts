@@ -11,12 +11,19 @@ import type {
   CreationProject,
   GamePromptSpec,
   PlatformGameScorecard,
+  PlatformOpenFinding,
+  PlatformVisualReviewReport,
   ProjectBible,
   ProposalBundleRecord,
   RoleProvenanceEntry,
 } from "../../../../platform/contracts/index.js";
 import { RoleProvenanceEntrySchema } from "../../../../platform/contracts/index.js";
-import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
+import {
+  platformShortId,
+  sha256Buffer,
+  sha256CanonicalJson,
+  sha256FileStream,
+} from "../../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../../platform/core/paths.js";
 import { defaultRoleExecutorRegistry } from "../../../../platform/executors/builtin/index.js";
 import {
@@ -24,6 +31,7 @@ import {
   type ToolDriverSlotConfig,
 } from "../../../../platform/plugins/toolDriver.js";
 import type { compilePromptSpec } from "../../../../platform/prompt/compiler.js";
+import { SingleInstanceSlotLock } from "../../../../platform/roles/shared/singleInstanceLock.js";
 import { loadPlatformRoleSlotConfig } from "../../../../platform/roles/shared/slotConfig.js";
 
 type CompiledPrompt = ReturnType<typeof compilePromptSpec>;
@@ -48,6 +56,7 @@ import {
   upsertExportPresetConfig,
   validateGodotWorkspace,
 } from "../gameWorkspace.js";
+import { isGameReviewFindingClosed } from "../roleProfiles.js";
 import {
   type GameAssetImportSettingsSchema,
   type PrepareGameAssetImportsResult,
@@ -58,6 +67,7 @@ import {
   captureGameScene,
   captureGameSheet,
   type GameCaptureOutcome,
+  type GameCapturePlan,
   type GameCaptureSheetOutcome,
 } from "./gameCapture.js";
 import {
@@ -109,6 +119,7 @@ export interface GameDesignManifest {
 }
 
 const activeJobControllers = new Map<string, AbortController>();
+export const gameReviewLock = new SingleInstanceSlotLock();
 
 export function assertGameEnabled(bypassDisabledCheck = false): void {
   if (!bypassDisabledCheck && isToolDisabled("godot")) {
@@ -1000,6 +1011,8 @@ export async function runGameVisualCapture(input: {
   scene?: string;
   label?: string;
   waitFrames?: number;
+  captureOptions?: GameCapturePlan;
+  includeHitboxOverlay?: boolean;
   headlessOnly?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -1044,6 +1057,9 @@ export async function runGameVisualCapture(input: {
   });
 
   try {
+    const capturePlan = input.includeHitboxOverlay
+      ? { ...input.captureOptions, debugCollisions: true }
+      : input.captureOptions;
     const capture = await captureGameScene({
       projectRoot: input.projectRoot,
       stateDir,
@@ -1051,6 +1067,7 @@ export async function runGameVisualCapture(input: {
       scene: input.scene,
       label: input.label,
       waitFrames: input.waitFrames,
+      capturePlan,
       timeoutMs: input.timeoutMs,
       signal,
       godotSlot: buildGodotSlot(input.probeOptions),
@@ -1063,6 +1080,13 @@ export async function runGameVisualCapture(input: {
       capture.verdict === "passed" && capture.capturePath
         ? [digestFileArtifact(capture.capturePath, "image")]
         : [];
+    if (capture.verdict === "passed" && capturePlan?.debugCollisions === true) {
+      atomicWritePlatformFile(
+        stateDir,
+        path.join(capture.captureDir, "capture-manifest.json"),
+        '{"hasHitboxOverlay":true}\n',
+      );
+    }
     const status =
       capture.verdict === "passed"
         ? "completed"
@@ -1087,7 +1111,12 @@ export async function runGameVisualCapture(input: {
 export async function runGameCaptureSheet(input: {
   projectRoot: string;
   repoRoot?: string;
-  states?: Array<{ label: string; scene?: string; waitFrames?: number }>;
+  states?: Parameters<typeof captureGameSheet>[0]["states"];
+  scene?: string;
+  label?: string;
+  waitFrames?: number;
+  captureOptions?: GameCapturePlan;
+  includeHitboxOverlay?: boolean;
   headlessOnly?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -1101,12 +1130,19 @@ export async function runGameCaptureSheet(input: {
   const contentHash = computeGameWorkspaceContentHash(input.projectRoot);
   const jobId = platformShortId("gsheet");
   const now = new Date().toISOString();
+  const states = (input.states?.length ? input.states : [{ label: input.label ?? "boot" }]).map(
+    (state) => ({ ...input.captureOptions, scene: input.scene, ...state }),
+  );
   const cacheKey = computeGameJobCacheKey({
     kind: "capture_sheet",
     workspaceRevision,
     contentHash,
     engineId: "godot4",
-    mode: JSON.stringify(input.states ?? []),
+    mode: JSON.stringify({
+      states,
+      waitFrames: input.waitFrames,
+      includeHitboxOverlay: input.includeHitboxOverlay,
+    }),
     headlessOnly: input.headlessOnly,
   });
 
@@ -1135,7 +1171,9 @@ export async function runGameCaptureSheet(input: {
       projectRoot: input.projectRoot,
       stateDir,
       jobId,
-      states: input.states,
+      states,
+      waitFrames: input.waitFrames,
+      includeHitboxOverlay: input.includeHitboxOverlay,
       timeoutMs: input.timeoutMs,
       signal,
       godotSlot: buildGodotSlot(input.probeOptions),
@@ -1163,6 +1201,159 @@ export async function runGameCaptureSheet(input: {
       summary: sheet.summary,
     });
     return { sheet, job };
+  } finally {
+    activeJobControllers.delete(jobId);
+  }
+}
+
+export async function runGameMovieCapture(input: {
+  projectRoot: string;
+  repoRoot?: string;
+  scene?: string;
+  label?: string;
+  fps?: number;
+  frames?: number;
+  format?: "avi" | "png" | "mp4";
+  transcodeMp4?: boolean;
+  captureOptions?: GameCapturePlan;
+  headlessOnly?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  probeOptions?: GodotRuntimeProbeOptions;
+}): Promise<{
+  capture: {
+    verdict: "passed" | "failed" | "unavailable";
+    summary: string;
+    outputPaths: string[];
+  };
+  job: GameJobRecord;
+}> {
+  const { projectRoot, repoRoot, probeOptions } = input;
+  const godotCommand = probeOptions?.godotCommand;
+  assertGameEnabled(Boolean(godotCommand));
+  const stateDir = resolveGameStateDir(projectRoot);
+  const ledger = new GameJobLedger(stateDir);
+  const workspace = readGameWorkspace(projectRoot);
+  const scene = input.scene ?? workspace?.mainScene;
+  const scenePath = scene?.replace(/^res:\/\//, "");
+  if (scenePath) resolveGamePath(projectRoot, scenePath);
+  const jobId = platformShortId("gmovie");
+  const name = input.label?.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 100) || "gameplay";
+  const outputPath = path.join(stateDir, "movies", jobId, `${name}.${input.format ?? "avi"}`);
+  const now = new Date().toISOString();
+  const workspaceRevision = workspace?.revision ?? 1;
+  const contentHash = computeGameWorkspaceContentHash(projectRoot);
+  // Movie recording is tracked under the existing capture kind for ledger compatibility.
+  const kind = "visual_capture";
+  ledger.upsert({
+    jobId,
+    kind,
+    status: "running",
+    cacheKey: computeGameJobCacheKey({
+      kind,
+      workspaceRevision,
+      contentHash,
+      engineId: "godot4",
+      scene,
+      headlessOnly: input.headlessOnly,
+      mode: JSON.stringify({
+        action: "record_movie",
+        fps: input.fps,
+        frames: input.frames,
+        format: input.format,
+        transcodeMp4: input.transcodeMp4,
+        captureOptions: input.captureOptions,
+      }),
+    }),
+    workspaceRevision,
+    contentHash,
+    engineId: "godot4",
+    scene,
+    targetPath: outputPath,
+    artifacts: [],
+    summary: "Recording Godot gameplay movie.",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  const controller = new AbortController();
+  activeJobControllers.set(jobId, controller);
+  const signal = input.signal
+    ? AbortSignal.any([input.signal, controller.signal])
+    : controller.signal;
+  const failure = (summary: string, errorCode: string) => {
+    const verdict =
+      errorCode === "GRAPHICS_UNAVAILABLE" || errorCode === "BINARY_MISSING"
+        ? ("unavailable" as const)
+        : ("failed" as const);
+    const { job } = ledger.updateStatus(jobId, {
+      status: errorCode === "CANCELLED" ? "cancelled" : verdict,
+      errorCode,
+      error: summary,
+      summary,
+    });
+    return { capture: { verdict, summary, outputPaths: [] }, job };
+  };
+  try {
+    signal.throwIfAborted();
+    if (input.headlessOnly || probeOptions?.hasDisplaySession === false) {
+      return failure(
+        "Movie recording requires a graphical display session.",
+        "GRAPHICS_UNAVAILABLE",
+      );
+    }
+    const result = await godotToolDriver.invoke!(buildGodotSlot(probeOptions), {
+      action: "record_movie",
+      cwd: projectRoot,
+      repoRoot,
+      timeoutMs: input.timeoutMs ?? 120_000,
+      signal,
+      args: {
+        projectDir: projectRoot,
+        outputPath,
+        sceneResource: scenePath ? `res://${scenePath.replaceAll("\\", "/")}` : undefined,
+        fps: input.fps,
+        frames: input.frames,
+        transcodeMp4: input.transcodeMp4,
+        capturePlan: input.captureOptions,
+        bypassDisabledCheck: Boolean(godotCommand),
+        godotCommand,
+      },
+    });
+    signal.throwIfAborted();
+    if (!result.ok) {
+      const error = classifyGodotFailure({
+        message: result.error,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        exitCode: result.exitCode,
+        aborted: result.data?.aborted === true,
+        timedOut: result.data?.timedOut === true,
+      });
+      return failure(error.message, error.code);
+    }
+    const outputPaths = result.outputPaths ?? [];
+    const verification = await godotToolDriver.verifyArtifact!({
+      repoRoot,
+      artifactPaths: outputPaths,
+    });
+    signal.throwIfAborted();
+    if (!verification.ok)
+      return failure(verification.blockingIssues.join("; "), "MOVIE_ARTIFACT_INVALID");
+    const summary = `Verified ${outputPaths.length} Godot movie output file(s).`;
+    const { job } = ledger.updateStatus(jobId, {
+      status: "completed",
+      targetPath: outputPaths[0],
+      artifacts: outputPaths.map((file) => digestFileArtifact(file, "godot_movie")),
+      summary,
+    });
+    return { capture: { verdict: "passed", summary, outputPaths }, job };
+  } catch (error) {
+    const classified = classifyGodotFailure({
+      message: error instanceof Error ? error.message : String(error),
+      aborted: signal.aborted,
+    });
+    return failure(classified.message, classified.code);
   } finally {
     activeJobControllers.delete(jobId);
   }
@@ -1268,6 +1459,7 @@ export async function exportGameProject(input: {
   preset: string;
   filename: string;
   debug?: boolean;
+  pack?: boolean;
   outputDir?: string;
   requireVisualVerified?: boolean;
   allowUnverifiedSlice?: boolean;
@@ -1295,6 +1487,7 @@ export async function exportGameProject(input: {
   const workspaceRevision = workspace?.revision ?? 1;
   const contentHash = computeGameWorkspaceContentHash(input.projectRoot);
   const kind = input.debug ? "export_debug" : "export_release";
+  const action = input.pack ? "export_pack" : kind;
   const cacheKey = computeGameJobCacheKey({
     kind,
     workspaceRevision,
@@ -1302,6 +1495,7 @@ export async function exportGameProject(input: {
     engineId: "godot4",
     preset: input.preset,
     exportDebug: input.debug === true,
+    ...(input.pack ? { mode: action } : {}),
   });
 
   if (readiness.verdict !== "passed") {
@@ -1370,7 +1564,6 @@ export async function exportGameProject(input: {
   try {
     const slot = buildGodotSlot(input.probeOptions);
     const bypass = Boolean(input.probeOptions?.godotCommand);
-    const action = input.debug ? "export_debug" : "export_release";
     const invokeRes = bypass
       ? await godotToolDriver.invoke!(slot, {
           action,
@@ -1425,12 +1618,15 @@ export async function exportGameProject(input: {
       });
       return { ok: false, verdict: "failed", summary: errText, job };
     }
-    const digest = digestFileArtifact(outputPath, "godot_export");
+    const digest = digestFileArtifact(
+      outputPath,
+      input.pack ? "godot_export_pack" : "godot_export",
+    );
     const { job } = ledger.updateStatus(jobId, {
       status: "completed",
       targetPath: outputPath,
       artifacts: [digest],
-      summary: `Godot ${input.debug ? "debug" : "release"} export verified (${safeName}, ${digest.bytes} bytes).`,
+      summary: `Godot ${input.pack ? "pack" : input.debug ? "debug" : "release"} export verified (${safeName}, ${digest.bytes} bytes).`,
     });
     return {
       ok: true,
@@ -1454,6 +1650,8 @@ export interface GameStoredVisualReview {
   summary: string;
   blockingCount: number;
   gameScorecard?: PlatformGameScorecard;
+  report?: PlatformVisualReviewReport;
+  openFindings?: PlatformOpenFinding[];
   contentHash?: string;
   createdAt: string;
 }
@@ -1488,6 +1686,8 @@ export function recordGameVisualReview(
     summary: entry.summary,
     blockingCount: entry.blockingCount,
     ...(entry.gameScorecard ? { gameScorecard: entry.gameScorecard } : {}),
+    ...(entry.report ? { report: entry.report } : {}),
+    ...(entry.openFindings ? { openFindings: entry.openFindings } : {}),
     contentHash:
       entry.contentHash ??
       (fs.existsSync(projectRoot) ? computeGameWorkspaceContentHash(projectRoot) : undefined),
@@ -1500,6 +1700,102 @@ export function recordGameVisualReview(
     `${JSON.stringify(existing, null, 2)}\n`,
   );
   return record;
+}
+
+function truncateFindingMessage(raw: string): string {
+  return raw
+    .trim()
+    .slice(0, 1800)
+    .replace(/[\uD800-\uDBFF]$/u, "");
+}
+
+export function extractOpenFindingsFromGameReviewHistory(
+  history: GameStoredVisualReview[],
+  callerIssues?: string[],
+): PlatformOpenFinding[] {
+  const findings = new Map<string, PlatformOpenFinding>();
+  const closed = new Set<string>();
+  for (const { round, report, openFindings } of history) {
+    for (const finding of openFindings ?? []) {
+      if (closed.has(finding.findingId)) continue;
+      findings.set(finding.findingId, {
+        ...finding,
+        message: truncateFindingMessage(finding.message) || "Visual review finding",
+      });
+    }
+    if (!report) continue;
+    (report.issues ?? []).forEach((issue, index) => {
+      if (issue.severity !== "blocking") return;
+      if (/^Unresolved prior-round open findings block approval:/i.test(issue.message.trim()))
+        return;
+      const slug = issue.message
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .slice(0, 40)
+        .replace(/_$/, "");
+      const findingId = `r${round}_issue_${index + 1}_${slug || "blocking"}`;
+      if (closed.has(findingId)) return;
+      findings.set(findingId, {
+        findingId,
+        targetId: issue.targetId,
+        severity: "blocking",
+        category: issue.category,
+        message: truncateFindingMessage(issue.message) || "Visual review finding",
+        round,
+        source: "issue",
+      });
+    });
+    (report.styleFidelityFindings ?? []).forEach((finding, index) => {
+      const status = /^\s*(?:\[(partial|fail)\]|(partial|fail)\b)/i.exec(finding);
+      if (!status) return;
+      const findingId = `r${round}_finding_${index + 1}`;
+      if (closed.has(findingId)) return;
+      findings.set(findingId, {
+        findingId,
+        targetId: report.projectId,
+        severity: (status[1] ?? status[2])?.toLowerCase() === "fail" ? "blocking" : "partial",
+        category: "style_fidelity",
+        message: truncateFindingMessage(finding),
+        round,
+        source: "finding",
+      });
+    });
+    for (const [findingId, finding] of findings) {
+      if (!isGameReviewFindingClosed(finding, report)) continue;
+      findings.delete(findingId);
+      closed.add(findingId);
+    }
+  }
+  const priority = { blocking: 0, partial: 1, suggestion: 2 };
+  const open = [...findings.values()]
+    .sort(
+      (left, right) =>
+        Number(left.source === "caller") - Number(right.source === "caller") ||
+        priority[left.severity] - priority[right.severity] ||
+        right.round - left.round,
+    )
+    .slice(0, 32);
+  const seen = new Set([...findings.values()].map((finding) => finding.message.toLowerCase()));
+  const latest = history.at(-1);
+  const targetId = history.findLast((entry) => entry.report)?.report?.projectId ?? "game";
+  for (const issue of callerIssues ?? []) {
+    if (open.length >= 32) break;
+    const message = truncateFindingMessage(issue);
+    const key = message.toLowerCase();
+    const findingId = `caller_${sha256CanonicalJson(key).slice(0, 16)}`;
+    if (!message || seen.has(key) || closed.has(findingId)) continue;
+    seen.add(key);
+    open.push({
+      findingId,
+      targetId,
+      severity: "blocking",
+      category: "style_fidelity",
+      message,
+      round: (latest?.round ?? 0) + 1,
+      source: "caller",
+    });
+  }
+  return open;
 }
 
 export async function runGameBatchCheck(input: {
@@ -1576,74 +1872,95 @@ export async function runGameBatchCheck(input: {
     updatedAt: now,
   });
 
-  for (const target of targets) {
-    if (target.kind === "script") {
+  const summaryDir = path.join(stateDir, "batches", batchJobId);
+  const writeCheckpoint = (status: GameJobRecord["status"]) => {
+    const summary = {
+      batchJobId,
+      status,
+      total: targets.length,
+      passed,
+      failed,
+      unavailable,
+      skippedCached,
+      results,
+    };
+    atomicWritePlatformFile(
+      stateDir,
+      path.join(summaryDir, "batch-summary.json"),
+      `${JSON.stringify(summary, null, 2)}\n`,
+    );
+    const lines = [
+      "# Godot batch check",
+      "",
+      `Batch ${batchJobId} ? ${status}`,
+      `${results.length}/${targets.length} checked ? ${passed} passed ? ${failed} failed ? ${unavailable} unavailable ? ${skippedCached} cached`,
+      "",
+      ...results.map(
+        ({ target, verdict, cached, summary }) =>
+          `- ${target} ? ${verdict}${cached ? " (cached)" : ""}. ${summary}`,
+      ),
+      "",
+    ];
+    atomicWritePlatformFile(stateDir, path.join(summaryDir, "batch-summary.md"), lines.join("\n"));
+  };
+
+  try {
+    writeCheckpoint("running");
+    for (const target of targets) {
       const check = await runGameHeadlessCheck({
         projectRoot: input.projectRoot,
         repoRoot: input.repoRoot,
-        testScript: target.value,
+        ...(target.kind === "script"
+          ? { testScript: target.value }
+          : {
+              sceneOverride: target.value,
+              customArgs: ["--quit-after", String(input.quitAfter ?? 1), target.value],
+            }),
         quitAfter: input.quitAfter,
         timeoutMs: input.timeoutMs,
         signal: input.signal,
         probeOptions: input.probeOptions,
         useCache: input.retryFailedOnly === true,
       });
-      const v =
-        check.outcome.verdict === "passed"
-          ? "passed"
-          : check.outcome.verdict === "unavailable"
-            ? "unavailable"
-            : "failed";
-      if (v === "passed") passed += 1;
-      else if (v === "unavailable") unavailable += 1;
+      const verdict = check.outcome.verdict;
+      if (verdict === "passed") passed += 1;
+      else if (verdict === "unavailable") unavailable += 1;
       else failed += 1;
       if (check.cached) skippedCached += 1;
       results.push({
         target: target.value,
-        verdict: v,
+        verdict: verdict === "passed" || verdict === "unavailable" ? verdict : "failed",
         cached: check.cached,
         jobId: check.job.jobId,
         summary: check.outcome.summary,
       });
-    } else {
-      const sceneCheck = await runGameHeadlessCheck({
-        projectRoot: input.projectRoot,
-        repoRoot: input.repoRoot,
-        sceneOverride: target.value,
-        customArgs: ["--quit-after", String(input.quitAfter ?? 1), target.value],
-        quitAfter: input.quitAfter,
-        timeoutMs: input.timeoutMs,
-        signal: input.signal,
-        probeOptions: input.probeOptions,
-        useCache: input.retryFailedOnly === true,
-      });
-      const v =
-        sceneCheck.outcome.verdict === "passed"
-          ? "passed"
-          : sceneCheck.outcome.verdict === "unavailable"
-            ? "unavailable"
-            : "failed";
-      if (v === "passed") passed += 1;
-      else if (v === "unavailable") unavailable += 1;
-      else failed += 1;
-      if (sceneCheck.cached) skippedCached += 1;
-      results.push({
-        target: target.value,
-        verdict: v,
-        cached: sceneCheck.cached,
-        jobId: sceneCheck.job.jobId,
-        summary: sceneCheck.outcome.summary,
-      });
+      if (input.signal?.aborted || ledger.get(batchJobId)?.status === "cancelled") break;
+      writeCheckpoint("running");
     }
-  }
 
-  const batchStatus =
-    failed > 0 ? "failed" : unavailable > 0 && passed === 0 ? "unavailable" : "completed";
-  const { job } = ledger.updateStatus(batchJobId, {
-    status: batchStatus,
-    summary: `Batch check: ${passed} passed, ${failed} failed, ${unavailable} unavailable (${skippedCached} cached).`,
-  });
-  return { total: targets.length, passed, failed, unavailable, skippedCached, results, job };
+    const batchStatus = input.signal?.aborted
+      ? "cancelled"
+      : failed > 0
+        ? "failed"
+        : unavailable > 0 && passed === 0
+          ? "unavailable"
+          : "completed";
+    const { job } = ledger.updateStatus(batchJobId, {
+      status: batchStatus,
+      summary: `Batch check: ${passed} passed, ${failed} failed, ${unavailable} unavailable (${skippedCached} cached).`,
+    });
+    writeCheckpoint(job.status);
+    return { total: targets.length, passed, failed, unavailable, skippedCached, results, job };
+  } catch (error) {
+    const summary = error instanceof Error ? error.message : String(error);
+    const { job } = ledger.updateStatus(batchJobId, {
+      status: input.signal?.aborted ? "cancelled" : "failed",
+      error: summary,
+      summary,
+    });
+    writeCheckpoint(job.status);
+    throw error;
+  }
 }
 
 export function buildGameDeliveryReport(input: {
@@ -1741,24 +2058,46 @@ export function getGameAdvisories(input: {
 export function findLatestPersistedCaptures(projectRoot: string): {
   capturePaths: string[];
   captureSha256Map: Record<string, string>;
+  hasHitboxOverlay: boolean;
 } {
   const stateDir = resolveGameStateDir(projectRoot);
   const ledger = new GameJobLedger(stateDir);
   const latest = ledger
     .list({ status: "completed" })
-    .find((job) => job.kind === "capture_sheet" || job.kind === "visual_capture");
-  if (!latest) return { capturePaths: [], captureSha256Map: {} };
+    .find(
+      (job) =>
+        job.kind === "capture_sheet" ||
+        (job.kind === "visual_capture" &&
+          !job.artifacts.some((artifact) => artifact.kind === "godot_movie")),
+    );
+  if (!latest) return { capturePaths: [], captureSha256Map: {}, hasHitboxOverlay: false };
   const capturePaths: string[] = [];
   const captureSha256Map: Record<string, string> = {};
   for (const art of latest.artifacts) {
     if (art.kind !== "image" && !/\.png$/i.test(art.relativePath)) continue;
-    if (!isFile(art.relativePath)) continue;
-    const sha = sha256FileStream(art.relativePath).sha256;
+    const capturePath = path.isAbsolute(art.relativePath)
+      ? art.relativePath
+      : resolveGamePath(stateDir, art.relativePath);
+    if (!isFile(capturePath)) continue;
+    const sha = sha256FileStream(capturePath).sha256;
     if (sha.toLowerCase() !== art.sha256.toLowerCase()) continue;
-    capturePaths.push(art.relativePath);
-    captureSha256Map[path.basename(art.relativePath)] = sha;
+    capturePaths.push(capturePath);
+    captureSha256Map[path.basename(capturePath)] = sha;
   }
-  return { capturePaths, captureSha256Map };
+  let hasHitboxOverlay = capturePaths.some((capturePath) =>
+    /hitbox/i.test(path.basename(capturePath)),
+  );
+  if (!hasHitboxOverlay && capturePaths.length > 0) {
+    const manifestPath = path.join(stateDir, "captures", latest.jobId, "capture-manifest.json");
+    try {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      hasHitboxOverlay = manifest?.hasHitboxOverlay === true;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT")
+        throw error;
+    }
+  }
+  return { capturePaths, captureSha256Map, hasHitboxOverlay };
 }
 
 export function persistGameManifestFiles(input: {

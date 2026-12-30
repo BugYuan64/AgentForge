@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import {
   normalizeVisualReviewerChecks,
+  PlatformFindingResolutionSchema,
   PlatformVisualEvidenceBundleSchema,
+  PlatformVisualReviewReportSchema,
 } from "../../../../../platform/contracts/index.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
 import {
@@ -11,6 +14,8 @@ import {
 } from "../../../../../platform/roles/index.js";
 import { summarizeAsyncRoleJob } from "../../../../../platform/roles/shared/asyncJobs.js";
 import { validateGodotWorkspace } from "../../gameWorkspace.js";
+import { evaluateGameApprovalPolicy, type GameApprovalPolicyContext } from "../../roleProfiles.js";
+import { runGameQc, showGameQc } from "../../shared/gameQc.js";
 import {
   approveGameSlice,
   buildGameDeliveryReport,
@@ -18,23 +23,76 @@ import {
   checkGameExportReadiness,
   cleanupGameWorkspace,
   exportGameProject,
+  extractOpenFindingsFromGameReviewHistory,
   findLatestPersistedCaptures,
+  gameReviewLock,
   getGameAdvisories,
   getGameJob,
   listGameJobs,
   readGameDesignManifest,
+  readGameVisualReviews,
   recordGameRoleProvenance,
   recordGameVisualReview,
   resolveReadyGameRoleExecutors,
   runGameBatchCheck,
   runGameCaptureSheet,
   runGameHeadlessCheck,
+  runGameMovieCapture,
   runGameVisualCapture,
   showGameDeliveryReport,
   upsertGameExportPreset,
 } from "../../shared/gameService.js";
 import { GameReviewSubmissionSchema } from "../schemas.js";
-import { type GameHandlerContext, type GameHandlerFn, makeProjectRecord } from "./context.js";
+import {
+  type AsyncGameRoleJobHooks,
+  type GameHandlerContext,
+  type GameHandlerFn,
+  makeProjectRecord,
+} from "./context.js";
+
+const gameReviewSubmissionWithResolutions = GameReviewSubmissionSchema.extend({
+  findingResolutions: z.array(PlatformFindingResolutionSchema).max(32).optional(),
+});
+
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : undefined;
+}
+
+const captureOptionsSchema = z.object({
+  debugCollisions: z.boolean().optional(),
+  actions: z
+    .array(
+      z.object({
+        action: z.string().min(1),
+        holdFrames: z.number().int().positive().optional(),
+        waitAfterFrames: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .optional(),
+  mouseClick: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      buttonIndex: z.number().int().positive().optional(),
+      waitAfterFrames: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+  callMethod: z
+    .object({
+      nodePath: z.string().optional(),
+      method: z.string().min(1),
+      args: z.array(z.unknown()).optional(),
+    })
+    .optional(),
+});
+
+const captureStateSchema = captureOptionsSchema.extend({
+  label: z.string().min(1),
+  scene: z.string().optional(),
+  waitFrames: z.number().int().positive().optional(),
+});
 
 export function createVerifyAndExportHandlers(
   ctx: GameHandlerContext,
@@ -58,247 +116,367 @@ export function createVerifyAndExportHandlers(
     const check = String(args.check ?? "workspace_lint");
 
     if (check === "visual_review") {
-      if (args.async === true && args.dryRun !== true) {
-        return enqueueAsyncGameRoleJob(
-          "game_playability_critic",
-          projectId || "game-default",
-          typeof args.executorId === "string" ? args.executorId : undefined,
-          async () => (await godotVerify({ ...args, async: false })).data,
-        );
-      }
-      let attachedPaths: string[] = [];
-      let captureSha256Map: Record<string, string> = {};
-      let resolvedRoot: string | undefined;
-      let manifestChecks: string[] = [];
-      let manifestCriteriaBrief = "";
-      if (projectId) {
-        try {
-          const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
-          if (fs.existsSync(root)) {
-            resolvedRoot = root;
-            const latest = findLatestPersistedCaptures(root);
-            attachedPaths = latest.capturePaths;
-            captureSha256Map = latest.captureSha256Map;
-            const manifest = readGameDesignManifest(root);
-            if (manifest) {
-              const tokenChecks = (
-                manifest.executionTokens as { forVisualReviewer?: string[] } | undefined
-              )?.forVisualReviewer;
-              manifestChecks = [...(tokenChecks ?? []), ...manifest.verificationCriteria];
-              if (manifest.figureGroundReadability) {
-                manifestCriteriaBrief = `Figure-ground: ${manifest.figureGroundReadability}`;
+      const reviewProjectId = projectId || "game-default";
+      const execute = (hooks?: AsyncGameRoleJobHooks) =>
+        gameReviewLock.withExclusiveSlot(reviewProjectId, "visual_reviewer", async () => {
+          hooks?.signal.throwIfAborted();
+          const root = resolveGodotProjectRoot("godot_verify", reviewProjectId, workspaceId, args);
+          const resolvedRoot = fs.existsSync(root) ? root : undefined;
+          const latest = resolvedRoot ? findLatestPersistedCaptures(resolvedRoot) : undefined;
+          const captureSha256Map = latest?.captureSha256Map ?? {};
+          const qc = resolvedRoot ? showGameQc(resolvedRoot) : undefined;
+          const qcSummary = qc
+            ? {
+                qcId: qc.qcId,
+                effectiveState: qc.effectiveState,
+                checks: qc.checks.map(({ id, verdict, summary }) => ({ id, verdict, summary })),
+                unverifiedItems: qc.unverifiedItems,
               }
-            }
+            : null;
+          const supplied = PlatformVisualEvidenceBundleSchema.parse({
+            domain: "game",
+            projectId: reviewProjectId,
+            ...(args.evidence as Record<string, unknown> | undefined),
+          });
+          if (
+            qc?.effectiveState === "failed" &&
+            (args.qcPassed === true || supplied.qcPassed === true)
+          ) {
+            throw new Error(
+              "Cannot override failed persisted game QC with qcPassed: true. Fix the failures and rerun game_qc.",
+            );
           }
-        } catch {
-          // Optional auto-attach; fall back to caller-supplied evidence.
-        }
-      }
-      const callerChecks = Array.isArray(args.styleFidelityChecks)
-        ? args.styleFidelityChecks.filter((s): s is string => typeof s === "string")
-        : [];
-      const suppliedEvidence = (args.evidence as Record<string, unknown> | undefined) ?? {};
-      const suppliedChecks = suppliedEvidence.styleFidelityChecks;
-      const normalizedSuppliedChecks =
-        Array.isArray(suppliedChecks) && suppliedChecks.every((item) => typeof item === "string")
-          ? normalizeVisualReviewerChecks(suppliedChecks)
-          : undefined;
-      const evidence = PlatformVisualEvidenceBundleSchema.parse({
-        domain: "game",
-        projectId: projectId || "game-default",
-        ...(attachedPaths.length
-          ? {
-              evidenceImages: attachedPaths.map((p) => ({
-                path: p,
-                kind: "keyframe" as const,
-              })),
-            }
-          : {}),
-        graphicalSessionAvailable:
-          typeof args.graphicalSessionAvailable === "boolean"
-            ? args.graphicalSessionAvailable
-            : attachedPaths.length > 0
-              ? true
-              : undefined,
-        qcPassed: typeof args.qcPassed === "boolean" ? args.qcPassed : undefined,
-        styleFidelityChecks: normalizeVisualReviewerChecks([...callerChecks, ...manifestChecks]),
-        ...suppliedEvidence,
-        ...(normalizedSuppliedChecks ? { styleFidelityChecks: normalizedSuppliedChecks } : {}),
-      });
-      const mergedBrief = [typeof args.brief === "string" ? args.brief : "", manifestCriteriaBrief]
-        .filter(Boolean)
-        .join("\n");
-      const gameContextFiles: Record<
-        string,
-        { kind: "inline"; content: string } | { kind: "copy"; sourcePath: string }
-      > = {};
-      if (resolvedRoot) {
-        const manifestFile = [
-          path.join(resolvedRoot, "prompts", "game-design-manifest.json"),
-          path.join(resolvedRoot, "game-design-manifest.json"),
-        ].find((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-        if (manifestFile) {
-          gameContextFiles["game-design-manifest.json"] = {
-            kind: "copy",
-            sourcePath: manifestFile,
-          };
-        }
-        gameContextFiles["game-review-context.json"] = {
-          kind: "inline",
-          content: `${JSON.stringify(
-            {
-              projectId: projectId || "game-default",
-              workspaceId,
-              captureCount: attachedPaths.length,
-              captureSha256Map,
-              styleFidelityChecks: evidence.styleFidelityChecks,
+          const qcPassed =
+            qc?.effectiveState === "failed" ||
+            args.qcPassed === false ||
+            supplied.qcPassed === false
+              ? false
+              : qc?.effectiveState === "passed" ||
+                  args.qcPassed === true ||
+                  supplied.qcPassed === true
+                ? true
+                : undefined;
+          const graphicalSessionAvailable =
+            args.graphicalSessionAvailable === false || supplied.graphicalSessionAvailable === false
+              ? false
+              : latest?.capturePaths.length ||
+                  args.graphicalSessionAvailable === true ||
+                  supplied.graphicalSessionAvailable === true
+                ? true
+                : undefined;
+          const history = resolvedRoot ? readGameVisualReviews(resolvedRoot) : [];
+          const round = history.length + 1;
+          const openFindings = extractOpenFindingsFromGameReviewHistory(
+            history,
+            supplied.previousIssues,
+          );
+          const previousIssues = [...new Set(openFindings.map((finding) => finding.message))].slice(
+            0,
+            24,
+          );
+          const manifest = resolvedRoot ? readGameDesignManifest(resolvedRoot) : undefined;
+          const manifestChecks = [
+            ...(stringList(manifest?.executionTokens?.forVisualReviewer) ?? []),
+            ...(manifest?.verificationCriteria ?? []),
+          ];
+          const evidenceImages = [
+            ...new Map(
+              [
+                ...(latest?.capturePaths ?? []).map((capturePath) => ({
+                  path: capturePath,
+                  kind: "keyframe" as const,
+                })),
+                ...supplied.evidenceImages,
+              ].map((image) => [path.resolve(image.path), image]),
+            ).values(),
+          ].slice(0, 32);
+          const hasHitboxOverlay =
+            latest?.hasHitboxOverlay === true ||
+            evidenceImages.some(
+              (image) =>
+                image.kind !== "reference_anchor" &&
+                /hitbox/i.test(path.basename(image.path)) &&
+                fs.statSync(image.path, { throwIfNoEntry: false })?.isFile(),
+            );
+          const evidence = PlatformVisualEvidenceBundleSchema.parse({
+            ...supplied,
+            domain: "game",
+            projectId: reviewProjectId,
+            round,
+            evidenceImages,
+            referenceImagePaths:
+              stringList(args.referenceImagePaths) ?? supplied.referenceImagePaths,
+            previousIssues,
+            openFindings,
+            graphicalSessionAvailable,
+            qcPassed,
+            machineChecksSummary: qcSummary
+              ? qcSummary.checks
+                  .map((check) => check.summary)
+                  .join("\n")
+                  .slice(0, 2400)
+              : supplied.machineChecksSummary,
+            styleFidelityChecks: normalizeVisualReviewerChecks([
+              ...(stringList(args.styleFidelityChecks) ?? []),
+              ...supplied.styleFidelityChecks,
+              ...manifestChecks,
+            ]),
+          });
+          const brief = [
+            typeof args.brief === "string" ? args.brief : "",
+            manifest?.figureGroundReadability
+              ? `Figure-ground: ${manifest.figureGroundReadability}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          const gameContextFiles = {
+            ...(manifest
+              ? {
+                  "game-design-manifest.json": {
+                    kind: "inline" as const,
+                    content: `${JSON.stringify(manifest, null, 2)}\n`,
+                  },
+                }
+              : {}),
+            "game-review-context.json": {
+              kind: "inline" as const,
+              content: `${JSON.stringify(
+                {
+                  projectId: reviewProjectId,
+                  workspaceId,
+                  round,
+                  captureCount: evidenceImages.filter((image) => image.kind !== "reference_anchor")
+                    .length,
+                  captureSha256Map,
+                  qcSummary,
+                  openFindings,
+                  previousIssues,
+                  hasHitboxOverlay,
+                  headlessPassed: args.headlessPassed,
+                  styleFidelityChecks: evidence.styleFidelityChecks,
+                },
+                null,
+                2,
+              )}\n`,
             },
-            null,
-            2,
-          )}\n`,
-        };
-      }
-      let reviewResult: Awaited<ReturnType<typeof defaultVisualReviewerRolePort.review>>;
-      try {
-        reviewResult = await defaultVisualReviewerRolePort.review({
-          repoRoot,
-          dataRoot,
-          evidence,
-          ...(Object.keys(gameContextFiles).length > 0 ? { contextFiles: gameContextFiles } : {}),
-          brief: mergedBrief || undefined,
-          executorId: typeof args.executorId === "string" ? args.executorId : undefined,
-          model: typeof args.model === "string" ? args.model : undefined,
-          effort: typeof args.effort === "string" ? args.effort : undefined,
-          skills: Array.isArray(args.skills)
-            ? args.skills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          styleSkills: Array.isArray(args.styleSkills)
-            ? args.styleSkills.filter((s): s is string => typeof s === "string")
-            : undefined,
-          skillSearchRoots: [
-            "host/skills",
-            "domains/game/skills/domain",
-            "domains/game/skills/styles",
-          ],
-          dryRun: args.dryRun === true,
-        });
-      } catch (err) {
-        const failedRunId = platformShortId("review-fail");
-        if (resolvedRoot && args.dryRun !== true) {
-          recordGameRoleProvenance(
-            resolvedRoot,
-            defaultBrainGatePort.evaluateRoleDispatchGate({
-              projectId: projectId || "game-default",
+          };
+          const policyContext: GameApprovalPolicyContext = {
+            graphicalSessionAvailable,
+            qcPassed,
+            headlessPassed:
+              typeof args.headlessPassed === "boolean" ? args.headlessPassed : undefined,
+            openFindings,
+            hasHitboxOverlay,
+          };
+          let reviewResult: Awaited<ReturnType<typeof defaultVisualReviewerRolePort.review>>;
+          try {
+            reviewResult = await defaultVisualReviewerRolePort.review({
+              repoRoot,
+              dataRoot,
+              projectDir: resolvedRoot,
+              configPath: explicitCustomConfigPath,
+              evidence,
+              contextFiles: gameContextFiles,
+              brief: brief || undefined,
+              executorId: typeof args.executorId === "string" ? args.executorId : undefined,
+              model: typeof args.model === "string" ? args.model : undefined,
+              effort: typeof args.effort === "string" ? args.effort : undefined,
+              skills: stringList(args.skills),
+              styleSkills: stringList(args.styleSkills),
+              autoMatchStyles:
+                typeof args.autoMatchStyles === "boolean" ? args.autoMatchStyles : undefined,
+              skillSearchRoots: [
+                "host/skills",
+                "domains/game/skills/domain",
+                "domains/game/skills/styles",
+              ],
+              dryRun: args.dryRun === true,
+              signal: hooks?.signal,
+              onSpawn: hooks?.updatePid,
+              onActivity: hooks?.touchActivity,
+              validator: {
+                validate({ parsedJson }) {
+                  const candidate = PlatformVisualReviewReportSchema.parse(parsedJson);
+                  return {
+                    ok: true,
+                    blockingIssues: [],
+                    artifact: evaluateGameApprovalPolicy(candidate, policyContext),
+                  };
+                },
+              },
+            });
+            hooks?.signal.throwIfAborted();
+          } catch (error) {
+            const failedRunId = hooks?.jobId ?? platformShortId("review-fail");
+            if (resolvedRoot && args.dryRun !== true) {
+              recordGameRoleProvenance(
+                resolvedRoot,
+                defaultBrainGatePort.evaluateRoleDispatchGate({
+                  projectId: reviewProjectId,
+                  role: "visual_reviewer",
+                  roleInstance: "game_playability_critic",
+                  action: "godot_verify(visual_review)",
+                  roleEnabled: true,
+                  readyExecutorIds: [],
+                  usedPlatformRole: true,
+                  outcome: hooks?.signal.aborted ? "cancelled" : "failed",
+                  runId: failedRunId,
+                }).provenance,
+              );
+            }
+            if (error && typeof error === "object") {
+              (error as { failedRunId?: string }).failedRunId = failedRunId;
+            }
+            throw error;
+          }
+          const report =
+            reviewResult.report &&
+            evaluateGameApprovalPolicy(reviewResult.report, {
+              ...policyContext,
+              captureCount: reviewResult.evidenceImagePaths.length,
+            });
+          if (resolvedRoot && report && args.dryRun !== true) {
+            recordGameVisualReview(resolvedRoot, {
+              reviewId: report.reviewId,
+              round,
+              reviewer: report.reviewerExecutor,
+              verdict: report.verdict,
+              summary: report.summary,
+              gameScorecard: report.gameScorecard,
+              blockingCount: report.issues.filter((issue) => issue.severity === "blocking").length,
+              report,
+              openFindings,
+            });
+            const gate = defaultBrainGatePort.evaluateRoleDispatchGate({
+              projectId: reviewProjectId,
               role: "visual_reviewer",
               roleInstance: "game_playability_critic",
               action: "godot_verify(visual_review)",
               roleEnabled: true,
               readyExecutorIds: [],
               usedPlatformRole: true,
-              outcome: "failed",
-              runId: failedRunId,
-            }).provenance,
-          );
-        }
-        if (err && typeof err === "object") {
-          (err as { failedRunId?: string }).failedRunId = failedRunId;
-        }
-        throw err;
-      }
-      if (resolvedRoot && reviewResult.report && args.dryRun !== true) {
-        recordGameVisualReview(resolvedRoot, {
-          reviewId: reviewResult.report.reviewId,
-          reviewer: reviewResult.report.reviewerExecutor,
-          verdict: reviewResult.report.verdict,
-          summary: reviewResult.report.summary,
-          ...(reviewResult.report.gameScorecard
-            ? { gameScorecard: reviewResult.report.gameScorecard }
-            : {}),
-          blockingCount: reviewResult.report.issues.filter((i) => i.severity === "blocking").length,
+              outcome: "succeeded",
+              executorId: reviewResult.selectedExecutorId,
+              model: reviewResult.effectiveModel,
+              runId: report.reviewId,
+            });
+            recordGameRoleProvenance(resolvedRoot, gate.provenance);
+          }
+          return { ...reviewResult, ...(report ? { report } : {}), captureSha256Map };
         });
-        const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
-          projectId: projectId || "game-default",
-          role: "visual_reviewer",
-          roleInstance: "game_playability_critic",
-          action: "godot_verify(visual_review)",
-          roleEnabled: true,
-          readyExecutorIds: [],
-          usedPlatformRole: true,
-          outcome: reviewResult.report ? "succeeded" : "failed",
-          executorId: reviewResult.selectedExecutorId,
-          model: reviewResult.effectiveModel,
-          runId: reviewResult.report.reviewId,
-        });
-        recordGameRoleProvenance(resolvedRoot, gateRes.provenance);
+      if (args.async === true && args.dryRun !== true) {
+        return enqueueAsyncGameRoleJob(
+          "game_playability_critic",
+          reviewProjectId,
+          typeof args.executorId === "string" ? args.executorId : undefined,
+          execute,
+        );
       }
-      return { data: { ...reviewResult, captureSha256Map } };
+      return { data: await execute() };
     }
 
     if (check === "submit_review") {
-      const submission = GameReviewSubmissionSchema.parse(args.review ?? args);
-      const effectiveBypassReason =
-        submission.selfReviewReason?.trim() ||
-        submission.bypassReason?.trim() ||
-        submission.bypassRoleReason?.trim() ||
-        submission.fallbackReason?.trim();
-      const failedRunId = submission.failedRunId?.trim();
-      const root = resolveGodotProjectRoot("godot_verify", projectId, workspaceId, args);
-      const failingAxes = Object.entries(submission.gameScorecard ?? {})
-        .filter(([, score]) => score < 6)
-        .map(([axis]) => axis);
-      const downgradedForScoreFloor = submission.verdict === "approve" && failingAxes.length > 0;
-      const issues = submission.issues ?? [];
-      if (downgradedForScoreFloor) {
-        issues.push({
-          targetId: projectId,
-          severity: "blocking",
-          category: "style_fidelity",
-          message: `Scores below 6/10 include ${failingAxes.join(", ")}.`,
-          suggestedFix: "Revise the visuals on each listed axis and submit an updated review.",
+      const reviewProjectId = projectId || "game-default";
+      return gameReviewLock.withExclusiveSlot(reviewProjectId, "visual_reviewer", async () => {
+        const submission = gameReviewSubmissionWithResolutions.parse(args.review ?? args);
+        const ignoredFields =
+          args.review && typeof args.review === "object"
+            ? Object.keys(args.review).filter(
+                (key) => !Object.hasOwn(gameReviewSubmissionWithResolutions.shape, key),
+              )
+            : [];
+        const effectiveBypassReason =
+          submission.selfReviewReason?.trim() ||
+          submission.bypassReason?.trim() ||
+          submission.bypassRoleReason?.trim() ||
+          submission.fallbackReason?.trim();
+        const failedRunId = submission.failedRunId?.trim();
+        const root = resolveGodotProjectRoot("godot_verify", reviewProjectId, workspaceId, args);
+        const history = readGameVisualReviews(root);
+        const openFindings = extractOpenFindingsFromGameReviewHistory(history);
+        const latest = fs.existsSync(root) ? findLatestPersistedCaptures(root) : undefined;
+        const qc = fs.existsSync(root) ? showGameQc(root) : undefined;
+        const candidate = PlatformVisualReviewReportSchema.parse({
+          ...submission,
+          reviewId: platformShortId("review"),
+          domain: "game",
+          projectId: reviewProjectId,
+          round: submission.round ?? history.length + 1,
+          reviewerExecutor: submission.reviewerExecutor ?? "external-brain-fallback",
+          multimodalVerified: false,
+          summary: submission.summary ?? "External Brain visual review submission",
+          affectedTargetIds: [...new Set(submission.issues?.map((issue) => issue.targetId))],
+          evidenceImagePaths: latest?.capturePaths,
+          createdAt: new Date().toISOString(),
         });
-      }
-      const review = recordGameVisualReview(root, {
-        reviewId: platformShortId("review"),
-        round: submission.round,
-        reviewer: submission.reviewerExecutor ?? "external-brain-fallback",
-        verdict: downgradedForScoreFloor ? "revise" : submission.verdict,
-        summary: submission.summary ?? "External Brain visual review submission",
-        gameScorecard: submission.gameScorecard,
-        blockingCount: issues.filter((issue) => issue.severity === "blocking").length,
-      });
-      const reviewerState = resolveReadyGameRoleExecutors(
-        repoRoot,
-        "visual_reviewer",
-        explicitCustomConfigPath,
-      );
-      const reviewGate = defaultBrainGatePort.evaluateRoleDispatchGate({
-        projectId,
-        role: "visual_reviewer",
-        roleInstance: "game_playability_critic",
-        action: "godot_verify(submit_review)",
-        roleEnabled: reviewerState.enabled,
-        readyExecutorIds: reviewerState.readyExecutorIds,
-        usedPlatformRole: false,
-        bypassReason: effectiveBypassReason,
-        failedRunId,
-        verifyFailedRunId: makeGameFailedRunVerifier(projectId, root),
-      });
-      recordGameRoleProvenance(root, reviewGate.provenance);
-      return {
-        data: {
-          recorded: true,
-          downgradedForScoreFloor,
-          roleProvenance: reviewGate.provenance,
-          ...(reviewGate.advisory ? { roleDispatchAdvisory: reviewGate.advisory } : {}),
-          review: {
-            ...review,
-            issues,
-            selfReviewReason: submission.selfReviewReason,
-            ...(effectiveBypassReason ? { bypassReason: effectiveBypassReason } : {}),
-            ...(failedRunId ? { failedRunId } : {}),
+        const evaluated = evaluateGameApprovalPolicy(candidate, {
+          captureCount: latest?.capturePaths.length,
+          graphicalSessionAvailable: args.graphicalSessionAvailable === false ? false : undefined,
+          qcPassed: qc?.effectiveState === "failed" || args.qcPassed === false ? false : undefined,
+          headlessPassed:
+            typeof args.headlessPassed === "boolean" ? args.headlessPassed : undefined,
+          openFindings,
+          hasHitboxOverlay: latest?.hasHitboxOverlay ?? false,
+        });
+        const downgradedForScoreFloor =
+          submission.verdict === "approve" &&
+          Object.values(evaluated.gameScorecard ?? {}).some((score) => score < 6);
+        // Preserve the manual submission verdict for score-floor failures even without captures.
+        const report = downgradedForScoreFloor
+          ? { ...evaluated, verdict: "revise" as const }
+          : evaluated;
+        const review = recordGameVisualReview(root, {
+          reviewId: report.reviewId,
+          round: report.round,
+          reviewer: report.reviewerExecutor,
+          verdict: report.verdict,
+          summary: report.summary,
+          gameScorecard: report.gameScorecard,
+          blockingCount: report.issues.filter((issue) => issue.severity === "blocking").length,
+          report,
+          openFindings,
+        });
+        const reviewerState = resolveReadyGameRoleExecutors(
+          repoRoot,
+          "visual_reviewer",
+          explicitCustomConfigPath,
+        );
+        const reviewGate = defaultBrainGatePort.evaluateRoleDispatchGate({
+          projectId: reviewProjectId,
+          role: "visual_reviewer",
+          roleInstance: "game_playability_critic",
+          action: "godot_verify(submit_review)",
+          roleEnabled: reviewerState.enabled,
+          readyExecutorIds: reviewerState.readyExecutorIds,
+          usedPlatformRole: false,
+          bypassReason: effectiveBypassReason,
+          failedRunId,
+          verifyFailedRunId: makeGameFailedRunVerifier(reviewProjectId, root),
+        });
+        recordGameRoleProvenance(root, reviewGate.provenance);
+        return {
+          data: {
+            recorded: true,
+            downgradedForScoreFloor,
+            roleProvenance: reviewGate.provenance,
+            ...(ignoredFields.length > 0
+              ? {
+                  ignoredFields,
+                  warnings: [`Ignored these review fields: ${ignoredFields.join(", ")}.`],
+                }
+              : {}),
+            ...(reviewGate.advisory ? { roleDispatchAdvisory: reviewGate.advisory } : {}),
+            review: {
+              ...review,
+              issues: report.issues,
+              selfReviewReason: submission.selfReviewReason,
+              ...(effectiveBypassReason ? { bypassReason: effectiveBypassReason } : {}),
+              ...(failedRunId ? { failedRunId } : {}),
+            },
           },
-        },
-      };
+        };
+      });
     }
     if (check === "role_job_list") {
       return {
@@ -395,6 +573,18 @@ export function createVerifyAndExportHandlers(
       return { data: { check, ...res } };
     }
 
+    const captureOptions = args.captureOptions as Record<string, unknown> | undefined;
+    if (check === "game_qc") {
+      const result = runGameQc({
+        projectId,
+        projectRoot: root,
+        capturePaths: findLatestPersistedCaptures(root).capturePaths,
+        strictInputMap: captureOptions?.strictInputMap === true,
+        failOnFrozen: captureOptions?.failOnFrozen === true,
+      });
+      return { data: { check, result } };
+    }
+
     ensureGameEnabled();
     if (check === "export_readiness") {
       return {
@@ -431,16 +621,51 @@ export function createVerifyAndExportHandlers(
           : undefined,
         retryFailedOnly: args.retryFailedOnly === true,
         quitAfter: typeof args.quitAfter === "number" ? args.quitAfter : undefined,
+        timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
         probeOptions: effectiveProbeOptions(),
       });
       return { data: { check, result: run, job: run.job } };
+    }
+    if (check === "record_movie") {
+      const { format, fps, frames, transcodeMp4 } = z
+        .object({
+          format: z.enum(["avi", "png", "mp4"]).optional(),
+          fps: z.number().int().positive().optional(),
+          frames: z.number().int().positive().optional(),
+          transcodeMp4: z.boolean().optional(),
+        })
+        .parse(captureOptions ?? {});
+      const run = await runGameMovieCapture({
+        projectRoot: root,
+        repoRoot,
+        scene: typeof args.scene === "string" ? args.scene : undefined,
+        label: typeof args.label === "string" ? args.label : undefined,
+        frames: frames ?? (typeof args.quitAfter === "number" ? args.quitAfter : undefined),
+        fps,
+        format,
+        transcodeMp4,
+        captureOptions: captureOptionsSchema
+          .optional()
+          .parse(captureOptions?.capturePlan ?? captureOptions),
+        headlessOnly: args.headlessOnly === true,
+        timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
+        probeOptions: effectiveProbeOptions(),
+      });
+      return { data: { check, result: run.capture, job: run.job } };
     }
     if (check === "visual_capture") {
       const run = await runGameVisualCapture({
         projectRoot: root,
         repoRoot,
         scene: typeof args.scene === "string" ? args.scene : undefined,
+        label: typeof args.label === "string" ? args.label : undefined,
+        waitFrames: typeof args.waitFrames === "number" ? args.waitFrames : undefined,
+        captureOptions: captureOptionsSchema
+          .optional()
+          .parse(captureOptions?.capturePlan ?? captureOptions),
+        includeHitboxOverlay: captureOptions?.includeHitboxOverlay === true,
         headlessOnly: args.headlessOnly === true,
+        timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
         probeOptions: effectiveProbeOptions(),
       });
       const inlineImages =
@@ -456,14 +681,19 @@ export function createVerifyAndExportHandlers(
       };
     }
     if (check === "capture_sheet") {
-      const states = Array.isArray(args.states)
-        ? (args.states as Array<{ label: string; scene?: string; waitFrames?: number }>)
-        : undefined;
       const run = await runGameCaptureSheet({
         projectRoot: root,
         repoRoot,
-        states,
+        states: z.array(captureStateSchema).optional().parse(args.states),
+        scene: typeof args.scene === "string" ? args.scene : undefined,
+        label: typeof args.label === "string" ? args.label : undefined,
+        waitFrames: typeof args.waitFrames === "number" ? args.waitFrames : undefined,
+        captureOptions: captureOptionsSchema
+          .optional()
+          .parse(captureOptions?.capturePlan ?? captureOptions),
+        includeHitboxOverlay: captureOptions?.includeHitboxOverlay === true,
         headlessOnly: args.headlessOnly === true,
+        timeoutMs: typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
         probeOptions: effectiveProbeOptions(),
       });
       const imgPath = run.sheet.contactSheetPath ?? run.sheet.capturePaths[0];
@@ -512,15 +742,16 @@ export function createVerifyAndExportHandlers(
         }),
       };
     }
-    if (action === "export_release" || action === "export_debug") {
+    if (action === "export_release" || action === "export_debug" || action === "export_pack") {
       ensureGameEnabled();
       return {
         data: await exportGameProject({
           projectRoot: root,
           repoRoot,
           preset: String(args.preset ?? ""),
-          filename: String(args.filename ?? ""),
+          filename: String(args.filename ?? (action === "export_pack" ? "game.pck" : "")),
           debug: action === "export_debug",
+          pack: action === "export_pack",
           outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
           requireVisualVerified: args.requireVisualVerified === true,
           allowUnverifiedSlice: args.allowUnverifiedSlice === true,
@@ -529,11 +760,17 @@ export function createVerifyAndExportHandlers(
       };
     }
     if (action === "build_report") {
-      return {
-        data: buildGameDeliveryReport({
+      const report = buildGameDeliveryReport({ projectId, projectRoot: root });
+      if (args.cleanupBuild === true) {
+        const cleanup = cleanupGameWorkspace({
           projectId,
           projectRoot: root,
-        }),
+          options: { tempCaptures: false, godotCache: true, dryRun: args.dryRun === true },
+        });
+        return { data: { ...report, cleanup } };
+      }
+      return {
+        data: report,
       };
     }
     if (action === "show_report") {
@@ -541,6 +778,7 @@ export function createVerifyAndExportHandlers(
         data: showGameDeliveryReport({
           projectId,
           projectRoot: root,
+          reportId: typeof args.reportId === "string" ? args.reportId : undefined,
         }),
       };
     }

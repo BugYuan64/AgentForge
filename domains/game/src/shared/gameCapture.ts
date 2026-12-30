@@ -13,6 +13,19 @@ import {
 } from "../drivers/godotDriver.js";
 import { isFile, readGameWorkspace, resolveGamePath } from "../gameWorkspace.js";
 
+export interface GameCaptureActionStep {
+  action: string;
+  holdFrames?: number;
+  waitAfterFrames?: number;
+}
+
+export interface GameCapturePlan {
+  debugCollisions?: boolean;
+  actions?: GameCaptureActionStep[];
+  mouseClick?: { x: number; y: number; buttonIndex?: number; waitAfterFrames?: number };
+  callMethod?: { nodePath?: string; method: string; args?: unknown[] };
+}
+
 export interface CaptureGameSceneOptions {
   projectRoot: string;
   stateDir: string;
@@ -20,6 +33,7 @@ export interface CaptureGameSceneOptions {
   scene?: string;
   label?: string;
   waitFrames?: number;
+  capturePlan?: GameCapturePlan;
   timeoutMs?: number;
   signal?: AbortSignal;
   godotSlot?: ToolDriverSlotConfig;
@@ -61,6 +75,7 @@ export interface GameCaptureSheetOutcome {
   captureSha256Map: Record<string, string>;
   contactSheetPath?: string;
   contactSheetSha256?: string;
+  hasHitboxOverlay: boolean;
   manifestPath: string;
   metrics: Record<string, unknown>;
 }
@@ -124,6 +139,15 @@ export async function captureGameScene(
   const outputPath = path.join(captureDir, `${label}.png`);
 
   try {
+    const plan = options.capturePlan;
+    let planJsonPath: string | undefined;
+    if (
+      plan &&
+      (plan.debugCollisions || plan.actions?.length || plan.mouseClick || plan.callMethod)
+    ) {
+      planJsonPath = path.join(captureDir, `${label}.capture-plan.json`);
+      atomicWritePlatformFile(captureDir, planJsonPath, `${JSON.stringify(plan, null, 2)}\n`);
+    }
     const invokeReq = {
       action: "visual_capture",
       cwd: options.projectRoot,
@@ -135,6 +159,7 @@ export async function captureGameScene(
         sceneResource,
         outputPath,
         waitFrames: options.waitFrames ?? 2,
+        ...(planJsonPath ? { planJsonPath } : {}),
         ...(options.godotCommand
           ? { godotCommand: options.godotCommand, bypassDisabledCheck: true }
           : {}),
@@ -230,8 +255,9 @@ export async function captureGameScene(
 }
 
 export async function captureGameSheet(
-  options: Omit<CaptureGameSceneOptions, "scene" | "label"> & {
-    states?: Array<{ label: string; scene?: string; waitFrames?: number }>;
+  options: Omit<CaptureGameSceneOptions, "scene" | "label" | "capturePlan"> & {
+    states?: Array<GameCapturePlan & { label: string; scene?: string; waitFrames?: number }>;
+    includeHitboxOverlay?: boolean;
     ffmpegSlot?: ToolDriverSlotConfig;
   },
 ): Promise<GameCaptureSheetOutcome> {
@@ -242,24 +268,39 @@ export async function captureGameSheet(
   const defaultScene = workspace?.mainScene ?? "scenes/main.tscn";
   const states =
     options.states && options.states.length > 0
-      ? options.states
-      : [{ label: "boot", scene: defaultScene, waitFrames: 2 }];
+      ? [...options.states]
+      : [{ label: "boot", scene: defaultScene }];
+  if (options.includeHitboxOverlay && !states.some((state) => state.debugCollisions === true)) {
+    const base = states[states.length - 1]!;
+    states.push({ ...base, label: `${base.label}_hitbox`, debugCollisions: true });
+  }
 
   const captures: GameCaptureSheetOutcome["captures"] = [];
   const capturePaths: string[] = [];
+  const captureLabels: string[] = [];
   const captureSha256Map: Record<string, string> = {};
+  const usedFileLabels = new Set(["contact-sheet"]);
+  let hasHitboxOverlay = false;
 
   for (const state of states) {
+    const { label, scene, waitFrames, ...capturePlan } = state;
+    const baseLabel = sanitizeLabel(label);
+    let fileLabel = baseLabel;
+    for (let suffix = 2; usedFileLabels.has(fileLabel.toLowerCase()); suffix += 1) {
+      fileLabel = `${baseLabel}_${suffix}`;
+    }
+    usedFileLabels.add(fileLabel.toLowerCase());
     const res = await captureGameScene({
       ...options,
       jobId,
-      scene: state.scene ?? defaultScene,
-      label: state.label,
-      waitFrames: state.waitFrames ?? options.waitFrames ?? 2,
+      scene: scene ?? defaultScene,
+      label: fileLabel,
+      waitFrames: waitFrames ?? options.waitFrames ?? 2,
+      capturePlan,
     });
     captures.push({
-      label: state.label,
-      scene: state.scene ?? defaultScene,
+      label,
+      scene: scene ?? defaultScene,
       capturePath: res.capturePath,
       sha256: res.captureSha256,
       width: res.width,
@@ -269,7 +310,9 @@ export async function captureGameSheet(
     });
     if (res.verdict === "passed" && res.capturePath && res.captureSha256) {
       capturePaths.push(res.capturePath);
+      captureLabels.push(label);
       captureSha256Map[path.basename(res.capturePath)] = res.captureSha256;
+      hasHitboxOverlay ||= capturePlan.debugCollisions === true;
     }
     if (res.verdict === "unavailable" && captures.length === 1) {
       break;
@@ -281,32 +324,59 @@ export async function captureGameSheet(
   // Best-effort contact sheet stitching via registered ffmpeg ToolDriverPlugin (no cross-domain import).
   if (capturePaths.length >= 2 && defaultToolDriverRegistry.has("ffmpeg")) {
     const candidateSheet = path.join(captureDir, "contact-sheet.png");
-    const cols = Math.min(3, capturePaths.length);
+    const { cols } = rowsCols(capturePaths.length);
+    const tileWidth = 640;
+    const tileHeight = 360;
+    const tileFilter = `scale=${tileWidth}:${tileHeight}:force_original_aspect_ratio=decrease,pad=${tileWidth}:${tileHeight}:(ow-iw)/2:(oh-ih)/2:color=0x111111,setsar=1`;
     const inputArgs = capturePaths.flatMap((p) => ["-i", p]);
-    const filter = `${capturePaths.map((_, i) => `[${i}:v]scale=640:-1[v${i}]`).join(";")};${capturePaths.map((_, i) => `[v${i}]`).join("")}xstack=inputs=${capturePaths.length}:layout=${capturePaths
-      .map((_, i) => {
-        const c = i % cols;
-        const r = Math.floor(i / cols);
-        return `${c === 0 ? "0" : Array.from({ length: c }, (_, k) => `w${k}`).join("+")}_${r === 0 ? "0" : Array.from({ length: r }, (_, k) => `h${k * cols}`).join("+")}`;
-      })
-      .join("|")}[out]`;
-    try {
-      const stitch = await defaultToolDriverRegistry.invoke("ffmpeg", options.ffmpegSlot, {
-        action: "exec",
-        cwd: captureDir,
-        repoRoot: options.repoRoot,
-        timeoutMs: 30_000,
-        args: {
-          args: ["-y", ...inputArgs, "-filter_complex", filter, "-map", "[out]", candidateSheet],
-        },
+    const layout = capturePaths
+      .map((_, i) => `${(i % cols) * tileWidth}_${Math.floor(i / cols) * tileHeight}`)
+      .join("|");
+    const stackInputs = capturePaths.map((_, i) => `[v${i}]`).join("");
+    for (const withLabels of [true, false]) {
+      if (options.signal?.aborted) break;
+      const tiles = captureLabels.map((label, i) => {
+        const safeLabel = label
+          .replace(/[^a-zA-Z0-9 ._-]+/g, "_")
+          .trim()
+          .slice(0, 64);
+        const drawtext =
+          withLabels && safeLabel
+            ? `,drawtext=text='${safeLabel}':expansion=none:x=12:y=h-th-12:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=5`
+            : "";
+        return `[${i}:v]${tileFilter}${drawtext}[v${i}]`;
       });
-      if (stitch.ok && isFile(candidateSheet) && verifyPngFileHeader(candidateSheet).ok) {
-        contactSheetPath = candidateSheet;
-        contactSheetSha256 = sha256FileStream(candidateSheet).sha256;
-        captureSha256Map[path.basename(candidateSheet)] = contactSheetSha256;
-      }
-    } catch {
-      // Optional enhancement: keep individual PNGs intact if ffmpeg is disabled/unavailable.
+      const filter = `${tiles.join(";")};${stackInputs}xstack=inputs=${capturePaths.length}:layout=${layout}:fill=0x111111[out]`;
+      const stitch = await defaultToolDriverRegistry
+        .invoke("ffmpeg", options.ffmpegSlot, {
+          action: "exec",
+          cwd: captureDir,
+          repoRoot: options.repoRoot,
+          timeoutMs: 30_000,
+          signal: options.signal,
+          args: {
+            cliArgs: [
+              "-y",
+              ...inputArgs,
+              "-filter_complex",
+              filter,
+              "-map",
+              "[out]",
+              "-frames:v",
+              "1",
+              "-update",
+              "1",
+              candidateSheet,
+            ],
+          },
+        })
+        .catch(() => undefined);
+      if (!stitch?.ok || !isFile(candidateSheet) || !verifyPngFileHeader(candidateSheet).ok)
+        continue;
+      contactSheetPath = candidateSheet;
+      contactSheetSha256 = sha256FileStream(candidateSheet).sha256;
+      captureSha256Map[path.basename(candidateSheet)] = contactSheetSha256;
+      break;
     }
   }
 
@@ -330,6 +400,7 @@ export async function captureGameSheet(
         captures,
         contactSheetPath,
         contactSheetSha256,
+        hasHitboxOverlay,
         captureSha256Map,
         createdAt: new Date().toISOString(),
       },
@@ -354,12 +425,14 @@ export async function captureGameSheet(
     captureSha256Map,
     contactSheetPath,
     contactSheetSha256,
+    hasHitboxOverlay,
     manifestPath,
     metrics: {
       captureCount: capturePaths.length,
       capturePath: contactSheetPath ?? capturePaths[0],
       capturePaths,
       contactSheetPath,
+      hasHitboxOverlay,
       manifestPath,
       captureSha256Map,
       ...rowsCols(capturePaths.length),
