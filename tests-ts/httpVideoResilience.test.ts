@@ -14,6 +14,7 @@ import {
   extractHttpVideoEnvelope,
 } from "../domains/video/src/video-diffusion/httpVideoProvider.js";
 import { classifyVideoProviderFailure } from "../domains/video/src/video-diffusion/videoGenRegistry.js";
+import { classifyProviderNodeFailure } from "../platform/core/providerPool.js";
 
 const tempDirs: string[] = [];
 function makeTmp(prefix: string): string {
@@ -193,5 +194,86 @@ describe("HTTP video provider resilience (single firstFrameField, multipart, T2V
     expect(classified.code).toBe("TIMEOUT");
     expect(classified.retryableOnPoll).toBe(false);
     expect(classified.needsReconcile).toBe(true);
+  });
+});
+
+describe("HTTP video provider running stalls", () => {
+  type RunningMetrics = { progress?: number; queue_elapsed?: number };
+
+  function startRunningJob(submitMetrics: RunningMetrics, polls: (RunningMetrics | "done")[]) {
+    const id = "task_running";
+    const outputPath = path.join(makeTmp("af-http-running-"), "out.mp4");
+    const provider = makeHttpProvider({ renderTimeoutSec: 180, runningStallTimeoutSec: 60 });
+    const mod = createHttpApiVideoProviderModule({ pollIntervalMs: 20 });
+    let now = 1_000_000;
+    let pollIndex = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method === "POST") {
+        return Response.json({ id, status: "running", ...submitMetrics });
+      }
+      now += 35_000;
+      const poll = polls[pollIndex++];
+      if (poll === undefined) throw new Error("Unexpected status poll");
+      if (poll === "done") {
+        const mp4Header = Buffer.alloc(16);
+        mp4Header.writeUInt32BE(mp4Header.length);
+        mp4Header.write("ftypisom", 4);
+        return new Response(mp4Header, { headers: { "content-type": "video/mp4" } });
+      }
+      return Response.json({ id, status: "running", ...poll });
+    });
+    const result = mod.generate(
+      provider,
+      { prompt: "Running job test", mode: "t2v", durationSec: 4, outputPath },
+      { TEST_VIDEO_BASE_URL: "https://example.invalid/v1", TEST_VIDEO_API_KEY: "test-key" },
+    );
+    return { fetch, result };
+  }
+
+  it("aborts at the running stall threshold and classifies the stall as a hard outage", async () => {
+    const stalled = { progress: 40, queue_elapsed: 52.2 };
+    const { fetch, result } = startRunningJob(stalled, [stalled, stalled]);
+    const error = await result.catch((error: unknown) => error);
+
+    expect(error).toMatchObject({
+      message: expect.stringContaining(
+        "[UPSTREAM_RUNNING_STALLED] HTTP video provider 'muse-test' job 'task_running' remained running at progress=40% (queueElapsedSec=52.2) with no advancement for 70s.",
+      ),
+      details: {
+        providerId: "muse-test",
+        jobId: "task_running",
+        errorCode: "TIMEOUT",
+        providerStatus: "running",
+        needsReconcile: true,
+        retryable: false,
+        retryableOnPoll: false,
+      },
+    });
+    const hardOutage = { isHardOutage: true, isNodeFailure: true };
+    expect(classifyProviderNodeFailure(error)).toMatchObject(hardOutage);
+    expect(classifyProviderNodeFailure("[UPSTREAM_RUNNING_STALLED]")).toMatchObject(hardOutage);
+    expect(classifyProviderNodeFailure({ code: "UPSTREAM_RUNNING_STALLED" })).toMatchObject(
+      hardOutage,
+    );
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("completes when running polls omit progress after the submit response", async () => {
+    const { fetch, result } = startRunningJob({ progress: 40 }, [{}, {}, "done"]);
+
+    await expect(result).resolves.toMatchObject({ status: "succeeded", jobId: "task_running" });
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("resets the running stall clock when progress advances from 20 to 50 to 100", async () => {
+    const { fetch, result } = startRunningJob({ progress: 20 }, [
+      { progress: 50 },
+      { progress: 100 },
+      "done",
+    ]);
+
+    await expect(result).resolves.toMatchObject({ status: "succeeded", jobId: "task_running" });
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 });

@@ -196,6 +196,43 @@ export function measureOpeningHookActivity(
   };
 }
 
+export function evaluateOpeningHookCheck({
+  opening1sBlackRatio,
+  maxOpeningFrameBlackRatio,
+  opening3sMeanDelta,
+  maxStillRunSec,
+  blackRatioLimit,
+  stillRunLimit,
+  lowKey,
+  productionTrack,
+}: {
+  opening1sBlackRatio: number;
+  maxOpeningFrameBlackRatio: number;
+  opening3sMeanDelta: number;
+  maxStillRunSec: number;
+  blackRatioLimit: number;
+  stillRunLimit: number;
+  lowKey: boolean;
+  productionTrack: Storyboard["productionTrack"];
+}) {
+  const activeDarkOpening =
+    !lowKey &&
+    productionTrack === "diffusion_cinema" &&
+    opening1sBlackRatio <= 0.85 &&
+    maxOpeningFrameBlackRatio < 0.9 &&
+    maxStillRunSec < stillRunLimit &&
+    opening3sMeanDelta >= 20;
+  const passed =
+    (opening1sBlackRatio <= blackRatioLimit || activeDarkOpening) &&
+    maxOpeningFrameBlackRatio < 0.9 &&
+    maxStillRunSec < stillRunLimit;
+  const note =
+    activeDarkOpening && opening1sBlackRatio > blackRatioLimit
+      ? " Active high-motion dark opening detected on diffusion_cinema; confirm dark start is intentional."
+      : "";
+  return { passed, note };
+}
+
 export function evaluateBeatCutAlignment(storyboard: Storyboard) {
   const { beatFrames, category, fps, timingMode } = storyboard;
   if (
@@ -1620,15 +1657,20 @@ export class QcVerifier {
           probe.fps || expectedFps,
           options,
         );
+        const { passed, note } = evaluateOpeningHookCheck({
+          ...opening,
+          blackRatioLimit,
+          stillRunLimit,
+          lowKey,
+          productionTrack: storyboard.productionTrack,
+        });
         addCheck(
           "opening_hook_activity",
           "Opening hook activity",
-          opening.opening1sBlackRatio <= blackRatioLimit &&
-            opening.maxOpeningFrameBlackRatio < 0.9 &&
-            opening.maxStillRunSec < stillRunLimit,
+          passed,
           expected,
           `${(opening.opening1sBlackRatio * 100).toFixed(1)}% black, ${(opening.maxOpeningFrameBlackRatio * 100).toFixed(1)}% max frame black, mean RGB delta ${opening.opening3sMeanDelta.toFixed(2)}, ${opening.maxStillRunSec.toFixed(1)}s max still run`,
-          `Sampled ${opening.sampledFrames} opening frames at 2 fps.${lightingNote}`,
+          `Sampled ${opening.sampledFrames} opening frames at 2 fps.${lightingNote}${note}`,
           "warning",
         );
       } catch (error) {

@@ -123,7 +123,7 @@ const VALIDATION_ERROR_RE =
   /\b(?:durationSec\s*>=|supports only durations|does not support mode|sizeOverride must be|invalid prompt|prompt is required|unsupported resolution|prompt exceeds|requires an existing projectId|missing reference|not found in project)\b/i;
 
 const HARD_NODE_FAILURE_RE =
-  /\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|socket hang up|fetch failed|HTTP\s+(?:40[13]|5\d\d)|status[:=\s]+(?:40[13]|5\d\d)|UPSTREAM_QUEUE_STALLED|AUTH_ERROR|QUOTA_EXHAUSTED|insufficient_quota|unauthorized|forbidden|invalid[_\s]+api[_\s]+key|service unavailable|bad gateway|gateway timeout|internal server error|terminated|EPIPE)\b/i;
+  /\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|socket hang up|fetch failed|HTTP\s+(?:40[13]|5\d\d)|status[:=\s]+(?:40[13]|5\d\d)|UPSTREAM_(?:QUEUE|RUNNING)_STALLED|AUTH_ERROR|QUOTA_EXHAUSTED|insufficient_quota|unauthorized|forbidden|invalid[_\s]+api[_\s]+key|service unavailable|bad gateway|gateway timeout|internal server error|terminated|EPIPE)\b/i;
 
 const RATE_LIMIT_RE = /\b(?:HTTP\s+429|RATE_LIMITED|too many requests|rate[_\s]+limit)\b/i;
 
@@ -208,6 +208,7 @@ export function classifyProviderNodeFailure(error: unknown): NodeFailureClassifi
     code === "AUTH_ERROR" ||
     code === "QUOTA_EXHAUSTED" ||
     code === "UPSTREAM_QUEUE_STALLED" ||
+    code === "UPSTREAM_RUNNING_STALLED" ||
     code === "TIMEOUT" ||
     HARD_NODE_FAILURE_RE.test(message);
   const isGenericProviderCrash =

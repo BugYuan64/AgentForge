@@ -130,6 +130,8 @@ function tryCompressWithFfmpeg(
       srcPath,
       "-frames:v",
       "1",
+      "-update",
+      "1",
       "-vf",
       scaleFilter,
       ...(alphaPng ? ["-pix_fmt", "rgba"] : ["-q:v", String(qv)]),
@@ -184,6 +186,7 @@ export function prepareVisionAttachment(
     const target = alphaPng
       ? path.join(options.stagingDir, `.png-${randomUUID()}.png`)
       : destination;
+    let committed = false;
     try {
       const magickDisabled = isToolDisabled("imagemagick");
       const magickBin = magickDisabled
@@ -214,6 +217,7 @@ export function prepareVisionAttachment(
           (!alphaPng || pngHasAlpha(target))
         ) {
           if (alphaPng) fs.renameSync(target, destination);
+          committed = true;
           return {
             originalPath: resolved,
             preparedPath: destination,
@@ -227,13 +231,10 @@ export function prepareVisionAttachment(
     } catch {
       // Fall through to verbatim copy.
     } finally {
-      if (alphaPng) fs.rmSync(target, { force: true });
-      if (!alphaPng && destination !== fallbackDest) {
+      if (alphaPng && !committed) fs.rmSync(target, { force: true });
+      if (!committed && !alphaPng && destination !== fallbackDest) {
         fs.rmSync(destination, { force: true });
       }
-    }
-    if (!alphaPng && fs.existsSync(destination)) {
-      fs.rmSync(destination, { force: true });
     }
   }
 

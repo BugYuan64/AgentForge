@@ -149,7 +149,11 @@ export function computeSegmentCachePayload(
   const timeline = computeShotTimeline(storyboard);
   const entries = segment.shotIds.map((id) => timeline.find(({ shot }) => shot.id === id)!);
   const last = timeline.at(-1);
-  const showProgressBar = storyboard.showProgressBar !== false;
+  const defaultShowProgressBar =
+    storyboard.lyricStylePreset !== "cinema_letterbox" &&
+    storyboard.productionTrack !== "diffusion_cinema" &&
+    storyboard.category !== "cinematic_short";
+  const showProgressBar = storyboard.showProgressBar ?? defaultShowProgressBar;
   const timing =
     !showProgressBar && segment.kind === "shot_core" && entries.length === 1
       ? {

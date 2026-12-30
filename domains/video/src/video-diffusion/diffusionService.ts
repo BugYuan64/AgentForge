@@ -1045,6 +1045,8 @@ export function ensureDiffusionJobRecordFromStart(
     workflowId: input.workflowId,
     promptHash: hashText(input.prompt),
     negativePromptHash: input.negativePrompt ? hashText(input.negativePrompt) : undefined,
+    prompt: input.prompt,
+    ...(input.negativePrompt ? { negativePrompt: input.negativePrompt } : {}),
     refHashes: input.refHashes,
     cacheKey: input.cacheKey,
     ...(input.workRef ? { workRef: input.workRef } : {}),

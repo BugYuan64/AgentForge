@@ -114,8 +114,10 @@ function getFailureInfo(error: unknown) {
     | undefined;
   const message = typeof error === "string" ? error : (failure?.message ?? "");
   const code = failure?.details?.errorCode ?? failure?.code;
-  const queueStalled =
-    code === "UPSTREAM_QUEUE_STALLED" || /\bUPSTREAM_QUEUE_STALLED\b/i.test(message);
+  const upstreamStalled =
+    code === "UPSTREAM_QUEUE_STALLED" ||
+    code === "UPSTREAM_RUNNING_STALLED" ||
+    /\bUPSTREAM_(?:QUEUE|RUNNING)_STALLED\b/i.test(message);
   const rateLimited =
     code === "RATE_LIMITED" ||
     failure?.status === 429 ||
@@ -139,7 +141,7 @@ function getFailureInfo(error: unknown) {
     providerStatus === "running" ||
     code === "TIMEOUT" ||
     code === "UNKNOWN_SUBMIT_STATE" ||
-    queueStalled ||
+    upstreamStalled ||
     classified.code === "TIMEOUT" ||
     /\b(?:timeout|UNKNOWN_SUBMIT_STATE|needsReconcile)\b/i.test(message);
   return {
@@ -157,7 +159,7 @@ function getFailureInfo(error: unknown) {
         code === "QUOTA_EXHAUSTED" ||
         classified.code === "AUTH_ERROR" ||
         classified.code === "QUOTA_EXHAUSTED"),
-    congestion: queueStalled || rateLimited,
+    congestion: upstreamStalled || rateLimited,
     retryableOnPoll: !ambiguous && (failure?.details?.retryableOnPoll ?? rateLimited),
     retryAfterMs: getRetryAfterMs({
       retryAfterMs: (failure?.details?.retryAfterSec ?? NaN) * 1000,

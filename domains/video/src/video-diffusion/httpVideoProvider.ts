@@ -438,6 +438,8 @@ function prepareLocalFramePath(
         resolved,
         "-frames:v",
         "1",
+        "-update",
+        "1",
         "-vf",
         `scale='min(${FRAME_MAX_EDGE},iw)':'min(${FRAME_MAX_EDGE},ih)':force_original_aspect_ratio=decrease`,
         "-q:v",
@@ -1122,6 +1124,9 @@ export function createHttpApiVideoProviderModule(
         (provider.queueTimeoutSec ?? provider.queueStallTimeoutSec ?? 480) * 1000;
       const renderTimeoutMs =
         (provider.renderTimeoutSec ?? input.pollTimeoutSec ?? provider.timeoutSec) * 1000;
+      const runningStallTimeoutMs =
+        (provider.runningStallTimeoutSec ??
+          Math.min(provider.renderTimeoutSec ?? provider.timeoutSec ?? 480, 240)) * 1000;
       const submitSignal = combineSignals(submitTimeoutMs, input.signal);
       const createDownloadSignal = () => combineSignals(renderTimeoutMs, input.signal);
 
@@ -1324,6 +1329,13 @@ export function createHttpApiVideoProviderModule(
       let queuedTotalStartMs = initiallyRunning ? undefined : pollStartMs;
       let queuedStallStartMs = queuedTotalStartMs;
       let renderStartMs = initiallyRunning ? pollStartMs : undefined;
+      let lastRunningProgress =
+        initiallyRunning && typeof envMeta.progress === "number" ? envMeta.progress : undefined;
+      let lastRunningQueueElapsed =
+        initiallyRunning && typeof envMeta.queueElapsed === "number"
+          ? envMeta.queueElapsed
+          : undefined;
+      let runningStallStartMs = lastRunningProgress !== undefined ? pollStartMs : undefined;
       let lastProgress = envMeta.progress;
       let pollAttempt = 0;
       let retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
@@ -1332,10 +1344,13 @@ export function createHttpApiVideoProviderModule(
       while (true) {
         input.signal?.throwIfAborted();
         const now = Date.now();
+        const renderDeadline = (renderStartMs ?? now) + renderTimeoutMs;
         const deadline =
           queuedStallStartMs !== undefined
             ? queuedStallStartMs + queueTimeoutMs
-            : (renderStartMs ?? now) + renderTimeoutMs;
+            : runningStallStartMs !== undefined
+              ? Math.min(renderDeadline, runningStallStartMs + runningStallTimeoutMs)
+              : renderDeadline;
         const remainingMs = deadline - now;
         if (remainingMs <= 0) break;
 
@@ -1407,9 +1422,33 @@ export function createHttpApiVideoProviderModule(
           queuedStallStartMs = undefined;
           queuedTotalStartMs = undefined;
           renderStartMs ??= observedAt;
+          const runningProgressAdvanced =
+            typeof polled.progress === "number" &&
+            (lastRunningProgress === undefined || polled.progress > lastRunningProgress);
+          const runningQueueElapsedAdvanced =
+            typeof polled.queueElapsedSec === "number" &&
+            lastRunningQueueElapsed !== undefined &&
+            polled.queueElapsedSec > lastRunningQueueElapsed;
+          if (typeof polled.queueElapsedSec === "number") {
+            lastRunningQueueElapsed = polled.queueElapsedSec;
+          }
+          if (typeof polled.progress === "number") {
+            lastRunningProgress = polled.progress;
+            if (
+              runningStallStartMs === undefined ||
+              runningProgressAdvanced ||
+              runningQueueElapsedAdvanced
+            ) {
+              runningStallStartMs = observedAt;
+            }
+            if (observedAt - runningStallStartMs >= runningStallTimeoutMs) break;
+          } else {
+            runningStallStartMs = undefined;
+          }
         } else if (polled.status === "queued") {
           queuedTotalStartMs ??= observedAt;
           queuedStallStartMs = progressed ? observedAt : (queuedStallStartMs ?? observedAt);
+          runningStallStartMs = undefined;
         }
         retryAfterMs = polled.retryAfterMs;
         pollAttempt = progressed || enteredRunning ? 0 : pollAttempt + 1;
@@ -1428,6 +1467,24 @@ export function createHttpApiVideoProviderModule(
             jobId: envMeta.jobId,
             errorCode: "TIMEOUT",
             providerStatus: "queued",
+            needsReconcile: true,
+            retryable: false,
+            retryableOnPoll: false,
+          },
+        );
+      }
+
+      const runningStalledMs =
+        runningStallStartMs === undefined ? 0 : Date.now() - runningStallStartMs;
+      if (runningStalledMs >= runningStallTimeoutMs) {
+        const stalledSec = Math.round(runningStalledMs / 1000);
+        throw new VideoGenExecutionError(
+          `[UPSTREAM_RUNNING_STALLED] HTTP video provider '${provider.id}' job '${envMeta.jobId}' remained running at progress=${lastRunningProgress ?? "n/a"}% (queueElapsedSec=${lastRunningQueueElapsed ?? "n/a"}) with no advancement for ${stalledSec}s.`,
+          {
+            providerId: provider.id,
+            jobId: envMeta.jobId,
+            errorCode: "TIMEOUT",
+            providerStatus: "running",
             needsReconcile: true,
             retryable: false,
             retryableOnPoll: false,

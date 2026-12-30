@@ -745,6 +745,8 @@ export function createDiffusionSingleRun(
         workflowId: effectiveWorkflowId,
         promptHash: hashText(effectiveDiffPrompt),
         negativePromptHash: effectiveDiffNegative ? hashText(effectiveDiffNegative) : undefined,
+        prompt: effectiveDiffPrompt,
+        ...(effectiveDiffNegative ? { negativePrompt: effectiveDiffNegative } : {}),
         refHashes,
         cacheKey,
         workRef: effectiveWorkRef,
@@ -988,7 +990,7 @@ export function createDiffusionSingleRun(
                 (details.errorCode === "RATE_LIMITED" && details.retryable === true))
               : classified.retryable;
             if (runState.attempts >= runState.maxAttempts) throw runErr;
-            const queueStalled = /\bUPSTREAM_QUEUE_STALLED\b/i.test(errMsg);
+            const queueStalled = /\bUPSTREAM_(?:QUEUE|RUNNING)_STALLED\b/i.test(errMsg);
             if (retryable && transportRetries < runState.transportRetries && !queueStalled) {
               const backoffMs = computeFullJitterBackoffMs(transportRetries, {
                 baseMs: 500,

@@ -53,13 +53,19 @@ const CONTENT_HASH_IGNORES = [
   ".state.lock",
   "state.json",
 ];
-const STARTER_SHOT_SOURCE = `import React from "react";
+export const STARTER_SHOT_SOURCE = `import React from "react";
 import { AbsoluteFill } from "remotion";
 
 export default function Shot01(): React.ReactElement {
   return <AbsoluteFill style={{ backgroundColor: "#101014" }} />;
 }
 `;
+
+export function isStarterShotSource(source: string): boolean {
+  const normalize = (s: string) => s.replace(/\r\n/g, "\n").trim();
+  return normalize(source) === normalize(STARTER_SHOT_SOURCE);
+}
+
 const MAX_EMBEDDED_ASSET_BYTES = 16 * 1024 * 1024;
 const EMBEDDED_MIME_TYPES = new Map([
   [".png", "image/png"],

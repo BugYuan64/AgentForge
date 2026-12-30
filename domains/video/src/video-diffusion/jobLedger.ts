@@ -82,6 +82,8 @@ export const DiffusionJobRecordSchema = z.object({
   workflowId: z.string().optional(),
   promptHash: z.string().min(1),
   negativePromptHash: z.string().optional(),
+  prompt: z.string().optional(),
+  negativePrompt: z.string().optional(),
   refHashes: z.record(z.string(), z.string()).default({}),
   firstFrameRefPath: z.string().optional(),
   lastFrameRefPath: z.string().optional(),

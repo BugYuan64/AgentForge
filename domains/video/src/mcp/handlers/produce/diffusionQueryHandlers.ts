@@ -339,7 +339,7 @@ export function createProduceDiffusionQueryHandlers(
       const applyPollResult = async (
         record: DiffusionJobRecord,
         provider: VideoProviderPlugin,
-        queried: VideoGenJobResult,
+        queried: VideoGenJobResult & { progress?: number },
       ): Promise<{
         job: DiffusionJobRecord;
         skippedBecauseCancelled?: boolean;
@@ -365,6 +365,26 @@ export function createProduceDiffusionQueryHandlers(
         const outputPath = queried.outputPath;
         const fileReady =
           outputPath && fs.statSync(outputPath, { throwIfNoEntry: false })?.isFile();
+        const { progress, queueElapsedSec, serverIgnoredFirstFrame } = queried;
+        const mergeSampleInfo = (previous: DiffusionJobRecord["sampleInfo"]) => {
+          if (
+            queried.sampleInfo === undefined &&
+            progress === undefined &&
+            queueElapsedSec === undefined &&
+            serverIgnoredFirstFrame !== true
+          ) {
+            return undefined;
+          }
+          return {
+            ...previous,
+            ...queried.sampleInfo,
+            ...(progress !== undefined ? { progress } : {}),
+            ...(queueElapsedSec !== undefined ? { queueElapsedSec } : {}),
+            ...(serverIgnoredFirstFrame === true || previous?.serverIgnoredFirstFrame === true
+              ? { serverIgnoredFirstFrame: true }
+              : {}),
+          };
+        };
         const fields = {
           model: queried.model ?? record.model,
           workRef: queried.workRef,
@@ -373,13 +393,13 @@ export function createProduceDiffusionQueryHandlers(
           videoUrl: queried.videoUrl,
           urlWithoutWatermark: queried.urlWithoutWatermark,
           previewUrl: queried.previewUrl,
-          sampleInfo: queried.sampleInfo,
         };
         const current = ledger.get(record.jobId);
         if (current?.status === "completed") return { job: current };
         if (status !== "completed" || !fileReady || !outputPath) {
           return ledger.updateFromPoll(record.jobId, {
             ...fields,
+            sampleInfo: mergeSampleInfo((current ?? record).sampleInfo),
             status,
             needsReconcile: queried.needsReconcile,
             ...(fileReady && outputPath
@@ -403,6 +423,7 @@ export function createProduceDiffusionQueryHandlers(
         if (latest?.status === "completed") return { job: latest };
         const committed = ledger.commitCompletedRun(record.jobId, {
           ...fields,
+          sampleInfo: mergeSampleInfo((latest ?? record).sampleInfo),
           seed: queried.seed,
           outputPath,
           outputSha256,

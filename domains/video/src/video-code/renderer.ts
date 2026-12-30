@@ -898,6 +898,11 @@ export class VideoRenderer {
     sharedModulesHash?: string,
   ) {
     const { theme, width, height, fps, subtitleStyle, enableCompositionAudio } = project.storyboard;
+    const defaultShowProgressBar =
+      project.storyboard.lyricStylePreset !== "cinema_letterbox" &&
+      project.storyboard.productionTrack !== "diffusion_cinema" &&
+      project.storyboard.category !== "cinematic_short";
+    const effectiveShowProgressBar = project.storyboard.showProgressBar ?? defaultShowProgressBar;
     const assetIds = collectScopedAssetIds(project.storyboard, shot);
     for (const { assetId } of clips) assetIds?.add(assetId);
     const assetHashes = project.assets
@@ -919,7 +924,7 @@ export class VideoRenderer {
       fps,
       scale,
       subtitleStyle,
-      showProgressBar: project.storyboard.showProgressBar === false ? false : undefined,
+      showProgressBar: effectiveShowProgressBar ? undefined : false,
       enableCompositionAudio,
       assetHashes,
       customShotHash: sources.find(({ id }) => id === shot.id)?.sha256,

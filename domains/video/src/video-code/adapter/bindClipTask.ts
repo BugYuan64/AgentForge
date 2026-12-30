@@ -16,6 +16,8 @@ import {
 } from "../../shared/contracts/index.js";
 import { sha256File } from "../../shared/hash.js";
 import { probeMedia } from "../../shared/mediaProbe.js";
+import { resolveContainedPath } from "../../shared/paths.js";
+import { isStarterShotSource } from "../../shared/workspace.js";
 import { prepareImmutableVideoAsset } from "../videoWorkspace.js";
 import {
   type AttachedAsset,
@@ -30,6 +32,18 @@ import {
   type VideoAdapterContext,
   videoWorkspaceId,
 } from "./shared.js";
+
+function isUntouchedStarterShot(projectDir: string, customFile: string): boolean {
+  try {
+    const sourcePath = resolveContainedPath(projectDir, customFile);
+    return (
+      fs.statSync(sourcePath, { throwIfNoEntry: false })?.isFile() === true &&
+      isStarterShotSource(fs.readFileSync(sourcePath, "utf8"))
+    );
+  } catch {
+    return false;
+  }
+}
 
 export async function executeBindClip(ctx: VideoAdapterContext, context: AdapterTaskContext) {
   const { project, task, signal } = context;
@@ -63,6 +77,10 @@ export async function executeBindClip(ctx: VideoAdapterContext, context: Adapter
   )?.metadata;
   const { fps, shots } = state?.storyboard ?? ctx.initialStoryboard(project, id, metadata);
   const existing = shots.find((shot) => shot.id === params.shotId);
+  const autoWireStarter =
+    existing?.kind === "custom" &&
+    state !== undefined &&
+    isUntouchedStarterShot(videoWorkspace.getProjectPaths(id).projectDir, existing.customFile);
 
   let probed: ReturnType<typeof probeMedia> | undefined;
   try {
@@ -225,7 +243,7 @@ export async function executeBindClip(ctx: VideoAdapterContext, context: Adapter
       ? { ...existing?.diffusionParams, ...provenancePatch }
       : existing?.diffusionParams;
   const shot: Shot =
-    existing?.kind === "custom"
+    existing?.kind === "custom" && !autoWireStarter
       ? {
           ...existing,
           title,
@@ -246,10 +264,13 @@ export async function executeBindClip(ctx: VideoAdapterContext, context: Adapter
           durationInFrames,
           ...(syncedDiffusionParams ? { diffusionParams: syncedDiffusionParams } : {}),
           props: VideoClipPropsSchema.parse({
+            ...(autoWireStarter
+              ? { fit: "cover", frameStyle: "fullbleed", overlayPosition: "none", dimOpacity: 0 }
+              : {}),
             ...existingClipProps,
             ...(probed && probed.durationSec > 0 ? { sourceDurationSec: probed.durationSec } : {}),
             ...params.props,
-            title: propsTitle,
+            title: autoWireStarter ? (params.props?.title ?? params.title ?? "") : propsTitle,
             ...(resetTrimStart ? { trimStartSec: 0 } : {}),
             videoAssetId: assetId,
           }),

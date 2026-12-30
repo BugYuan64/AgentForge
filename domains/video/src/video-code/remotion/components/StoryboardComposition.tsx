@@ -2072,8 +2072,11 @@ export const StoryboardComposition: React.FC<StoryboardCompositionProps> = ({
   const lookLayer = storyboard.lookPreset && storyboard.lookPreset !== "none" && (
     <UnifiedLookLayer preset={storyboard.lookPreset} intensity={storyboard.lookIntensity} />
   );
-  const effectiveShowProgressBar =
-    storyboard.showProgressBar ?? storyboard.lyricStylePreset !== "cinema_letterbox";
+  const defaultShowProgressBar =
+    storyboard.lyricStylePreset !== "cinema_letterbox" &&
+    storyboard.productionTrack !== "diffusion_cinema" &&
+    storyboard.category !== "cinematic_short";
+  const effectiveShowProgressBar = storyboard.showProgressBar ?? defaultShowProgressBar;
   const timeline = computeShotTimeline(storyboard);
   const globalLyricsUri = storyboard.lyricsAssetId
     ? resolveAsset(assetDataUris, storyboard.lyricsAssetId)
