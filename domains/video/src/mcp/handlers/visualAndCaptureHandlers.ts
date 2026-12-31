@@ -1,13 +1,26 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import {
   ResourceDisabledError,
   ResourceFallbackExhaustedError,
 } from "../../../../../platform/config/runtimeContext.js";
-import { PromptSpecInputSchema } from "../../../../../platform/contracts/index.js";
+import {
+  ImageGenerationStageSchema,
+  ImageQualitySchema,
+  ImageResolutionTierSchema,
+  PromptSpecInputSchema,
+} from "../../../../../platform/contracts/index.js";
 import { compilePromptSpec } from "../../../../../platform/prompt/compiler.js";
 import { captureUiPage, recordWebScene } from "../../image/capture.js";
-import type { ReferenceImageInput } from "../../shared/contracts/index.js";
+import {
+  PromptBlueprintInputSchema,
+  ReferenceImageInputSchema,
+  ReferenceReplicationSegmentAnnotationSchema,
+  ReferenceRoleSchema,
+  ReferenceScopeSchema,
+  TargetModelModeSchema,
+} from "../../shared/contracts/index.js";
 import { VisualBibleLockSchema } from "../../shared/contracts/project.js";
 import { probeMedia } from "../../shared/mediaProbe.js";
 import { resolveContainedPath } from "../../shared/paths.js";
@@ -33,6 +46,75 @@ import {
   mapCompiledReferenceBindings,
   summarizeProjectMutation,
 } from "./context.js";
+
+const ReferenceGenerationInputSchema = z.object({
+  scope: ReferenceScopeSchema.optional(),
+  shotId: z.string().optional(),
+  providerId: z.string().optional(),
+  role: ReferenceRoleSchema.optional(),
+  prompt: z.string().optional(),
+  model: z.string().optional(),
+  seed: z.number().optional(),
+  notes: z.string().optional(),
+  promoteToAsset: z.boolean().optional(),
+  assetId: z.string().optional(),
+  bindToShotProp: z.string().optional(),
+  autoBindShot: z.boolean().optional(),
+  negativePrompt: z.string().optional(),
+  blueprint: PromptBlueprintInputSchema.optional(),
+  referenceImages: z.array(ReferenceImageInputSchema).optional(),
+  entityIds: z.array(z.string()).optional(),
+  shotPairId: z.string().optional(),
+  inheritStyleBible: z.boolean().optional(),
+  inheritProjectReferences: z.boolean().optional(),
+  allowLintErrors: z.boolean().optional(),
+  allowFallback: z.boolean().optional(),
+  targetModelMode: TargetModelModeSchema.optional(),
+  mediaKind: z.enum(["image", "video"]).optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  stage: ImageGenerationStageSchema.optional(),
+  resolutionTier: ImageResolutionTierSchema.optional(),
+  quality: ImageQualitySchema.optional(),
+  extra: z.record(z.string(), z.unknown()).optional(),
+});
+
+const CapturePageOptionsSchema = z.object({
+  url: z.string().optional(),
+  htmlContent: z.string().optional(),
+  assetId: z.string().optional(),
+  filename: z.string().optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  waitForSelector: z.string().optional(),
+  waitMs: z.number().optional(),
+  browserExecutablePath: z.string().optional(),
+  actions: z
+    .array(
+      z.object({
+        type: z.enum(["click", "fill", "wait"]),
+        selector: z.string().optional(),
+        text: z.string().optional(),
+        ms: z.number().optional(),
+      }),
+    )
+    .optional(),
+});
+
+const CaptureStillOptionsSchema = CapturePageOptionsSchema.extend({
+  fullPage: z.boolean().optional(),
+  kind: z.enum(["ui_capture", "image"]).optional(),
+});
+
+const RecordWebOptionsSchema = CapturePageOptionsSchema.extend({
+  localDir: z.string().optional(),
+  entryFile: z.string().optional(),
+  libraryItemId: z.string().optional(),
+  clean: z.boolean().optional(),
+  frameMode: z.enum(["realtime", "renderAt"]).optional(),
+  durationSec: z.number().optional(),
+  fps: z.number().optional(),
+});
 
 function computeResolutionAdequacy(
   filePath: string | undefined,
@@ -81,8 +163,8 @@ export function createVisualAndCaptureHandlers(
   function prepareGenerationInput(projectId: string, args: Record<string, unknown>) {
     let prompt = typeof args.prompt === "string" ? args.prompt : undefined;
     let negativePrompt = typeof args.negativePrompt === "string" ? args.negativePrompt : undefined;
-    let referenceImages = Array.isArray(args.referenceImages)
-      ? (args.referenceImages as ReferenceImageInput[])
+    let referenceImages: unknown[] | undefined = Array.isArray(args.referenceImages)
+      ? args.referenceImages
       : undefined;
     if (!prompt && !args.blueprint && (args.promptSpec || typeof args.promptSpecId === "string")) {
       const saved =
@@ -186,7 +268,12 @@ export function createVisualAndCaptureHandlers(
         "reference_manage(generate) requires 'prompt', 'blueprint', 'promptSpec', or 'promptSpecId'.",
       );
     }
-    return { ...args, prompt, negativePrompt, ...(referenceImages ? { referenceImages } : {}) };
+    return ReferenceGenerationInputSchema.parse({
+      ...args,
+      prompt,
+      negativePrompt,
+      referenceImages,
+    });
   }
 
   return {
@@ -207,7 +294,7 @@ export function createVisualAndCaptureHandlers(
           workspace,
           readLegacyConfig(),
           projectId,
-          effectiveInput as any,
+          effectiveInput,
           repoRoot,
         );
         const previewPath =
@@ -301,7 +388,7 @@ export function createVisualAndCaptureHandlers(
                   workspace,
                   readLegacyConfig(),
                   projectId,
-                  prepareGenerationInput(projectId, mergedInput) as any,
+                  prepareGenerationInput(projectId, mergedInput),
                   repoRoot,
                 );
                 const ref = out.status !== "delegate_to_brain" ? out.reference : undefined;
@@ -400,9 +487,11 @@ export function createVisualAndCaptureHandlers(
         }
         const reference = importReference(workspace, projectId, {
           sourcePath,
-          scope: (args.scope as any) ?? (typeof args.shotId === "string" ? "shot" : "project"),
+          scope: ReferenceScopeSchema.parse(
+            args.scope ?? (typeof args.shotId === "string" ? "shot" : "project"),
+          ),
           shotId: typeof args.shotId === "string" ? args.shotId : undefined,
-          role: (args.role as any) ?? "style_reference",
+          role: ReferenceRoleSchema.parse(args.role ?? "style_reference"),
           prompt: typeof args.prompt === "string" ? args.prompt : anchorPrompt,
           providerId: typeof args.providerId === "string" ? args.providerId : anchorProviderId,
           model: typeof args.model === "string" ? args.model : undefined,
@@ -444,7 +533,10 @@ export function createVisualAndCaptureHandlers(
       }
       if (action === "sheet") {
         const res = renderReferenceSheet(workspace, projectId, {
-          scope: (args.scope as any) ?? "all",
+          scope:
+            args.scope == null || args.scope === "all"
+              ? "all"
+              : ReferenceScopeSchema.parse(args.scope),
         });
         return {
           data: res,
@@ -537,7 +629,7 @@ export function createVisualAndCaptureHandlers(
           sourceAssetId: typeof args.sourceAssetId === "string" ? args.sourceAssetId : undefined,
           targetShotId: String(args.targetShotId ?? args.shotId ?? ""),
           fromEndSec: typeof args.fromEndSec === "number" ? args.fromEndSec : undefined,
-          role: typeof args.role === "string" ? (args.role as any) : undefined,
+          role: typeof args.role === "string" ? ReferenceRoleSchema.parse(args.role) : undefined,
         });
         const previewPath = resolveContainedPath(
           workspace.getProjectPaths(projectId).projectDir,
@@ -606,7 +698,7 @@ export function createVisualAndCaptureHandlers(
           registerReferences: args.registerReferences !== false,
           providerId: typeof args.providerId === "string" ? args.providerId : undefined,
           segmentAnnotations: Array.isArray(args.segmentAnnotations)
-            ? (args.segmentAnnotations as any[])
+            ? z.array(ReferenceReplicationSegmentAnnotationSchema).parse(args.segmentAnnotations)
             : undefined,
           applyToStoryboard: args.applyToStoryboard === true,
         });
@@ -659,7 +751,11 @@ export function createVisualAndCaptureHandlers(
       const action = String(args.action ?? "still");
       const projectId = String(args.projectId ?? "");
       if (action === "still") {
-        const res = await captureUiPage(workspace, projectId, args as any);
+        const res = await captureUiPage(
+          workspace,
+          projectId,
+          CaptureStillOptionsSchema.parse(args),
+        );
         const abs = workspace.resolveAssetAbsolutePath(projectId, res.asset.id);
         return {
           data: res,
@@ -668,7 +764,12 @@ export function createVisualAndCaptureHandlers(
         };
       }
       if (action === "record") {
-        return { data: await recordWebScene(workspace, projectId, { ...args, repoRoot } as any) };
+        return {
+          data: await recordWebScene(workspace, projectId, {
+            ...RecordWebOptionsSchema.parse(args),
+            repoRoot,
+          }),
+        };
       }
       throw new Error(`Unknown web_capture action '${action}'`);
     },

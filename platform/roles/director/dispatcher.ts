@@ -1170,6 +1170,14 @@ export async function dispatchPlatformDirector(
               onSpawn: options.onSpawn,
               onActivity: options.onActivity,
             });
+          } catch (error) {
+            signal?.throwIfAborted();
+            const message = error instanceof Error ? error.message : String(error);
+            execRes = {
+              ok: false,
+              error: message,
+              errorCode: /circuit-open/i.test(message) ? "CIRCUIT_OPEN" : "EXECUTOR_ERROR",
+            };
           } finally {
             stopHeartbeat();
           }

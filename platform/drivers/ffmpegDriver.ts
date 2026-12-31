@@ -23,14 +23,18 @@ const execFileAsync = promisify(execFile);
 export type FilterComplexFileFlag = "-/filter_complex" | "-filter_complex_script";
 
 export interface FfmpegCompatProfile {
+  transport: "local_binary";
   version?: string;
+  capabilities: string[];
   major?: number;
   minor?: number;
   filterComplexFileFlag: FilterComplexFileFlag;
 }
 
 export interface FfprobeCompatProfile {
+  transport: "local_binary";
   version?: string;
+  capabilities: string[];
   major?: number;
   minor?: number;
 }
@@ -257,7 +261,10 @@ export const ffmpegToolDriver: ToolDriverPlugin<FfmpegCompatProfile> = {
   id: "ffmpeg",
   pool: "mediaTools",
   licenseBoundary: "standard",
-  workerSkillRefs: [{ skillId: "image-editing-and-qc" }, { skillId: "video-domain-orchestration" }],
+  workerSkillRefs: [
+    { skillId: "image-domain-orchestration" },
+    { skillId: "video-domain-orchestration" },
+  ],
 
   getCompatProfile(probe): FfmpegCompatProfile {
     if (probe.compat) return probe.compat;
@@ -265,7 +272,9 @@ export const ffmpegToolDriver: ToolDriverPlugin<FfmpegCompatProfile> = {
       ? resolveFilterComplexFileFlag(probe.resolvedPath)
       : "-/filter_complex";
     return {
+      transport: "local_binary",
       ...(probe.version ? { version: probe.version } : {}),
+      capabilities: ["transcode", "filter_complex", "mux", "encode"],
       filterComplexFileFlag,
     };
   },
@@ -301,7 +310,9 @@ export const ffmpegToolDriver: ToolDriverPlugin<FfmpegCompatProfile> = {
       resolvedPath: check.resolvedPath,
       version: parsed.version,
       compat: {
+        transport: "local_binary",
         ...parsed,
+        capabilities: ["transcode", "filter_complex", "mux", "encode"],
         filterComplexFileFlag,
       },
       detail: `FFmpeg ${parsed.version ?? "ready"} (filter flag: ${filterComplexFileFlag})`,
@@ -342,10 +353,28 @@ export const ffmpegToolDriver: ToolDriverPlugin<FfmpegCompatProfile> = {
   },
 };
 
+function buildFfprobeCompatProfile(
+  probe: Pick<ToolProbeReport, "available" | "version">,
+  versionParts?: Pick<FfprobeCompatProfile, "major" | "minor">,
+): FfprobeCompatProfile {
+  return {
+    major: versionParts?.major,
+    minor: versionParts?.minor,
+    transport: "local_binary",
+    version: probe.version,
+    capabilities: probe.available ? ["cli", "media_metadata"] : [],
+  };
+}
+
 export const ffprobeToolDriver: ToolDriverPlugin<FfprobeCompatProfile> = {
   id: "ffprobe",
   pool: "mediaTools",
   licenseBoundary: "standard",
+  workerSkillRefs: [{ skillId: "video-domain-orchestration" }],
+
+  getCompatProfile(probe) {
+    return buildFfprobeCompatProfile(probe, probe.compat);
+  },
 
   probe(slot, ctx): ToolProbeReport<FfprobeCompatProfile> {
     const check = probeBinary("ffprobe", slot, ctx);
@@ -375,7 +404,7 @@ export const ffprobeToolDriver: ToolDriverPlugin<FfprobeCompatProfile> = {
       status: "ready",
       resolvedPath: check.resolvedPath,
       version: parsed.version,
-      compat: parsed,
+      compat: buildFfprobeCompatProfile({ available: true, version: parsed.version }, parsed),
       detail: `FFprobe ${parsed.version ?? "ready"}`,
     };
   },

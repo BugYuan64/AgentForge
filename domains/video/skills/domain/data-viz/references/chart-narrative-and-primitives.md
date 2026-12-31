@@ -10,7 +10,7 @@
 | Relate dated events, unequal intervals or two overlapping periods | `TimelineTrack` for sequence, custom axis for elapsed time | Scale dated intervals on the custom axis and label intentional discontinuities. |
 | Explain a policy, threshold or conditional exception | `RuleMatrixCard` or a local grid | Use small explicit row and column headers. Reveal the tested cell, rule and result together. |
 
-Read the custom TSX cheatsheet with `read_skill({ skillId: "custom-shot-authoring", relativePath: "references/custom-tsx-cheatsheet.md" })` for the exact props and imports.
+Read the custom TSX cheatsheet with `media_catalog({ action: "read_skill", skillId: "custom-shot-authoring", relativePath: "references/custom-tsx-cheatsheet.md" })` for the exact props and imports.
 
 ## Stage one insight per shot
 
@@ -38,7 +38,9 @@ Read the custom TSX cheatsheet with `read_skill({ skillId: "custom-shot-authorin
 ## Verify against source and render
 
 ```js
-render_shot_still({ projectId, shotId, frames: [0, 35, 74] })
+for (const frame of [0, 35, 74]) {
+  await render_media({ action: "still", projectId, shotId, frame });
+}
 ```
 
 Use those indices for a 75-frame shot. For another duration, sample the reveal peak and `durationInFrames - 1`. Inspect the full-size images for clipping and verify the final values against the source.

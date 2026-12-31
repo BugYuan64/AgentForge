@@ -1,10 +1,6 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  findBrowserExecutable,
-  resolveCommandOnPath,
-} from "../../../../../platform/config/envCheck.js";
+import { resolveCommandOnPath } from "../../../../../platform/config/envCheck.js";
 import {
   getActiveToolConfig,
   isToolDisabled,
@@ -16,8 +12,12 @@ import type {
   AdapterToolProbe,
   CapabilityDeclaration,
 } from "../../../../../platform/contracts/index.js";
-import { buildSafeSpawnInvocation } from "../../../../../platform/core/processUtils.js";
+import { resolveChromiumExecutable } from "../../../../../platform/drivers/chromiumDriver.js";
+import { runFfmpegSync, runFfprobeSync } from "../../../../../platform/drivers/ffmpegDriver.js";
 import { defaultToolDriverRegistry } from "../../../../../platform/plugins/toolDriver.js";
+import { edgeTtsToolDriver } from "../../drivers/edgeTtsDriver.js";
+import { kokoroToolDriver } from "../../drivers/kokoroDriver.js";
+import { openaiTtsToolDriver } from "../../drivers/openaiTtsDriver.js";
 import { defaultImageProviderRegistry } from "../../image/imageProviderRegistry.js";
 import { buildDefaultPluginRegistry } from "../../shared/pluginRegistry.js";
 import type { VideoAdapterDeps } from "./shared.js";
@@ -31,15 +31,7 @@ export function probeChromium(): AdapterToolProbe {
       detail: "Resource 'chromium' is disabled in plugin registry (enabled: false)",
     };
   }
-  const configured = resolveRuntimeToolCommand("chromium", "");
-  const resolvedPath =
-    (configured
-      ? path.isAbsolute(configured)
-        ? fs.statSync(configured, { throwIfNoEntry: false })?.isFile()
-          ? configured
-          : undefined
-        : resolveCommandOnPath(configured)
-      : undefined) ?? findBrowserExecutable();
+  const resolvedPath = resolveChromiumExecutable();
   return {
     toolId: "chromium",
     available: Boolean(resolvedPath),
@@ -74,14 +66,21 @@ export function probeOptionalBinary(toolId: string, defaultCmd: string): Adapter
       ? command
       : undefined
     : resolveCommandOnPath(command || defaultCmd);
+  const driverProbe =
+    toolId === "edge-tts" && resolvedPath
+      ? edgeTtsToolDriver.probe({ id: toolId, command: resolvedPath })
+      : undefined;
   return {
     toolId,
-    available: Boolean(resolvedPath),
+    available: driverProbe?.available ?? Boolean(resolvedPath),
     required: false,
     resolvedPath,
-    detail: resolvedPath
-      ? `${toolId} resolved at ${resolvedPath}`
-      : `${toolId} command '${command}' not found`,
+    detail:
+      driverProbe?.available === false
+        ? driverProbe.detail
+        : resolvedPath
+          ? `${toolId} resolved at ${resolvedPath}`
+          : `${toolId} command '${command}' not found`,
   };
 }
 
@@ -97,7 +96,9 @@ export function probeOpenAiTts(): AdapterToolProbe {
   const slot = getActiveToolConfig("openai-tts");
   const hasBase = Boolean(slot?.baseUrlEnv && process.env[slot.baseUrlEnv]?.trim());
   const hasKey = Boolean(slot?.apiKeyEnv && process.env[slot.apiKeyEnv]?.trim());
-  const available = Boolean(slot?.enabled && hasBase && hasKey);
+  const available = Boolean(
+    slot?.enabled && hasBase && hasKey && openaiTtsToolDriver.probe(slot).available,
+  );
   return {
     toolId: "openai-tts",
     available,
@@ -118,13 +119,14 @@ export function probeTool(toolId: "ffmpeg" | "ffprobe"): AdapterToolProbe {
     };
   }
   const command = resolveRuntimeToolCommand(toolId, toolId);
-  const result = spawnSync(command, ["-version"], {
-    encoding: "utf8",
-    timeout: 5000,
-    windowsHide: true,
-  });
+  const result =
+    toolId === "ffprobe"
+      ? runFfprobeSync(["-version"], { binary: command, timeoutMs: 5000 })
+      : runFfmpegSync(["-version"], { binary: command, timeoutMs: 5000, encoding: "utf8" });
   const available = result.status === 0 && !result.error;
-  const banner = result.stdout?.split(/\r?\n/, 1)[0]?.trim();
+  const banner = String(result.stdout ?? "")
+    .split(/\r?\n/, 1)[0]
+    ?.trim();
   return {
     toolId,
     available,
@@ -133,7 +135,7 @@ export function probeTool(toolId: "ffmpeg" | "ffprobe"): AdapterToolProbe {
     version: available ? banner?.match(/^\S+ version (\S+)/)?.[1] : undefined,
     detail: available
       ? banner || `${toolId} -version succeeded`
-      : (result.error?.message ?? result.stderr?.trim()) ||
+      : (result.error?.message ?? String(result.stderr ?? "").trim()) ||
         `${toolId} exited with ${result.status}`,
   };
 }
@@ -280,39 +282,20 @@ export function probeVideoEnvironment(
         detail: "Resource 'kokoro-local' is disabled in plugin registry (enabled: false)",
       });
     } else {
-      const scriptPath = path.join(deps.repoRoot, "domains/video/tools/kokoro_tts.py");
-      const pyCmd = resolveRuntimeToolCommand("kokoro-local", "python");
-      if (!fs.statSync(scriptPath, { throwIfNoEntry: false })?.isFile()) {
-        optionalTools.push({
-          toolId: "kokoro-local",
-          available: false,
-          required: false,
-          detail: "Kokoro TTS script 'domains/video/tools/kokoro_tts.py' not found.",
-        });
-      } else {
-        const inv = buildSafeSpawnInvocation(pyCmd, [scriptPath, "--probe"]);
-        const res = spawnSync(inv.command, inv.args, {
-          encoding: "utf8",
-          windowsHide: true,
-          windowsVerbatimArguments: inv.windowsVerbatimArguments,
-          timeout: 8_000,
-        });
-        optionalTools.push({
-          toolId: "kokoro-local",
-          available: !res.error && res.status === 0,
-          required: false,
-          resolvedPath: pyCmd,
-          detail:
-            !res.error && res.status === 0
-              ? res.stdout.trim().split(/\r?\n/, 1)[0] || "kokoro-local ready"
-              : (
-                  res.stderr.trim() ||
-                  res.stdout.trim() ||
-                  res.error?.message ||
-                  "kokoro-local unavailable"
-                ).slice(0, 200),
-        });
-      }
+      const toolId = "kokoro-local";
+      const probed = kokoroToolDriver.probe(
+        { id: toolId, command: resolveRuntimeToolCommand(toolId, "python") },
+        { repoRoot: deps.repoRoot },
+      );
+      optionalTools.push({
+        toolId,
+        available: probed.available,
+        required: false,
+        ...(probed.resolvedPath ? { resolvedPath: probed.resolvedPath } : {}),
+        detail: probed.available
+          ? probed.version || "kokoro-local ready"
+          : probed.detail.slice(0, 200),
+      });
     }
   }
   if (include("openai-tts")) optionalTools.push(probeOpenAiTts());

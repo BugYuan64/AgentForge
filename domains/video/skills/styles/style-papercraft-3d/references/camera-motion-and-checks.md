@@ -77,6 +77,6 @@ Use card creases, page brushes and the sound of a tab seating in its slot. Leave
 
 ## Review a two-second fold at 24 fps
 
-1. Request `render_shot_still({ projectId, shotId, frames: [0, 6, 12, 18, 24, 47] })`. Inspect every returned path at delivery scale. Compare closed, half-open, maximum-travel and settled frames for planted hinges, moving shadows, a readable rim and final clearance. Check the full travel for clipping, coplanar flicker (z-fighting), missing backs, floating tabs and swimming fiber. Add samples where the edge passes closest to a neighbor.
+1. Call `render_media({ action: "still", projectId, shotId, frame })` separately for frames 0, 6, 12, 18, 24, and 47. Inspect each still at delivery scale. Compare closed, half-open, maximum-travel and settled frames for planted hinges, moving shadows, a readable rim and final clearance. Check the full travel for clipping, coplanar flicker (z-fighting), missing backs, floating tabs and swimming fiber. Add samples where the edge passes closest to a neighbor.
 2. Seek backward and render frame 12 again with `force: true`. Compare its geometry, fiber and shadow against the earlier image. Use only frame-derived transforms and seeded detail so out-of-order renders agree.
 3. Check the silhouette at thumbnail size. Play the fold and page seam at full speed. Listen for one crease at the bend and one tap at the stop. On an occluded cut, check full cover and the leading edge's exit direction.

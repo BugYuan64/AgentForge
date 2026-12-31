@@ -27,7 +27,9 @@ import {
 } from "../../../../platform/plugins/toolDriver.js";
 
 export interface GodotCompatProfile {
+  transport: "local_binary";
   version?: string;
+  capabilities: string[];
   major?: number;
   minor?: number;
   configVersion: 5;
@@ -35,6 +37,9 @@ export interface GodotCompatProfile {
 }
 
 export interface GodotTemplatesCompatProfile {
+  transport: "local_fs";
+  version?: string;
+  capabilities: string[];
   templatesDir?: string;
   installedVersions: string[];
 }
@@ -683,7 +688,9 @@ function verifyGodotArtifact(input: ToolVerifyInput): ToolVerifyResult {
 function listCompatProfile(probe: ToolProbeReport<GodotCompatProfile>): GodotCompatProfile {
   const parts = probe.version?.match(/^(\d+)\.(\d+)/);
   return {
+    transport: "local_binary",
     version: probe.version,
+    capabilities: ["headless_check", "movie_capture", "export"],
     major: parts ? Number.parseInt(parts[1]!, 10) : undefined,
     minor: parts ? Number.parseInt(parts[2]!, 10) : undefined,
     configVersion: 5,
@@ -1130,10 +1137,28 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
     classifyGodotFailure({ message: error instanceof Error ? error.message : String(error) }),
 };
 
+function buildGodotTemplatesCompatProfile(
+  probe: Pick<ToolProbeReport, "available" | "version" | "resolvedPath">,
+  installedVersions: string[],
+): GodotTemplatesCompatProfile {
+  return {
+    transport: "local_fs",
+    version: probe.version,
+    capabilities: probe.available ? ["discover_templates", "check_template_version"] : [],
+    templatesDir: probe.resolvedPath,
+    installedVersions,
+  };
+}
+
 export const godotTemplatesToolDriver: ToolDriverPlugin<GodotTemplatesCompatProfile> = {
   id: "godot-export-templates",
   pool: "gameTools",
   licenseBoundary: "standard",
+  workerSkillRefs: [{ skillId: "game-godot-4" }],
+
+  getCompatProfile(probe) {
+    return buildGodotTemplatesCompatProfile(probe, probe.compat?.installedVersions ?? []);
+  },
 
   probe(slot, ctx): ToolProbeReport<GodotTemplatesCompatProfile> {
     if (slot?.enabled === false) {
@@ -1157,10 +1182,7 @@ export const godotTemplatesToolDriver: ToolDriverPlugin<GodotTemplatesCompatProf
       available: result.available,
       status: result.disabled ? "disabled" : result.available ? "ready" : "blocked",
       resolvedPath: result.resolvedPath,
-      compat: {
-        templatesDir: result.resolvedPath,
-        installedVersions: result.versions,
-      },
+      compat: buildGodotTemplatesCompatProfile(result, result.versions),
       detail: result.detail,
     };
   },

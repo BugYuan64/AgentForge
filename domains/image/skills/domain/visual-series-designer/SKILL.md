@@ -18,9 +18,9 @@ Turn raw facts, copy, and optional photos into a cohesive static series with a g
 
 ## Route and read
 
-Load every linked file through `read_skill({ skillId: "visual-series-designer", relativePath })`; the paths below are file-relative links and skill-root `relativePath` values.
+Load every linked file through `image_catalog(action="read_skill", skillId="visual-series-designer", subPath=...)`. Pass the skill-relative path listed below.
 
-| Trigger | Route | `relativePath` |
+| Trigger | Route | `subPath` |
 | --- | --- | --- |
 | Full workflow, intake, approval gate, render QC | [contact-sheet gate](references/contact-sheet-gate.md) | `references/contact-sheet-gate.md` |
 

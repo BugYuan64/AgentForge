@@ -209,6 +209,16 @@ export interface DeliverableAcceptanceCheckResult {
   blockingReasons: string[];
 }
 
+export const UnifiedDeliveryGateStatusSchema = z.enum([
+  "stale",
+  "tech_qc_failed",
+  "pending_visual_review",
+  "visual_review_failed",
+  "delivery_approved",
+  "approved_with_role_bypass_warning",
+]);
+export type UnifiedDeliveryGateStatus = z.infer<typeof UnifiedDeliveryGateStatusSchema>;
+
 export interface RoleDispatchGateInput {
   projectId?: string;
   role: Exclude<BuiltinPlatformRoleId, "brain">;
@@ -223,6 +233,7 @@ export interface RoleDispatchGateInput {
   runId?: string;
   bypassReason?: string;
   failedRunId?: string;
+  requireVerifiedFailedRun?: boolean;
   verifyFailedRunId?: (
     failedRunId: string,
     context: { projectId?: string; role: string; roleInstance?: string },

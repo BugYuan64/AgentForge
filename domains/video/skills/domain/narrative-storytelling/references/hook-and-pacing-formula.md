@@ -27,7 +27,7 @@ Play the first six seconds muted. If the stakes depend on an explanatory paragra
 
 - Set `timingMode: "narration"` and select `voiceConfig` per shot. Give each short sentence one claim that the image can support.
 - Put the important noun near the reveal. For example, “The wheel had lost a tooth.” Cut to the gap as the voice reaches “tooth”.
-- Run `sync_audio_timeline`, listen for pauses and recheck cut points. Shorten the sentence if the next shot arrives before its meaning is clear.
+- Run `audio_manage(action="sync_timeline")`, listen for pauses and recheck cut points. Shorten the sentence if the next shot arrives before its meaning is clear.
 
 Use `timingMode: "manual"` when an approved edit fixes the boundaries. Check the scheduled words and music against those frames.
 

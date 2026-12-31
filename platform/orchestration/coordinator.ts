@@ -108,6 +108,7 @@ export class PlatformCoordinator {
       idleTimeoutMs?: number;
       pollIntervalMs?: number;
       daemonScriptPath?: string;
+      pluginsConfigPath?: string;
     },
   ) {
     this.ownerId = options.ownerId ?? `${os.hostname()}-${process.pid}-${platformShortId("coord")}`;
@@ -598,6 +599,9 @@ export class PlatformCoordinator {
               store.dataRoot,
               "--idle-timeout-ms",
               String(idleMs),
+              ...(this.options.pluginsConfigPath
+                ? ["--plugins-config", this.options.pluginsConfigPath]
+                : []),
             ],
             { cwd: repoRoot, detached: true, stdio: "ignore", windowsHide: true },
           );

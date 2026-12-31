@@ -12,7 +12,10 @@ import {
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
 } from "../../../../../platform/roles/index.js";
-import { summarizeAsyncRoleJob } from "../../../../../platform/roles/shared/asyncJobs.js";
+import {
+  clampRoleJobWaitTimeout,
+  summarizeAsyncRoleJob,
+} from "../../../../../platform/roles/shared/asyncJobs.js";
 import { validateGodotWorkspace } from "../../gameWorkspace.js";
 import { evaluateGameApprovalPolicy, type GameApprovalPolicyContext } from "../../roleProfiles.js";
 import { runGameQc, showGameQc } from "../../shared/gameQc.js";
@@ -117,10 +120,10 @@ export function createVerifyAndExportHandlers(
 
     if (check === "visual_review") {
       const reviewProjectId = projectId || "game-default";
+      const root = resolveGodotProjectRoot("godot_verify", reviewProjectId, workspaceId, args);
       const execute = (hooks?: AsyncGameRoleJobHooks) =>
         gameReviewLock.withExclusiveSlot(reviewProjectId, "visual_reviewer", async () => {
           hooks?.signal.throwIfAborted();
-          const root = resolveGodotProjectRoot("godot_verify", reviewProjectId, workspaceId, args);
           const resolvedRoot = fs.existsSync(root) ? root : undefined;
           const latest = resolvedRoot ? findLatestPersistedCaptures(resolvedRoot) : undefined;
           const captureSha256Map = latest?.captureSha256Map ?? {};
@@ -330,6 +333,9 @@ export function createVerifyAndExportHandlers(
             }
             throw error;
           }
+          if (reviewResult.mode === "needs_input") {
+            return { ...reviewResult, captureSha256Map };
+          }
           const report =
             reviewResult.report &&
             evaluateGameApprovalPolicy(reviewResult.report, {
@@ -371,6 +377,7 @@ export function createVerifyAndExportHandlers(
           reviewProjectId,
           typeof args.executorId === "string" ? args.executorId : undefined,
           execute,
+          root,
         );
       }
       return { data: await execute() };
@@ -507,9 +514,20 @@ export function createVerifyAndExportHandlers(
           ? roleJobManager.listJobs({ domain: "game", batchId }).map((j) => j.jobId)
           : [];
       if (ids.length === 0) throw new Error("role_job_wait requires jobId or batchId.");
-      const timeoutMs =
-        typeof args.timeoutMs === "number" ? Math.min(args.timeoutMs, 1_800_000) : 60_000;
-      return { data: { check, ...(await roleJobManager.waitForJobs(ids, timeoutMs)) } };
+      const { effectiveTimeoutMs, timeoutClamped, maxTimeoutMs } = clampRoleJobWaitTimeout(
+        typeof args.timeoutMs === "number" ? args.timeoutMs : undefined,
+        60_000,
+      );
+      const waitResult = await roleJobManager.waitForJobs(ids, effectiveTimeoutMs);
+      return {
+        data: {
+          check,
+          ...waitResult,
+          effectiveTimeoutMs,
+          ...(timeoutClamped ? { timeoutClamped, maxTimeoutMs } : {}),
+          ...(!waitResult.completed ? { suggestedNextPollMs: 5_000 } : {}),
+        },
+      };
     }
     if (check === "role_job_cancel") {
       const jobId = String(args.jobId ?? "");

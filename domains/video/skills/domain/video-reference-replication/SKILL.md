@@ -14,14 +14,14 @@ Use this skill when the user imports a reference video and asks to recreate a si
 
 ## Hard Guardrails
 - **Originality & Rights**: Replicate *structure, pacing, lighting ratios, color polarity, and motion cadence* — never copy copyrighted copy/logos/watermarks/faces verbatim.
-- **Source Immutability**: Keep the imported reference video strictly read-only. Derived audio tracks (`extract_audio`), trimmed pacing clips (`trim_video`), and extracted keyframes live exclusively under `<projectDir>/assets/derived/` or `<projectDir>/references/breakdowns/`.
+- **Source Immutability**: Keep the imported reference video strictly read-only. Derived audio tracks (`asset_manage(action="extract_audio")`), trimmed pacing clips (`asset_manage(action="trim_video")`), and extracted keyframes live exclusively under `<projectDir>/assets/derived/` or `<projectDir>/references/breakdowns/`.
 - **No Contact Sheets as Diffusion Anchors**: Use `contact-sheet.png` ONLY for multimodal visual inspection. Bind isolated per-segment `first` / `mid` / `last` PNGs to diffusion slots.
 - **Honest Machine vs Multimodal Split**: Machine analysis provides duration/fps/cuts (`scdet`), 64x64 color/luma/3x3 composition energy, frame-diff motion energy, BPM/beats/silences, and optional `asr-whisper` captions. **You** (the external multimodal Brain) must inspect `contact-sheet.png` to fill in camera moves, lens/shot scale, typography hierarchy, transition craft, and narrative intent.
 
 ## 4-Stage Closed-Loop Procedure
 
 1. **Analyze Reference Video** (`reference_manage(action="analyze_video")`)
-   - Pass `sourceAssetId` (preferred so audio extraction and `trim_video` reuse the registered project asset) or `sourcePath`.
+   - Pass `sourceAssetId` (preferred so audio extraction and `asset_manage(action="trim_video")` reuse the registered project asset) or `sourcePath`.
    - Inspect the returned inline `contact-sheet.png`, `segments[]`, `globalVisualTokens`, `suggestedThemeOverrides`, `audioSummary` (BPM/`beatFrames`/`dropFrames`/optional ASR), and `unverifiedItems`.
    - If the reference has voiceover and `asr-whisper` is enabled, set `runAsr: true`.
 
@@ -36,9 +36,9 @@ Use this skill when the user imports a reference video and asks to recreate a si
 3. **Build Dual-Track Draft** (`reference_manage(action="build_replication_draft")`)
    - `mode: "code" | "diffusion" | "hybrid"` with `segmentAnnotations`.
    - **Track A (Video-Code)**: Set `snapToBeats: true` when matching music beats. Review `prompts/replication-code-guide.md`, author/refine shots via `shot_code`, then calibrate single frames via `reference_manage(action="compare")`.
-   - **Track B (Video-Diffusion)**: Set `autoSlicePacingVideos: true` to trim per-segment reference MP4 clips into `assets/derived/`. Honor `480p` draft → `media_produce(action="verify_clip")` → `approve_draft` → `1080p` final promotion via `diffusion/jobs.json`. Note Option B (`enabled: false`) providers require explicit user approval before running.
+   - **Track B (Video-Diffusion)**: Set `autoSlicePacingVideos: true` to trim per-segment reference MP4 clips into `assets/derived/`. Honor `480p` draft → `media_produce(action="verify_clip")` → `media_produce(action="approve_draft")` → `1080p` final promotion via `diffusion/jobs.json`. Note Option B (`enabled: false`) providers require explicit user approval before running.
 
 4. **Sequence Fidelity Verification** (`reference_manage(action="compare_video")`)
    - Compare the rendered candidate MP4 against `breakdownId` (or `referencePath`).
    - Inspect the inline `comparison-strip.png` (top row: reference, bottom row: candidate) plus `avgCutErrorMs`, `colorHarmonyScore`, `layoutSimilarity`, `motionCurveCorrelation`, and `pacingMatch`.
-   - Complete final acceptance with `qc_and_report(action="verify_qc")` and `visual_review`.
+   - Complete final acceptance with `qc_and_report(action="verify_qc")` and `qc_and_report(action="visual_review")`.

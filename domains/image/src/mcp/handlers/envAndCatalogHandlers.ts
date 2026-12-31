@@ -1,3 +1,5 @@
+import path from "node:path";
+import { z } from "zod";
 import { DomainPluginRegistryFileSchema } from "../../../../../platform/config/registryCore.js";
 import { saveDomainSliceRegistry } from "../../../../../platform/config/registryKernel.js";
 import {
@@ -8,6 +10,11 @@ import {
 import { RoleModelSwitchRequestSchema } from "../../../../../platform/contracts/index.js";
 import { defaultWorkerCircuitBreaker } from "../../../../../platform/executors/circuitBreaker.js";
 import { defaultToolDriverRegistry } from "../../../../../platform/plugins/toolDriver.js";
+import {
+  listComputeBackends,
+  switchResourceCompute,
+} from "../../../../../platform/resources/computeSession.js";
+import { ComputeMountBindingSchema } from "../../../../../platform/resources/contracts.js";
 import { listRoleModelCatalog, switchRoleModel } from "../../../../../platform/roles/index.js";
 import {
   discoverDomainSkills,
@@ -29,6 +36,8 @@ import { selectImageProvider } from "./generatePipeline.js";
 export function createEnvAndCatalogHandlers(
   ctx: ImageHandlerContext,
 ): Pick<Record<keyof typeof schemas, ImageHandler>, "image_env" | "image_catalog"> {
+  const defaultConfigPath = path.join(ctx.repoRoot, "domains/image/image.plugins.json");
+  const customConfigPath = ctx.configPath === defaultConfigPath ? undefined : ctx.configPath;
   return {
     image_env: async (raw) => {
       const args = schemas.image_env.parse(raw);
@@ -114,6 +123,38 @@ export function createEnvAndCatalogHandlers(
               approvalNote: args.approvalNote,
               reason: args.reason,
               auditDir: ctx.dataRoot,
+            }),
+          };
+        }
+        case "list_compute": {
+          return {
+            data: await listComputeBackends({
+              repoRoot: ctx.repoRoot,
+              ...(customConfigPath ? { configPath: customConfigPath } : {}),
+              resourceId: args.resourceId?.trim(),
+              probeMode: args.probeMode === "live" ? "live" : "fast",
+            }),
+          };
+        }
+        case "switch_compute": {
+          const resourceId = args.resourceId?.trim();
+          const backendId = args.computeTarget?.trim();
+          if (!resourceId || !backendId) {
+            throw new Error("switch_compute requires resourceId and computeTarget.");
+          }
+          const mounts = z
+            .record(z.string(), ComputeMountBindingSchema)
+            .optional()
+            .parse(args.mounts);
+          return {
+            data: await switchResourceCompute({
+              repoRoot: ctx.repoRoot,
+              ...(customConfigPath ? { configPath: customConfigPath } : {}),
+              resourceId,
+              backendId,
+              mounts,
+              note: args.note,
+              probeMode: args.probeMode === "live" ? "live" : "fast",
             }),
           };
         }

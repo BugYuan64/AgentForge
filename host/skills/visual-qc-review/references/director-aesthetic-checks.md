@@ -2,11 +2,11 @@
 
 ## Triage before final render
 
-1. Call `validate_storyboard({ projectId })` or validate a candidate with `validate_storyboard({ storyboard })`. Fix `ok: false` schema issues first.
+1. Call `storyboard_manage(action="validate", projectId=...)` or pass a candidate as `storyboard`. Fix `ok: false` schema issues first.
 2. Review `directorAdvisories` when returned. Use each `code`, `shotIds` and `suggestedFix` to identify a specific still or sequence to inspect. Apply the same review manually on builds that omit the field.
-3. Call `render_storyboard_preview_sheet({ projectId, sampleMode: "mid" })` and open the PNG. Confirm its shot IDs and sample coordinates cover the sequence. Use `"tri"` for opening, middle and end comparisons.
-4. Call `render_shot_still` at full scale for any focal image, darkest subtitle background or effect extreme the sheet shrinks. Use `render_shot_preview` for suspect motion and seams.
-5. After revisions, inspect the affected frames and neighbors before running `render_final`.
+3. Call `render_media(action="preview_sheet", projectId=..., sampleMode="mid")` and open the PNG. Confirm its shot IDs and sample coordinates cover the sequence. Use `"tri"` for opening, middle and end comparisons.
+4. Call `render_media(action="still", shotId=..., scale=1)` for any focal image, darkest subtitle background or effect extreme the sheet shrinks. Use `render_media(action="shot")` for suspect motion and `render_media(action="preview_sheet", sampleMode="seam")` for seams.
+5. After revisions, inspect the affected frames and neighbors before running `render_media(action="final")`.
 
 ### Read storyboard advisories against the cut
 
@@ -46,7 +46,7 @@
 ## Record evidence and verdict
 
 - For each defect, name `shotId`, timestamp or frame, `severity`, `category` and a concrete `suggestedFix`. Include the actual sample that supports it.
-- Run `verify_qc` against the final and inspect the current 3×2 `contact-sheet.png` from `get_keyframes`. A blocking machine defect requires `revise`. Use `unavailable` for a check whose evidence cannot be obtained.
+- Run `qc_and_report(action="verify_qc")` against the final and inspect the current 3×2 `contact-sheet.png` from `qc_and_report(action="keyframes")`. A blocking machine defect requires `revise`. Use `unavailable` for a check whose evidence cannot be obtained.
 - Report what the preview sheet, full-resolution stills, playback and machine QC actually establish. Use playback and audio for temporal and mix judgments.
 
 ### Review record

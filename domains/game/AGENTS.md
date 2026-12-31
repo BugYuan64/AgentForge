@@ -4,10 +4,12 @@ Standalone Godot 4.x / GDScript game development domain with optimistic-locked w
 
 ## Zero-Global-Token Usage
 - **CLI-First (0 persistent MCP tokens)**: `npm run vc:game -- <tool> --json '{...}'` (or `--file args.json`).
-- **Project-Scoped MCP**: Open `domains/game/` (uses `.mcp.json`, 10 tools) or invoke via the thin 4-tool Gateway (`domain_call("game", ...)`).
+- **Project-Scoped MCP**: Open `domains/game/` (uses `.mcp.json`, 10 tools and 4 resources) or invoke via the thin 4-tool Gateway (`domain_call("game", ...)`).
 - **Single-Source Registry**: `godot` and `godot-export-templates` are governed through the v5 registry (`resources/registry/agentforge.resources.json`), with machine-specific settings in the gitignored `resources/registry/agentforge.resources.local.json` under Option B approval lock. Direct MCP calls enforce `ResourceDisabledError` when the v5 registry resource `godot` has `enabled === false` (legacy slice `gameTools.godot.enabled === false`).
 - **Dynamic Worker Role Instances**: Registers `game_world_architect` (Stage-1 single-instance foundation: `project.godot`, InputMap, physics/audio buses, autoloads), `game_script_coder` (`game-gdscript-logic` + `game-godot-4`), and `game_scene_coder` (`game-scene-shader` + `game-godot-4`) dynamically with `defaultWorkerRoleSlotRegistry` via `registerGameRoleProfiles()` & `registerGameDomainExtensions()`.
 - **Built-in Style-Neutral Preset Library (`builtin-game-presets`)**: 17 MIT-licensed Godot 4.x presets under `domains/game/presets/{rigs,systems,ui,shaders,test-harnesses}/` with verified SHA-256 `catalog.json` manifests, exposed via `game_skills(action="list_presets"|"read_preset")` and `videocreator://game-presets`, and auto-staged as `catalog-inventory.json` for Director and Workers.
+
+The v5 registry indexes all 17 Game skills (9 in `skills/domain/` and 8 in `skills/styles/`).
 
 ## Workflow
 0. **User Working Directory (`projectDir`) — Mandatory**: Always pass the user's absolute project working directory as `projectDir` (or CLI `--project-dir <user-dir>`) on `godot_scaffold` (and `handoff_bundle(action="export")`). Subsequent `godot_author` / `godot_import_asset` / `godot_verify` / `godot_export` calls automatically reuse the registered `projectDir`. Never write Godot projects inside the platform repository.

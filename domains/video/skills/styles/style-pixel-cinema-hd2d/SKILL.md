@@ -7,12 +7,14 @@ domains: [video, media]
 kind: style
 targetRoles: [director, worker, visual_reviewer]
 loadPolicy: on_demand
-styleKeywords: ["pixel", "pixel art", "hd-2d", "hd2d", "8-bit", "16-bit", "retro pixel", "像素", "像素风", "像素电影", "像素MV", "像素艺术"]
+styleKeywords: ["pixel cinema", "pixel art", "pixel-art video", "hd-2d", "hd2d", "8-bit pixel art", "16-bit pixel art", "retro pixel animation", "像素风", "像素电影", "像素MV", "像素艺术", "像素动画", "像素画风"]
 ---
 
 # Pixel Cinema HD-2D · 像素电影工艺
 
 Build authentic HD-2D pixel cinema directly in Remotion procedural Canvas 2D (`shots/_shared/<world>.tsx` + per-shot `shots/<id>.tsx`) with **zero** blurry upscaling and **zero** static 2.5D slideshows.
+
+Read [HD-2D sprite depth and lighting](references/hd2d-sprite-depth-and-lighting.md) via `media_catalog(action="read_skill", skillId="style-pixel-cinema-hd2d", subPath="references/hd2d-sprite-depth-and-lighting.md")` for parallax staging, sprite contacts, and low-resolution light passes.
 
 ## 1. Integer Pixel Grid & Sharp Blit Discipline
 

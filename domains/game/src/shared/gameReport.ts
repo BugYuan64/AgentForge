@@ -19,6 +19,7 @@ import {
 } from "../../../../platform/core/paths.js";
 import { defaultBrainGatePort } from "../../../../platform/roles/index.js";
 import { computeGameWorkspaceContentHash, GameJobLedger } from "./gameJobLedger.js";
+import { GAME_QC_LATEST_REL, showGameQc } from "./gameQc.js";
 
 export const GameReportArtifactRefSchema = z.object({
   key: z.string().min(1),
@@ -295,7 +296,17 @@ export function buildGameReport(input: {
     path.join(projectRoot, "prompts", "game-design-manifest.json"),
   );
   const hasJobLedger = collectIfFile(artifacts, "jobs.json", ledger.ledgerPath);
-  collectIfFile(artifacts, "qc/latest.json", path.join(stateDir, "qc", "latest.json"));
+  const qcPath = path.join(stateDir, GAME_QC_LATEST_REL);
+  collectIfFile(artifacts, GAME_QC_LATEST_REL, qcPath);
+  const qcResult = (() => {
+    try {
+      return fs.statSync(qcPath, { throwIfNoEntry: false })?.isFile()
+        ? showGameQc(projectRoot, stateDir)
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
   const hasReceipt = collectIfFile(artifacts, "latest-verified-slice.json", ledger.receiptPath);
 
   const receipt = hasReceipt ? ledger.readSliceReceipt() : undefined;
@@ -396,7 +407,13 @@ export function buildGameReport(input: {
       : undefined;
 
   let deliveryGateStatus: GameReportPackage["deliveryGateStatus"] = "pending_visual_review";
-  if (recordedState === "failed") {
+  if (qcResult?.effectiveState === "stale") {
+    deliveryGateStatus = "stale";
+    warnings.push("The latest game QC belongs to a previous workspace state. Rerun game_qc.");
+  } else if (qcResult?.effectiveState === "failed") {
+    deliveryGateStatus = "tech_qc_failed";
+    warnings.push("The latest game QC failed. Resolve the blocking checks and rerun game_qc.");
+  } else if (recordedState === "failed") {
     deliveryGateStatus = "tech_qc_failed";
   } else if (latestCurrentReview && latestCurrentReview.verdict !== "needs_brain_visual_review") {
     if (
@@ -405,7 +422,11 @@ export function buildGameReport(input: {
       gameScorecard?.passedFloor === false
     ) {
       deliveryGateStatus = "visual_review_failed";
-    } else if (recordedState === "passed") {
+    } else if (
+      recordedState === "passed" &&
+      latestCurrentReview.verdict === "approve" &&
+      gameScorecard?.passedFloor === true
+    ) {
       deliveryGateStatus = "delivery_approved";
     }
   }

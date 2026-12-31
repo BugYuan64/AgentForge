@@ -19,6 +19,8 @@ const execFileAsync = promisify(execFile);
 const CHROMIUM_ARTIFACT_EXTENSIONS = new Set([".png", ".jpg", ".webp", ".webm", ".mp4"]);
 
 export interface ChromiumCompatProfile {
+  transport: "local_binary";
+  capabilities: string[];
   headlessArgs: string[];
   webglArgs: string[];
 }
@@ -46,6 +48,8 @@ export function getChromiumLaunchFlags(options?: {
 
 function buildChromiumCompatProfile(): ChromiumCompatProfile {
   return {
+    transport: "local_binary",
+    capabilities: ["headless_render", "webgl", "screenshot"],
     headlessArgs: getChromiumLaunchFlags(),
     webglArgs: getChromiumLaunchFlags({ softwareWebgl: true }),
   };
@@ -70,7 +74,7 @@ export const chromiumToolDriver: ToolDriverPlugin<ChromiumCompatProfile> = {
   id: "chromium",
   pool: "browserCapture",
   licenseBoundary: "standard",
-  workerSkillRefs: [{ skillId: "precision-html-typography" }, { skillId: "web-ui-capture-demo" }],
+  workerSkillRefs: [{ skillId: "visual-series-designer" }, { skillId: "ui-demo" }],
 
   probe(slot): ToolProbeReport<ChromiumCompatProfile> {
     let resolvedPath: string | undefined;

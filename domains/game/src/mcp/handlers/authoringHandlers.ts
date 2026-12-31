@@ -1,15 +1,26 @@
 import path from "node:path";
 import { z } from "zod";
-import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
+import {
+  type HandoffCheckReceipt,
+  HandoffCheckReceiptSchema,
+} from "../../../../../platform/contracts/handoff.js";
+import {
+  EntityIdSchema,
+  PlatformGameScorecardSchema,
+  WorkerAllocationSlotSchema,
+} from "../../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
 import { defaultBrainGatePort } from "../../../../../platform/roles/index.js";
-import type { GodotProjectPatch } from "../../gameWorkspace.js";
+import { type GodotProjectPatch, resolveGameWorkspace } from "../../gameWorkspace.js";
+import { computeGameWorkspaceContentHash } from "../../shared/gameJobLedger.js";
+import { showGameQc } from "../../shared/gameQc.js";
 import {
   authorGameWorkspace,
   importGameAssets,
   readGameDesignManifest,
+  readGameVisualReviews,
   recordGameRoleProvenance,
   resolveReadyGameRoleExecutors,
   scaffoldGameProject,
@@ -25,6 +36,69 @@ import {
   type GameHandlerFn,
   makeProjectRecord,
 } from "./context.js";
+
+const FOUNDATION_PATCH_KEYS = [
+  "mainScene",
+  "autoloads",
+  "inputActions",
+  "dimension",
+  "viewportSize",
+  "renderingMethod",
+  "audioBuses",
+  "physicsLayers",
+] as const;
+
+function readGameHandoffChecks(projectRoot: string): HandoffCheckReceipt[] {
+  const checks: HandoffCheckReceipt[] = [];
+  let qc: ReturnType<typeof showGameQc>;
+  try {
+    qc = showGameQc(projectRoot);
+  } catch {
+    // A malformed or unreadable optional receipt cannot certify the asset.
+  }
+  if (qc) {
+    checks.push({
+      checkerId: "game.game_qc",
+      verdict: qc.effectiveState === "stale" ? "unavailable" : qc.effectiveState,
+      summary:
+        qc.effectiveState === "stale"
+          ? "Game QC belongs to a previous workspace state."
+          : `Game QC ${qc.effectiveState} (${qc.checks.length} checks).`,
+      checkedAt: qc.createdAt,
+      metrics: { qcId: qc.qcId, effectiveState: qc.effectiveState, contentHash: qc.contentHash },
+    });
+  }
+  const review = readGameVisualReviews(projectRoot).at(-1);
+  if (review && typeof review.reviewId === "string") {
+    const scorecard = PlatformGameScorecardSchema.safeParse(review.gameScorecard).data;
+    const stale =
+      typeof review.contentHash === "string" &&
+      review.contentHash.toLowerCase() !== computeGameWorkspaceContentHash(projectRoot);
+    const passed =
+      review.verdict === "approve" &&
+      review.blockingCount === 0 &&
+      scorecard !== undefined &&
+      Object.values(scorecard).every((score) => score >= 6);
+    let verdict: HandoffCheckReceipt["verdict"] = passed ? "passed" : "failed";
+    if (stale || review.verdict === "needs_brain_visual_review") verdict = "unavailable";
+    checks.push({
+      checkerId: "game.visual_review",
+      verdict,
+      summary: stale
+        ? "Visual review belongs to a previous workspace state."
+        : (typeof review.summary === "string" && review.summary.slice(0, 600)) ||
+          `Visual review ${verdict}.`,
+      checkedAt: typeof review.createdAt === "string" ? review.createdAt : undefined,
+      metrics: {
+        reviewId: review.reviewId,
+        recordedVerdict: review.verdict,
+        ...(scorecard ? { gameScorecard: scorecard } : {}),
+        ...(review.contentHash ? { contentHash: review.contentHash } : {}),
+      },
+    });
+  }
+  return checks;
+}
 
 export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string, GameHandlerFn> {
   const {
@@ -49,13 +123,17 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
     const project = makeProjectRecord(projectId);
     const action = typeof args.action === "string" ? args.action : "patch";
     if (action === "author_batch") {
+      const rawTasks = Array.isArray(args.workerTasks) ? args.workerTasks : [];
+      if (rawTasks.length === 0) {
+        throw new Error("godot_author(action='author_batch') requires non-empty 'workerTasks'.");
+      }
+      const requestedRole = GameWorkerRoleSchema.optional().parse(args.role);
+      const taskSchema = requestedRole
+        ? GameWorkerTaskSpecSchema.extend({ role: GameWorkerRoleSchema.default(requestedRole) })
+        : GameWorkerTaskSpecSchema;
+      const parsedTasks = rawTasks.map((entry) => taskSchema.parse(entry));
+      const role = requestedRole ?? parsedTasks[0]!.role;
       const runBatch = async (hooks?: AsyncGameRoleJobHooks) => {
-        const rawTasks = Array.isArray(args.workerTasks) ? args.workerTasks : [];
-        if (rawTasks.length === 0) {
-          throw new Error("godot_author(action='author_batch') requires non-empty 'workerTasks'.");
-        }
-        const parsedTasks = rawTasks.map((entry) => GameWorkerTaskSpecSchema.parse(entry));
-        const role = args.role ? GameWorkerRoleSchema.parse(args.role) : parsedTasks[0]!.role;
         const manifest = readGameDesignManifest(root);
         const manifestSummary = manifest
           ? JSON.stringify({
@@ -137,13 +215,7 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
         return batch;
       };
       if (args.async === true && args.dryRun !== true) {
-        return enqueueAsyncGameRoleJob(
-          typeof args.role === "string" ? args.role : "game_script_coder",
-          projectId,
-          undefined,
-          runBatch,
-          root,
-        );
+        return enqueueAsyncGameRoleJob(role, projectId, undefined, runBatch, root);
       }
       return { data: await runBatch() };
     }
@@ -152,14 +224,7 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
     }
     const patchPayload: Record<string, unknown> = {};
     for (const key of [
-      "mainScene",
-      "autoloads",
-      "inputActions",
-      "dimension",
-      "viewportSize",
-      "renderingMethod",
-      "audioBuses",
-      "physicsLayers",
+      ...FOUNDATION_PATCH_KEYS,
       "exportPresets",
       "registerAssets",
       "registerScenes",
@@ -182,17 +247,27 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
       payload: patchPayload,
       bypassDisabledCheck: bypassOpt(),
     });
-    const { writeFiles, registerScenes, registerScripts } = patchPayload as GodotProjectPatch;
-    const authoredPaths = [
-      ...(writeFiles ?? []).map((file) => file.relativePath),
-      ...(registerScenes ?? []),
-      ...(registerScripts ?? []),
-    ];
-    const roleInstance =
+    const { writeFiles, registerScenes, registerScripts, deleteFiles } =
+      patchPayload as GodotProjectPatch;
+    const writtenPaths = (writeFiles ?? []).map((file) => file.relativePath);
+    const authoredPaths = [...writtenPaths, ...(registerScenes ?? []), ...(registerScripts ?? [])];
+    const hasFoundationChanges =
+      FOUNDATION_PATCH_KEYS.some((key) => Object.hasOwn(patchPayload, key)) ||
+      writtenPaths.some(
+        (file) => path.posix.normalize(file.replaceAll("\\", "/")) === "project.godot",
+      );
+    const hasGameplayChanges = [...authoredPaths, ...(deleteFiles ?? [])].some((file) =>
+      /\.(gd|tscn|tres|gdshader)$/i.test(file),
+    );
+    let roleInstance: z.infer<typeof GameWorkerRoleSchema> = "game_script_coder";
+    if (hasFoundationChanges && !hasGameplayChanges) {
+      roleInstance = "game_world_architect";
+    } else if (
       authoredPaths.length > 0 &&
       authoredPaths.every((file) => /\.(tscn|tres|gdshader)$/i.test(file))
-        ? "game_scene_coder"
-        : "game_script_coder";
+    ) {
+      roleInstance = "game_scene_coder";
+    }
     const workerState = resolveReadyGameRoleExecutors(
       repoRoot,
       roleInstance,
@@ -326,16 +401,26 @@ export function createAuthoringHandlers(ctx: GameHandlerContext): Record<string,
         const sourcePath = path.resolve(String(args.sourcePath ?? ""));
         const exportProjectId =
           typeof args.projectId === "string" && args.projectId.trim() ? args.projectId.trim() : "";
+        const output = resolveDomainOutputRoot({
+          dataRoot,
+          repoRoot,
+          toolName: "handoff_bundle(export)",
+          projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+          outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
+          registeredProjectDir: exportProjectId ? projectRoots.get(exportProjectId) : undefined,
+          subDir: "handoffs",
+        });
+        let checks: HandoffCheckReceipt[] | undefined;
+        if (args.checks !== undefined) {
+          checks = z.array(HandoffCheckReceiptSchema).max(32).parse(args.checks);
+        } else if (output.projectDir) {
+          checks = readGameHandoffChecks(output.projectDir);
+        } else if (EntityIdSchema.safeParse(exportProjectId).success) {
+          checks = readGameHandoffChecks(resolveGameWorkspace(dataRoot, exportProjectId, "main"));
+        }
         const exported = exportHandoffBundle({
-          outputDir: resolveDomainOutputRoot({
-            dataRoot,
-            repoRoot,
-            toolName: "handoff_bundle(export)",
-            projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
-            outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
-            registeredProjectDir: exportProjectId ? projectRoots.get(exportProjectId) : undefined,
-            subDir: "handoffs",
-          }).rootDir,
+          outputDir: output.rootDir,
+          checks,
           bundleId: typeof args.bundleId === "string" ? args.bundleId : undefined,
           title: typeof args.title === "string" ? args.title : "Game Asset Handoff",
           producer: {

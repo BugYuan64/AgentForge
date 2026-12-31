@@ -1,6 +1,6 @@
 # Impact Macro and Visual Skin Catalog
 
-Specify impact intensity independently of visual treatment. Use an impact macro when it fits the beat, and derive the visual treatment from the user's prompt. The optional example data lives in `examples/style-packs/cinematic-motion/impact-macros.json`. Load this reference with `read_skill({ skillId: "cinematic-action-prompt", relativePath: "references/impact-and-skin-catalog.md" })`.
+Specify impact intensity independently of visual treatment. Use an impact macro when it fits the beat, and derive the visual treatment from the user's prompt. The optional example data lives in `examples/style-packs/cinematic-motion/impact-macros.json`. Load this reference with `media_catalog({ action: "read_skill", skillId: "cinematic-action-prompt", relativePath: "references/impact-and-skin-catalog.md" })`.
 
 ## Axis A — six impact macros
 

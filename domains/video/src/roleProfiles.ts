@@ -566,12 +566,28 @@ export const VIDEO_REVIEW_ROLE_INSTANCES = [
   "video_keyframe_critic",
 ] as const;
 
+function isMicroCriticInstance(value?: string): boolean {
+  return value === "video_clip_critic" || value === "video_keyframe_critic";
+}
+
+function requestedVisualApproval(verdict: unknown): boolean {
+  return typeof verdict === "string" && /^approve(?:d)?$/i.test(verdict.trim());
+}
+
+export const VIDEO_APPROVAL_SCORECARD_REQUIREMENT =
+  "verdict 'approve' requires aestheticScorecard with all 7 numeric axes (0..10), including narrativeArc.";
+const VIDEO_SCORECARD_REPAIR_HINT =
+  "Provide all 7 numeric axes (0..10) in aestheticScorecard including narrativeArc.";
+
 export const mediaReviewProfile: DomainReviewProfile = {
   domain: "video",
   resolveRoleInstance(evidence, ctx) {
     if (ctx?.roleInstance) return ctx.roleInstance;
-    if (ctx?.taskMode === "clip_critic") return "video_clip_critic";
-    if (ctx?.taskMode === "keyframe_critic") return "video_keyframe_critic";
+    if (ctx?.taskMode === "clip_critic" || evidence.reviewScope === "clip")
+      return "video_clip_critic";
+    if (ctx?.taskMode === "keyframe_critic" || evidence.reviewScope === "keyframe") {
+      return "video_keyframe_critic";
+    }
     if (evidence.referenceImagePaths?.length || ctx?.brief?.toLowerCase().includes("diffusion")) {
       return "video_diffusion_critic";
     }
@@ -583,11 +599,18 @@ export const mediaReviewProfile: DomainReviewProfile = {
     'For videos over 15s without an explicit `singleViewStyle` request, audit `continuity-sheet.png` and `drop-climax-strip.png` for genuine shot-scale variety with CU/ECU detail inserts, shifts in perspective including non-eye-level angles, and intercutting among distinct scenes. Score both `compositionDepth` and `motionBeatEnergy` below 6 and return `verdict: "revise"` if the video stays at one camera angle and distance.',
     "For `code_motion`, require active, multi-phase procedural motion, typography/geometry/shader/3D choreography, and pacing contrast. Return `revise` for any static-image or 2.5D parallax slideshow.",
     "For `diffusion_cinema`, reward intentional `minimalMotionActing` when lighting and micro-expressions carry the performance through a hold. Treat AI morphing, cropped heads, floating props, abrupt style breaks, and spatial teleportation as blocking issues and return `revise`.",
-    'Give each of the 7 `aestheticScorecard` axes a score from 0 to 10. Include `openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, and `narrativeArc` (story coherence, emotional escalation, motif evolution, and bookend callback). NEVER return `verdict: "approve"` if any axis is below 6/10.',
+    'For full-project reviews, give each of the 7 `aestheticScorecard` axes a score from 0 to 10. Include `openingHook`, `compositionDepth`, `identityCohesion`, `motionBeatEnergy`, `typographyIntegration`, `lightingFinish`, and `narrativeArc` (story coherence, emotional escalation, motif evolution, and bookend callback). NEVER return `verdict: "approve"` if any axis is below 6/10.',
     "For the `video_clip_critic` instance, apply only this rubric. Inspect the single-clip verify strip for floating or disconnected objects, headgear and armor drift against `entityTruths`, unintended jump cuts, and blur or wipes that obscure continuity. Cite affected frames or time ranges.",
     "For the `video_keyframe_critic` instance, apply only this rubric. Inspect pre-video anchor frames for the required motif prop, opening extreme close-up (ECU) framing, helmet and costume consistency with the identity lock, and zero visible text or borders. Identify the affected anchor for each defect.",
   ],
-  normalizeRawOutput(body) {
+  normalizeRawOutput(body, evidence) {
+    if (
+      evidence.reviewScope !== "clip" &&
+      evidence.reviewScope !== "keyframe" &&
+      requestedVisualApproval(body.verdict)
+    ) {
+      return body;
+    }
     const scorecard = asRecord(body.aestheticScorecard);
     if (!scorecard) return body;
 
@@ -604,13 +627,26 @@ export const mediaReviewProfile: DomainReviewProfile = {
     );
     return { ...body, aestheticScorecard: normalizedScorecard };
   },
-  validateReport({ report, rawBody }) {
-    if (!Object.hasOwn(rawBody, "aestheticScorecard")) {
+  validateReport({ report, rawBody, roleInstance }) {
+    // The dispatcher can downgrade the parsed verdict before validating the raw output.
+    const requiresScorecard =
+      !isMicroCriticInstance(roleInstance) &&
+      (report.verdict === "approve" || requestedVisualApproval(rawBody.verdict));
+    const parsed = Object.hasOwn(rawBody, "aestheticScorecard")
+      ? PlatformAestheticScorecardSchema.safeParse(rawBody.aestheticScorecard)
+      : undefined;
+
+    if (requiresScorecard && (!parsed?.success || typeof parsed.data.narrativeArc !== "number")) {
+      return {
+        ok: false,
+        blockingIssues: [VIDEO_APPROVAL_SCORECARD_REQUIREMENT],
+        repairPromptHint: VIDEO_SCORECARD_REPAIR_HINT,
+      };
+    }
+    if (!parsed) {
       return { ok: true, artifact: report, blockingIssues: [] };
     }
 
-    const scorecard = rawBody.aestheticScorecard;
-    const parsed = PlatformAestheticScorecardSchema.safeParse(scorecard);
     if (
       parsed.success &&
       (!Object.hasOwn(parsed.data, "narrativeArc") || typeof parsed.data.narrativeArc === "number")
@@ -622,16 +658,17 @@ export const mediaReviewProfile: DomainReviewProfile = {
       blockingIssues: [
         "aestheticScorecard must contain all six visual axes with numeric scores from 0 to 10, and a numeric narrativeArc score when provided.",
       ],
-      repairPromptHint:
-        "Provide all 7 numeric axes (0..10) in aestheticScorecard including narrativeArc.",
+      repairPromptHint: VIDEO_SCORECARD_REPAIR_HINT,
     };
   },
   evaluateDomainVerdict(report, evidence) {
-    if (report.verdict !== "approve" || !report.aestheticScorecard) {
-      return report;
-    }
+    if (report.verdict !== "approve") return report;
+
+    const isMicroCritic = evidence.reviewScope === "clip" || evidence.reviewScope === "keyframe";
+    const missingApprovalAxes =
+      !isMicroCritic && typeof report.aestheticScorecard?.narrativeArc !== "number";
     const failingAxes = findFailingAestheticAxes(report.aestheticScorecard);
-    if (failingAxes.length === 0) return report;
+    if (!missingApprovalAxes && failingAxes.length === 0) return report;
 
     const scores = failingAxes.map(([axis, score]) => `${axis} (${score})`).join(", ");
     return {
@@ -644,8 +681,12 @@ export const mediaReviewProfile: DomainReviewProfile = {
           targetId: evidence.projectId,
           severity: "blocking",
           category: "style_fidelity",
-          message: `Aesthetic scores below 6/10 include ${scores}.`,
-          suggestedFix: "Revise the visuals on each listed axis and submit updated review sheets.",
+          message: missingApprovalAxes
+            ? VIDEO_APPROVAL_SCORECARD_REQUIREMENT
+            : `Aesthetic scores below 6/10 include ${scores}.`,
+          suggestedFix: missingApprovalAxes
+            ? VIDEO_SCORECARD_REPAIR_HINT
+            : "Revise the visuals on each listed axis and submit updated review sheets.",
         },
       ],
     };

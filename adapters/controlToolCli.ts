@@ -32,7 +32,7 @@ async function main() {
     tools: ctx.toolSpecs,
     close: () => ctx.server.close(),
   });
-  process.exit(code);
+  process.exitCode = code;
 }
 
 main().catch((error) => {
@@ -43,5 +43,5 @@ main().catch((error) => {
       error: error instanceof Error ? error.message : String(error),
     })}\n`,
   );
-  process.exit(1);
+  process.exitCode = 1;
 });

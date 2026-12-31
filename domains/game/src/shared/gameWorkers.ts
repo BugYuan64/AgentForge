@@ -19,6 +19,7 @@ import { type GodotProbeOptions, probeGodotEnvironment } from "../gameAdapter.js
 import { buildGameCatalogInventory } from "../gamePresets.js";
 import { runGameHeadlessCheck } from "./gameService.js";
 import { extractFencedGameCode, validateGamePatchFiles } from "./gdscriptSandbox.js";
+import { formatGameWorkerGuidance, loadCompiledGameSpec } from "./promptBridge.js";
 
 export const GameWorkerRoleSchema = z.enum([
   "game_world_architect",
@@ -93,6 +94,7 @@ export interface GameWorkerBatchResult {
 const SMOKE_SKIP_DIRS = new Set([".godot", ".vc-game", "exports", "reports", "node_modules"]);
 const SMOKE_MAX_BINARY_BYTES = 10 * 1024 * 1024;
 const ALLOWED_DELIVERABLE_EXTS = new Set([".gd", ".tscn", ".tres", ".gdshader"]);
+const GAME_WORKER_GUIDANCE_FILE = "game-worker-guidance.md";
 const SHARED_CONTEXT_MAX_FILES = 12;
 const SHARED_CONTEXT_MAX_BYTES = 64 * 1024;
 
@@ -105,14 +107,18 @@ function normalizeResTarget(projectRoot: string, rawPath: string): string {
 function validateAndNormalizeTargets(
   projectRoot: string,
   tasks: readonly GameWorkerTaskSpec[],
+  defaultRole?: GameWorkerRole,
 ): Array<{
   task: GameWorkerTaskSpec;
   normalizedPath: string;
   normalizedPaths: string[];
 }> {
+  const schema = defaultRole
+    ? GameWorkerTaskSpecSchema.extend({ role: GameWorkerRoleSchema.default(defaultRole) })
+    : GameWorkerTaskSpecSchema;
   const seen = new Set<string>();
   return tasks.map((rawTask) => {
-    const task = GameWorkerTaskSpecSchema.parse(rawTask);
+    const task = schema.parse(rawTask);
     const normalizedPath = normalizeResTarget(projectRoot, task.targetPath);
     const extras = (task.targetPaths ?? []).map((p) => normalizeResTarget(projectRoot, p));
     const normalizedPaths = [...new Set([normalizedPath, ...extras])];
@@ -184,6 +190,7 @@ function buildTaskBrief(input: {
   task: GameWorkerTaskSpec;
   normalizedPaths: string[];
   manifestSummary?: string;
+  hasCompiledGuidance: boolean;
 }): string {
   const outputLines = input.normalizedPaths.map(
     (p) => `- \`output/${path.posix.basename(p)}\` -> \`res://${p}\``,
@@ -203,6 +210,9 @@ function buildTaskBrief(input: {
   ];
   if (input.manifestSummary?.trim()) {
     lines.push("", "## Game Design Manifest Summary", input.manifestSummary.trim());
+  }
+  if (input.hasCompiledGuidance) {
+    lines.push("", "Follow the compiled game guidance in `context/game-worker-guidance.md`.");
   }
   const ctxKeys = Object.keys(input.task.contextFiles);
   if (ctxKeys.length > 0) {
@@ -254,9 +264,50 @@ function stageLightweightWorkspaceOverlay(
   }
 }
 
+function isGameWorkerDeliverable(role: GameWorkerRole, relativePath: string): boolean {
+  return (
+    ALLOWED_DELIVERABLE_EXTS.has(path.posix.extname(relativePath).toLowerCase()) ||
+    (role === "game_world_architect" && relativePath === "project.godot")
+  );
+}
+
+function isSaneGodotProjectConfig(content: string): boolean {
+  let hasConfigVersion = false;
+  let inSection = false;
+  const pendingClosers: string[] = [];
+  const closingDelimiter: Record<string, string> = { "[": "]", "{": "}", "(": ")" };
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(";")) continue;
+    let value = line;
+    if (pendingClosers.length === 0) {
+      if (/^\[[^[\]\r\n]+\]\s*(?:;.*)?$/.test(line)) {
+        inSection = true;
+        continue;
+      }
+      const assignment = /^("(?:[^"\\]|\\.)*"|[\w./ -]+?)\s*=\s*([^;\s].*)$/.exec(line);
+      if (!assignment) return false;
+      const [, key, setting] = assignment;
+      if (!inSection && key === "config_version") {
+        if (hasConfigVersion || !/^5\s*(?:;.*)?$/.test(setting!)) return false;
+        hasConfigVersion = true;
+      }
+      value = setting!;
+    }
+    for (const [token] of value.matchAll(/"(?:[^"\\]|\\.)*"|;.*$|[[\]{}()"]/g)) {
+      if (token === '"') return false;
+      const closer = closingDelimiter[token];
+      if (closer) pendingClosers.push(closer);
+      else if (/^[\]})]$/.test(token) && pendingClosers.pop() !== token) return false;
+    }
+  }
+  return hasConfigVersion && pendingClosers.length === 0;
+}
+
 function collectOutputDeliverables(
   projectRoot: string,
   outputDir: string,
+  role: GameWorkerRole,
   normalizedPaths: string[],
   rawText: string | undefined,
 ): Array<{ relativePath: string; content: string; encoding: "utf8" }> {
@@ -282,19 +333,16 @@ function collectOutputDeliverables(
         if (!entry.isFile()) continue;
         const stat = fs.lstatSync(full, { throwIfNoEntry: false });
         if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) continue;
-        const ext = path.extname(entry.name).toLowerCase();
-        if (!ALLOWED_DELIVERABLE_EXTS.has(ext)) continue;
         const relOut = path.relative(outputDir, full).split(path.sep).join("/");
+        if (!isGameWorkerDeliverable(role, relOut)) continue;
         const mappedRel =
-          targetByBase.get(entry.name.toLowerCase()) ??
-          normalizeResTarget(
-            projectRoot,
-            relOut.includes("/")
-              ? relOut
-              : primaryDir === "."
-                ? entry.name
-                : `${primaryDir}/${entry.name}`,
-          );
+          relOut === "project.godot"
+            ? relOut
+            : (targetByBase.get(entry.name.toLowerCase()) ??
+              normalizeResTarget(
+                projectRoot,
+                relOut.includes("/") || primaryDir === "." ? relOut : `${primaryDir}/${relOut}`,
+              ));
         const key = mappedRel.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
@@ -311,7 +359,7 @@ function collectOutputDeliverables(
   if (deliverables.length === 0 && typeof rawText === "string" && rawText.trim()) {
     const primary = normalizedPaths[0]!;
     const extracted = extractFencedGameCode(rawText, primary);
-    if (extracted.trim()) {
+    if (isGameWorkerDeliverable(role, primary) && extracted.trim()) {
       deliverables.push({
         relativePath: primary,
         content: extracted,
@@ -354,11 +402,14 @@ export async function dispatchGameWorkerBatch(input: {
   onSpawn?: (pid: number | undefined) => void;
   onActivity?: () => void;
 }): Promise<GameWorkerBatchResult> {
-  const role: GameWorkerRole = input.role ?? "game_script_coder";
-  const normalizedTasks = validateAndNormalizeTargets(input.projectRoot, input.tasks);
+  const normalizedTasks = validateAndNormalizeTargets(input.projectRoot, input.tasks, input.role);
+  const role = input.role ?? normalizedTasks[0]?.task.role ?? "game_script_coder";
   const workerPort = input.registry
     ? new DefaultWorkerPoolRolePort({ executorRegistry: input.registry })
     : defaultWorkerPoolRolePort;
+  const compiledSpec = loadCompiledGameSpec(input.projectRoot);
+  const guidance =
+    compiledSpec.status === "ok" ? formatGameWorkerGuidance(compiledSpec) : undefined;
 
   const batchTasks: WorkerBatchTaskInput[] = normalizedTasks.map(
     ({ task, normalizedPath, normalizedPaths }) => {
@@ -366,6 +417,10 @@ export async function dispatchGameWorkerBatch(input: {
       const mergedAttachments = [
         ...new Set([...(input.attachments ?? []), ...(task.attachments ?? [])]),
       ];
+      const contextFiles = buildGameWorkerContextFiles(input.projectRoot, task, input.repoRoot);
+      if (guidance !== undefined) {
+        contextFiles[GAME_WORKER_GUIDANCE_FILE] = { kind: "inline", content: guidance };
+      }
       return {
         id: task.id,
         roleInstance: task.role,
@@ -379,8 +434,9 @@ export async function dispatchGameWorkerBatch(input: {
           task,
           normalizedPaths,
           manifestSummary: input.manifestSummary,
+          hasCompiledGuidance: guidance !== undefined,
         }),
-        contextFiles: buildGameWorkerContextFiles(input.projectRoot, task, input.repoRoot),
+        contextFiles,
         ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
         ...((task.resumeFromWorkDir ?? input.resumeFromWorkDir)
           ? { resumeFromWorkDir: task.resumeFromWorkDir ?? input.resumeFromWorkDir }
@@ -439,6 +495,7 @@ export async function dispatchGameWorkerBatch(input: {
         const deliverables = collectOutputDeliverables(
           input.projectRoot,
           outputDir,
+          taskRole,
           normalizedPaths,
           rawText,
         );
@@ -447,6 +504,16 @@ export async function dispatchGameWorkerBatch(input: {
             ok: false,
             blockingIssues: ["Worker produced no output file or text."],
             repairPromptHint: `Write valid Godot 4.x content directly to output/${outputName}.`,
+          };
+        }
+        const projectConfig = deliverables.find((file) => file.relativePath === "project.godot");
+        if (projectConfig && !isSaneGodotProjectConfig(projectConfig.content)) {
+          return {
+            ok: false,
+            blockingIssues: [
+              "project.godot must contain config_version=5 in its preamble and valid Godot INI sections and assignments.",
+            ],
+            repairPromptHint: "Rewrite output/project.godot as a valid Godot 4 project config.",
           };
         }
         const validation = validateGamePatchFiles(deliverables);
@@ -573,11 +640,15 @@ export async function dispatchGameWorkerBatch(input: {
         const candidates = collectOutputDeliverables(
           input.projectRoot,
           path.join(item.workerDir, "output"),
+          meta.task.role,
           meta.normalizedPaths,
           undefined,
         );
         const safeRecovered = candidates.filter(
-          (candidate) => validateGamePatchFiles([candidate]).ok,
+          (candidate) =>
+            (candidate.relativePath !== "project.godot" ||
+              isSaneGodotProjectConfig(candidate.content)) &&
+            validateGamePatchFiles([candidate]).ok,
         );
         if (safeRecovered.length > 0) {
           recoveredFiles = safeRecovered.map((f) => f.relativePath);

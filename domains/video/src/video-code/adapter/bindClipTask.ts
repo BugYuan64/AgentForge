@@ -1,14 +1,13 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { resolveRuntimeToolCommand } from "../../../../../platform/config/index.js";
 import {
   type AdapterTaskContext,
   DiffusionStageSchema,
   VideoResolutionSchema,
 } from "../../../../../platform/contracts/index.js";
 import { atomicWritePlatformFile, copyFileSafeCow } from "../../../../../platform/core/paths.js";
+import { runFfmpegSync } from "../../../../../platform/drivers/ffmpegDriver.js";
 import {
   type Shot,
   TemplateShotSchema,
@@ -103,7 +102,6 @@ export async function executeBindClip(ctx: VideoAdapterContext, context: Adapter
   if (params.normalizeStream && probed) {
     const normalizedPath = path.join(context.workDir, `normalized-${input.sha256.slice(0, 8)}.mp4`);
     fs.mkdirSync(context.workDir, { recursive: true });
-    const ffmpeg = resolveRuntimeToolCommand("ffmpeg", "ffmpeg");
     let audioArgs = probed.hasAudio ? ["-c:a", "copy"] : ["-an"];
     if (probed.hasAudio && params.normalizeAudio === true) {
       const fadeSec = Math.min(0.025, probed.durationSec / 2);
@@ -149,10 +147,9 @@ export async function executeBindClip(ctx: VideoAdapterContext, context: Adapter
       "+faststart",
       normalizedPath,
     ];
-    const normRes = spawnSync(ffmpeg, normArgs, {
+    const normRes = runFfmpegSync(normArgs, {
       encoding: "utf8",
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
+      timeoutMs: 0,
       maxBuffer: 8 * 1024 * 1024,
     });
     if (normRes.error) throw normRes.error;

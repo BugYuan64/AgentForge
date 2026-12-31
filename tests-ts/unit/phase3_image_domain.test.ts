@@ -302,6 +302,7 @@ describe("Phase 3: Standalone Image Studio 4th Domain", () => {
             projectDir,
             assetIds: ["lantern-01"],
             title: "Lantern Hero Plate",
+            allowUnapproved: true,
           },
         }),
       );

@@ -37,7 +37,7 @@ Choose camera and lighting around the question the viewer should answer. Explode
 ## Bind a showcase shot
 
 ```js
-storyboard_manage({ action: "set_shot_props", projectId, shotId, expectedRevision, props: {
+storyboard_manage({ action: "set_props", projectId, shotId, props: {
   title: "Flange assembly", modelAssetId, hdriAssetId, blueprintAssetId,
   lightingPreset: "studio", hdriIntensity: 1, enableShadows: true,
   cameraStartDeg: 25, cameraOrbitDeg: 75, cameraElevation: 1.35,
@@ -50,7 +50,7 @@ storyboard_manage({ action: "set_shot_props", projectId, shotId, expectedRevisio
 - Set a stable key, controlled fill and rim. Bring `hdriIntensity` down if reflections erase material contrast, and preserve an edge highlight on the silhouette.
 - Use full-size stills from the front, at peak orbit and in the final pose. Check grounding, scale cues, labels, blueprint alignment and fine edges. Use playback for orbit and assembly continuity.
 
-For cross-domain plans, stage `modeling.generate_glb` → `modeling.apply_material` → `video.import_model_showcase` (+ `video.render_final` + `video.verify_qc`) and/or `game.godot.import_asset` (+ `game.godot.headless_check`). Keep generated, materialized and presentation assets traceable by revision.
+Verify the materialized GLB with `inspect_glb(action="qc")` and package it with `handoff_bundle(action="export")`. For direct Video intake, use `asset_manage(action="import", kind="model_3d", sourcePath=...)` on the verified GLB or `worker_and_handoff(action="import_handoff")` on the bundle. Bind the model to the showcase shot, then run `render_media(action="final")` and `qc_and_report(action="verify_qc")`. For Game, use `godot_import_asset` with `handoffBundlePath` and check the result with `godot_verify(check="headless_check")`. For a Control DAG, start from `dag-cross-domain-3d-to-video-and-game` to carry artifact dependencies between workspaces. Keep generated, materialized and presentation assets traceable by revision.
 
 ## Stage acceptance
 

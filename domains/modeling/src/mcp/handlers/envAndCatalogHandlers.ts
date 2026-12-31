@@ -14,6 +14,11 @@ import {
   runExecutorPreflight,
 } from "../../../../../platform/executors/preflight.js";
 import type { ExecutorDefinition } from "../../../../../platform/executors/runtime.js";
+import {
+  listComputeBackends,
+  switchResourceCompute,
+} from "../../../../../platform/resources/computeSession.js";
+import { ComputeMountBindingSchema } from "../../../../../platform/resources/contracts.js";
 import { describeResourceFromConfig } from "../../../../../platform/resources/resourceCard.js";
 import { listRoleModelCatalog, switchRoleModel } from "../../../../../platform/roles/index.js";
 import {
@@ -221,6 +226,39 @@ export function createEnvAndCatalogHandlers(
         } catch (error) {
           return { data: { ...data, executorPreflightError: String(error) } };
         }
+      }
+      if (action === "list_compute") {
+        return {
+          data: await listComputeBackends({
+            repoRoot,
+            ...(explicitCustomConfigPath ? { configPath: explicitCustomConfigPath } : {}),
+            resourceId: typeof args.resourceId === "string" ? args.resourceId.trim() : undefined,
+            probeMode: args.probeMode === "live" ? "live" : "fast",
+          }),
+        };
+      }
+      if (action === "switch_compute") {
+        const resourceId = typeof args.resourceId === "string" ? args.resourceId.trim() : undefined;
+        const backendId =
+          typeof args.computeTarget === "string" ? args.computeTarget.trim() : undefined;
+        if (!resourceId || !backendId) {
+          throw new Error("switch_compute requires resourceId and computeTarget.");
+        }
+        const mounts = z
+          .record(z.string(), ComputeMountBindingSchema)
+          .optional()
+          .parse(args.mounts);
+        return {
+          data: await switchResourceCompute({
+            repoRoot,
+            ...(explicitCustomConfigPath ? { configPath: explicitCustomConfigPath } : {}),
+            resourceId,
+            backendId,
+            mounts,
+            note: typeof args.note === "string" ? args.note : undefined,
+            probeMode: args.probeMode === "live" ? "live" : "fast",
+          }),
+        };
       }
       if (action === "list_models") {
         let sourceMode: string | undefined;

@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveCommandOnPath } from "../../config/envCheck.js";
 import {
   INTERACTIVE_PROMPT_ERROR_CODE,
   type StreamLineInspection,
@@ -11,6 +10,11 @@ import {
   inferModelFamily,
   type PlatformExecutorModelCatalog,
 } from "../../contracts/expertSlots.js";
+import {
+  buildSafeSpawnInvocation,
+  resolveWorkerCommand,
+  sanitizeWorkerEnv,
+} from "../../core/processUtils.js";
 import { classifyUpstreamWorkerFailure } from "../circuitBreaker.js";
 import { buildClaudeIsolationBundle } from "../isolation.js";
 import {
@@ -21,7 +25,6 @@ import {
   type RoleExecutorPlugin,
   type RoleExecutorRuntimeDef,
 } from "../plugin.js";
-import { buildSafeSpawnInvocation, sanitizeWorkerEnv } from "../processUtils.js";
 
 const KIND = "claude_cli";
 const MODEL_ENV_KEYS = [
@@ -75,11 +78,10 @@ function readClaudeSettings(configDir: string) {
 }
 
 function resolveBinaryPath(binary?: string): string | undefined {
-  const configured = binary?.trim() || "claude";
-  if (path.isAbsolute(configured)) {
-    return fs.statSync(configured, { throwIfNoEntry: false })?.isFile() ? configured : undefined;
-  }
-  return resolveCommandOnPath(configured);
+  const resolved = resolveWorkerCommand(binary?.trim() || "claude");
+  return resolved && fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()
+    ? resolved
+    : undefined;
 }
 
 function inspectClaudeModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginProbeContext) {

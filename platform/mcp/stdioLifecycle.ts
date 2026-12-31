@@ -1,5 +1,6 @@
 import { Console } from "node:console";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { releaseAllComputeLeases } from "../resources/computeSession.js";
 
 /**
  * Parses a CLI flag supporting both `--flag value` and `--flag=value`.
@@ -61,7 +62,10 @@ export async function runStdioMcpServer(options: {
     if (shuttingDown) return;
     shuttingDown = true;
     try {
-      await options.server.close().catch(() => {});
+      await Promise.all([
+        options.server.close().catch(() => {}),
+        releaseAllComputeLeases().catch(() => {}),
+      ]);
       await options.onShutdown?.();
     } finally {
       if (options.exitOnShutdown !== false) {

@@ -860,7 +860,20 @@ describe("Four-Domain Role Instance Switching, Unified Scorecards & Video Story/
     // 5. Modeling Sculta worker adapter (modeling_sculta_coder) + host/roles/worker.AGENTS.md + Modeling report scorecard
     const modDir = path.join(tmp, "mod-proj");
     fs.mkdirSync(path.join(modDir, "qc"), { recursive: true });
-    fs.writeFileSync(path.join(modDir, "qc", "latest.json"), JSON.stringify({ state: "passed" }));
+    fs.writeFileSync(
+      path.join(modDir, "qc", "latest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        qcId: "qc-mod-1",
+        projectId: "mod-gate-test",
+        contentHash: "a".repeat(64),
+        state: "passed",
+        checks: [],
+        framePaths: [],
+        unverifiedItems: [],
+        createdAt: new Date().toISOString(),
+      }),
+    );
     const modRep = buildModelingReport({
       projectDir: modDir,
       projectId: "mod-gate-test",

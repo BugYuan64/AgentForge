@@ -74,8 +74,23 @@ export function classifyScultaFailure(error: unknown, stderr = ""): ScultaClassi
 
 export interface ScultaCompatProfile {
   transport: "stdio" | "http";
+  version?: string;
+  capabilities: string[];
   serverVersion?: string;
   licenseBoundary: "external_gpl_process";
+}
+
+function buildScultaCompatProfile(
+  probe: Pick<ToolProbeReport, "available" | "version">,
+  transport: ScultaCompatProfile["transport"],
+): ScultaCompatProfile {
+  return {
+    transport,
+    version: probe.version,
+    capabilities: probe.available ? ["list_tools", "eval", "inspect", "export", "tx"] : [],
+    serverVersion: probe.version,
+    licenseBoundary: "external_gpl_process",
+  };
 }
 
 export const scultaToolDriver: ToolDriverPlugin<ScultaCompatProfile> = {
@@ -89,16 +104,21 @@ export const scultaToolDriver: ToolDriverPlugin<ScultaCompatProfile> = {
     },
   ],
 
+  getCompatProfile(probe) {
+    return buildScultaCompatProfile(probe, probe.compat?.transport ?? "stdio");
+  },
+
   probe(slot): ToolProbeReport<ScultaCompatProfile> {
+    const transport = slot?.transport ?? (slot?.url ? "http" : "stdio");
     if (slot?.enabled === false || isToolDisabled("sculta-mcp")) {
       return {
         toolId: "sculta-mcp",
         available: false,
         status: "disabled",
+        compat: buildScultaCompatProfile({ available: false }, transport),
         detail: "Tool 'sculta-mcp' is disabled in plugin registry (enabled: false).",
       };
     }
-    const transport = slot?.transport ?? (slot?.url ? "http" : "stdio");
     if (transport === "http") {
       const ok = Boolean(slot?.url && /^https?:\/\//i.test(slot.url));
       return {
@@ -106,7 +126,7 @@ export const scultaToolDriver: ToolDriverPlugin<ScultaCompatProfile> = {
         available: ok,
         status: ok ? "ready" : "blocked",
         resolvedPath: slot?.url,
-        compat: { transport: "http", licenseBoundary: "external_gpl_process" },
+        compat: buildScultaCompatProfile({ available: ok }, transport),
         detail: ok
           ? `External Sculta HTTP MCP configured at ${slot?.url}`
           : "Missing or invalid HTTP URL for sculta-mcp.",
@@ -125,11 +145,7 @@ export const scultaToolDriver: ToolDriverPlugin<ScultaCompatProfile> = {
       status: probed.available ? "ready" : "blocked",
       resolvedPath: probed.resolvedPath,
       version: probed.version,
-      compat: {
-        transport: "stdio",
-        serverVersion: probed.version,
-        licenseBoundary: "external_gpl_process",
-      },
+      compat: buildScultaCompatProfile(probed, transport),
       detail: probed.detail ?? (probed.available ? "sculta-mcp ready" : "sculta-mcp unavailable"),
     };
   },

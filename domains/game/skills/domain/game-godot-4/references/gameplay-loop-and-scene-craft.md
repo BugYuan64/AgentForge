@@ -38,7 +38,7 @@ Main
 ## Immutable 3D asset intake
 
 1. Use a modeled or imported `.glb` artifact with a recorded digest. Supply `inputArtifacts` with `artifactId` and `sha256` for an existing output. In a single plan, depend on the producer and use its task ID as the artifact reference.
-2. Invoke `game.godot.import_asset` with `parameters.inputKey` when selecting an aliased input. The adapter verifies SHA-256 and GLB magic, stages `assets/models/` and a wrapper `.tscn` under `scenes/`, and records the source artifact in a `godot_project_patch`.
+2. Use the `node.game.import_glb` workflow node in a DAG and set `parameters.inputKey` when selecting an aliased input. For a standalone workspace, call `godot_import_asset` with `handoffBundlePath`. The DAG import verifies SHA-256 and GLB magic, stages `assets/models/` and a wrapper `.tscn` under `scenes/`, and records the source artifact in a `godot_project_patch`.
 3. Instance the wrapper in World. Put collision and behavior in your scene, and import a new immutable artifact when the source model changes.
 4. Inspect scale, orientation, UVs, animation and collision in-engine. Keep the wrapper’s resource references resolvable after reruns and export.
 
@@ -64,7 +64,8 @@ Exercise spawn, action acceptance, objective advancement, win/fail and reset. Ch
 | `godot_verify(check="capture_sheet")` | Capture multiple game states as PNGs with an optional FFmpeg contact sheet. Persist the captures under `.vc-game/captures/<jobId>/`. |
 | `godot_verify(check="approve_slice")` | Record an explicit `"approved"` or `"rejected"` verdict bound to the live `contentHash` and verified SHA-256 evidence digests. Writes `.vc-game/receipts/latest-verified-slice.json`. |
 | `game.godot.export` | Verify a named `preset` and output `filename` with `--export-release`. Exact Godot binary version/channel and export template match are required. Missing prerequisites make export verification `unavailable`; execution errors or an invalid/missing package after an attempted export are `failed`. |
-| `godot_export` | Configure presets with `export_preset_upsert`, package the approved slice with `export_release` or `export_debug`, and use `build_report` or `show_report` for the SHA-256-verified report. `cleanup` defaults to `dryRun: true`. |
+| `godot_export(action="export_preset_upsert"\|"export_release"\|"export_debug")` | Configure presets and package the approved slice. |
+| `godot_export(action="build_report")` or `godot_export(action="show_report")` | Build or read the SHA-256-verified report. `godot_export(action="cleanup")` defaults to `dryRun: true`. |
 | Built-in DAG templates | Use `dag-godot-4-playable-slice` to author and verify the slice, then `dag-godot-4-release-export` to package the approved slice and build its report. |
 
 Confirm the exported build launches on the target when that platform is part of acceptance. Link the capture, headless report and package evidence independently.

@@ -883,7 +883,7 @@ export class ImageDomainAdapter implements DomainAdapter {
         const presetId = typeof parameters.presetId === "string" ? parameters.presetId.trim() : "";
         if (!presetId) throw new Error("image.render_template requires presetId");
         const stagedInput = Object.values(context.inputArtifacts).find((item) =>
-          /.(png|jpe?g|webp)$/i.test(item.filename),
+          /\.(png|jpe?g|webp)$/i.test(item.filename),
         );
         const imagePath =
           (typeof parameters.imagePath === "string"

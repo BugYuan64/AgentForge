@@ -8,6 +8,7 @@ import {
   VideoProviderModeSchema,
   VideoResolutionSchema,
 } from "../../../../platform/contracts/index.js";
+import { sleepSyncMs, withPidFileLock } from "../../../../platform/core/fileLock.js";
 import { sha256FileStream } from "../../../../platform/core/hash.js";
 import { shortId } from "../shared/hash.js";
 
@@ -279,22 +280,6 @@ export function computeDiffusionCacheKey(input: {
   );
 }
 
-const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
-
-function sleepSync(ms: number): void {
-  Atomics.wait(SLEEP_BUFFER, 0, 0, Math.max(1, ms));
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "EPERM";
-  }
-}
-
 export class DiffusionJobLedger {
   readonly filePath: string;
   private readonly lockPath: string;
@@ -305,78 +290,12 @@ export class DiffusionJobLedger {
     this.lockPath = path.join(resolved, ".jobs.lock");
   }
 
-  private withLock<T>(fn: () => T, timeoutMs = 15_000, staleMs = 30_000): T {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    const deadline = Date.now() + timeoutMs;
-    const token = `${process.pid}-${shortId("lk")}`;
-    let acquired = false;
-    while (!acquired) {
-      try {
-        const fd = fs.openSync(this.lockPath, "wx");
-        try {
-          fs.writeFileSync(
-            fd,
-            JSON.stringify({ pid: process.pid, token, acquiredAtMs: Date.now() }),
-            "utf8",
-          );
-        } finally {
-          fs.closeSync(fd);
-        }
-        acquired = true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
-          throw error;
-        }
-        let stale = false;
-        try {
-          const stat = fs.statSync(this.lockPath, { throwIfNoEntry: false });
-          if (!stat) {
-            continue;
-          }
-          if (Date.now() - stat.mtimeMs > staleMs) {
-            stale = true;
-          } else {
-            const raw = JSON.parse(fs.readFileSync(this.lockPath, "utf8")) as {
-              pid?: number;
-              acquiredAtMs?: number;
-            };
-            if (typeof raw.acquiredAtMs === "number" && Date.now() - raw.acquiredAtMs > staleMs) {
-              stale = true;
-            } else if (typeof raw.pid === "number" && !isProcessAlive(raw.pid)) {
-              stale = true;
-            }
-          }
-        } catch {
-          // Unreadable partial lock file: check age only.
-          const stat = fs.statSync(this.lockPath, { throwIfNoEntry: false });
-          if (stat && Date.now() - stat.mtimeMs > Math.min(2_000, staleMs)) {
-            stale = true;
-          }
-        }
-        if (stale) {
-          fs.rmSync(this.lockPath, { force: true });
-          continue;
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(
-            `Timed out after ${timeoutMs}ms waiting for diffusion ledger lock at '${this.lockPath}'.`,
-          );
-        }
-        sleepSync(15 + Math.floor(Math.random() * 20));
-      }
-    }
-    try {
-      return fn();
-    } finally {
-      try {
-        const raw = JSON.parse(fs.readFileSync(this.lockPath, "utf8")) as { token?: string };
-        if (raw.token === token) {
-          fs.rmSync(this.lockPath, { force: true });
-        }
-      } catch {
-        // Already removed or replaced after expiry.
-      }
-    }
+  private withLock<T>(fn: () => T): T {
+    return withPidFileLock(this.lockPath, fn, {
+      timeoutMs: 15_000,
+      staleMs: 30_000,
+      label: "diffusion ledger",
+    });
   }
 
   read(): DiffusionJobLedgerData {
@@ -417,7 +336,7 @@ export class DiffusionJobLedger {
           lastErr = err;
           const code = (err as NodeJS.ErrnoException)?.code;
           if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
-            sleepSync(15 * (attempt + 1));
+            sleepSyncMs(15 * (attempt + 1));
             continue;
           }
           throw err;

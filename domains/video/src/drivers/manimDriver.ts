@@ -101,6 +101,14 @@ export const manimToolDriver = {
   licenseBoundary: "standard",
   workerSkillRefs: [{ skillId: "custom-shot-authoring" }],
 
+  getCompatProfile(probe) {
+    return {
+      transport: "local_binary" as const,
+      version: probe.version,
+      capabilities: probe.available ? ["render_scene"] : [],
+    };
+  },
+
   probe(
     slotOrContext?: ToolDriverSlotConfig | MediaToolProbeContext,
     ctx?: MediaToolProbeContext,

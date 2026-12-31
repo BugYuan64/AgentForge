@@ -97,6 +97,273 @@
       "setupHint": "Use the bundled deterministic-local executor. Enable it through registry configuration where disabled."
     }
   },
+  "compute": {
+    "local": {
+      "name": "Local Host Compute",
+      "adapterId": "local_host",
+      "enabled": true,
+      "tags": [
+        "category:compute_backend",
+        "transport:local",
+        "domain:shared"
+      ],
+      "supportedModes": [
+        "local_process",
+        "http_service",
+        "batch_job"
+      ],
+      "supportedMountKinds": [
+        "local_dir"
+      ],
+      "binding": {
+        "kind": "binary",
+        "args": [],
+        "probeArgs": [],
+        "env": {}
+      }
+    },
+    "colab-gpu-t4": {
+      "name": "Google Colab GPU (T4 · HTTP API)",
+      "adapterId": "colab_http_api",
+      "enabled": false,
+      "tags": [
+        "category:compute_backend",
+        "transport:http_api",
+        "capability:remote_gpu",
+        "capability:gpu_t4",
+        "capability:cycles_optix",
+        "capability:blender_render",
+        "domain:modeling",
+        "domain:video",
+        "governance:requires_oauth",
+        "governance:opt_in_disabled"
+      ],
+      "supportedModes": [
+        "batch_job",
+        "http_service"
+      ],
+      "supportedMountKinds": [
+        "gdrive",
+        "s3_bucket",
+        "hf_cache"
+      ],
+      "binding": {
+        "kind": "http_api",
+        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
+        "baseUrlEnv": "COLAB_API_BASE_URL",
+        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
+        "env": {},
+        "passEnv": [
+          "COLAB_API_BASE_URL",
+          "COLAB_ACCESS_TOKEN"
+        ]
+      },
+      "config": {
+        "provider": "google_colab",
+        "gpuType": "T4",
+        "runtimeSpec": "gpu-t4",
+        "maxRuntimeSec": 3600,
+        "idleShutdownSec": 300,
+        "purpose": "Optional remote NVIDIA T4 GPU compute backend over Google Colab v1beta HTTP API for Cycles OptiX rendering and video jobs.",
+        "whenToUse": "Use when local GPU rendering is too slow and user has approved enabling remote Colab GPU execution.",
+        "notFor": [
+          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
+        ],
+        "caveats": [
+          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
+        ],
+        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval.",
+        "runtimeSpecKey": {
+          "variant": "VARIANT_GPU",
+          "accelerator": "T4",
+          "shape": "SHAPE_STANDARD"
+        }
+      },
+      "notes": "Disabled by default. Uses Google Colab HTTP API (colaboratory.googleapis.com/v1beta) with mandatory finally VM teardown."
+    },
+    "colab-gpu-l4": {
+      "name": "Google Colab GPU (L4 · HTTP API)",
+      "adapterId": "colab_http_api",
+      "enabled": false,
+      "tags": [
+        "category:compute_backend",
+        "transport:http_api",
+        "capability:remote_gpu",
+        "capability:gpu_l4",
+        "capability:cycles_optix",
+        "capability:blender_render",
+        "domain:modeling",
+        "domain:video",
+        "domain:image",
+        "governance:requires_oauth",
+        "governance:opt_in_disabled"
+      ],
+      "supportedModes": [
+        "batch_job",
+        "http_service"
+      ],
+      "supportedMountKinds": [
+        "gdrive",
+        "s3_bucket",
+        "hf_cache"
+      ],
+      "binding": {
+        "kind": "http_api",
+        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
+        "baseUrlEnv": "COLAB_API_BASE_URL",
+        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
+        "env": {},
+        "passEnv": [
+          "COLAB_API_BASE_URL",
+          "COLAB_ACCESS_TOKEN"
+        ]
+      },
+      "config": {
+        "provider": "google_colab",
+        "gpuType": "L4",
+        "runtimeSpec": "gpu-l4",
+        "maxRuntimeSec": 3600,
+        "idleShutdownSec": 300,
+        "purpose": "NVIDIA L4 Ada GPU with 24 GB of VRAM for Cycles OptiX rendering.",
+        "whenToUse": "Use when this GPU tier suits the workload and Colab execution is approved.",
+        "notFor": [
+          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
+        ],
+        "caveats": [
+          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
+        ],
+        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval.",
+        "runtimeSpecKey": {
+          "variant": "VARIANT_GPU",
+          "accelerator": "L4",
+          "shape": "SHAPE_STANDARD"
+        }
+      },
+      "notes": "Disabled by default. NVIDIA L4 Ada GPU with 24 GB of VRAM for Cycles OptiX rendering."
+    },
+    "colab-gpu-a100": {
+      "name": "Google Colab GPU (A100 · HTTP API)",
+      "adapterId": "colab_http_api",
+      "enabled": false,
+      "tags": [
+        "category:compute_backend",
+        "transport:http_api",
+        "capability:remote_gpu",
+        "capability:gpu_a100",
+        "capability:cycles_optix",
+        "capability:blender_render",
+        "capability:ai_inference",
+        "domain:modeling",
+        "domain:video",
+        "domain:image",
+        "governance:requires_oauth",
+        "governance:opt_in_disabled"
+      ],
+      "supportedModes": [
+        "batch_job",
+        "http_service"
+      ],
+      "supportedMountKinds": [
+        "gdrive",
+        "s3_bucket",
+        "hf_cache"
+      ],
+      "binding": {
+        "kind": "http_api",
+        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
+        "baseUrlEnv": "COLAB_API_BASE_URL",
+        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
+        "env": {},
+        "passEnv": [
+          "COLAB_API_BASE_URL",
+          "COLAB_ACCESS_TOKEN"
+        ]
+      },
+      "config": {
+        "provider": "google_colab",
+        "gpuType": "A100",
+        "runtimeSpec": "gpu-a100",
+        "maxRuntimeSec": 3600,
+        "idleShutdownSec": 300,
+        "purpose": "Optional remote NVIDIA A100 GPU compute backend over Google Colab v1beta HTTP API for Cycles OptiX rendering, video jobs, and AI inference.",
+        "whenToUse": "Use for approved Colab GPU jobs that need the A100's higher throughput or GPU memory.",
+        "notFor": [
+          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
+        ],
+        "caveats": [
+          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
+        ],
+        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval.",
+        "runtimeSpecKey": {
+          "variant": "VARIANT_GPU",
+          "accelerator": "A100",
+          "shape": "SHAPE_STANDARD"
+        }
+      },
+      "notes": "Disabled by default. High-throughput NVIDIA A100 Colab backend over HTTP API with mandatory finally VM teardown."
+    },
+    "colab-gpu-g4": {
+      "name": "Google Colab GPU (G4 RTX PRO 6000 · HTTP API)",
+      "adapterId": "colab_http_api",
+      "enabled": false,
+      "tags": [
+        "category:compute_backend",
+        "transport:http_api",
+        "capability:remote_gpu",
+        "capability:gpu_g4",
+        "capability:cycles_optix",
+        "capability:blender_render",
+        "capability:ai_inference",
+        "domain:modeling",
+        "domain:video",
+        "domain:image",
+        "governance:requires_oauth",
+        "governance:opt_in_disabled"
+      ],
+      "supportedModes": [
+        "batch_job",
+        "http_service"
+      ],
+      "supportedMountKinds": [
+        "gdrive",
+        "s3_bucket",
+        "hf_cache"
+      ],
+      "binding": {
+        "kind": "http_api",
+        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
+        "baseUrlEnv": "COLAB_API_BASE_URL",
+        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
+        "env": {},
+        "passEnv": [
+          "COLAB_API_BASE_URL",
+          "COLAB_ACCESS_TOKEN"
+        ]
+      },
+      "config": {
+        "provider": "google_colab",
+        "gpuType": "G4",
+        "runtimeSpec": "gpu-g4",
+        "maxRuntimeSec": 3600,
+        "idleShutdownSec": 300,
+        "purpose": "NVIDIA RTX PRO 6000 Blackwell GPU with 96 GB of VRAM for Cycles OptiX rendering and AI inference.",
+        "whenToUse": "Use when this GPU tier suits the workload and Colab execution is approved.",
+        "notFor": [
+          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
+        ],
+        "caveats": [
+          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
+        ],
+        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval.",
+        "runtimeSpecKey": {
+          "variant": "VARIANT_GPU",
+          "accelerator": "G4",
+          "shape": "SHAPE_STANDARD"
+        }
+      },
+      "notes": "Disabled by default. NVIDIA RTX PRO 6000 Blackwell GPU with 96 GB of VRAM for Cycles OptiX rendering and AI inference."
+    }
+  },
   "resources": [
     {
       "id": "external-brain-image-gen",
@@ -583,6 +850,12 @@
           "--version"
         ],
         "env": {}
+      },
+      "compute": {
+        "default": "local",
+        "requiredModes": [
+          "batch_job"
+        ]
       },
       "config": {
         "category": "modeling_3d"
@@ -1379,98 +1652,44 @@
       "notes": "Dual-tagged unified resource (category:image_provider + category:video_provider). Set FLOW2API_BASE_URL and FLOW2API_API_KEY in .env (optional FLOW2API_IMAGE_MODEL / FLOW2API_VIDEO_MODEL). Enable via Option B approval."
     },
     {
-      "id": "colab-gpu-t4",
-      "name": "Google Colab GPU (T4 · HTTP API)",
-      "adapterId": "colab_http_api",
+      "id": "comfyui-http",
+      "name": "ComfyUI HTTP Image and Video",
+      "adapterId": "comfyui_http",
       "enabled": false,
       "tags": [
-        "category:compute_backend",
-        "transport:http_api",
-        "capability:remote_gpu",
-        "capability:gpu_t4",
-        "capability:cycles_optix",
-        "capability:blender_render",
-        "domain:modeling",
-        "domain:video",
-        "governance:requires_oauth",
-        "governance:opt_in_disabled"
-      ],
-      "binding": {
-        "kind": "http_api",
-        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
-        "baseUrlEnv": "COLAB_API_BASE_URL",
-        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
-        "env": {},
-        "passEnv": [
-          "COLAB_API_BASE_URL",
-          "COLAB_ACCESS_TOKEN"
-        ]
-      },
-      "config": {
-        "provider": "google_colab",
-        "gpuType": "T4",
-        "runtimeSpec": "gpu-t4",
-        "maxRuntimeSec": 3600,
-        "idleShutdownSec": 300,
-        "purpose": "Optional remote NVIDIA T4 GPU compute backend over Google Colab v1beta HTTP API for Cycles OptiX rendering and video jobs.",
-        "whenToUse": "Use when local GPU rendering is too slow and user has approved enabling remote Colab GPU execution.",
-        "notFor": [
-          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
-        ],
-        "caveats": [
-          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
-        ],
-        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval."
-      },
-      "notes": "Disabled by default. Uses Google Colab HTTP API (colaboratory.googleapis.com/v1beta) with mandatory finally VM teardown."
-    },
-    {
-      "id": "colab-gpu-a100",
-      "name": "Google Colab GPU (A100 · HTTP API)",
-      "adapterId": "colab_http_api",
-      "enabled": false,
-      "tags": [
-        "category:compute_backend",
-        "transport:http_api",
-        "capability:remote_gpu",
-        "capability:gpu_a100",
-        "capability:cycles_optix",
-        "capability:blender_render",
-        "capability:ai_inference",
-        "domain:modeling",
-        "domain:video",
+        "category:image_provider",
+        "category:video_provider",
+        "capability:t2i",
+        "capability:i2v",
         "domain:image",
-        "governance:requires_oauth",
+        "domain:video",
+        "transport:http_api",
         "governance:opt_in_disabled"
       ],
       "binding": {
         "kind": "http_api",
-        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
-        "baseUrlEnv": "COLAB_API_BASE_URL",
-        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
+        "baseUrlEnv": "COMFYUI_HTTP_BASE_URL",
+        "apiKeyEnv": "COMFYUI_HTTP_API_KEY",
         "env": {},
         "passEnv": [
-          "COLAB_API_BASE_URL",
-          "COLAB_ACCESS_TOKEN"
+          "COMFYUI_HTTP_BASE_URL",
+          "COMFYUI_HTTP_API_KEY"
         ]
       },
-      "config": {
-        "provider": "google_colab",
-        "gpuType": "A100",
-        "runtimeSpec": "gpu-a100",
-        "maxRuntimeSec": 3600,
-        "idleShutdownSec": 300,
-        "purpose": "Optional remote NVIDIA A100 GPU compute backend over Google Colab v1beta HTTP API for Cycles OptiX rendering, video jobs, and AI inference.",
-        "whenToUse": "Use for approved Colab GPU jobs that need the A100's higher throughput or GPU memory.",
-        "notFor": [
-          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
+      "compute": {
+        "default": "local",
+        "requiredModes": [
+          "http_service"
         ],
-        "caveats": [
-          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
-        ],
-        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval."
+        "requiredMounts": [
+          {
+            "slot": "models",
+            "targetPath": "/workspace/ComfyUI/models",
+            "readOnly": true
+          }
+        ]
       },
-      "notes": "Disabled by default. High-throughput NVIDIA A100 Colab backend over HTTP API with mandatory finally VM teardown."
+      "notes": "Disabled by default. Runs ComfyUI draft and final workflows through a compute session."
     }
   ],
   "roles": {
@@ -2800,6 +3019,230 @@
           "image"
         ],
         "description": "Design coherent static visual series, covers, editorial cards, and social carousels from raw text or photos. Triggers: \"做一套系列海报\", \"九宫格视觉\", \"social carousel\", \"cover series\". Do not use for multi-shot video timelines or high-motion action storyboards; does not publish to social platforms."
+      },
+      {
+        "id": "style-ink-wash-shanshui",
+        "name": "style-ink-wash-shanshui",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/video/skills/styles/style-ink-wash-shanshui/SKILL.md",
+        "tags": [
+          "style",
+          "ink-wash",
+          "shanshui",
+          "video"
+        ],
+        "description": "Author procedural Chinese ink-wash and blue-green shanshui cinema in VideoCreator video-code with layered mountain silhouettes, altitude mist, noise-frayed palette transitions, and flowing silk/cloud physics."
+      },
+      {
+        "id": "style-anime-sakuga-vfx",
+        "name": "style-anime-sakuga-vfx",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/video/skills/styles/style-anime-sakuga-vfx/SKILL.md",
+        "tags": [
+          "style",
+          "sakuga",
+          "vfx",
+          "impact-frame",
+          "video"
+        ],
+        "description": "Direct high-energy anime sakuga VFX motion pieces in VideoCreator video-code with anticipation-impact-rebound timing, monochrome impact frames, dual-layer particle clocks, and crisp vector onomatopoeia."
+      },
+      {
+        "id": "style-graphite-gouache-short",
+        "name": "style-graphite-gouache-short",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/video/skills/styles/style-graphite-gouache-short/SKILL.md",
+        "tags": [
+          "style",
+          "graphite",
+          "gouache",
+          "hand-drawn",
+          "video"
+        ],
+        "description": "Craft expressive hand-drawn graphite-and-gouache animated shorts in VideoCreator video-code with 12 fps on-twos character stepping over smooth camera parallax, offscreen cached painted layers, and tapered brush plumes."
+      },
+      {
+        "id": "style-scifi-archive-terminal",
+        "name": "style-scifi-archive-terminal",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/video/skills/styles/style-scifi-archive-terminal/SKILL.md",
+        "tags": [
+          "style",
+          "archive",
+          "terminal",
+          "hud",
+          "video"
+        ],
+        "description": "Direct crisp sci-fi archive terminal and frosted-glass dossier motion graphics in VideoCreator video-code with monotone Hermite timelines, model-space diagonal scanlines, staggered text decryption reveals, and harmonic telemetry coupling."
+      },
+      {
+        "id": "style-exploded-engineering-cutaway",
+        "name": "style-exploded-engineering-cutaway",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/modeling/skills/styles/style-exploded-engineering-cutaway/SKILL.md",
+        "tags": [
+          "style",
+          "exploded",
+          "cutaway",
+          "cad",
+          "modeling"
+        ],
+        "description": "Stage precision exploded engineering cutaways and interactive 3D hardware tours across Blender Cycles and offline WebGL2 HTML showcases with AABB-projected part packing, SVG leader callouts, and synchronized state telemetry."
+      },
+      {
+        "id": "style-parchment-mechanical-codex",
+        "name": "style-parchment-mechanical-codex",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/modeling/skills/styles/style-parchment-mechanical-codex/SKILL.md",
+        "tags": [
+          "style",
+          "parchment",
+          "codex",
+          "sketch",
+          "modeling"
+        ],
+        "description": "Author parchment-and-ink mechanical codex 3D scenes pairing aged timber/brass assemblies with live sketch-to-solid split dividers, progressive quill-stroke reveals, and synchronized articulated mechanism timelines."
+      },
+      {
+        "id": "style-translucent-jelly-diorama",
+        "name": "style-translucent-jelly-diorama",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/modeling/skills/styles/style-translucent-jelly-diorama/SKILL.md",
+        "tags": [
+          "style",
+          "translucent",
+          "jelly",
+          "soft-body",
+          "modeling"
+        ],
+        "description": "Build tactile translucent jelly miniatures and volume-preserving soft-body 3D showcases in Blender Cycles and WebGL2 with depth-based thickness refraction, Beer-Lambert color absorption, damped spring squash, and height-attenuated tinted shadows."
+      },
+      {
+        "id": "style-dawn-interior-cinema",
+        "name": "style-dawn-interior-cinema",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/modeling/skills/styles/style-dawn-interior-cinema/SKILL.md",
+        "tags": [
+          "style",
+          "interior",
+          "dawn",
+          "lightmap",
+          "modeling"
+        ],
+        "description": "Craft photoreal sunlit architectural interiors across Blender Cycles and offline WebGL2 HTML showcases with low-angle morning sunlight, baked TEXCOORD_1 indirect GI lightmaps, calibrated AO, thin-lens cinema framing, and room-bounded orbit presets."
+      },
+      {
+        "id": "style-bioluminescent-aquatic-diorama",
+        "name": "style-bioluminescent-aquatic-diorama",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/modeling/skills/styles/style-bioluminescent-aquatic-diorama/SKILL.md",
+        "tags": [
+          "style",
+          "bioluminescent",
+          "aquatic",
+          "underwater",
+          "modeling"
+        ],
+        "description": "Build cutaway aquatic basins and bioluminescent deep-sea or tidal dioramas in Blender Cycles and WebGL2 with per-channel optical extinction, dual-layer mip-stabilized caustics, shared waterline meniscus blending, and coupled luminous particle reflections."
+      },
+      {
+        "id": "style-colored-pencil-3d-world",
+        "name": "style-colored-pencil-3d-world",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/styles/style-colored-pencil-3d-world/SKILL.md",
+        "tags": [
+          "style",
+          "colored-pencil",
+          "hatching",
+          "ink",
+          "game"
+        ],
+        "description": "Craft hand-drawn 3D Godot 4 worlds with directional colored-pencil hatching, LOD-thinned strokes, world-space anti-crawl ink outlines, paper-tooth grain, and slope-driven terrain masks."
+      },
+      {
+        "id": "style-voxel-miniature-action",
+        "name": "style-voxel-miniature-action",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/styles/style-voxel-miniature-action/SKILL.md",
+        "tags": [
+          "style",
+          "voxel",
+          "tilt-shift",
+          "action",
+          "game"
+        ],
+        "description": "Build high-density voxel miniature action and tactical battlefield games in Godot 4 using MultiMeshInstance3D crowd batching, synchronized 60 Hz frame timelines, attack-telegraph glints, combat-weighted cameras, and tilt-shift depth mist."
+      },
+      {
+        "id": "style-spectral-ocean-coastal",
+        "name": "style-spectral-ocean-coastal",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/styles/style-spectral-ocean-coastal/SKILL.md",
+        "tags": [
+          "style",
+          "ocean",
+          "coastal",
+          "caustics",
+          "game"
+        ],
+        "description": "Author sunlit coastal islands and continuous underwater exploration worlds in Godot 4 with 3-cascade ocean waves, shore-distance foam, per-channel underwater extinction, mip-stabilized dual caustics, and staggered instance LODs."
+      },
+      {
+        "id": "style-holographic-foil-card",
+        "name": "style-holographic-foil-card",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/image/skills/styles/style-holographic-foil-card/SKILL.md",
+        "tags": [
+          "style",
+          "holographic",
+          "foil",
+          "card",
+          "image"
+        ],
+        "description": "Design collector holographic foil and lenticular card artwork in the standalone Image domain combining cutout subject layering, noise-warped iridescent sweeps, alpha-masked edge glints, and zero-offset crisp HTML/SVG typography."
+      },
+      {
+        "id": "style-kinetic-ink-poster",
+        "name": "style-kinetic-ink-poster",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/image/skills/styles/style-kinetic-ink-poster/SKILL.md",
+        "tags": [
+          "style",
+          "silhouette",
+          "ink",
+          "poster",
+          "image"
+        ],
+        "description": "Author dramatic backlit-silhouette posters with painterly noise-perturbed energy plumes, deterministic spark trails, and high-saturation duo-tone contrast via Image domain HTML/Canvas precision render or diffusion + typography composite."
+      },
+      {
+        "id": "style-sprite-stack-isometric",
+        "name": "style-sprite-stack-isometric",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/image/skills/styles/style-sprite-stack-isometric/SKILL.md",
+        "tags": [
+          "style",
+          "sprite-stack",
+          "pixel",
+          "isometric",
+          "image"
+        ],
+        "description": "Generate crisp pixel sprite-stacking fake-3D slice strips, synchronized normal and emissive strips, and isometric preview proof sheets in the Image domain ready for Godot 4 and Remotion handoff."
       }
     ]
   }

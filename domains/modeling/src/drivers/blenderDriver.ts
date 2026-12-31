@@ -249,7 +249,9 @@ const blenderProductStudioOptionsSchema = z
   .strict();
 
 export interface BlenderCompatProfile {
+  transport: "local_binary";
   version?: string;
+  capabilities: string[];
   major?: number;
   minor?: number;
   isBlender53Plus: boolean;
@@ -285,7 +287,9 @@ export function buildBlenderCompatProfile(versionRaw?: string): BlenderCompatPro
     parsed.major !== undefined &&
     (parsed.major > 5 || (parsed.major === 5 && (parsed.minor ?? 0) >= 3));
   return {
+    transport: "local_binary",
     ...parsed,
+    capabilities: ["python_exec", "cycles_render", "eevee_render", "glb_export"],
     isBlender53Plus,
     useCompositingNodeGroup: isBlender53Plus,
     eeveeShadowPoolDefault: "512",

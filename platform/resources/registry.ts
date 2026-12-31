@@ -6,14 +6,19 @@ import type {
   ToolProbeContext,
   ToolProbeReport,
 } from "../plugins/toolDriver.js";
+import { defaultComputeBackendRegistry } from "./computeSession.js";
 import {
+  type ComputeBackendDefinition,
+  type ComputeSession,
   type DomainResourceSubscription,
   RESOURCE_CATEGORY_TAGS,
   type ResourceAdapterPlugin,
   type ResourcePoolEntry,
   type ResourceTag,
   type ResourceTagQuery,
+  type UnifiedResourceRegistryFile,
 } from "./contracts.js";
+import { effectiveComputeMap } from "./migration.js";
 
 const DEFAULT_ALLOWED_INSTANCE_TAG_PREFIXES = ["domain:", "capability:", "governance:"] as const;
 
@@ -29,6 +34,51 @@ export interface ResolvedResourceEntry {
 
 function dedupeTags(tags: readonly ResourceTag[]): ResourceTag[] {
   return [...new Set(tags)];
+}
+
+function matchesEffectiveTags(
+  query: ResourceTagQuery,
+  adapterId: string,
+  enabled: boolean,
+  effectiveTags: ReadonlySet<ResourceTag>,
+  activeTags = effectiveTags,
+): boolean {
+  if (query.onlyEnabled && !enabled) return false;
+  if (query.adapterIds?.length && !query.adapterIds.includes(adapterId)) return false;
+  const tags = query.onlyEnabled ? activeTags : effectiveTags;
+  return (
+    (!query.allTags?.length || query.allTags.every((tag) => tags.has(tag))) &&
+    (!query.anyTags?.length || query.anyTags.some((tag) => tags.has(tag))) &&
+    !query.noneTags?.some((tag) => effectiveTags.has(tag))
+  );
+}
+
+export interface ResolvedComputeBackend {
+  id: string;
+  definition: ComputeBackendDefinition;
+  effectiveTags: ResourceTag[];
+  effectivelyEnabled: boolean;
+}
+
+export function resolveDomainComputeBackends(
+  unified: UnifiedResourceRegistryFile,
+  subscription: DomainResourceSubscription,
+): ResolvedComputeBackend[] {
+  if (!subscription.computeSelectors?.length) return [];
+  const backends: ResolvedComputeBackend[] = [];
+  for (const [id, definition] of effectiveComputeMap(unified)) {
+    const effectiveTags = defaultComputeBackendRegistry.resolveEffectiveTags(id, definition);
+    const tags = new Set(effectiveTags);
+    const { enabled } = defaultComputeBackendRegistry.evaluateEnabledState(id, definition);
+    if (
+      subscription.computeSelectors.some((selector) =>
+        matchesEffectiveTags(selector, definition.adapterId, enabled, tags),
+      )
+    ) {
+      backends.push({ id, definition, effectiveTags, effectivelyEnabled: enabled });
+    }
+  }
+  return backends;
 }
 
 export function resolveDisabledTags(entry: Pick<ResourcePoolEntry, "disabledTags">): ResourceTag[] {
@@ -151,24 +201,14 @@ export class ResourcePluginRegistry {
     query: ResourceTagQuery,
     allEntries: readonly ResourcePoolEntry[] = [entry],
   ): boolean {
-    if (query.onlyEnabled) {
-      if (!this.evaluateEnabledState(entry, allEntries).enabled) return false;
-    }
-    if (query.adapterIds?.length && !query.adapterIds.includes(entry.adapterId)) {
-      return false;
-    }
     const effectiveTags = new Set(this.resolveEffectiveTags(entry));
-    const matchTags = query.onlyEnabled ? new Set(this.resolveActiveTags(entry)) : effectiveTags;
-    if (query.allTags?.length && !query.allTags.every((tag) => matchTags.has(tag))) {
-      return false;
-    }
-    if (query.anyTags?.length && !query.anyTags.some((tag) => matchTags.has(tag))) {
-      return false;
-    }
-    if (query.noneTags?.length && query.noneTags.some((tag) => effectiveTags.has(tag))) {
-      return false;
-    }
-    return true;
+    return matchesEffectiveTags(
+      query,
+      entry.adapterId,
+      !query.onlyEnabled || this.evaluateEnabledState(entry, allEntries).enabled,
+      effectiveTags,
+      query.onlyEnabled ? new Set(this.resolveActiveTags(entry)) : effectiveTags,
+    );
   }
 
   queryResources(
@@ -274,6 +314,7 @@ export class ResourcePluginRegistry {
     entry: ResourcePoolEntry,
     allEntries: readonly ResourcePoolEntry[],
     req: ToolInvokeRequest,
+    session?: ComputeSession,
   ): Promise<ToolInvokeResult> {
     const enabledState = this.evaluateTagEnabledState(
       entry,
@@ -292,7 +333,7 @@ export class ResourcePluginRegistry {
         error: `Resource adapter '${entry.adapterId}' does not implement invoke() for '${entry.id}'.`,
       };
     }
-    return await adapter.invoke(entry, req);
+    return await adapter.invoke(entry, req, session);
   }
 }
 

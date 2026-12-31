@@ -4,13 +4,13 @@ description: Build and verify animated charts, metric dashboards, and rankings w
 domain: video
 domains: [video, media]
 kind: workflow
-targetRoles: [worker:shot_coder, worker:template_filler, director]
+targetRoles: [worker:video_shot_coder, worker:video_template_filler, director]
 loadPolicy: on_demand
 ---
 
 # Animated Data Visualization
 
-Open [Chart narrative and primitives](references/chart-narrative-and-primitives.md) with `read_skill({ skillId: "data-viz", relativePath: "references/chart-narrative-and-primitives.md" })` when planning or reviewing this track.
+Open [Chart narrative and primitives](references/chart-narrative-and-primitives.md) with `media_catalog({ action: "read_skill", skillId: "data-viz", relativePath: "references/chart-narrative-and-primitives.md" })` when planning or reviewing this track.
 
 Without a style skill, keep chart styling strictly style-neutral. Derive palette, typography, and layout directly from the user's concrete prompt. Carry its directives and exact labels through the storyboard, render, and QC. The prompt takes precedence over optional style skills, examples, and templates. Use a prompt-driven chart if a template would impose a preset look.
 
@@ -26,7 +26,7 @@ Without a style skill, keep chart styling strictly style-neutral. Derive palette
 On a project seeded with `tpl-data-viz`, update the `chart-main` shot and use the current project revision.
 
 ```js
-set_shot_props({ projectId, shotId: "chart-main", expectedRevision, props: {
+storyboard_manage({ action: "set_props", projectId, shotId: "chart-main", props: {
   title: "Orders fulfilled", chartType: "bar", unit: "orders",
   subtitle: "Fulfillment report · second quarter", footerNote: "Includes completed orders only.",
   series: [{ label: "Apr", value: 1200 }, { label: "May", value: 1450 },
@@ -34,7 +34,7 @@ set_shot_props({ projectId, shotId: "chart-main", expectedRevision, props: {
 } })
 ```
 
-The recipes below are optional examples. Use one only if its data presentation, styling, and pacing fit the prompt. Inspect `search_resource_library({ source: "shots", itemId })` for `supportedProps`, `defaultProps`, and aspect ratios. Apply the chosen recipe to a dedicated shot and check `ok` and `diagnostics`.
+The recipes below are optional examples. Use one only if its data presentation, styling, and pacing fit the prompt. Inspect `media_catalog({ action: "search_library", source: "shots", itemId })` for `supportedProps`, `defaultProps`, and aspect ratios. Apply the chosen recipe to a dedicated shot and check `ok` and `diagnostics`.
 
 | Recipe | Data and pacing |
 | --- | --- |
@@ -42,14 +42,14 @@ The recipes below are optional examples. Use one only if its data presentation, 
 | `line-tracker` | Finite `values` at equal intervals, with `startLabel`, `endLabel`, and `unit`. The moving readout displays one decimal place. |
 | `ranked-bars` | Four `labels`, four nonnegative `startValues`, and four nonnegative `endValues`, in matching order. Show both snapshot dates and identify intermediate rankings as interpolated. Display values round to integers. |
 
-`apply_shot_preset({ projectId, shotId: "output-trend", presetId: "line-tracker", durationInFrames: 150, expectedRevision, props: { title: "Hourly output", values: [2.5, 4, 3.8, 7], unit: "kW", startLabel: "06:00", endLabel: "09:00" } })`
+`shot_code({ action: "apply_preset", projectId, shotId: "output-trend", presetId: "line-tracker", durationInFrames: 150, props: { title: "Hourly output", values: [2.5, 4, 3.8, 7], unit: "kW", startLabel: "06:00", endLabel: "09:00" } })`
 
 Use `data_viz` if the story needs more precision than the custom recipe displays. Compare both snapshots when using `ranked-bars` and avoid presenting the in-between motion as observed data.
 
 ## Typography, atmosphere, and acceptance
 
-- Use prompt-specified typography. Import a matching family with `import_library_asset({ projectId, source: "fonts", itemId })` and set `storyboard.fontAssetId` via `update_storyboard`. `source-han-sans-sc` and `jetbrains-mono` are optional examples. Set `monoFontAssetId` when the brief calls for a separate fixed-width family.
-- The `aurora-grid` shader interlude is strictly optional. Use it only when requested or aligned with the user's visual prompt. Call `render_shader({ projectId, presetId: "aurora-grid", output: "video", width, height, durationSec, fps })` with the chosen shot settings. Bind the returned asset to `video_clip.props.videoAssetId` on its own shot.
+- Use prompt-specified typography. Import a matching family with `asset_manage({ action: "import_library", projectId, source: "fonts", itemId })` and set `storyboard.fontAssetId` via `storyboard_manage(action="replace")`. `source-han-sans-sc` and `jetbrains-mono` are optional examples. Set `monoFontAssetId` when the brief calls for a separate fixed-width family.
+- The `aurora-grid` shader interlude is strictly optional. Use it only when requested or aligned with the user's visual prompt. Call `media_produce({ action: "shader", projectId, presetId: "aurora-grid", output: "video", width, height, durationSec, fps })` with the chosen shot settings. Bind the returned asset to `video_clip.props.videoAssetId` on its own shot.
 - Use the requested chart pacing. If duration is open, try two seconds (60 frames at 30 fps) and check that labels and focal values stay readable. Allow more time when the readout needs to traverse the data.
-- Check reveal, motion, and settled values with `render_shot_still({ projectId, shotId: "chart-main", frames: [0, 35, 74] })` for a 75-frame shot. Use `durationInFrames - 1` for the final index in other shots. Compare final values, signs, units and rank order to the source and inspect for collisions at delivery size.
-- After `render_final({ projectId })`, run `verify_qc({ projectId })` and inspect the 3×2 `contact-sheet.png` before reporting a pass.
+- For a 75-frame shot, call `render_media({ action: "still", projectId, shotId: "chart-main", frame })` separately for frames 0, 35, and 74. Use `durationInFrames - 1` for the final index in other shots. Compare final values, signs, units and rank order to the source and inspect for collisions at delivery size.
+- After `render_media({ action: "final", projectId })`, run `qc_and_report({ action: "verify_qc", projectId })` and inspect the 3×2 `contact-sheet.png` before reporting a pass.

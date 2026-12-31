@@ -31,5 +31,16 @@
       }
     ]
   },
-  "assetPacks": []
+  "assetPacks": [
+    {
+      "id": "builtin-game-presets",
+      "name": "Built-in Godot 4 Game Presets (Rigs, Systems, UI, Shaders, Test Harnesses)",
+      "enabled": true,
+      "source": "builtin_presets",
+      "rootPath": "domains/game/presets",
+      "categories": ["rigs", "systems", "ui", "shaders", "test-harnesses"],
+      "priority": 100,
+      "licenseNote": "MIT (see per-category catalog.json and LICENSE)"
+    }
+  ]
 }

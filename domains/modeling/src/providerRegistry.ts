@@ -1,7 +1,10 @@
-import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isToolDisabled, ResourceDisabledError } from "../../../platform/config/index.js";
+import {
+  getActiveToolConfig,
+  isToolDisabled,
+  ResourceDisabledError,
+} from "../../../platform/config/runtimeContext.js";
 import type {
   AdapterTaskContext,
   AdapterToolProbe,
@@ -11,28 +14,23 @@ import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
-import {
-  buildSafeSpawnInvocation,
-  sanitizeWorkerEnv,
-} from "../../../platform/core/processUtils.js";
+import { sanitizeWorkerEnv } from "../../../platform/core/processUtils.js";
+import { runIsolatedSubprocess } from "../../../platform/executors/runner.js";
 import { buildResourceProviderFromMeta } from "../../../platform/plugins/capabilityProvider.js";
+import type { ToolProbeReport } from "../../../platform/plugins/toolDriver.js";
 import { withRenderLock } from "../../../platform/roles/shared/renderLock.js";
 import { verifyBlenderScript } from "./blenderVerify.js";
+import { blenderToolDriver } from "./drivers/blenderDriver.js";
+import { scultaToolDriver } from "./drivers/scultaDriver.js";
 import {
   blenderModelingCommand,
   findModelingToolCommand,
-  probeModelingTool,
+  probeModelingTool as probeCommand,
   resolveScultaCommand,
   type ToolCommand,
 } from "./drivers/toolCommand.js";
 
-export {
-  blenderModelingCommand,
-  findModelingToolCommand,
-  probeModelingTool,
-  resolveScultaCommand,
-  type ToolCommand,
-};
+export { blenderModelingCommand, findModelingToolCommand, resolveScultaCommand, type ToolCommand };
 
 import {
   MODELING_PROVIDER_IDS,
@@ -204,96 +202,91 @@ export function buildProceduralGlbBox({
 }
 
 const MAX_MODELING_OUTPUT_BYTES = 16 * 1024 * 1024;
-const MAX_MODELING_OUTPUT_CHARS = 8 * 1024 * 1024;
+const blenderScriptFlags = [
+  "--background",
+  "--factory-startup",
+  "--disable-autoexec",
+  "--python-exit-code",
+  "1",
+  "--python",
+];
 
-function appendBoundedTail(current: string, chunk: string, maxChars: number): string {
-  const combined = current + chunk;
-  if (combined.length <= maxChars) return combined;
-  const marker = "[...output truncated...]\n";
-  const tailLength = maxChars - marker.length;
-  return marker + combined.slice(combined.length - tailLength);
+function blenderCommandSlot(command: ToolCommand) {
+  return { id: "blender-3d", command: command.filename, args: command.args };
 }
 
-export function runModelingTool(
+function modelingLogs({ stdout, stderr }: { stdout?: string; stderr?: string }): string {
+  return [stdout?.trim(), stderr?.trim()].filter(Boolean).join("\n");
+}
+
+async function runBlenderScript(
+  command: ToolCommand,
+  scriptPath: string,
+  scriptArgs: string[],
+  context: AdapterTaskContext,
+): Promise<string> {
+  try {
+    const result = await blenderToolDriver.invoke!(blenderCommandSlot(command), {
+      action: "run_script",
+      repoRoot: context.repoRoot,
+      cwd: context.stagingDir,
+      signal: context.signal,
+      timeoutMs: context.task.budget.timeoutSec * 1000,
+      args: { scriptPath, scriptArgs },
+    });
+    if (!result.ok) throw new Error(result.error ?? result.stderr ?? "Blender script failed");
+    return modelingLogs(result);
+  } catch (error) {
+    if (error instanceof ResourceDisabledError) throw error;
+    const failure = error as { stderr?: string; message?: string } | null;
+    const detail = failure?.stderr?.trim() || failure?.message || String(error);
+    throw new Error(`${path.basename(command.resolvedPath)} failed: ${detail}`, { cause: error });
+  }
+}
+
+export async function runModelingTool(
   command: ToolCommand,
   args: string[],
   context: AdapterTaskContext,
   stdin?: string,
 ): Promise<string> {
-  const invocation = buildSafeSpawnInvocation(command.filename, [...command.args, ...args]);
-  const env = sanitizeWorkerEnv({ PYTHONDONTWRITEBYTECODE: "1" });
-  const timeoutMs = context.task.budget.timeoutSec * 1000;
-  if (invocation.windowsVerbatimArguments) {
-    return new Promise((resolve, reject) => {
-      const child = spawn(invocation.command, invocation.args, {
-        cwd: context.stagingDir,
-        signal: context.signal,
-        timeout: timeoutMs,
-        windowsHide: true,
-        windowsVerbatimArguments: true,
-        env,
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      let stdout = "";
-      let stderr = "";
-      let spawnError: Error | undefined;
-      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
-        stdout = appendBoundedTail(stdout, chunk, MAX_MODELING_OUTPUT_CHARS);
-      });
-      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-        stderr = appendBoundedTail(stderr, chunk, MAX_MODELING_OUTPUT_CHARS);
-      });
-      child.on("error", (error) => {
-        spawnError = error;
-      });
-      child.on("close", (code, exitSignal) => {
-        if (spawnError || code !== 0) {
-          const detail = stderr.trim() || spawnError?.message || `exit ${exitSignal ?? code}`;
-          reject(
-            new Error(`${path.basename(command.resolvedPath)} failed: ${detail}`, {
-              cause: spawnError,
-            }),
-          );
-        } else {
-          resolve([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
-        }
-      });
-      child.stdin?.on("error", () => {
-        // Process exit and launch failures are reported by spawn's close/error events.
-      });
-      child.stdin?.end(stdin);
+  // The modeling adapter calls this compatibility API with Blender's script flags.
+  const [scriptPath, separator, ...scriptArgs] = args.slice(blenderScriptFlags.length);
+  if (
+    stdin === undefined &&
+    scriptPath &&
+    separator === "--" &&
+    blenderScriptFlags.every((flag, index) => args[index] === flag) &&
+    command.filename === blenderModelingCommand().filename
+  ) {
+    return runBlenderScript(command, scriptPath, scriptArgs, context);
+  }
+
+  context.signal.throwIfAborted();
+  const result = await runIsolatedSubprocess({
+    binary: command.filename,
+    args: [...command.args, ...args],
+    cwd: context.stagingDir,
+    env: sanitizeWorkerEnv({ PYTHONDONTWRITEBYTECODE: "1" }),
+    stdin,
+    signal: context.signal,
+    timeoutSec: context.task.budget.timeoutSec,
+    maxOutputBytes: MAX_MODELING_OUTPUT_BYTES,
+  });
+  if (result.exitCode !== 0 || result.timedOut || result.aborted || result.spawnError) {
+    const detail =
+      result.stderr.trim() ||
+      result.spawnError ||
+      (result.timedOut
+        ? "timed out"
+        : result.aborted
+          ? "aborted"
+          : `exit ${result.exitSignal ?? result.exitCode}`);
+    throw new Error(`${path.basename(command.resolvedPath)} failed: ${detail}`, {
+      cause: result.abortError,
     });
   }
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      invocation.command,
-      invocation.args,
-      {
-        cwd: context.stagingDir,
-        signal: context.signal,
-        timeout: timeoutMs,
-        maxBuffer: MAX_MODELING_OUTPUT_BYTES,
-        windowsHide: true,
-        env,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          reject(
-            new Error(
-              `${path.basename(command.resolvedPath)} failed: ${stderr.trim() || error.message}`,
-              { cause: error },
-            ),
-          );
-        } else {
-          resolve([stdout.trim(), stderr.trim()].filter(Boolean).join("\n"));
-        }
-      },
-    );
-    child.stdin?.on("error", () => {
-      // Process exit and launch failures are reported by execFile's callback.
-    });
-    child.stdin?.end(stdin);
-  });
+  return modelingLogs(result);
 }
 
 export function stringParameter(
@@ -307,13 +300,42 @@ export function stringParameter(
   return value;
 }
 
-function disabledProbe(toolId: string, resourceId = toolId): AdapterToolProbe {
+function toAdapterProbe(probe: ToolProbeReport<unknown>): AdapterToolProbe {
   return {
-    toolId,
-    available: false,
+    toolId: probe.toolId,
+    available: probe.available,
     required: false,
-    detail: `Resource '${resourceId}' is disabled in plugin registry (enabled: false)`,
+    version: probe.version,
+    resolvedPath: probe.resolvedPath,
+    detail: probe.detail,
   };
+}
+
+function probeBlender(command: ToolCommand, repoRoot: string): AdapterToolProbe {
+  const probe = blenderToolDriver.probe(blenderCommandSlot(command), { repoRoot, timeoutMs: 5000 });
+  if (probe instanceof Promise) throw new Error("Blender driver probe must be synchronous");
+  return toAdapterProbe(probe);
+}
+
+function probeSculta(repoRoot: string, command?: ToolCommand): AdapterToolProbe {
+  const probe = scultaToolDriver.probe(
+    command
+      ? { id: "sculta-mcp", command: command.filename, args: command.args }
+      : getActiveToolConfig("sculta-mcp"),
+    { repoRoot, timeoutMs: 5000 },
+  );
+  if (probe instanceof Promise) throw new Error("Sculta driver probe must be synchronous");
+  return toAdapterProbe(probe);
+}
+
+export function probeModelingTool(
+  toolId: string,
+  command: ToolCommand,
+  mcp = false,
+): AdapterToolProbe {
+  if (toolId === "blender-3d" && !mcp) return probeBlender(command, process.cwd());
+  if (toolId === "sculta-mcp" && mcp) return probeSculta(process.cwd(), command);
+  return probeCommand(toolId, command, mcp);
 }
 
 // Keep the default resource descriptions shared with callers of modelingResourceSets().
@@ -355,9 +377,8 @@ export const blenderBpyModelingModule: ModelingProviderModule = {
   ...defaultMetadata(MODELING_PROVIDER_IDS.blender),
   toolId: "blender-3d",
   matchesParameters: (p) => p.bpyScript !== undefined,
-  probeTools() {
-    if (isToolDisabled("blender-3d")) return [disabledProbe("blender-3d")];
-    return [probeModelingTool("blender-3d", blenderModelingCommand())];
+  probeTools({ repoRoot }) {
+    return [probeBlender(blenderModelingCommand(), repoRoot)];
   },
   async generateGlb({ taskContext, root, temporaryGlbPath }) {
     const { parameters } = taskContext.task;
@@ -379,8 +400,12 @@ export const blenderBpyModelingModule: ModelingProviderModule = {
       );
     }
     const command = blenderModelingCommand();
-    if (!probeModelingTool("blender-3d", command).available)
+    if (!probeBlender(command, taskContext.repoRoot).available) {
+      if (isToolDisabled("blender-3d")) {
+        throw new ResourceDisabledError("modelingTools", "blender-3d");
+      }
       throw new Error("Tool unavailable: blender-3d");
+    }
     const scriptPath = resolveContainedPlatformPath(root, "provider-script.py");
     atomicWritePlatformFile(root, scriptPath, bpyScript);
     const logs = await withRenderLock(
@@ -390,23 +415,7 @@ export const blenderBpyModelingModule: ModelingProviderModule = {
         label: "provider:blender-bpy",
         signal: taskContext.signal,
       },
-      () =>
-        runModelingTool(
-          command,
-          [
-            "--background",
-            "--factory-startup",
-            "--disable-autoexec",
-            "--python-exit-code",
-            "1",
-            "--python",
-            scriptPath,
-            "--",
-            "--output",
-            temporaryGlbPath,
-          ],
-          taskContext,
-        ),
+      () => runBlenderScript(command, scriptPath, ["--output", temporaryGlbPath], taskContext),
     );
     if (!fs.statSync(temporaryGlbPath, { throwIfNoEntry: false })?.isFile()) {
       throw new Error("Blender modeling script did not write the target GLB");
@@ -419,14 +428,8 @@ export const scultaParametricModelingModule: ModelingProviderModule = {
   ...defaultMetadata(MODELING_PROVIDER_IDS.sculta),
   toolId: "sculta-mcp",
   matchesParameters: (p) => p.scultaScript !== undefined,
-  probeTools() {
-    if (isToolDisabled("sculta-mcp")) {
-      return [disabledProbe("sculta", "sculta-mcp"), disabledProbe("sculta-mcp")];
-    }
-    return [
-      probeModelingTool("sculta", resolveScultaCommand("sculta")),
-      probeModelingTool("sculta-mcp", resolveScultaCommand("sculta-mcp"), true),
-    ];
+  probeTools({ repoRoot }) {
+    return [probeSculta(repoRoot)];
   },
   async generateGlb({ taskContext, temporaryGlbPath }) {
     if (isToolDisabled("sculta-mcp")) {
@@ -434,16 +437,21 @@ export const scultaParametricModelingModule: ModelingProviderModule = {
     }
     const scultaScript = stringParameter(taskContext.task.parameters, "scultaScript");
     if (!scultaScript) throw new Error("Sculta modeling provider requires scultaScript");
-    const command = resolveScultaCommand("sculta");
-    if (!probeModelingTool("sculta", command).available)
-      throw new Error("Tool unavailable: sculta CLI");
-    const logs = await runModelingTool(
-      command,
-      ["eval", "--scene", "--out", temporaryGlbPath, "-"],
-      taskContext,
-      scultaScript,
-    );
-    return { logs };
+    if (!probeSculta(taskContext.repoRoot).available) {
+      throw new Error("Tool unavailable: sculta-mcp");
+    }
+    const signal = AbortSignal.any([
+      taskContext.signal,
+      AbortSignal.timeout(taskContext.task.budget.timeoutSec * 1000),
+    ]);
+    const result = await scultaToolDriver.invoke!(getActiveToolConfig("sculta-mcp"), {
+      action: "eval",
+      repoRoot: taskContext.repoRoot,
+      signal,
+      args: { arguments: { code: scultaScript, scene: true, out: [temporaryGlbPath] } },
+    });
+    if (!result.ok) throw new Error(result.error ?? result.stdout ?? "Sculta export failed");
+    return { logs: modelingLogs(result) };
   },
 };
 

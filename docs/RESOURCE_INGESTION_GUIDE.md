@@ -8,10 +8,11 @@
 
 | 资产类型 | 归属目录 | 是否属于资源库 |
 | --- | --- | --- |
-| 内置技能池（Skills） | `host/skills/`、`domains/{image,video,modeling,game}/skills/{domain,styles}/`（`.agents/skills/` 仅作宿主自动发现镜像） | **否**（独立 3 层技能池，磁盘共 **65** 个内置 `SKILL.md`，v5 注册表已索引 65/65，受 Built-in 治理边界管控） |
+| 内置技能池（Skills） | `host/skills/`、`domains/{image,video,modeling,game}/skills/{domain,styles}/`（`.agents/skills/` 仅作宿主自动发现镜像） | **否**（独立 3 层技能池，磁盘共 **86** 个内置 `SKILL.md`（7 个角色核心与平台指南、44 个域级技能、35 个按需风格技能），v5 注册表已索引 86/86，受 Built-in 治理边界管控） |
 | 角色章程（Role Charters） | `host/roles/`（`director.AGENTS.md`、`visual_reviewer.AGENTS.md`、`worker.AGENTS.md`） | **否**（平台角色契约） |
 | 提示词规范包 | `examples/style-packs/`（可选示例） | 只读提示词规则/画廊参考，不走二进制素材导入 |
 | 原子生产预设（Tier 1） | `domains/{video,modeling}/presets/<category>/` | **是** |
+| Godot 内置预设 | `domains/game/presets/{rigs,systems,ui,shaders,test-harnesses}/` | **是**（`builtin-game-presets`，通过 `game_skills` 或 `videocreator://game-presets` 浏览） |
 | 精选参考项目库（Tier 2） | `domains/video/presets/library/<domain>/<nn-slug>/` | **是**（本机可选安装，已写入 `.gitignore`） |
 | 用户外置扩展包（Tier 3） | 本机任意路径 + `resources/registry/agentforge.resources.local.json` 的 `resources[]` | **是**（强制复用 Tier 1/2 同一 Schema） |
 

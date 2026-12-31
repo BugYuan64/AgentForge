@@ -31,18 +31,48 @@ import {
   DiffusionProviderPluginSchema,
   ReferenceProtocolRequestSchema,
 } from "../../domains/video/src/shared/contracts/index.js";
+import { defaultPlatformConfigContext } from "../../platform/config/runtimeContext.js";
 
 const mockExecFile = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...original,
-    execFile: (...args: unknown[]) => {
+  const { promisify } = await import("node:util");
+  const originalCustom = (
+    original.execFile as typeof original.execFile & {
+      [promisify.custom]?: (
+        ...a: unknown[]
+      ) => Promise<{ stdout: string | Buffer; stderr: string | Buffer }>;
+    }
+  )[promisify.custom];
+  const wrappedExecFile = Object.assign(
+    (...args: unknown[]) => {
       if (mockExecFile.getMockImplementation()) {
         return mockExecFile(...args);
       }
       return (original.execFile as (...a: unknown[]) => unknown)(...args);
     },
+    {
+      [promisify.custom]: (...args: unknown[]) => {
+        if (mockExecFile.getMockImplementation()) {
+          return new Promise<{ stdout: string | Buffer; stderr: string | Buffer }>(
+            (resolve, reject) => {
+              mockExecFile(
+                ...args,
+                (err: unknown, stdout: string | Buffer, stderr: string | Buffer) => {
+                  if (err) reject(err);
+                  else resolve({ stdout, stderr });
+                },
+              );
+            },
+          );
+        }
+        return originalCustom!(...args);
+      },
+    },
+  );
+  return {
+    ...original,
+    execFile: wrappedExecFile,
   };
 });
 
@@ -65,6 +95,7 @@ function makeColorPng(outPath: string, color: string): void {
 }
 
 afterEach(() => {
+  defaultPlatformConfigContext.reset();
   vi.restoreAllMocks();
   mockExecFile.mockReset();
   for (const dir of tempDirs.splice(0)) {

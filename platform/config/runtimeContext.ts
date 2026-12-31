@@ -18,6 +18,14 @@ export interface RuntimeToolSlot {
   supportsInstructions?: boolean;
 }
 
+export type RuntimeComputeSlot = {
+  id: string;
+  enabled: boolean;
+  adapterId?: string;
+  supportedModes?: string[];
+  supportedMountKinds?: string[];
+};
+
 export interface RuntimeAssetPackRef {
   id: string;
   name: string;
@@ -93,6 +101,8 @@ export class ResourceFallbackExhaustedError extends Error {
 export class PlatformConfigContext {
   private readonly activeTools = new Map<string, RuntimeToolSlot>();
   private readonly disabledTools = new Set<string>();
+  private readonly activeCompute = new Map<string, RuntimeComputeSlot>();
+  private readonly disabledCompute = new Set<string>();
   private readonly disabledSkills = new Set<string>();
   private activeAssetPacks?: { repoRoot: string; packs: RuntimeAssetPackRef[] };
 
@@ -114,6 +124,27 @@ export class PlatformConfigContext {
 
   isToolDisabled(id: string): boolean {
     return this.disabledTools.has(id);
+  }
+
+  setConfiguredCompute(items: readonly RuntimeComputeSlot[]): void {
+    this.activeCompute.clear();
+    this.disabledCompute.clear();
+    for (const item of items) {
+      if (item.enabled) {
+        this.activeCompute.set(item.id, structuredClone(item));
+      } else {
+        this.disabledCompute.add(item.id);
+      }
+    }
+  }
+
+  isComputeDisabled(id: string): boolean {
+    return this.disabledCompute.has(id);
+  }
+
+  getActiveComputeConfig(id: string): RuntimeComputeSlot | undefined {
+    if (this.disabledCompute.has(id)) return undefined;
+    return this.activeCompute.get(id);
   }
 
   setDisabledSkills(skillIds: readonly string[]): void {
@@ -178,6 +209,8 @@ export class PlatformConfigContext {
   reset(): void {
     this.activeTools.clear();
     this.disabledTools.clear();
+    this.activeCompute.clear();
+    this.disabledCompute.clear();
     this.disabledSkills.clear();
     this.resetActiveAssetPacks();
   }
@@ -190,6 +223,9 @@ export function createPlatformConfigContext(): PlatformConfigContext {
 export const defaultPlatformConfigContext = createPlatformConfigContext();
 
 export const isToolDisabled = defaultPlatformConfigContext.isToolDisabled.bind(
+  defaultPlatformConfigContext,
+);
+export const isComputeDisabled = defaultPlatformConfigContext.isComputeDisabled.bind(
   defaultPlatformConfigContext,
 );
 export const isSkillDisabled = defaultPlatformConfigContext.isSkillDisabled.bind(

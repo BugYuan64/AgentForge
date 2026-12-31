@@ -442,11 +442,9 @@ describe("Muse default, 1K/2K/4K resolution tables, 4K Remotion, diffusion anti-
 
     // 3. Layer-2A workerSkillRefs surface in L2 describe_resource
     const ffmpegDetail = describeResourceFromConfig(rootLoaded.config, "ffmpeg")!;
-    expect(ffmpegDetail.linkedSkills.map((s) => s.skillId)).toContain("image-editing-and-qc");
+    expect(ffmpegDetail.linkedSkills.map((s) => s.skillId)).toContain("image-domain-orchestration");
     const chromiumDetail = describeResourceFromConfig(rootLoaded.config, "chromium")!;
-    expect(chromiumDetail.linkedSkills.map((s) => s.skillId)).toContain(
-      "precision-html-typography",
-    );
+    expect(chromiumDetail.linkedSkills.map((s) => s.skillId)).toContain("visual-series-designer");
 
     // 4. Layer-2B projection uses clean summary without setup noise on enabled providers
     const l2bEnabled = buildResourceProviderFromMeta(

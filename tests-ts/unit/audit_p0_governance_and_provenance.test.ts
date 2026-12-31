@@ -156,6 +156,15 @@ describe("P0 audit fixes: governance, PlanDraft, Option B & provenance", () => {
       title: "Bypass Test",
       projectDir: imgProjectDir,
     });
+    ws.saveQcReport(created.projectId, {
+      qcId: "qc-bypass-1",
+      projectId: created.projectId,
+      passed: true,
+      assetChecks: [],
+      blockingIssues: [],
+      warnings: [],
+      checkedAt: new Date().toISOString(),
+    });
     ws.saveReview(created.projectId, {
       verdict: "approve",
       imageScorecard: {

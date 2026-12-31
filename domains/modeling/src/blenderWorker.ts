@@ -1,6 +1,9 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  getActiveToolConfig,
+  ResourceDisabledError,
+} from "../../../platform/config/runtimeContext.js";
 import type { WorkerAllocationSlot } from "../../../platform/contracts/expertSlots.js";
 import type {
   RoleContextFileValue,
@@ -14,11 +17,8 @@ import {
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
 import {
-  buildSafeSpawnInvocation,
   defaultRoleExecutorRegistry,
   type RoleExecutorRegistry,
-  sanitizeWorkerEnv,
-  terminateProcessTree,
   type WorkerAuditSummary,
   type WorkerEffortLevel,
 } from "../../../platform/executors/index.js";
@@ -42,6 +42,7 @@ import {
 } from "../../../platform/skills/staging.js";
 import "./roleProfiles.js";
 import { type BlenderScriptVerifyReport, verifyBlenderScript } from "./blenderVerify.js";
+import { blenderToolDriver } from "./drivers/blenderDriver.js";
 import {
   buildModelingCatalogInventory,
   findModelingPreset,
@@ -50,7 +51,6 @@ import {
   resolveActiveBlenderRigsDirOrNull,
   resolveModelingPresetFile,
 } from "./modelingPresets.js";
-import { blenderModelingCommand, probeModelingTool } from "./providerRegistry.js";
 import { formatBlenderExecutionGuidance, loadCompiledModelingSpec } from "./shared/promptBridge.js";
 
 export interface BlenderSceneWorkerBundle {
@@ -321,10 +321,9 @@ export function prepareBlenderSceneWorkerBundle(options: {
 const MAX_BLENDER_LOG_CHARS = 8 * 1024 * 1024;
 const BLENDER_LOG_TRUNCATION_PREFIX = "[...output truncated...]\n";
 
-function appendBoundedTail(current: string, chunk: string, maxChars: number): string {
-  const output = current + chunk;
-  if (output.length <= maxChars) return output;
-  const tailLength = maxChars - BLENDER_LOG_TRUNCATION_PREFIX.length;
+function boundedBlenderLog(output = ""): string {
+  if (output.length <= MAX_BLENDER_LOG_CHARS) return output;
+  const tailLength = MAX_BLENDER_LOG_CHARS - BLENDER_LOG_TRUNCATION_PREFIX.length;
   return BLENDER_LOG_TRUNCATION_PREFIX + output.slice(-tailLength);
 }
 
@@ -337,11 +336,12 @@ async function runBlenderHelperProcess(options: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const blenderCmd = blenderModelingCommand();
-  const resolvedExists =
-    Boolean(blenderCmd.resolvedPath) &&
-    fs.statSync(blenderCmd.resolvedPath, { throwIfNoEntry: false })?.isFile();
-  if (!resolvedExists && !probeModelingTool("blender-3d", blenderCmd).available) {
+  const slot = getActiveToolConfig("blender-3d");
+  const probe = await blenderToolDriver.probe(slot, { repoRoot: options.repoRoot });
+  if (probe.status === "disabled") {
+    throw new ResourceDisabledError("modelingTools", "blender-3d");
+  }
+  if (!probe.available) {
     throw new Error("Tool unavailable: blender-3d");
   }
   const helperPath = resolveContainedPlatformPath(
@@ -349,17 +349,6 @@ async function runBlenderHelperProcess(options: {
     "domains/modeling/tools/blender_helper.py",
   );
   const rigsDir = resolveActiveBlenderRigsDirOrNull(options.repoRoot);
-  const fullArgs = [
-    "--background",
-    "--factory-startup",
-    "--disable-autoexec",
-    "--python-exit-code",
-    "1",
-    "--python",
-    helperPath,
-    "--",
-    ...options.args,
-  ];
   return withRenderLock(
     {
       lockName: options.lockName,
@@ -368,50 +357,38 @@ async function runBlenderHelperProcess(options: {
       label: options.label,
       signal: options.signal,
     },
-    () =>
-      new Promise<{ stdout: string; stderr: string; exitCode: number }>((resolve, reject) => {
-        const invocation = buildSafeSpawnInvocation(blenderCmd.filename, [
-          ...blenderCmd.args,
-          ...fullArgs,
-        ]);
-        const child = spawn(invocation.command, invocation.args, {
-          cwd: options.repoRoot,
-          windowsHide: true,
-          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-          stdio: ["ignore", "pipe", "pipe"],
-          env: sanitizeWorkerEnv({
-            PYTHONDONTWRITEBYTECODE: "1",
-            AGENTFORGE_BLENDER_HELPER_DIR: path.dirname(helperPath),
-            ...(rigsDir ? { AGENTFORGE_BLENDER_RIGS_DIR: rigsDir } : {}),
-          }),
+    async () => {
+      try {
+        const result = await blenderToolDriver.invoke!(slot, {
+          action: "run_script",
+          repoRoot: options.repoRoot,
+          timeoutMs: options.timeoutMs ?? 300_000,
+          signal: options.signal,
+          args: {
+            scriptPath: helperPath,
+            scriptArgs: options.args,
+            env: {
+              AGENTFORGE_BLENDER_HELPER_DIR: path.dirname(helperPath),
+              ...(rigsDir ? { AGENTFORGE_BLENDER_RIGS_DIR: rigsDir } : {}),
+            },
+          },
         });
-        let stdout = "";
-        let stderr = "";
-        const timer = setTimeout(() => {
-          if (child.pid) terminateProcessTree(child.pid);
-          reject(new Error(`Blender process timed out after ${options.timeoutMs ?? 300_000}ms`));
-        }, options.timeoutMs ?? 300_000);
-        const onAbort = () => {
-          if (child.pid) terminateProcessTree(child.pid);
+        return {
+          stdout: boundedBlenderLog(result.stdout),
+          stderr: boundedBlenderLog(result.stderr),
+          exitCode: result.exitCode ?? (result.ok ? 0 : 1),
         };
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-        child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-          stdout = appendBoundedTail(stdout, chunk, MAX_BLENDER_LOG_CHARS);
-        });
-        child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-          stderr = appendBoundedTail(stderr, chunk, MAX_BLENDER_LOG_CHARS);
-        });
-        child.once("error", (err) => {
-          clearTimeout(timer);
-          options.signal?.removeEventListener("abort", onAbort);
-          reject(err);
-        });
-        child.once("close", (code) => {
-          clearTimeout(timer);
-          options.signal?.removeEventListener("abort", onAbort);
-          resolve({ stdout, stderr, exitCode: code ?? 1 });
-        });
-      }),
+      } catch (error) {
+        // The driver rejects on a nonzero exit. Keep the smoke report and its captured logs.
+        const failure = error as { code?: unknown; stdout?: string; stderr?: string } | null;
+        if (typeof failure?.code !== "number") throw error;
+        return {
+          stdout: boundedBlenderLog(failure.stdout),
+          stderr: boundedBlenderLog(failure.stderr),
+          exitCode: failure.code,
+        };
+      }
+    },
   );
 }
 

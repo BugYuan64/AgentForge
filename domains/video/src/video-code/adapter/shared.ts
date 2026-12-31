@@ -1,12 +1,7 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
-import {
-  loadRootPluginRegistry,
-  resolveRuntimeToolCommand,
-} from "../../../../../platform/config/index.js";
+import { loadRootPluginRegistry } from "../../../../../platform/config/index.js";
 import type {
   AdapterTaskContext,
   CreationProject,
@@ -19,6 +14,7 @@ import {
   normalizePlatformRelativePath,
   resolveContainedPlatformPath,
 } from "../../../../../platform/core/paths.js";
+import { runFfmpeg } from "../../../../../platform/drivers/ffmpegDriver.js";
 import type { ImageProviderRegistry } from "../../image/imageProviderRegistry.js";
 import {
   type PluginRegistryConfig,
@@ -42,8 +38,6 @@ import {
   VideoDomainWorkspaceHandler,
   videoProjectOptions,
 } from "../videoWorkspace.js";
-
-const exec = promisify(execFile);
 
 export const videoArgs = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"];
 export const audioArgs = ["-c:a", "aac", "-ar", "48000", "-ac", "2"];
@@ -354,8 +348,7 @@ export function normalizeVideo(width: number, height: number, fps: number): stri
 
 export async function ffmpeg(context: AdapterTaskContext, args: string[]): Promise<void> {
   context.signal.throwIfAborted();
-  await exec(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+  await runFfmpeg(
     [
       "-hide_banner",
       "-nostdin",
@@ -368,7 +361,7 @@ export async function ffmpeg(context: AdapterTaskContext, args: string[]): Promi
       "1",
       ...args,
     ],
-    { cwd: context.stagingDir, windowsHide: true, signal: context.signal },
+    { cwd: context.stagingDir, signal: context.signal, timeoutMs: 0, maxBuffer: 1024 * 1024 },
   );
   context.signal.throwIfAborted();
 }

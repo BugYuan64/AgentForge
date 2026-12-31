@@ -28,18 +28,27 @@ import { resolveWorkerCommand } from "../core/processUtils.js";
 import { defaultRoleExecutorRegistry } from "../executors/builtin/index.js";
 import type { RoleExecutorRegistry } from "../executors/plugin.js";
 import {
+  type PreflightCheckReport as ExecutorPreflightCheckReport,
+  type PreflightTargetResult as ExecutorPreflightTargetResult,
+  type PreflightTargetStatus as ExecutorPreflightTargetStatus,
   KNOWN_EXECUTOR_DEFAULTS,
-  type PreflightCheckReport,
-  type PreflightTargetResult,
-  type PreflightTargetStatus,
   runExecutorPreflight,
   runVersionProbe,
 } from "../executors/preflight.js";
-import { pluginRegistryToUnifiedResources } from "./migration.js";
+import { defaultComputeBackendRegistry } from "./computeSession.js";
+import type { UnifiedResourceRegistryFile } from "./contracts.js";
+import { effectiveComputeMap, pluginRegistryToUnifiedResources } from "./migration.js";
 import { defaultResourcePluginRegistry, resolveDisabledTags } from "./registry.js";
 import { loadUnifiedResourceRegistry } from "./storage.js";
 
-export type { PreflightCheckReport, PreflightTargetResult, PreflightTargetStatus };
+export type PreflightTargetStatus = ExecutorPreflightTargetStatus | "unimplemented_slot";
+export type PreflightTargetResult = Omit<ExecutorPreflightTargetResult, "status"> & {
+  status: PreflightTargetStatus;
+};
+export type PreflightCheckReport<TTtsVoices = unknown> = Omit<
+  ExecutorPreflightCheckReport<TTtsVoices>,
+  "results"
+> & { results: PreflightTargetResult[] };
 
 async function probeHttpReachable(
   url: string,
@@ -510,10 +519,15 @@ const DOMAIN_TARGET_GROUPS: Record<string, string[]> = {
   game: ["godot", "godot-export-templates"],
 };
 
-function expandRequestedTargets(rawTargets: string[], knownIds: ReadonlySet<string>): string[] {
+function expandRequestedTargets(
+  rawTargets: string[],
+  knownIds: ReadonlySet<string>,
+  computeIds: ReadonlySet<string>,
+): string[] {
   const expanded = rawTargets.flatMap((raw) => {
     const token = raw.trim();
     if (!token) return [];
+    if (computeIds.has(token)) return [token];
     const group = Object.hasOwn(DOMAIN_TARGET_GROUPS, token.toLowerCase())
       ? DOMAIN_TARGET_GROUPS[token.toLowerCase()]
       : undefined;
@@ -566,19 +580,19 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
   const workersEnabled = preferTopLevelRoles
     ? (config.roles?.workers?.enabled ?? config.workers.enabled)
     : config.workers.enabled;
-  let unifiedResources: ReturnType<typeof pluginRegistryToUnifiedResources>["resources"];
-  if (options.loadConfig) {
-    unifiedResources = pluginRegistryToUnifiedResources(config).resources;
-  } else {
-    try {
-      unifiedResources = loadUnifiedResourceRegistry(options.repoRoot, {
-        configPath: options.pluginsConfigPath,
-        hydrateContext: false,
-      }).unified.resources;
-    } catch {
-      unifiedResources = pluginRegistryToUnifiedResources(config).resources;
-    }
+  let unified: UnifiedResourceRegistryFile;
+  try {
+    unified = loadUnifiedResourceRegistry(options.repoRoot, {
+      configPath: options.pluginsConfigPath,
+      hydrateContext: false,
+    }).unified;
+  } catch {
+    unified = pluginRegistryToUnifiedResources(config);
   }
+  const unifiedResources = options.loadConfig
+    ? pluginRegistryToUnifiedResources(config).resources
+    : unified.resources;
+  const computeBackends = effectiveComputeMap(unified);
   const expertExecutorIds = [
     resolveRegistryRoleBinding(config, "director"),
     resolveRegistryRoleBinding(config, "visual_reviewer"),
@@ -599,7 +613,9 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
           ...Object.keys(executors),
           ...[...tools, ...providers, ...videoProviders, ...mcps].map(({ id }) => id),
           ...unifiedResources.map(({ id }) => id),
+          ...computeBackends.keys(),
         ]),
+        new Set(computeBackends.keys()),
       )
     : [
         ...(workersEnabled
@@ -626,7 +642,11 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
     const mcp = mcps.find((entry) => entry.id === target);
     const isExecutor =
       Object.hasOwn(executors, target) ||
-      (!tool && !provider && !mcp && Object.hasOwn(KNOWN_EXECUTOR_DEFAULTS, target));
+      (!tool &&
+        !provider &&
+        !videoProvider &&
+        !mcp &&
+        Object.hasOwn(KNOWN_EXECUTOR_DEFAULTS, target));
     if (isExecutor) {
       executorTargets.push(target);
       return;
@@ -717,6 +737,25 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
       otherResults.set(target, probeToolTarget(tool, options.repoRoot, tools));
       return;
     }
+    const compute = computeBackends.get(target);
+    if (compute) {
+      const probeStart = performance.now();
+      const report = await defaultComputeBackendRegistry.probeBackend(target, compute, {
+        repoRoot: options.repoRoot,
+        probeMode,
+        ...(probeMode === "live" ? { timeoutMs: liveProbeTimeoutMs } : {}),
+      });
+      otherResults.set(target, {
+        target,
+        kind: "tool",
+        status: report.status,
+        detail: report.detail,
+        resolvedPath: report.resolvedPath,
+        fallbackHint: report.fallbackHint,
+        latencyMs: Math.round(performance.now() - probeStart),
+      });
+      return;
+    }
     const unifiedEntry = unifiedResources.find((entry) => entry.id === target);
     if (unifiedEntry) {
       const probeStart = performance.now();
@@ -748,7 +787,7 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
       target,
       kind: "unknown",
       status: "blocked",
-      detail: `Target '${target}' was not found in executors, image providers, domain tools, or companion MCPs.`,
+      detail: `Target '${target}' was not found in executors, compute backends, providers, domain tools, or companion MCPs.`,
       latencyMs: 0,
     });
   });
@@ -775,7 +814,7 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
     targets.some((id) => tools.some((tool) => tool.id === id && tool.category === "tts"));
 
   return {
-    ok: results.every((r) => r.status !== "blocked"),
+    ok: results.every((r) => r.status !== "blocked" && r.status !== "unimplemented_slot"),
     checkedAt: new Date().toISOString(),
     probeMode,
     totalLatencyMs: Math.round(performance.now() - started),

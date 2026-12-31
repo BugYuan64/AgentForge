@@ -118,6 +118,74 @@ export const ResourceBindingSchema = z.discriminatedUnion("kind", [
 export type ResourceBinding = z.infer<typeof ResourceBindingSchema>;
 export type ResourceBindingKind = ResourceBinding["kind"];
 
+export const ComputeModeSchema = z.enum(["local_process", "http_service", "batch_job"]);
+export type ComputeMode = z.infer<typeof ComputeModeSchema>;
+
+export const ComputeMountKindSchema = z.enum([
+  "local_dir",
+  "gdrive",
+  "cloud_volume",
+  "s3_bucket",
+  "hf_cache",
+]);
+export type ComputeMountKind = z.infer<typeof ComputeMountKindSchema>;
+
+export const ComputeMountBindingSchema = z.object({
+  kind: ComputeMountKindSchema,
+  source: z.string().min(1).max(400),
+  readOnly: z.boolean().optional(),
+  envRef: z.string().max(120).optional(),
+});
+export type ComputeMountBinding = z.infer<typeof ComputeMountBindingSchema>;
+
+export const ResolvedComputeMountSchema = ComputeMountBindingSchema.extend({
+  slot: z.string().min(1).max(80),
+  targetPath: z.string().min(1).max(300),
+});
+export type ResolvedComputeMount = z.infer<typeof ResolvedComputeMountSchema>;
+
+export const ResourceRequiredMountSchema = z.object({
+  slot: z.string().min(1).max(80),
+  targetPath: z.string().min(1).max(300),
+  readOnly: z.boolean().optional(),
+  optional: z.boolean().optional(),
+});
+export type ResourceRequiredMount = z.infer<typeof ResourceRequiredMountSchema>;
+
+export const ResourceComputeLastUsedSchema = z.object({
+  backendId: z.string().min(1).max(80),
+  mounts: z.record(z.string().min(1).max(80), ComputeMountBindingSchema).optional(),
+  serviceProfile: z.string().max(120).optional(),
+  updatedAt: z.string().min(1),
+  note: z.string().max(240).optional(),
+});
+export type ResourceComputeLastUsed = z.infer<typeof ResourceComputeLastUsedSchema>;
+
+export const ResourceComputeBindingSchema = z.object({
+  default: z.string().min(1).max(80).default("local"),
+  backends: z.array(z.string().min(1).max(80)).optional(),
+  requiredModes: z.array(ComputeModeSchema).optional(),
+  requiredMounts: z.array(ResourceRequiredMountSchema).optional(),
+  lastUsed: ResourceComputeLastUsedSchema.optional(),
+});
+export type ResourceComputeBinding = z.infer<typeof ResourceComputeBindingSchema>;
+
+export const ComputeBackendDefinitionSchema = z.object({
+  id: z.string().min(1).max(80).optional(),
+  name: z.string().min(1).max(160),
+  adapterId: z.string().min(1).max(80),
+  enabled: z.boolean().default(false),
+  tags: z.array(ResourceTagSchema).default([]),
+  supportedModes: z.array(ComputeModeSchema).min(1),
+  supportedMountKinds: z.array(ComputeMountKindSchema).min(1),
+  binding: ResourceBindingSchema,
+  defaultMounts: z.record(z.string().min(1).max(80), ComputeMountBindingSchema).optional(),
+  config: z.record(z.string(), z.unknown()).default({}),
+  notes: z.string().max(600).default(""),
+});
+export type ComputeBackendDefinition = z.infer<typeof ComputeBackendDefinitionSchema>;
+export type ComputeBackendDefinitionInput = z.input<typeof ComputeBackendDefinitionSchema>;
+
 export const ResourcePoolEntrySchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().min(1).max(160),
@@ -129,6 +197,7 @@ export const ResourcePoolEntrySchema = z.object({
   tags: z.array(ResourceTagSchema).default([]),
   disabledTags: z.array(DisableableResourceTagSchema).optional(),
   binding: ResourceBindingSchema,
+  compute: ResourceComputeBindingSchema.optional(),
   config: z.record(z.string(), z.unknown()).default({}),
   notes: z.string().max(600).default(""),
 });
@@ -147,6 +216,7 @@ export type ResourceTagQuery = z.infer<typeof ResourceTagQuerySchema>;
 export const DomainResourceSubscriptionSchema = z.object({
   domain: z.enum(["image", "video", "modeling", "game", "cross_domain"]),
   selectors: z.array(ResourceTagQuerySchema).min(1),
+  computeSelectors: z.array(ResourceTagQuerySchema).optional(),
 });
 export type DomainResourceSubscription = z.infer<typeof DomainResourceSubscriptionSchema>;
 
@@ -163,12 +233,111 @@ export const UnifiedResourceRegistryFileSchema = z.object({
   schemaVersion: z.literal(5),
   mode: z.literal("headless_pluggable").default("headless_pluggable"),
   executors: z.record(z.string().min(1).max(80), RegistryExecutorDefinitionSchema).optional(),
+  compute: z.record(z.string().min(1).max(80), ComputeBackendDefinitionSchema).optional(),
   resources: z.array(ResourcePoolEntrySchema).default([]),
   roles: RolesPluginSectionSchema.optional(),
   skills: UnifiedSkillsSectionSchema.optional(),
 });
 export type UnifiedResourceRegistryFile = z.infer<typeof UnifiedResourceRegistryFileSchema>;
 export type UnifiedResourceRegistryFileInput = z.input<typeof UnifiedResourceRegistryFileSchema>;
+
+export interface ServiceBlueprint {
+  serviceId: string;
+  port: number;
+  healthPath: string;
+  startupTimeoutSec?: number;
+  idleShutdownSec?: number;
+  bootstrap?: {
+    command?: string;
+    script?: string;
+    dockerImageRef?: string;
+    volumeRef?: string;
+  };
+  mounts: ResolvedComputeMount[];
+}
+
+export interface ComputeSessionReleaseResult {
+  ok: boolean;
+  warning?: string;
+}
+
+export interface ComputeSessionEndpoint {
+  baseUrl: string;
+  headers?: Record<string, string>;
+}
+
+export interface ComputeSession {
+  readonly backendId: string;
+  readonly modes: readonly ComputeMode[];
+  readonly leaseKey?: string;
+  uploadFile?(
+    localPath: string,
+    remotePath: string,
+    signal?: AbortSignal,
+  ): Promise<{ bytes: number; sha256: string }>;
+  downloadFile?(
+    remotePath: string,
+    localPath: string,
+    signal?: AbortSignal,
+  ): Promise<{ bytes: number; sha256: string }>;
+  exec?(
+    spec: { command?: string; code?: string; args?: Record<string, unknown>; timeoutSec?: number },
+    signal?: AbortSignal,
+  ): Promise<ToolInvokeResult>;
+  invokeAction?(req: ToolInvokeRequest): Promise<ToolInvokeResult>;
+  ensureService?(
+    blueprint: ServiceBlueprint,
+    signal?: AbortSignal,
+  ): Promise<ComputeSessionEndpoint>;
+  release(): Promise<ComputeSessionReleaseResult>;
+}
+
+export interface ComputeSessionAcquireOptions {
+  repoRoot: string;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  leaseKey?: string;
+  mounts?: ResolvedComputeMount[];
+  serviceBlueprint?: ServiceBlueprint;
+}
+
+export interface ComputeBackendAdapterPlugin<TCompat = Record<string, unknown>> {
+  readonly adapterId: string;
+  readonly name: string;
+  readonly bindingKind: ResourceBindingKind;
+  readonly canonicalTags: readonly ResourceTag[];
+  readonly supportedModes: readonly ComputeMode[];
+  readonly supportedMountKinds: readonly ComputeMountKind[];
+  readonly allowedInstanceTagPrefixes?: readonly string[];
+  readonly licenseBoundary?: "external_gpl_process" | "standard";
+  readonly workerSkillRefs?: ReadonlyArray<ToolDriverSkillRef>;
+
+  validateConfig?(config: Record<string, unknown>): void;
+
+  probe(
+    backendId: string,
+    def: ComputeBackendDefinition,
+    ctx: ToolProbeContext,
+  ): Promise<ToolProbeReport<TCompat>> | ToolProbeReport<TCompat>;
+
+  acquireSession(
+    backendId: string,
+    def: ComputeBackendDefinition,
+    opts: ComputeSessionAcquireOptions,
+  ): Promise<ComputeSession>;
+
+  invoke?(
+    backendId: string,
+    def: ComputeBackendDefinition,
+    req: ToolInvokeRequest,
+  ): Promise<ToolInvokeResult>;
+
+  getCompatProfile?(probe: ToolProbeReport<TCompat>): TCompat;
+
+  verifyArtifact?(input: ToolVerifyInput): Promise<ToolVerifyResult> | ToolVerifyResult;
+}
 
 /**
  * Unified resource adapter contract (`ResourcePlugin = ResourceTarget + ResourceAdapterPlugin`).
@@ -191,7 +360,11 @@ export interface ResourceAdapterPlugin<TCompat = Record<string, unknown>> {
     ctx: ToolProbeContext,
   ): Promise<ToolProbeReport<TCompat>> | ToolProbeReport<TCompat>;
 
-  invoke?(entry: ResourcePoolEntry, req: ToolInvokeRequest): Promise<ToolInvokeResult>;
+  invoke?(
+    entry: ResourcePoolEntry,
+    req: ToolInvokeRequest,
+    session?: ComputeSession,
+  ): Promise<ToolInvokeResult>;
 
   getCompatProfile?(probe: ToolProbeReport<TCompat>): TCompat;
 

@@ -602,13 +602,13 @@ describe("Batch 1 audit fixes (F-01, F-05, F-06, F-11, F-12)", () => {
         await m.handlers.modeling_project!({
           action: "role_job_wait",
           jobId: queued.jobId,
-          timeoutMs: 999_999,
+          timeoutMs: 2_500_000,
         })
       ).data as Record<string, any>;
       expect(clampedWait.completed).toBe(true);
-      expect(clampedWait.effectiveTimeoutMs).toBe(120_000);
+      expect(clampedWait.effectiveTimeoutMs).toBe(1_800_000);
       expect(clampedWait.timeoutClamped).toBe(true);
-      expect(clampedWait.maxTimeoutMs).toBe(120_000);
+      expect(clampedWait.maxTimeoutMs).toBe(1_800_000);
     } finally {
       m.close();
     }

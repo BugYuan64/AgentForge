@@ -1,5 +1,5 @@
 ﻿import type React from "react";
-import { Composition } from "remotion";
+import { type AnyZodObject, Composition } from "remotion";
 import {
   ASPECT_DIMENSIONS,
   type Storyboard,
@@ -11,6 +11,9 @@ import {
   StoryboardComposition,
   type StoryboardCompositionProps,
 } from "./components/StoryboardComposition.js";
+
+// Map the interface's known keys to satisfy Remotion's Record constraint.
+type CompositionInputProps = Pick<StoryboardCompositionProps, keyof StoryboardCompositionProps>;
 
 const preset = TEMPLATE_PRESETS[0]!;
 
@@ -25,30 +28,30 @@ export const DEFAULT_STORYBOARD: Storyboard = StoryboardSchema.parse({
 
 export const RemotionRoot: React.FC = () => (
   <>
-    <Composition
+    <Composition<AnyZodObject, CompositionInputProps>
       id="StoryboardVideo"
-      component={StoryboardComposition as any}
+      component={StoryboardComposition}
       defaultProps={{ storyboard: DEFAULT_STORYBOARD }}
       width={DEFAULT_STORYBOARD.width}
       height={DEFAULT_STORYBOARD.height}
       fps={DEFAULT_STORYBOARD.fps}
       durationInFrames={totalStoryboardFrames(DEFAULT_STORYBOARD)}
-      calculateMetadata={({ props }: { props: StoryboardCompositionProps }) => ({
+      calculateMetadata={({ props }) => ({
         width: props.storyboard.width,
         height: props.storyboard.height,
         fps: props.storyboard.fps,
         durationInFrames: totalStoryboardFrames(props.storyboard),
       })}
     />
-    <Composition
+    <Composition<AnyZodObject, CompositionInputProps>
       id="SingleShotPreview"
-      component={StoryboardComposition as any}
+      component={StoryboardComposition}
       defaultProps={{ storyboard: DEFAULT_STORYBOARD }}
       width={DEFAULT_STORYBOARD.width}
       height={DEFAULT_STORYBOARD.height}
       fps={DEFAULT_STORYBOARD.fps}
       durationInFrames={DEFAULT_STORYBOARD.shots[0]!.durationInFrames}
-      calculateMetadata={({ props }: { props: StoryboardCompositionProps }) => {
+      calculateMetadata={({ props }) => {
         const { storyboard, activeShotId } = props;
         const shot = storyboard.shots.find(({ id }) => id === activeShotId) ?? storyboard.shots[0]!;
         const previewProps: StoryboardCompositionProps = { ...props, activeShotId: shot.id };

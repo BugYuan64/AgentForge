@@ -6,23 +6,32 @@ import {
   assertNoPlaintextSecrets,
   hydratePlatformConfigContext,
   loadRootPluginRegistry,
+  openRegistryAudit,
   type PluginSaveTarget,
+  readV5RegistryBase,
   resolveLocalOverridePath,
+  resolveRegistryWritePath,
   resolveRootPluginConfigPath,
 } from "../config/registryKernel.js";
-import type { PlatformConfigContext } from "../config/runtimeContext.js";
+import {
+  defaultPlatformConfigContext,
+  type PlatformConfigContext,
+} from "../config/runtimeContext.js";
 import {
   EnableAuditRecordSchema,
   type PendingEnableApproval,
   ResourceEnableApprovalError,
 } from "../contracts/pluginRegistry.js";
-import { atomicWritePlatformFile, resolveContainedPlatformPath } from "../core/paths.js";
+import { withPidFileLock } from "../core/fileLock.js";
+import { atomicWritePlatformFile } from "../core/paths.js";
 import {
   type UnifiedResourceRegistryFile,
   UnifiedResourceRegistryFileSchema,
 } from "./contracts.js";
 import {
+  computeSparseUnifiedOverride,
   detectUnifiedResourceEnableChanges,
+  hydrateConfiguredComputeFromUnified,
   isUnifiedResourceRegistryOverride,
   mergeUnifiedResourceRegistries,
   pluginRegistryToUnifiedResources,
@@ -39,7 +48,7 @@ export interface LoadedUnifiedResourceRegistry {
 }
 
 /**
- * Loads a resource registry as a `schemaVersion: 5` document with resource and executor pools.
+ * Loads a resource registry as a `schemaVersion: 5` document with resource, executor, and compute pools.
  * Defaults to `resources/registry/agentforge.resources.json`. An explicit `configPath` can
  * also point to a v2/v3/v4 registry, which is converted in memory.
  */
@@ -82,6 +91,7 @@ export function loadUnifiedResourceRegistry(
         registry: options.registry,
       });
       hydratePlatformConfigContext(repoRoot, projected, options.context);
+      hydrateConfiguredComputeFromUnified(unified, options.context ?? defaultPlatformConfigContext);
     }
     return {
       unified,
@@ -97,8 +107,12 @@ export function loadUnifiedResourceRegistry(
     hydrateContext: options.hydrateContext,
     context: options.context,
   });
+  const unified = root.unified ?? pluginRegistryToUnifiedResources(root.config);
+  if (!root.unified && options.hydrateContext !== false) {
+    hydrateConfiguredComputeFromUnified(unified, options.context ?? defaultPlatformConfigContext);
+  }
   return {
-    unified: pluginRegistryToUnifiedResources(root.config),
+    unified,
     configPath: root.configPath,
     localOverridePath: root.localOverridePath,
     hasLocalOverride: root.hasLocalOverride,
@@ -134,57 +148,68 @@ export function saveUnifiedResourceRegistry(options: {
 
   const basePath = path.resolve(repoRoot, options.configPath);
   const localOverridePath = resolveLocalOverridePath(basePath);
-  const localExists =
-    localOverridePath !== basePath &&
-    (fs.statSync(localOverridePath, { throwIfNoEntry: false })?.isFile() ?? false);
-
-  let changes: PendingEnableApproval[] = [];
-  if (fs.existsSync(basePath)) {
-    const previous = loadUnifiedResourceRegistry(repoRoot, {
-      configPath: basePath,
-      hydrateContext: false,
-      registry,
-    }).unified;
-    changes = detectUnifiedResourceEnableChanges(previous, validated, registry);
-    if (changes.length > 0 && options.userApprovedEnableToggle !== true) {
-      throw new ResourceEnableApprovalError(changes);
-    }
-  }
-
-  const target = options.target ?? "local";
-  const writeToLocal =
-    localOverridePath !== basePath && (target === "local" || (target === "auto" && localExists));
-  const savedPath = writeToLocal ? localOverridePath : basePath;
-  atomicWritePlatformFile(
-    path.dirname(savedPath),
-    savedPath,
-    `${JSON.stringify(validated, null, 2)}\n`,
+  const savedPath = resolveRegistryWritePath(
+    basePath,
+    localOverridePath,
+    options.target ?? "local",
   );
+  return withPidFileLock(
+    `${savedPath}.lock`,
+    () => {
+      const baseExists = fs.existsSync(basePath);
+      const previous = baseExists
+        ? loadUnifiedResourceRegistry(repoRoot, {
+            configPath: basePath,
+            hydrateContext: false,
+            registry,
+          }).unified
+        : undefined;
+      const changes = previous
+        ? detectUnifiedResourceEnableChanges(previous, validated, registry)
+        : [];
+      const approvalNote = options.approvalNote?.trim();
+      if (changes.length && (options.userApprovedEnableToggle !== true || !approvalNote)) {
+        throw new ResourceEnableApprovalError(changes);
+      }
 
-  if (changes.length > 0 && options.auditDir) {
-    const auditRoot = path.resolve(options.auditDir);
-    fs.mkdirSync(auditRoot, { recursive: true });
-    const auditPath = resolveContainedPlatformPath(auditRoot, "registry-audit.jsonl");
-    const timestamp = new Date().toISOString();
-    const approvalNote = options.approvalNote?.trim() || "Approved unified resource toggle";
-    for (const change of changes) {
-      const record = EnableAuditRecordSchema.parse({
-        timestamp,
-        category: change.category,
-        id: change.id,
-        action: change.action,
-        previousEnabled: change.previousEnabled,
-        nextEnabled: change.requestedEnabled,
-        approvalNote,
-      });
-      fs.appendFileSync(auditPath, `${JSON.stringify(record)}\n`, "utf8");
-    }
-  }
+      const base = savedPath !== basePath ? readV5RegistryBase(basePath) : undefined;
+      const payload = base
+        ? computeSparseUnifiedOverride(base, validated)
+        : savedPath !== basePath && baseExists
+          ? { ...validated, mergeStrategy: "replace" }
+          : validated;
+      const timestamp = new Date().toISOString();
+      const lines = changes.map(({ requestedEnabled, ...change }) =>
+        JSON.stringify(
+          EnableAuditRecordSchema.parse({
+            ...change,
+            timestamp,
+            nextEnabled: requestedEnabled,
+            approvalNote,
+          }),
+        ),
+      );
+      const auditRoot = path.resolve(options.auditDir ?? path.join(repoRoot, ".local"));
+      const audit = lines.length ? openRegistryAudit(auditRoot) : undefined;
+      try {
+        atomicWritePlatformFile(
+          path.dirname(savedPath),
+          savedPath,
+          `${JSON.stringify(payload, null, 2)}\n`,
+        );
+        if (audit !== undefined) fs.appendFileSync(audit, `${lines.join("\n")}\n`);
+      } finally {
+        if (audit !== undefined) fs.closeSync(audit);
+      }
 
-  if (options.hydrateContext !== false) {
-    const projected = unifiedResourcesToPluginRegistryConfig(validated, { registry });
-    hydratePlatformConfigContext(repoRoot, projected, options.context);
-  }
-
-  return { savedPath, unified: validated, changes };
+      if (options.hydrateContext !== false) {
+        const projected = unifiedResourcesToPluginRegistryConfig(validated, { registry });
+        const context = options.context ?? defaultPlatformConfigContext;
+        hydratePlatformConfigContext(repoRoot, projected, context);
+        hydrateConfiguredComputeFromUnified(validated, context);
+      }
+      return { savedPath, unified: validated, changes };
+    },
+    { reentrant: true, label: "registry" },
+  );
 }

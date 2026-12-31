@@ -4,7 +4,7 @@ description: Prepare CSV or JSON rows for template-driven marketing videos and m
 domain: video
 domains: [video, media]
 kind: workflow
-targetRoles: [worker:shot_coder, worker:template_filler, director]
+targetRoles: [worker:video_shot_coder, worker:video_template_filler, director]
 loadPolicy: on_demand
 ---
 
@@ -16,7 +16,7 @@ Respond in the user's conversation language and preserve approved claims, brand 
 
 ## Define one campaign layout
 
-Use `tpl-marketing-batch` and `marketing_card`; deliver variants as parameter rows. Call `get_component_catalog` before preparing rows.
+Use `tpl-marketing-batch` and `marketing_card`; deliver variants as parameter rows. Call `media_catalog(action="components")` before preparing rows.
 
 - Supply `headline`, `metricValue`, `metricLabel`, and `sellingPoints` for every row. Set `brandName`, `badge`, and `ctaText` explicitly so template defaults do not enter production copy.
 - Keep a headline to about 48 characters, a short metric such as `10x` or `-20%`, a metric label that states what was measured, three parallel selling points, and a CTA under 18 characters. Schema limits are 100/32/60/48 characters and 1-4 selling points of up to 80 characters.
@@ -49,10 +49,10 @@ Each row creates its own project. Use text-only rows or a supported `imageSrc` t
 
 ## Produce matching static covers
 
-Search `search_resource_library({ source: "image-templates", itemId })` for a native layout per ratio and inspect `defaultProps`. Map approved campaign copy to its fields, then call `render_image_template({ projectId, presetId, assetId, props, imageAssetId })`. Use stable cover IDs keyed by row and ratio. Review each PNG for native aspect, typography, complete claim and CTA where required, and consistency with the matching video.
+Search `media_catalog({ action: "search_library", source: "image-templates", itemId })` for a native layout per ratio and inspect `defaultProps`. Map approved campaign copy to its fields, then call `media_produce({ action: "image_template", projectId, presetId, assetId, props, imageAssetId })`. Use stable cover IDs keyed by row and ratio. Review each PNG for native aspect, typography, complete claim and CTA where required, and consistency with the matching video.
 
 ## Review, retry, and retain evidence
 
 Run a pilot with the longest copy, a localized variant, and a typical row when available. Read `summaryMarkdownPath` (`batch-summary.md`) and inspect status, QC state, video, SHA256, and errors per item. Fix `validation_failed`, `render_failed`, and `qc_failed` rows by `itemId`, rerun only those rows with `runQc: true`, confirm accepted hashes and `passed` states, and inspect the corresponding 3x2 contact sheets before acceptance.
 
-Keep final files, summaries, and QC evidence before reclaiming build storage. `cleanup_project_build` and `clear_cache` are registered MCP tools and can be used after preserving evidence; preview with `dryRun: true` when appropriate.
+Preserve final files, summaries, and QC evidence before reclaiming build storage with `media_project(action="cleanup")` or `media_project(action="clear_cache")`. Use `dryRun: true` to preview cleanup.

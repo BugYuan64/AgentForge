@@ -13,6 +13,7 @@ import type {
   WorkerRole,
 } from "../contracts/executorRuntime.js";
 import { inferModelFamily } from "../contracts/expertSlots.js";
+import { buildSafeSpawnInvocation, resolveWorkerCommand } from "../core/processUtils.js";
 import { defaultRoleExecutorRegistry } from "./builtin/index.js";
 import type { RoleExecutorRegistry } from "./plugin.js";
 
@@ -212,7 +213,12 @@ function inspectClaudeDefaults(homeDir: string, env: NodeJS.ProcessEnv): LocalCl
 
 // The CLI's version probe also succeeds when signed out. Query only its model catalog,
 // and share the result across registry probes and the dispatch preflight in this process.
-const agyCatalogs = new Map<string, { models: Map<string, string>; error?: string }>();
+const AGY_CATALOG_TTL_MS = 120_000;
+const AGY_CATALOG_ERROR_TTL_MS = 15_000;
+const agyCatalogs = new Map<
+  string,
+  { catalog: { models: Map<string, string>; error?: string }; cachedAt: number }
+>();
 
 // Antigravity lists some effort levels as separate immutable model IDs. A second
 // --effort parameter conflicts with these IDs, even if the requested value is max.
@@ -243,20 +249,24 @@ function inspectAgyDefaults(
   binary: string,
   probe: RuntimeInspectOptions["probeAgy"],
 ): LocalCliDefaults {
-  const executable = path.isAbsolute(binary) ? binary : resolveCommandOnPath(binary);
+  const executable = path.isAbsolute(binary) ? binary : resolveWorkerCommand(binary);
   const defaults: LocalCliDefaults = {
     defaultEffort: "max",
     defaultEffortSource: "builtin",
     availableModels: [],
   };
   if (!executable) return { ...defaults, unavailableReason: "agy command unavailable" };
-  let catalog = agyCatalogs.get(executable);
+  const cached = agyCatalogs.get(executable);
+  const ttl = cached?.catalog.error ? AGY_CATALOG_ERROR_TTL_MS : AGY_CATALOG_TTL_MS;
+  let catalog = cached && Date.now() - cached.cachedAt < ttl ? cached.catalog : undefined;
   const shouldProbe = probe === true || (probe === "if_missing" && !catalog);
   if (shouldProbe && process.env.VIDEOCREATOR_AGY_CHILD !== "1") {
-    const result = spawnSync(executable, ["models"], {
+    const invocation = buildSafeSpawnInvocation(executable, ["models"]);
+    const result = spawnSync(invocation.command, invocation.args, {
       env: { ...process.env, VIDEOCREATOR_AGY_CHILD: "1" },
       encoding: "utf8",
       windowsHide: true,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       timeout: 12_000,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -277,7 +287,7 @@ function inspectAgyDefaults(
         : "agy models failed or returned an empty catalog";
     }
     catalog = { models, error };
-    agyCatalogs.set(executable, catalog);
+    agyCatalogs.set(executable, { catalog, cachedAt: Date.now() });
   }
   if (!catalog) {
     return { ...defaults, unavailableReason: "Run detect_agents to verify the agy model catalog" };
@@ -378,9 +388,8 @@ function isExecutorAvailable(
       : Boolean(resolveCommandOnPath(pluginBin));
   }
   const bin = def.binary?.trim() || (def.kind === "codex_cli" ? "codex" : "claude");
-  return path.isAbsolute(bin)
-    ? (fs.statSync(bin, { throwIfNoEntry: false })?.isFile() ?? false)
-    : Boolean(resolveCommandOnPath(bin));
+  const resolved = resolveWorkerCommand(bin);
+  return Boolean(resolved && fs.statSync(resolved, { throwIfNoEntry: false })?.isFile());
 }
 
 export function resolveExecutorRuntime(

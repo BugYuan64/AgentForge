@@ -37,11 +37,21 @@ def turntable(center, radius, start=1, frames=120, azimuth=0, angle=360, elevati
         pivot.rotation_euler.z = radians(degrees)
         pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=frame)
     # Blender 5 uses layered actions. The pivot is new and owns only this rotation channel.
-    for layer in pivot.animation_data.action.layers:
-        for strip in layer.strips:
-            for bag in strip.channelbags:
-                for curve in bag.fcurves:
-                    for key in curve.keyframe_points:
-                        key.interpolation = "LINEAR"
+    action = pivot.animation_data.action
+    if hasattr(action, "layers"):
+        curves = (
+            curve
+            for layer in action.layers
+            for strip in layer.strips
+            for bag in strip.channelbags
+            for curve in bag.fcurves
+        )
+    elif hasattr(action, "fcurves"):
+        curves = action.fcurves
+    else:
+        curves = ()
+    for curve in curves:
+        for key in curve.keyframe_points:
+            key.interpolation = "LINEAR"
     scene.frame_set(start)
     return obj

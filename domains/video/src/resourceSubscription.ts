@@ -19,6 +19,12 @@ export const VIDEO_DOMAIN_RESOURCES: DomainResourceSubscription = {
       anyTags: ["domain:video", "domain:shared"],
     },
   ],
+  computeSelectors: [
+    {
+      allTags: [RESOURCE_CATEGORY_TAGS.compute_backend],
+      anyTags: ["domain:video", "domain:shared"],
+    },
+  ],
 };
 
 defaultDomainSubscriptionRegistry.register(VIDEO_DOMAIN_RESOURCES, { replace: true });

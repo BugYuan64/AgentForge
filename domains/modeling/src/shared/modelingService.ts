@@ -1,9 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-  getActiveToolConfig,
-  ResourceDisabledError,
-} from "../../../../platform/config/runtimeContext.js";
+import { getActiveToolConfig } from "../../../../platform/config/runtimeContext.js";
 import {
   type NormalizedVisualReviewerChecksResult,
   normalizeVisualReviewerChecksDetailed,
@@ -23,23 +20,25 @@ import {
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
 import { runFfmpeg, runFfprobeSync } from "../../../../platform/drivers/ffmpegDriver.js";
-import { defaultRoleExecutorRegistry } from "../../../../platform/executors/builtin/index.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverSlotConfig,
   type ToolInvokeResult,
 } from "../../../../platform/plugins/toolDriver.js";
 import {
-  defaultResourcePluginRegistry,
-  loadUnifiedResourceRegistry,
-  RESOURCE_CATEGORY_TAGS,
-} from "../../../../platform/resources/index.js";
+  resolveResourceComputeTarget,
+  withComputeSession,
+} from "../../../../platform/resources/computeSession.js";
+import { loadUnifiedResourceRegistry } from "../../../../platform/resources/index.js";
 import {
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
 } from "../../../../platform/roles/index.js";
+import {
+  extractOpenFindingsFromReviewHistory as extractPlatformOpenFindingsFromReviewHistory,
+  resolveReadyDomainRoleExecutors,
+} from "../../../../platform/roles/shared/domainRoleHelpers.js";
 import { SingleInstanceSlotLock } from "../../../../platform/roles/shared/singleInstanceLock.js";
-import { loadPlatformRoleSlotConfig } from "../../../../platform/roles/shared/slotConfig.js";
 import { verifyBlenderScript } from "../blenderVerify.js";
 import { blenderToolDriver } from "../drivers/blenderDriver.js";
 import { scultaToolDriver } from "../drivers/scultaDriver.js";
@@ -137,102 +136,16 @@ export function persistRefinedModelingSpec(
   return { refinedSpecPath, revisionPath, refinedSpecHash };
 }
 
-function truncateFindingMessage(raw: string): string {
-  return raw
-    .trim()
-    .slice(0, OPEN_FINDING_MAX_MESSAGE_CHARS)
-    .replace(/[\uD800-\uDBFF]$/u, "");
-}
-
 export function extractOpenFindingsFromReviewHistory(
   history: ModelingReviewEntry[],
   callerIssues?: string[],
 ): PlatformOpenFinding[] {
-  const findings = new Map<string, PlatformOpenFinding>();
-  const closed = new Set<string>();
-  for (const { round, report, openFindings } of history) {
-    for (const finding of openFindings ?? []) {
-      if (closed.has(finding.findingId)) continue;
-      findings.set(finding.findingId, {
-        ...finding,
-        message: truncateFindingMessage(finding.message) || "Visual review finding",
-      });
-    }
-    (report.issues ?? []).forEach((issue, index) => {
-      if (issue.severity !== "blocking") return;
-      if (/^Unresolved prior-round open findings block approval:/i.test(issue.message.trim())) {
-        return;
-      }
-      const slug = issue.message
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "_")
-        .slice(0, 40)
-        .replace(/_$/, "");
-      const findingId = `r${round}_issue_${index + 1}_${slug || "blocking"}`;
-      if (closed.has(findingId)) return;
-      findings.set(findingId, {
-        findingId,
-        targetId: issue.targetId,
-        severity: "blocking",
-        category: issue.category,
-        message: truncateFindingMessage(issue.message) || "Visual review finding",
-        round,
-        source: "issue",
-      });
-    });
-    (report.styleFidelityFindings ?? []).forEach((finding, index) => {
-      const status = /^\s*(?:\[(partial|fail)\]|(partial|fail)\b)/i.exec(finding);
-      if (!status) return;
-      const findingId = `r${round}_finding_${index + 1}`;
-      if (closed.has(findingId)) return;
-      findings.set(findingId, {
-        findingId,
-        targetId: report.projectId,
-        severity: (status[1] ?? status[2])?.toLowerCase() === "fail" ? "blocking" : "partial",
-        category: "style_fidelity",
-        message: truncateFindingMessage(finding),
-        round,
-        source: "finding",
-      });
-    });
-    for (const resolution of report.findingResolutions ?? []) {
-      if (resolution.status === "still_open") continue;
-      closed.add(resolution.findingId);
-      findings.delete(resolution.findingId);
-    }
-  }
-  const open = [...findings.values()]
-    .sort((left, right) => {
-      const priority = { blocking: 0, partial: 1, suggestion: 2 };
-      return (
-        Number(left.source === "caller") - Number(right.source === "caller") ||
-        priority[left.severity] - priority[right.severity] ||
-        right.round - left.round
-      );
-    })
-    .slice(0, 32);
-  const seen = new Set(
-    [...findings.values()].map((finding) => finding.message.trim().toLowerCase()),
-  );
-  const latest = history.at(-1);
-  for (const issue of callerIssues ?? []) {
-    if (open.length >= 32) break;
-    const message = truncateFindingMessage(issue);
-    const key = message.toLowerCase();
-    const findingId = `caller_${sha256CanonicalJson(key).slice(0, 16)}`;
-    if (!message || seen.has(key) || closed.has(findingId)) continue;
-    seen.add(key);
-    open.push({
-      findingId,
-      targetId: latest?.report.projectId ?? "modeling",
-      severity: "blocking",
-      category: "style_fidelity",
-      message,
-      round: (latest?.round ?? 0) + 1,
-      source: "caller",
-    });
-  }
-  return open;
+  return extractPlatformOpenFindingsFromReviewHistory(history, {
+    callerIssues,
+    defaultTargetId: "modeling",
+    maxFindings: 32,
+    maxMessageChars: OPEN_FINDING_MAX_MESSAGE_CHARS,
+  });
 }
 
 /**
@@ -285,33 +198,7 @@ export function resolveReadyModelingRoleExecutors(
     | "modeling_html_showcase_coder",
   configPath?: string,
 ): { enabled: boolean; readyExecutorIds: string[] } {
-  try {
-    const slot = loadPlatformRoleSlotConfig({
-      repoRoot,
-      role,
-      configPath,
-    });
-    const isSingle = role === "director" || role === "visual_reviewer";
-    const enabled = isSingle ? slot.enabled : slot.workersEnabled && slot.enabled;
-    if (!enabled) return { enabled: false, readyExecutorIds: [] };
-    const ready = new Set<string>();
-    for (const adapter of slot.adapters) {
-      if (!adapter.effectiveEnabled) continue;
-      if (adapter.kind === "deterministic_local") continue;
-      if (adapter.kind === "builtin_api") {
-        ready.add(adapter.executorId);
-        continue;
-      }
-      const plugin = defaultRoleExecutorRegistry.get(adapter.kind);
-      const binary = adapter.executorId === slot.primary ? slot.primaryBinary : undefined;
-      if (!plugin?.resolveBinary || plugin.resolveBinary({ binary })) {
-        ready.add(adapter.executorId);
-      }
-    }
-    return { enabled: true, readyExecutorIds: [...ready] };
-  } catch {
-    return { enabled: false, readyExecutorIds: [] };
-  }
+  return resolveReadyDomainRoleExecutors({ repoRoot, role, configPath });
 }
 
 export function updateModelingProjectState(projectDir: string, patch: Record<string, unknown>) {
@@ -777,67 +664,71 @@ export async function renderSequenceViaDriver(options: {
   stderr?: string;
   error?: string;
 }> {
-  const target = options.computeTarget?.trim() || "local";
+  const { unified } = loadUnifiedResourceRegistry(options.repoRoot, { hydrateContext: false });
+  const blenderEntry = unified.resources.find((resource) => resource.id === "blender-3d");
+  const target = resolveResourceComputeTarget({
+    entry: blenderEntry,
+    unified,
+    explicitTarget: options.computeTarget,
+  });
   return trackBlenderJob(
-    { ...options, computeTarget: target === "local" ? undefined : target },
+    { ...options, computeTarget: target.backendId === "local" ? undefined : target.backendId },
     "render_sequence",
     async () => {
       const blendPath = options.blendPath?.trim();
-      if (target !== "local") {
+      if (target.backendId !== "local") {
         if (!blendPath) {
           throw new Error(
-            `Remote computeTarget '${target}' requires a packed blendPath for cross-platform rendering.`,
+            `Remote computeTarget '${target.backendId}' requires a packed blendPath for cross-platform rendering.`,
           );
-        }
-        const { unified } = loadUnifiedResourceRegistry(options.repoRoot, {
-          hydrateContext: false,
-        });
-        const entry = unified.resources.find((resource) => resource.id === target);
-        if (!entry) {
-          throw new Error(
-            `Unknown computeTarget '${target}'. Use "local" or a configured category:compute_backend resource.`,
-          );
-        }
-        const enabledState = defaultResourcePluginRegistry.evaluateTagEnabledState(
-          entry,
-          unified.resources,
-          [RESOURCE_CATEGORY_TAGS.compute_backend, "domain:modeling", "capability:blender_render"],
-        );
-        if (!enabledState.enabled) {
-          throw new ResourceDisabledError("computeBackends", entry.id, enabledState.reason);
-        }
-        const tags = defaultResourcePluginRegistry.resolveEffectiveTags(entry);
-        if (!tags.includes(RESOURCE_CATEGORY_TAGS.compute_backend)) {
-          throw new Error(`Resource '${target}' is not a category:compute_backend resource.`);
         }
 
         const outDir = path.resolve(options.outDir);
         const outputPath = options.encodeMp4Path ? path.resolve(options.encodeMp4Path) : undefined;
-        const remoteRes = await defaultResourcePluginRegistry.invokeEntry(
-          entry,
-          unified.resources,
+        const timeoutMs = options.timeoutMs ?? 3_600_000;
+        const {
+          result: remoteRes,
+          targetSource,
+          releaseResult,
+        } = await withComputeSession(
           {
-            action: "run_blender_render",
             repoRoot: options.repoRoot,
-            timeoutMs: options.timeoutMs ?? 3_600_000,
+            unified,
+            entry: blenderEntry,
+            explicitTarget: options.computeTarget,
+            requiredModes: ["batch_job"],
+            timeoutMs,
             signal: options.signal,
-            args: {
-              blendPath: path.resolve(blendPath),
-              outDir,
-              encodeMp4Path: outputPath,
-              outputPath,
-              frameStart: options.frameStart,
-              frameEnd: options.frameEnd,
-              step: options.step,
-              width: options.width,
-              height: options.height,
-              samples: options.samples,
-              engine: options.engine,
-              device: options.device,
-              fps: options.fps,
-              crf: options.crf,
-              resume: options.resume,
-            },
+          },
+          async (session) => {
+            if (!session.invokeAction) {
+              throw new Error(
+                `Compute backend '${session.backendId}' cannot invoke run_blender_render.`,
+              );
+            }
+            return session.invokeAction({
+              action: "run_blender_render",
+              repoRoot: options.repoRoot,
+              timeoutMs,
+              signal: options.signal,
+              args: {
+                blendPath: path.resolve(blendPath),
+                outDir,
+                encodeMp4Path: outputPath,
+                outputPath,
+                frameStart: options.frameStart,
+                frameEnd: options.frameEnd,
+                step: options.step,
+                width: options.width,
+                height: options.height,
+                samples: options.samples,
+                engine: options.engine,
+                device: options.device,
+                fps: options.fps,
+                crf: options.crf,
+                resume: options.resume,
+              },
+            });
           },
         );
         const data = remoteRes.data;
@@ -858,12 +749,12 @@ export async function renderSequenceViaDriver(options: {
         return {
           ok: remoteRes.ok,
           outDir,
-          computeTarget: target,
+          computeTarget: target.backendId,
           renderedFrames,
           skippedFrames,
           encodedMp4Path,
           videoProbe: encodedMp4Path ? probeSequenceVideo(encodedMp4Path) : undefined,
-          remoteMetadata: data,
+          remoteMetadata: { ...data, targetSource, releaseResult },
           stdout: remoteRes.stdout,
           stderr: remoteRes.stderr,
           error: remoteRes.error,

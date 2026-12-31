@@ -5,7 +5,7 @@ If there are two peaks, give the first a shorter pause and save the full release
 
 ## Find the impact frame
 
-1. Import the score and run `analyze_audio_track`. Audition candidate `dropFrames` against nearby `beatFrames` and `silenceRanges`.
+1. Import the score and run `audio_manage(action="analyze")`. Audition candidate `dropFrames` against nearby `beatFrames` and `silenceRanges`.
 2. Arrange `musicTracks` and account for trims, offsets and repeats. Map the chosen downbeat to a project frame `D` and confirm it by ear.
 3. Lock the edit and narration. Work backward 1.5–3s from `D` for the quiet interval. Use an existing rest when it already creates enough space.
 4. Choose the first visible contact as the sync point. Allow the approach to play before the pause and the consequence to play after the hit.

@@ -4,13 +4,17 @@ import os from "node:os";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import { chromium, errors } from "playwright-core";
-import { findBrowserExecutable } from "../../../../platform/config/envCheck.js";
+import { isToolDisabled } from "../../../../platform/config/runtimeContext.js";
 import type { ModelingHtmlHudMode } from "../../../../platform/contracts/prompt.js";
 import { sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../platform/core/paths.js";
+import {
+  getChromiumLaunchFlags,
+  resolveChromiumExecutable,
+} from "../../../../platform/drivers/chromiumDriver.js";
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import { type GlbInspectionReport, inspectGlbFile } from "./glbInspect.js";
 import { computeModelingCacheKey, ModelingJobLedger } from "./jobLedger.js";
@@ -776,7 +780,8 @@ export async function verifyHtmlShowcaseWebgl(
     blockingIssues.push(offlineAuditMessage(audit.externalUrls));
   }
 
-  const browserExecutable = findBrowserExecutable();
+  const chromiumDisabled = isToolDisabled("chromium");
+  const browserExecutable = chromiumDisabled ? undefined : resolveChromiumExecutable();
   if (!browserExecutable) {
     return {
       ok: false,
@@ -792,7 +797,9 @@ export async function verifyHtmlShowcaseWebgl(
       warnings: [],
       blockingIssues: [
         ...blockingIssues,
-        "Chromium browser executable not found for WebGL HTML verification.",
+        chromiumDisabled
+          ? "Chromium is disabled in the resource registry (enabled: false)."
+          : "Chromium browser executable not found for WebGL HTML verification.",
       ],
     };
   }
@@ -881,12 +888,9 @@ export async function verifyHtmlShowcaseWebgl(
       executablePath: browserExecutable,
       headless: true,
       args: [
+        ...getChromiumLaunchFlags({ softwareWebgl: true }),
         "--enable-webgl",
         "--ignore-gpu-blocklist",
-        "--use-gl=angle",
-        "--use-angle=swiftshader",
-        "--enable-unsafe-swiftshader",
-        "--no-sandbox",
       ],
     });
     const page = await browser.newPage({ viewport: { width, height } });

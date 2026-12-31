@@ -1,9 +1,8 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { resolveRuntimeToolCommand } from "../pluginRegistry.js";
+import { runFfmpegSync, runFfprobeSync } from "../../../../../platform/drivers/ffmpegDriver.js";
 import type { WavOptions } from "./types.js";
 
 const TTS_RATE_PATTERN = /^[+-]\d{1,3}%$/;
@@ -32,8 +31,7 @@ export function validateTtsPitch(pitch: string): string {
 export function probeAudioDurationSec(audioPath: string): number {
   let result: string;
   try {
-    result = execFileSync(
-      resolveRuntimeToolCommand("ffprobe", "ffprobe"),
+    const probe = runFfprobeSync(
       [
         "-v",
         "quiet",
@@ -43,8 +41,13 @@ export function probeAudioDurationSec(audioPath: string): number {
         "default=noprint_wrappers=1:nokey=1",
         path.resolve(audioPath),
       ],
-      { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 },
+      { timeoutMs: 30_000, maxBuffer: 1024 * 1024 },
     );
+    if (probe.error) throw probe.error;
+    if (probe.status !== 0) {
+      throw new Error(probe.stderr.trim() || `ffprobe exited with ${probe.signal ?? probe.status}`);
+    }
+    result = probe.stdout;
   } catch (error) {
     throw new Error(`ffprobe could not read the duration of '${audioPath}'`, { cause: error });
   }
@@ -209,8 +212,7 @@ export function transcodeAudioBufferToWav(inputBuffer: Buffer, inputExtHint?: st
     const outputPath = path.join(tmpDir, "output.wav");
     fs.writeFileSync(inputPath, inputBuffer);
     try {
-      execFileSync(
-        resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+      const result = runFfmpegSync(
         [
           "-y",
           "-hide_banner",
@@ -227,8 +229,13 @@ export function transcodeAudioBufferToWav(inputBuffer: Buffer, inputExtHint?: st
           "pcm_s16le",
           outputPath,
         ],
-        { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 },
+        { encoding: "utf8", timeoutMs: 60_000, maxBuffer: 1024 * 1024 },
       );
+      if (result.error || result.status !== 0) {
+        const failure =
+          result.error ?? new Error(`FFmpeg exited with ${result.signal ?? result.status}`);
+        throw Object.assign(failure, { stderr: result.stderr });
+      }
     } catch (error) {
       const stderr = String((error as { stderr?: Buffer | string }).stderr ?? "");
       throw new Error(

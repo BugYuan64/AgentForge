@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveCommandOnPath } from "../../config/envCheck.js";
 import {
   type StreamLineInspection,
   UPSTREAM_STREAM_ERROR_CODE,
@@ -13,6 +12,7 @@ import {
   type PlatformExecutorModelCatalog,
   type PlatformModelCatalogEntry,
 } from "../../contracts/expertSlots.js";
+import { buildSafeSpawnInvocation, resolveWorkerCommand } from "../../core/processUtils.js";
 import { classifyUpstreamWorkerFailure } from "../circuitBreaker.js";
 import { buildAgyIsolationSettings } from "../isolation.js";
 import {
@@ -27,18 +27,23 @@ import {
 const KIND = "agy_cli";
 const EMBEDDED_EFFORT_RE = /-(none|low|medium|high|xhigh|max|ultra)$/i;
 type AgyModelCatalog = Pick<PlatformExecutorModelCatalog, "models" | "unavailableReason">;
-const agyModelCatalogs = new Map<string, AgyModelCatalog>();
+const AGY_CATALOG_TTL_MS = 120_000;
+const AGY_CATALOG_ERROR_TTL_MS = 15_000;
+const agyModelCatalogs = new Map<string, { catalog: AgyModelCatalog; cachedAt: number }>();
+
+export function clearAgyModelCatalogCacheForTest(): void {
+  agyModelCatalogs.clear();
+}
 
 export function agyModelHasEmbeddedEffort(model?: string): boolean {
   return Boolean(model && EMBEDDED_EFFORT_RE.test(model.trim()));
 }
 
 function resolveBinaryPath(binary?: string): string | undefined {
-  const configured = binary?.trim() || "agy";
-  if (path.isAbsolute(configured)) {
-    return fs.statSync(configured, { throwIfNoEntry: false })?.isFile() ? configured : undefined;
-  }
-  return resolveCommandOnPath(configured);
+  const resolved = resolveWorkerCommand(binary?.trim() || "agy");
+  return resolved && fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()
+    ? resolved
+    : undefined;
 }
 
 function readAgyModelCatalog(
@@ -48,16 +53,22 @@ function readAgyModelCatalog(
 ): AgyModelCatalog {
   const key = JSON.stringify([executable, homeDir]);
   const cached = agyModelCatalogs.get(key);
-  if (cached && !ctx?.forceRefresh) return cached;
+  const ttl = cached?.catalog.unavailableReason ? AGY_CATALOG_ERROR_TTL_MS : AGY_CATALOG_TTL_MS;
+  const freshCatalog = cached && Date.now() - cached.cachedAt < ttl ? cached.catalog : undefined;
+  if (freshCatalog && !ctx?.forceRefresh) return freshCatalog;
 
   const env = ctx?.env ?? process.env;
   if (process.env.VIDEOCREATOR_AGY_CHILD === "1" || env.VIDEOCREATOR_AGY_CHILD === "1") {
-    return cached ?? { models: [], unavailableReason: "agy model catalog probe skipped in child." };
+    return (
+      freshCatalog ?? { models: [], unavailableReason: "agy model catalog probe skipped in child." }
+    );
   }
-  const result = spawnSync(executable, ["models"], {
+  const invocation = buildSafeSpawnInvocation(executable, ["models"]);
+  const result = spawnSync(invocation.command, invocation.args, {
     env: { ...env, VIDEOCREATOR_AGY_CHILD: "1" },
     encoding: "utf8",
     windowsHide: true,
+    windowsVerbatimArguments: invocation.windowsVerbatimArguments,
     timeout: ctx?.timeoutMs ?? 12_000,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -109,7 +120,7 @@ function readAgyModelCatalog(
   } else if (!models.size) {
     catalog.unavailableReason = "agy models failed or returned an empty catalog.";
   }
-  agyModelCatalogs.set(key, catalog);
+  agyModelCatalogs.set(key, { catalog, cachedAt: Date.now() });
   return catalog;
 }
 

@@ -24,8 +24,11 @@ import {
   tryBeginJobCommit,
 } from "../../../../../platform/roles/shared/asyncJobs.js";
 import {
+  AspectPresetSchema,
   type ProjectState,
   StoryboardSchema,
+  ThemeIdSchema,
+  ThemeOverridesSchema,
   type VideoCategory,
 } from "../../shared/contracts/index.js";
 import { buildStoryboardSchemaHints } from "../../shared/storyboardSchemaHints.js";
@@ -304,8 +307,9 @@ export function createProjectAndIdeationHandlers(
                     ? "narrative_story"
                     : "product_promo",
           blankCustom,
-          theme: typeof args.theme === "string" ? (args.theme as any) : (inheritedTheme as any),
-          aspect: typeof args.aspect === "string" ? (args.aspect as any) : undefined,
+          theme: typeof args.theme === "string" ? ThemeIdSchema.parse(args.theme) : inheritedTheme,
+          aspect:
+            typeof args.aspect === "string" ? AspectPresetSchema.parse(args.aspect) : undefined,
           fps: typeof args.fps === "number" ? args.fps : undefined,
           creationMode,
           storyboard,
@@ -356,7 +360,9 @@ export function createProjectAndIdeationHandlers(
             ...(inheritedWorldEngineSpec !== undefined
               ? { worldEngineSpec: inheritedWorldEngineSpec }
               : {}),
-            ...(hasThemeOverrides ? { themeOverrides: effectiveThemeOverrides as any } : {}),
+            ...(hasThemeOverrides
+              ? { themeOverrides: ThemeOverridesSchema.parse(effectiveThemeOverrides) }
+              : {}),
             ...(effectiveDiffusionDefaults !== undefined
               ? { diffusionDefaults: effectiveDiffusionDefaults }
               : {}),
@@ -516,6 +522,15 @@ export function createProjectAndIdeationHandlers(
                 ? {
                     deduplicatedDiffusionClips: args.deduplicatedDiffusionClips,
                   }
+                : {}),
+              ...(typeof args.diffusionVerifyStrips === "boolean"
+                ? { diffusionVerifyStrips: args.diffusionVerifyStrips }
+                : {}),
+              ...(typeof args.failedDiffusionClips === "boolean"
+                ? { failedDiffusionClips: args.failedDiffusionClips }
+                : {}),
+              ...(typeof args.orphanDiffusionClips === "boolean"
+                ? { orphanDiffusionClips: args.orphanDiffusionClips }
                 : {}),
               ...(typeof args.orphanCustomShots === "boolean"
                 ? { orphanCustomShots: args.orphanCustomShots }

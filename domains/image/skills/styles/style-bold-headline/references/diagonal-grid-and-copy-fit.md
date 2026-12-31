@@ -1,0 +1,6 @@
+# Diagonal grid and copy fit
+
+1. For a 1200 × 1600 poster, mark an 8% safe rectangle with 96 px horizontal and 128 px vertical padding. Build the cream and black fields as two flat polygons. A 15° divider drops about 322 px across the full width. Move its intercept between pages to create distinct compositions while retaining the same angle.
+2. Place the headline on its own horizontal layer. Test the longest approved headline first with the actual font, including punctuation and fallback glyphs. Give the headline up to two lines if the approved layout allows it. Keep descenders clear of the diagonal and check the supporting line and CTA at the same time.
+3. Crop the isolated subject independently from the mask. On the strongest diagonal page, draw a temporary face or product-detail box and check that the divider and accent steps stay outside it. Place each accent step along the reading path to an existing copy block.
+4. Render the longest headline and the strongest diagonal as canaries with `image_generate(action="render_html")` or `image_generate(action="render_template")`. Inspect the full-size PNG for exact copy and a thumbnail for reading order. Check each 3:4 export with `image_qc_and_handoff(action="verify_qc")`.

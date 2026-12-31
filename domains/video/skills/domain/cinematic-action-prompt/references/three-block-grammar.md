@@ -1,6 +1,6 @@
 # Three-Block Grammar
 
-The compiler input is authored in three blocks and mapped directly into `compile_prompt_blueprint({ track: "cinematic_motion", ... })` output. Load with `read_skill({ skillId: "cinematic-action-prompt", relativePath: "references/three-block-grammar.md" })`.
+The compiler input is authored in three blocks and mapped directly into `prompt_manage({ action: "compile_blueprint", blueprint: { track: "cinematic_motion", ... } })` output. Load with `media_catalog({ action: "read_skill", skillId: "cinematic-action-prompt", relativePath: "references/three-block-grammar.md" })`.
 
 ## Block 1 — Global Setup
 
@@ -31,7 +31,7 @@ Keep a segment to one readable action beat in 2–3 seconds: anticipation, burst
 
 ## Block 3 — Scene-Pruned Negatives
 
-Use `customNegatives` plus `compile_prompt_blueprint`'s generated negatives, but prune them to the actual scene:
+Combine `customNegatives` with the compiler's generated negatives and keep only those relevant to the scene:
 
 - State `no [unbound entity]`, `no effect outside allowedTriggerSources`, and `no body aura where noBodyEffects is true`.
 - State scene-specific failures: `no weapon duplication`, `no floating feet`, `no sliding foot contact`, `no frame-zero freeze`, `no premature final stop`, `no background location swap`, and `no recycled damage`.
@@ -40,7 +40,7 @@ Use `customNegatives` plus `compile_prompt_blueprint`'s generated negatives, but
 
 ## Compiler field checklist
 
-Before calling `compile_prompt_blueprint({ track: "cinematic_motion" })`, verify `sceneLock`, `paletteRule`, `cameraSpec`, `styleSkin`, `entityBoundaries`, `segments`, `customNegatives`, and `referenceImages` are populated or intentionally omitted. Attach `storyboard.styleBible` with palette, accent rule, lighting/lens, entity truths, forbidden patterns, and notes so downstream shots retain the same visual truth.
+Before calling `prompt_manage({ action: "compile_blueprint", blueprint: { track: "cinematic_motion" } })`, verify `sceneLock`, `paletteRule`, `cameraSpec`, `styleSkin`, `entityBoundaries`, `segments`, `customNegatives`, and `referenceImages` are populated or intentionally omitted. Attach `storyboard.styleBible` with palette, accent rule, lighting/lens, entity truths, forbidden patterns, and notes so downstream shots retain the same visual truth.
 
 ## Anti-AI-video-plastic checklist
 

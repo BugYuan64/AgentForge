@@ -20,7 +20,7 @@ async function main() {
       domain: "game",
       cliDataRoot: parseCliFlag(argv, "--data-root"),
     }),
-    configPath: parseCliFlag(argv, "--config"),
+    configPath: parseCliFlag(argv, "--config") ?? parseCliFlag(argv, "--plugins-config"),
   });
   process.exitCode = await runDomainCli({
     domain: "game",
@@ -35,5 +35,5 @@ main().catch((error) => {
   process.stderr.write(
     `${JSON.stringify({ ok: false, domain: "game", error: error instanceof Error ? error.message : String(error) })}\n`,
   );
-  process.exit(1);
+  process.exitCode = 1;
 });

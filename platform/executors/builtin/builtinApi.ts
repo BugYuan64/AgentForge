@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -5,6 +6,7 @@ import {
   type PlatformExecutorModelCatalog,
   type PlatformModelCatalogEntry,
 } from "../../contracts/expertSlots.js";
+import { resolveContainedPlatformPath } from "../../core/paths.js";
 import { classifyUpstreamWorkerFailure } from "../circuitBreaker.js";
 import {
   type ExecutorPluginProbeContext,
@@ -289,11 +291,69 @@ async function inspectApiModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPlugi
   return { catalog, keyEnv: creds.envName };
 }
 
-export const builtinApiExecutorPlugin: RoleExecutorPlugin = {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object") return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function writeApiStagedFiles(workDir: string, stagedFiles: unknown): string[] {
+  if (!workDir?.trim()) throw new Error("stagedFiles requires a worker directory.");
+  let entries: unknown[];
+  if (Array.isArray(stagedFiles)) {
+    entries = stagedFiles;
+  } else if (isPlainRecord(stagedFiles)) {
+    entries = Object.entries(stagedFiles).map(([filePath, content]) => ({
+      path: filePath,
+      content,
+    }));
+  } else {
+    throw new Error(
+      "stagedFiles must be an array of path/content objects or a path-to-content map.",
+    );
+  }
+
+  const outputDir = resolveContainedPlatformPath(path.resolve(workDir), "output");
+  // Validate the entire response before creating any files.
+  const files = entries.map((entry) => {
+    if (
+      !isPlainRecord(entry) ||
+      typeof entry.path !== "string" ||
+      typeof entry.content !== "string"
+    ) {
+      throw new Error("Each staged file must have a string path and content.");
+    }
+    if (entry.path.trim().split(/[/\\]/).includes("..")) {
+      throw new Error(`Path traversal rejected: ${entry.path}`);
+    }
+    return { target: resolveContainedPlatformPath(outputDir, entry.path), content: entry.content };
+  });
+
+  for (const { target, content } of files) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    // Replace the destination atomically so existing links cannot redirect the write.
+    const temporary = path.join(path.dirname(target), `.${randomUUID()}.tmp`);
+    const fd = fs.openSync(temporary, "wx");
+    try {
+      try {
+        fs.writeFileSync(fd, content, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(temporary, target);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
+  return files.map(({ target }) => target);
+}
+
+export const builtinApiExecutorPlugin = {
   kind: KIND,
   supportsMultimodal: true,
   supportsZeroMcp: true,
   supportsStructuredJson: true,
+  supportsShell: false,
 
   async executeDirect(req) {
     const creds = resolveWorkerApiCredentials(req.def);
@@ -343,12 +403,23 @@ export const builtinApiExecutorPlugin: RoleExecutorPlugin = {
 
     const { content, tokenUsage } = await readWorkerApiCompletion(response, creds.anthropic);
     const text = typeof content === "string" ? content.trim() : JSON.stringify(content ?? {});
+    const json = typeof content === "string" ? extractJsonObject(text) : content;
+    let stagedFilePaths: string[] | undefined;
+    if (isPlainRecord(json) && Object.hasOwn(json, "stagedFiles")) {
+      try {
+        stagedFilePaths = writeApiStagedFiles(req.workDir, json.stagedFiles);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        return { ok: false, exitCode: 1, stdout: text, stderr: detail, error: detail, tokenUsage };
+      }
+    }
     return {
       ok: true,
       exitCode: 0,
       stdout: text,
       text,
-      json: typeof content === "string" ? extractJsonObject(text) : content,
+      json,
+      ...(stagedFilePaths ? { stagedFilePaths } : {}),
       tokenUsage,
     };
   },
@@ -415,4 +486,4 @@ export const builtinApiExecutorPlugin: RoleExecutorPlugin = {
         : "Set API key in .env or switch to an available CLI executor.",
     };
   },
-};
+} satisfies RoleExecutorPlugin;

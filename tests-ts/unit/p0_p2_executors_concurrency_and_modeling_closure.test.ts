@@ -880,7 +880,20 @@ it("delivers nested showcase modules and supports showcase dry runs and grouped 
 function makeApprovedModelingProject(projectId: string) {
   const projectDir = makeTmpDir("af-modeling-provenance-");
   fs.mkdirSync(path.join(projectDir, "qc"), { recursive: true });
-  fs.writeFileSync(path.join(projectDir, "qc", "latest.json"), JSON.stringify({ state: "passed" }));
+  fs.writeFileSync(
+    path.join(projectDir, "qc", "latest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      qcId: `qc-${projectId}`,
+      projectId,
+      contentHash: "a".repeat(64),
+      state: "passed",
+      checks: [],
+      framePaths: [],
+      unverifiedItems: [],
+      createdAt: new Date().toISOString(),
+    }),
+  );
   makeValidGlb(path.join(projectDir, "outputs", "model.glb"));
   submitModelingReview({
     projectDir,
@@ -1051,7 +1064,7 @@ it("records role provenance and emits soft-gate advisories via modeling MCP hand
     const img = makeTinyPng(path.join(projectDir, "renders", "final", "cand.png"));
     recordModelingRoleProvenance(projectDir, {
       role: "visual_reviewer",
-      roleInstance: "modeling_mesh_critic",
+      roleInstance: "modeling_lookdev_critic",
       action: "inspect_glb(visual_review)",
       authoredBy: "platform_role",
       bypassSeverity: "none",

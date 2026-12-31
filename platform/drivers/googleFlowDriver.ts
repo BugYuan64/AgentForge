@@ -60,6 +60,7 @@ const EXT_BY_MIME: Record<string, string> = {
 
 export interface GoogleFlowCompatProfile {
   transport: "http_api";
+  capabilities: string[];
   protocol: "gemini_v1beta";
   authScheme: "bearer";
   baseUrl: string;
@@ -726,6 +727,7 @@ function buildCompatProfile(cfg: ResolvedFlowConfig): GoogleFlowCompatProfile {
     imageModels: FLOW2API_IMAGE_MODELS,
     videoModels: FLOW2API_VIDEO_MODELS,
     flowTools: ["svg", "decompose-layers", "segments", "crop", "upsample"],
+    capabilities: ["t2i", "i2v", "svg", "decompose_layers", "segments", "crop", "upsample"],
   };
 }
 

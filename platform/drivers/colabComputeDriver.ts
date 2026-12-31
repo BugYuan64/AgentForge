@@ -1,12 +1,17 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { isToolDisabled, ResourceDisabledError } from "../config/runtimeContext.js";
-import { sha256Buffer, sha256FileStream } from "../core/hash.js";
+import {
+  isComputeDisabled,
+  isToolDisabled,
+  ResourceDisabledError,
+} from "../config/runtimeContext.js";
+import { sha256FileStream } from "../core/hash.js";
 import { sharedFetch } from "../core/httpResilience.js";
-import { atomicWritePlatformFile } from "../core/paths.js";
 import {
   defaultToolDriverRegistry,
   type StructuredPluginError,
@@ -29,6 +34,7 @@ export interface ColabRuntimeSpecKey {
 
 export interface ColabComputeCompatProfile {
   transport: "http_api";
+  capabilities: string[];
   apiBaseUrl: string;
   authScheme: "oauth_bearer";
   gpuType?: string;
@@ -100,6 +106,7 @@ function resolveConfig(slot?: ToolDriverSlotConfig, env: NodeJS.ProcessEnv = {})
   );
   return {
     transport: "http_api",
+    capabilities: ["remote_gpu", "jupyter_exec", "file_transfer", "blender_render"],
     apiBaseUrl: apiBaseUrl.replace(/\/+$/, ""),
     authScheme: "oauth_bearer",
     apiKeyEnv: nonemptyString(config?.apiKeyEnv) ?? "COLAB_ACCESS_TOKEN",
@@ -511,7 +518,48 @@ async function createRuntime(
 }
 
 function remoteFileRoute(remotePath: string): string {
+  if (remotePath.includes("\0")) {
+    throw new ColabDriverError("INVALID_ARGUMENT", "Invalid remote file path.");
+  }
   return remotePath.replace(/^\/+/, "").split("/").map(pathSegment).join("/");
+}
+
+function renderRemotePath(value: string): string {
+  remoteFileRoute(value);
+  return "/" + value.replace(/^\/+/, "");
+}
+
+async function deleteRuntime(
+  config: ColabConfig,
+  token: string,
+  runtimeId: string,
+  renderSignal?: AbortSignal,
+) {
+  const backoff = [200, 600];
+  const cleanupSignal = AbortSignal.timeout(CLEANUP_TIMEOUT_MS);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await colabRequest(config, token, "DELETE", runtimeRoute(runtimeId), cleanupSignal);
+      return;
+    } catch (error) {
+      const { code, statusCode } = classifyError(error);
+      if (statusCode === 404 || statusCode === 410) return;
+      const transient =
+        code === "NETWORK_ERROR" ||
+        code === "TIMEOUT" ||
+        statusCode === 429 ||
+        (typeof statusCode === "number" && statusCode >= 500);
+      const wait = backoff[attempt];
+      if (!transient || wait === undefined || cleanupSignal.aborted) throw error;
+      if (!renderSignal?.aborted) {
+        try {
+          await delay(wait, undefined, { signal: renderSignal });
+        } catch (error) {
+          if (!renderSignal?.aborted) throw error;
+        }
+      }
+    }
+  }
 }
 
 async function uploadFile(
@@ -521,19 +569,61 @@ async function uploadFile(
   signal: AbortSignal,
 ) {
   const route = `/api/contents/${remoteFileRoute(remotePath)}`;
-  const bytes = await readFile(localPath, { signal });
-  const response = await fetchChecked(
-    credentials.url + route,
-    {
-      method: "PUT",
-      headers: proxyHeaders(credentials.token),
-      signal,
-      body: JSON.stringify({ type: "file", format: "base64", content: bytes.toString("base64") }),
-    },
-    "Jupyter upload",
+  const info = await stat(localPath);
+  if (!info.isFile())
+    throw new ColabDriverError("INVALID_ARTIFACT", "Upload requires a regular file.");
+  const hash = createHash("sha256");
+  let bytes = 0;
+  const prefix = '{"type":"file","format":"base64","content":"';
+  const suffix = '"}';
+  let streamCompleted = false;
+  const source = fs.createReadStream(localPath, { signal, highWaterMark: 3 * 64 * 1024 });
+  const body = Readable.from(
+    (async function* () {
+      yield prefix;
+      let carry: Buffer = Buffer.alloc(0);
+      for await (const chunk of source as AsyncIterable<Buffer>) {
+        bytes += chunk.length;
+        hash.update(chunk);
+        const data = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+        const end = data.length - (data.length % 3);
+        yield data.subarray(0, end).toString("base64");
+        carry = data.subarray(end);
+      }
+      if (bytes !== info.size) throw new Error("Upload file size changed during transfer.");
+      yield carry.toString("base64") + suffix;
+      streamCompleted = true;
+    })(),
   );
-  await response.body?.cancel().catch(() => undefined);
-  return { remotePath, bytes: bytes.length, sha256: sha256Buffer(bytes) };
+  const request: RequestInit & { duplex: "half" } = {
+    method: "PUT",
+    headers: {
+      ...proxyHeaders(credentials.token),
+      "Content-Length": String(prefix.length + 4 * Math.ceil(info.size / 3) + suffix.length),
+    },
+    signal,
+    duplex: "half",
+    body: Readable.toWeb(body) as ReadableStream<Uint8Array>,
+  };
+  try {
+    const response = await fetchChecked(credentials.url + route, request, "Jupyter upload");
+    await response.body?.cancel().catch(() => undefined);
+    if (!streamCompleted) {
+      throw new ColabDriverError("INVALID_RESPONSE", "Jupyter acknowledged an incomplete upload.");
+    }
+    return { remotePath, bytes, sha256: hash.digest("hex") };
+  } finally {
+    body.destroy();
+    source.destroy();
+  }
+}
+
+function fetchRemoteFile(credentials: Credentials, remotePath: string, signal: AbortSignal) {
+  return fetchChecked(
+    `${credentials.url}/files/${remoteFileRoute(remotePath)}`,
+    { headers: proxyHeaders(credentials.token), method: "GET", signal },
+    "Jupyter download",
+  );
 }
 
 async function downloadFile(
@@ -542,21 +632,33 @@ async function downloadFile(
   localPath: string,
   signal: AbortSignal,
 ) {
-  const response = await fetchChecked(
-    `${credentials.url}/files/${remoteFileRoute(remotePath)}`,
-    {
-      headers: proxyHeaders(credentials.token),
-      method: "GET",
-      signal,
-    },
-    "Jupyter download",
-  );
-  const bytes = Buffer.from(await response.arrayBuffer());
-  signal.throwIfAborted();
-  if (!bytes.length)
+  await mkdir(path.dirname(localPath), { recursive: true });
+  const response = await fetchRemoteFile(credentials, remotePath, signal);
+  if (!response.body)
     throw new ColabDriverError("INVALID_ARTIFACT", "Jupyter returned an empty file.");
-  atomicWritePlatformFile(path.dirname(localPath), localPath, bytes);
-  return { localPath, bytes: bytes.length, sha256: sha256Buffer(bytes) };
+  const staging = `${localPath}.${randomUUID()}.tmp`;
+  const hash = createHash("sha256");
+  let bytes = 0;
+  try {
+    await pipeline(
+      Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
+      async function* (source: AsyncIterable<Uint8Array>) {
+        for await (const chunk of source) {
+          bytes += chunk.length;
+          hash.update(chunk);
+          yield chunk;
+        }
+      },
+      fs.createWriteStream(staging, { flags: "wx" }),
+      { signal },
+    );
+    signal.throwIfAborted();
+    if (!bytes) throw new ColabDriverError("INVALID_ARTIFACT", "Jupyter returned an empty file.");
+    await rename(staging, localPath);
+    return { localPath, bytes, sha256: hash.digest("hex") };
+  } finally {
+    await rm(staging, { force: true });
+  }
 }
 
 function inspectFile(file: string) {
@@ -865,11 +967,22 @@ async function waitForRuntime(
   );
 }
 
+function pythonString(value: string): string {
+  return JSON.stringify(value).replaceAll(/[^\x20-\x7e]/gu, (character) => {
+    const point = character.codePointAt(0)!;
+    return point <= 0xffff
+      ? `\\u${point.toString(16).padStart(4, "0")}`
+      : `\\U${point.toString(16).padStart(8, "0")}`;
+  });
+}
+
 function blenderCode(
-  scenePath: string,
+  scenePath: string | undefined,
   scriptPath: string | undefined,
   remoteOutputPath: string,
   args: Args,
+  frames?: number[],
+  blenderArguments?: string[],
 ): string {
   const names = [
     "frameStart",
@@ -884,13 +997,29 @@ function blenderCode(
     "crf",
   ];
   const settings = Object.fromEntries(names.map((name) => [name, args[name]]));
-  const pythonString = (value: string) =>
-    JSON.stringify(value).replaceAll(/[^\x20-\x7e]/gu, (character) => {
-      const point = character.codePointAt(0)!;
-      return point <= 0xffff
-        ? `\\u${point.toString(16).padStart(4, "0")}`
-        : `\\U${point.toString(16).padStart(8, "0")}`;
-    });
+  const videoSetup = `if bpy.app.version >= (5, 0, 0):
+    render.image_settings.media_type = "VIDEO"
+else:
+    render.image_settings.file_format = "FFMPEG"
+render.ffmpeg.format = "MPEG4"
+render.ffmpeg.codec = "H264"
+if settings.get("crf") is not None:
+    crf = int(settings["crf"])
+    presets = [(0, "LOSSLESS"), (17, "PERC_LOSSLESS"), (20, "HIGH"), (23, "MEDIUM"),
+               (26, "LOW"), (29, "VERYLOW"), (32, "LOWEST")]
+    render.ffmpeg.constant_rate_factor = min(presets, key=lambda entry: abs(crf - entry[0]))[1]
+`;
+  const frameSetup = `import pathlib
+if hasattr(render.image_settings, "media_type"):
+    render.image_settings.media_type = "IMAGE"
+render.image_settings.file_format = "PNG"
+out = pathlib.Path(${pythonString(remoteOutputPath)})
+for frame in ${JSON.stringify(frames ?? [])}:
+    scene.frame_set(frame)
+    render.filepath = str(out / f"frame-{frame:04d}.png")
+    if "FINISHED" not in bpy.ops.render.render(write_still=True):
+        raise RuntimeError(f"Blender failed to render frame {frame}.")
+`;
   const setup = `import bpy, json
 settings = json.loads(${pythonString(JSON.stringify(settings))})
 scene = bpy.context.scene
@@ -898,15 +1027,27 @@ render = scene.render
 for key, owner, prop in (
     ("frameStart", scene, "frame_start"), ("frameEnd", scene, "frame_end"),
     ("step", scene, "frame_step"), ("width", render, "resolution_x"),
-    ("height", render, "resolution_y"), ("samples", scene.cycles, "samples"),
-    ("fps", render, "fps"),
+    ("height", render, "resolution_y"), ("fps", render, "fps"),
 ):
     if settings.get(key) is not None:
         setattr(owner, prop, int(settings[key]))
+if settings.get("width") is not None or settings.get("height") is not None:
+    render.resolution_percentage = 100
 if settings.get("engine") == "EEVEE":
-    render.engine = "BLENDER_EEVEE_NEXT" if bpy.app.version >= (4, 2, 0) else "BLENDER_EEVEE"
+    eevee_ids = {item.identifier for item in render.bl_rna.properties["engine"].enum_items}
+    if bpy.app.version >= (5, 0, 0) and "BLENDER_EEVEE" in eevee_ids:
+        render.engine = "BLENDER_EEVEE"
+    elif "BLENDER_EEVEE_NEXT" in eevee_ids:
+        render.engine = "BLENDER_EEVEE_NEXT"
+    else:
+        render.engine = "BLENDER_EEVEE"
 if settings.get("engine") == "CYCLES":
     render.engine = "CYCLES"
+if settings.get("samples") is not None:
+    if render.engine == "CYCLES":
+        scene.cycles.samples = int(settings["samples"])
+    elif hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
+        scene.eevee.taa_render_samples = int(settings["samples"])
 if render.engine == "CYCLES":
     preference = settings.get("device", "auto")
     scene.cycles.device = "CPU"
@@ -925,35 +1066,186 @@ if render.engine == "CYCLES":
                 break
         if preference == "gpu" and scene.cycles.device != "GPU":
             raise RuntimeError("No usable Cycles GPU detected.")
-if bpy.app.version >= (5, 0, 0):
-    render.image_settings.media_type = "VIDEO"
-else:
-    render.image_settings.file_format = "FFMPEG"
-render.ffmpeg.format = "MPEG4"
-render.ffmpeg.codec = "H264"
-if settings.get("crf") is not None:
-    crf = int(settings["crf"])
-    presets = [(0, "LOSSLESS"), (17, "PERC_LOSSLESS"), (20, "HIGH"), (23, "MEDIUM"),
-               (26, "LOW"), (29, "VERYLOW"), (32, "LOWEST")]
-    render.ffmpeg.constant_rate_factor = min(presets, key=lambda entry: abs(crf - entry[0]))[1]
+${frames === undefined ? videoSetup : frameSetup}
 `;
-  return `import pathlib, shutil, subprocess, tempfile
+  const archive = nonemptyString(args.blenderArchivePath);
+  const installDir =
+    nonemptyString(args.blenderInstallDir) ?? (archive ? "/content/agentforge-blender" : undefined);
+  const base = `import json, os, pathlib, shutil, subprocess, tarfile, tempfile
+
+def ensureBlenderAvailable():
+    executable = shutil.which("blender")
+    if executable:
+        return executable
+    archive = ${archive ? pythonString(archive) : "None"}
+    directory = ${installDir ? `pathlib.Path(${pythonString(installDir)})` : "None"}
+    def installed():
+        for candidate in sorted(directory.rglob("blender")):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate.resolve())
+        return None
+    if directory is not None:
+        executable = installed()
+        if executable:
+            return executable
+        if archive and pathlib.Path(archive).is_file():
+            directory.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(archive) as package:
+                package.extractall(directory, filter="data")
+            executable = installed()
+            if executable:
+                return executable
+    raise RuntimeError("Blender is unavailable on the Colab VM. Install blender on PATH or mount a Blender Linux tar archive and set blenderArchivePath or blenderInstallDir.")
+
 output = pathlib.Path(${pythonString(remoteOutputPath)})
-output.parent.mkdir(parents=True, exist_ok=True)
-options = ["blender", "-b", ${pythonString(scenePath)}, "--python-exit-code", "1"]
+options = [ensureBlenderAvailable(), "-b", "--factory-startup", "--disable-autoexec"]
+scene = ${scenePath ? pythonString(scenePath) : "None"}
+if scene:
+    options.append(scene)
+options += ["--python-exit-code", "1"]
 script = ${scriptPath ? pythonString(scriptPath) : "None"}
 if script:
     options += ["--python", script]
-with tempfile.TemporaryDirectory(dir=output.parent) as temp:
-    staging = pathlib.Path(temp)
-    setup = staging / "configure_render.py"
-    setup.write_text(${pythonString(setup)}, encoding="utf-8")
-    subprocess.run(options + ["--python", str(setup), "-o", str(staging / "render"), "-a"], check=True)
+`;
+  if (blenderArguments) {
+    return (
+      base +
+      `output.mkdir(parents=True, exist_ok=True)
+arguments = json.loads(${pythonString(JSON.stringify(blenderArguments))})
+subprocess.run(options + ["--"] + arguments, check=True)
+(output / "manifest.json").write_text(json.dumps(sorted(p.name for p in output.glob("*.png") if p.is_file() and p.stat().st_size)), encoding="utf-8")
+`
+    );
+  }
+  const directory = frames === undefined ? "output.parent" : "output";
+  const videoRender = ` + ["-o", str(staging / "render"), "-a"], check=True)
     artifacts = list(staging.glob("*.mp4"))
     if len(artifacts) != 1:
         raise RuntimeError("Blender did not produce a single MP4 artifact.")
     shutil.move(str(artifacts[0]), output)
 `;
+  return (
+    base +
+    `${directory}.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(dir=${directory}) as temp:
+    staging = pathlib.Path(temp)
+    setup = staging / "configure_render.py"
+    setup.write_text(${pythonString(setup)}, encoding="utf-8")
+    subprocess.run(options + ["--python", str(setup)]${frames === undefined ? videoRender : ", check=True)"}
+`
+  );
+}
+
+type FileUpload = { localPath: string; remotePath: string };
+
+function parseTransferFiles(
+  value: unknown,
+  cwd: string | undefined,
+  direction: "upload" | "download",
+): FileUpload[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    throw new ColabDriverError(
+      "INVALID_ARGUMENT",
+      "Expected an array of localPath/remotePath file bindings.",
+    );
+  }
+  return value.map((item: unknown) => {
+    const file = requireObject(item);
+    const localPath = resolveLocalPath(requiredString(file, "localPath"), cwd);
+    const remotePath = renderRemotePath(requiredString(file, "remotePath"));
+    if (direction === "upload" && !fs.statSync(localPath, { throwIfNoEntry: false })?.isFile()) {
+      throw new ColabDriverError(
+        "INVALID_ARTIFACT",
+        "Each extraFiles localPath must be a readable file.",
+      );
+    }
+    return { localPath, remotePath };
+  });
+}
+
+function sequenceFrames(args: Args): number[] {
+  const start = args.startFrame ?? args.frameStart ?? 1;
+  const end = args.endFrame ?? args.frameEnd ?? start;
+  const step = args.step ?? 1;
+  if (
+    typeof start !== "number" ||
+    typeof end !== "number" ||
+    typeof step !== "number" ||
+    ![start, end, step].every(Number.isSafeInteger) ||
+    start < 0 ||
+    step < 1 ||
+    end < start ||
+    end > 1_048_574 ||
+    (end - start) / step >= 100_000
+  ) {
+    throw new ColabDriverError(
+      "INVALID_ARGUMENT",
+      "Provide a valid PNG frame range and positive step (up to 100,000 frames).",
+    );
+  }
+  return Array.from(
+    { length: Math.floor((end - start) / step) + 1 },
+    (_, index) => start + index * step,
+  );
+}
+
+function frameFilename(frame: number): string {
+  return `frame-${String(frame).padStart(4, "0")}.png`;
+}
+
+function readRenderManifest(data: unknown): string[] {
+  if (
+    !Array.isArray(data) ||
+    !data.every(
+      (name): name is string =>
+        typeof name === "string" && /^[A-Za-z0-9._-]*frame-\d+\.png$/.test(name),
+    )
+  ) {
+    throw new ColabDriverError("INVALID_RESPONSE", "Invalid remote Blender PNG manifest.");
+  }
+  return [...new Set(data)];
+}
+
+async function makeUploadDirectories(
+  credentials: Credentials,
+  files: FileUpload[],
+  signal: AbortSignal,
+) {
+  const created = new Set(["/", "/content"]);
+  for (const { remotePath } of files) {
+    let directory = "";
+    for (const part of path.posix.dirname(remotePath).split("/").filter(Boolean)) {
+      directory += "/" + part;
+      if (created.has(directory)) continue;
+      const url = `${credentials.url}/api/contents/${remoteFileRoute(directory)}`;
+      try {
+        const response = await fetchChecked(
+          url,
+          {
+            method: "PUT",
+            headers: proxyHeaders(credentials.token),
+            signal,
+            body: JSON.stringify({ type: "directory" }),
+          },
+          "Jupyter directory creation",
+        );
+        await response.body?.cancel().catch(() => undefined);
+      } catch (error) {
+        if (!(error instanceof ColabDriverError) || error.statusCode !== 409) throw error;
+        const existing = await fetchChecked(
+          url + "?content=0",
+          {
+            headers: proxyHeaders(credentials.token),
+            signal,
+          },
+          "Jupyter directory lookup",
+        );
+        if (requireObject(await readJson(existing)).type !== "directory") throw error;
+      }
+      created.add(directory);
+    }
+  }
 }
 
 async function runBlenderRender(
@@ -964,42 +1256,129 @@ async function runBlenderRender(
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<ToolInvokeResult> {
-  const blendPath = resolveLocalPath(requiredString(args, "blendPath"), req.cwd);
-  const blendSha256 = verifyArtifact({ filePath: blendPath }).metrics.files[0]?.sha256;
-  if (!blendSha256)
+  const helperArgs = args.blenderArguments;
+  if (
+    helperArgs !== undefined &&
+    (!Array.isArray(helperArgs) || !helperArgs.every((arg) => typeof arg === "string"))
+  ) {
+    throw new ColabDriverError("INVALID_ARGUMENT", "blenderArguments must be an array of strings.");
+  }
+  const hasHelper = Array.isArray(helperArgs);
+  const blend = nonemptyString(args.blendPath);
+  const blendPath = blend && resolveLocalPath(blend, req.cwd);
+  const blendSha256 = blendPath
+    ? verifyArtifact({ filePath: blendPath }).metrics.files[0]?.sha256
+    : undefined;
+  if ((!hasHelper || blendPath) && !blendSha256) {
     throw new ColabDriverError("INVALID_ARTIFACT", "blendPath must be a readable, nonempty file.");
+  }
+  const script = nonemptyString(args.scriptPath);
+  const scriptPath = script && resolveLocalPath(script, req.cwd);
+  if ((hasHelper && !scriptPath) || (scriptPath && !verifyArtifact({ filePath: scriptPath }).ok)) {
+    throw new ColabDriverError("INVALID_ARTIFACT", "scriptPath must be a readable, nonempty file.");
+  }
+  const isSequence = args.outputFormat === "png_sequence";
+  if (hasHelper && !isSequence) {
+    throw new ColabDriverError(
+      "INVALID_ARGUMENT",
+      "A Blender helper render requires PNG sequence output.",
+    );
+  }
   const outDir = nonemptyString(args.outDir);
   const output =
     nonemptyString(args.outputMp4Path) ??
     nonemptyString(args.outputPath) ??
     nonemptyString(args.encodeMp4Path);
-  if (!output && !outDir)
-    throw new ColabDriverError("INVALID_ARGUMENT", "Provide outDir, outputMp4Path, or outputPath.");
-  const localOutputPath = resolveLocalPath(
-    output ?? path.join(outDir ?? "", "output.mp4"),
-    req.cwd,
+  if ((isSequence && !outDir) || (!outDir && !output)) {
+    throw new ColabDriverError(
+      "INVALID_ARGUMENT",
+      isSequence
+        ? "Provide outDir for PNG sequence output."
+        : "Provide outDir, outputMp4Path, or outputPath.",
+    );
+  }
+  const localOutDir = resolveLocalPath(outDir ?? ".", req.cwd);
+  const localOutput = resolveLocalPath(output ?? path.join(localOutDir, "output.mp4"), req.cwd);
+  const remoteOutput = renderRemotePath(
+    nonemptyString(args.remoteOutputPath) ??
+      (isSequence ? "/content/frames" : "/content/output.mp4"),
   );
-  const scriptPath = nonemptyString(args.scriptPath);
-  const localScriptPath = scriptPath && resolveLocalPath(scriptPath, req.cwd);
-  if (localScriptPath && !verifyArtifact({ filePath: localScriptPath }).ok) {
-    throw new ColabDriverError("INVALID_ARTIFACT", "scriptPath must be a readable, nonempty file.");
+  const remoteScene = blendPath ? "/content/scene.blend" : undefined;
+  const remoteScript = scriptPath ? "/content/render_job.py" : undefined;
+  const extraFiles = parseTransferFiles(args.extraFiles, req.cwd, "upload");
+  const extraOutputs = parseTransferFiles(args.extraOutputs, req.cwd, "download");
+  const uploads = [...extraFiles];
+  if (blendPath && remoteScene) uploads.unshift({ localPath: blendPath, remotePath: remoteScene });
+  if (scriptPath && remoteScript) uploads.push({ localPath: scriptPath, remotePath: remoteScript });
+  const remoteInputs = new Set(uploads.map((file) => file.remotePath));
+  if (
+    remoteInputs.size !== uploads.length ||
+    [...remoteInputs].some(
+      (remote) =>
+        remote === remoteOutput ||
+        remoteOutput.startsWith(remote + "/") ||
+        (isSequence && remote.startsWith(remoteOutput + "/")) ||
+        extraOutputs.some((file) => file.remotePath === remote),
+    )
+  ) {
+    throw new ColabDriverError(
+      "INVALID_ARGUMENT",
+      "Blender input and output remote paths must be distinct.",
+    );
   }
   const comparablePath = (file: string) =>
     process.platform === "win32" ? file.toLowerCase() : file;
-  const inputPaths = [blendPath, localScriptPath].filter((file): file is string => Boolean(file));
-  if (inputPaths.map(comparablePath).includes(comparablePath(localOutputPath))) {
-    throw new ColabDriverError(
-      "INVALID_ARGUMENT",
-      "The output path must differ from the input paths.",
-    );
-  }
-  const remoteOutputPath = nonemptyString(args.remoteOutputPath) ?? "/content/output.mp4";
-  remoteFileRoute(remoteOutputPath);
-  const remoteScenePath = "/content/scene.blend";
-  const remoteScriptPath = localScriptPath ? "/content/render_job.py" : undefined;
+  const localInputs = new Set(uploads.map((file) => comparablePath(file.localPath)));
+  const assertOutputPath = (file: string) => {
+    if (localInputs.has(comparablePath(file))) {
+      throw new ColabDriverError(
+        "INVALID_ARGUMENT",
+        "The output path must differ from the input paths.",
+      );
+    }
+  };
   const execEndpointUrl = nonemptyString(args.execEndpointUrl) ?? config.execEndpointUrl;
   if (execEndpointUrl) assertSafeHttpBaseUrl(execEndpointUrl);
-  const code = blenderCode(remoteScenePath, remoteScriptPath, remoteOutputPath, args);
+  const skippedFiles: string[] = [];
+  const renderedFiles: string[] = [];
+  const outputs = [...extraOutputs];
+  let requestedFrames: number[] | undefined;
+  if (isSequence && !hasHelper) {
+    requestedFrames = sequenceFrames(args).filter((frame) => {
+      const filename = frameFilename(frame);
+      const localPath = path.join(localOutDir, filename);
+      assertOutputPath(localPath);
+      const stat =
+        args.resume === true ? fs.statSync(localPath, { throwIfNoEntry: false }) : undefined;
+      if (stat?.isFile() && stat.size > 0) {
+        skippedFiles.push(localPath);
+        return false;
+      }
+      outputs.push({ localPath, remotePath: remoteOutput + "/" + filename });
+      return true;
+    });
+    if (requestedFrames.length === 0 && extraOutputs.length === 0) {
+      return {
+        ok: true,
+        outputPaths: skippedFiles,
+        data: { blendSha256, renderedFiles, skippedFiles, teardownOk: true },
+      };
+    }
+  } else if (!isSequence) {
+    outputs.unshift({ localPath: localOutput, remotePath: remoteOutput });
+  }
+  for (const { localPath } of outputs) assertOutputPath(localPath);
+  if (new Set(outputs.map(({ localPath }) => comparablePath(localPath))).size !== outputs.length) {
+    throw new ColabDriverError("INVALID_ARGUMENT", "Blender output paths must be distinct.");
+  }
+  const code = blenderCode(
+    remoteScene,
+    remoteScript,
+    remoteOutput,
+    args,
+    requestedFrames,
+    helperArgs as string[] | undefined,
+  );
   let runtimeId: string | undefined;
   let credentials: Credentials | undefined;
   let outputSha256: string | undefined;
@@ -1007,6 +1386,7 @@ async function runBlenderRender(
   let teardownWarning: string | undefined;
   let sessionTeardownWarning: unknown;
   let failure: string | undefined;
+  const outputPaths: string[] = [...skippedFiles];
   try {
     signal.throwIfAborted();
     // Once creation starts, try to obtain the ID even if the caller cancels mid-request.
@@ -1022,11 +1402,16 @@ async function runBlenderRender(
     runtimeId = runtime.runtimeId;
     credentials =
       runtimeCredentials(runtime) ?? (await waitForRuntime(config, token, runtimeId, signal));
-    const upload = await uploadFile(credentials, blendPath, remoteScenePath, signal);
-    if (upload.sha256 !== blendSha256)
-      throw new ColabDriverError("INVALID_ARTIFACT", "The input blend file changed during upload.");
-    if (localScriptPath && remoteScriptPath)
-      await uploadFile(credentials, localScriptPath, remoteScriptPath, signal);
+    await makeUploadDirectories(credentials, uploads, signal);
+    for (const file of uploads) {
+      const upload = await uploadFile(credentials, file.localPath, file.remotePath, signal);
+      if (file.remotePath === remoteScene && upload.sha256 !== blendSha256) {
+        throw new ColabDriverError(
+          "INVALID_ARTIFACT",
+          "The input blend file changed during upload.",
+        );
+      }
+    }
     const execution = await execJob(
       { code, runtimeId, timeoutSec: Math.ceil(timeoutMs / 1_000), execEndpointUrl, credentials },
       token,
@@ -1038,15 +1423,36 @@ async function runBlenderRender(
         "EXECUTION_FAILED",
         execution.error ?? execution.stderr ?? "Blender execution failed.",
       );
-    const downloaded = await downloadFile(credentials, remoteOutputPath, localOutputPath, signal);
-    const verified = verifyArtifact({ filePath: localOutputPath });
-    if (verified.metrics.files[0]?.sha256 !== downloaded.sha256) {
-      throw new ColabDriverError(
-        "INVALID_ARTIFACT",
-        "Downloaded Blender output failed artifact verification.",
-      );
+    if (hasHelper) {
+      const manifest = await fetchRemoteFile(credentials, remoteOutput + "/manifest.json", signal);
+      const frames = readRenderManifest(await readJson(manifest));
+      if (!frames.length)
+        throw new ColabDriverError(
+          "INVALID_ARTIFACT",
+          "Remote Blender did not produce any PNG frames.",
+        );
+      for (const filename of frames) {
+        const localPath = path.join(localOutDir, filename);
+        assertOutputPath(localPath);
+        if (outputs.some((file) => comparablePath(file.localPath) === comparablePath(localPath))) {
+          throw new ColabDriverError("INVALID_ARGUMENT", "Blender output paths must be distinct.");
+        }
+        outputs.push({ localPath, remotePath: remoteOutput + "/" + filename });
+      }
     }
-    outputSha256 = downloaded.sha256;
+    for (const { remotePath, localPath } of outputs) {
+      const downloaded = await downloadFile(credentials, remotePath, localPath, signal);
+      if (verifyArtifact({ filePath: localPath }).metrics.files[0]?.sha256 !== downloaded.sha256) {
+        throw new ColabDriverError(
+          "INVALID_ARTIFACT",
+          "Downloaded Blender output failed artifact verification.",
+        );
+      }
+      outputPaths.push(localPath);
+      if (!isSequence && remotePath === remoteOutput) outputSha256 = downloaded.sha256;
+      if (isSequence && remotePath.startsWith(remoteOutput + "/") && localPath.endsWith(".png"))
+        renderedFiles.push(localPath);
+    }
   } catch (error) {
     failure = excerpt(classifyError(signal.aborted ? signal.reason : error).message, [
       token,
@@ -1056,13 +1462,7 @@ async function runBlenderRender(
   } finally {
     if (runtimeId) {
       try {
-        await colabRequest(
-          config,
-          token,
-          "DELETE",
-          runtimeRoute(runtimeId),
-          AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
-        );
+        await deleteRuntime(config, token, runtimeId, signal);
         teardownOk = true;
       } catch (error) {
         teardownWarning = excerpt(classifyError(error).message, [
@@ -1074,13 +1474,21 @@ async function runBlenderRender(
     }
   }
   return {
-    ok: failure === undefined && outputSha256 !== undefined,
+    ok: failure === undefined && (isSequence || outputSha256 !== undefined),
     error: failure,
-    outputPaths: outputSha256 ? [localOutputPath] : undefined,
+    outputPaths: outputPaths.length ? outputPaths : undefined,
     data: {
       runtimeId,
       blendSha256,
-      ...(outputSha256 ? { outputPath: localOutputPath, outputSha256 } : {}),
+      ...(outputSha256 ? { outputPath: localOutput, outputSha256 } : {}),
+      ...(isSequence
+        ? {
+            renderedFiles,
+            skippedFiles,
+            frameStart: args.startFrame ?? args.frameStart,
+            frameEnd: args.endFrame ?? args.frameEnd,
+          }
+        : {}),
       teardownOk,
       teardownWarning,
       ...(sessionTeardownWarning ? { sessionTeardownWarning } : {}),
@@ -1107,7 +1515,7 @@ export const colabComputeToolDriver: ToolDriverPlugin<ColabComputeCompatProfile>
 
   async probe(slot, ctx) {
     const toolId = slot?.id || COLAB_COMPUTE_DRIVER_ID;
-    if (slot?.enabled === false || isToolDisabled(toolId)) {
+    if (slot?.enabled === false || isComputeDisabled(toolId) || isToolDisabled(toolId)) {
       return {
         toolId,
         available: false,
@@ -1176,7 +1584,7 @@ export const colabComputeToolDriver: ToolDriverPlugin<ColabComputeCompatProfile>
 
   async invoke(slot, req) {
     const toolId = slot?.id || COLAB_COMPUTE_DRIVER_ID;
-    if (slot?.enabled === false || isToolDisabled(toolId)) {
+    if (slot?.enabled === false || isComputeDisabled(toolId) || isToolDisabled(toolId)) {
       throw new ResourceDisabledError("computeBackends", toolId);
     }
     const env = req.env ?? process.env;
@@ -1207,16 +1615,43 @@ export const colabComputeToolDriver: ToolDriverPlugin<ColabComputeCompatProfile>
               : requireObject(data),
           };
         }
-        case "create_runtime":
-          return { ok: true, data: await createRuntime(config, token, args, signal) };
+        case "create_runtime": {
+          let runtimeId: string | undefined;
+          try {
+            return {
+              ok: true,
+              data: await createRuntime(config, token, args, signal, (id) => {
+                runtimeId = id;
+              }),
+            };
+          } catch (error) {
+            if (runtimeId) {
+              try {
+                await deleteRuntime(config, token, runtimeId, signal);
+              } catch (cleanupError) {
+                throw new ColabDriverError(
+                  "RUNTIME_CLEANUP_FAILED",
+                  classifyError(error).message +
+                    " Cleanup also failed: " +
+                    classifyError(cleanupError).message,
+                );
+              }
+            }
+            throw error;
+          }
+        }
         case "get_runtime":
         case "delete_runtime": {
           const id = normalizeRuntimeId(
             nonemptyString(args.runtimeId) ?? requiredString(args, "runtimeName"),
           );
-          const method = req.action === "get_runtime" ? "GET" : "DELETE";
+          if (req.action === "delete_runtime") {
+            signal.throwIfAborted();
+            await deleteRuntime(config, token, id, signal);
+            return { ok: true, data: {} };
+          }
           const data = requireObject(
-            await colabRequest(config, token, method, runtimeRoute(id), signal),
+            await colabRequest(config, token, "GET", runtimeRoute(id), signal),
           );
           return { ok: true, data };
         }

@@ -18,7 +18,7 @@ Use this style for pop-up book reveals, layered maps and sets, mechanical explai
 
 ## Read by task
 
-Use `read_skill({ skillId: "style-papercraft-3d", relativePath })` with the linked path.
+Use `media_catalog({ action: "read_skill", skillId: "style-papercraft-3d", relativePath })` with the linked path.
 
 | Decision | Reference |
 | --- | --- |
@@ -27,11 +27,11 @@ Use `read_skill({ skillId: "style-papercraft-3d", relativePath })` with the link
 
 ## MCP workflow
 
-1. Call `get_plugin_registry({ detail: "full" })` and check the enabled `remotion-three-3d` engine and allowed imports. Use `get_component_catalog` to identify available shots. Build working folds as a custom shot with `ThreeCanvas` from `@remotion/three`.
-2. Read the linked references and apply their rules with `update_storyboard`. Record shared material, lighting and movement rules in `styleBible` and palette choices in `themeOverrides`. Default to `visualDriver: "code_only"`. In `shot.notes`, describe the stock and opening order. Specify the base, cut edge, fold axis, travel limits, child clearance and contact frame for each moving piece. Name the starting and landed silhouettes and the practical light that reveals the gap. Track the crease and stock colors across cuts in `continuityProps`.
-3. For supplied design anchors, call `import_reference` and inspect `render_reference_sheet({ projectId })`. Set `referenceId` and `visualDriver: "reference_guided_code"` when the drawing guides geometry. Use `compile_storyboard_prompts({ projectId })` to check each shot's action and routing.
-4. Reuse shared folds with `write_shared_module`. Submit `write_custom_shot({ projectId, shotId, tsxCode })` and resolve diagnostics. Derive camera and hinge angles from `useCurrentFrame()` and `useVideoConfig()`. Composite exact copy, including titles, in a separate Remotion layer.
-5. Use `render_shot_still` at rest, mid-lift, maximum travel and landing. Check clearance in `render_shot_preview`. After `render_final`, run `verify_qc({ projectId, sampleMode: "even" })` and inspect the 3×2 sheet with `get_keyframes`.
+1. Call `media_env({ action: "registry", detail: "full" })` and check the enabled `remotion-three-3d` engine and allowed imports. Use `media_catalog(action="components")` to identify available shots. Build working folds as a custom shot with `ThreeCanvas` from `@remotion/three`.
+2. Read the linked references and apply their rules with `storyboard_manage(action="replace")`. Record shared material, lighting and movement rules in `styleBible` and palette choices in `themeOverrides`. Default to `visualDriver: "code_only"`. In `shot.notes`, describe the stock and opening order. Specify the base, cut edge, fold axis, travel limits, child clearance and contact frame for each moving piece. Name the starting and landed silhouettes and the practical light that reveals the gap. Track the crease and stock colors across cuts in `continuityProps`.
+3. For supplied design anchors, call `reference_manage(action="import")` and inspect `reference_manage({ action: "sheet", projectId })`. Set `referenceId` and `visualDriver: "reference_guided_code"` when the drawing guides geometry. Use `prompt_manage({ action: "compile_storyboard", projectId })` to check each shot's action and routing.
+4. Reuse shared folds with `shot_code(action="write_shared")`. Submit `shot_code({ action: "write_shot", projectId, shotId, tsxCode })` and resolve diagnostics. Derive camera and hinge angles from `useCurrentFrame()` and `useVideoConfig()`. Composite exact copy, including titles, in a separate Remotion layer.
+5. Use `render_media(action="still")` at rest, mid-lift, maximum travel and landing. Check clearance in `render_media(action="shot")`. After `render_media(action="final")`, run `qc_and_report({ action: "verify_qc", projectId, sampleMode: "even" })` and inspect the 3×2 sheet with `qc_and_report(action="keyframes")`.
 
 ## Attribution and MIT License
 

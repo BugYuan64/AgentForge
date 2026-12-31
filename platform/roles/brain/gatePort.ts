@@ -18,14 +18,6 @@ import {
 } from "../../contracts/roles.js";
 import { CREATION_MODE_ADVISORY } from "../../contracts/workflowNode.js";
 
-interface RoleDispatchGateInputWithVerification extends RoleDispatchGateInput {
-  projectId?: string;
-  verifyFailedRunId?: (
-    failedRunId: string,
-    context: { projectId?: string; role: string; roleInstance?: string },
-  ) => boolean | { ok: boolean; reason?: string };
-}
-
 export class DefaultBrainGatePort implements BrainGatePort {
   readonly role = "brain";
 
@@ -101,7 +93,7 @@ export class DefaultBrainGatePort implements BrainGatePort {
     return { acceptable: blockingReasons.length === 0, blockingReasons };
   }
 
-  evaluateRoleDispatchGate(input: RoleDispatchGateInputWithVerification): RoleDispatchGateResult {
+  evaluateRoleDispatchGate(input: RoleDispatchGateInput): RoleDispatchGateResult {
     const recordedAt = input.recordedAt ?? new Date().toISOString();
     const roleInstance = input.roleInstance?.trim() || undefined;
     const executorId = input.executorId?.trim() || undefined;
@@ -154,13 +146,20 @@ export class DefaultBrainGatePort implements BrainGatePort {
       };
     }
 
-    const verification = failedRunId
-      ? input.verifyFailedRunId?.(failedRunId, {
+    let verification:
+      | ReturnType<NonNullable<RoleDispatchGateInput["verifyFailedRunId"]>>
+      | undefined;
+    if (failedRunId) {
+      if (input.verifyFailedRunId) {
+        verification = input.verifyFailedRunId(failedRunId, {
           projectId: input.projectId,
           role: input.role,
           roleInstance,
-        })
-      : undefined;
+        });
+      } else if (input.requireVerifiedFailedRun === true) {
+        verification = { ok: false, reason: "Failed run verification callback is required." };
+      }
+    }
     const verificationFailed =
       verification === false || (typeof verification === "object" && !verification.ok);
 
@@ -302,7 +301,7 @@ function matchesJobRole(
 
 export function createFailedRunVerifier(
   options: FailedRunVerifierOptions,
-): NonNullable<RoleDispatchGateInputWithVerification["verifyFailedRunId"]> {
+): NonNullable<RoleDispatchGateInput["verifyFailedRunId"]> {
   const isFailureState = (value?: string) =>
     value === "failed" || value === "timed_out" || value === "cancelled";
 
@@ -311,6 +310,27 @@ export function createFailedRunVerifier(
     const targetProjectId = context.projectId ?? options.projectId;
     if (!id || !/^[\w-][\w.-]*$/.test(id)) {
       return { ok: false, reason: "Invalid failedRunId format." };
+    }
+    let entries: readonly RoleProvenanceEntry[] = [];
+    if (options.loadProvenance) {
+      try {
+        entries = options.loadProvenance();
+      } catch {
+        return { ok: false, reason: "Failed run provenance could not be loaded." };
+      }
+      if (
+        entries.some(
+          (entry) =>
+            entry.authoredBy === "external_brain_fallback" &&
+            entry.bypassSeverity === "justified_fallback" &&
+            entry.failedRunId === id,
+        )
+      ) {
+        return {
+          ok: false,
+          reason: "failedRunId has already been consumed by a prior justified fallback.",
+        };
+      }
     }
     if (options.jobManager) {
       try {
@@ -328,21 +348,17 @@ export function createFailedRunVerifier(
         // Invalid or inaccessible job record falls through to provenance check.
       }
     }
-    if (options.loadProvenance) {
-      try {
-        const entries = options.loadProvenance();
-        const matched = entries.some(
-          (entry) =>
-            entry.authoredBy === "platform_role" &&
-            entry.runId === id &&
-            entry.role === context.role &&
-            isFailureState(entry.outcome),
-        );
-        if (matched) return true;
-      } catch {
-        // Unreadable provenance log fails closed.
-      }
-    }
+    const matched = entries.some(
+      (entry) =>
+        entry.authoredBy === "platform_role" &&
+        entry.runId === id &&
+        entry.role === context.role &&
+        (!entry.roleInstance ||
+          !context.roleInstance ||
+          entry.roleInstance === context.roleInstance) &&
+        isFailureState(entry.outcome),
+    );
+    if (matched) return true;
     return {
       ok: false,
       reason: "No matching failed/timed_out platform run found for project and role.",

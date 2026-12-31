@@ -23,6 +23,7 @@ import {
 import { buildCardInputFromImageProvider } from "../../../platform/resources/resourceCard.js";
 import { runAgyCliImageGeneration } from "./agyImage.js";
 import { type ImageReferenceEntryLike, runCodexCliImageGeneration } from "./codexImage.js";
+import { comfyuiHttpImageModule } from "./comfyuiHttpImage.js";
 import { googleFlowImageModule } from "./googleFlowImage.js";
 import {
   expandMcpArgsTemplate,
@@ -37,8 +38,10 @@ import {
   evaluateReferenceCapacity,
   resolveDiffusionEnvCredentials,
   resolveImageProviderBinary,
+  resolveImageProviderEnvCredentials,
   runCliAgentImageGeneration,
   runHttpProtocolImageGeneration,
+  runMcpToolImageGeneration,
   runOpenAiCompatibleImageGeneration,
 } from "./shared.js";
 
@@ -70,6 +73,7 @@ const ReferenceProtocolResponseSchema = z.object({
 export type ImageProviderProtocolRequest = {
   protocol?: typeof REFERENCE_PROTOCOL_VERSION;
   projectId: string;
+  scope?: "project";
   shotId?: string;
   prompt: string;
   negativePrompt?: string;
@@ -80,6 +84,7 @@ export type ImageProviderProtocolRequest = {
   outputPath: string;
   model?: string;
   seed?: number;
+  referencePaths?: readonly string[];
   referenceImages?: readonly ImageReferenceEntryLike[];
   extra?: Record<string, unknown>;
 };
@@ -99,7 +104,9 @@ export function evaluateImageProviderReferenceCapacity(
 
 export function imageProviderReferenceLimits(provider: DiffusionProviderPlugin) {
   const isSingleEdit =
-    provider.kind === "openai_compatible_image" || provider.referenceMode === "single_edit";
+    provider.kind === "openai_compatible_image" ||
+    provider.referenceMode === "single_edit" ||
+    provider.id === comfyuiHttpImageModule.id;
   const declaredMax = Math.min(
     provider.maxReferenceImages ?? Infinity,
     isSingleEdit ? 1 : Infinity,
@@ -118,7 +125,12 @@ export function imageProviderReferenceLimits(provider: DiffusionProviderPlugin) 
   };
 }
 
-export interface ImageProviderExecutionContext {
+interface ImageProviderInvocationOptions {
+  signal?: AbortSignal;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface ImageProviderExecutionContext extends ImageProviderInvocationOptions {
   registry: PluginRegistryConfig;
   provider: DiffusionProviderPlugin;
   request: ImageProviderProtocolRequest;
@@ -214,7 +226,7 @@ export const agyCliImageModule: ImageProviderModule = {
       negativePrompt: request.negativePrompt,
       width: request.width,
       height: request.height,
-      model: request.model,
+      model: request.scope === "project" ? (request.model ?? provider.defaultModel) : request.model,
       outputPath: request.outputPath,
       referenceImages: request.referenceImages,
     });
@@ -251,7 +263,7 @@ export const codexCliImageModule: ImageProviderModule = {
       missingTools: resolved ? undefined : [provider.id],
     };
   },
-  async generate({ provider, request }) {
+  async generate({ provider, request, env }) {
     // Preserve registry validation. The wrapper accepts callers with unvalidated extra options.
     if (request.mediaKind === "image") {
       ReferenceImageGenerationOptionsSchema.parse(request.extra ?? {});
@@ -269,10 +281,11 @@ export const codexCliImageModule: ImageProviderModule = {
       ...(stage ? { stage } : {}),
       ...(resolutionTier ? { resolutionTier } : {}),
       ...(quality ? { quality } : {}),
-      model: request.model,
+      model: request.scope === "project" ? (request.model ?? provider.defaultModel) : request.model,
       seed: request.seed,
       outputPath: request.outputPath,
       referenceImages: request.referenceImages,
+      env,
       fitToTargetResolution: request.extra?.fitToTargetResolution === true,
       legacyReferencePath:
         typeof request.extra?.referenceImagePath === "string"
@@ -358,6 +371,23 @@ export const mcpToolImageModule: ImageProviderModule = {
       );
     }
     if (!provider.mcpToolName?.trim()) throw new Error(`Missing mcpToolName for '${provider.id}'.`);
+
+    if (request.scope === "project" && request.mediaKind === "image") {
+      const { extra: _extra, ...payload } = request;
+      const result = await runMcpToolImageGeneration({
+        provider,
+        mcpTransport: { ...mcp, transport: mcp.transport, pool: "imageProviders" },
+        templateVars: {
+          ...payload,
+          model: request.model ?? provider.defaultModel,
+          primaryReferencePath:
+            request.referencePaths?.[0] ?? request.referenceImages?.[0]?.sourcePath,
+        },
+        outputPath: request.outputPath,
+        model: request.model,
+      });
+      return { protocol: REFERENCE_PROTOCOL_VERSION, ...result };
+    }
 
     const primaryReferencePath =
       request.referenceImages?.find((entry) => entry.role === "edit_target")?.sourcePath ??
@@ -446,8 +476,8 @@ export const openaiCompatibleImageModule: ImageProviderModule = {
   description: "Generates or edits images via an OpenAI-compatible HTTP images endpoint.",
   features: ["http", "cloud", "edits"],
   requiredToolsFor: (provider) => [provider.id],
-  probe(provider): CapabilityProviderProbeResult {
-    const { baseUrl, apiKey, model } = resolveDiffusionEnvCredentials(provider);
+  probe(provider, _registry, env): CapabilityProviderProbeResult {
+    const { baseUrl, apiKey, model } = resolveImageProviderEnvCredentials(provider, env);
     const ok = Boolean(baseUrl && apiKey && (model || provider.defaultModel));
     return {
       providerId: provider.id,
@@ -459,12 +489,12 @@ export const openaiCompatibleImageModule: ImageProviderModule = {
       missingTools: ok ? undefined : [provider.id],
     };
   },
-  async generate({ provider, request }) {
+  async generate({ provider, request, signal, env }) {
     if (request.mediaKind === "video") {
       throw new Error(`Provider '${provider.id}' does not support video.`);
     }
-    const { baseUrl, apiKey } = resolveDiffusionEnvCredentials(provider);
-    if (!baseUrl || !apiKey || !request.model) {
+    const { baseUrl, apiKey } = resolveDiffusionEnvCredentials(provider, env);
+    if (request.scope !== "project" && (!baseUrl || !apiKey || !request.model)) {
       throw new Error(
         `Set the diffusion base URL, API key and model for '${provider.id}'. ${PROVIDER_HELP}`,
       );
@@ -479,9 +509,13 @@ export const openaiCompatibleImageModule: ImageProviderModule = {
       sizeOverride:
         typeof request.extra?.size === "string"
           ? request.extra.size
-          : formatPixelSize(request.width, request.height),
+          : request.scope === "project"
+            ? undefined
+            : formatPixelSize(request.width, request.height),
       outputPath: request.outputPath,
       referenceImages: request.referenceImages,
+      signal,
+      env,
       legacyReferencePath:
         typeof request.extra?.referenceImagePath === "string"
           ? request.extra.referenceImagePath
@@ -501,6 +535,15 @@ export const openaiCompatibleImageModule: ImageProviderModule = {
     });
   },
 };
+
+function protocolPayload({
+  extra,
+  ...request
+}: ImageProviderProtocolRequest): Record<string, unknown> {
+  if (request.scope !== "project") return { ...request, extra };
+  const { role: _role, ...payload } = request;
+  return payload;
+}
 
 export const httpProtocolImageModule: ImageProviderModule = {
   id: "http-protocol-image",
@@ -522,13 +565,19 @@ export const httpProtocolImageModule: ImageProviderModule = {
       missingTools: ok ? undefined : [provider.id],
     };
   },
-  async generate({ provider, request }) {
+  async generate({ provider, request, signal, env }) {
     if (!provider.endpointUrl?.trim()) {
       throw new Error(`Missing endpointUrl for '${provider.id}'. ${PROVIDER_HELP}`);
     }
     const parsed = await runHttpProtocolImageGeneration({
       provider,
-      payload: request as unknown as Record<string, unknown>,
+      payload: protocolPayload({
+        ...request,
+        model:
+          request.scope === "project" ? (request.model ?? provider.defaultModel) : request.model,
+      }),
+      signal,
+      env,
     });
     return ReferenceProtocolResponseSchema.parse(parsed);
   },
@@ -561,7 +610,11 @@ export const cliAgentImageModule: ImageProviderModule = {
     }
     const parsed = await runCliAgentImageGeneration({
       provider,
-      payload: request as unknown as Record<string, unknown>,
+      payload: protocolPayload({
+        ...request,
+        model:
+          request.scope === "project" ? (request.model ?? provider.defaultModel) : request.model,
+      }),
     });
     return ReferenceProtocolResponseSchema.parse(parsed);
   },
@@ -633,6 +686,7 @@ export class ImageProviderRegistry {
     registry: PluginRegistryConfig,
     provider: DiffusionProviderPlugin,
     request: ImageProviderProtocolRequest,
+    options: ImageProviderInvocationOptions = {},
   ): Promise<ImageProviderProtocolResponse> {
     if (!provider.enabled || isToolDisabled(provider.id)) {
       throw new ResourceDisabledError("imageProviders", provider.id);
@@ -644,9 +698,10 @@ export class ImageProviderRegistry {
       legacyReferencePath.trim().length > 0;
     assertReferenceCapacity(
       imageProviderReferenceLimits(provider),
-      (request.referenceImages?.length ?? 0) + Number(hasLegacyReference),
+      Math.max(request.referenceImages?.length ?? 0, request.referencePaths?.length ?? 0) +
+        Number(hasLegacyReference),
     );
-    return this.resolveForProvider(provider).generate({ registry, provider, request });
+    return this.resolveForProvider(provider).generate({ registry, provider, request, ...options });
   }
 
   toResourceSet(config?: PluginRegistryConfig): ResourceSet {
@@ -717,6 +772,7 @@ export function createDefaultImageProviderRegistry(): ImageProviderRegistry {
   registry.register(openaiCompatibleImageModule, { asKindFallback: true });
   registry.register(httpProtocolImageModule, { asKindFallback: true });
   registry.register(googleFlowImageModule);
+  registry.register(comfyuiHttpImageModule);
   registry.register(cliAgentImageModule, { asKindFallback: true });
   return registry;
 }

@@ -18,6 +18,12 @@ export const MODELING_DOMAIN_RESOURCES: DomainResourceSubscription = {
       anyTags: ["domain:modeling", "domain:shared"],
     },
   ],
+  computeSelectors: [
+    {
+      allTags: [RESOURCE_CATEGORY_TAGS.compute_backend],
+      anyTags: ["domain:modeling", "domain:shared"],
+    },
+  ],
 };
 
 defaultDomainSubscriptionRegistry.register(MODELING_DOMAIN_RESOURCES, { replace: true });

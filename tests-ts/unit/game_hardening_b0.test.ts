@@ -318,6 +318,13 @@ describe("Game Domain Hardening Batch 0", () => {
       verdict: "approve",
       summary: "Current approved review",
       blockingCount: 0,
+      gameScorecard: {
+        figureGroundReadability: 8,
+        hudSafeZones: 8,
+        hitboxAlignment: 8,
+        stateClarity: 8,
+        visualCohesion: 8,
+      },
       contentHash: newHash,
     });
     const approvedReport = buildGameDeliveryReport({ projectId: "g-rep", projectRoot });

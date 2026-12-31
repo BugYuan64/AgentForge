@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { sleepSyncMs, withPidFileLock } from "../../../../platform/core/fileLock.js";
 import { sha256CanonicalJson, sha256FileStream } from "../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
@@ -105,24 +106,6 @@ const CONTENT_HASH_EXCLUDED_DIRS = new Set([
   "reports",
 ]);
 
-function sleepSync(ms: number): void {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    // Brief synchronous backoff for cross-process lock & Windows rename retries.
-  }
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return code === "EPERM";
-  }
-}
-
 function writeFileWithRetry(rootDir: string, targetPath: string, content: string): void {
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -132,12 +115,16 @@ function writeFileWithRetry(rootDir: string, targetPath: string, content: string
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (attempt < maxAttempts && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
-        sleepSync(20 * attempt);
+        sleepSyncMs(20 * attempt);
         continue;
       }
       throw err;
     }
   }
+}
+
+export function resolveGameStateDir(projectRoot: string): string {
+  return path.join(path.resolve(projectRoot), ".vc-game");
 }
 
 export function computeGameJobCacheKey(input: {
@@ -219,45 +206,12 @@ export class GameJobLedger {
     this.receiptPath = path.join(this.stateDir, "receipts", "latest-verified-slice.json");
   }
 
-  private withLock<T>(fn: () => T, timeoutMs = 5_000, staleMs = 30_000): T {
-    fs.mkdirSync(this.stateDir, { recursive: true });
-    const deadline = Date.now() + timeoutMs;
-    let fd: number | undefined;
-    while (fd === undefined) {
-      try {
-        fd = fs.openSync(this.lockPath, "wx");
-        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), "utf8");
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-        try {
-          const raw = JSON.parse(fs.readFileSync(this.lockPath, "utf8")) as {
-            pid?: number;
-            createdAt?: number;
-          };
-          const ageMs = Date.now() - (raw.createdAt ?? 0);
-          if ((raw.pid && !isProcessAlive(raw.pid)) || ageMs > staleMs) {
-            fs.rmSync(this.lockPath, { force: true });
-            continue;
-          }
-        } catch {
-          const stat = fs.statSync(this.lockPath, { throwIfNoEntry: false });
-          if (stat && Date.now() - stat.mtimeMs > staleMs) {
-            fs.rmSync(this.lockPath, { force: true });
-            continue;
-          }
-        }
-        if (Date.now() >= deadline) {
-          throw new Error(`Timed out waiting for game job ledger lock '${this.lockPath}'.`);
-        }
-        sleepSync(25);
-      }
-    }
-    try {
-      return fn();
-    } finally {
-      fs.closeSync(fd);
-      fs.rmSync(this.lockPath, { force: true });
-    }
+  private withLock<T>(fn: () => T): T {
+    return withPidFileLock(this.lockPath, fn, {
+      timeoutMs: 5_000,
+      staleMs: 30_000,
+      label: "game job ledger",
+    });
   }
 
   private readUnlocked(): GameJobLedgerData {

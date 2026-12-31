@@ -18,7 +18,19 @@ import {
 const execFileAsync = promisify(execFile);
 
 export interface SoxCompatProfile {
+  transport: "local_binary";
   version?: string;
+  capabilities: string[];
+}
+
+function buildSoxCompatProfile(
+  probe: Pick<ToolProbeReport, "available" | "version">,
+): SoxCompatProfile {
+  return {
+    transport: "local_binary",
+    version: probe.version,
+    capabilities: probe.available ? ["slice_audio", "cli"] : [],
+  };
 }
 
 function resolveSoxBinary(preferred?: string): string | undefined {
@@ -39,6 +51,9 @@ export const soxToolDriver: ToolDriverPlugin<SoxCompatProfile> = {
   id: "sox",
   pool: "audioTools",
   licenseBoundary: "standard",
+  workerSkillRefs: [{ skillId: "audio-tts-captions" }],
+
+  getCompatProfile: buildSoxCompatProfile,
 
   probe(slot, ctx): ToolProbeReport<SoxCompatProfile> {
     if (slot?.enabled === false || isToolDisabled("sox")) {
@@ -85,7 +100,7 @@ export const soxToolDriver: ToolDriverPlugin<SoxCompatProfile> = {
       status: "ready",
       resolvedPath: binary,
       version,
-      compat: { version },
+      compat: buildSoxCompatProfile({ available: true, version }),
       detail: `SoX ${version} ready at ${binary}`,
     };
   },

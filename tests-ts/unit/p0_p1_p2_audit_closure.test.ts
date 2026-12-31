@@ -187,6 +187,15 @@ describe("P0/P1/P2 audit closure regressions", () => {
     expect(ws.buildProjectReport("proj-gate").report.deliveryGateStatus).toBe(
       "pending_visual_review",
     );
+    ws.saveQcReport("proj-gate", {
+      qcId: "qc-gate-pass",
+      projectId: "proj-gate",
+      passed: true,
+      assetChecks: [],
+      blockingIssues: [],
+      warnings: [],
+      checkedAt: new Date().toISOString(),
+    });
     ws.saveReview("proj-gate", { verdict: "approve", imageScorecard: validCard });
     expect(ws.buildProjectReport("proj-gate").report.deliveryGateStatus).toBe("delivery_approved");
   });

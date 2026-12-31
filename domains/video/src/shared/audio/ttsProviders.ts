@@ -1,13 +1,17 @@
-import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import execa from "execa";
 
 import {
   isToolDisabled,
   ResourceDisabledError,
 } from "../../../../../platform/config/runtimeContext.js";
+import { runFfmpeg } from "../../../../../platform/drivers/ffmpegDriver.js";
+import { DEFAULT_KOKORO_TTS_TOOL } from "../../../../../resources/src/catalogDefaults.js";
+import { edgeTtsToolDriver } from "../../drivers/edgeTtsDriver.js";
+import { kokoroToolDriver } from "../../drivers/kokoroDriver.js";
+import { openaiTtsToolDriver } from "../../drivers/openaiTtsDriver.js";
 import { allDomainTools, type PluginRegistryConfig } from "../contracts/index.js";
 import { sha256String, shortId } from "../hash.js";
 import { getActiveToolConfig, resolveRuntimeToolCommand } from "../pluginRegistry.js";
@@ -31,7 +35,8 @@ import type {
   TtsSynthesizeOptions,
 } from "./types.js";
 
-const execFileAsync = promisify(execFile);
+const DEFAULT_EDGE_VOICE = "zh-CN-XiaoxiaoNeural";
+const DEFAULT_OPENAI_VOICE = "alloy";
 
 export class DeterministicTtsProvider implements TtsProvider {
   readonly name = "deterministic";
@@ -106,30 +111,20 @@ export class OpenAiCompatibleTtsProvider implements TtsProvider {
     }
     const requestedFormat: TtsResponseFormat =
       options?.responseFormat ?? this.responseFormat ?? "wav";
-    const payload: Record<string, unknown> = {
-      model: this.model,
-      input: text,
-      voice:
-        options?.voice ??
-        process.env.VIDEOCREATOR_TTS_VOICE ??
-        process.env.AGENTFORGE_TTS_VOICE ??
-        "alloy",
-      response_format: requestedFormat,
-    };
-    if (options?.speed !== undefined) payload.speed = options.speed;
-    if (options?.instructions?.trim() && this.supportsInstructions !== false) {
-      payload.instructions = options.instructions.trim();
-    }
-    const response = await fetch(`${this.apiBaseUrl.replace(/\/+$/, "")}/audio/speech`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!response.ok) {
-      throw new Error(`OpenAI-compatible TTS request failed (HTTP ${response.status})`);
-    }
-    const rawBuffer = Buffer.from(await response.arrayBuffer());
+    const voice =
+      options?.voice ??
+      process.env.VIDEOCREATOR_TTS_VOICE ??
+      process.env.AGENTFORGE_TTS_VOICE ??
+      DEFAULT_OPENAI_VOICE;
+    const instructions =
+      this.supportsInstructions !== false ? options?.instructions?.trim() : undefined;
+    const { buffer: rawBuffer, formatHint } = await this.requestAudio(
+      text,
+      voice,
+      requestedFormat,
+      instructions,
+      options?.speed,
+    );
     let wavBuffer: Buffer;
     if (isRiffWavBuffer(rawBuffer)) {
       try {
@@ -139,10 +134,69 @@ export class OpenAiCompatibleTtsProvider implements TtsProvider {
         wavBuffer = transcodeAudioBufferToWav(rawBuffer, requestedFormat);
       }
     } else {
-      const contentType = response.headers.get("content-type") ?? undefined;
-      wavBuffer = transcodeAudioBufferToWav(rawBuffer, contentType ?? requestedFormat);
+      wavBuffer = transcodeAudioBufferToWav(rawBuffer, formatHint);
     }
     return { wavBuffer, durationSec: wavDurationSec(wavBuffer) };
+  }
+
+  private async requestAudio(
+    text: string,
+    voice: string,
+    format: TtsResponseFormat,
+    instructions?: string,
+    speed?: number,
+  ): Promise<{ buffer: Buffer; formatHint: string }> {
+    if (speed === undefined && text.trim() && voice && voice === voice.trim()) {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "videocreator-openai-tts-"));
+      const outputPath = path.join(tmpDir, `speech.${format}`);
+      try {
+        await openaiTtsToolDriver.invoke(undefined, {
+          action: "synthesize",
+          args: {
+            text,
+            voice,
+            model: this.model,
+            responseFormat: format,
+            instructions,
+            outputPath,
+          },
+          env: {
+            VIDEOCREATOR_TTS_BASE_URL: this.apiBaseUrl,
+            VIDEOCREATOR_TTS_API_KEY: this.apiKey,
+          },
+        });
+        return { buffer: fs.readFileSync(outputPath), formatHint: format };
+      } catch (error) {
+        const status = error instanceof Error && /^openai-tts HTTP (\d+):/.exec(error.message)?.[1];
+        if (status) throw new Error(`OpenAI-compatible TTS request failed (HTTP ${status})`);
+        throw error;
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    }
+
+    // Keep speed and verbatim input support until the OpenAI driver accepts them.
+    const payload: Record<string, unknown> = {
+      model: this.model,
+      input: text,
+      voice,
+      response_format: format,
+    };
+    if (speed !== undefined) payload.speed = speed;
+    if (instructions) payload.instructions = instructions;
+    const response = await fetch(`${this.apiBaseUrl.replace(/\/+$/, "")}/audio/speech`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!response.ok) {
+      throw new Error(`OpenAI-compatible TTS request failed (HTTP ${response.status})`);
+    }
+    return {
+      buffer: Buffer.from(await response.arrayBuffer()),
+      formatHint: response.headers.get("content-type") ?? format,
+    };
   }
 }
 
@@ -164,7 +218,7 @@ export class EdgeTtsProvider implements TtsProvider {
     }
     const slot = getActiveToolConfig("edge-tts");
     this.command = options?.command ?? resolveRuntimeToolCommand("edge-tts", "edge-tts");
-    this.defaultVoice = options?.defaultVoice ?? slot?.defaultVoice ?? "zh-CN-XiaoxiaoNeural";
+    this.defaultVoice = options?.defaultVoice ?? slot?.defaultVoice ?? DEFAULT_EDGE_VOICE;
     this.defaultRate =
       options?.defaultRate !== undefined ? validateTtsRate(options.defaultRate) : undefined;
     this.defaultPitch =
@@ -172,6 +226,7 @@ export class EdgeTtsProvider implements TtsProvider {
   }
 
   async synthesize(text: string, options?: TtsSynthesizeOptions): Promise<SynthesizedAudio> {
+    if (isToolDisabled("edge-tts")) throw new ResourceDisabledError("audioTools", "edge-tts");
     const voice = options?.voice ?? this.defaultVoice;
     const rate = options?.rate !== undefined ? validateTtsRate(options.rate) : this.defaultRate;
     const pitch =
@@ -188,15 +243,14 @@ export class EdgeTtsProvider implements TtsProvider {
       args.push(`--pitch=${pitch}`);
     }
     args.push("--text", text, "--write-media", mp3Path);
-    const runEdge = (argv: string[]) =>
-      execFileAsync(this.command, argv, {
-        windowsHide: true,
-        timeout: 60_000,
-        maxBuffer: 4 * 1024 * 1024,
-      });
     try {
       try {
-        await runEdge([...args, "--write-subtitles", vttPath]);
+        // Subtitle sidecars require a CLI flag the Edge driver does not expose yet.
+        await execa(this.command, [...args, "--write-subtitles", vttPath], {
+          windowsHide: true,
+          timeout: 60_000,
+          maxBuffer: 4 * 1024 * 1024,
+        });
       } catch (error) {
         // Older CLIs may reject the subtitle option. Propagate unrelated synthesis errors.
         const stderr =
@@ -204,10 +258,12 @@ export class EdgeTtsProvider implements TtsProvider {
         const unsupportedFlag =
           /(?:unrecognized|unknown|unsupported|no such|invalid) (?:option|argument|flag)/i;
         if (!unsupportedFlag.test(stderr)) throw error;
-        await runEdge(args);
+        await edgeTtsToolDriver.invoke(
+          { id: "edge-tts", command: this.command },
+          { action: "synthesize", args: { text, voice, rate, pitch, outputPath: mp3Path } },
+        );
       }
-      await execFileAsync(
-        resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+      await runFfmpeg(
         [
           "-y",
           "-hide_banner",
@@ -221,7 +277,7 @@ export class EdgeTtsProvider implements TtsProvider {
           "24000",
           wavPath,
         ],
-        { windowsHide: true, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
+        { timeoutMs: 30_000, maxBuffer: 4 * 1024 * 1024 },
       );
       const wavBuffer = fs.readFileSync(wavPath);
       const audio: SynthesizedAudio = { wavBuffer, durationSec: wavDurationSec(wavBuffer) };
@@ -291,14 +347,42 @@ export class CliTtsProvider implements TtsProvider {
       }
       let stdoutBuffer: Buffer | undefined;
       try {
-        const raw = execFileSync(this.command, argv, {
-          cwd: this.repoRoot,
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 60_000,
-          maxBuffer: 64 * 1024 * 1024,
-        });
-        stdoutBuffer = Buffer.isBuffer(raw) ? raw : undefined;
+        const [script, ...scriptArgs] = this.args;
+        const defaultArgs = DEFAULT_KOKORO_TTS_TOOL.args;
+        if (
+          this.name === "kokoro-local" &&
+          script &&
+          /\.py$/i.test(script) &&
+          scriptArgs.length === defaultArgs.length - 1 &&
+          scriptArgs.every((arg, i) => arg === defaultArgs[i + 1])
+        ) {
+          await kokoroToolDriver.invoke(
+            { id: this.name, command: this.command, args: this.args },
+            {
+              action: "synthesize",
+              repoRoot: this.repoRoot,
+              args: {
+                text,
+                outputPath: outPath,
+                voice: placeholders.voice,
+                speed: Number(placeholders.speed),
+                captionsOutput: captionsPath,
+              },
+            },
+          );
+        } else {
+          // Custom templates can use arbitrary arguments and deliver binary audio on stdout.
+          const result = execa.sync(this.command, argv, {
+            cwd: this.repoRoot,
+            windowsHide: true,
+            stdin: "ignore",
+            encoding: null,
+            stripFinalNewline: false,
+            timeout: 60_000,
+            maxBuffer: 64 * 1024 * 1024,
+          });
+          stdoutBuffer = result.stdout;
+        }
       } catch (error) {
         const stderr = String((error as { stderr?: Buffer | string }).stderr ?? "");
         throw new Error(
@@ -352,7 +436,7 @@ export class CliTtsProvider implements TtsProvider {
 
 const CURATED_EDGE_TTS_VOICES: ReadonlyArray<AvailableTtsVoice> = [
   {
-    id: "zh-CN-XiaoxiaoNeural",
+    id: DEFAULT_EDGE_VOICE,
     locale: "zh-CN",
     gender: "Female",
     styleHint: "warm narration / emotional storytelling",
@@ -408,7 +492,7 @@ const CURATED_EDGE_TTS_VOICES: ReadonlyArray<AvailableTtsVoice> = [
 ];
 
 const CURATED_OPENAI_COMPATIBLE_VOICES: readonly string[] = [
-  "alloy",
+  DEFAULT_OPENAI_VOICE,
   "ash",
   "ballad",
   "coral",

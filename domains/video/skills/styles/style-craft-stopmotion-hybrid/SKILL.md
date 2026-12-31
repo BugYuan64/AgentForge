@@ -18,7 +18,7 @@ Use this style for handmade character shorts, tabletop toy stories, tactile prod
 
 ## Read by task
 
-Use `read_skill({ skillId: "style-craft-stopmotion-hybrid", relativePath })` with the linked path.
+Use `media_catalog({ action: "read_skill", skillId: "style-craft-stopmotion-hybrid", relativePath })` with the linked path.
 
 | Decision | Reference |
 | --- | --- |
@@ -27,12 +27,12 @@ Use `read_skill({ skillId: "style-craft-stopmotion-hybrid", relativePath })` wit
 
 ## MCP workflow
 
-1. Check `get_plugin_registry`. Use `import_reference` for supplied material samples and prop sheets. If new stills are needed, choose an `enabled: true` image provider. Review the sheets together with `render_reference_sheet({ projectId })`. Match scale, pivot, texture and light for each `view`.
-2. Read this skill and the relevant references before saving `fps: 24` and the shots with `update_storyboard`. Apply shared material and lighting rules through `styleBible`, the sampled palette through `themeOverrides`, camera, exposure and sound cues through `shot.notes`, and recurring props, wear and repairs through `continuityProps`. Set `place` to the physical set and `view` to the camera position and sightline.
-3. For `code_motion`, author pure procedural stepped stop-motion (`stepOnFrames`, procedural paper/felt textures via `createProceduralTexturePattern`, and `LayeredDepthCanvas`) with `visualDriver: "code_motion"`; for `diffusion_cinema`, bind approved `referenceId` anchors with `visualDriver: "diffusion_i2v"` / `"diffusion_first_last"`. Record subject, follow-through and environmental response in `layerPlan` and check `compile_storyboard_prompts({ projectId })` for the intended actions and routing.
-4. Use `promote_reference_to_asset` and `write_custom_shot` to animate registered cells. Sample the contact shadow and the part at the same stepped frame. Keep the source texture fixed between poses.
-5. Apply the narration cap and silence window after `sync_audio_timeline`, then align a single effect to the visible release.
-6. Use `render_shot_still` to build labeled contact sheets covering every frame. Fix the earliest bad exposure and recheck adjacent frames and cuts. After `render_final`, run `verify_qc({ projectId, sampleMode: "even" })` and inspect the 3×2 sheet with `get_keyframes`.
+1. Check `media_env(action="registry")`. Use `reference_manage(action="import")` for supplied material samples and prop sheets. If new stills are needed, choose an `enabled: true` image provider. Review the sheets together with `reference_manage({ action: "sheet", projectId })`. Match scale, pivot, texture and light for each `view`.
+2. Read this skill and the relevant references before saving `fps: 24` and the shots with `storyboard_manage(action="replace")`. Apply shared material and lighting rules through `styleBible`, the sampled palette through `themeOverrides`, camera, exposure and sound cues through `shot.notes`, and recurring props, wear and repairs through `continuityProps`. Set `place` to the physical set and `view` to the camera position and sightline.
+3. For `code_motion`, author pure procedural stepped stop-motion (`stepOnFrames`, procedural paper/felt textures via `createProceduralTexturePattern`, and `LayeredDepthCanvas`) with `visualDriver: "code_motion"`; for `diffusion_cinema`, bind approved `referenceId` anchors with `visualDriver: "diffusion_i2v"` / `"diffusion_first_last"`. Record subject, follow-through and environmental response in `layerPlan` and check `prompt_manage({ action: "compile_storyboard", projectId })` for the intended actions and routing.
+4. Use `reference_manage(action="promote")` and `shot_code(action="write_shot")` to animate registered cells. Sample the contact shadow and the part at the same stepped frame. Keep the source texture fixed between poses.
+5. Apply the narration cap and silence window after `audio_manage(action="sync_timeline")`, then align a single effect to the visible release.
+6. Use `render_media(action="still")` to build labeled contact sheets covering every frame. Fix the earliest bad exposure and recheck adjacent frames and cuts. After `render_media(action="final")`, run `qc_and_report({ action: "verify_qc", projectId, sampleMode: "even" })` and inspect the 3×2 sheet with `qc_and_report(action="keyframes")`.
 
 ## Attribution
 

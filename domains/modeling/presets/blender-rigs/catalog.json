@@ -31,7 +31,7 @@
       "id": "product-turntable",
       "name": "Linear orbit camera with automatic framing",
       "relativePath": "presets/blender-rigs/orbit.py",
-      "sha256": "7ad0206a664e923505ba255853fedd582246e7f449db8cd47fa66ee8624b261e",
+      "sha256": "fbdc051ff705138d2f5aff0a1ca11104eb6c64f5c6087f6151ab3e71f4d55177",
       "creator": "VideoCreator",
       "license": "CC0-1.0",
       "useCases": ["产品", "转盘", "运镜", "环绕", "orbit", "camera", "turntable"],

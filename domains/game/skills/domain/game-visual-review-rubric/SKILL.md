@@ -31,5 +31,5 @@ Evaluate the current playable slice against the user's prompt and `context/game-
 
 ## Review rounds
 
-- Include a `findingResolutions` entry keyed by `findingId` for each staged `openFindings` entry, in automated review and manual `submit_review` alike. Use `resolved` with a current `evidenceRef`, `waived` with a specific `note`, or `still_open` when evidence remains insufficient.
+- Include a `findingResolutions` entry keyed by `findingId` for each staged `openFindings` entry, in automated review and manual `godot_verify(check="submit_review")` alike. Use `resolved` with a current `evidenceRef`, `waived` with a specific `note`, or `still_open` when evidence remains insufficient.
 - Record the tested and missing states, any new issues, and the capture that demonstrates each fix. Recheck states affected by the fix at their supported viewport sizes.

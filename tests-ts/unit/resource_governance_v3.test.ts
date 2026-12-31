@@ -223,6 +223,8 @@ describe("Resource registry governance and legacy config migration", () => {
       "codex-image",
       "comfyui-mcp",
       "muse-image",
+      "google-flow",
+      "comfyui-http",
     ]);
     expect(snapshot.config.modelingTools.map((t) => t.id).sort()).toEqual([
       "blender-3d",

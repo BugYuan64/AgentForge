@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { UPSTREAM_STREAM_ERROR_CODE } from "../../contracts/executorRuntime.js";
 import {
+  inferModelFamily,
   type PlatformExecutorKind,
   type PlatformExpertDomain,
   type PlatformVisualEvidenceBundle,
@@ -9,14 +10,17 @@ import {
   type PlatformVisualReviewReport,
   PlatformVisualReviewReportSchema,
 } from "../../contracts/expertSlots.js";
-import type {
-  DomainReviewProfile,
-  RoleAttemptTraceEntry,
-  RoleContextFileValue,
-  RoleTaskValidator,
-  RoleValidationOutcome,
-  RoleWorkspaceContext,
-  VisualReviewerRolePort,
+import {
+  type DomainReviewProfile,
+  ROLE_NEEDS_INPUT_FILENAME,
+  type RoleAttemptTraceEntry,
+  type RoleBlockingQuestion,
+  type RoleContextFileValue,
+  type RoleNeedsInputPayload,
+  type RoleTaskValidator,
+  type RoleValidationOutcome,
+  type RoleWorkspaceContext,
+  type VisualReviewerRolePort,
 } from "../../contracts/roles.js";
 import { platformShortId } from "../../core/hash.js";
 import { resolveContainedPlatformPath } from "../../core/paths.js";
@@ -101,6 +105,7 @@ export interface DispatchPlatformVisualReviewOptions {
   candidateId?: string;
   executorId?: string;
   model?: string;
+  authorModelFamily?: string;
   effort?: string;
   timeoutSec?: number;
   idleTimeoutSec?: number;
@@ -108,6 +113,8 @@ export interface DispatchPlatformVisualReviewOptions {
   maxFallbackHops?: number;
   dryRun?: boolean;
   requireQcPass?: boolean;
+  resumeFromWorkDir?: string;
+  resolvedAnswers?: Record<string, unknown>;
   signal?: AbortSignal;
   onSpawn?: (pid: number | undefined) => void;
   onActivity?: () => void;
@@ -119,7 +126,7 @@ export interface DispatchPlatformVisualReviewOptions {
 }
 
 export interface DispatchPlatformVisualReviewResult {
-  mode: "dry_run" | "executed";
+  mode: "dry_run" | "executed" | "needs_input";
   role: "visual_reviewer";
   roleInstance?: string;
   domain: PlatformExpertDomain;
@@ -137,6 +144,7 @@ export interface DispatchPlatformVisualReviewResult {
   maxConcurrency: 1;
   zeroMcp: true;
   isolatedWorkDir: string;
+  resumeWorkDir?: string;
   stagedSkillPaths: string[];
   styleMode?: SkillStyleMode;
   matchedStyleSkillIds?: string[];
@@ -149,6 +157,8 @@ export interface DispatchPlatformVisualReviewResult {
   recoveredFromFailure?: boolean;
   recoveredErrorCode?: string;
   audit?: WorkerAuditSummary;
+  needsInput?: RoleNeedsInputPayload;
+  blockingQuestions?: RoleBlockingQuestion[];
   report?: PlatformVisualReviewReport;
 }
 
@@ -407,7 +417,11 @@ export async function dispatchPlatformVisualReview(
     const effectiveEffort = options.effort ?? slot.effectiveEffort;
     let resolvedEffectiveModel = effectiveModel;
     let resolvedEffectiveEffort = effectiveEffort;
-    let resolvedModelFamily = slot.modelFamily;
+    let resolvedModelFamily = inferModelFamily(effectiveModel, executorKind);
+    const authorFamily =
+      slot.heterogeneousPolicy === "strict_heterogeneous"
+        ? options.authorModelFamily?.trim().toLowerCase()
+        : undefined;
 
     const primaryMultimodal =
       options.executorOverride?.supportsMultimodal ??
@@ -515,6 +529,14 @@ export async function dispatchPlatformVisualReview(
         (profile?.defaultSkillSearchRoots ? [...profile.defaultSkillSearchRoots] : ["host/skills"]),
       configPath: options.configPath,
       autoDiscoverByMetadata: true,
+      resumeFromWorkDir: options.resumeFromWorkDir,
+      resolvedAnswers: options.resolvedAnswers
+        ? Object.fromEntries(
+            Object.entries(options.resolvedAnswers).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          )
+        : undefined,
       buildTaskBrief({ contextDir, stagedContextPaths, stagedAttachmentPaths, skillSection }) {
         const stagedReferencePaths = stagedAttachmentPaths.filter((p) =>
           path.basename(p).startsWith("REF_"),
@@ -605,6 +627,7 @@ export async function dispatchPlatformVisualReview(
           "- Write a PlatformVisualReviewReport JSON object to `output/review.json` (or, if file writes are disabled in your sandbox, return ONLY that raw JSON object in your final response).",
           '- Required top-level keys: `verdict` (`"approve"` | `"revise"` | `"needs_brain_visual_review"`), `summary` (<= 750 chars), `issues` (each `{ "targetId", "severity": "blocking"|"suggestion", "category": "style_fidelity"|"layout"|"legibility"|"lighting_material"|"geometry_topology"|"continuity"|"timing"|"readability_hud"|"graphics_unavailable"|"other", "message", "suggestedFix" }`), `styleFidelityFindings` (string[]), `affectedTargetIds` (string[]). Include domain-specific scorecard fields when requested above.',
           '- NEVER return `verdict: "approve"` if `qcPassed === false` or any `blocking` issue exists.',
+          `- Headless mode: for genuine blocking ambiguities, write output/${ROLE_NEEDS_INPUT_FILENAME} with {"status":"needs_input","summary":"...","blockingQuestions":[{"id":"...","question":"...","options":["..."],"defaultOption":"..."}]} and stop.`,
           skillSection,
         ]
           .filter(Boolean)
@@ -805,6 +828,27 @@ export async function dispatchPlatformVisualReview(
       }
     }
     const primaryExecutorId = attemptTargets[0]?.executorId;
+    const resolveAttemptSlot = (target: AttemptTarget) =>
+      target.isPrimary
+        ? slot
+        : loadPlatformExpertSlotConfig({
+            repoRoot: options.repoRoot,
+            role: "visual_reviewer",
+            configPath: options.configPath,
+            candidateIdOverride: target.candidateId,
+            executorOverride: target.executorId,
+            registry,
+          });
+    const sameFamilyTargets = new Set<AttemptTarget>();
+    const eligibleTargets = authorFamily
+      ? attemptTargets.filter((target) => {
+          const candidateSlot = resolveAttemptSlot(target);
+          if (!candidateSlot.primaryEnabled || !candidateSlot.multimodalSupported) return false;
+          const modelFamily = target.isPrimary ? resolvedModelFamily : candidateSlot.modelFamily;
+          if (modelFamily?.trim().toLowerCase() === authorFamily) sameFamilyTargets.add(target);
+          return true;
+        })
+      : attemptTargets;
     let fallbackFrom: string | undefined;
     let stickyTarget: AttemptTarget | undefined;
     const attemptTrace: RoleAttemptTraceEntry[] = [];
@@ -877,9 +921,11 @@ export async function dispatchPlatformVisualReview(
         }
 
         const orderedTargets = stickyTarget
-          ? [stickyTarget, ...attemptTargets.filter((t) => t !== stickyTarget)]
-          : attemptTargets;
-        const targetsForAttempt = orderedTargets.slice(0, 1 + maxFallbackHops);
+          ? [stickyTarget, ...eligibleTargets.filter((t) => t !== stickyTarget)]
+          : [...eligibleTargets];
+        const targetsForAttempt = orderedTargets
+          .sort((a, b) => Number(sameFamilyTargets.has(a)) - Number(sameFamilyTargets.has(b)))
+          .slice(0, 1 + maxFallbackHops);
         let lastExec: RoleAttemptExecutionResult = {
           ok: false,
           error: "No multimodal visual reviewer executor available.",
@@ -896,16 +942,7 @@ export async function dispatchPlatformVisualReview(
             );
             break;
           }
-          const candidateSlot = target.isPrimary
-            ? slot
-            : loadPlatformExpertSlotConfig({
-                repoRoot: options.repoRoot,
-                role: "visual_reviewer",
-                configPath: options.configPath,
-                candidateIdOverride: target.candidateId,
-                executorOverride: target.executorId,
-                registry,
-              });
+          const candidateSlot = resolveAttemptSlot(target);
           if (
             !candidateSlot.primaryEnabled ||
             !executorSupportsMultimodal(candidateSlot.primaryKind, registry)
@@ -924,7 +961,7 @@ export async function dispatchPlatformVisualReview(
             : candidateSlot.effectiveEffort;
           resolvedEffectiveModel = attemptModel;
           resolvedEffectiveEffort = attemptEffort;
-          resolvedModelFamily = candidateSlot.modelFamily;
+          resolvedModelFamily = inferModelFamily(attemptModel, executorKind);
           const attemptTimeoutSec =
             targetIndex === 0
               ? effectiveTimeoutSec
@@ -976,6 +1013,14 @@ export async function dispatchPlatformVisualReview(
               onActivity: options.onActivity,
               onHeartbeat: options.onHeartbeat,
             });
+          } catch (error) {
+            signal?.throwIfAborted();
+            const message = error instanceof Error ? error.message : String(error);
+            execRes = {
+              ok: false,
+              error: message,
+              errorCode: /circuit-open/i.test(message) ? "CIRCUIT_OPEN" : "EXECUTOR_ERROR",
+            };
           } finally {
             stopHeartbeat();
           }
@@ -1019,6 +1064,7 @@ export async function dispatchPlatformVisualReview(
           attemptErrors.push(
             `${target.candidateId ?? target.executorId}: ${execRes.error ?? "failed"} (log: ${streamLogPath})`,
           );
+          if (signal?.aborted) break;
         }
         if (attemptErrors.length > 0) {
           const streamError = attemptTrace.some(
@@ -1268,12 +1314,7 @@ export async function dispatchPlatformVisualReview(
       },
     });
 
-    if (!kernelOutcome.ok || !kernelOutcome.artifact) {
-      throw new Error(kernelOutcome.error || `Visual reviewer '${selectedExecutorId}' failed`);
-    }
-
-    return {
-      mode: "executed",
+    const resultDetails = {
       role: "visual_reviewer",
       ...(roleInstance ? { roleInstance } : {}),
       domain: evidence.domain,
@@ -1300,11 +1341,56 @@ export async function dispatchPlatformVisualReview(
       ...(streamLogPaths.length > 0 ? { streamLogPaths } : {}),
       ...(attemptTrace.length > 0 ? { attemptTrace } : {}),
       attempts: kernelOutcome.attempts,
+      audit: kernelOutcome.audit,
+    } satisfies Omit<DispatchPlatformVisualReviewResult, "mode">;
+
+    if (kernelOutcome.status === "needs_input" && kernelOutcome.needsInput) {
+      return {
+        ...resultDetails,
+        mode: "needs_input",
+        resumeWorkDir: bundle.workerDir,
+        needsInput: kernelOutcome.needsInput,
+        blockingQuestions: kernelOutcome.needsInput.blockingQuestions,
+      };
+    }
+
+    if (!kernelOutcome.ok || !kernelOutcome.artifact) {
+      throw new Error(kernelOutcome.error || `Visual reviewer '${selectedExecutorId}' failed`);
+    }
+
+    let report = kernelOutcome.artifact;
+    if (
+      authorFamily &&
+      resolvedModelFamily?.trim().toLowerCase() === authorFamily &&
+      report.verdict === "approve"
+    ) {
+      report = {
+        ...report,
+        verdict: "needs_brain_visual_review",
+        multimodalVerified: false,
+        affectedTargetIds: [...new Set([...report.affectedTargetIds, evidence.projectId])],
+        issues: [
+          ...report.issues,
+          {
+            targetId: evidence.projectId,
+            severity: "blocking",
+            category: "style_fidelity",
+            message:
+              "STRICT_HETEROGENEOUS_POLICY: reviewer model family matches author model family; cannot auto-approve.",
+            suggestedFix:
+              "Switch visual_reviewer to a different model family or complete External Brain review.",
+          },
+        ],
+      };
+    }
+
+    return {
+      ...resultDetails,
+      mode: "executed",
       ...(kernelOutcome.recoveredFromFailure
         ? { recoveredFromFailure: true, recoveredErrorCode: kernelOutcome.recoveredErrorCode }
         : {}),
-      audit: kernelOutcome.audit,
-      report: kernelOutcome.artifact,
+      report,
     };
   } finally {
     release();

@@ -41,6 +41,7 @@ export function createControlMcpServer(options: ControlMcpServerOptions) {
     videoWorkspace: workspace,
     renderer,
     qcVerifier,
+    pluginsConfigPath,
     getPluginRegistryConfig: () =>
       loadRootPluginRegistry(repoRoot, {
         configPath: pluginsConfigPath,

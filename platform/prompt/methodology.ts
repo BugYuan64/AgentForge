@@ -32,6 +32,8 @@ const DIMENSION_HARD_FLOOR = 40;
 const CONCRETE_STYLE_CUE_RE =
   /\b(?:film(?:ic)?|grain(?:y)?|agx|watercolou?r|ink|oil(?: paint(?:ing)?)?|ceramic|brushed|roughness|sss|pbr|metalness|backlight(?:ing)?|rim[- ]light(?:ing)?|chiaroscuro|matte|glossy|pixel[- ]art|low[- ]poly|cel[- ]shad(?:ed|ing)|bokeh|halation|claymation|stop[- ]motion|papercraft|origami|editorial|documentary|cyberpunk|ghibli|shinkai|pixar|minimalist|keynote|anime|manga|miniature|diorama|woodblock|ukiyo-?e|noir)\b|宋画|国风|宣纸|老绢|水墨|青绿|工笔|胶片|磨砂|颗粒|逆光|拉丝|粗糙度|次表面|厚涂|写实|赛博|[粘黏]土|定格|剪纸|折纸|微缩|手绘|水彩|油画|版画|扁平|插画|皮克斯|宫崎骏|新海诚|复古港片|港片|纪实|极简|波普|赛璐珞|像素|低多边形|3D渲染/gi;
 
+const CONCRETE_STYLE_CUE_TEST_RE = new RegExp(CONCRETE_STYLE_CUE_RE.source, "i");
+
 const COLOR_AND_LIGHT_CLARITY_RE =
   /#[0-9a-fA-F]{6}\b|\b(?:palette|warm|cool|amber|indigo|teal|ochre|slate|crimson|gold|vermilion|monochrome|pastel|contrast|shadow|highlight|key[- ]?light|rim[- ]?light|backlight|overcast|golden[- ]?hour|moonlight|chiaroscuro|volumetric|neon|\d{4}\s*k)\b|暖金|黛青|冷蓝|青绿|琥珀|朱红|墨绿|莫兰迪|黑白|高反差|低反差|暗部|低饱和|高饱和|撞色|冷暖|色温|色调|配色|金粉|逆光|侧光|轮廓光|体积光|丁达尔|霓虹|晨光|黄昏|夜景|柔光|硬光|三点布光/i;
 
@@ -1902,7 +1904,7 @@ export function assessPromptEntryClarity(brief: MetaPromptBrief): PromptEntryAss
 
   const styleNotesHaveSubstance =
     styleNotes.length >= 24 &&
-    (CONCRETE_STYLE_CUE_RE.test(styleNotes) ||
+    (CONCRETE_STYLE_CUE_TEST_RE.test(styleNotes) ||
       COLOR_AND_LIGHT_CLARITY_RE.test(styleNotes) ||
       CAMERA_AND_COMP_CLARITY_RE.test(styleNotes) ||
       DEEP_SURFACE_OR_OPTICAL_CRAFT_RE.test(styleNotes) ||

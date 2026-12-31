@@ -13,6 +13,7 @@ import {
 import { hasActiveJobLeases } from "../../platform/core/activeJobs.js";
 import { isProcessAlive } from "../../platform/core/processUtils.js";
 import { buildMcpErrorResult } from "../../platform/mcp/errorEnvelope.js";
+import { releaseAllComputeLeases } from "../../platform/resources/computeSession.js";
 import {
   discoverDomainSkills,
   groupSkillsByTier,
@@ -100,6 +101,57 @@ interface ManagedChild {
   inFlightCount: number;
   idleTimer?: ReturnType<typeof setTimeout>;
   cachedTools?: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+  objectArrayKeysByTool?: Map<string, string[]>;
+  lastError?: string;
+}
+
+const FALLBACK_OBJECT_ARRAY_KEYS = [
+  "tasks",
+  "allocationSet",
+  "items",
+  "shots",
+  "referenceImages",
+  "speedSegments",
+  "slices",
+  "silenceRanges",
+  "references",
+  "states",
+  "writeFiles",
+  "workerTasks",
+  "pages",
+  "actions",
+  "issues",
+  "checks",
+  "rows",
+  "tracks",
+  "musicTracks",
+  "assets",
+  "captions",
+  "steps",
+  "edits",
+];
+
+function isObjectSchema(schema: unknown): boolean {
+  return (
+    typeof schema === "object" && schema !== null && "type" in schema && schema.type === "object"
+  );
+}
+
+function isObjectArraySchema(schema: unknown): boolean {
+  const arraySchema = schema as
+    | {
+        type?: unknown;
+        items?: { anyOf?: unknown; oneOf?: unknown };
+      }
+    | null
+    | undefined;
+  if (arraySchema?.type !== "array") return false;
+  const items = arraySchema.items;
+  return (
+    isObjectSchema(items) ||
+    (Array.isArray(items?.anyOf) && items.anyOf.some(isObjectSchema)) ||
+    (Array.isArray(items?.oneOf) && items.oneOf.some(isObjectSchema))
+  );
 }
 
 /**
@@ -175,6 +227,17 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
   const callTimeoutMs = options.callTimeoutMs ?? 60 * 60 * 1000;
   const children = new Map<GatewayDomain, ManagedChild>();
   const pendingSpawns = new Map<GatewayDomain, Promise<ManagedChild>>();
+  const crashStats = new Map<
+    GatewayDomain,
+    { consecutiveCrashes: number; lastCrashAt: string; lastCrashError?: string }
+  >();
+
+  const recordChildSuccess = (child: ManagedChild) => {
+    if (children.get(child.domain) === child) {
+      crashStats.delete(child.domain);
+      child.lastError = undefined;
+    }
+  };
 
   const defaultSpawn = async (domain: GatewayDomain): Promise<DomainChildHandle> => {
     const desc = GATEWAY_DOMAINS[domain];
@@ -293,10 +356,21 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         lastUsedAt: Date.now(),
         inFlightCount: 0,
       };
+      const onError = handle.client.onerror;
+      handle.client.onerror = (error) => {
+        managed.lastError = error.message;
+        onError?.call(handle.client, error);
+      };
       handle.client.onclose = () => {
+        // Eviction removes the child from the map before closing its connection.
         if (children.get(domain) === managed) {
           if (managed.idleTimer) clearTimeout(managed.idleTimer);
           children.delete(domain);
+          crashStats.set(domain, {
+            consecutiveCrashes: (crashStats.get(domain)?.consecutiveCrashes ?? 0) + 1,
+            lastCrashAt: new Date().toISOString(),
+            ...(managed.lastError ? { lastCrashError: managed.lastError } : {}),
+          });
         }
       };
       children.set(domain, managed);
@@ -348,23 +422,35 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
         domain: GatewayDomainSchema.optional(),
         tool: z.string().min(1).max(120).optional(),
         includeSchemas: z.boolean().optional(),
+        force: z.boolean().optional(),
       }),
     },
-    async ({ action, domain, tool, includeSchemas }, extra): Promise<CallToolResult> => {
+    async ({ action, domain, tool, includeSchemas, force }, extra): Promise<CallToolResult> => {
       try {
         const effectiveAction = action ?? (domain ? "inspect" : "list");
 
         if (effectiveAction === "evict") {
-          const targets = domain ? [domain] : ([...children.keys()] as GatewayDomain[]);
+          const targets = domain ? [domain] : [...children.keys()];
           const evicted: GatewayDomain[] = [];
+          const skippedActive: GatewayDomain[] = [];
           for (const d of targets) {
-            if (await evictChild(d, true)) evicted.push(d);
+            const wasWarm = children.has(d);
+            if (await evictChild(d, force === true)) evicted.push(d);
+            else if (wasWarm) skippedActive.push(d);
           }
           return {
             content: [
               {
                 type: "text",
-                text: JSON.stringify({ evicted, activeDomains: [...children.keys()] }, null, 2),
+                text: JSON.stringify(
+                  {
+                    evicted,
+                    ...(skippedActive.length > 0 ? { skippedActive } : {}),
+                    activeDomains: [...children.keys()],
+                  },
+                  null,
+                  2,
+                ),
               },
             ],
           };
@@ -374,6 +460,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           const summary = GatewayDomainSchema.options.map((key) => {
             const d = GATEWAY_DOMAINS[key];
             const active = children.get(d.domain);
+            const stats = crashStats.get(d.domain);
             return {
               domain: d.domain,
               title: d.title,
@@ -381,6 +468,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
               cliCommand: d.cliCommand,
               status: active ? "warm" : "idle",
               ...(active ? { startedAt: active.startedAt } : {}),
+              ...(stats && stats.consecutiveCrashes > 0 ? { crashDiagnostics: stats } : {}),
             };
           });
           return {
@@ -396,6 +484,15 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
               timeout: 30_000,
               ...(extra?.signal ? { signal: extra.signal } : {}),
             });
+            recordChildSuccess(child);
+            child.objectArrayKeysByTool = new Map(
+              listed.tools.map((t) => [
+                t.name,
+                Object.entries(t.inputSchema.properties ?? {})
+                  .filter(([, schema]) => isObjectArraySchema(schema))
+                  .map(([key]) => key),
+              ]),
+            );
             child.cachedTools = listed.tools.map((t) => ({
               name: t.name,
               description: t.description,
@@ -464,18 +561,13 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           parsedJsonArgs = decoded as Record<string, unknown>;
         }
         const mergedArgs: Record<string, unknown> = { ...(args ?? {}), ...parsedJsonArgs };
-        for (const key of [
-          "tasks",
-          "allocationSet",
-          "items",
-          "shots",
-          "referenceImages",
-          "speedSegments",
-          "slices",
-          "silenceRanges",
-        ]) {
+        const schemaKeys = children.get(domain)?.objectArrayKeysByTool?.get(tool) ?? [];
+        for (const key of new Set([...FALLBACK_OBJECT_ARRAY_KEYS, ...schemaKeys])) {
           const val = mergedArgs[key];
-          if (Array.isArray(val) && val.some((el) => el === null || typeof el !== "object")) {
+          if (
+            Array.isArray(val) &&
+            val.some((el) => el === null || typeof el !== "object" || Array.isArray(el))
+          ) {
             throw new Error(
               `Argument '${key}' contains null or non-object entries (common when an MCP host drops or coerces nested objects inside arrays). Retry passing the full JSON object via 'argsJson' instead of 'args'.`,
             );
@@ -485,12 +577,18 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           projectDir && (mergedArgs.projectDir === undefined || mergedArgs.projectDir === "")
             ? { ...mergedArgs, projectDir }
             : mergedArgs;
-        const result = await withChildInFlight(domain, (child) =>
-          child.handle.client.callTool({ name: tool, arguments: forwardedArgs }, undefined, {
-            timeout: callTimeoutMs,
-            ...(extra?.signal ? { signal: extra.signal } : {}),
-          }),
-        );
+        const result = await withChildInFlight(domain, async (child) => {
+          const response = await child.handle.client.callTool(
+            { name: tool, arguments: forwardedArgs },
+            undefined,
+            {
+              timeout: callTimeoutMs,
+              ...(extra?.signal ? { signal: extra.signal } : {}),
+            },
+          );
+          if (!response.isError) recordChildSuccess(child);
+          return response;
+        });
         return {
           content: Array.isArray(result.content)
             ? (result.content as CallToolResult["content"])
@@ -667,7 +765,10 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
   const originalClose = server.close.bind(server);
   server.close = async () => {
     try {
-      await Promise.all([...children.keys()].map((d) => evictChild(d, true)));
+      await Promise.all([
+        ...[...children.keys()].map((d) => evictChild(d, true)),
+        releaseAllComputeLeases().catch(() => {}),
+      ]);
     } finally {
       await originalClose();
     }

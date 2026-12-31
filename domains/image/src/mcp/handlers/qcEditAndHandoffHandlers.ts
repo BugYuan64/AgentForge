@@ -206,6 +206,7 @@ export function createQcEditAndHandoffHandlers(
           brief: args.brief,
           requireQcPass: args.requireQcPass,
         });
+        if (result.mode === "needs_input") return { data: result };
         if (result.report && !args.dryRun) ctx.workspace.saveReview(projectId, result.report);
         if (!args.dryRun) {
           const gateRes = defaultBrainGatePort.evaluateRoleDispatchGate({
@@ -246,14 +247,30 @@ export function createQcEditAndHandoffHandlers(
           throw new Error("Select between 1 and 64 unique image assets to export");
         }
         const metadataOverrides = ImageHandoffMetadataSchema.parse(args.metadata ?? {});
-        const assets = assetIds.map((id) => {
+        const selectedAssets = assetIds.map((id) => {
           const asset = project.assets.find((item) => item.assetId === id);
           if (!asset) throw new Error(`Unknown image asset: ${id}`);
-          if (!args.allowUnapproved && asset.approvalStatus === "rejected") {
+          const approvalStatus = asset.approvalStatus ?? "draft";
+          if (!args.allowUnapproved && approvalStatus !== "approved") {
             throw new Error(
-              `Cannot export rejected image asset '${id}'. Pass allowUnapproved: true to override.`,
+              `Cannot export ${approvalStatus} image asset '${id}'. Pass allowUnapproved: true to override.`,
             );
           }
+          return asset;
+        });
+        if (!args.allowUnapproved) {
+          const { report } = ctx.workspace.buildProjectReport(projectId);
+          if (
+            report.deliveryGateStatus !== "delivery_approved" &&
+            report.deliveryGateStatus !== "approved_with_role_bypass_warning"
+          ) {
+            throw new Error(
+              `Cannot export handoff with delivery gate status '${report.deliveryGateStatus}'. Pass allowUnapproved: true to override.`,
+            );
+          }
+        }
+        const assets = selectedAssets.map((asset) => {
+          const id = asset.assetId;
           const sourcePath = ctx.workspace.resolveAssetPath(projectId, id);
           const current = sha256FileStream(sourcePath);
           if (current.sha256 !== asset.sha256 || current.size !== asset.size) {
@@ -266,19 +283,6 @@ export function createQcEditAndHandoffHandlers(
           return { id, sourcePath, kind: "image" as const, metadata };
         });
         const latestQc = project.qcReports?.at(-1);
-        if (!args.allowUnapproved) {
-          const { report } = ctx.workspace.buildProjectReport(projectId);
-          if (latestQc?.passed === false || report.deliveryGateStatus === "tech_qc_failed") {
-            throw new Error(
-              "Cannot export handoff after failed machine QC (tech_qc_failed). Pass allowUnapproved: true to override.",
-            );
-          }
-          if (report.deliveryGateStatus === "visual_review_failed") {
-            throw new Error(
-              "Cannot export handoff after a failed visual review (visual_review_failed). Pass allowUnapproved: true to override.",
-            );
-          }
-        }
         const autoChecks = [...(args.checks ?? [])];
         const latestReview = project.reviews.at(-1);
         if (!args.checks && latestQc) {
@@ -339,7 +343,7 @@ export function createQcEditAndHandoffHandlers(
           requirePassedChecks: args.requirePassedChecks,
         });
         const sources = bundle.assets.map(({ entry, absolutePath }) => {
-          if (!/.(png|jpe?g|webp|gif|bmp|tiff?|avif)$/i.test(absolutePath) || entry.bytes === 0) {
+          if (!/\.(png|jpe?g|webp|gif|bmp|tiff?|avif)$/i.test(absolutePath) || entry.bytes === 0) {
             throw new Error(`Unsupported handoff image: ${entry.filename}`);
           }
           const parsedMeta =

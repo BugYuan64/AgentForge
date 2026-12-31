@@ -52,15 +52,21 @@ export interface BlenderScriptVerifyReport {
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function findGuardContext(lines: string[], lineIndex: number): boolean {
-  const start = Math.max(0, lineIndex - 8);
-  for (let i = lineIndex; i >= start; i--) {
+  const isGuard = (line: string) =>
+    /^(?:if|elif)\b.*(?:bpy\.app\.version|hasattr\s*\()/.test(line.trimStart());
+  if (isGuard(lines[lineIndex] ?? "")) return true;
+
+  let indent = lines[lineIndex]?.search(/\S/) ?? 0;
+  for (let i = lineIndex - 1; i >= 0 && indent > 0; i--) {
     const line = lines[i] ?? "";
-    if (
-      /\bif\b.*(?:bpy\.app\.version|hasattr\s*\([^)]*(?:compositing_node_group|layers|node_tree|glare_type))/.test(
-        line,
-      )
-    ) {
-      return true;
+    const previousIndent = line.search(/\S/);
+    if (previousIndent < 0 || previousIndent >= indent || line[previousIndent] === "#") continue;
+    if (isGuard(line)) return true;
+    // An else or elif can inherit the guard from an earlier branch at the same indentation.
+    if (/^(?:elif\b|else\s*:)/.test(line.trimStart())) {
+      indent = previousIndent + 1;
+    } else {
+      indent = previousIndent;
     }
   }
   return false;
@@ -201,6 +207,38 @@ export function scanBlenderDeprecatedApis(sourceCode: string): BlenderDeprecated
         line: lineNum,
         message: "Legacy bpy.ops.import_scene.obj / import_mesh.stl was removed in Blender 4+.",
         suggestedFix: "Use bpy.ops.wm.obj_import() or bpy.ops.wm.stl_import() instead.",
+      });
+    }
+    if (/\.parametrization\s*=\s*(["'])DIRECT_COLORING\1/.test(codePart)) {
+      issues.push({
+        code: "BLENDER_53_HAIR_BSDF_DIRECT_COLORING",
+        severity: guarded ? "info" : "error",
+        line: lineNum,
+        message: "DIRECT_COLORING is no longer a Hair BSDF parametrization in Blender 5.3+.",
+        suggestedFix:
+          "Use COLOR for direct coloring. The supported values are ABSORPTION, MELANIN, and COLOR.",
+      });
+    }
+    if (/\.child_nbr\b/.test(codePart)) {
+      issues.push({
+        code: "BLENDER_5_HAIR_PARTICLE_CHILD_NBR",
+        severity: guarded ? "info" : "error",
+        line: lineNum,
+        message: "The hair particle child_nbr attribute was renamed in Blender 5.x.",
+        suggestedFix: "Use child_percent or guard the legacy attribute for older Blender versions.",
+      });
+    }
+    const aperture = codePart.match(
+      /\.aperture_fstop\s*=\s*([+-]?\s*(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?=\s*(?:$|;))/,
+    );
+    if (aperture?.[1] && Number(aperture[1].replace(/\s/g, "")) < 2.8) {
+      issues.push({
+        code: "OPTICS_EXCESSIVE_SHALLOW_DOF",
+        severity: guarded ? "info" : "warning",
+        line: lineNum,
+        message:
+          "An aperture below f/2.8 can obscure hero geometry and details with shallow depth of field.",
+        suggestedFix: "Use f/2.8 or higher and check focus across the hero geometry.",
       });
     }
   }

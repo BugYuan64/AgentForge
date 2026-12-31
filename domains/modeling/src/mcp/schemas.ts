@@ -45,10 +45,14 @@ export const MODELING_TOOL_DEFINITIONS = [
           "configure",
           "list_models",
           "switch_model",
+          "list_compute",
+          "switch_compute",
           "describe_resource",
         ])
         .default("info"),
       resourceId: z.string().optional(),
+      computeTarget: z.string().optional(),
+      mounts: z.record(z.string(), z.unknown()).optional(),
       config: z.record(z.string(), z.unknown()).optional(),
       target: z.enum(["auto", "local", "base"]).optional(),
       approveEnable: z.boolean().optional(),
@@ -294,7 +298,12 @@ export const MODELING_TOOL_DEFINITIONS = [
         autoMatchStyles: z.boolean().optional(),
         attachments: z.array(z.string()).optional(),
         tasks: z.array(z.record(z.string(), z.unknown())).optional(),
-        allocationSet: z.array(WorkerAllocationSlotSchema).min(1).max(16).optional(),
+        // Keep the MCP schema compact while validating every slot at runtime.
+        allocationSet: z
+          .array(z.record(z.string(), z.unknown()).pipe(WorkerAllocationSlotSchema))
+          .min(1)
+          .max(16)
+          .optional(),
         maxConcurrency: z.number().int().positive().optional(),
         batchDir: z.string().optional(),
         resumeFromBatchDir: z.string().optional(),

@@ -699,6 +699,9 @@ export async function renderHtmlToImage(
   input: z.input<typeof ImageHtmlOptionsSchema>,
   signal?: AbortSignal,
 ) {
+  if (isToolDisabled("chromium")) {
+    throw new ResourceDisabledError("browserCapture", "chromium");
+  }
   const {
     htmlContent,
     url,

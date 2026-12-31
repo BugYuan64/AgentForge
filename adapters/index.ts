@@ -103,9 +103,9 @@ export * from "../domains/video/src/video-diffusion/videoGenProviders.js";
 export * from "../domains/video/src/video-diffusion/videoGenRegistry.js";
 export * from "../resources/src/imageProviders/registry.js";
 
-function readPluginConfigReadOnly(repoRoot: string): PluginRegistryConfig {
+function readPluginConfigReadOnly(repoRoot: string, configPath?: string): PluginRegistryConfig {
   return loadRootPluginRegistry(repoRoot, {
-    configPath: "resources/registry/agentforge.resources.json",
+    configPath: configPath ?? "resources/registry/agentforge.resources.json",
     defaultConfig: () => PluginRegistryConfigSchema.parse({}),
     hydrateContext: false,
   }).config;
@@ -124,6 +124,7 @@ export function createDefaultPlatformRuntime(options: {
   ttsProviderRegistry?: TtsProviderRegistry;
   videoGenProviderRegistry?: VideoGenProviderRegistry;
   workflowNodes?: WorkflowNodeRegistry;
+  pluginsConfigPath?: string;
   getPluginRegistryConfig?: () => PluginRegistryConfig;
   workerExecutor?: ExternalWorkerExecutor;
   resolveWorkerCommand?: CliWorkerCommandResolver;
@@ -143,7 +144,7 @@ export function createDefaultPlatformRuntime(options: {
   const readConfig = (): PluginRegistryConfig =>
     options.getPluginRegistryConfig
       ? options.getPluginRegistryConfig()
-      : readPluginConfigReadOnly(repoRoot);
+      : readPluginConfigReadOnly(repoRoot, options.pluginsConfigPath);
 
   let runtimeRef: PlatformRuntime | undefined;
 
@@ -452,10 +453,13 @@ export function createDefaultPlatformRuntime(options: {
         .find((entry) => entry.adapterId === provider.adapterId);
       const toolIds = new Set<string>(provider.requiredTools);
       if (engine) toolIds.add(engine.toolId);
+      let foundTool = false;
       for (const toolId of toolIds) {
+        if (!entries.some((entry) => entry.id === toolId)) continue;
+        foundTool = true;
         if (!isUnifiedResourceEnabled(entries, toolId, true)) return false;
       }
-      return provider.enabled;
+      return foundTool || provider.enabled;
     }
     const directToolId =
       set.id === AUDIO_TTS_RESOURCE_SET_ID
@@ -478,15 +482,17 @@ export function createDefaultPlatformRuntime(options: {
               ? (["category:modeling_tool"] as const)
               : undefined;
     if (directToolId) {
-      return (
-        provider.enabled &&
-        isUnifiedResourceEnabled(entries, directToolId, provider.enabled, requiredTags)
-      );
+      return entries.some((entry) => entry.id === directToolId)
+        ? isUnifiedResourceEnabled(entries, directToolId, provider.enabled, requiredTags)
+        : provider.enabled;
     }
+    let foundTool = false;
     for (const toolId of provider.requiredTools) {
+      if (!entries.some((entry) => entry.id === toolId)) continue;
+      foundTool = true;
       if (!isUnifiedResourceEnabled(entries, toolId, true, requiredTags)) return false;
     }
-    return provider.enabled;
+    return foundTool || provider.enabled;
   };
 
   const runtime = createPlatformRuntime({
@@ -530,6 +536,7 @@ export function createDefaultPlatformRuntime(options: {
       }),
     ],
     daemonScriptPath: path.resolve(repoRoot, "adapters/daemon.ts"),
+    pluginsConfigPath: options.pluginsConfigPath,
     resourceSets: [
       ...imageResourceSets(initialConfig),
       ...modelingResourceSets(

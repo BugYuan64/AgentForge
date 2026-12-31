@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { z } from "zod";
 import {
   renderImageTemplate,
   renderManimScene,
@@ -6,6 +7,26 @@ import {
 } from "../../../shared/productionPresets.js";
 import type { MediaToolOutcome } from "../context.js";
 import type { MediaProduceHandlerContext } from "./shared.js";
+
+const PresetOutputSchema = z.object({
+  presetId: z.string(),
+  assetId: z.string().optional(),
+});
+
+const ShaderOptionsSchema = PresetOutputSchema.extend({
+  output: z.enum(["image", "video"]).optional(),
+  width: z.number().optional(),
+  height: z.number().optional(),
+  fps: z.number().optional(),
+  durationSec: z.number().optional(),
+  timeSec: z.number().optional(),
+  fromAssetId: z.string().optional(),
+  toAssetId: z.string().optional(),
+});
+
+const ManimOptionsSchema = PresetOutputSchema.extend({
+  quality: z.enum(["preview", "high"]).optional(),
+});
 
 export function createProduceTemplateHandlers(
   ctx: MediaProduceHandlerContext,
@@ -28,7 +49,12 @@ export function createProduceTemplateHandlers(
       };
     },
     shader: async (projectId, args) => {
-      const res = await renderShader(workspace, repoRoot, projectId, args as any);
+      const res = await renderShader(
+        workspace,
+        repoRoot,
+        projectId,
+        ShaderOptionsSchema.parse(args),
+      );
       const abs = workspace.resolveAssetAbsolutePath(projectId, res.asset.id);
       return {
         data: res,
@@ -39,7 +65,14 @@ export function createProduceTemplateHandlers(
       };
     },
     manim: async (projectId, args) => {
-      return { data: await renderManimScene(workspace, repoRoot, projectId, args as any) };
+      return {
+        data: await renderManimScene(
+          workspace,
+          repoRoot,
+          projectId,
+          ManimOptionsSchema.parse(args),
+        ),
+      };
     },
   };
 }

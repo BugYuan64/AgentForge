@@ -20,6 +20,7 @@ export interface StagedSkillRecord {
 const MAX_STAGED_SKILL_FILE_BYTES = 64 * 1024;
 const MAX_STAGED_SKILL_TOTAL_BYTES = 512 * 1024;
 const ALLOWED_SKILL_SUBDIRS = new Set(["references", "styles"]);
+const SUPPORTED_STAGED_EXTENSIONS = /\.(?:md|json|txt)$/i;
 
 function safeSkillSegment(value: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(value) || value.endsWith(".")) {
@@ -28,9 +29,21 @@ function safeSkillSegment(value: string): string {
   return value;
 }
 
-function isAllowedSkillDocFile(filename: string): boolean {
-  const ext = path.extname(filename).toLowerCase();
-  return ext === ".md" || ext === ".json";
+function readStagedSkillFile(source: string): Buffer | undefined {
+  const file = fs.openSync(source, "r");
+  try {
+    const buffer = Buffer.alloc(MAX_STAGED_SKILL_FILE_BYTES + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const bytesRead = fs.readSync(file, buffer, offset, buffer.length - offset, null);
+      if (bytesRead === 0) return buffer.subarray(0, offset);
+      offset += bytesRead;
+    }
+    // Skip oversized entry files, as with supporting docs.
+    return undefined;
+  } finally {
+    fs.closeSync(file);
+  }
 }
 
 export function collectSafeSkillSupportFiles(
@@ -68,7 +81,11 @@ export function collectSafeSkillSupportFiles(
           continue;
         }
         walk(nextAbs, nextRel);
-      } else if (entry.isFile() && relPrefix !== "" && isAllowedSkillDocFile(entry.name)) {
+      } else if (
+        entry.isFile() &&
+        relPrefix !== "" &&
+        SUPPORTED_STAGED_EXTENSIONS.test(entry.name)
+      ) {
         const stat = fs.statSync(realTarget, { throwIfNoEntry: false });
         if (!stat || stat.size > maxFileBytes) continue;
         if (totalBytes + stat.size > maxTotalBytes) continue;
@@ -158,11 +175,13 @@ export function stageDesignatedSkills(options: {
       skillCatalog: options.skillCatalog,
     });
     if (!resolved) continue;
+    const skillContent = readStagedSkillFile(resolved.source);
+    if (!skillContent) continue;
 
     const relativeSkillFile = `skills/${safeName}/SKILL.md`;
     const stagedSkillPath = resolveContainedPlatformPath(targetDir, relativeSkillFile);
     fs.mkdirSync(path.dirname(stagedSkillPath), { recursive: true });
-    fs.copyFileSync(resolved.source, stagedSkillPath);
+    fs.writeFileSync(stagedSkillPath, skillContent);
 
     const skillRootDir = path.dirname(resolved.source);
     const supportRelPaths = collectSafeSkillSupportFiles(skillRootDir);

@@ -2,10 +2,10 @@
 // Deterministic audio track analysis (beats / drops / silence)
 // ---------------------------------------------------------------------------
 
-import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { runFfmpegSync } from "../../../../../platform/drivers/ffmpegDriver.js";
 import {
   type AudioAnalysis,
   AudioAnalysisSchema,
@@ -17,15 +17,13 @@ import {
 } from "../contracts/index.js";
 import type { IVideoWorkspace } from "../interfaces.js";
 import { resolveContainedPath } from "../paths.js";
-import { resolveRuntimeToolCommand } from "../pluginRegistry.js";
 import { probeAudioDurationSec, sanitizeAssetFileStem } from "./pcmWav.js";
 import type { TempoEstimationResult } from "./types.js";
 
 const ANALYSIS_SAMPLE_RATE = 16_000;
 
 function decodeMonoPcm16k(audioPath: string): Int16Array {
-  const raw = execFileSync(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+  const result = runFfmpegSync(
     [
       "-hide_banner",
       "-nostdin",
@@ -42,14 +40,17 @@ function decodeMonoPcm16k(audioPath: string): Int16Array {
       "pipe:1",
     ],
     {
-      encoding: "buffer",
       maxBuffer: 64 * 1024 * 1024,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 120_000,
+      timeoutMs: 120_000,
     },
   );
-  const buffer = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `FFmpeg PCM decode failed for '${audioPath}' (exit ${result.signal ?? result.status}): ${String(result.stderr ?? "").trim()}`,
+    );
+  }
+  const buffer = Buffer.isBuffer(result.stdout) ? result.stdout : Buffer.from(result.stdout);
   const sampleCount = Math.floor(buffer.length / 2);
   const samples = new Int16Array(sampleCount);
   for (let i = 0; i < sampleCount; i++) {
@@ -575,8 +576,7 @@ function detectSilenceRanges(
   fps: number,
   durationSec: number,
 ): AudioSilenceRange[] {
-  const result = spawnSync(
-    resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+  const result = runFfmpegSync(
     [
       "-hide_banner",
       "-nostdin",
@@ -590,9 +590,7 @@ function detectSilenceRanges(
     ],
     {
       encoding: "utf8",
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
-      timeout: 120_000,
+      timeoutMs: 120_000,
       maxBuffer: 16 * 1024 * 1024,
     },
   );
@@ -985,8 +983,7 @@ function measureTrackLoudnessStats(audioPath: string): {
   truePeakDbtp?: number;
 } {
   try {
-    const result = spawnSync(
-      resolveRuntimeToolCommand("ffmpeg", "ffmpeg"),
+    const result = runFfmpegSync(
       [
         "-hide_banner",
         "-nostdin",
@@ -1000,9 +997,7 @@ function measureTrackLoudnessStats(audioPath: string): {
       ],
       {
         encoding: "utf8",
-        windowsHide: true,
-        stdio: ["ignore", "ignore", "pipe"],
-        timeout: 60_000,
+        timeoutMs: 60_000,
         maxBuffer: 8 * 1024 * 1024,
       },
     );

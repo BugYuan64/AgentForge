@@ -333,6 +333,7 @@ describe("async video visual review lifecycle", () => {
         projectId,
         reviewerExecutor: "test-reviewer",
         reviewRunId: "manual-run",
+        verdict: "revise",
         affectedTargetIds: ["seal"],
         issues: [{ targetId: "project", category: "style_fidelity" }],
       }),

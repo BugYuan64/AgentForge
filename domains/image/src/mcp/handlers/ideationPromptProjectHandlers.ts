@@ -18,7 +18,10 @@ import {
   defaultBrainGatePort,
   defaultDirectorRolePort,
 } from "../../../../../platform/roles/index.js";
-import { summarizeAsyncRoleJob } from "../../../../../platform/roles/shared/asyncJobs.js";
+import {
+  clampRoleJobWaitTimeout,
+  summarizeAsyncRoleJob,
+} from "../../../../../platform/roles/shared/asyncJobs.js";
 import { recordImageRoleProvenance } from "../../imageWorkspace.js";
 import { nonempty, roleDispatchArgs, schemas, unknownMap } from "../schemas.js";
 import type { ImageHandler, ImageHandlerContext } from "./context.js";
@@ -482,7 +485,19 @@ export function createIdeationPromptProjectHandlers(
               ? ctx.roleJobManager.listJobs({ domain: "image", batchId }).map((j) => j.jobId)
               : [];
           if (ids.length === 0) throw new Error("role_job_wait requires jobId or batchId");
-          return { data: await ctx.roleJobManager.waitForJobs(ids, args.timeoutMs ?? 60_000) };
+          const { effectiveTimeoutMs, timeoutClamped, maxTimeoutMs } = clampRoleJobWaitTimeout(
+            args.timeoutMs,
+            60_000,
+          );
+          const waitRes = await ctx.roleJobManager.waitForJobs(ids, effectiveTimeoutMs);
+          return {
+            data: {
+              ...waitRes,
+              effectiveTimeoutMs,
+              ...(timeoutClamped ? { timeoutClamped: true, maxTimeoutMs } : {}),
+              ...(!waitRes.completed ? { suggestedNextPollMs: 5_000 } : {}),
+            },
+          };
         }
         case "role_job_cancel": {
           const jobId = nonempty.parse(args.jobId);

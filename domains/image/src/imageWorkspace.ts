@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
@@ -14,14 +13,18 @@ import {
   PlatformImageScorecardSchema,
   type RoleProvenanceEntry,
   RoleProvenanceEntrySchema,
-  type RoleProvenanceSummary,
+  RoleProvenanceSummarySchema,
   Sha256Schema,
+  type UnifiedDeliveryGateStatus,
+  UnifiedDeliveryGateStatusSchema,
   type WorkspaceArtifactResolver,
 } from "../../../platform/contracts/index.js";
+import { withPidFileLock, withPidFileLockAsync } from "../../../platform/core/fileLock.js";
 import { platformShortId, sha256FileStream } from "../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   normalizePlatformRelativePath,
+  PlatformPathError,
   resolveContainedPlatformPath,
 } from "../../../platform/core/paths.js";
 import {
@@ -250,63 +253,101 @@ export interface ImageCleanupResult {
   preservedAssetCount: number;
 }
 
-export interface ImageDeliveryReport {
-  schemaVersion: 1;
-  projectId: string;
-  title: string;
-  projectDir: string;
-  dimensions: { width: number; height: number; aspectRatio: string };
-  creationMode?: string;
-  proposalBundleId?: string;
-  proposalOptionId?: string;
-  promptSpecId?: string;
-  hasVisualBible: boolean;
-  assetSummary: {
-    total: number;
-    approved: number;
-    draft: number;
-    rejected: number;
-    derived: number;
-  };
-  assets: Array<{
-    assetId: string;
-    relativePath: string;
-    sha256: string;
-    size: number;
-    width?: number;
-    height?: number;
-    aspectRatio?: string;
-    role?: string;
-    approvalStatus: ImageApprovalStatus;
-    derivedFromAssetId?: string;
-    editOperation?: string;
-    providerId?: string;
-    seriesPage?: number;
-  }>;
-  latestQc?: ImageQcReport;
-  reviewCount: number;
-  latestReviewVerdict?: string;
-  latestImageScorecard?: z.infer<typeof ImageReviewAxesSchema> & {
-    minAxisScore: number;
-    meanScore: number;
-    passedFloor: boolean;
-  };
-  roleProvenance?: RoleProvenanceSummary;
-  deliveryGateStatus?:
-    | "tech_qc_failed"
-    | "pending_visual_review"
-    | "visual_review_failed"
-    | "delivery_approved"
-    | "approved_with_role_bypass_warning";
-  series?: ImageSeriesState;
-  handoffManifests: string[];
-  generatedAt: string;
-}
+export const ImageDeliveryReportSchema = ImageProjectStateSchema.pick({
+  schemaVersion: true,
+  projectId: true,
+  title: true,
+  projectDir: true,
+  creationMode: true,
+  proposalBundleId: true,
+  proposalOptionId: true,
+  promptSpecId: true,
+  series: true,
+}).extend({
+  dimensions: ImageProjectStateSchema.pick({ width: true, height: true, aspectRatio: true }),
+  hasVisualBible: z.boolean(),
+  assetSummary: z.object({
+    total: z.number(),
+    approved: z.number(),
+    draft: z.number(),
+    rejected: z.number(),
+    derived: z.number(),
+  }),
+  assets: z.array(
+    ImageAssetRecordSchema.pick({
+      assetId: true,
+      relativePath: true,
+      sha256: true,
+      size: true,
+      width: true,
+      height: true,
+      aspectRatio: true,
+      role: true,
+      derivedFromAssetId: true,
+      editOperation: true,
+      providerId: true,
+      seriesPage: true,
+    }).extend({ approvalStatus: ImageApprovalStatusSchema }),
+  ),
+  latestQc: ImageQcReportSchema.optional(),
+  reviewCount: z.number(),
+  latestReviewVerdict: z.string().optional(),
+  latestImageScorecard: ImageReviewAxesSchema.extend({
+    minAxisScore: z.number(),
+    meanScore: z.number(),
+    passedFloor: z.boolean(),
+  }).optional(),
+  roleProvenance: RoleProvenanceSummarySchema.optional(),
+  deliveryGateStatus: UnifiedDeliveryGateStatusSchema.optional(),
+  staleAssets: z.array(z.string()).optional(),
+  warnings: z.array(z.string()).optional(),
+  handoffManifests: z.array(z.string()),
+  generatedAt: z.string(),
+});
+export type ImageDeliveryReport = z.infer<typeof ImageDeliveryReportSchema>;
 
 function readState(root: string): ImageProjectState {
   return ImageProjectStateSchema.parse(
     JSON.parse(fs.readFileSync(resolveContainedPlatformPath(root, "project.json"), "utf8")),
   );
+}
+
+function detectStaleProjectAssets(projectDir: string, state: ImageProjectState): string[] {
+  const staleAssets: string[] = [];
+  for (const asset of state.assets) {
+    if (asset.approvalStatus === "rejected") continue;
+    const { relativePath } = asset;
+    try {
+      const filename = resolveContainedPlatformPath(projectDir, relativePath);
+      const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
+      if (stat?.isSymbolicLink()) {
+        staleAssets.push(`${relativePath} (symlink)`);
+        continue;
+      }
+      if (!stat?.isFile()) {
+        staleAssets.push(`${relativePath} (missing)`);
+        continue;
+      }
+      const live = sha256FileStream(filename);
+      if (live.sha256 !== asset.sha256) {
+        staleAssets.push(`${relativePath} (sha256 mismatch)`);
+      } else if (live.size !== asset.size) {
+        staleAssets.push(`${relativePath} (size mismatch)`);
+      }
+    } catch (error) {
+      // The containment check also rejects symlinked parent directories.
+      const code = (error as NodeJS.ErrnoException).code;
+      const reason =
+        error instanceof PlatformPathError &&
+        error.message.startsWith("Symlink traversal rejected:")
+          ? "symlink"
+          : code === "ENOENT" || code === "ENOTDIR"
+            ? "missing"
+            : "unreadable";
+      staleAssets.push(`${relativePath} (${reason})`);
+    }
+  }
+  return staleAssets;
 }
 
 function writeState(root: string, state: ImageProjectState): void {
@@ -360,7 +401,6 @@ function updateState(
 
 const IMAGE_LOCK_TIMEOUT_MS = 10_000;
 const IMAGE_LOCK_STALE_MS = 30_000;
-const IMAGE_LOCK_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 
 function prepareImageLock(root: string, name: string): string {
   fs.mkdirSync(root, { recursive: true });
@@ -370,115 +410,13 @@ function prepareImageLock(root: string, name: string): string {
   );
 }
 
-function isSameLock(left: fs.BigIntStats, right: fs.BigIntStats | undefined): boolean {
-  return right?.isFile() === true && left.dev === right.dev && left.ino === right.ino;
-}
-
-function unlinkOwnedLock(filename: string, owner: fs.BigIntStats): void {
-  if (!isSameLock(owner, fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false }))) return;
-  try {
-    fs.unlinkSync(filename);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-}
-
-function isStaleImageLock(fd: number, owner: fs.BigIntStats): boolean {
-  const now = Date.now();
-  if (now - Number(owner.mtimeMs) > IMAGE_LOCK_STALE_MS) return true;
-  // Lock metadata is small. An empty or malformed record can still expire by mtime.
-  const buffer = Buffer.alloc(128);
-  const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
-  let metadata: { pid?: number; createdAtMs?: number } | null;
-  try {
-    metadata = JSON.parse(buffer.toString("utf8", 0, length));
-  } catch {
-    return false;
-  }
-  const createdAtMs = metadata?.createdAtMs;
-  if (typeof createdAtMs === "number" && Number.isFinite(createdAtMs)) {
-    if (now - createdAtMs > IMAGE_LOCK_STALE_MS) return true;
-  }
-  const pid = metadata?.pid;
-  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH";
-  }
-}
-
-function recoverImageLock(filename: string): void {
-  const observed = fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false });
-  if (!observed?.isFile()) return;
-  let fd: number;
-  try {
-    fd = fs.openSync(
-      filename,
-      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
-    );
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ELOOP") return;
-    throw error;
-  }
-  try {
-    const owner = fs.fstatSync(fd, { bigint: true });
-    if (isSameLock(observed, owner) && isStaleImageLock(fd, owner)) {
-      unlinkOwnedLock(filename, owner);
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-function tryAcquireImageLock(filename: string): (() => void) | undefined {
-  let fd: number;
-  try {
-    fd = fs.openSync(filename, "wx");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    recoverImageLock(filename);
-    return undefined;
-  }
-  const release = () => {
-    try {
-      unlinkOwnedLock(filename, fs.fstatSync(fd, { bigint: true }));
-    } finally {
-      fs.closeSync(fd);
-    }
-  };
-  try {
-    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAtMs: Date.now() }));
-    return release;
-  } catch (error) {
-    release();
-    throw error;
-  }
-}
-
-function imageLockRetryDelay(filename: string, deadline: number): number {
-  const remaining = deadline - performance.now();
-  if (remaining <= 0) throw new Error(`Timed out waiting for image write lock: ${filename}`);
-  return Math.min(remaining, 15 + Math.random() * 25);
-}
-
 export function withWriteLock<T>(root: string, name: string, run: () => T): T {
   const filename = prepareImageLock(root, name);
-  const deadline = performance.now() + IMAGE_LOCK_TIMEOUT_MS;
-  let release = tryAcquireImageLock(filename);
-  while (!release) {
-    Atomics.wait(IMAGE_LOCK_WAIT_BUFFER, 0, 0, imageLockRetryDelay(filename, deadline));
-    release = tryAcquireImageLock(filename);
-  }
-  try {
-    return run();
-  } finally {
-    release();
-  }
+  return withPidFileLock(filename, run, {
+    timeoutMs: IMAGE_LOCK_TIMEOUT_MS,
+    staleMs: IMAGE_LOCK_STALE_MS,
+    label: "image write",
+  });
 }
 
 export async function withWriteLockAsync<T>(
@@ -487,17 +425,11 @@ export async function withWriteLockAsync<T>(
   run: () => Promise<T> | T,
 ): Promise<T> {
   const filename = prepareImageLock(root, name);
-  const deadline = performance.now() + IMAGE_LOCK_TIMEOUT_MS;
-  let release = tryAcquireImageLock(filename);
-  while (!release) {
-    await delay(imageLockRetryDelay(filename, deadline));
-    release = tryAcquireImageLock(filename);
-  }
-  try {
-    return await run();
-  } finally {
-    release();
-  }
+  return withPidFileLockAsync(filename, async () => run(), {
+    timeoutMs: IMAGE_LOCK_TIMEOUT_MS,
+    staleMs: IMAGE_LOCK_STALE_MS,
+    label: "image write",
+  });
 }
 
 function computeDirSizeBytes(targetPath: string): number {
@@ -641,12 +573,16 @@ export class ImageWorkspace {
     return Boolean(this.registry.get(projectId));
   }
 
-  getProjectPaths(projectId: string) {
+  private getProjectDir(projectId: string): string {
     EntityIdSchema.parse(projectId);
     if (projectId === "constructor") throw new Error("Reserved project ID");
     const registered = this.registry.get(projectId);
     if (!registered) throw new Error(`Unknown image project: ${projectId}`);
-    const projectDir = this.projectRoot(registered);
+    return this.projectRoot(registered);
+  }
+
+  getProjectPaths(projectId: string) {
+    const projectDir = this.getProjectDir(projectId);
     return {
       projectDir,
       projectFile: resolveContainedPlatformPath(projectDir, "project.json"),
@@ -663,7 +599,7 @@ export class ImageWorkspace {
   }
 
   loadProject(projectId: string): ImageProjectState {
-    const { projectDir } = this.getProjectPaths(projectId);
+    const projectDir = this.getProjectDir(projectId);
     const state = readState(projectDir);
     if (state.projectId !== projectId || state.projectDir !== projectDir) {
       throw new Error("Image project identity does not match its registered directory");
@@ -1045,7 +981,9 @@ export class ImageWorkspace {
     const cleanup =
       options?.cleanupBuild === true ? this.clearProjectCache(projectId, false) : undefined;
     const state = this.loadProject(projectId);
-    const { projectDir, reportsDir, handoffsDir } = this.getProjectPaths(projectId);
+    const { projectDir } = state;
+    const reportsDir = resolveContainedPlatformPath(projectDir, "reports");
+    const handoffsDir = resolveContainedPlatformPath(projectDir, "handoffs");
 
     const handoffManifests: string[] = [];
     if (fs.lstatSync(handoffsDir, { throwIfNoEntry: false })?.isDirectory()) {
@@ -1080,22 +1018,37 @@ export class ImageWorkspace {
       (Array.isArray(latestReview?.blockingIssues) && latestReview.blockingIssues.length > 0) ||
       (Array.isArray(latestReview?.issues) &&
         latestReview.issues.some((issue) => issue?.severity === "blocking"));
-    let deliveryGateStatus: ImageDeliveryReport["deliveryGateStatus"];
-    if (latestQc && !latestQc.passed) {
+    const staleAssets = detectStaleProjectAssets(projectDir, state);
+    const warnings: string[] = [];
+    let deliveryGateStatus: UnifiedDeliveryGateStatus;
+    if (staleAssets.length > 0) {
+      deliveryGateStatus = "stale";
+      warnings.push(
+        "One or more project assets are missing or no longer match their recorded integrity metadata.",
+      );
+    } else if (latestQc && !latestQc.passed) {
       deliveryGateStatus = "tech_qc_failed";
-    } else if (!latestReview || latestReviewVerdict === "needs_brain_visual_review") {
+    } else if (
+      !latestReview ||
+      latestReviewVerdict === "needs_brain_visual_review" ||
+      latestReviewVerdict === "pending"
+    ) {
       deliveryGateStatus = "pending_visual_review";
     } else if (
       latestReviewVerdict === "revise" ||
       latestReviewVerdict === "rejected" ||
+      latestReviewVerdict !== "approve" ||
       hasBlockingIssues ||
       (latestImageScorecard && !latestImageScorecard.passedFloor)
     ) {
       deliveryGateStatus = "visual_review_failed";
-    } else if (latestReviewVerdict === "approve" && latestImageScorecard?.passedFloor) {
+    } else if (!latestQc) {
+      deliveryGateStatus = "tech_qc_failed";
+      warnings.push(
+        "Machine QC (verify_qc) has not been run yet; cannot approve delivery without passing QC.",
+      );
+    } else if (latestImageScorecard?.passedFloor) {
       deliveryGateStatus = "delivery_approved";
-    } else if (latestReviewVerdict === "pending") {
-      deliveryGateStatus = "pending_visual_review";
     } else {
       deliveryGateStatus = "visual_review_failed";
     }
@@ -1150,6 +1103,8 @@ export class ImageWorkspace {
       ...(latestImageScorecard ? { latestImageScorecard } : {}),
       ...(roleProvenance ? { roleProvenance } : {}),
       deliveryGateStatus,
+      ...(staleAssets.length > 0 ? { staleAssets } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
       ...(state.series ? { series: state.series } : {}),
       handoffManifests: handoffManifests.sort(),
       generatedAt: new Date().toISOString(),
@@ -1167,6 +1122,12 @@ export class ImageWorkspace {
       `- **Handoffs**: ${report.handoffManifests.length}`,
       "",
     ];
+    if (warnings.length > 0) {
+      mdLines.push(...warnings.map((warning) => `- ${warning}`), "");
+    }
+    if (staleAssets.length > 0) {
+      mdLines.push("## Stale Assets", "", ...staleAssets.map((asset) => `- ${asset}`), "");
+    }
     if (roleProvenance?.downgraded) {
       mdLines.push(
         "> [!CAUTION]",
@@ -1207,18 +1168,31 @@ export class ImageWorkspace {
     report: ImageDeliveryReport;
     reportJsonPath: string;
     reportMarkdownPath: string;
+    integrityOk: boolean;
+    staleAssets?: string[];
   } {
-    const { reportsDir } = this.getProjectPaths(projectId);
+    const state = this.loadProject(projectId);
+    const reportsDir = resolveContainedPlatformPath(state.projectDir, "reports");
     const reportJsonPath = resolveContainedPlatformPath(reportsDir, "delivery-report.json");
     const reportMarkdownPath = resolveContainedPlatformPath(reportsDir, "delivery-report.md");
     if (!fs.lstatSync(reportJsonPath, { throwIfNoEntry: false })?.isFile()) {
       throw new Error(`No delivery report found for '${projectId}'. Run build_report first.`);
     }
-    return {
-      report: JSON.parse(fs.readFileSync(reportJsonPath, "utf8")) as ImageDeliveryReport,
+    const existing = {
+      report: ImageDeliveryReportSchema.parse(JSON.parse(fs.readFileSync(reportJsonPath, "utf8"))),
       reportJsonPath,
       reportMarkdownPath,
     };
+    const staleAssets = detectStaleProjectAssets(state.projectDir, state);
+    if (staleAssets.length > 0) {
+      return {
+        ...existing,
+        integrityOk: false,
+        staleAssets,
+        report: { ...existing.report, deliveryGateStatus: "stale", staleAssets },
+      };
+    }
+    return { ...existing, integrityOk: true };
   }
 }
 

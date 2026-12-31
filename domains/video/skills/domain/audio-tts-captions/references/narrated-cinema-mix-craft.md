@@ -28,7 +28,7 @@ const subtitleStyle = {
 Store the style on the storyboard. Set `narrationText` to the approved read and use markup such as `[truth:真理]与[lie:谎言]` in matching subtitle copy. Markup is stripped for speech. Keep tones stable across shots and check both endpoints of each gradient against the plate.
 
 ```js
-sync_audio_timeline({ projectId, ttsToolId: "edge-tts", voice: "zh-CN-YunxiNeural",
+audio_manage({ action: "sync_timeline", projectId, ttsToolId: "edge-tts", voice: "zh-CN-YunxiNeural",
   generateCaptions: true, generateSubtitleCues: true, maxCueChars: 14 })
 ```
 
@@ -39,7 +39,7 @@ sync_audio_timeline({ projectId, ttsToolId: "edge-tts", voice: "zh-CN-YunxiNeura
 
 ## Shape the music and SFX around the voice
 
-1. Import an audio asset and call `analyze_audio_track({ projectId, assetId, fps })`. Audition `beatFrames`, `dropFrames` and `silenceRanges`; convert asset-local beats to project position using the music track’s `startFrame` and any loop placement.
+1. Import an audio asset and call `audio_manage({ action: "analyze", projectId, assetId, fps })`. Audition `beatFrames`, `dropFrames` and `silenceRanges`; convert asset-local beats to project position using the music track’s `startFrame` and any loop placement.
 2. Cut to matching beats or supply suitable project-frame `beatFrames` with `snapToBeats: true` when aligning. Recheck shot boundaries, subtitle cues and existing SFX after any duration change.
 3. Set `musicTracks` for changes of bed. Stage silence before a drop with `audioDuckingCues: [{ startFrame, endFrame, gainDb: -42 }]` as a starting point. Listen for bleed, overlapping beds and audible ramp tails. For exact silence, edit track placement or use a prepared asset with the gap.
 4. Place `sfxCues: [{ assetId, frame, volume, durationSec }]` at project-frame offsets after timing lock. `startFrame` is accepted on input as an alias when `frame` is omitted. Confirm impacts occur at contact and keep them clear of consonants.
@@ -48,13 +48,13 @@ sync_audio_timeline({ projectId, ttsToolId: "edge-tts", voice: "zh-CN-YunxiNeura
 ## Master and inspect the export
 
 ```js
-render_final({ projectId, ensureAudioTrack: true, normalizeLoudness: true })
-verify_qc({ projectId, requireAudio: true })
+render_media({ action: "final", projectId, ensureAudioTrack: true, normalizeLoudness: true })
+qc_and_report({ action: "verify_qc", projectId, requireAudio: true })
 ```
 
 Measure the delivered mix with `ffmpeg -i final.mp4 -vn -af ebur128=peak=true -f null -`. Target **-14 LUFS integrated** and **-1.5 dBTP maximum** at 48 kHz. Inspect `probe.hasAudio`, `silentRatio`, the contact sheet and actual playback. Check the loudest hit, a dialogue-only passage and the silence before the drop.
 
-Open the beat and SFX guide with `read_skill({ skillId: "audio-tts-captions", relativePath: "references/beat-sync-and-sfx-craft.md" })` for longer music-led edits.
+Open the beat and SFX guide with `media_catalog({ action: "read_skill", skillId: "audio-tts-captions", relativePath: "references/beat-sync-and-sfx-craft.md" })` for longer music-led edits.
 
 - If the voice lands late, inspect the alignment source first. Adjust shot-local cue frames against the WAV and keep project-frame SFX anchored to the edited sequence.
 - If the measured master misses target, check track overlap and boost or reduce the source mix before remastering. Measure the delivered encode again.

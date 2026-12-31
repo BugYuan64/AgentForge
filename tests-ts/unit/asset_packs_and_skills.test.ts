@@ -163,24 +163,29 @@ describe("local plugin registry overrides", () => {
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
   });
 
-  it("creates a local replacement and persists deletions across auto saves and patches", () => {
+  it("persists sparse local deletions across auto saves and patches", () => {
     const { root, configPath, localPath, baseBytes } = registryFixture();
     const { config } = loadOrCreatePluginRegistry(root, configPath);
     const created = savePluginRegistry(
       root,
       configPath,
-      { ...config, mediaTools: [] },
+      { ...config, mediaTools: config.mediaTools.filter(({ id }) => id !== "ffmpeg") },
       { target: "local" },
     );
     expect(created).toMatchObject({ hasLocalOverride: true, effectiveWritePath: localPath });
-    const savedOverride = JSON.parse(fs.readFileSync(localPath, "utf8"));
-    expect(savedOverride).toMatchObject({ schemaVersion: 5, mergeStrategy: "replace" });
-    expect(savedOverride.resources).not.toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: "ffmpeg" })]),
-    );
+    const readOverride = () => JSON.parse(fs.readFileSync(localPath, "utf8"));
+    const ffmpegRemoval = { id: "ffmpeg", $remove: true };
+    expect(readOverride()).toEqual({ schemaVersion: 5, resources: [ffmpegRemoval] });
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
 
-    savePluginRegistry(root, configPath, { ...created.config, skills: [] }, { target: "auto" });
+    const autoSaved = savePluginRegistry(
+      root,
+      configPath,
+      { ...created.config, skills: [] },
+      { target: "auto" },
+    );
+    expect(readOverride()).toMatchObject({ schemaVersion: 5, resources: [ffmpegRemoval] });
+    expect(loadOrCreatePluginRegistry(root, configPath).config).toEqual(autoSaved.config);
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
     const patched = patchPluginRegistry(root, configPath, {
       assetPacks: [],
@@ -188,10 +193,17 @@ describe("local plugin registry overrides", () => {
       approvalNote: "test",
     });
     expect(patched).toMatchObject({ hasLocalOverride: true, effectiveWritePath: localPath });
+    expect(readOverride()).not.toHaveProperty("mergeStrategy");
+    expect(readOverride().resources).toContainEqual(ffmpegRemoval);
+    expect(readOverride().resources).not.toContainEqual(expect.objectContaining({ id: "ffprobe" }));
     expect(fs.readFileSync(configPath)).toEqual(baseBytes);
     const reloaded = loadOrCreatePluginRegistry(root, configPath);
     expect(reloaded.config).toEqual(patched.config);
-    expect(reloaded.config).toMatchObject({ mediaTools: [], skills: [], assetPacks: [] });
+    expect(reloaded.config).toMatchObject({
+      mediaTools: [{ id: "ffprobe" }],
+      skills: [],
+      assetPacks: [],
+    });
   });
 });
 

@@ -20,7 +20,7 @@ describe("Canonical v5 resource registry", () => {
     expect(sourceSchemaVersion).toBe(5);
     expect(configPath).toBe(path.join(repoRoot, canonicalConfigPath));
     const entries = Array.isArray(unified.skills) ? undefined : unified.skills?.entries;
-    expect(entries).toHaveLength(71);
+    expect(entries).toHaveLength(86);
 
     const sculta = unified.resources.find((resource) => resource.id === "sculta-mcp");
     expect(sculta?.config.probeArgs).toEqual(["--version"]);
@@ -38,7 +38,14 @@ describe("Canonical v5 resource registry", () => {
       ? unified.skills
       : (unified.skills?.entries ?? []);
     const projected = unifiedResourcesToPluginRegistryConfig(unified);
-    for (const id of ["3d-webgl-html-showcase", "style-pixel-cinema-hd2d"]) {
+    for (const id of [
+      "3d-webgl-html-showcase",
+      "style-pixel-cinema-hd2d",
+      "style-ink-wash-shanshui",
+      "style-translucent-jelly-diorama",
+      "style-colored-pencil-3d-world",
+      "style-holographic-foil-card",
+    ]) {
       const canonicalSkill = canonicalSkills.find((skill) => skill.id === id);
       expect(canonicalSkill).toBeDefined();
       expect(projected.skills.find((skill) => skill.id === id)).toEqual(canonicalSkill);
@@ -59,7 +66,7 @@ describe("Canonical v5 resource registry", () => {
         path.relative(repoRoot, path.join(entry.parentPath, entry.name)).replaceAll(path.sep, "/"),
       );
 
-    expect(canonicalSkills).toHaveLength(71);
+    expect(canonicalSkills).toHaveLength(86);
     expect(canonicalSkills.map((skill) => skill.path).sort()).toEqual(skillPaths.sort());
   });
 

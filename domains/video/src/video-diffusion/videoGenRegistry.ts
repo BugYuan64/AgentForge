@@ -12,8 +12,13 @@ import {
   type CompanionMcpEndpoint,
   callCompanionMcpTool,
 } from "../../../../platform/mcp/companionClient.js";
+import type {
+  ComputeSession,
+  UnifiedResourceRegistryFile,
+} from "../../../../platform/resources/contracts.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
 import { expandMcpArgsTemplate } from "../shared/mcpTemplateUtils.js";
+import { createComfyUiHttpVideoProviderModule } from "./comfyuiHttpVideo.js";
 import { createGoogleFlowVideoProviderModule } from "./googleFlowVideo.js";
 import { createHttpApiVideoProviderModule } from "./httpVideoProvider.js";
 
@@ -54,6 +59,10 @@ export interface VideoGenJobInput {
   rationale?: string;
   sourceWorkRef?: string;
   workflowId?: string;
+  workflow?: Record<string, unknown>;
+  repoRoot?: string;
+  unified?: UnifiedResourceRegistryFile;
+  computeSession?: ComputeSession;
   outputPath: string;
   signal?: AbortSignal;
   /** Invoked immediately after remote submission returns a provider job ID, before polling begins. */
@@ -1948,6 +1957,7 @@ export function createDefaultVideoGenProviderRegistry(
 
   registry.register(createHttpApiVideoProviderModule(), { asKindFallback: true });
   registry.register(createGoogleFlowVideoProviderModule());
+  registry.register(createComfyUiHttpVideoProviderModule());
 
   return registry;
 }

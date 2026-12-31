@@ -20,9 +20,25 @@ import {
 const execFileAsync = promisify(execFile);
 
 export interface AsrWhisperCompatProfile {
+  transport: "local_binary";
+  version?: string;
+  capabilities: string[];
   pythonPath?: string;
   scriptPath?: string;
   whisperVersion?: string;
+}
+
+function buildAsrWhisperCompatProfile(
+  probe: Pick<ToolProbeReport, "available" | "version">,
+  paths?: Pick<AsrWhisperCompatProfile, "pythonPath" | "scriptPath">,
+): AsrWhisperCompatProfile {
+  return {
+    ...paths,
+    transport: "local_binary",
+    version: probe.version,
+    capabilities: probe.available ? ["transcribe"] : [],
+    whisperVersion: probe.version,
+  };
 }
 
 function resolvePythonBin(preferred?: string): string | undefined {
@@ -59,6 +75,10 @@ export const asrWhisperToolDriver: ToolDriverPlugin<AsrWhisperCompatProfile> = {
   pool: "audioTools",
   licenseBoundary: "standard",
   workerSkillRefs: [{ skillId: "audio-tts-captions" }],
+
+  getCompatProfile(probe) {
+    return buildAsrWhisperCompatProfile(probe, probe.compat);
+  },
 
   probe(slot, ctx): ToolProbeReport<AsrWhisperCompatProfile> {
     if (slot?.enabled === false || isToolDisabled("asr-whisper")) {
@@ -104,7 +124,7 @@ export const asrWhisperToolDriver: ToolDriverPlugin<AsrWhisperCompatProfile> = {
         available: false,
         status: "blocked",
         resolvedPath: pythonPath,
-        compat: { pythonPath, scriptPath },
+        compat: buildAsrWhisperCompatProfile({ available: false }, { pythonPath, scriptPath }),
         detail: `asr-whisper unavailable: ${errText.slice(0, 240)}`,
         fallbackHint:
           "Install faster-whisper (pip install faster-whisper) or use TTS sidecar captions.",
@@ -117,7 +137,10 @@ export const asrWhisperToolDriver: ToolDriverPlugin<AsrWhisperCompatProfile> = {
       status: "ready",
       resolvedPath: pythonPath,
       version,
-      compat: { pythonPath, scriptPath, whisperVersion: version },
+      compat: buildAsrWhisperCompatProfile(
+        { available: true, version },
+        { pythonPath, scriptPath },
+      ),
       detail: `${version || "faster-whisper"} ready via ${pythonPath}`,
     };
   },

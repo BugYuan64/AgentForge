@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import execa from "execa";
 import {
   defaultPlatformConfigContext,
   detectEnableChanges as detectKernelEnableChanges,
@@ -20,6 +20,7 @@ import {
 } from "../../../../platform/config/index.js";
 import { isUnadaptedL0ToolId } from "../../../../platform/contracts/pluginRegistry.js";
 import { ENGINE_SELECTION_POLICY } from "../../../../platform/contracts/workflowNode.js";
+import { resolveChromiumExecutable } from "../../../../platform/drivers/chromiumDriver.js";
 import { defaultToolDriverRegistry } from "../../../../platform/plugins/toolDriver.js";
 import { pluginRegistryToUnifiedResources } from "../../../../platform/resources/index.js";
 import { discoverDomainSkills } from "../../../../platform/skills/loader.js";
@@ -29,6 +30,7 @@ import {
   DEFAULT_KOKORO_TTS_TOOL,
 } from "../../../../resources/src/catalogDefaults.js";
 import { resolveDiffusionEnvCredentials } from "../../../../resources/src/imageProviders/shared.js";
+import { kokoroToolDriver } from "../drivers/kokoroDriver.js";
 import {
   buildModelRoutingAdvisory,
   resolveAllWorkerRuntimes,
@@ -694,6 +696,41 @@ function isCommandAvailable(command: string | undefined): boolean {
   return Boolean(resolveCommandOnPath(trimmed));
 }
 
+function probeToolScript(
+  repoRoot: string,
+  tool: ToolchainPlugin,
+  command: string,
+  scriptPath: string,
+  probeArgs: string[],
+): { available: boolean; summary: string; fallback: string } {
+  if (tool.id === "kokoro-local" && probeArgs.length === 1 && probeArgs[0] === "--probe") {
+    const probed = kokoroToolDriver.probe(
+      { id: tool.id, enabled: tool.enabled, command, args: [scriptPath] },
+      { repoRoot, ignoreDisabled: true },
+    );
+    return {
+      available: probed.available,
+      summary: probed.available
+        ? (probed.version ?? "")
+        : probed.detail.replace(/^Kokoro local TTS probe failed: /, ""),
+      fallback: "exit null",
+    };
+  }
+
+  // Custom script slots may supply probe arguments beyond the built-in driver contracts.
+  const probed = execa.sync(command, [scriptPath, ...probeArgs], {
+    windowsHide: true,
+    timeout: 8_000,
+    stdin: "ignore",
+    reject: false,
+  });
+  return {
+    available: !probed.failed,
+    summary: (probed.stdout || probed.stderr || "").trim().split(/\r?\n/)[0] ?? "",
+    fallback: `exit ${probed.exitCode ?? null}`,
+  };
+}
+
 function disabledProbe(category: PluginProbeItem["category"], id: string): PluginProbeItem {
   return {
     category,
@@ -1095,11 +1132,16 @@ export function probePluginRegistry(
       });
     } else if (tool.category === "browser_runtime") {
       const configured = toolCommand(repoRoot, tool);
+      const resolveBrowser =
+        defaultPlatformConfigContext.isToolDisabled("chromium") ||
+        defaultPlatformConfigContext.getActiveToolConfig("chromium")?.command
+          ? findBrowserExecutable
+          : resolveChromiumExecutable;
       const resolved = configured
         ? isCommandAvailable(configured)
           ? configured
           : undefined
-        : findBrowserExecutable();
+        : resolveBrowser();
       const available = Boolean(resolved);
       probes.push({
         category: pool,
@@ -1167,17 +1209,11 @@ export function probePluginRegistry(
             firstProbeArg && path.resolve(repoRoot, firstProbeArg) === scriptPath
               ? remainingProbeArgs
               : tool.probeArgs;
-          const probed = spawnSync(cmd, [scriptPath, ...probeArgs], {
-            encoding: "utf8",
-            windowsHide: true,
-            timeout: 8000,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-          available = probed.status === 0;
-          const summaryLine = (probed.stdout || probed.stderr || "").trim().split(/\r?\n/)[0];
+          const probed = probeToolScript(repoRoot, tool, cmd, scriptPath, probeArgs);
+          available = probed.available;
           detail = available
-            ? `Tool ready: ${summaryLine || `${cmd} ${script}`}`
-            : `Tool probe failed: ${summaryLine || `exit ${probed.status}`}`;
+            ? `Tool ready: ${probed.summary || `${cmd} ${script}`}`
+            : `Tool probe failed: ${probed.summary || probed.fallback}`;
         }
       }
       probes.push({

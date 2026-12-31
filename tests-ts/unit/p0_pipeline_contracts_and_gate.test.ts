@@ -263,6 +263,15 @@ export const FilmFrame: React.FC<{ title: string }> = ({ title }) => (
           projectId: "gate-demo",
           verdict: "pass",
           summary: "Framing and pacing look clean.",
+          aestheticScorecard: {
+            openingHook: 8,
+            compositionDepth: 8,
+            identityCohesion: 8,
+            motionBeatEnergy: 8,
+            typographyIntegration: 8,
+            lightingFinish: 8,
+            narrativeArc: 8,
+          },
         },
       });
       expect(review1.isError).toBeFalsy();

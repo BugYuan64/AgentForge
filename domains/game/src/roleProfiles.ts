@@ -31,6 +31,11 @@ const GAME_SKILL_SEARCH_ROOTS = [
 ] as const;
 
 const GAME_SCORECARD_AXES = PlatformGameScorecardSchema.keyof().options;
+const GAME_SCORECARD_REPAIR_HINT = "Provide all 5 numeric axes (0..10) inside gameScorecard.";
+
+function requestsGameApproval(verdict: unknown): boolean {
+  return typeof verdict === "string" && /^approved?$/i.test(verdict.trim());
+}
 
 export interface GameApprovalPolicyContext {
   graphicalSessionAvailable?: boolean;
@@ -104,6 +109,13 @@ export function evaluateGameApprovalPolicy(
 
   const graphicsUnavailable =
     context.graphicalSessionAvailable === false || context.captureCount === 0;
+  if (report.verdict === "approve" && !gameScorecard) {
+    addBlocking(
+      "style_fidelity",
+      "Missing required 5-axis gameScorecard for approval.",
+      GAME_SCORECARD_REPAIR_HINT,
+    );
+  }
   if (graphicsUnavailable) {
     addBlocking(
       "graphics_unavailable",
@@ -382,6 +394,7 @@ export const gameReviewProfile: DomainReviewProfile = {
     "Score the five gameScorecard axes from 0..10: figureGroundReadability, hudSafeZones, hitboxAlignment, stateClarity, and visualCohesion. Never return verdict 'approve' if any axis is below 6.",
   ],
   normalizeRawOutput(body) {
+    if (requestsGameApproval(body.verdict)) return body;
     const normalizedGameScorecard = normalizeGameScorecard(body.gameScorecard);
     return {
       ...body,
@@ -425,16 +438,19 @@ export const gameReviewProfile: DomainReviewProfile = {
     });
   },
   validateReport({ report, rawBody }) {
+    // The dispatcher applies the domain verdict policy before validating the report.
+    const approvalRequested = report.verdict === "approve" || requestsGameApproval(rawBody.verdict);
     if (
-      Object.hasOwn(rawBody, "gameScorecard") &&
-      !PlatformGameScorecardSchema.safeParse(rawBody.gameScorecard).success
+      (approvalRequested || Object.hasOwn(rawBody, "gameScorecard")) &&
+      (!Object.hasOwn(rawBody, "gameScorecard") ||
+        !PlatformGameScorecardSchema.safeParse(rawBody.gameScorecard).success)
     ) {
       return {
         ok: false,
         blockingIssues: [
           `gameScorecard must include all 5 numeric axes (0..10): ${GAME_SCORECARD_AXES.join(", ")}`,
         ],
-        repairPromptHint: "Provide all 5 numeric axes (0..10) inside gameScorecard.",
+        repairPromptHint: GAME_SCORECARD_REPAIR_HINT,
       };
     }
     return { ok: true, artifact: report, blockingIssues: [] };

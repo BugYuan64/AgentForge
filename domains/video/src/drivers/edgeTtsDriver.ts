@@ -52,6 +52,14 @@ export const edgeTtsToolDriver = {
   licenseBoundary: "standard",
   workerSkillRefs: [{ skillId: "audio-tts-captions" }],
 
+  getCompatProfile(probe) {
+    return {
+      transport: "local_binary" as const,
+      version: probe.version,
+      capabilities: probe.available ? ["synthesize"] : [],
+    };
+  },
+
   probe(
     slotOrContext?: ToolDriverSlotConfig | MediaToolProbeContext,
     ctx?: MediaToolProbeContext,

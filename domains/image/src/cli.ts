@@ -21,7 +21,7 @@ async function main() {
       domain: "image",
       cliDataRoot: parseCliFlag(argv, "--data-root"),
     }),
-    configPath: parseCliFlag(argv, "--config"),
+    configPath: parseCliFlag(argv, "--config") ?? parseCliFlag(argv, "--plugins-config"),
   });
   process.exitCode = await runDomainCli({
     domain: "image",

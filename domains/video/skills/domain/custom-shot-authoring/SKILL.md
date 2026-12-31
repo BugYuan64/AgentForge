@@ -10,14 +10,14 @@ loadPolicy: auto_on_domain_task
 
 # Custom TSX Shot Authoring
 
-Use for a `shot_coder` worker or a direct `custom` shot (`kind: "custom"`, `shots/<shotId>.tsx`). Open the [TSX contract and primitive cheatsheet](references/custom-tsx-cheatsheet.md) with `read_skill({ skillId: "custom-shot-authoring", relativePath: "references/custom-tsx-cheatsheet.md" })`. A scoped worker reads its staged copy.
+Use for a `shot_coder` worker or a direct `custom` shot (`kind: "custom"`, `shots/<shotId>.tsx`). Open the [TSX contract and primitive cheatsheet](references/custom-tsx-cheatsheet.md) with `media_catalog({ action: "read_skill", skillId: "custom-shot-authoring", relativePath: "references/custom-tsx-cheatsheet.md" })`. A scoped worker reads its staged copy.
 
 ## Start from the contract
 
 Start with the concept, storyboard `motionDesignBible` (for pure-code motion design), `styleBible`, `themeOverrides`, and `pacingBlueprint` / `shot.internalPhases`. Match `shot.visualDriver`:
 - `"code_motion"` / `"code_only"` (**default for `video-code` — ZERO task reference images, ZERO 2.5D slideshows**): pure procedural animation powered by shared world modules (`shots/_shared/<world>.tsx`), Procedural Theater 3.0 (`LayeredDepthCanvas`, `ProceduralCamera2D`, `MorphPath2D`, `createProceduralTexturePattern`, `sampleGlyphParticles`, `drawParticleGlyphs`, `drawProceduralTransitionMask`), generative WebGL worlds (`GenerativeWorldShader`), deterministic Canvas 2D fields (`ProceduralCanvasStage`), SVG shape morphing & path drawing (`MorphingVectorStage`), declarative Three.js 3D stages (`Procedural3DStage`), agency-grade kinetic typography (`EditorialKineticStage`), and multi-phase internal shot choreography (`useShotPhases` / `BeatChoreographyStage`).
-- `"reference_guided_code"` (**opt-in**): when an explicit visual mockup/diagram reference is supplied to match layout proportions, implemented in pure procedural code (never `<Img>` slideshow) and verified with `compare_with_reference`.
-Presets are optional starting points when a recipe fits. Use `apply_shot_preset({ projectId, shotId, presetId, props, expectedRevision })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `write_custom_shot` call. The Brain owns integration.
+- `"reference_guided_code"` (**opt-in**): when an explicit visual mockup/diagram reference is supplied to match layout proportions, implemented in pure procedural code (never `<Img>` slideshow) and verified with `reference_manage(action="compare")`.
+Presets are optional starting points when a recipe fits. Use `shot_code({ action: "apply_preset", projectId, shotId, presetId, props })` and inspect `ok` and `diagnostics`. A bound coder stages `output/shot.tsx` or uses a scoped `shot_code(action="write_shot")` call. The Brain owns integration.
 
 ## Worker sharding
 
@@ -30,7 +30,7 @@ Never degrade `video-code` into a static-image Ken Burns slideshow (`<Img>` + ge
 - **Multi-phase choreography on long shots (4.5–10s).** Use `useShotPhases` / `BeatChoreographyStage` so every long hold evolves cleanly through 3–4 continuous stages (enter → morph/develop → climax → morph-out) rather than repeating one static motion.
 - **Full-frame procedural visual worlds.** Combine `GenerativeWorldShader` (`aurora-silk-flow`, `raymarch-prism-tunnel`, `audio-ripple-moire`, `liquid-gold-marble`, `starfield-nebula-warp`, `editorial-halftone-wave`), `ProceduralCanvasStage`, `MorphingVectorStage`, `Procedural3DStage`, `EditorialKineticStage`, `KineticLyricStage`, `BeatImpactStack`, and `useAudioEnergy()`.
 
-For audio-driven MVs, read `music-beat-mv` for Phase-1 `pacingBlueprint` duration design (mixing 0.8–2.2s bursts with 5–10s multi-phase holds), `auto_sfx_plan`, and `code_animation_vitality` / `pacing_duration_variety` acceptance.
+For audio-driven MVs, read `music-beat-mv` for Phase-1 `pacingBlueprint` duration design (mixing 0.8–2.2s bursts with 5–10s multi-phase holds), `audio_manage(action="auto_sfx_plan")`, and `code_animation_vitality` / `pacing_duration_variety` acceptance.
 
 ## Sandbox contract
 
@@ -57,10 +57,10 @@ Use these storyboard controls during Remotion assembly for both `code_motion` an
 
 ## Fast visual loop
 
-1. Stage `output/shot.tsx` in a worker or submit directly with `write_custom_shot({ projectId, shotId, tsxCode })`. Use `write_custom_shots_batch` for shared TypeScript program validation and atomic saves across shots.
-2. Inspect opening, focal, and settled frames with `render_shot_still({ projectId, shotId, frame })`. Fix geometry and copy before adding decorative effects. With `shotId` omitted, `render_media(action="still", frame=...)` renders a global frame on the assembled timeline.
-3. If a style reference exists, call `compare_with_reference({ projectId, shotId, referenceId, frame })` and judge composition, palette, focal weight, and contrast separately.
-4. Run `render_shot_preview({ projectId, shotId })` when motion or transitions matter. The Brain or Orchestrator owns `render_final` and `verify_qc`.
+1. Stage `output/shot.tsx` in a worker or submit directly with `shot_code({ action: "write_shot", projectId, shotId, tsxCode })`. Use `shot_code(action="write_batch")` for shared TypeScript program validation and atomic saves across shots.
+2. Inspect opening, focal, and settled frames with `render_media({ action: "still", projectId, shotId, frame })`. Fix geometry and copy before adding decorative effects. With `shotId` omitted, `render_media(action="still", frame=...)` renders a global frame on the assembled timeline.
+3. If a style reference exists, call `reference_manage({ action: "compare", projectId, shotId, referenceId, frame })` and judge composition, palette, focal weight, and contrast separately.
+4. Run `render_media({ action: "shot", projectId, shotId })` when motion or transitions matter. The Brain or Orchestrator owns `render_media(action="final")` and `qc_and_report(action="verify_qc")`.
 5. For long videos, use `render_media(action="preview_sheet", async=true)` and `qc_and_report(action="visual_review", async=true)` to keep MCP calls responsive.
 
-For deterministic Remotion, Three and media patterns, open `read_skill({ skillId: "custom-shot-authoring", relativePath: "references/remotion-sandbox-idioms.md" })`.
+For deterministic Remotion, Three and media patterns, open `media_catalog({ action: "read_skill", skillId: "custom-shot-authoring", relativePath: "references/remotion-sandbox-idioms.md" })`.

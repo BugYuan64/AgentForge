@@ -22,6 +22,12 @@ export const IMAGE_DOMAIN_RESOURCES: DomainResourceSubscription = {
       anyTags: ["domain:image", "domain:shared"],
     },
   ],
+  computeSelectors: [
+    {
+      allTags: [RESOURCE_CATEGORY_TAGS.compute_backend],
+      anyTags: ["domain:image", "domain:shared"],
+    },
+  ],
 };
 
 defaultDomainSubscriptionRegistry.register(IMAGE_DOMAIN_RESOURCES, { replace: true });

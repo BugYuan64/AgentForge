@@ -2,12 +2,16 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveCommandOnPath } from "../../config/envCheck.js";
 import {
   inferModelFamily,
   type PlatformExecutorEffort,
   type PlatformExecutorModelCatalog,
 } from "../../contracts/expertSlots.js";
+import {
+  buildSafeSpawnInvocation,
+  resolveWorkerCommand,
+  sanitizeWorkerEnv,
+} from "../../core/processUtils.js";
 import { classifyUpstreamWorkerFailure } from "../circuitBreaker.js";
 import {
   buildCodexProfileExecArgs,
@@ -23,7 +27,6 @@ import {
   type RoleExecutorPlugin,
   type RoleExecutorRuntimeDef,
 } from "../plugin.js";
-import { buildSafeSpawnInvocation, sanitizeWorkerEnv } from "../processUtils.js";
 
 const KIND = "codex_cli";
 
@@ -106,11 +109,10 @@ function readCodexCatalogModels(codexHome: string, file?: string): CodexCatalogM
 }
 
 function resolveBinaryPath(binary?: string): string | undefined {
-  const configured = binary?.trim() || "codex";
-  if (path.isAbsolute(configured)) {
-    return fs.statSync(configured, { throwIfNoEntry: false })?.isFile() ? configured : undefined;
-  }
-  return resolveCommandOnPath(configured);
+  const resolved = resolveWorkerCommand(binary?.trim() || "codex");
+  return resolved && fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()
+    ? resolved
+    : undefined;
 }
 
 function inspectCodexModels(def: RoleExecutorRuntimeDef, ctx?: ExecutorPluginProbeContext) {

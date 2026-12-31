@@ -1,0 +1,6 @@
+# Hair, pleats, and anime light
+
+1. Block the head and body in Blender from front, profile, and gameplay or presentation camera angles. Build hair as overlapping tapered curves with shaped cross-sections, then define a few broad locks that break the silhouette. Check the crown and profile before adding secondary strands.
+2. Model cloth folds from fixed points such as a waistband or elbow. Use alternating ridges and valleys and retain enough support around the pleat crest for a clean highlight. Rotate the pose and check that the folds lead toward the attachment points.
+3. Test skin, hair, and cloth under one warm key and a cool fill. In EEVEE, a Shader to RGB and Color Ramp setup can preview a stylized shadow band. In Cycles, use a broad key and controlled fill with Principled materials for a soft figure finish. For GLB delivery, use compatible materials or baked texture maps and inspect the target viewer separately.
+4. Render a front view, profile, and three-quarter closeup with `render_studio_still(action="render_scene")`. Check hair tips and pleat ridges at delivery size. Rotate the key a few degrees in a test view to find noisy or unstable shadow boundaries before locking the setup.

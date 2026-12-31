@@ -229,7 +229,12 @@ export function cleanupModelingProjectBuild(
       const rel = path.relative(root, full).replaceAll("\\", "/");
       if (rel === "reports" || rel === "prompts") continue;
       if (entry.isDirectory()) {
-        if (opts.smokeRenders && (rel === "renders/smoke" || /^renders\/.*-smoke-/i.test(rel))) {
+        if (
+          opts.smokeRenders &&
+          (rel === "renders/smoke" ||
+            /^renders\/smoke_[a-z0-9_-]+$/i.test(rel) ||
+            /^renders\/.*-smoke-/i.test(rel))
+        ) {
           tryRemove(rel);
           continue;
         }

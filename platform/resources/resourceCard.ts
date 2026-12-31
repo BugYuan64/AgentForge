@@ -11,7 +11,14 @@ import type {
 } from "../contracts/pluginRegistry.js";
 import { allImageProviders, DOMAIN_TOOL_POOLS } from "../contracts/pluginRegistry.js";
 import { defaultToolDriverRegistry, type ToolDriverSkillRef } from "../plugins/toolDriver.js";
-import type { ResourcePoolEntry, ResourceTag } from "./contracts.js";
+import { defaultComputeBackendRegistry } from "./computeSession.js";
+import {
+  type ComputeBackendDefinition,
+  RESOURCE_CATEGORY_TAGS,
+  type ResourcePoolEntry,
+  type ResourceTag,
+  type UnifiedResourceRegistryFile,
+} from "./contracts.js";
 import { defaultResourcePluginRegistry } from "./registry.js";
 
 export const ResourceCardLinkedSkillSchema = z.object({
@@ -48,6 +55,7 @@ export const ResourceCardSummarySchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().min(1).max(160),
   category: z.string().min(1).max(64),
+  categories: z.array(z.string().min(1).max(64)).optional(),
   domain: z.string().min(1).max(64),
   adapterId: z.string().min(1).max(80).optional(),
   enabled: z.boolean(),
@@ -313,6 +321,7 @@ export interface BuildResourceCardInput {
   id: string;
   name: string;
   category: string;
+  categories?: string[];
   domain: string;
   adapterId?: string;
   enabled: boolean;
@@ -360,8 +369,13 @@ export function buildResourceCardSummary(input: BuildResourceCardInput): Resourc
   return ResourceCardSummarySchema.parse({
     id: input.id,
     name: input.name,
-    category: catalog?.category ?? resolveCategoryFromTags(tags, input.category),
-    domain: catalog?.domain ?? resolveDomainFromTags(tags, input.domain),
+    category: input.categories
+      ? input.category
+      : (catalog?.category ?? resolveCategoryFromTags(tags, input.category)),
+    ...(input.categories ? { categories: input.categories } : {}),
+    domain: input.categories
+      ? input.domain
+      : (catalog?.domain ?? resolveDomainFromTags(tags, input.domain)),
     ...(input.adapterId ? { adapterId: input.adapterId } : {}),
     enabled: input.enabled,
     ...(input.isDefault !== undefined ? { isDefault: input.isDefault } : {}),
@@ -714,6 +728,32 @@ export function buildCardInputFromExecutor(
   };
 }
 
+export function buildCardInputFromComputeBackend(
+  id: string,
+  def: ComputeBackendDefinition,
+  probe?: ResourceCardProbeSummary,
+): BuildResourceCardInput {
+  const tags = dedupeStrings([
+    RESOURCE_CATEGORY_TAGS.compute_backend,
+    ...defaultComputeBackendRegistry.resolveEffectiveTags(id, def),
+  ]);
+  const { enabled } = defaultComputeBackendRegistry.evaluateEnabledState(id, def);
+  const capabilities = { modes: def.supportedModes, mountKinds: def.supportedMountKinds };
+  return {
+    id,
+    name: def.name,
+    category: "compute_backend",
+    domain: resolveDomainFromTags(tags, "shared"),
+    adapterId: def.adapterId,
+    enabled,
+    tags,
+    notes: def.notes,
+    quickCapabilities: capabilities,
+    capabilities: { ...capabilities, transport: def.binding.kind },
+    probe,
+  };
+}
+
 export function buildCardInputFromUnifiedEntry(
   entry: ResourcePoolEntry,
   effectiveTags?: readonly ResourceTag[],
@@ -777,11 +817,12 @@ export interface ConfigResourceCardOptions {
   onlyEnabled?: boolean;
   includeExecutors?: boolean;
   probesByKey?: ReadonlyMap<string, ResourceCardProbeSummary>;
+  unified?: UnifiedResourceRegistryFile;
 }
 
 function collectConfigCardInputs(
   config: PluginRegistryConfig,
-  probesByKey?: ReadonlyMap<string, ResourceCardProbeSummary>,
+  { probesByKey, unified }: ConfigResourceCardOptions,
 ): BuildResourceCardInput[] {
   const probeOf = (pool: string, id: string) =>
     probesByKey?.get(`${pool}:${id}`) ?? probesByKey?.get(id);
@@ -791,12 +832,47 @@ function collectConfigCardInputs(
   for (const brain of brains) {
     inputs.push(buildCardInputFromBrain(brain));
   }
-  for (const provider of allImageProviders(config)) {
-    inputs.push(buildCardInputFromImageProvider(provider, probeOf("imageProviders", provider.id)));
-  }
+  const providers = new Map(
+    allImageProviders(config).map((provider) => [
+      provider.id,
+      buildCardInputFromImageProvider(provider, probeOf("imageProviders", provider.id)),
+    ]),
+  );
+  const unifiedResources = new Map(unified?.resources.map((entry) => [entry.id, entry]));
   for (const provider of config.videoProviders ?? []) {
-    inputs.push(buildCardInputFromVideoProvider(provider, probeOf("videoProviders", provider.id)));
+    const video = buildCardInputFromVideoProvider(provider, probeOf("videoProviders", provider.id));
+    const image = providers.get(provider.id);
+    if (!image) {
+      providers.set(provider.id, video);
+      continue;
+    }
+    const entry = unifiedResources.get(provider.id);
+    providers.set(provider.id, {
+      ...image,
+      categories: [image.category, video.category],
+      domain: "shared",
+      adapterId: entry?.adapterId,
+      enabled: image.enabled || video.enabled,
+      isDefault: image.isDefault || video.isDefault,
+      tags: dedupeStrings([
+        ...(image.tags ?? []),
+        ...(video.tags ?? []),
+        "domain:shared",
+        ...(entry ? defaultResourcePluginRegistry.resolveEffectiveTags(entry) : []),
+      ]),
+      envVars: dedupeStrings([...(image.envVars ?? []), ...(video.envVars ?? [])]),
+      quickCapabilities: { ...video.quickCapabilities, ...image.quickCapabilities },
+      capabilities: {
+        ...video.capabilities,
+        ...image.capabilities,
+        image: image.capabilities,
+        video: video.capabilities,
+      },
+      probe:
+        [image.probe, video.probe].find((probe) => probe?.available) ?? image.probe ?? video.probe,
+    });
   }
+  inputs.push(...providers.values());
   for (const pool of DOMAIN_TOOL_POOLS) {
     for (const tool of config[pool] ?? []) {
       inputs.push(buildCardInputFromToolchain(pool, tool, probeOf(pool, tool.id)));
@@ -810,6 +886,9 @@ function collectConfigCardInputs(
   }
   for (const [execId, execDef] of Object.entries(config.workers?.executors ?? {})) {
     inputs.push(buildCardInputFromExecutor(execId, execDef, probeOf("executors", execId)));
+  }
+  for (const [id, backend] of Object.entries(unified?.compute ?? {})) {
+    inputs.push(buildCardInputFromComputeBackend(id, backend, probeOf("compute", id)));
   }
   return inputs;
 }
@@ -826,13 +905,18 @@ export function buildResourceCardsFromConfig(
   config: PluginRegistryConfig,
   options: ConfigResourceCardOptions = {},
 ): ResourceCardSummary[] {
-  const inputs = collectConfigCardInputs(config, options.probesByKey);
+  const inputs = collectConfigCardInputs(config, options);
   const cards: ResourceCardSummary[] = [];
   for (const input of inputs) {
     if (options.includeExecutors === false && input.category === "executor") continue;
     const card = buildResourceCardSummary(input);
     if (options.onlyEnabled && !card.enabled) continue;
-    if (options.category && card.category !== options.category) continue;
+    if (
+      options.category &&
+      card.category !== options.category &&
+      !card.categories?.includes(options.category)
+    )
+      continue;
     if (!matchesDomainFilter(card.domain, options.domain)) continue;
     cards.push(card);
   }
@@ -843,10 +927,11 @@ export function describeResourceFromConfig(
   config: PluginRegistryConfig,
   resourceId: string,
   probesByKey?: ReadonlyMap<string, ResourceCardProbeSummary>,
+  unified?: UnifiedResourceRegistryFile,
 ): ResourceCardDetail | undefined {
   const target = resourceId.trim();
   if (!target) return undefined;
-  const inputs = collectConfigCardInputs(config, probesByKey);
+  const inputs = collectConfigCardInputs(config, { probesByKey, unified });
   const found = inputs.find((item) => item.id === target);
   if (!found) return undefined;
   return buildResourceCardDetail(found);

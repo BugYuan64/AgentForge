@@ -1,0 +1,6 @@
+# Cell picking and placement
+
+1. For a flat 2D board, start with a 64 × 32 diamond and a consistent TileMapLayer layout in Godot. Convert pointer positions to the tile layer's local space before using local_to_map. Place markers from map_to_local in the same layer space. For a 3D board, intersect a camera ray with an eligible tile surface and resolve the result through board coordinates.
+2. Store occupancy by logical cell and keep a height or surface ID for stacked layouts. Test both sides of a shared edge, the outer boundary, and a tall piece that covers a neighboring cell. Define the visible surface that wins a stacked pick and keep hover and commit in agreement.
+3. Draw a flat outline for a legal cell and a broken or crosshatched outline for a blocked one. Animate the piece independently of the cell indicator. On acceptance, update occupancy once and settle the piece at the destination. On rejection, leave occupancy intact and show the reason on the target cell.
+4. Use `godot_verify(check="capture_sheet")` for hover, selection, accepted placement, and rejection with a tall occluder. Exercise the same cases at the allowed camera zooms and inspect the rendered outlines against the chosen cells.

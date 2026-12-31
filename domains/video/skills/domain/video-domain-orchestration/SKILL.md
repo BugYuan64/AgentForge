@@ -23,7 +23,7 @@ The Video domain owns timeline-authored code motion (`video-code`), anchor-locke
 1. **Brain (`role-brain-core`)**: runs `media_env(preflight)`, locks user selection on Phase-1 proposals (`media_ideation(select)`), drives `media_project(create)`, and approves final delivery only after full QC and visual evidence inspection.
 2. **Director (`role-director-core` + `video-director-workflow`)**: creates 3–4 distinct proposals with per-segment `pacingBlueprint` and `roleExecutionRoster`, then refines `storyboard.json` and compiled prompts (`prompt_manage`).
 3. **Worker (`role-worker-core` + task domain skills such as `procedural-world-craft`, `video-story-architecture`, `custom-shot-authoring`, `music-beat-mv`, `diffusion-video-pipeline`)**: authors isolated shared worlds and shot code (`video_world_architect` / `video_shot_coder` / `video_template_filler`), prepares audio/derived media, and renders previews (`render_media`).
-4. **Visual Reviewer (`role-visual-reviewer-core` + `video-visual-review-rubric`)**: audits `contact-sheet.png`, `opening-strip-0-3s.png`, `continuity-sheet.png`, and `drop-climax-strip.png` via `qc_and_report(visual_review)` (`video_story_critic` / `video_diffusion_critic` / `video_clip_critic` / `video_keyframe_critic`).
+4. **Visual Reviewer (`role-visual-reviewer-core` + `video-visual-review-rubric`)**: audits `contact-sheet.png`, `opening-strip-0-3s.png`, `continuity-sheet.png`, and `drop-climax-strip.png` via `qc_and_report(action="visual_review")` (`video_story_critic` / `video_diffusion_critic` / `video_clip_critic` / `video_keyframe_critic`).
 
 ## Subscribed resource categories
 

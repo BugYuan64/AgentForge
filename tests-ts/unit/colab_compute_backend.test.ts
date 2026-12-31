@@ -15,7 +15,9 @@ import {
 import { sha256Buffer } from "../../platform/core/hash.js";
 import { COLAB_COMPUTE_DRIVER_ID } from "../../platform/drivers/colabComputeDriver.js";
 import {
+  defaultComputeBackendRegistry,
   defaultResourcePluginRegistry,
+  effectiveComputeMap,
   loadUnifiedResourceRegistry,
   RESOURCE_CATEGORY_TAGS,
   ResourcePluginRegistry,
@@ -118,36 +120,42 @@ afterEach(async () => {
 });
 
 describe("Google Colab HTTP API compute backend (Layer-2A + Layer-2B)", () => {
-  it("keeps colab-gpu-t4 and colab-gpu-a100 disabled by default in both canonical and local registries", () => {
+  it("keeps colab-gpu-t4 and colab-gpu-a100 disabled by default in top-level compute for both canonical and local registries", () => {
     const canonical = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "resources/registry/agentforge.resources.json"), "utf8"),
     ) as {
       schemaVersion: number;
-      resources: Array<{
-        id: string;
-        enabled: boolean;
-        adapterId: string;
-        binding: { kind: string };
-      }>;
+      compute?: Record<
+        string,
+        {
+          enabled: boolean;
+          adapterId: string;
+          binding: { kind: string };
+        }
+      >;
+      resources: Array<{ id: string }>;
     };
     expect(canonical.schemaVersion).toBe(5);
-    for (const id of ["colab-gpu-t4", "colab-gpu-a100"]) {
-      const entry = canonical.resources.find((r) => r.id === id);
-      expect(entry).toBeDefined();
-      expect(entry!.enabled).toBe(false);
-      expect(entry!.adapterId).toBe("colab_http_api");
-      expect(entry!.binding.kind).toBe("http_api");
+    expect(canonical.compute?.local?.enabled).toBe(true);
+    for (const id of ["colab-gpu-t4", "colab-gpu-l4", "colab-gpu-a100", "colab-gpu-g4"]) {
+      const def = canonical.compute?.[id];
+      expect(def).toBeDefined();
+      expect(def!.enabled).toBe(false);
+      expect(def!.adapterId).toBe("colab_http_api");
+      expect(def!.binding.kind).toBe("http_api");
+      expect(canonical.resources.some((r) => r.id === id)).toBe(false);
     }
 
     const localPath = path.join(REPO_ROOT, "resources/registry/agentforge.resources.local.json");
     if (fs.existsSync(localPath)) {
       const local = JSON.parse(fs.readFileSync(localPath, "utf8")) as {
-        resources?: Array<{ id: string; enabled: boolean }>;
+        compute?: Record<string, { enabled: boolean }>;
       };
-      for (const id of ["colab-gpu-t4", "colab-gpu-a100"]) {
-        const entry = local.resources?.find((r) => r.id === id);
-        expect(entry).toBeDefined();
-        expect(entry!.enabled).toBe(false);
+      expect(local.compute?.local?.enabled).toBe(true);
+      for (const id of ["colab-gpu-t4", "colab-gpu-l4", "colab-gpu-a100", "colab-gpu-g4"]) {
+        const def = local.compute?.[id];
+        expect(def).toBeDefined();
+        expect(def!.enabled).toBe(false);
       }
     }
   });
@@ -184,32 +192,52 @@ describe("Google Colab HTTP API compute backend (Layer-2A + Layer-2B)", () => {
     expect(() => adapter.validateConfig!({ idleShutdownSec: 9999 })).toThrow(/idleShutdownSec/);
   });
 
-  it("exposes Colab entries to the intended domain subscriptions and Resource Card catalog", () => {
+  it("exposes top-level compute Colab entries with domain tags and Resource Card catalog", () => {
     registerBuiltinResourceAdapters(defaultResourcePluginRegistry);
     const { unified } = loadUnifiedResourceRegistry(REPO_ROOT, { hydrateContext: false });
+    const computeMap = effectiveComputeMap(unified);
 
-    const modelingIds = defaultResourcePluginRegistry
-      .resolveDomainResources(unified.resources, MODELING_DOMAIN_RESOURCES)
-      .map((r) => r.entry.id);
-    const videoIds = defaultResourcePluginRegistry
-      .resolveDomainResources(unified.resources, VIDEO_DOMAIN_RESOURCES)
-      .map((r) => r.entry.id);
-    const imageIds = defaultResourcePluginRegistry
-      .resolveDomainResources(unified.resources, IMAGE_DOMAIN_RESOURCES)
-      .map((r) => r.entry.id);
+    const matchingDomain = (sub: typeof MODELING_DOMAIN_RESOURCES) =>
+      [...computeMap.entries()]
+        .filter(([id, def]) => {
+          const tags = new Set(defaultComputeBackendRegistry.resolveEffectiveTags(id, def));
+          return sub.selectors.some((selector) => {
+            const allOk = (selector.allTags ?? []).every((t) => tags.has(t));
+            const anyOk = !selector.anyTags?.length || selector.anyTags.some((t) => tags.has(t));
+            return allOk && anyOk;
+          });
+        })
+        .map(([id]) => id);
 
-    expect(modelingIds).toEqual(expect.arrayContaining(["colab-gpu-t4", "colab-gpu-a100"]));
-    expect(videoIds).toEqual(expect.arrayContaining(["colab-gpu-t4", "colab-gpu-a100"]));
-    expect(imageIds).toContain("colab-gpu-a100");
+    expect(matchingDomain(MODELING_DOMAIN_RESOURCES)).toEqual(
+      expect.arrayContaining(["colab-gpu-t4", "colab-gpu-l4", "colab-gpu-a100", "colab-gpu-g4"]),
+    );
+    expect(matchingDomain(VIDEO_DOMAIN_RESOURCES)).toEqual(
+      expect.arrayContaining(["colab-gpu-t4", "colab-gpu-l4", "colab-gpu-a100", "colab-gpu-g4"]),
+    );
+    const imageIds = matchingDomain(IMAGE_DOMAIN_RESOURCES);
+    expect(imageIds).toEqual(
+      expect.arrayContaining(["colab-gpu-l4", "colab-gpu-a100", "colab-gpu-g4"]),
+    );
     expect(imageIds).not.toContain("colab-gpu-t4");
 
     for (const id of ["colab-gpu-t4", "colab-gpu-a100"]) {
       expect(defaultResourceCardCatalog.get(id)?.category).toBe("compute_backend");
-      const entry = unified.resources.find((r) => r.id === id)!;
+      const def = computeMap.get(id)!;
+      const entry = ResourcePoolEntrySchema.parse({
+        id,
+        name: def.name,
+        adapterId: def.adapterId,
+        enabled: def.enabled,
+        tags: def.tags,
+        binding: def.binding,
+        config: def.config,
+        notes: def.notes,
+      });
       const card = buildResourceCardDetail(
         buildCardInputFromUnifiedEntry(
           entry,
-          defaultResourcePluginRegistry.resolveEffectiveTags(entry),
+          defaultComputeBackendRegistry.resolveEffectiveTags(id, def),
         ),
       );
       expect(card.category).toBe("compute_backend");

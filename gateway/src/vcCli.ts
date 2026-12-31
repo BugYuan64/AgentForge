@@ -35,7 +35,8 @@ function main() {
         2,
       )}\n`,
     );
-    process.exit(0);
+    process.exitCode = 0;
+    return;
   }
 
   const entryRel = Object.hasOwn(DOMAIN_CLI_ENTRIES, rawDomain)
@@ -45,11 +46,14 @@ function main() {
     process.stderr.write(
       `${JSON.stringify({
         ok: false,
-        code: "invalid_domain",
-        error: `Unknown domain '${rawDomain}'. Available: ${CANONICAL_DOMAINS.join(", ")}.`,
+        domain: rawDomain,
+        code: "INVALID_DOMAIN",
+        error: `Unknown domain '${rawDomain}'.`,
+        hint: `Use one of: ${CANONICAL_DOMAINS.join(", ")}.`,
       })}\n`,
     );
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const repoRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -70,9 +74,10 @@ function main() {
 
   if (result.error) {
     process.stderr.write(`${JSON.stringify({ ok: false, error: result.error.message })}\n`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
-  process.exit(result.status ?? 1);
+  process.exitCode = result.status ?? 1;
 }
 
 main();

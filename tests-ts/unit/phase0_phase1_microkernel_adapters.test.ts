@@ -357,6 +357,15 @@ describe("Phase 1: Layer-1 RoleExecutorPlugin, Unified Runner & Security Isolati
             verdict: "approve",
             summary: "Visual craft verified cleanly.",
             styleFidelityFindings: ["Strong hierarchy and tactile depth"],
+            aestheticScorecard: {
+              openingHook: 8,
+              compositionDepth: 8,
+              identityCohesion: 8,
+              motionBeatEnergy: 8,
+              typographyIntegration: 8,
+              lightingFinish: 8,
+              narrativeArc: 8,
+            },
             issues: [],
             affectedTargetIds: [],
           };

@@ -1,11 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { readDiffusionDefaults } from "../../../../../platform/config/diffusionDefaultsStore.js";
 import {
+  GenreGrammarSchema,
   MetaPromptBriefSchema,
   ProjectBibleSchema,
   PromptSpecInputSchema,
   TargetCapabilityDescriptorSchema,
+  VideoVisualDriverSchema,
 } from "../../../../../platform/contracts/index.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
 import {
@@ -212,11 +215,13 @@ export function createPromptHandlers(
         }
         const compiled = compileStoryboardShotPrompts(project.storyboard, {
           references: project.references,
-          genreGrammar: Array.isArray(args.genreGrammar) ? (args.genreGrammar as any) : undefined,
+          genreGrammar: Array.isArray(args.genreGrammar)
+            ? z.array(GenreGrammarSchema).parse(args.genreGrammar)
+            : undefined,
           sceneLock: typeof args.sceneLock === "string" ? args.sceneLock : undefined,
           defaultVisualDriver:
             typeof args.defaultVisualDriver === "string"
-              ? (args.defaultVisualDriver as any)
+              ? VideoVisualDriverSchema.parse(args.defaultVisualDriver)
               : undefined,
           target: storyboardTarget,
         });

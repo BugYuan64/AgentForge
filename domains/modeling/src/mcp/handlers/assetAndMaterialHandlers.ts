@@ -2,11 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { ModelingHandoffMetadataSchema } from "../../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
-import { platformShortId, sha256FileStream } from "../../../../../platform/core/hash.js";
+import {
+  platformShortId,
+  sha256Buffer,
+  sha256FileStream,
+} from "../../../../../platform/core/hash.js";
 import {
   atomicWritePlatformFile,
   resolveContainedPlatformPath,
 } from "../../../../../platform/core/paths.js";
+import { resolveUserProjectDir } from "../../../../../platform/core/projectRoots.js";
 import {
   createFailedRunVerifier,
   defaultBrainGatePort,
@@ -361,7 +366,56 @@ export function createAssetAndMaterialHandlers(
       }
       if (action === "import") {
         const imported = importHandoffBundle(String(args.bundlePath ?? ""));
-        return { data: imported };
+        if (args.targetProjectDir === undefined) return { data: imported };
+        if (typeof args.targetProjectDir !== "string") {
+          throw new Error("targetProjectDir must be an absolute directory path");
+        }
+        const targetProjectDir = resolveUserProjectDir(args.targetProjectDir, {
+          repoRoot,
+          label: "targetProjectDir",
+        });
+        const destinationDir = resolveContainedPlatformPath(
+          targetProjectDir,
+          `assets/imported/${imported.manifest.bundleId}`,
+        );
+        fs.mkdirSync(destinationDir, { recursive: true });
+        const stagingDir = fs.mkdtempSync(path.join(destinationDir, ".import-"));
+        try {
+          const importedPaths = imported.assets.map(({ entry, absolutePath }, index) => {
+            if (entry.filename.includes("/") || entry.filename.includes("\\")) {
+              throw new Error(
+                `Handoff asset filename must be a single path segment: ${entry.filename}`,
+              );
+            }
+            const targetPath = resolveContainedPlatformPath(destinationDir, entry.filename);
+            const sha256 = entry.sha256.toLowerCase();
+            const content = fs.readFileSync(absolutePath);
+            if (content.length !== entry.bytes || sha256Buffer(content) !== sha256) {
+              throw new Error(`Handoff asset changed after verification: ${entry.filename}`);
+            }
+            const stagedPath = path.join(stagingDir, String(index));
+            atomicWritePlatformFile(stagingDir, stagedPath, content);
+            try {
+              // Publish the staged bytes without replacing an existing destination.
+              fs.linkSync(stagedPath, targetPath);
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+              const existingPath = resolveContainedPlatformPath(destinationDir, entry.filename);
+              const existing = fs.lstatSync(existingPath);
+              if (
+                !existing.isFile() ||
+                existing.size !== entry.bytes ||
+                sha256FileStream(existingPath).sha256 !== sha256
+              ) {
+                throw new Error(`Handoff asset conflicts with an existing file: ${entry.filename}`);
+              }
+            }
+            return targetPath;
+          });
+          return { data: { ...imported, importedPaths } };
+        } finally {
+          fs.rmSync(stagingDir, { recursive: true, force: true });
+        }
       }
       throw new Error(`Unknown handoff_bundle action '${action}'`);
     },

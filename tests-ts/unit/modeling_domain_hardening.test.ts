@@ -402,8 +402,9 @@ describe("modeling domain hardening regressions", () => {
     const py = spawnSync(
       "python",
       [
-        "-m",
-        "py_compile",
+        "-B",
+        "-c",
+        "import ast, pathlib, sys; [ast.parse(pathlib.Path(p).read_text(encoding='utf-8'), filename=p) for p in sys.argv[1:]]",
         path.join(rigsDir, "texture_baker.py"),
         path.join(rigsDir, "camera_frustum.py"),
       ],

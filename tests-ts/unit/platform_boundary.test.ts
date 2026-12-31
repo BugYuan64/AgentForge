@@ -244,6 +244,32 @@ it("prevents L2A domain drivers from reverse-importing L2B provider registries",
   }
 });
 
+it("restricts domain child_process imports to drivers and approved edge utilities", () => {
+  const allowed = new Set([
+    "domains/modeling/src/blenderVerify.ts", // Python AST verifier
+    "domains/video/src/video-diffusion/videoGenRegistry.ts", // Kling OAuth CLI
+    "domains/video/src/workers/discovery.ts", // Local CLI discovery probe
+  ]);
+  const violations: string[] = [];
+  for (const domain of ["image", "video", "modeling", "game"]) {
+    const domainSource = `domains/${domain}/src`;
+    for (const filename of sourceFiles(path.join(repoRoot, domainSource))) {
+      const relativePath = path.relative(repoRoot, filename).replaceAll("\\", "/");
+      if (relativePath.startsWith(`${domainSource}/drivers/`) || allowed.has(relativePath))
+        continue;
+      const source = fs.readFileSync(filename, "utf8");
+      const { importedFiles } = ts.preProcessFile(source, true, true);
+      for (const { fileName, pos } of importedFiles) {
+        if (fileName === "node:child_process" || fileName === "child_process") {
+          const lineNumber = source.slice(0, pos).split(/\r?\n/).length;
+          violations.push(`${relativePath}:${lineNumber}: ${fileName}`);
+        }
+      }
+    }
+  }
+  expect(violations).toEqual([]);
+});
+
 it("keeps top-level resources/ workspace decoupled from domains, adapters, and gateway, and platform decoupled from resources/", () => {
   const resourceFiles = sourceFiles(path.join(repoRoot, "resources", "src"));
   expect(resourceFiles.length).toBeGreaterThan(0);

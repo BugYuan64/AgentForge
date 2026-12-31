@@ -1,7 +1,15 @@
+import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { ImageHandoffMetadataSchema } from "../../../../../platform/contracts/handoff.js";
-import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
+import {
+  HandoffAssetKindSchema,
+  HandoffCheckReceiptSchema,
+  ImageHandoffMetadataSchema,
+} from "../../../../../platform/contracts/handoff.js";
+import {
+  DirectorModeSchema,
+  WorkerAllocationSlotSchema,
+} from "../../../../../platform/contracts/index.js";
 import { exportHandoffBundle, importHandoffBundle } from "../../../../../platform/core/handoff.js";
 import { platformShortId } from "../../../../../platform/core/hash.js";
 import { resolveDomainOutputRoot } from "../../../../../platform/core/projectRoots.js";
@@ -9,6 +17,13 @@ import {
   summarizeAsyncRoleJob,
   type WorkerJobStatus,
 } from "../../../../../platform/roles/shared/asyncJobs.js";
+import { findFailingAestheticAxes } from "../../roleProfiles.js";
+import {
+  ExecutorEffortSchema,
+  type ReferenceRole,
+  WorkerRoleSchema,
+} from "../../shared/contracts/index.js";
+import { resolveContainedPath } from "../../shared/paths.js";
 import { importReference } from "../../shared/reference.js";
 import {
   dispatchVideoWorkerBatch,
@@ -20,16 +35,37 @@ import {
 import { runPreflightCheck } from "../../workers/preflight.js";
 import type { MediaHandlerContext, MediaToolOutcome } from "./context.js";
 
-const MICROKERNEL_VIDEO_INSTANCES = new Set<VideoWorkerInstanceId>([
+const MICROKERNEL_VIDEO_INSTANCES: readonly VideoWorkerInstanceId[] = [
   "video_world_architect",
   "video_shot_coder",
   "video_template_filler",
-]);
+];
 
-function normalizeVideoWorkerRole(role: string): string {
+const LegacyWorkerTaskSchema = z.object({
+  role: WorkerRoleSchema,
+  brief: z.string(),
+  directorMode: DirectorModeSchema.optional(),
+  taskId: z.string().optional(),
+  shotId: z.string().optional(),
+  executorId: z.string().optional(),
+  fallbackExecutorId: z.string().nullable().optional(),
+  model: z.string().optional(),
+  effort: ExecutorEffortSchema.optional(),
+  skills: z.array(z.string()).optional(),
+  mcps: z.array(z.string()).optional(),
+  attachments: z.array(z.string()).optional(),
+  includeVideoCreatorMcp: z.boolean().optional(),
+  autoApply: z.boolean().optional(),
+  smokePreview: z.boolean().optional(),
+  maxSelfRepairs: z.number().optional(),
+  timeoutSec: z.number().optional(),
+  idleTimeoutSec: z.number().optional(),
+});
+
+function resolveVideoWorkerInstance(role: string): VideoWorkerInstanceId | undefined {
   if (role === "shot_coder") return "video_shot_coder";
   if (role === "template_filler") return "video_template_filler";
-  return role;
+  return MICROKERNEL_VIDEO_INSTANCES.find((instance) => instance === role);
 }
 
 function videoWorkerJobSummary(started: ReturnType<typeof startVideoWorkerBatchAsync>) {
@@ -45,6 +81,7 @@ export function createWorkerAndHandoffHandlers(
     repoRoot,
     dataRoot,
     workspace,
+    qcVerifier,
     jobManager,
     getCachedOrchestrator,
     requireOrchestrator,
@@ -75,9 +112,9 @@ export function createWorkerAndHandoffHandlers(
                 args.allowGateOverride === true,
               )
             : undefined;
-        const requestedRole = normalizeVideoWorkerRole(String(args.role ?? "video_shot_coder"));
-        if (MICROKERNEL_VIDEO_INSTANCES.has(requestedRole as VideoWorkerInstanceId)) {
-          const roleInstance = requestedRole as VideoWorkerInstanceId;
+        const requestedRole = String(args.role ?? "video_shot_coder");
+        const roleInstance = resolveVideoWorkerInstance(requestedRole);
+        if (roleInstance) {
           const shotIds = Array.isArray(args.shotIds)
             ? args.shotIds.filter((s): s is string => typeof s === "string")
             : undefined;
@@ -125,11 +162,13 @@ export function createWorkerAndHandoffHandlers(
         const dispatchOpts = {
           projectId,
           triggeredBy: "external_brain" as const,
-          role: requestedRole as any,
+          role: WorkerRoleSchema.parse(requestedRole),
           brief: String(args.taskBrief ?? args.brief ?? ""),
           shotId: typeof args.shotId === "string" ? args.shotId : undefined,
           directorMode:
-            typeof args.directorMode === "string" ? (args.directorMode as any) : undefined,
+            typeof args.directorMode === "string"
+              ? DirectorModeSchema.parse(args.directorMode)
+              : undefined,
           executorId:
             typeof args.executorId === "string"
               ? args.executorId
@@ -141,7 +180,8 @@ export function createWorkerAndHandoffHandlers(
               ? (args.fallbackExecutorId as string | null)
               : undefined,
           model: typeof args.model === "string" ? args.model : undefined,
-          effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+          effort:
+            typeof args.effort === "string" ? ExecutorEffortSchema.parse(args.effort) : undefined,
           skills: Array.isArray(args.skills) ? (args.skills as string[]) : undefined,
           mcps: Array.isArray(args.mcps) ? (args.mcps as string[]) : undefined,
           attachments: Array.isArray(args.attachments) ? (args.attachments as string[]) : undefined,
@@ -178,26 +218,23 @@ export function createWorkerAndHandoffHandlers(
                 args.allowGateOverride === true,
               )
             : undefined;
-        const tasks = Array.isArray(args.tasks) ? (args.tasks as any[]) : [];
+        const tasks = Array.isArray(args.tasks)
+          ? z.array(z.record(z.string(), z.unknown())).parse(args.tasks)
+          : [];
         const allocationSet = Array.isArray(args.allocationSet)
           ? z.array(WorkerAllocationSlotSchema).parse(args.allocationSet)
           : undefined;
-        if (
-          tasks.length > 0 &&
-          tasks.every(
-            (t) =>
-              typeof t?.role === "string" &&
-              MICROKERNEL_VIDEO_INSTANCES.has(
-                normalizeVideoWorkerRole(t.role) as VideoWorkerInstanceId,
-              ),
-          )
-        ) {
+        const instanceTasks = tasks.map((task) => {
+          const roleInstance =
+            typeof task.role === "string" ? resolveVideoWorkerInstance(task.role) : undefined;
+          return roleInstance ? { task, roleInstance } : undefined;
+        });
+        if (instanceTasks.length > 0 && instanceTasks.every((entry) => entry !== undefined)) {
           const groupedTasks = new Map<
             VideoWorkerInstanceId,
             z.input<typeof VideoWorkerTaskInputSchema>[]
           >();
-          for (const [idx, t] of tasks.entries()) {
-            const roleInstance = normalizeVideoWorkerRole(t.role) as VideoWorkerInstanceId;
+          for (const [idx, { task: t, roleInstance }] of instanceTasks.entries()) {
             let group = groupedTasks.get(roleInstance);
             if (!group) {
               group = [];
@@ -292,7 +329,7 @@ export function createWorkerAndHandoffHandlers(
         const batchOpts = {
           projectId,
           triggeredBy: "external_brain" as const,
-          tasks,
+          tasks: z.array(LegacyWorkerTaskSchema).parse(tasks),
           allocationSet,
           maxConcurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : undefined,
           dryRun: args.dryRun === true,
@@ -359,18 +396,64 @@ export function createWorkerAndHandoffHandlers(
       }
       if (action === "export_handoff") {
         const sourcePath = path.resolve(String(args.sourcePath ?? ""));
+        const kind = HandoffAssetKindSchema.parse(args.kind ?? "video");
         const handoffProjectId =
           typeof args.projectId === "string" && args.projectId.trim() ? args.projectId.trim() : "";
+        const registeredProjectDir =
+          handoffProjectId && workspace.projectExists(handoffProjectId)
+            ? workspace.getProjectPaths(handoffProjectId).projectDir
+            : undefined;
+        const checks =
+          args.checks === undefined
+            ? []
+            : z.array(HandoffCheckReceiptSchema).max(32).parse(args.checks);
+        if (args.checks === undefined && registeredProjectDir) {
+          const latestQcPath = resolveContainedPath(registeredProjectDir, "qc/latest.json");
+          if (fs.statSync(latestQcPath, { throwIfNoEntry: false })?.isFile()) {
+            const { report, effectiveState, staleReason } = qcVerifier.showQc(handoffProjectId);
+            checks.push({
+              checkerId: "video.verify_qc",
+              verdict:
+                effectiveState === "stale"
+                  ? "unavailable"
+                  : effectiveState === "passed"
+                    ? "passed"
+                    : "failed",
+              summary: (staleReason ?? `Machine QC ${effectiveState}.`).slice(0, 600),
+              checkedAt: report.createdAt,
+              metrics: { qcId: report.qcId, videoSha256: report.videoSha256 },
+            });
+          }
+          const [latestReview] = workspace.listVisualReviews(handoffProjectId);
+          if (latestReview) {
+            const reviewScope = latestReview.reviewScope ?? "final";
+            const scores = latestReview.aestheticScorecard;
+            const passed =
+              latestReview.verdict === "approve" &&
+              !latestReview.issues.some((issue) => issue.severity === "blocking") &&
+              (reviewScope !== "final" || typeof scores?.narrativeArc === "number") &&
+              findFailingAestheticAxes(scores).length === 0;
+            checks.push({
+              checkerId: "video.visual_review",
+              verdict:
+                latestReview.verdict === "needs_brain_visual_review"
+                  ? "unavailable"
+                  : passed
+                    ? "passed"
+                    : "failed",
+              summary: latestReview.summary.slice(0, 600),
+              checkedAt: latestReview.completedAt ?? latestReview.createdAt,
+              metrics: { reviewId: latestReview.reviewId, reviewScope },
+            });
+          }
+        }
         const outDir = resolveDomainOutputRoot({
           dataRoot,
           repoRoot,
           toolName: "worker_and_handoff(export_handoff)",
           projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
           outputDir: typeof args.outputDir === "string" ? args.outputDir : undefined,
-          registeredProjectDir:
-            handoffProjectId && workspace.projectExists(handoffProjectId)
-              ? workspace.getProjectPaths(handoffProjectId).projectDir
-              : undefined,
+          registeredProjectDir,
           subDir: "handoffs",
         }).rootDir;
         return {
@@ -382,7 +465,8 @@ export function createWorkerAndHandoffHandlers(
               domain: "video",
               projectId: handoffProjectId || "media-default",
             },
-            assets: [{ sourcePath, kind: (args.kind as any) ?? "video" }],
+            assets: [{ sourcePath, kind }],
+            checks,
           }),
         };
       }
@@ -416,7 +500,7 @@ export function createWorkerAndHandoffHandlers(
               ? imported.assets.flatMap(({ entry, absolutePath }, idx) => {
                   if (entry.kind !== "image") return [];
                   const imageMeta = imageMetadataByAsset[idx];
-                  const roleMap: Record<string, string> = {
+                  const roleMap: Record<string, ReferenceRole> = {
                     character_sheet: "identity_truth",
                     style_anchor: "style_anchor",
                     hero_keyframe: "tension_keyframe",
@@ -438,7 +522,7 @@ export function createWorkerAndHandoffHandlers(
                       sourcePath: absolutePath,
                       scope: typeof args.shotId === "string" ? "shot" : "project",
                       shotId: typeof args.shotId === "string" ? args.shotId : undefined,
-                      role: refRole as any,
+                      role: refRole,
                       notes: noteParts.join(" · "),
                       providerId: imageMeta?.providerId,
                     }),

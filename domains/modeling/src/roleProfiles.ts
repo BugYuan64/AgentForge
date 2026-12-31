@@ -33,6 +33,10 @@ const MODELING_SKILL_SEARCH_ROOTS = [
 ] as const;
 const MODELING_SCORECARD_AXES = PlatformModelingScorecardSchema.keyof().options;
 
+function requestsModelingApproval(body: Record<string, unknown>): boolean {
+  return /^approve(?:d)?$/i.test(nonEmptyString(body.verdict) ?? "");
+}
+
 function normalizeModelingScorecard(raw: unknown): Record<string, number> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 
@@ -560,6 +564,14 @@ export function evaluateModelingApprovalPolicy(
   }
 
   // Rule 2: 6-axis floor (< 6 forces revise).
+  if (nextVerdict === "approve" && !nextScorecard) {
+    pushBlocking(
+      "style_fidelity",
+      report.projectId,
+      "Missing required 6-axis modelingScorecard for approval.",
+      "Provide all 6 numeric axes (0..10) in modelingScorecard.",
+    );
+  }
   const failingAxes = [
     ...Object.entries(nextScorecard ?? {}),
     ...Object.entries(report.aestheticScorecard ?? {}),
@@ -610,6 +622,7 @@ export const modelingReviewProfile: DomainReviewProfile = {
     'Never return verdict "approve" if any axis is below 6, environmentStaging fails, any open finding is unresolved, or any blocking defect exists.',
   ],
   normalizeRawOutput(body) {
+    if (requestsModelingApproval(body)) return body;
     const normalizedModelingScorecard = normalizeModelingScorecard(body.modelingScorecard);
     return {
       ...body,
@@ -664,16 +677,20 @@ export const modelingReviewProfile: DomainReviewProfile = {
     });
   },
   validateReport({ report, rawBody }) {
+    const hasScorecard = Object.hasOwn(rawBody, "modelingScorecard");
+    // The approval policy can change the verdict before this validator receives the report.
+    const requestedApproval = report.verdict === "approve" || requestsModelingApproval(rawBody);
     if (
-      Object.hasOwn(rawBody, "modelingScorecard") &&
-      !PlatformModelingScorecardSchema.safeParse(rawBody.modelingScorecard).success
+      (requestedApproval || hasScorecard) &&
+      (!hasScorecard ||
+        !PlatformModelingScorecardSchema.safeParse(rawBody.modelingScorecard).success)
     ) {
       return {
         ok: false,
         blockingIssues: [
           `modelingScorecard must include all 6 numeric axes (0..10): ${MODELING_SCORECARD_AXES.join(", ")}`,
         ],
-        repairPromptHint: "Provide all 6 numeric axes in modelingScorecard.",
+        repairPromptHint: "Provide all 6 numeric axes (0..10) in modelingScorecard.",
       };
     }
     return { ok: true, artifact: report, blockingIssues: [] };

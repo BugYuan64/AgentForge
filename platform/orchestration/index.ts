@@ -67,6 +67,7 @@ export function createPlatformRuntime(options: {
   validateGateSelection?: GateSelectionValidator;
   ownerId?: string;
   daemonScriptPath?: string;
+  pluginsConfigPath?: string;
 }): PlatformRuntime {
   const repoRoot = path.resolve(options.repoRoot);
   const dataRoot = path.resolve(options.dataRoot);
@@ -108,6 +109,7 @@ export function createPlatformRuntime(options: {
         options.workerExecutor ??
         createCliWorkerExecutor({ store, resolveCommand: options.resolveWorkerCommand }),
       daemonScriptPath: options.daemonScriptPath,
+      pluginsConfigPath: options.pluginsConfigPath,
       ownerId: options.ownerId,
     });
     let closePromise: Promise<void> | undefined;

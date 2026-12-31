@@ -4,6 +4,7 @@ import {
   type ResourceCardCatalogRegistry,
 } from "../../platform/resources/resourceCard.js";
 import { MUSE_IMAGE_2_PROFILES, SUNBURST_26_PROFILES } from "./imageProviders/resolution.js";
+import { COMFYUI_DRAFT_FINAL_PROFILES } from "./plugins/comfyuiHttpAdapter.js";
 
 const museImageCapabilities = {
   defaultModel: "muse/muse-image-2.0",
@@ -271,6 +272,37 @@ export const BUILTIN_RESOURCE_CARDS: readonly ResourceCardCatalogEntry[] = [
     },
   },
   {
+    id: "comfyui-http",
+    category: "image_provider",
+    domain: "shared",
+    summary: "Run ComfyUI image and video workflows over HTTP through a compute session.",
+    whenToUse: "Use the draft profile for quick iterations and the final profile for delivery.",
+    caveats: [
+      "Disabled by default. Workflows require the expected nodes and models on the endpoint.",
+    ],
+    setupHint:
+      "Configure an HTTP service endpoint and bind the read-only models mount slot for the selected compute backend.",
+    linkedSkills: [
+      { skillId: "image-generation-pipeline" },
+      { skillId: "diffusion-video-pipeline" },
+    ],
+    quickCapabilities: { transport: "http_api", mountSlot: "models" },
+    capabilities: { computeMode: "http_service", profiles: COMFYUI_DRAFT_FINAL_PROFILES },
+  },
+  {
+    id: "local",
+    category: "compute_backend",
+    domain: "shared",
+    summary: "Use the local host for processes, HTTP services, and batch jobs.",
+    whenToUse: "Use installed tools and services with local directory mounts.",
+    setupHint: "Start the required HTTP service separately and configure its endpoint when needed.",
+    quickCapabilities: { localHost: true },
+    capabilities: {
+      modes: ["local_process", "http_service", "batch_job"],
+      mountKinds: ["local_dir"],
+    },
+  },
+  {
     id: "colab-gpu-t4",
     category: "compute_backend",
     domain: "shared",
@@ -292,6 +324,22 @@ export const BUILTIN_RESOURCE_CARDS: readonly ResourceCardCatalogEntry[] = [
     },
   },
   {
+    id: "colab-gpu-l4",
+    category: "compute_backend",
+    domain: "shared",
+    summary:
+      "Run Cycles OptiX renders on a remote NVIDIA L4 with 24 GB of VRAM and Ada architecture.",
+    whenToUse: "Choose the L4 for price-to-performance on Cycles scenes that fit in 24 GB of VRAM.",
+    caveats: [
+      "Disabled by default. Requires Google OAuth/ADC credentials and uses Colab Compute Units.",
+    ],
+    setupHint:
+      "Set COLAB_ACCESS_TOKEN and optionally COLAB_API_BASE_URL in .env, then enable with Option B approval.",
+    linkedSkills: [{ skillId: "3d-blender-modeling" }],
+    quickCapabilities: { remoteGpu: true, gpuType: "L4", vramGb: 24 },
+    capabilities: { transport: "http_api", cyclesOptix: true, blenderRender: true },
+  },
+  {
     id: "colab-gpu-a100",
     category: "compute_backend",
     domain: "shared",
@@ -311,6 +359,28 @@ export const BUILTIN_RESOURCE_CARDS: readonly ResourceCardCatalogEntry[] = [
       cyclesOptix: true,
       blenderRender: true,
       videoJobs: true,
+      aiInference: true,
+    },
+  },
+  {
+    id: "colab-gpu-g4",
+    category: "compute_backend",
+    domain: "shared",
+    summary:
+      "Run Cycles OptiX renders on a remote NVIDIA RTX PRO 6000 Blackwell with 96 GB of VRAM.",
+    whenToUse:
+      "Choose the G4 flagship tier for large Cycles scenes and memory-intensive AI inference.",
+    caveats: [
+      "Disabled by default. Requires Google OAuth/ADC credentials and uses Colab Compute Units.",
+    ],
+    setupHint:
+      "Set COLAB_ACCESS_TOKEN and optionally COLAB_API_BASE_URL in .env, then enable with Option B approval.",
+    linkedSkills: [{ skillId: "3d-blender-modeling" }],
+    quickCapabilities: { remoteGpu: true, gpuType: "G4", vramGb: 96 },
+    capabilities: {
+      transport: "http_api",
+      cyclesOptix: true,
+      blenderRender: true,
       aiInference: true,
     },
   },

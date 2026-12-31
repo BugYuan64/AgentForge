@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { PlatformConfigContext } from "../config/runtimeContext.js";
 import {
   type AssetPackPlugin,
   AssetPackPluginSchema,
@@ -19,6 +20,8 @@ import {
   VideoProviderPluginSchema,
 } from "../contracts/pluginRegistry.js";
 import {
+  type ComputeBackendDefinition,
+  ComputeBackendDefinitionSchema,
   RESOURCE_CATEGORY_TAGS,
   type ResourceBinding,
   type ResourcePoolEntry,
@@ -1164,6 +1167,36 @@ function isLegacyExecutorEntry(entry: ResourcePoolEntry): boolean {
   return entry.tags.includes(LEGACY_ROLE_EXECUTOR_TAG);
 }
 
+function isLegacyComputeEntry(entry: ResourcePoolEntry): boolean {
+  return entry.tags.includes(RESOURCE_CATEGORY_TAGS.compute_backend);
+}
+
+function projectComputeBackend(entry: ResourcePoolEntry): ComputeBackendDefinition {
+  const { binding, tags, enabled, name, adapterId, config, notes } = entry;
+  return ComputeBackendDefinitionSchema.parse({
+    binding,
+    tags,
+    enabled,
+    name,
+    adapterId,
+    config,
+    notes,
+    supportedModes: config.supportedModes ?? ["batch_job"],
+    supportedMountKinds: config.supportedMountKinds ?? ["gdrive", "s3_bucket", "hf_cache"],
+  });
+}
+
+export function effectiveComputeMap(
+  doc: UnifiedResourceRegistryFile,
+): Map<string, ComputeBackendDefinition> {
+  return new Map([
+    ...doc.resources
+      .filter(isLegacyComputeEntry)
+      .map((entry) => [entry.id, projectComputeBackend(entry)] as const),
+    ...Object.entries(doc.compute ?? {}),
+  ]);
+}
+
 /**
  * Computes the 9 legacy resource category pools + `executors` directly from the unified
  * `resources[]` pool using authoritative `category:*` tags.
@@ -1186,6 +1219,7 @@ export function projectLegacyResourcePools(
   };
 
   for (const entry of entries) {
+    if (isLegacyComputeEntry(entry)) continue;
     if (isLegacyExecutorEntry(entry)) {
       projection.executors[entry.id] = projectExecutor(entry);
       continue;
@@ -1314,13 +1348,14 @@ export function updateUnifiedResourceRegistryFromProjection(
   const resources = new Map(native.resources.map((entry) => [entry.id, entry]));
   const nextIds = new Set(next.resources.map((entry) => entry.id));
   for (const id of previousById.keys()) {
-    if (!nextIds.has(id)) resources.delete(id);
+    const original = resources.get(id);
+    if (!nextIds.has(id) && original && !isLegacyComputeEntry(original)) resources.delete(id);
   }
   for (const entry of next.resources) {
     const original = resources.get(entry.id);
     const projected = previousById.get(entry.id);
     if (!original || !projected) {
-      resources.set(entry.id, entry);
+      resources.set(entry.id, { ...entry, compute: original?.compute });
       continue;
     }
     if (isDeepStrictEqual(projected, entry)) continue;
@@ -1368,6 +1403,7 @@ export function updateUnifiedResourceRegistryFromProjection(
     ]);
     const updatedEntry = {
       ...applyProjectedChanges(original, projected, entry),
+      compute: original.compute,
       tags: dedupeTags([
         ...original.tags.filter((tag) => !projected.tags.includes(tag) || entry.tags.includes(tag)),
         ...entry.tags.filter((tag) => !projected.tags.includes(tag)),
@@ -1390,31 +1426,136 @@ export function updateUnifiedResourceRegistryFromProjection(
   // Legacy executor entries are lifted to the v5 executor pool on write.
   return UnifiedResourceRegistryFileSchema.parse({
     ...next,
-    resources: [...resources.values()].filter((entry) => !isLegacyExecutorEntry(entry)),
+    executors: isDeepStrictEqual(previous.executors, next.executors)
+      ? native.executors
+      : next.executors,
+    compute: native.compute,
+    resources: [...resources.values()].filter(
+      (entry) =>
+        !isLegacyExecutorEntry(entry) &&
+        !(isLegacyComputeEntry(entry) && Object.hasOwn(native.compute ?? {}, entry.id)),
+    ),
     roles: isDeepStrictEqual(previous.roles, next.roles) ? native.roles : next.roles,
     skills: isDeepStrictEqual(previous.skills, next.skills) ? native.skills : next.skills,
   });
 }
 
-type UnifiedResourceRegistryOverride = Partial<
-  Omit<UnifiedResourceRegistryFile, "resources" | "executors">
-> & {
+export interface UnifiedResourceRegistryOverride {
+  schemaVersion?: 5;
+  mode?: UnifiedResourceRegistryFile["mode"];
   mergeStrategy?: "replace";
   resources?: Array<Record<string, unknown>>;
-  executors?: Record<string, Record<string, unknown>>;
-};
+  resourceOrder?: string[];
+  executors?: Record<string, Record<string, unknown>> | null;
+  compute?: Record<string, Record<string, unknown>> | null;
+  roles?: Record<string, unknown> | null;
+  skills?: UnifiedResourceRegistryFile["skills"] | Record<string, unknown> | null;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export function isUnifiedResourceRegistryOverride(
   value: unknown,
 ): value is UnifiedResourceRegistryOverride {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const { schemaVersion, resources, executors } = value as Record<string, unknown>;
+  if (!isObjectRecord(value)) return false;
+  const { schemaVersion, resources, executors, compute } = value;
   return (
     schemaVersion === 5 ||
     (schemaVersion === undefined &&
-      (Array.isArray(resources) ||
-        (typeof executors === "object" && executors !== null && !Array.isArray(executors))))
+      (Array.isArray(resources) || isObjectRecord(executors) || isObjectRecord(compute)))
   );
+}
+
+type FieldMerge = (base: unknown, override: unknown) => unknown;
+
+function mergeRecordFields(
+  base: unknown,
+  override: unknown,
+  fields: Record<string, FieldMerge> = {},
+): unknown {
+  if (override === undefined) return base;
+  if (!isObjectRecord(base) || !isObjectRecord(override)) return override;
+  const merged = { ...base, ...override };
+  for (const [key, merge] of Object.entries(fields)) {
+    if (Object.hasOwn(override, key)) merged[key] = merge(base[key], override[key]);
+  }
+  return merged;
+}
+
+function mergeBinding(base: unknown, override: unknown, fields?: Record<string, FieldMerge>) {
+  if (
+    isObjectRecord(base) &&
+    isObjectRecord(override) &&
+    override.kind &&
+    base.kind !== override.kind
+  ) {
+    return override;
+  }
+  return mergeRecordFields(base, override, fields);
+}
+
+const mergeResourceFields: FieldMerge = (base, override) =>
+  mergeRecordFields(base, override, {
+    binding: mergeBinding,
+    config: (previous, next) =>
+      mergeRecordFields(previous, next, { image: mergeRecordFields, video: mergeRecordFields }),
+    compute: (previous, next) =>
+      mergeRecordFields(previous, next, {
+        lastUsed: (previousLastUsed, nextLastUsed) =>
+          mergeRecordFields(previousLastUsed, nextLastUsed, { mounts: mergeRecordFields }),
+      }),
+    tags: (previous, next) => (Array.isArray(next) ? next : previous),
+    disabledTags: (previous, next) =>
+      Array.isArray(next) ? (next.length ? next : undefined) : previous,
+  });
+
+const mergeComputeFields: FieldMerge = (base, override) =>
+  mergeRecordFields(base, override, {
+    binding: (previous, next) => mergeBinding(previous, next, { env: mergeRecordFields }),
+    defaultMounts: mergeRecordFields,
+    config: mergeRecordFields,
+  });
+
+const mergeRoleFields: FieldMerge = (base, override) =>
+  mergeRecordFields(base, override, {
+    brain: mergeRecordFields,
+    director: mergeRecordFields,
+    visualReviewer: mergeRecordFields,
+    workers: mergeRecordFields,
+  });
+
+const mergeSkillFields: FieldMerge = (base, override) => {
+  if (!isObjectRecord(override) || Object.hasOwn(override, "entries")) return override;
+  return mergeRecordFields(Array.isArray(base) ? { entries: base } : base, override);
+};
+
+function mergeOverrideEntry(base: unknown, raw: Record<string, unknown>, merge: FieldMerge) {
+  const { $replace, ...fields } = raw;
+  return $replace === true ? fields : merge(base, fields);
+}
+
+function mergeOverrideSection(base: unknown, override: unknown, merge: FieldMerge): unknown {
+  if (override === undefined) return base;
+  if (override === null) return undefined;
+  return isObjectRecord(override) ? mergeOverrideEntry(base, override, merge) : override;
+}
+
+function mergeOverridePool<T>(
+  base: Record<string, T> | undefined,
+  override: Record<string, Record<string, unknown>> | null | undefined,
+  merge: FieldMerge,
+  parse: (value: unknown) => T,
+): Record<string, T> | undefined {
+  if (override === undefined) return base;
+  if (override === null) return undefined;
+  const entries = new Map(Object.entries(base ?? {}));
+  for (const [id, { $remove, ...definition }] of Object.entries(override)) {
+    if ($remove === true) entries.delete(id);
+    else entries.set(id, parse(mergeOverrideEntry(entries.get(id), definition, merge)));
+  }
+  return Object.fromEntries(entries);
 }
 
 export function mergeUnifiedResourceRegistries(
@@ -1424,71 +1565,146 @@ export function mergeUnifiedResourceRegistries(
   if (override.mergeStrategy === "replace") {
     return UnifiedResourceRegistryFileSchema.parse({ ...override, schemaVersion: 5 });
   }
-  const merged = base.resources.map((entry) => ({ ...entry }));
-  const indexById = new Map(merged.map((entry, idx) => [entry.id, idx]));
+  const resources = new Map(base.resources.map((entry) => [entry.id, entry]));
   for (const raw of override.resources ?? []) {
     const id = typeof raw.id === "string" ? raw.id.trim() : "";
     if (!id) continue;
     if (raw.$remove === true) {
-      const idx = indexById.get(id);
-      if (idx !== undefined) {
-        merged.splice(idx, 1);
-        indexById.clear();
-        for (let i = 0; i < merged.length; i++) {
-          indexById.set(merged[i]!.id, i);
-        }
-      }
+      resources.delete(id);
       continue;
     }
-    const existingIdx = indexById.get(id);
-    if (existingIdx !== undefined) {
-      const prev = merged[existingIdx]!;
-      const nextDisabledTags = Array.isArray(raw.disabledTags)
-        ? raw.disabledTags.length > 0
-          ? raw.disabledTags
-          : undefined
-        : prev.disabledTags;
-      merged[existingIdx] = ResourcePoolEntrySchema.parse({
-        ...prev,
-        ...raw,
-        id,
-        tags: Array.isArray(raw.tags) ? raw.tags : prev.tags,
-        disabledTags: nextDisabledTags,
-        binding:
-          raw.binding && typeof raw.binding === "object"
-            ? { ...prev.binding, ...(raw.binding as Record<string, unknown>) }
-            : prev.binding,
-        config:
-          raw.config && typeof raw.config === "object"
-            ? { ...prev.config, ...(raw.config as Record<string, unknown>) }
-            : prev.config,
-      });
-    } else {
-      merged.push(ResourcePoolEntrySchema.parse({ ...raw, id }));
-      indexById.set(id, merged.length - 1);
-    }
+    resources.set(
+      id,
+      ResourcePoolEntrySchema.parse(
+        mergeOverrideEntry(resources.get(id), { ...raw, id }, mergeResourceFields),
+      ),
+    );
   }
-  const executors = new Map(Object.entries(base.executors ?? {}));
-  for (const [id, raw] of Object.entries(override.executors ?? {})) {
-    const { $remove, ...definition } = raw;
-    if ($remove === true) {
-      executors.delete(id);
-    } else {
-      executors.set(
-        id,
-        RegistryExecutorDefinitionSchema.parse({ ...executors.get(id), ...definition }),
-      );
-    }
-  }
+  const order = new Set([...(override.resourceOrder ?? []), ...resources.keys()]);
+  const executors = mergeOverridePool(
+    base.executors,
+    override.executors,
+    mergeRecordFields,
+    RegistryExecutorDefinitionSchema.parse,
+  );
+  const compute = mergeOverridePool(
+    base.compute,
+    override.compute,
+    mergeComputeFields,
+    ComputeBackendDefinitionSchema.parse,
+  );
+  const roles = mergeOverrideSection(base.roles, override.roles, mergeRoleFields);
+  const skills = mergeOverrideSection(base.skills, override.skills, mergeSkillFields);
 
   return UnifiedResourceRegistryFileSchema.parse({
     schemaVersion: 5,
     mode: override.mode ?? base.mode,
-    ...(base.executors || override.executors ? { executors: Object.fromEntries(executors) } : {}),
-    resources: merged,
-    roles: override.roles ? { ...base.roles, ...override.roles } : base.roles,
-    skills: override.skills ?? base.skills,
+    ...(executors !== undefined ? { executors } : {}),
+    ...(compute !== undefined ? { compute } : {}),
+    resources: [...order].flatMap((id) => resources.get(id) ?? []),
+    ...(roles !== undefined ? { roles } : {}),
+    ...(skills !== undefined ? { skills } : {}),
   });
+}
+
+function diffOverrideEntry(
+  base: object | undefined,
+  next: object,
+  merge: FieldMerge,
+): Record<string, unknown> | undefined {
+  if (isDeepStrictEqual(base, next)) return undefined;
+  const fields = Object.fromEntries(Object.entries(next));
+  if (!base) return fields;
+  const previous = Object.fromEntries(Object.entries(base));
+  const patch = Object.fromEntries(
+    Object.entries(fields).filter(([key, value]) => !isDeepStrictEqual(previous[key], value)),
+  );
+  // A full entry replacement is necessary when merging would restore a removed field.
+  return isDeepStrictEqual(merge(base, patch), next) ? patch : { ...fields, $replace: true };
+}
+
+function diffOverridePool<T extends object>(
+  base: Record<string, T> | undefined,
+  next: Record<string, T> | undefined,
+  merge: FieldMerge,
+): Record<string, Record<string, unknown>> | null | undefined {
+  if (!next) return base ? null : undefined;
+  const changes = new Map<string, Record<string, unknown>>();
+  for (const [id, entry] of Object.entries(next)) {
+    const patch = diffOverrideEntry(
+      base && Object.hasOwn(base, id) ? base[id] : undefined,
+      entry,
+      merge,
+    );
+    if (patch) changes.set(id, patch);
+  }
+  for (const id of Object.keys(base ?? {})) {
+    if (!Object.hasOwn(next, id)) changes.set(id, { $remove: true });
+  }
+  return !base || changes.size ? Object.fromEntries(changes) : undefined;
+}
+
+/** Writes only the differences from the base while retaining deletion and ordering semantics. */
+export function computeSparseUnifiedOverride(
+  base: UnifiedResourceRegistryFile,
+  next: UnifiedResourceRegistryFile,
+): UnifiedResourceRegistryOverride {
+  const override: UnifiedResourceRegistryOverride = { schemaVersion: 5 };
+  if (base.mode !== next.mode) override.mode = next.mode;
+  const executors = diffOverridePool(base.executors, next.executors, mergeRecordFields);
+  if (executors !== undefined) override.executors = executors;
+  const compute = diffOverridePool(base.compute, next.compute, mergeComputeFields);
+  if (compute !== undefined) override.compute = compute;
+  const roles = next.roles
+    ? diffOverrideEntry(base.roles, next.roles, mergeRoleFields)
+    : base.roles && null;
+  if (roles !== undefined) override.roles = roles;
+  if (!isDeepStrictEqual(base.skills, next.skills)) {
+    override.skills = isObjectRecord(next.skills)
+      ? diffOverrideEntry(
+          isObjectRecord(base.skills) || Array.isArray(base.skills) ? base.skills : undefined,
+          next.skills,
+          mergeSkillFields,
+        )
+      : (next.skills ?? null);
+  }
+
+  const baseById = new Map(base.resources.map((entry) => [entry.id, entry]));
+  const nextIds = next.resources.map(({ id }) => id);
+  const nextIdSet = new Set(nextIds);
+  const resources: Array<Record<string, unknown>> = [];
+  for (const entry of next.resources) {
+    const patch = diffOverrideEntry(baseById.get(entry.id), entry, mergeResourceFields);
+    if (patch) resources.push({ ...patch, id: entry.id });
+  }
+  for (const id of baseById.keys()) {
+    if (!nextIdSet.has(id)) resources.push({ id, $remove: true });
+  }
+  if (resources.length) override.resources = resources;
+  const mergedOrder = [
+    ...[...baseById.keys()].filter((id) => nextIdSet.has(id)),
+    ...nextIds.filter((id) => !baseById.has(id)),
+  ];
+  if (!isDeepStrictEqual(mergedOrder, nextIds)) override.resourceOrder = nextIds;
+  return override;
+}
+
+export function hydrateConfiguredComputeFromUnified(
+  unified: UnifiedResourceRegistryFile,
+  context: PlatformConfigContext,
+): void {
+  context.setConfiguredCompute(
+    Array.from(
+      effectiveComputeMap(unified),
+      ([id, { enabled, adapterId, supportedModes, supportedMountKinds }]) => ({
+        id,
+        enabled,
+        adapterId,
+        supportedModes,
+        supportedMountKinds,
+      }),
+    ),
+  );
 }
 
 function categoryNameOfEntry(entry: ResourcePoolEntry, registry: ResourcePluginRegistry): string {
@@ -1557,8 +1773,10 @@ export function detectUnifiedResourceEnableChanges(
   next: UnifiedResourceRegistryFile,
   registry: ResourcePluginRegistry = defaultResourcePluginRegistry,
 ): PendingEnableApproval[] {
-  const prevResources = previous.resources.filter((entry) => !isLegacyExecutorEntry(entry));
-  const nextResources = next.resources.filter((entry) => !isLegacyExecutorEntry(entry));
+  const isRegularResource = (entry: ResourcePoolEntry) =>
+    !isLegacyExecutorEntry(entry) && !isLegacyComputeEntry(entry);
+  const prevResources = previous.resources.filter(isRegularResource);
+  const nextResources = next.resources.filter(isRegularResource);
   const prevResourceMap = new Map(prevResources.map((entry) => [entry.id, entry]));
   const nextResourceMap = new Map(nextResources.map((entry) => [entry.id, entry]));
   const tagChanges: PendingEnableApproval[] = [];
@@ -1593,6 +1811,11 @@ export function detectUnifiedResourceEnableChanges(
       effectiveExecutorsMap(previous),
       effectiveExecutorsMap(next),
       () => "executors",
+    ),
+    ...detectPoolEnableChanges(
+      effectiveComputeMap(previous),
+      effectiveComputeMap(next),
+      () => "compute",
     ),
   ];
 

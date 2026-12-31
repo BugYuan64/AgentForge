@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import { buildAgyStdinPayload } from "../executors/builtin/agyCli.js";
 import {
+  agyModelHasEmbeddedEffort,
   buildAgyIsolationSettings,
   buildClaudeIsolationBundle,
   buildCodexProfileExecArgs,
@@ -177,12 +179,16 @@ export function buildDefaultCliWorkerCommand(
     }
     case "agy":
     case "agy-cli": {
-      const agy = buildAgyIsolationSettings({ model, effort });
+      const sandbox = "workspace-write";
+      const agy = buildAgyIsolationSettings(
+        { model, effort, sandbox },
+        { modelHasEmbeddedEffort: agyModelHasEmbeddedEffort(model) },
+      );
       const contract = fs.existsSync(bundle.contractPath)
         ? fs.readFileSync(bundle.contractPath, "utf8")
         : `Complete task ${unit.task.id}: ${unit.task.objective}`;
       const content = [
-        "Use only the task contract below. MCP and command tools are disabled for this read-only worker.",
+        "Follow the task contract below. Use file tools within this isolated workspace to stage outputs. MCP and command tools are disabled.",
         `Respond with a single JSON object matching WorkerSubmissionSchema: {"attemptId":${JSON.stringify(unit.attempt.attemptId)},"taskId":${JSON.stringify(unit.task.id)},"summary":"...","outputs":[],"patches":[],"selfChecks":[]}.`,
         "",
         contract,
@@ -193,7 +199,7 @@ export function buildDefaultCliWorkerCommand(
         env: { VIDEOCREATOR_AGY_CHILD: "1" },
         executorKind: "agy_cli",
         allowedMcpIds: [],
-        stdinPayload: `${JSON.stringify({ event: "user", message: { content } })}\n`,
+        stdinPayload: buildAgyStdinPayload(content, undefined, sandbox, bundle.workDir),
         args: agy.args,
       };
     }

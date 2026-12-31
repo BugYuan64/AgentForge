@@ -20,6 +20,24 @@ export const WorkerJobStatusSchema = z.enum([
 ]);
 export type WorkerJobStatus = z.infer<typeof WorkerJobStatusSchema>;
 
+export const DEFAULT_ROLE_JOB_WAIT_TIMEOUT_MS = 25_000;
+export const MAX_ROLE_JOB_WAIT_MS = 1_800_000;
+
+export function clampRoleJobWaitTimeout(
+  requestedMs?: number,
+  defaultMs = DEFAULT_ROLE_JOB_WAIT_TIMEOUT_MS,
+  maxMs = MAX_ROLE_JOB_WAIT_MS,
+): { effectiveTimeoutMs: number; timeoutClamped: boolean; maxTimeoutMs: number } {
+  const raw =
+    typeof requestedMs === "number" && Number.isFinite(requestedMs) ? requestedMs : defaultMs;
+  const effectiveTimeoutMs = Math.max(0, Math.min(raw, maxMs));
+  return {
+    effectiveTimeoutMs,
+    timeoutClamped: raw > maxMs,
+    maxTimeoutMs: maxMs,
+  };
+}
+
 const jobIdSchema = z.string().regex(/^[\w-][\w.-]*$/);
 const jobPidSchema = z.number().int().positive().max(0x7fffffff);
 const WORKER_JOB_LEASE_KIND = "worker_job";

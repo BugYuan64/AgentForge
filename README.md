@@ -12,19 +12,19 @@
 2. **统一四角色闭环微内核 + 三要素动态特化（核心架构支柱）**
    - 平台四大角色（External Brain、`Director`、`Visual Reviewer`、`Worker`）经 `platform/roles/` 暴露强类型端口（`BrainGatePort`、`DirectorRolePort`、`VisualReviewerRolePort`、`WorkerPoolRolePort`）。
    - `Director`、`Visual Reviewer`、`Worker` 全部统一运行在零领域依赖的单一闭环内核 [roleKernel.ts](platform/roles/shared/roleKernel.ts)（`executePlatformRoleTask<TTask, TArtifact>`，`1 + maxRepairAttempts` 有界自修循环）与唯一隔离装配器 [bundleAssembler.ts](platform/roles/shared/bundleAssembler.ts) 之上，彻底移除全局静态 `roles.workers.slots` 耦合。
-   - 各域通过**薄适配器 + ① Skill 软约束（`<baseRole>:<instance>` 路由）+ ② 只读 Context 视野载荷 + ③ 产物契约与硬校验器**动态特化 **5 个 Director 实例、9 个 Worker 实例与 7 个 Visual Reviewer 实例**：
+   - 各域通过**薄适配器 + ① Skill 软约束（`<baseRole>:<instance>` 路由）+ ② 只读 Context 视野载荷 + ③ 产物契约与硬校验器**动态特化 **5 个 Director 实例、10 个 Worker 实例与 7 个 Visual Reviewer 实例**：
      - **Video**：`video_story_ideator` / `video_storyboard_architect` → `video_world_architect`（并发 1，写共享世界引擎 `shots/_shared/<world>.tsx`）→ `video_shot_coder`（并行写镜，硬拦截 0% 2.5D + 程序化工艺密度 + `tsc`） / `video_template_filler` → `video_story_critic` / `video_diffusion_critic` / `video_clip_critic` / `video_keyframe_critic`（**7 轴 `aestheticScorecard`**，含 `narrativeArc`）。
      - **Image**：`image_art_director` → `image_template_coder`（自包含 HTML/CSS/SVG 零外网校验）→ `image_critic`（**5 轴 `imageScorecard`**）。
      - **Modeling**：`modeling_lead` → `blender_scene_coder`（Blender 5.3 AST + 冒烟图有界自修） / `modeling_sculta_coder`（`sculta_session(action="author_batch")`） / `modeling_html_showcase_coder`（离线 WebGL2 HTML 展示）→ `modeling_lookdev_critic`（**6 轴 `modelingScorecard`**）。
-     - **Game**：`game_designer` → `game_script_coder`（`game-gdscript-logic`） / `game_scene_coder`（`game-scene-shader`）→ `game_playability_critic`（**5 轴 `gameScorecard`**，无头与图形会话严格分离）。
+     - **Game**：`game_designer` → `game_world_architect`（并发 1，搭建 `project.godot`、InputMap、物理与音频总线、autoload）→ `game_script_coder`（`game-gdscript-logic`） / `game_scene_coder`（`game-scene-shader`）→ `game_playability_critic`（**5 轴 `gameScorecard`**，无头与图形会话严格分离）。
    - 四域评分卡拒绝 `null`/`""`/`false` 静默转 0，统一实行 `< 6/10` 硬底线阻断（任意一轴低于 6 分自动将 `approve` 降级为 `revise` 并标记 `deliveryGateStatus: "visual_review_failed"`），与统一交付门禁状态机（`delivery_approved` / `approved_with_role_bypass_warning` [四域已统一 emit] / `visual_review_failed` / `pending_visual_review` / `tech_qc_failed`；`stale` 为 Video `deliveryGateStatus` 枚举值，Modeling/Game 以 `effectiveState: "stale"` 表达）全部写入交付报告。
-3. **统一单源资源池（v5）+ Option B 审批锁 + 65 个三层内置技能 + 45 个工作流节点**
-   - `resources/` 工作区维护规范注册表 `resources/registry/agentforge.resources.json`（`schemaVersion: 5`）。本机配置使用 Git 忽略的 `resources/registry/agentforge.resources.local.json`。注册表定义 **4 个顶层池**：`executors`（**单层 Layer-1 执行器池**，5 个认知算力插件）、`resources[]`（**Layer-2 资源池**，**36 项资源 / 10 大类别**，含 2A 工具驱动、2B 能力提供者、双类别统一资源 `google-flow` 与 `colab-gpu-*` 远程算力后端）、`roles` 与 `skills`。各域通过 `resourceSubscription.ts` 声明式订阅 Layer-2 资源（支持单条资源挂载双 `category:*` 标签并在 `imageProviders` / `videoProviders` 独立投影）。`sculta-mcp` 设置 `config.probeArgs: ["--version"]`。
-   - **三层内置技能池（v5 注册表已索引 65/65）**：角色定位与平台指南层（`host/skills/` 7 个，其中 `videocreator-platform` 与 `brain-worker-orchestration` 逐字节镜像于 `.agents/skills/` 供宿主自动发现）、风格中立域级编排与工种层（`domains/{image,video,modeling,game}/skills/domain/` **41** 个，默认严格风格中立 `styleMode: "neutral_prompt_driven"`）、以及零代码可扩展的按需风格层（`domains/{image,video,modeling,game}/skills/styles/` **17** 个，`loadPolicy: on_demand`）。
-   - **Layer-1 角色执行器 + Layer-2A 15 个工具驱动 + Layer-2B 五大能力提供者 + 45 工作流节点 / 15 套 DAG 模板**：内建 5 个标准执行器插件（`codex-cli`、`claude-cli`、`agy-cli`、`builtin-api`、`deterministic-local`），以 `lastUsed`（及 Worker 并发 `allocationSet`）驱动模型与思考强度切换；15 个已适配工具驱动（含 `matte-cutout`）全部受 `enabled: boolean` + Option B 审批锁与 `registry-audit.jsonl` 审计保护；控制面提供 9 阶段 45 个工作流节点与 15 套 DAG 模板，支持 `direct_generate` / `guided_debug` 双创作模式。
+3. **统一单源资源池（v5）+ Option B 审批锁 + 86 个三层内置技能 + 47 个工作流节点**
+   - `resources/` 工作区维护规范注册表 `resources/registry/agentforge.resources.json`（`schemaVersion: 5`）。本机配置使用 Git 忽略的 `resources/registry/agentforge.resources.local.json`。注册表定义 **5 个顶层池**：`executors`（5 个 Layer-1 角色执行器）、`compute`（默认启用 `local`，默认禁用 `colab-gpu-t4`、`colab-gpu-l4`、`colab-gpu-a100`、`colab-gpu-g4`）、`resources[]`（**35 项 Layer-2 资源 / 9 类**，含同时服务图像与视频的 `google-flow` 和 `comfyui-http`）、`roles`（4 个角色）与 `skills`。各域通过 `resourceSubscription.ts` 声明式订阅 Layer-2 资源（支持单条资源挂载双 `category:*` 标签并在 `imageProviders` / `videoProviders` 独立投影）。`sculta-mcp` 设置 `config.probeArgs: ["--version"]`。
+   - **三层内置技能池（v5 注册表已索引 86/86）**：角色定位与平台指南层（`host/skills/` 7 个，其中 `videocreator-platform` 与 `brain-worker-orchestration` 逐字节镜像于 `.agents/skills/` 供宿主自动发现）、风格中立域级编排与工种层（`domains/{image,video,modeling,game}/skills/domain/` **44** 个，默认严格风格中立 `styleMode: "neutral_prompt_driven"`）、以及零代码可扩展的按需风格层（`domains/{image,video,modeling,game}/skills/styles/` **35** 个，`loadPolicy: on_demand`）。
+   - **Layer-1 角色执行器 + Layer-2A 17 个工具驱动 + Layer-2B 五大能力提供者 + 47 工作流节点 / 16 套 DAG 模板**：内建 5 个标准执行器插件（`codex-cli`、`claude-cli`、`agy-cli`、`builtin-api`、`deterministic-local`），以 `lastUsed`（及 Worker 并发 `allocationSet`）驱动模型与思考强度切换；17 个工具驱动涵盖 15 个本地及域内驱动（含 `matte-cutout`）和 2 个 HTTP 驱动（`google-flow-http`、`colab-http-compute`），其对应配置受 Option B 审批锁与 `registry-audit.jsonl` 审计保护；控制面提供 9 阶段 47 个工作流节点与 16 套 DAG 模板（含 `dag-image-to-game-2d-slice`），支持 `direct_generate` / `guided_debug` 双创作模式。
 4. **纯代码 Procedural Theater 3.0（0% 2.5D 容忍）与双轨视频/图像/3D/游戏闭环**
    - **代码视频（`code_motion`，默认轨）**：彻底物理删除旧 2.5D 静图幻灯片路径（`hybrid_plate`、`plate_animated`、`ken_burns_drift`、`LayeredParallaxScene`、`ParallaxStage` 及 Video 域重复的 `extract_parallax_layers`），全面采用 `storyBlueprint` + `worldEngineSpec` + 共享程序化世界模块 `shots/_shared/<world>.tsx` + Procedural Theater 3.0 原语（`LayeredDepthCanvas`、`ProceduralCamera2D`、`MorphPath2D`、`createProceduralTexturePattern`、`sampleGlyphParticles`、`drawParticleGlyphs`、`drawProceduralTransitionMask`、`GenerativeWorldShader`、`Procedural3DStage` 等），在 Worker 校验器与机器 QC（`code_animation_vitality` + `procedural_craft_density`）双重 0% 阻断。
-   - **扩散视频（`diffusion_cinema`）**：锁定 `VisualBibleLock` → 启用图像提供者生成/导入首尾帧锚点 → 480p 草稿 → `verify_clip` → `approve_draft` → 1080p 终片晋级（`<projectDir>/diffusion/jobs.json` 跨进程原子台账）。
+   - **扩散视频（`diffusion_cinema`）**：锁定 `VisualBibleLock` → 启用图像提供者生成/导入首尾帧锚点 → 按提供者配置生成草稿 → `verify_clip` → `approve_draft` → 按提供者能力生成终片（`<projectDir>/diffusion/jobs.json` 跨进程原子台账）。
    - **独立图像工作室（`domains/image/`）**：独立承接生图作业台账与幂等缓存、HTML/模板精排、非破坏性编辑（保留独立的 `extract_parallax_layers`、抠图、裁剪、拼图、对比）、多页系列管理、机器 QC、5 轴视觉审片与 `agentforge.handoff.v1` 交接。
    - **3D 建模与 Godot 4 游戏闭环**：Blender 5.3 写渲分离并行（`gpu_render` 跨进程串行锁）+ 外部进程隔离 GPL `sculta-mcp` + GLB/PBR 校验；Godot 4 非破坏脚手架、GDScript 沙箱补丁、无头与图形验证严格分离、切片验收门禁与版本匹配导出。
 
@@ -112,7 +112,7 @@ npm run test
 
 接入后先调用 `domain_discover`、`domain_skill({ domain: "video", skillId: "videocreator-platform" })` 及对应域的 `*_env(action="registry"|"info")` 即可获取完整工作流路由。视频域的数据根目录可通过 `AGENTFORGE_VIDEO_DATA_ROOT` 指定。本机模型、工具路径与启用项使用 Git 忽略的 `resources/registry/agentforge.resources.local.json`，避免污染仓库默认配置。
 
-### 7 个独立 MCP Server（60 处工具注册（59 个唯一名）/ 18 个 `videocreator://*` 资源）
+### 7 个独立 MCP Server（60 处工具注册（59 个唯一名）/ 19 个 `videocreator://*` 资源）
 
 | MCP Server | 启动方式 | 工具数 | 资源数 | 用途 |
 | --- | --- | ---: | ---: | --- |
@@ -120,7 +120,7 @@ npm run test
 | `agentforge-image` | `npm run mcp:image` | **8** | **3** | 独立图像生图、HTML/模板精排与并行编码、非破坏性编辑（含视差分层/抠图/拼图）、多页系列、机器 QC、5 轴视觉审片与 `handoff.v1`（含 `videocreator://resource-cards`）。 |
 | `agentforge-video` | `npm run mcp:video` | **15** | **5** | 纯代码 Procedural Theater 3.0 视频、扩散视频、音频母带与歌词、非破坏性剪辑、参考图对照、渲染、严格 QC、7 轴视觉审片与视频 Worker（含 `videocreator://resource-cards`）。 |
 | `agentforge-modeling` | `npm run mcp:modeling` | **11** | **3** | 程序化/Blender 5.3/Sculta 建模、PBR 贴图、Blender/Sculta/WebGL2 HTML 并行编码、棚拍/转台、6 轴视觉审片、`modeling_project` 生命周期与 `handoff.v1`（含 `videocreator://resource-cards`）。 |
-| `agentforge-game` | `npm run mcp:game` | **10** | **3** | Godot 4.x 非破坏脚手架、GDScript/场景并行编码与沙箱补丁、多资产导入、无头/图形双轨验证、5 轴视觉审片、切片门禁、导出与报告（含 `videocreator://resource-cards`）。 |
+| `agentforge-game` | `npm run mcp:game` | **10** | **4** | Godot 4.x 非破坏脚手架、GDScript/场景并行编码与沙箱补丁、多资产导入、无头/图形双轨验证、5 轴视觉审片、切片门禁、导出与报告（含 `videocreator://resource-cards` 和 `videocreator://game-presets`）。 |
 | `agentforge-control` | `npm run mcp:control` | **8** | **4** | 跨领域 DAG 编排：`platform_capabilities`、`creation_project`、`plan_manage`、`run_control`、`artifact_manage`、`patch_submit`、`get_server_info`、`preflight_check`（含 `videocreator://resource-cards`）。 |
 | `agentforge-worker` | `platform/mcp/workerCli.ts` | **4** | **0** | 绑定单个 DAG 任务尝试的极窄 Worker MCP（仅任务契约、授权输入、暂存输出与提交）。 |
 
@@ -146,6 +146,6 @@ npm run test
 
 ## 文档索引
 
-- **核心架构规范（中文权威详单）**：7 个 Workspace、统一四角色闭环微内核与三要素动态特化、**5 项单层 L1 执行器 + 36 项 L2 资源池（10 类）**、65 个三层内置技能（v5 注册表已索引 65/65）、60 工具注册 MCP 拓扑、四域闭环实现、统一交付门禁状态机、已完成的架构收尾与技术债与架构扩展指南见 [核心架构与系统实现规范](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
+- **核心架构规范（中文权威详单）**：7 个 Workspace、统一四角色闭环微内核与三要素动态特化、**5 个 L1 执行器、5 个算力后端、35 项 L2 资源（9 类）**、86 个三层内置技能（v5 注册表已索引 86/86）、60 工具注册 MCP 拓扑、四域闭环实现、统一交付门禁状态机、已完成的架构收尾与技术债与架构扩展指南见 [核心架构与系统实现规范](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
 - **Core Platform Architecture (English Spec)**：模块边界、四角色微内核、交付门禁状态机与工程不变量见 [Core Platform Architecture](docs/platform-architecture.md)。
 - **资源入库规范**：外部资源分类、L1/L2 工艺元数据与 6 道自动化门禁见 [资源入库指南](docs/RESOURCE_INGESTION_GUIDE.md)。

@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   PlatformModelingScorecardSchema,
   RoleProvenanceSummarySchema,
+  UnifiedDeliveryGateStatusSchema,
 } from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256Buffer, sha256FileStream } from "../../../../platform/core/hash.js";
 import {
@@ -18,6 +19,7 @@ import {
   MODELING_REVIEW_HISTORY_REL,
   MODELING_ROLE_PROVENANCE_REL,
 } from "./modelingService.js";
+import { showModelingQc } from "./qc.js";
 
 export const ModelingReportArtifactRefSchema = z.object({
   relativePath: z.string().min(1),
@@ -36,15 +38,7 @@ export const ModelingReportPackageSchema = z.object({
       passedFloor: z.boolean(),
     })
     .optional(),
-  deliveryGateStatus: z
-    .enum([
-      "tech_qc_failed",
-      "pending_visual_review",
-      "visual_review_failed",
-      "delivery_approved",
-      "approved_with_role_bypass_warning",
-    ])
-    .optional(),
+  deliveryGateStatus: UnifiedDeliveryGateStatusSchema.optional(),
   roleProvenance: RoleProvenanceSummarySchema.optional(),
   schemaVersion: z.literal(1).default(1),
   reportId: z.string().min(1),
@@ -255,17 +249,15 @@ export function buildModelingReport(options: {
   }
 
   const qcRef = addArtifactIfExists(root, "qc/latest.json", "qc_report", seen, artifacts);
-  let qcState: string | undefined;
+  let liveQc: ReturnType<typeof showModelingQc> | undefined;
   if (qcRef) {
     try {
-      const qc = JSON.parse(fs.readFileSync(path.join(root, qcRef.relativePath), "utf8")) as {
-        state?: string;
-      };
-      qcState = qc.state;
+      liveQc = showModelingQc(root);
     } catch {
-      qcState = undefined;
+      // An unavailable or unreadable QC receipt cannot support delivery approval.
     }
   }
+  const qcState = liveQc?.effectiveState;
 
   const reviewHistoryRef = addArtifactIfExists(
     root,
@@ -318,7 +310,13 @@ export function buildModelingReport(options: {
     entries.length > 0 ? defaultBrainGatePort.summarizeRoleProvenance(entries) : undefined;
 
   let deliveryGateStatus: ModelingReportPackage["deliveryGateStatus"] = "pending_visual_review";
-  if (qcState === "failed") {
+  const notes = options.notes ? [options.notes] : [];
+  if (qcState === "stale") {
+    deliveryGateStatus = "stale";
+    notes.push(
+      ["Stale QC artifacts were detected.", liveQc?.staleReason].filter(Boolean).join(" "),
+    );
+  } else if (qcState === "failed") {
     deliveryGateStatus = "tech_qc_failed";
   } else if (latestReviewVerdict && latestReviewVerdict !== "needs_brain_visual_review") {
     if (
@@ -327,7 +325,11 @@ export function buildModelingReport(options: {
       modelingScorecard?.passedFloor === false
     ) {
       deliveryGateStatus = "visual_review_failed";
-    } else if (qcState === "passed" && latestReviewVerdict === "approve") {
+    } else if (
+      qcState === "passed" &&
+      latestReviewVerdict === "approve" &&
+      modelingScorecard?.passedFloor === true
+    ) {
       deliveryGateStatus = "delivery_approved";
     }
   }
@@ -376,7 +378,7 @@ export function buildModelingReport(options: {
     latestReviewRound: latestRaw?.round ?? latestRaw?.report?.round,
     visualReviewCount: visualReviews.length,
     handoffBundlePaths,
-    notes: options.notes,
+    notes: notes.length ? notes.join(" ") : options.notes,
     artifacts,
   });
 
@@ -503,5 +505,22 @@ export function showModelingReport(
   if (report.artifacts.length === 0) {
     staleArtifacts.push("report.json (empty artifact list)");
   }
-  return { report, integrityOk: staleArtifacts.length === 0, staleArtifacts };
+  try {
+    const qc = showModelingQc(root);
+    if (qc.effectiveState === "stale") {
+      staleArtifacts.push(
+        ["qc/latest.json (stale QC artifacts)", qc.staleReason].filter(Boolean).join(" "),
+      );
+    }
+  } catch {
+    // Report artifact integrity still applies when live QC is unavailable.
+  }
+  if (staleArtifacts.length > 0) {
+    return {
+      report: { ...report, deliveryGateStatus: "stale" },
+      integrityOk: false,
+      staleArtifacts,
+    };
+  }
+  return { report, integrityOk: true, staleArtifacts };
 }

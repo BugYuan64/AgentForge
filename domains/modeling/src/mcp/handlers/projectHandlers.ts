@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defaultBrainGatePort } from "../../../../../platform/roles/index.js";
+import {
+  clampRoleJobWaitTimeout,
+  MAX_ROLE_JOB_WAIT_MS,
+} from "../../../../../platform/roles/shared/asyncJobs.js";
 import { cleanupModelingProjectBuild, clearModelingCache } from "../../shared/cleanup.js";
 import {
   ModelingDraftVerdictSchema,
@@ -23,8 +27,6 @@ import {
   numberOption,
   stringOption,
 } from "./context.js";
-
-const MAX_ROLE_JOB_WAIT_MS = 1_800_000;
 
 export function createProjectHandlers(
   ctx: ModelingHandlerContext,
@@ -55,16 +57,17 @@ export function createProjectHandlers(
         if (!jobId && !batchId) throw new Error("role_job_wait requires jobId or batchId");
         const ids = jobId ? [jobId] : asyncJobManager.listJobs({ batchId }).map((job) => job.jobId);
         if (!ids.length) throw new Error(`Unknown worker job batch ${batchId}`);
-        const requestedTimeoutMs = numberOption(args.timeoutMs) ?? 25_000;
-        const effectiveTimeoutMs = Math.max(0, Math.min(requestedTimeoutMs, MAX_ROLE_JOB_WAIT_MS));
+        const { effectiveTimeoutMs, timeoutClamped, maxTimeoutMs } = clampRoleJobWaitTimeout(
+          numberOption(args.timeoutMs),
+          undefined,
+          MAX_ROLE_JOB_WAIT_MS,
+        );
         const waitRes = await asyncJobManager.waitForJobs(ids, effectiveTimeoutMs);
         return {
           data: {
             ...waitRes,
             effectiveTimeoutMs,
-            ...(requestedTimeoutMs > MAX_ROLE_JOB_WAIT_MS
-              ? { timeoutClamped: true, maxTimeoutMs: MAX_ROLE_JOB_WAIT_MS }
-              : {}),
+            ...(timeoutClamped ? { timeoutClamped, maxTimeoutMs } : {}),
             ...(!waitRes.completed ? { suggestedNextPollMs: 5_000 } : {}),
           },
         };

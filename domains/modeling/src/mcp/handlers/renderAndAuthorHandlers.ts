@@ -724,6 +724,24 @@ export function createRenderAndAuthorHandlers(
           "renders",
         );
         const rawTasks = Array.isArray(args.tasks) ? (args.tasks as Record<string, unknown>[]) : [];
+        const sharedConfig = {
+          projectDir: args.projectDir,
+          projectId: args.projectId,
+          frames: args.frames,
+          engine: args.engine,
+          width: args.width,
+          height: args.height,
+          samples: args.samples,
+          device: args.device,
+          hdriPath: args.hdriPath,
+          transparent: args.transparent,
+          bloom: args.bloom,
+          cameras: args.cameras,
+          clayPass: args.clayPass,
+          exportGlbPath: args.exportGlbPath,
+          resume: args.resume,
+          saveBlendPath: args.saveBlendPath,
+        };
         const summary = await runModelingBatch({
           outputDir:
             typeof args.batchDir === "string" && args.batchDir.trim()
@@ -738,12 +756,7 @@ export function createRenderAndAuthorHandlers(
                   : `item_${idx + 1}`,
             payload: t,
           })),
-          sharedConfig: {
-            engine: args.engine,
-            width: args.width,
-            height: args.height,
-            samples: args.samples,
-          },
+          sharedConfig,
           concurrency: typeof args.maxConcurrency === "number" ? args.maxConcurrency : 1,
           resumeFromBatchDir:
             typeof args.resumeFromBatchDir === "string" ? args.resumeFromBatchDir : undefined,
@@ -751,11 +764,27 @@ export function createRenderAndAuthorHandlers(
           executeRow: async (row) => {
             const p = row.payload;
             if (typeof p.scriptPath === "string") {
-              const rowDir = path.join(outDir, row.itemId.replace(/[^A-Za-z0-9._-]+/g, "_"));
+              const rowDir = resolveContainedPlatformPath(
+                outDir,
+                row.itemId.replace(/[^A-Za-z0-9._-]+/g, "_"),
+              );
+              const frames = p.frames ?? sharedConfig.frames;
+              const device = p.device ?? sharedConfig.device;
+              const cameras = p.cameras ?? sharedConfig.cameras;
+              const projectId = stringOption(p.projectId) ?? stringOption(sharedConfig.projectId);
+              const projectDir = resolveOptionalProjectDir({
+                projectId,
+                projectDir: stringOption(p.projectDir) ?? sharedConfig.projectDir,
+              });
               const r = await renderSceneViaDriver({
                 repoRoot,
+                projectDir,
+                projectId,
                 scriptPath: path.resolve(p.scriptPath),
                 outDir: rowDir,
+                frames: Array.isArray(frames)
+                  ? frames.filter((frame): frame is number => Number.isInteger(frame) && frame > 0)
+                  : undefined,
                 width: typeof p.width === "number" ? p.width : (args.width as number | undefined),
                 height:
                   typeof p.height === "number" ? p.height : (args.height as number | undefined),
@@ -767,10 +796,26 @@ export function createRenderAndAuthorHandlers(
                     : args.engine === "CYCLES" || args.engine === "EEVEE"
                       ? args.engine
                       : undefined,
+                device:
+                  device === "auto" || device === "gpu" || device === "cpu" ? device : undefined,
+                hdriPath: stringOption(p.hdriPath ?? sharedConfig.hdriPath),
+                transparent: booleanOption(p.transparent ?? sharedConfig.transparent),
+                bloom: booleanOption(p.bloom ?? sharedConfig.bloom),
+                cameras:
+                  cameras === "all"
+                    ? "all"
+                    : Array.isArray(cameras)
+                      ? cameras.filter((camera): camera is string => typeof camera === "string")
+                      : undefined,
+                clayPass: booleanOption(p.clayPass ?? sharedConfig.clayPass),
+                exportGlbPath: stringOption(p.exportGlbPath ?? sharedConfig.exportGlbPath),
+                resume: booleanOption(p.resume ?? sharedConfig.resume),
+                saveBlendPath: stringOption(p.saveBlendPath ?? sharedConfig.saveBlendPath),
               });
+              const outputPath = r.renderedFrames[0] ?? r.skippedFiles?.[0];
               return {
-                status: r.ok && r.renderedFrames[0] ? "succeeded" : "render_failed",
-                outputPath: r.renderedFrames[0],
+                status: r.ok && outputPath ? "succeeded" : "render_failed",
+                outputPath,
                 errors: r.ok ? [] : [r.error ?? "Scene render failed"],
               };
             }
@@ -810,6 +855,7 @@ export function createRenderAndAuthorHandlers(
         typeof args.outputFilename === "string"
           ? args.outputFilename
           : `${platformShortId("still")}.png`;
+      const finalPath = resolveContainedPlatformPath(outputDir, filename);
       const inputFiles: Record<string, string> = {};
       if (typeof args.inputGlbPath === "string") {
         inputFiles.model = args.inputGlbPath;
@@ -828,8 +874,7 @@ export function createRenderAndAuthorHandlers(
           temp.stagingDir,
           res.submission.outputs[0]!.stagedRelativePath,
         );
-        const finalPath = path.join(outputDir, filename);
-        fs.copyFileSync(stagedPath, finalPath);
+        atomicWritePlatformFile(outputDir, finalPath, fs.readFileSync(stagedPath));
         return {
           data: { outputPath: finalPath, filename, logs: res.logs },
           inlineImages:

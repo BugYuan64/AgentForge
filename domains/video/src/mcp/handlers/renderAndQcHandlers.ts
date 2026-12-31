@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import {
   normalizeVisualReviewerChecksDetailed,
   PlatformVisualEvidenceBundleSchema,
@@ -17,7 +18,14 @@ import {
   type WorkerJobRecord,
 } from "../../../../../platform/roles/shared/asyncJobs.js";
 import {
+  findFailingAestheticAxes,
+  VIDEO_APPROVAL_SCORECARD_REQUIREMENT,
+} from "../../roleProfiles.js";
+import {
+  AspectPresetSchema,
+  ThemeIdSchema,
   totalStoryboardFrames,
+  VideoCodecSchema,
   VisualReviewIssueSchema,
   VisualReviewReportSchema,
 } from "../../shared/contracts/index.js";
@@ -32,6 +40,24 @@ import {
   type MediaHandlerContext,
   type MediaToolOutcome,
 } from "./context.js";
+
+const BatchRenderOptionsSchema = z.object({
+  templateId: z.string(),
+  rows: z.array(z.record(z.string(), z.unknown())),
+  concurrency: z.number().optional(),
+  runQc: z.boolean().optional(),
+  theme: ThemeIdSchema.optional(),
+  aspect: AspectPresetSchema.optional(),
+  fps: z.number().optional(),
+  scale: z.number().optional(),
+  lutId: z.string().optional(),
+  normalizeLoudness: z.boolean().optional(),
+  segmented: z.union([z.boolean(), z.literal("auto")]).optional(),
+  batchId: z.string().optional(),
+  resumeFromBatchDir: z.string().optional(),
+  retryFailedOnly: z.boolean().optional(),
+  outputDir: z.string().optional(),
+});
 
 const activeSyncReviews = new Map<string, { dataRoot: string; job: WorkerJobRecord }>();
 
@@ -208,7 +234,7 @@ export function createRenderAndQcHandlers(
           concurrency: typeof args.concurrency === "number" ? args.concurrency : undefined,
           ensureAudioTrack:
             typeof args.ensureAudioTrack === "boolean" ? args.ensureAudioTrack : undefined,
-          codec: typeof args.codec === "string" ? (args.codec as any) : undefined,
+          codec: typeof args.codec === "string" ? VideoCodecSchema.parse(args.codec) : undefined,
           normalizeLoudness: args.normalizeLoudness === true,
           lutId: typeof args.lutId === "string" ? args.lutId : undefined,
           requireVerifiedPreview: args.requireVerifiedPreview === true,
@@ -261,7 +287,12 @@ export function createRenderAndQcHandlers(
       }
       if (action === "batch") {
         return {
-          data: await runBatchRender(workspace, renderer, qcVerifier, args as any),
+          data: await runBatchRender(
+            workspace,
+            renderer,
+            qcVerifier,
+            BatchRenderOptionsSchema.parse(args),
+          ),
         };
       }
       throw new Error(`Unknown render_media action '${action}'`);
@@ -316,7 +347,10 @@ export function createRenderAndQcHandlers(
             args.strictDelivery === true ||
             workspace.loadProject(projectId).storyboard.productionTrack === "diffusion_cinema");
         const report = qcVerifier.verifyProject(projectId, {
-          sampleMode: (args.sampleMode as any) ?? "per_shot",
+          sampleMode:
+            args.sampleMode === "uniform"
+              ? "even"
+              : z.enum(["even", "per_shot"]).parse(args.sampleMode ?? "per_shot"),
           includeTripleSheets,
           requireAudio: typeof args.requireAudio === "boolean" ? args.requireAudio : undefined,
           strictDelivery:
@@ -471,27 +505,40 @@ export function createRenderAndQcHandlers(
             ? `An independent multimodal visualReviewer executor (${readyReviewers.join(", ")}) is enabled and ready on this host. Prefer qc_and_report(action="visual_review") for heterogeneous review, or pass selfReviewReason when submitting an external_brain self-review.`
             : undefined;
         let reviewToSave = review;
-        if (review.aestheticScorecard) {
-          const lowAxes = Object.entries(review.aestheticScorecard)
-            .filter(([, score]) => score < 6)
-            .map(([axis, score]) => `${axis}=${score}`);
-          if (lowAxes.length > 0) {
-            reviewToSave = VisualReviewReportSchema.parse({
-              ...review,
-              verdict: review.verdict === "approve" ? "revise" : review.verdict,
-              issues: [
-                ...review.issues,
-                {
-                  shotId: "project",
-                  targetScope: "project",
-                  severity: "blocking" as const,
-                  category: "other" as const,
-                  message: `Aesthetic scorecard below floor (<6/10): ${lowAxes.join(", ")}.`,
-                  suggestedFix: "Rework flagged shots and re-verify all 3 review sheets.",
-                },
-              ],
-            });
-          }
+        const issues = [...review.issues];
+        if (
+          (reviewScope === "final" || reviewScope === undefined) &&
+          review.verdict === "approve" &&
+          typeof review.aestheticScorecard?.narrativeArc !== "number"
+        ) {
+          issues.push({
+            shotId: "project",
+            targetScope: "project",
+            severity: "blocking",
+            category: "style_fidelity",
+            message: VIDEO_APPROVAL_SCORECARD_REQUIREMENT,
+            suggestedFix: "Submit a score for each of the seven axes, including narrativeArc.",
+          });
+        }
+        const lowAxes = findFailingAestheticAxes(review.aestheticScorecard).map(
+          ([axis, score]) => `${axis}=${score}`,
+        );
+        if (lowAxes.length > 0) {
+          issues.push({
+            shotId: "project",
+            targetScope: "project",
+            severity: "blocking",
+            category: "other",
+            message: `Aesthetic scorecard below floor (<6/10): ${lowAxes.join(", ")}.`,
+            suggestedFix: "Rework flagged shots and re-verify all 3 review sheets.",
+          });
+        }
+        if (issues.length > review.issues.length) {
+          reviewToSave = {
+            ...review,
+            verdict: review.verdict === "approve" ? "revise" : review.verdict,
+            issues,
+          };
         }
         const saved = workspace.saveVisualReview(projectId, reviewToSave);
         workspace.recordRoleProvenance?.(projectId, gateRes.provenance);
@@ -557,6 +604,9 @@ export function createRenderAndQcHandlers(
               onSpawn,
               onActivity,
             });
+            if (data && typeof data === "object" && "mode" in data && data.mode === "needs_input") {
+              return { status: "needs_input", outputMeta: { result: data } };
+            }
             return { outputMeta: { result: data } };
           });
           return { data: { async: true, job } };
@@ -852,6 +902,7 @@ export function createRenderAndQcHandlers(
           });
         const completedAt = new Date().toISOString();
         signal?.throwIfAborted();
+        if (reviewResult.mode === "needs_input") return { data: reviewResult };
         const report = reviewResult.mode === "executed" ? reviewResult.report : undefined;
         const roleProvenance = report
           ? defaultBrainGatePort.evaluateRoleDispatchGate({

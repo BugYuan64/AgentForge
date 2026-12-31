@@ -94,6 +94,7 @@ export interface ResolvedPlatformExpertSlot {
   zeroMcpDefault: true;
   requiresMultimodal: boolean;
   multimodalSupported: boolean;
+  heterogeneousPolicy?: "warn_same_family" | "strict_heterogeneous";
 }
 
 export interface ResolvedPlatformRoleSlot {
@@ -131,6 +132,7 @@ export interface ResolvedPlatformRoleSlot {
   zeroMcpDefault: boolean;
   requiresMultimodal: boolean;
   multimodalSupported: boolean;
+  heterogeneousPolicy?: "warn_same_family" | "strict_heterogeneous";
 }
 
 const ExpertRegistrySchema = z.object({
@@ -497,6 +499,7 @@ function loadPlatformRoleSlotConfigFromPair(
         ? Math.max(1, Math.round(inheritedWorkerMaxConcurrency))
         : (options.defaultMaxConcurrency ?? registeredDesc?.defaultMaxConcurrency ?? 4);
 
+  let heterogeneousPolicy: ResolvedPlatformRoleSlot["heterogeneousPolicy"];
   if (isSingleInstance) {
     const validated = PlatformExpertSlotConfigSchema.safeParse({
       ...binding,
@@ -515,6 +518,7 @@ function loadPlatformRoleSlotConfigFromPair(
       requiresMultimodal,
     });
     if (!validated.success) throw new Error(`Invalid settings for the '${role}' expert slot.`);
+    heterogeneousPolicy = validated.data.heterogeneousPolicy;
   }
 
   function resolveExecutorEntry(id: string): {
@@ -753,6 +757,7 @@ function loadPlatformRoleSlotConfigFromPair(
     zeroMcpDefault: true,
     requiresMultimodal,
     multimodalSupported: executorSupportsMultimodal(primaryInfo.kind, registry),
+    ...(heterogeneousPolicy ? { heterogeneousPolicy } : {}),
   };
 }
 

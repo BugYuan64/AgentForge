@@ -45,6 +45,8 @@ import { platformShortId } from "../core/hash.js";
 import { resolveUserProjectDir } from "../core/projectRoots.js";
 import { PlatformNotFoundError, PlatformRevisionConflictError } from "../core/store.js";
 import type { PlatformRuntime } from "../orchestration/index.js";
+import { listComputeBackends, switchResourceCompute } from "../resources/computeSession.js";
+import { ComputeMountBindingSchema } from "../resources/contracts.js";
 import {
   buildResourceCardsFromConfig,
   type ConfigResourceCardOptions,
@@ -154,10 +156,10 @@ export function registerPlatformControlTools(
     });
 
   function listResourceCards(
-    filters: Omit<ConfigResourceCardOptions, "probesByKey">,
+    filters: Omit<ConfigResourceCardOptions, "probesByKey" | "unified">,
     probeSnapshot?: readonly AdapterEnvironmentProbe[],
   ) {
-    const { config } = loadResourceRegistry();
+    const { config, unified } = loadResourceRegistry();
     const probes =
       probeSnapshot ??
       (filters.domain
@@ -172,6 +174,7 @@ export function registerPlatformControlTools(
         : adapters.probeAll());
     return buildResourceCardsFromConfig(config, {
       ...filters,
+      unified,
       probesByKey: collectPlatformResourceProbes(probes),
     });
   }
@@ -370,13 +373,23 @@ export function registerPlatformControlTools(
     "Inspect workspace capabilities and adapter probes, list or describe resources, or manage role and executor models.",
     {
       action: z
-        .enum(["inspect", "list_models", "switch_model", "list_resources", "describe_resource"])
+        .enum([
+          "inspect",
+          "list_models",
+          "switch_model",
+          "list_resources",
+          "describe_resource",
+          "list_compute",
+          "switch_compute",
+        ])
         .optional()
         .describe(
-          "Default 'inspect'. Use 'list_resources' for summaries and 'describe_resource' for details. 'list_models' queries live catalogs. 'switch_model' probes then persists currentModel.",
+          "Default 'inspect'. List or describe resources, list model or compute backends, or probe and persist a model or compute selection.",
         ),
       workspaceKind: WorkspaceKindSchema.optional().describe("Filter by workspace kind."),
       resourceId: z.string().min(1).max(80).optional(),
+      computeTarget: z.string().trim().min(1).max(80).optional(),
+      mounts: z.record(z.string(), ComputeMountBindingSchema).optional(),
       category: z.string().min(1).max(64).optional(),
       onlyEnabled: z.boolean().optional(),
       includeExecutors: z.boolean().optional(),
@@ -401,6 +414,8 @@ export function registerPlatformControlTools(
       action,
       workspaceKind,
       resourceId,
+      computeTarget,
+      mounts,
       category,
       onlyEnabled,
       includeExecutors,
@@ -429,13 +444,32 @@ export function registerPlatformControlTools(
       }
       if (action === "describe_resource") {
         const id = required(resourceId?.trim() || undefined, "resourceId");
-        const { config } = loadResourceRegistry();
+        const { config, unified } = loadResourceRegistry();
         const probesByKey = collectPlatformResourceProbes(
           adapters.probeAll({ requiredTools: [id] }),
         );
-        const card = describeResourceFromConfig(config, id, probesByKey);
+        const card = describeResourceFromConfig(config, id, probesByKey, unified);
         if (!card) throw new PlatformNotFoundError(`Resource '${id}' was not found`);
         return card;
+      }
+      if (action === "list_compute") {
+        return listComputeBackends({
+          repoRoot: runtime.repoRoot,
+          configPath: options?.pluginsConfigPath,
+          resourceId: resourceId?.trim() || undefined,
+          probeMode: probeMode ?? "fast",
+        });
+      }
+      if (action === "switch_compute") {
+        return switchResourceCompute({
+          repoRoot: runtime.repoRoot,
+          configPath: options?.pluginsConfigPath,
+          resourceId: required(resourceId?.trim() || undefined, "resourceId"),
+          backendId: required(computeTarget, "computeTarget"),
+          mounts,
+          note,
+          probeMode,
+        });
       }
       if (action === "list_models") {
         return listRoleModelCatalog({

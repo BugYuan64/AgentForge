@@ -5,6 +5,7 @@ import { DomainPluginRegistryFileSchema } from "../../../../../platform/config/r
 import {
   loadDomainSliceRegistry,
   loadRootPluginRegistry,
+  type PluginRegistryPatch,
   saveDomainSliceRegistry,
   summarizeRegistryForDomain,
 } from "../../../../../platform/config/registryKernel.js";
@@ -12,7 +13,15 @@ import {
   isToolDisabled,
   ResourceDisabledError,
 } from "../../../../../platform/config/runtimeContext.js";
-import { WorkerAllocationSlotSchema } from "../../../../../platform/contracts/index.js";
+import {
+  RoleModelSwitchRequestSchema,
+  WorkerAllocationSlotSchema,
+} from "../../../../../platform/contracts/index.js";
+import {
+  listComputeBackends,
+  switchResourceCompute,
+} from "../../../../../platform/resources/computeSession.js";
+import { ComputeMountBindingSchema } from "../../../../../platform/resources/contracts.js";
 import { describeResourceFromConfig } from "../../../../../platform/resources/resourceCard.js";
 import {
   listRoleModelCatalog,
@@ -28,11 +37,13 @@ import { matchDomainStyleSkills } from "../../../../../platform/skills/resolver.
 import {
   allImageProviders,
   COMPONENT_CATALOG,
+  ResourceDomainSchema,
+  ResourceReuseModeSchema,
   TEMPLATE_PRESETS,
 } from "../../shared/contracts/index.js";
 import { resolveContainedPath } from "../../shared/paths.js";
 import { patchPluginRegistry } from "../../shared/pluginRegistry.js";
-import { presetInventory, searchPresets } from "../../shared/presetCatalog.js";
+import { presetInventory, presetSources, searchPresets } from "../../shared/presetCatalog.js";
 import { listPresetCatalogs, searchResourceLibrary } from "../../shared/resourceLibrary.js";
 import { ANIMATION_PRIMITIVES_CATALOG } from "../../video-code/remotion/primitives/index.js";
 import { buildDiffusionProviderRoster } from "../../video-diffusion/diffusionDefaults.js";
@@ -48,6 +59,43 @@ import {
   type MediaToolOutcome,
   resourceCardProbesByKey,
 } from "./context.js";
+
+const RegistryPatchOptionsSchema = z
+  .object({
+    target: z.enum(["base", "local", "auto"]).optional(),
+    mergeMode: z.enum(["replace", "merge"]).optional(),
+    userApprovedEnableToggle: z.boolean().optional(),
+    approvalNote: z.string().optional(),
+    auditRoot: z.string(),
+  })
+  .passthrough();
+
+const CatalogSearchOptionsSchema = z.object({
+  query: z.string().optional(),
+  itemId: z.string().optional(),
+  limit: z.number().optional(),
+  offset: z.number().optional(),
+  commercialSafeOnly: z.boolean().optional(),
+  license: z.string().optional(),
+  category: z.string().optional(),
+  hasGlb: z.boolean().optional(),
+  recommendedUse: z.string().optional(),
+  includeSource: z.boolean().optional(),
+  includePreview: z.boolean().optional(),
+  domain: ResourceDomainSchema.optional(),
+});
+
+const PresetSearchOptionsSchema = CatalogSearchOptionsSchema.extend({
+  source: z.enum(["all", ...presetSources]),
+  packId: z.string().optional(),
+  mood: z.string().optional(),
+});
+
+const ResourceLibrarySearchOptionsSchema = CatalogSearchOptionsSchema.extend({
+  sourceFile: z.string().optional(),
+  reuseMode: ResourceReuseModeSchema.optional(),
+  viewMode: z.enum(["full", "craft_only"]).optional(),
+});
 
 async function checkVideoProviderAccount(
   provider: LegacyPluginSnapshot["config"]["videoProviders"][number],
@@ -298,6 +346,45 @@ export function createEnvAndCatalogHandlers(
           },
         };
       }
+      if (action === "list_compute") {
+        return {
+          data: await listComputeBackends({
+            repoRoot,
+            ...(options.legacyPluginsConfigPath
+              ? { configPath: options.legacyPluginsConfigPath }
+              : {}),
+            resourceId: typeof args.resourceId === "string" ? args.resourceId.trim() : undefined,
+            probeMode: args.probeMode === "live" ? "live" : "fast",
+          }),
+        };
+      }
+      if (action === "switch_compute") {
+        const resourceId = typeof args.resourceId === "string" ? args.resourceId.trim() : undefined;
+        const backendId =
+          typeof args.computeTarget === "string" ? args.computeTarget.trim() : undefined;
+        if (!resourceId || !backendId) {
+          throw new Error("switch_compute requires resourceId and computeTarget.");
+        }
+        const mounts = z
+          .record(z.string(), ComputeMountBindingSchema)
+          .optional()
+          .parse(args.mounts);
+        const result = await switchResourceCompute({
+          repoRoot,
+          ...(options.legacyPluginsConfigPath
+            ? { configPath: options.legacyPluginsConfigPath }
+            : {}),
+          resourceId,
+          backendId,
+          mounts,
+          note: typeof args.note === "string" ? args.note : undefined,
+          probeMode: args.probeMode === "live" ? "live" : "fast",
+        });
+        if (result && typeof result === "object" && "ok" in result && result.ok === true) {
+          resetCachedOrchestrator();
+        }
+        return { data: result };
+      }
       if (action === "list_models") {
         return {
           data: await listRoleModelCatalog({
@@ -332,18 +419,18 @@ export function createEnvAndCatalogHandlers(
             args.target === "base" || args.target === "local" || args.target === "auto"
               ? args.target
               : undefined,
-          request: {
+          request: RoleModelSwitchRequestSchema.parse({
             scope: effectiveScope,
-            role: typeof args.role === "string" ? (args.role as any) : undefined,
+            role: typeof args.role === "string" ? args.role : undefined,
             candidateId: typeof args.candidateId === "string" ? args.candidateId : undefined,
             executorId: typeof args.executorId === "string" ? args.executorId : undefined,
             ...(effectiveScope === "worker_allocation_set"
               ? { allocationSet }
               : { model: String(args.model ?? "") }),
-            effort: typeof args.effort === "string" ? (args.effort as any) : undefined,
+            effort: typeof args.effort === "string" ? args.effort : undefined,
             setAsLastUsed: typeof args.setAsLastUsed === "boolean" ? args.setAsLastUsed : undefined,
             note: typeof args.note === "string" ? args.note : undefined,
-          },
+          }),
           probeContext: { probeMode: "live", probeAgyCatalog: true, forceRefresh: true },
         });
         if (result.ok) resetCachedOrchestrator();
@@ -352,7 +439,8 @@ export function createEnvAndCatalogHandlers(
       if (action === "configure") {
         resetCachedOrchestrator();
         if (args.patch && typeof args.patch === "object") {
-          const patchPayload = {
+          // Keep the partial entries for the registry to merge before complete validation.
+          const patchPayload: PluginRegistryPatch = RegistryPatchOptionsSchema.parse({
             ...(args.patch as Record<string, unknown>),
             auditRoot: dataRoot,
             ...(args.target ? { target: args.target } : {}),
@@ -367,13 +455,9 @@ export function createEnvAndCatalogHandlers(
               : args.reason
                 ? { approvalNote: args.reason }
                 : {}),
-          };
+          });
           return {
-            data: patchPluginRegistry(
-              repoRoot,
-              options.legacyPluginsConfigPath,
-              patchPayload as any,
-            ),
+            data: patchPluginRegistry(repoRoot, options.legacyPluginsConfigPath, patchPayload),
           };
         }
         const nextConfig = DomainPluginRegistryFileSchema.parse(args.config);
@@ -432,14 +516,13 @@ export function createEnvAndCatalogHandlers(
         if (source !== "library") {
           return {
             data: searchPresets(repoRoot, {
-              ...(args as any),
-              source,
+              ...PresetSearchOptionsSchema.parse({ ...args, source }),
               assetPacks,
             }),
           };
         }
         const result = searchResourceLibrary(repoRoot, {
-          ...(args as any),
+          ...ResourceLibrarySearchOptionsSchema.parse(args),
           query: typeof args.query === "string" ? args.query : undefined,
           limit: typeof args.limit === "number" ? args.limit : 20,
           assetPacks,

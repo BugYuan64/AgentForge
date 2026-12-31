@@ -19,6 +19,7 @@ import {
   type ImageResolutionProfile,
   type ImageResolutionTier,
   ImageResolutionTierSchema,
+  PluginRegistryConfigSchema,
 } from "../../../../platform/contracts/pluginRegistry.js";
 import { runFfmpeg } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
@@ -35,6 +36,7 @@ import {
 import {
   type AppliedImageReferenceRecord,
   type DroppedImageReferenceRecord,
+  defaultImageProviderRegistry,
   type ImageReferenceEntryLike,
   resolveImageProviderBinary,
   resolveImageProviderEnvCredentials,
@@ -407,6 +409,25 @@ function probeImageProvider(
       };
     }
     case "http_protocol": {
+      const module = defaultImageProviderRegistry.get(provider.id);
+      if (module) {
+        const probe = module.probe(provider, undefined, env);
+        const ok = probe.available;
+        return {
+          providerId: provider.id,
+          name: provider.name,
+          kind: provider.kind,
+          enabled: true,
+          isDefault: provider.isDefault,
+          available: ok && !circuit.open,
+          status: ok && !circuit.open ? "ready" : "blocked",
+          resolvedCommand: probe.resolvedCommand ?? provider.endpointUrl,
+          ...circuitMeta,
+          detail: circuit.open
+            ? `Circuit open until ${circuit.cooldownUntil}: ${circuit.reason}`
+            : probe.detail,
+        };
+      }
       const ok = Boolean(provider.endpointUrl && /^https?:\/\//i.test(provider.endpointUrl));
       return {
         providerId: provider.id,
@@ -718,25 +739,52 @@ async function invokeSingleAutomatedProvider(
   }
 
   if (provider.kind === "http_protocol") {
-    const parsed = await runHttpProtocolImageGeneration({
-      provider,
-      payload: {
-        projectId: input.projectId,
-        scope: "project",
-        mediaKind: "image",
-        prompt: input.prompt,
-        negativePrompt: input.negativePrompt,
-        width: input.width,
-        height: input.height,
-        model: input.model ?? provider.defaultModel,
-        seed: input.seed,
-        referencePaths: validRefPaths,
-        referenceImages: validReferences,
-        outputPath,
-      },
-      signal,
-      env,
-    });
+    const specializedModule = defaultImageProviderRegistry.get(provider.id);
+    const parsed = specializedModule
+      ? await specializedModule.generate({
+          registry: PluginRegistryConfigSchema.parse({ imageProviders: [provider] }),
+          provider,
+          signal,
+          env,
+          request: {
+            projectId: input.projectId,
+            scope: "project",
+            mediaKind: "image",
+            prompt: input.prompt,
+            negativePrompt: input.negativePrompt,
+            width: input.width,
+            height: input.height,
+            model: input.model ?? provider.defaultModel,
+            seed: input.seed,
+            referencePaths: validRefPaths,
+            referenceImages: validReferences,
+            outputPath,
+            extra: {
+              stage: input.stage,
+              resolutionTier: input.resolutionTier,
+              quality: input.quality,
+            },
+          },
+        })
+      : await runHttpProtocolImageGeneration({
+          provider,
+          payload: {
+            projectId: input.projectId,
+            scope: "project",
+            mediaKind: "image",
+            prompt: input.prompt,
+            negativePrompt: input.negativePrompt,
+            width: input.width,
+            height: input.height,
+            model: input.model ?? provider.defaultModel,
+            seed: input.seed,
+            referencePaths: validRefPaths,
+            referenceImages: validReferences,
+            outputPath,
+          },
+          signal,
+          env,
+        });
     if (!parsed.ok) {
       throw new Error(parsed.error || `HTTP image provider '${provider.id}' returned ok=false`);
     }

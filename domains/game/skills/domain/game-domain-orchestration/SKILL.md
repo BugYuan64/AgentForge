@@ -33,4 +33,4 @@ The Game domain owns Godot 4.x / GDScript playable vertical slices, scene archit
 ## Resources and neutral presets
 
 - Game subscribes to `category:game_tool` and `category:asset_pack` alongside shared Layer-1 `executors`.
-- The `builtin-game-presets` catalog covers neutral `rigs`, `systems`, `ui`, `shaders`, and `test-harnesses`. The `game_skills` contract uses `list_presets` to browse and `read_preset` with `category` and `presetId` to inspect an item. Use these actions when the server supports them and the pack is available. Check license, file readiness, and workspace integration before adopting a preset.
+- The `builtin-game-presets` catalog covers neutral `rigs`, `systems`, `ui`, `shaders`, and `test-harnesses`. Use `game_skills(action="list_presets")` to browse and `game_skills(action="read_preset")` with `category` and `presetId` to inspect an item. Use these actions when the server supports them and the pack is available. Check license, file readiness, and workspace integration before adopting a preset.

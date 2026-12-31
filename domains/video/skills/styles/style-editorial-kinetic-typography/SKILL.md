@@ -11,6 +11,8 @@ styleKeywords: ["kinetic typography", "editorial kinetic", "swiss kinetic", "动
 
 # Editorial Kinetic Typography · 瑞士动态排版
 
+Read [Kinetic type rhythm and grid](references/kinetic-type-rhythm-and-grid.md) via `media_catalog(action="read_skill", skillId="style-editorial-kinetic-typography", subPath="references/kinetic-type-rhythm-and-grid.md")` for grid construction, line masks, and frame timing.
+
 ## Visual & motion anchors
 
 - Run on `productionTrack: "code_motion"` (`visualDriver: "code_motion"` / `"code_only"` with zero task reference images). Lock a stark editorial palette (ink, warm paper or charcoal ground, plus one disciplined accent) in `motionDesignBible` and `themeOverrides`.

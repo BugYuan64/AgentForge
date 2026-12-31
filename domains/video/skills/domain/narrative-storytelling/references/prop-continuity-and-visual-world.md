@@ -2,7 +2,7 @@
 
 ## Lock the world before the first shot
 
-Use `import_reference({ scope: "project" })` with the project and source inputs for each reusable anchor. Pick one wide view for light and depth, then one detail for material and silhouette.
+Use `reference_manage({ action: "import", scope: "project" })` with the project and source inputs for each reusable anchor. Pick one wide view for light and depth, then one detail for material and silhouette.
 Record the choices in `storyboard.styleBible`. If the two references disagree, decide which one governs each visible feature before generating coverage.
 
 For the fictional floodgate story, keep these rules through the museum and the flashback.

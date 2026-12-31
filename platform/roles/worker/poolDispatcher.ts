@@ -24,7 +24,7 @@ import {
   type WorkerJobStatus,
 } from "../shared/asyncJobs.js";
 import { assembleWorkerBundle, refreshWorkspaceIndex } from "../shared/bundleAssembler.js";
-import { executePlatformRoleTask } from "../shared/roleKernel.js";
+import { executePlatformRoleTask, type RoleAttemptExecutionResult } from "../shared/roleKernel.js";
 import {
   buildRoleStreamLogPath,
   emitRoleProgress,
@@ -469,14 +469,7 @@ async function executeTask<TArtifact>(
           ? [stickyTarget, ...attemptTargets.filter((t) => t !== stickyTarget)]
           : attemptTargets;
         const targetsForAttempt = orderedTargets.slice(0, 1 + maxFallbackHops);
-        let lastExec: {
-          ok: boolean;
-          rawText?: string;
-          parsedJson?: unknown;
-          error?: string;
-          audit?: WorkerBatchItemResult["audit"];
-          durationMs?: number;
-        } = {
+        let lastExec: RoleAttemptExecutionResult = {
           ok: false,
           error: "No runnable worker executor available.",
         };
@@ -539,13 +532,16 @@ async function executeTask<TArtifact>(
             executor: target.adapterId,
             log: streamLogPath,
           });
-          let run: Awaited<ReturnType<typeof runRoleExecutor>>;
+          let execRes: RoleAttemptExecutionResult & {
+            timedOut?: boolean;
+            idleTimedOut?: boolean;
+          };
           try {
             const supportsShell = registry.get(target.kind)?.supportsShell !== false;
             const attemptPrompt = supportsShell
               ? prompt
               : `${prompt}\n\n[Sandbox notice] Shell/command execution is disabled for this executor. Use file tools strictly on the exact paths listed in context/workspace-index.json.`;
-            run = await runRoleExecutor({
+            const run = await runRoleExecutor({
               registry,
               request: {
                 executorId: target.adapterId,
@@ -568,6 +564,25 @@ async function executeTask<TArtifact>(
               useCircuitBreaker: request.useCircuitBreaker ?? true,
               directMetadata: task.metadata,
             });
+            execRes = {
+              ok: run.ok,
+              rawText: run.parsed.text ?? run.parsed.rawStdout,
+              parsedJson: run.parsed.json,
+              error: run.error,
+              errorCode: run.errorCode,
+              audit: run.audit,
+              durationMs: run.durationMs,
+              timedOut: run.timedOut,
+              idleTimedOut: run.idleTimedOut,
+            };
+          } catch (error) {
+            effectiveSignal?.throwIfAborted();
+            const message = error instanceof Error ? error.message : String(error);
+            execRes = {
+              ok: false,
+              error: message,
+              errorCode: /circuit-open/i.test(message) ? "CIRCUIT_OPEN" : "EXECUTOR_ERROR",
+            };
           } finally {
             stopHeartbeat();
           }
@@ -577,42 +592,38 @@ async function executeTask<TArtifact>(
             candidateId: target.candidateId,
             model: target.model,
             effort: target.effort,
-            ok: run.ok,
-            durationMs: run.durationMs ?? 0,
-            timedOut: run.timedOut,
-            idleTimedOut: run.idleTimedOut,
+            ok: execRes.ok,
+            durationMs: execRes.durationMs ?? 0,
+            timedOut: execRes.timedOut,
+            idleTimedOut: execRes.idleTimedOut,
             streamLogPath,
-            error: run.error,
-            ...(run.errorCode ? { errorCode: run.errorCode } : {}),
+            error: execRes.error,
+            ...(execRes.errorCode ? { errorCode: execRes.errorCode } : {}),
           });
           lastExec = {
-            ok: run.ok,
-            rawText: run.parsed.text ?? run.parsed.rawStdout,
-            parsedJson: run.parsed.json,
+            ...execRes,
             error:
-              run.error ??
-              (run.ok
+              execRes.error ??
+              (execRes.ok
                 ? undefined
                 : `Executor '${target.adapterId}' failed (log: ${streamLogPath}).`),
-            audit: run.audit,
-            durationMs: run.durationMs,
           };
-          emitRoleProgress("worker", run.ok ? "done" : "failed", {
+          emitRoleProgress("worker", execRes.ok ? "done" : "failed", {
             domain: request.domain,
             slot: request.slotRole,
             taskId: task.id,
             attempt,
             executor: target.adapterId,
-            durationMs: run.durationMs,
-            error: run.error,
+            durationMs: execRes.durationMs,
+            error: execRes.error,
             log: streamLogPath,
           });
-          if (run.ok) {
+          if (execRes.ok) {
             stickyTarget = target;
             return lastExec;
           }
           attemptErrors.push(
-            `${target.candidateId ?? target.adapterId}: ${run.error ?? "failed"} (log: ${streamLogPath})`,
+            `${target.candidateId ?? target.adapterId}: ${execRes.error ?? "failed"} (log: ${streamLogPath})`,
           );
           if (effectiveSignal?.aborted) break;
         }

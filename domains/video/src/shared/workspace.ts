@@ -5,6 +5,7 @@ import {
   type RoleProvenanceEntry,
   RoleProvenanceEntrySchema,
 } from "../../../../platform/contracts/roles.js";
+import { sleepSyncMs, withPidFileLock } from "../../../../platform/core/fileLock.js";
 import {
   isPathInsideDir,
   ProjectRootRegistry,
@@ -139,19 +140,6 @@ function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-const PROJECT_LOCK_SLEEP = new Int32Array(new SharedArrayBuffer(4));
-const HELD_PROJECT_LOCKS = new Set<string>();
-
-function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException)?.code === "EPERM";
-  }
-}
-
 export function withProjectDirLock<T>(
   projectDir: string,
   fn: () => T,
@@ -159,74 +147,7 @@ export function withProjectDirLock<T>(
   staleMs = 30_000,
 ): T {
   const lockPath = path.resolve(projectDir, ".state.lock");
-  if (HELD_PROJECT_LOCKS.has(lockPath)) {
-    return fn();
-  }
-  fs.mkdirSync(projectDir, { recursive: true });
-  const deadline = Date.now() + timeoutMs;
-  const token = `${process.pid}-${randomUUID()}`;
-  let acquired = false;
-  while (!acquired) {
-    try {
-      const fd = fs.openSync(lockPath, "wx");
-      try {
-        fs.writeFileSync(
-          fd,
-          JSON.stringify({ pid: process.pid, token, acquiredAtMs: Date.now() }),
-          "utf8",
-        );
-      } finally {
-        fs.closeSync(fd);
-      }
-      acquired = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
-      let stale = false;
-      try {
-        const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
-        if (!stat) continue;
-        if (Date.now() - stat.mtimeMs > staleMs) {
-          stale = true;
-        } else {
-          const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
-            pid?: number;
-            acquiredAtMs?: number;
-          };
-          if (
-            typeof parsed.acquiredAtMs === "number" &&
-            Date.now() - parsed.acquiredAtMs > staleMs
-          ) {
-            stale = true;
-          } else if (typeof parsed.pid === "number" && !isPidAlive(parsed.pid)) {
-            stale = true;
-          }
-        }
-      } catch {
-        const stat = fs.statSync(lockPath, { throwIfNoEntry: false });
-        if (stat && Date.now() - stat.mtimeMs > 2_000) stale = true;
-      }
-      if (stale) {
-        fs.rmSync(lockPath, { force: true });
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out after ${timeoutMs}ms waiting for project lock at '${lockPath}'`);
-      }
-      Atomics.wait(PROJECT_LOCK_SLEEP, 0, 0, 15 + Math.floor(Math.random() * 20));
-    }
-  }
-  HELD_PROJECT_LOCKS.add(lockPath);
-  try {
-    return fn();
-  } finally {
-    HELD_PROJECT_LOCKS.delete(lockPath);
-    try {
-      const parsed = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { token?: string };
-      if (parsed.token === token) fs.rmSync(lockPath, { force: true });
-    } catch {
-      // Lock already cleaned up or reclaimed.
-    }
-  }
+  return withPidFileLock(lockPath, fn, { timeoutMs, staleMs, label: "project", reentrant: true });
 }
 
 function atomicWrite(projectDir: string, target: string, data: string | Buffer): void {
@@ -245,7 +166,7 @@ function atomicWrite(projectDir: string, target: string, data: string | Buffer):
         lastErr = err;
         const code = (err as NodeJS.ErrnoException)?.code;
         if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
-          Atomics.wait(PROJECT_LOCK_SLEEP, 0, 0, 15 * (attempt + 1));
+          sleepSyncMs(15 * (attempt + 1));
           continue;
         }
         throw err;

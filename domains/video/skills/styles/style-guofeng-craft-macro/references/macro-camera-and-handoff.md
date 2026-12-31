@@ -22,13 +22,13 @@
 
 ## 共用一帧，动作接着走
 
-1. 在 `update_storyboard` 的镜头里填入 `referenceId` 和 `visualDriver`。用 `render_reference_sheet({ projectId })` 对照输入底图的盘沿位置、翼尖缺口和光向。
-2. 若需分两段生成，选纸桥弯曲、鱼鳞初露的同一张图作交接帧（handoff frame）。用 `import_reference` 分别登记为前段的 `last_frame` 和后段的 `first_frame`。以后段首帧承接前段实际采用的尾帧，维持相同裁切、焦平面、光照和画面运动方向。支持首尾约束时用 `diffusion_first_last`，核对实际采用的参考。仅支持首帧时用 `diffusion_i2v`，从前段实际尾帧续动。若走纯代码轨道（`code_motion`），则用程序化宣纸纹理与 `LayeredDepthCanvas` 在共享世界模块中连续演进纸层、投影与焦平面。
+1. 在 `storyboard_manage(action="replace")` 的镜头里填入 `referenceId` 和 `visualDriver`。用 `reference_manage({ action: "sheet", projectId })` 对照输入底图的盘沿位置、翼尖缺口和光向。
+2. 若需分两段生成，选纸桥弯曲、鱼鳞初露的同一张图作交接帧（handoff frame）。用 `reference_manage(action="import")` 分别登记为前段的 `last_frame` 和后段的 `first_frame`。以后段首帧承接前段实际采用的尾帧，维持相同裁切、焦平面、光照和画面运动方向。支持首尾约束时用 `diffusion_first_last`，核对实际采用的参考。仅支持首帧时用 `diffusion_i2v`，从前段实际尾帧续动。若走纯代码轨道（`code_motion`），则用程序化宣纸纹理与 `LayeredDepthCanvas` 在共享世界模块中连续演进纸层、投影与焦平面。
 3. 两段若都输出交接帧，剪接时只保留一次。以 72 帧为例，前段用 0–48 帧，后段从对应第 49 帧的动作接入，共 49 + 23 帧。回看 47–49 帧，翼尖应继续向右上走。若停顿，检查前段收尾与后段起步是否都加了停留或缓动。纸响也只铺一次。
 
 ## 镜内抽四帧
 
-对合成后的 3 秒、24 fps 镜头调用 `render_shot_still({ projectId, shotId, frames: [0, 24, 48, 71] })`。每次最多指定 8 个镜内帧号。除主图外，按返回路径逐张打开其余画面。
+对合成后的 3 秒、24 fps 镜头逐帧调用 `render_media({ action: "still", projectId, shotId, frame })`，分别检查镜内的第 0、24、48、71 帧。
 
 | 镜内帧 | 检查点 |
 | --- | --- |
@@ -37,7 +37,7 @@
 | 48 | 红纸与蓝鳞同时可辨，纸桥仍连着翼根。 |
 | 71 | 鱼眼清楚，翼影已让开，盘沿位置与开头一致。 |
 
-实际接触时间变化时，跟着动作重选帧号。全片再用 `verify_qc` 看 `sampleMode: "even"` 的 3×2 总览或 `"per_shot"` 的逐镜抽样。逐帧对比剪口两侧的轮廓、影子、焦平面和运动速度，检查交接帧有无重复停顿。接缝另按原速回放，核听夹紧、剥离或回弹的拟音是否落在相应的可见帧。
+实际接触时间变化时，跟着动作重选帧号。全片再用 `qc_and_report(action="verify_qc")` 看 `sampleMode: "even"` 的 3×2 总览或 `"per_shot"` 的逐镜抽样。逐帧对比剪口两侧的轮廓、影子、焦平面和运动速度，检查交接帧有无重复停顿。接缝另按原速回放，核听夹紧、剥离或回弹的拟音是否落在相应的可见帧。
 
 ## 书法题字后合成
 

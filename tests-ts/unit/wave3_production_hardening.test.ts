@@ -422,6 +422,7 @@ describe("Wave 3 — Real-production hardening across all 13 verified gaps", () 
                 motionBeatEnergy: 8.5,
                 typographyIntegration: 4.5,
                 lightingFinish: 8.0,
+                narrativeArc: 8.0,
               },
               issues: [],
               affectedTargetIds: ["s06"],
