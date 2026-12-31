@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getActiveToolConfig } from "../../../../platform/config/runtimeContext.js";
+import {
+  getActiveToolConfig,
+  ResourceDisabledError,
+} from "../../../../platform/config/runtimeContext.js";
 import {
   type NormalizedVisualReviewerChecksResult,
   normalizeVisualReviewerChecksDetailed,
@@ -26,6 +29,11 @@ import {
   type ToolDriverSlotConfig,
   type ToolInvokeResult,
 } from "../../../../platform/plugins/toolDriver.js";
+import {
+  defaultResourcePluginRegistry,
+  loadUnifiedResourceRegistry,
+  RESOURCE_CATEGORY_TAGS,
+} from "../../../../platform/resources/index.js";
 import {
   defaultBrainGatePort,
   defaultVisualReviewerRolePort,
@@ -722,6 +730,7 @@ export async function renderSequenceViaDriver(options: {
   projectId?: string;
   scriptPath?: string;
   blendPath?: string;
+  computeTarget?: string;
   outDir: string;
   frameStart?: number;
   frameEnd?: number;
@@ -746,6 +755,8 @@ export async function renderSequenceViaDriver(options: {
 }): Promise<{
   ok: boolean;
   outDir: string;
+  computeTarget?: string;
+  remoteMetadata?: Record<string, unknown>;
   renderedFrames: string[];
   skippedFrames: string[];
   frameStart?: number;
@@ -766,11 +777,99 @@ export async function renderSequenceViaDriver(options: {
   stderr?: string;
   error?: string;
 }> {
+  const target = options.computeTarget?.trim() || "local";
   return trackBlenderJob(
-    options,
+    { ...options, computeTarget: target === "local" ? undefined : target },
     "render_sequence",
     async () => {
       const blendPath = options.blendPath?.trim();
+      if (target !== "local") {
+        if (!blendPath) {
+          throw new Error(
+            `Remote computeTarget '${target}' requires a packed blendPath for cross-platform rendering.`,
+          );
+        }
+        const { unified } = loadUnifiedResourceRegistry(options.repoRoot, {
+          hydrateContext: false,
+        });
+        const entry = unified.resources.find((resource) => resource.id === target);
+        if (!entry) {
+          throw new Error(
+            `Unknown computeTarget '${target}'. Use "local" or a configured category:compute_backend resource.`,
+          );
+        }
+        const enabledState = defaultResourcePluginRegistry.evaluateTagEnabledState(
+          entry,
+          unified.resources,
+          [RESOURCE_CATEGORY_TAGS.compute_backend, "domain:modeling", "capability:blender_render"],
+        );
+        if (!enabledState.enabled) {
+          throw new ResourceDisabledError("computeBackends", entry.id, enabledState.reason);
+        }
+        const tags = defaultResourcePluginRegistry.resolveEffectiveTags(entry);
+        if (!tags.includes(RESOURCE_CATEGORY_TAGS.compute_backend)) {
+          throw new Error(`Resource '${target}' is not a category:compute_backend resource.`);
+        }
+
+        const outDir = path.resolve(options.outDir);
+        const outputPath = options.encodeMp4Path ? path.resolve(options.encodeMp4Path) : undefined;
+        const remoteRes = await defaultResourcePluginRegistry.invokeEntry(
+          entry,
+          unified.resources,
+          {
+            action: "run_blender_render",
+            repoRoot: options.repoRoot,
+            timeoutMs: options.timeoutMs ?? 3_600_000,
+            signal: options.signal,
+            args: {
+              blendPath: path.resolve(blendPath),
+              outDir,
+              encodeMp4Path: outputPath,
+              outputPath,
+              frameStart: options.frameStart,
+              frameEnd: options.frameEnd,
+              step: options.step,
+              width: options.width,
+              height: options.height,
+              samples: options.samples,
+              engine: options.engine,
+              device: options.device,
+              fps: options.fps,
+              crf: options.crf,
+              resume: options.resume,
+            },
+          },
+        );
+        const data = remoteRes.data;
+        const renderedFrames = Array.isArray(data?.renderedFiles)
+          ? data.renderedFiles.filter((file) => typeof file === "string")
+          : [];
+        const skippedFrames = Array.isArray(data?.skippedFiles)
+          ? data.skippedFiles.filter((file) => typeof file === "string")
+          : [];
+        const encodedMp4Path = [
+          typeof data?.encodedMp4Path === "string" ? data.encodedMp4Path : undefined,
+          ...(remoteRes.outputPaths?.filter(
+            (file) => path.extname(file).toLowerCase() === ".mp4",
+          ) ?? []),
+          remoteRes.ok ? outputPath : undefined,
+        ].find((file) => file && isNonemptyFile(file));
+
+        return {
+          ok: remoteRes.ok,
+          outDir,
+          computeTarget: target,
+          renderedFrames,
+          skippedFrames,
+          encodedMp4Path,
+          videoProbe: encodedMp4Path ? probeSequenceVideo(encodedMp4Path) : undefined,
+          remoteMetadata: data,
+          stdout: remoteRes.stdout,
+          stderr: remoteRes.stderr,
+          error: remoteRes.error,
+        };
+      }
+
       const scriptPath = blendPath ? undefined : options.scriptPath?.trim();
       if (!blendPath && !scriptPath) {
         throw new Error("Blender render_sequence requires a scriptPath or blendPath.");

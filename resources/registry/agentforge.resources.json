@@ -1271,6 +1271,206 @@
         "licenseNote": "MIT (repository-authored methodology reference JSONs)"
       },
       "notes": "Optional methodology catalogs (impact-macros, camera-and-physics, safety-protocols, tension-i2v-patterns, anti-collapse, layout-skeletons, series-quotas) kept off by default so baseline prompts stay style-neutral."
+    },
+    {
+      "id": "google-flow",
+      "name": "Google Flow (Flow2API Gemini v1beta)",
+      "adapterId": "google_flow_http_api",
+      "enabled": false,
+      "isDefault": false,
+      "tags": [
+        "category:image_provider",
+        "category:video_provider",
+        "domain:image",
+        "domain:video",
+        "transport:http_api",
+        "capability:t2i",
+        "capability:t2v",
+        "capability:i2v",
+        "capability:full_ref",
+        "capability:svg_layers",
+        "governance:opt_in_disabled"
+      ],
+      "binding": {
+        "kind": "http_api",
+        "baseUrlEnv": "FLOW2API_BASE_URL",
+        "apiKeyEnv": "FLOW2API_API_KEY",
+        "env": {}
+      },
+      "config": {
+        "protocol": "gemini_v1beta_flow2api",
+        "optional": true,
+        "maxConcurrency": 5,
+        "failoverGroup": "google-flow",
+        "timeoutSec": 600,
+        "image": {
+          "kind": "http_protocol",
+          "protocolVersion": "videocreator.reference.v1",
+          "mediaKinds": [
+            "image"
+          ],
+          "modelEnv": "FLOW2API_IMAGE_MODEL",
+          "defaultModel": "gemini-3.1-flash-image",
+          "availableModels": [
+            "nano-banana-3",
+            "gemini-3.1-flash-image",
+            "gemini-3.1-flash-lite-image",
+            "gemini-3.0-pro-image",
+            "gemini-flow-svg",
+            "gemini-flow-layers",
+            "gemini-flow-segments"
+          ],
+          "maxLongEdge": 4096,
+          "defaultDraftTier": "2K",
+          "defaultFinalTier": "4K",
+          "defaultDraftResolution": "2048x2048",
+          "defaultFinalResolution": "4096x4096",
+          "outputFormats": [
+            "png",
+            "webp",
+            "jpeg"
+          ],
+          "supportsReferenceImages": true,
+          "maxReferenceImages": 4,
+          "referenceMode": "multi_attachment",
+          "timeoutSec": 180,
+          "maxConcurrency": 5,
+          "failoverGroup": "google-flow-image",
+          "purpose": "Generate and edit images via Flow2API Gemini v1beta generateContent (Nano Banana 3/2.1/Pro/Lite and Flow SVG/layer tools)."
+        },
+        "video": {
+          "kind": "http_api",
+          "protocolVersion": "videocreator.video.v1",
+          "modes": [
+            "t2v",
+            "i2v",
+            "full_ref"
+          ],
+          "supportedResolutions": [
+            "720p"
+          ],
+          "defaultDraftResolution": "720p",
+          "defaultFinalResolution": "720p",
+          "supportsNativeAudio": true,
+          "durationRangeSec": [
+            3,
+            15
+          ],
+          "modelEnv": "FLOW2API_VIDEO_MODEL",
+          "defaultModel": "omni-1.2-flash",
+          "availableModels": [
+            "omni-1.2-flash",
+            "omni-1.2-flash-extend",
+            "veo-3.1-lite"
+          ],
+          "promptCharLimit": 8000,
+          "negativeCharLimit": 0,
+          "supportsSeed": false,
+          "supportsDraftToFinal": false,
+          "supportsFirstFrameDataUrl": true,
+          "supportsLastFrameDataUrl": false,
+          "timeoutSec": 600,
+          "maxConcurrency": 5,
+          "failoverGroup": "google-flow-video",
+          "purpose": "Generate videos via Flow2API Gemini v1beta generateContent (Omni 1.2 Flash 3-15s up to 3 refs; Veo 3.1 Lite 4/6/8s I2V/R2V)."
+        },
+        "purpose": "Unified Google Flow (Flow2API Gemini v1beta) provider serving both image and video domains via dual category tags."
+      },
+      "notes": "Dual-tagged unified resource (category:image_provider + category:video_provider). Set FLOW2API_BASE_URL and FLOW2API_API_KEY in .env (optional FLOW2API_IMAGE_MODEL / FLOW2API_VIDEO_MODEL). Enable via Option B approval."
+    },
+    {
+      "id": "colab-gpu-t4",
+      "name": "Google Colab GPU (T4 · HTTP API)",
+      "adapterId": "colab_http_api",
+      "enabled": false,
+      "tags": [
+        "category:compute_backend",
+        "transport:http_api",
+        "capability:remote_gpu",
+        "capability:gpu_t4",
+        "capability:cycles_optix",
+        "capability:blender_render",
+        "domain:modeling",
+        "domain:video",
+        "governance:requires_oauth",
+        "governance:opt_in_disabled"
+      ],
+      "binding": {
+        "kind": "http_api",
+        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
+        "baseUrlEnv": "COLAB_API_BASE_URL",
+        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
+        "env": {},
+        "passEnv": [
+          "COLAB_API_BASE_URL",
+          "COLAB_ACCESS_TOKEN"
+        ]
+      },
+      "config": {
+        "provider": "google_colab",
+        "gpuType": "T4",
+        "runtimeSpec": "gpu-t4",
+        "maxRuntimeSec": 3600,
+        "idleShutdownSec": 300,
+        "purpose": "Optional remote NVIDIA T4 GPU compute backend over Google Colab v1beta HTTP API for Cycles OptiX rendering and video jobs.",
+        "whenToUse": "Use when local GPU rendering is too slow and user has approved enabling remote Colab GPU execution.",
+        "notFor": [
+          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
+        ],
+        "caveats": [
+          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
+        ],
+        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval."
+      },
+      "notes": "Disabled by default. Uses Google Colab HTTP API (colaboratory.googleapis.com/v1beta) with mandatory finally VM teardown."
+    },
+    {
+      "id": "colab-gpu-a100",
+      "name": "Google Colab GPU (A100 · HTTP API)",
+      "adapterId": "colab_http_api",
+      "enabled": false,
+      "tags": [
+        "category:compute_backend",
+        "transport:http_api",
+        "capability:remote_gpu",
+        "capability:gpu_a100",
+        "capability:cycles_optix",
+        "capability:blender_render",
+        "capability:ai_inference",
+        "domain:modeling",
+        "domain:video",
+        "domain:image",
+        "governance:requires_oauth",
+        "governance:opt_in_disabled"
+      ],
+      "binding": {
+        "kind": "http_api",
+        "endpointUrl": "https://colaboratory.googleapis.com/v1beta",
+        "baseUrlEnv": "COLAB_API_BASE_URL",
+        "apiKeyEnv": "COLAB_ACCESS_TOKEN",
+        "env": {},
+        "passEnv": [
+          "COLAB_API_BASE_URL",
+          "COLAB_ACCESS_TOKEN"
+        ]
+      },
+      "config": {
+        "provider": "google_colab",
+        "gpuType": "A100",
+        "runtimeSpec": "gpu-a100",
+        "maxRuntimeSec": 3600,
+        "idleShutdownSec": 300,
+        "purpose": "Optional remote NVIDIA A100 GPU compute backend over Google Colab v1beta HTTP API for Cycles OptiX rendering, video jobs, and AI inference.",
+        "whenToUse": "Use for approved Colab GPU jobs that need the A100's higher throughput or GPU memory.",
+        "notFor": [
+          "Local authoring, GLB inspection, HTML bundling, or unattended jobs without OAuth/ADC credentials."
+        ],
+        "caveats": [
+          "Disabled by default (enabled: false). Requires valid Google Colab OAuth/ADC access token and consumes Colab Compute Units."
+        ],
+        "setupHint": "Set COLAB_ACCESS_TOKEN (optional COLAB_API_BASE_URL) in .env and enable explicitly via Option B user approval."
+      },
+      "notes": "Disabled by default. High-throughput NVIDIA A100 Colab backend over HTTP API with mandatory finally VM teardown."
     }
   ],
   "roles": {

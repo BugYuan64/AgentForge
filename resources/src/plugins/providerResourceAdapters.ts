@@ -261,6 +261,16 @@ export const PROVIDER_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     bindingKind: "cli_agent",
     canonicalTags: [RESOURCE_CATEGORY_TAGS.video_provider, "transport:cli_agent"],
   }),
+  makeSimpleAdapter({
+    adapterId: "dual_http_media_provider",
+    name: "Dual-Category HTTP Image & Video Provider Adapter",
+    bindingKind: "http_api",
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.image_provider,
+      RESOURCE_CATEGORY_TAGS.video_provider,
+      "transport:http_api",
+    ],
+  }),
 
   // Code engines & filesystem asset packs
   makeSimpleAdapter({

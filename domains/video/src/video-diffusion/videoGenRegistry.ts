@@ -14,6 +14,7 @@ import {
 } from "../../../../platform/mcp/companionClient.js";
 import type { VideoProviderPlugin } from "../shared/contracts/index.js";
 import { expandMcpArgsTemplate } from "../shared/mcpTemplateUtils.js";
+import { createGoogleFlowVideoProviderModule } from "./googleFlowVideo.js";
 import { createHttpApiVideoProviderModule } from "./httpVideoProvider.js";
 
 export interface VideoGenProbeResult {
@@ -1946,6 +1947,7 @@ export function createDefaultVideoGenProviderRegistry(
   );
 
   registry.register(createHttpApiVideoProviderModule(), { asKindFallback: true });
+  registry.register(createGoogleFlowVideoProviderModule());
 
   return registry;
 }

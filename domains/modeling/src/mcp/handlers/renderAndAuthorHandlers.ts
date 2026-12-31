@@ -599,6 +599,7 @@ export function createRenderAndAuthorHandlers(
               projectId: stringOption(args.projectId),
               scriptPath: stringOption(rOpts.scriptPath ?? args.scriptPath),
               blendPath: stringOption(rOpts.blendPath ?? args.blendPath),
+              computeTarget: stringOption(rOpts.computeTarget ?? args.computeTarget),
               outDir,
               frameStart: numberOption(rOpts.frameStart ?? args.frameStart),
               frameEnd: numberOption(rOpts.frameEnd ?? args.frameEnd),

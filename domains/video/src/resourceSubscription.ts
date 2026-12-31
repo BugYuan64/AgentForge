@@ -14,6 +14,10 @@ export const VIDEO_DOMAIN_RESOURCES: DomainResourceSubscription = {
     { allTags: [RESOURCE_CATEGORY_TAGS.media_tool] },
     { allTags: [RESOURCE_CATEGORY_TAGS.code_engine] },
     { allTags: [RESOURCE_CATEGORY_TAGS.asset_pack], anyTags: ["domain:video", "domain:shared"] },
+    {
+      allTags: [RESOURCE_CATEGORY_TAGS.compute_backend, "capability:remote_gpu"],
+      anyTags: ["domain:video", "domain:shared"],
+    },
   ],
 };
 

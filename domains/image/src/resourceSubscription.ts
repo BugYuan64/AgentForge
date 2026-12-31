@@ -17,6 +17,10 @@ export const IMAGE_DOMAIN_RESOURCES: DomainResourceSubscription = {
       ],
     },
     { allTags: [RESOURCE_CATEGORY_TAGS.asset_pack], anyTags: ["domain:image", "domain:shared"] },
+    {
+      allTags: [RESOURCE_CATEGORY_TAGS.compute_backend, "capability:remote_gpu"],
+      anyTags: ["domain:image", "domain:shared"],
+    },
   ],
 };
 

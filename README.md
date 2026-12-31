@@ -19,7 +19,7 @@
      - **Game**：`game_designer` → `game_script_coder`（`game-gdscript-logic`） / `game_scene_coder`（`game-scene-shader`）→ `game_playability_critic`（**5 轴 `gameScorecard`**，无头与图形会话严格分离）。
    - 四域评分卡拒绝 `null`/`""`/`false` 静默转 0，统一实行 `< 6/10` 硬底线阻断（任意一轴低于 6 分自动将 `approve` 降级为 `revise` 并标记 `deliveryGateStatus: "visual_review_failed"`），与统一交付门禁状态机（`delivery_approved` / `approved_with_role_bypass_warning` [四域已统一 emit] / `visual_review_failed` / `pending_visual_review` / `tech_qc_failed`；`stale` 为 Video `deliveryGateStatus` 枚举值，Modeling/Game 以 `effectiveState: "stale"` 表达）全部写入交付报告。
 3. **统一单源资源池（v5）+ Option B 审批锁 + 65 个三层内置技能 + 45 个工作流节点**
-   - `resources/` 工作区维护规范注册表 `resources/registry/agentforge.resources.json`（`schemaVersion: 5`）。本机配置使用 Git 忽略的 `resources/registry/agentforge.resources.local.json`。注册表定义 **4 个顶层池**：`executors`（**单层 Layer-1 执行器池**，5 个认知算力插件）、`resources[]`（**Layer-2 资源池**，**32 项资源 / 9 大类别**，含 2A 工具驱动与 2B 能力提供者）、`roles` 与 `skills`。各域通过 `resourceSubscription.ts` 声明式订阅 Layer-2 资源。`sculta-mcp` 设置 `config.probeArgs: ["--version"]`。
+   - `resources/` 工作区维护规范注册表 `resources/registry/agentforge.resources.json`（`schemaVersion: 5`）。本机配置使用 Git 忽略的 `resources/registry/agentforge.resources.local.json`。注册表定义 **4 个顶层池**：`executors`（**单层 Layer-1 执行器池**，5 个认知算力插件）、`resources[]`（**Layer-2 资源池**，**36 项资源 / 10 大类别**，含 2A 工具驱动、2B 能力提供者、双类别统一资源 `google-flow` 与 `colab-gpu-*` 远程算力后端）、`roles` 与 `skills`。各域通过 `resourceSubscription.ts` 声明式订阅 Layer-2 资源（支持单条资源挂载双 `category:*` 标签并在 `imageProviders` / `videoProviders` 独立投影）。`sculta-mcp` 设置 `config.probeArgs: ["--version"]`。
    - **三层内置技能池（v5 注册表已索引 65/65）**：角色定位与平台指南层（`host/skills/` 7 个，其中 `videocreator-platform` 与 `brain-worker-orchestration` 逐字节镜像于 `.agents/skills/` 供宿主自动发现）、风格中立域级编排与工种层（`domains/{image,video,modeling,game}/skills/domain/` **41** 个，默认严格风格中立 `styleMode: "neutral_prompt_driven"`）、以及零代码可扩展的按需风格层（`domains/{image,video,modeling,game}/skills/styles/` **17** 个，`loadPolicy: on_demand`）。
    - **Layer-1 角色执行器 + Layer-2A 15 个工具驱动 + Layer-2B 五大能力提供者 + 45 工作流节点 / 15 套 DAG 模板**：内建 5 个标准执行器插件（`codex-cli`、`claude-cli`、`agy-cli`、`builtin-api`、`deterministic-local`），以 `lastUsed`（及 Worker 并发 `allocationSet`）驱动模型与思考强度切换；15 个已适配工具驱动（含 `matte-cutout`）全部受 `enabled: boolean` + Option B 审批锁与 `registry-audit.jsonl` 审计保护；控制面提供 9 阶段 45 个工作流节点与 15 套 DAG 模板，支持 `direct_generate` / `guided_debug` 双创作模式。
 4. **纯代码 Procedural Theater 3.0（0% 2.5D 容忍）与双轨视频/图像/3D/游戏闭环**
@@ -146,6 +146,6 @@ npm run test
 
 ## 文档索引
 
-- **核心架构规范（中文权威详单）**：7 个 Workspace、统一四角色闭环微内核与三要素动态特化、**5 项单层 L1 执行器 + 32 项 L2 资源池（9 类）**、65 个三层内置技能（v5 注册表已索引 65/65）、60 工具注册 MCP 拓扑、四域闭环实现、统一交付门禁状态机、已完成的架构收尾与技术债与架构扩展指南见 [核心架构与系统实现规范](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
+- **核心架构规范（中文权威详单）**：7 个 Workspace、统一四角色闭环微内核与三要素动态特化、**5 项单层 L1 执行器 + 36 项 L2 资源池（10 类）**、65 个三层内置技能（v5 注册表已索引 65/65）、60 工具注册 MCP 拓扑、四域闭环实现、统一交付门禁状态机、已完成的架构收尾与技术债与架构扩展指南见 [核心架构与系统实现规范](docs/ARCHITECTURE_AND_IMPLEMENTATION.md)。
 - **Core Platform Architecture (English Spec)**：模块边界、四角色微内核、交付门禁状态机与工程不变量见 [Core Platform Architecture](docs/platform-architecture.md)。
 - **资源入库规范**：外部资源分类、L1/L2 工艺元数据与 6 道自动化门禁见 [资源入库指南](docs/RESOURCE_INGESTION_GUIDE.md)。

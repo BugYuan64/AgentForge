@@ -1,6 +1,8 @@
 import { isToolDisabled, ResourceDisabledError } from "../config/runtimeContext.js";
 import { type ResourcePoolKey, registerAdaptedToolId } from "../contracts/pluginRegistry.js";
 
+export type ToolDriverPoolKey = ResourcePoolKey | "computeBackends";
+
 export interface ToolDriverSkillRef {
   skillId: string;
   referencePath?: string;
@@ -15,6 +17,7 @@ export interface ToolDriverSlotConfig {
   url?: string;
   env?: Record<string, string>;
   passEnv?: string[];
+  config?: Record<string, unknown>;
   probeArgs?: string[];
   timeoutSec?: number;
   notes?: string;
@@ -47,6 +50,7 @@ export interface ToolInvokeRequest {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   signal?: AbortSignal;
+  requiredTags?: readonly string[];
 }
 
 export interface ToolInvokeResult {
@@ -96,7 +100,7 @@ export interface StructuredPluginError {
  */
 export interface ToolDriverPlugin<TCompat = Record<string, unknown>> {
   readonly id: string;
-  readonly pool: ResourcePoolKey;
+  readonly pool: ToolDriverPoolKey;
   readonly licenseBoundary?: "external_gpl_process" | "standard";
   readonly workerSkillRefs?: ReadonlyArray<ToolDriverSkillRef>;
 
@@ -144,7 +148,7 @@ export class ToolDriverRegistry {
     return [...this.drivers.values()];
   }
 
-  listByPool(pool: ResourcePoolKey): ToolDriverPlugin[] {
+  listByPool(pool: ToolDriverPoolKey): ToolDriverPlugin[] {
     return this.list().filter((driver) => driver.pool === pool);
   }
 

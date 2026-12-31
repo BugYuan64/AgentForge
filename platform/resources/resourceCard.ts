@@ -762,7 +762,11 @@ export function buildCardInputFromUnifiedEntry(
     envVars,
     licenseNote: typeof cfg.licenseNote === "string" ? cfg.licenseNote : undefined,
     quickCapabilities: quick,
-    capabilities: { ...cfg, transport: entry.binding.kind },
+    capabilities: {
+      ...cfg,
+      transport: entry.binding.kind,
+      ...(entry.disabledTags?.length ? { disabledTags: [...entry.disabledTags] } : {}),
+    },
     probe,
   };
 }

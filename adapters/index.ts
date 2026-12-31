@@ -425,13 +425,20 @@ export function createDefaultPlatformRuntime(options: {
     entries: ReturnType<typeof pluginRegistryToUnifiedResources>["resources"],
     resourceId: string,
     fallbackEnabled: boolean,
+    requiredTags?: readonly (
+      | "category:image_provider"
+      | "category:video_provider"
+      | "category:audio_tool"
+      | "category:modeling_tool"
+    )[],
   ): boolean => {
     const entry = entries.find((item) => item.id === resourceId);
     if (!entry) return fallbackEnabled && !isToolDisabled(resourceId);
-    return defaultResourcePluginRegistry.evaluateEnabledState(entry, entries).enabled;
+    return defaultResourcePluginRegistry.evaluateTagEnabledState(entry, entries, requiredTags)
+      .enabled;
   };
   const isModelingToolEnabled = (toolId: string): boolean =>
-    isUnifiedResourceEnabled(initialUnified.resources, toolId, true);
+    isUnifiedResourceEnabled(initialUnified.resources, toolId, true, ["category:modeling_tool"]);
 
   const resolveProviderEnabled: ProviderEnabledResolver = (provider, set) => {
     const unified = pluginRegistryToUnifiedResources(readConfig());
@@ -460,11 +467,24 @@ export function createDefaultPlatformRuntime(options: {
               set.id === VIDEO_DIFFUSION_RESOURCE_SET_ID
             ? provider.id
             : undefined;
+    const requiredTags =
+      set.id === IMAGE_REFERENCE_RESOURCE_SET_ID || set.id === IMAGE_RESOURCE_SET_IDS.generate
+        ? (["category:image_provider"] as const)
+        : set.id === VIDEO_DIFFUSION_RESOURCE_SET_ID
+          ? (["category:video_provider"] as const)
+          : set.id === AUDIO_TTS_RESOURCE_SET_ID
+            ? (["category:audio_tool"] as const)
+            : set.workspaceKind === "modeling"
+              ? (["category:modeling_tool"] as const)
+              : undefined;
     if (directToolId) {
-      return isUnifiedResourceEnabled(entries, directToolId, provider.enabled);
+      return (
+        provider.enabled &&
+        isUnifiedResourceEnabled(entries, directToolId, provider.enabled, requiredTags)
+      );
     }
     for (const toolId of provider.requiredTools) {
-      if (!isUnifiedResourceEnabled(entries, toolId, true)) return false;
+      if (!isUnifiedResourceEnabled(entries, toolId, true, requiredTags)) return false;
     }
     return provider.enabled;
   };

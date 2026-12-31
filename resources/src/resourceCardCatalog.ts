@@ -225,6 +225,96 @@ export const BUILTIN_RESOURCE_CARDS: readonly ResourceCardCatalogEntry[] = [
     },
   },
   {
+    id: "google-flow",
+    category: "image_provider",
+    domain: "shared",
+    summary:
+      "Unified Google Flow (Flow2API Gemini v1beta) provider for both image generation (Nano Banana / Flow SVG & layers) and video generation (Omni 1.2 Flash / Veo 3.1 Lite).",
+    whenToUse:
+      "Use for Gemini v1beta image synthesis, multi-reference editing, Flow SVG/layer tools, and 3-15s video generation (T2V/I2V/R2V).",
+    notFor: ["In-place draft-to-final video upscale or seed-locked regeneration."],
+    caveats: [
+      "Dual-tagged with both category:image_provider and category:video_provider.",
+      "Veo 3.1 Lite accepts durationSeconds 4/6/8; Omni 1.2 Flash accepts 3-15s and up to 3 reference images.",
+    ],
+    setupHint:
+      "Set FLOW2API_BASE_URL and FLOW2API_API_KEY in .env (optional FLOW2API_IMAGE_MODEL / FLOW2API_VIDEO_MODEL), then enable with Option B approval.",
+    linkedSkills: [
+      { skillId: "image-generation-pipeline" },
+      { skillId: "diffusion-video-pipeline" },
+    ],
+    quickCapabilities: {
+      transport: "http_api",
+      protocol: "gemini_v1beta",
+      dualCategory: ["image_provider", "video_provider"],
+      maxConcurrency: 5,
+    },
+    capabilities: {
+      imageModels: [
+        "nano-banana-3",
+        "gemini-3.1-flash-image",
+        "gemini-3.1-flash-lite-image",
+        "gemini-3.0-pro-image",
+        "gemini-flow-svg",
+        "gemini-flow-layers",
+        "gemini-flow-segments",
+      ],
+      videoModels: ["omni-1.2-flash", "omni-1.2-flash-extend", "veo-3.1-lite"],
+      videoModes: ["t2v", "i2v", "full_ref"],
+      durationRangeSec: [3, 15],
+      supportsReferenceImages: true,
+      maxImageReferenceImages: 4,
+      maxVideoReferenceImages: 3,
+      supportsDraftToFinal: false,
+      supportsSeed: false,
+      flowImageTools: ["svg", "decompose-layers", "segments", "crop", "upsample"],
+    },
+  },
+  {
+    id: "colab-gpu-t4",
+    category: "compute_backend",
+    domain: "shared",
+    summary: "Run Blender Cycles OptiX renders and video jobs on a remote NVIDIA T4 through Colab.",
+    whenToUse: "Offload GPU jobs when local rendering is too slow and Colab execution is approved.",
+    notFor: ["Local authoring, GLB inspection, or HTML bundling."],
+    caveats: [
+      "Disabled by default. Requires Google OAuth/ADC credentials and uses Colab Compute Units.",
+    ],
+    setupHint:
+      "Set COLAB_ACCESS_TOKEN and optionally COLAB_API_BASE_URL in .env, then enable with Option B approval.",
+    linkedSkills: [{ skillId: "3d-blender-modeling" }],
+    quickCapabilities: { remoteGpu: true, gpuType: "T4" },
+    capabilities: {
+      transport: "http_api",
+      cyclesOptix: true,
+      blenderRender: true,
+      videoJobs: true,
+    },
+  },
+  {
+    id: "colab-gpu-a100",
+    category: "compute_backend",
+    domain: "shared",
+    summary:
+      "Run demanding renders, video jobs, and AI inference on a remote NVIDIA A100 through Colab.",
+    whenToUse: "Use for approved GPU jobs that need the A100's higher throughput or GPU memory.",
+    notFor: ["Local authoring, GLB inspection, or HTML bundling."],
+    caveats: [
+      "Disabled by default. Requires Google OAuth/ADC credentials and uses Colab Compute Units.",
+    ],
+    setupHint:
+      "Set COLAB_ACCESS_TOKEN and optionally COLAB_API_BASE_URL in .env, then enable with Option B approval.",
+    linkedSkills: [{ skillId: "3d-blender-modeling" }],
+    quickCapabilities: { remoteGpu: true, gpuType: "A100", aiInference: true },
+    capabilities: {
+      transport: "http_api",
+      cyclesOptix: true,
+      blenderRender: true,
+      videoJobs: true,
+      aiInference: true,
+    },
+  },
+  {
     id: "blender-3d",
     category: "modeling_tool",
     domain: "modeling",

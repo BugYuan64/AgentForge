@@ -20,6 +20,8 @@ const DEFAULT_ALLOWED_INSTANCE_TAG_PREFIXES = ["domain:", "capability:", "govern
 export interface ResolvedResourceEntry {
   entry: ResourcePoolEntry;
   effectiveTags: ResourceTag[];
+  activeTags: ResourceTag[];
+  disabledTags?: ResourceTag[];
   effectivelyEnabled: boolean;
   disabledReason?: string;
   adapter?: ResourceAdapterPlugin;
@@ -27,6 +29,10 @@ export interface ResolvedResourceEntry {
 
 function dedupeTags(tags: readonly ResourceTag[]): ResourceTag[] {
   return [...new Set(tags)];
+}
+
+export function resolveDisabledTags(entry: Pick<ResourcePoolEntry, "disabledTags">): ResourceTag[] {
+  return entry.disabledTags?.length ? dedupeTags(entry.disabledTags) : [];
 }
 
 export class ResourcePluginRegistry {
@@ -112,6 +118,34 @@ export class ResourcePluginRegistry {
     return { enabled: true };
   }
 
+  isTagDisabled(entry: Pick<ResourcePoolEntry, "disabledTags">, tag: ResourceTag): boolean {
+    return resolveDisabledTags(entry).includes(tag);
+  }
+
+  resolveActiveTags(entry: ResourcePoolEntry): ResourceTag[] {
+    const disabled = new Set(resolveDisabledTags(entry));
+    if (disabled.size === 0) return this.resolveEffectiveTags(entry);
+    return this.resolveEffectiveTags(entry).filter((tag) => !disabled.has(tag));
+  }
+
+  evaluateTagEnabledState(
+    entry: ResourcePoolEntry,
+    allEntries: readonly ResourcePoolEntry[],
+    requiredTags: readonly ResourceTag[] = [],
+  ): { enabled: boolean; reason?: string } {
+    const base = this.evaluateEnabledState(entry, allEntries);
+    if (!base.enabled) return base;
+    for (const tag of requiredTags) {
+      if (this.isTagDisabled(entry, tag)) {
+        return {
+          enabled: false,
+          reason: `Tag '${tag}' is disabled in disabledTags for resource '${entry.id}'.`,
+        };
+      }
+    }
+    return { enabled: true };
+  }
+
   matchesTagQuery(
     entry: ResourcePoolEntry,
     query: ResourceTagQuery,
@@ -123,14 +157,15 @@ export class ResourcePluginRegistry {
     if (query.adapterIds?.length && !query.adapterIds.includes(entry.adapterId)) {
       return false;
     }
-    const tags = new Set(this.resolveEffectiveTags(entry));
-    if (query.allTags?.length && !query.allTags.every((tag) => tags.has(tag))) {
+    const effectiveTags = new Set(this.resolveEffectiveTags(entry));
+    const matchTags = query.onlyEnabled ? new Set(this.resolveActiveTags(entry)) : effectiveTags;
+    if (query.allTags?.length && !query.allTags.every((tag) => matchTags.has(tag))) {
       return false;
     }
-    if (query.anyTags?.length && !query.anyTags.some((tag) => tags.has(tag))) {
+    if (query.anyTags?.length && !query.anyTags.some((tag) => matchTags.has(tag))) {
       return false;
     }
-    if (query.noneTags?.length && query.noneTags.some((tag) => tags.has(tag))) {
+    if (query.noneTags?.length && query.noneTags.some((tag) => effectiveTags.has(tag))) {
       return false;
     }
     return true;
@@ -144,9 +179,12 @@ export class ResourcePluginRegistry {
     for (const entry of entries) {
       if (!this.matchesTagQuery(entry, query, entries)) continue;
       const enabledState = this.evaluateEnabledState(entry, entries);
+      const disabledTags = resolveDisabledTags(entry);
       out.push({
         entry,
         effectiveTags: this.resolveEffectiveTags(entry),
+        activeTags: this.resolveActiveTags(entry),
+        ...(disabledTags.length > 0 ? { disabledTags } : {}),
         effectivelyEnabled: enabledState.enabled,
         disabledReason: enabledState.reason,
         adapter: this.adapters.get(entry.adapterId),
@@ -162,8 +200,15 @@ export class ResourcePluginRegistry {
   ): ResolvedResourceEntry[] {
     const seen = new Set<string>();
     const out: ResolvedResourceEntry[] = [];
+    const domainTag =
+      subscription.domain !== "cross_domain"
+        ? (`domain:${subscription.domain}` as ResourceTag)
+        : undefined;
     for (const entry of entries) {
       if (seen.has(entry.id)) continue;
+      if (options.onlyEnabled && domainTag && this.isTagDisabled(entry, domainTag)) {
+        continue;
+      }
       const matched = subscription.selectors.some((selector) =>
         this.matchesTagQuery(
           entry,
@@ -173,10 +218,24 @@ export class ResourcePluginRegistry {
       );
       if (!matched) continue;
       seen.add(entry.id);
-      const enabledState = this.evaluateEnabledState(entry, entries);
+      let enabledState = this.evaluateTagEnabledState(entry, entries, domainTag ? [domainTag] : []);
+      if (enabledState.enabled && !options.onlyEnabled) {
+        const hasActiveDomainSelector = subscription.selectors.some((selector) =>
+          this.matchesTagQuery(entry, { ...selector, onlyEnabled: true }, entries),
+        );
+        if (!hasActiveDomainSelector) {
+          enabledState = {
+            enabled: false,
+            reason: `All tags subscribed by domain '${subscription.domain}' are disabled in disabledTags for resource '${entry.id}'.`,
+          };
+        }
+      }
+      const disabledTags = resolveDisabledTags(entry);
       out.push({
         entry,
         effectiveTags: this.resolveEffectiveTags(entry),
+        activeTags: this.resolveActiveTags(entry),
+        ...(disabledTags.length > 0 ? { disabledTags } : {}),
         effectivelyEnabled: enabledState.enabled,
         disabledReason: enabledState.reason,
         adapter: this.adapters.get(entry.adapterId),
@@ -216,7 +275,11 @@ export class ResourcePluginRegistry {
     allEntries: readonly ResourcePoolEntry[],
     req: ToolInvokeRequest,
   ): Promise<ToolInvokeResult> {
-    const enabledState = this.evaluateEnabledState(entry, allEntries);
+    const enabledState = this.evaluateTagEnabledState(
+      entry,
+      allEntries,
+      (req.requiredTags ?? []) as ResourceTag[],
+    );
     if (!enabledState.enabled) {
       const categoryTag =
         this.resolveEffectiveTags(entry).find((tag) => tag.startsWith("category:")) ?? "resources";

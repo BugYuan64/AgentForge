@@ -16,7 +16,7 @@ import type {
 
 /**
  * Structured namespaced resource tag (`<namespace>:<value>`):
- * - `category:*`   (covers the 9 Layer-2 resource categories. Layer-1 executors live in the top-level `executors` pool.)
+ * - `category:*`   (covers the 10 Layer-2 resource categories. Layer-1 executors live in the top-level `executors` pool.)
  * - `capability:*` (fine-grained capability matched by ResourceSetRegistry / WorkflowNodes)
  * - `domain:*`     (owner or applicable domain: image | video | modeling | game | shared)
  * - `transport:*`  (carrier kind: binary | script_runtime | companion_mcp | cli_agent | http_api | external_brain | npm_package | fs_pack)
@@ -31,6 +31,17 @@ export const ResourceTagSchema = z
   );
 export type ResourceTag = z.infer<typeof ResourceTagSchema>;
 
+export const DISABLEABLE_RESOURCE_TAG_PREFIXES = ["category:", "domain:", "capability:"] as const;
+
+export function isDisableableResourceTag(tag: string): boolean {
+  return DISABLEABLE_RESOURCE_TAG_PREFIXES.some((prefix) => tag.startsWith(prefix));
+}
+
+export const DisableableResourceTagSchema = ResourceTagSchema.refine(
+  isDisableableResourceTag,
+  "disabledTags only permits 'category:*', 'domain:*', or 'capability:*' tags ('transport:*' and 'governance:*' cannot be disabled).",
+);
+
 export const RESOURCE_CATEGORY_TAGS = {
   image_provider: "category:image_provider",
   video_provider: "category:video_provider",
@@ -39,6 +50,7 @@ export const RESOURCE_CATEGORY_TAGS = {
   audio_tool: "category:audio_tool",
   media_tool: "category:media_tool",
   game_tool: "category:game_tool",
+  compute_backend: "category:compute_backend",
   code_engine: "category:code_engine",
   asset_pack: "category:asset_pack",
 } as const satisfies Record<string, ResourceTag>;
@@ -115,6 +127,7 @@ export const ResourcePoolEntrySchema = z.object({
   isDefault: z.boolean().optional(),
   parentResourceId: z.string().min(1).max(80).optional(),
   tags: z.array(ResourceTagSchema).default([]),
+  disabledTags: z.array(DisableableResourceTagSchema).optional(),
   binding: ResourceBindingSchema,
   config: z.record(z.string(), z.unknown()).default({}),
   notes: z.string().max(600).default(""),

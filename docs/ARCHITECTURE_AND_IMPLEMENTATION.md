@@ -89,7 +89,7 @@ flowchart TB
 | 目录 / 包名 | 职责定位 | 强制依赖边界 |
 | --- | --- | --- |
 | `platform/` (`@agentforge/core`) | 平台零领域依赖微内核：SQLite `PlatformStore`、CAS、`handoff.v1`、DAG 调度、候选工作区原子提交、**统一四角色微内核 (`platform/roles/`)**、**Layer-1 执行器 (`platform/executors/`)**、**统一资源池引擎 (`platform/resources/`)**、单源注册表内核 (`registryKernel.ts`)、Layer-2A/2B 插件契约、核心驱动（`ffmpeg`/`ffprobe`/`chromium`）、`SkillResolver`、提示词方法论与 Scoped Worker MCP | 严禁导入 `domains/*`、`resources/*`、`adapters/`、`presets/`、`video/`、`studio/` 或 `StoryboardSchema`；严禁 `fs.linkSync`/`fs.promises.link` |
-| `resources/` (`@agentforge/resources`) | 解耦外部 Layer-2 资源池工作区：具体 `ResourceAdapterPlugin`（托管二进制/传输探针与权威 `canonicalTags`）与规范 `schemaVersion: 5` 注册表（[agentforge.resources.json](../resources/registry/agentforge.resources.json)，顶层分离 L1 `executors` [5] 与 L2 `resources[]` [32 项 / 9 类]） | 零导入 `domains/*`、`adapters/`、`gateway/` |
+| `resources/` (`@agentforge/resources`) | 解耦外部 Layer-2 资源池工作区：具体 `ResourceAdapterPlugin`（托管二进制/传输探针与权威 `canonicalTags`）与规范 `schemaVersion: 5` 注册表（[agentforge.resources.json](../resources/registry/agentforge.resources.json)，顶层分离 L1 `executors` [5] 与 L2 `resources[]` [36 项 / 10 类]） | 零导入 `domains/*`、`adapters/`、`gateway/` |
 | `gateway/` (`@agentforge/gateway`) | 极薄 4 工具 MCP 路由器；懒启动并热保活 `image`/`video`/`modeling`/`game`/`control`，10 分钟空闲 TTL 自动回收，原生透传内联 PNG `ImageContent`，进程内直读受禁用门控保护的 `SKILL.md` | 零导入 `domains/*`、`host/`、`adapters/` |
 | `adapters/` | 组合根、控制面入口与运维 CLI：`createDefaultPlatformRuntime`（[adapters/index.ts](../adapters/index.ts)）、独立控制面 MCP（[controlMcp.ts](../adapters/controlMcp.ts) / [controlCli.ts](../adapters/controlCli.ts)）、`vc:control` CLI（[controlToolCli.ts](../adapters/controlToolCli.ts)）、轻量化运维 CLI（[devCli.ts](../adapters/devCli.ts)：`doctor` / `validate:presets` / `benchmark`）与后台脱离式协调守护进程（[daemon.ts](../adapters/daemon.ts)） | 装配四域适配器与五大能力提供者注册表（注：目录名保留历史 `adapters/`，非工具驱动目录） |
 | `domains/image/` (`@agentforge/image`) | 独立图像工作室：多源生图台账与幂等缓存、HTML/CSS/SVG 精排与 `imageWorkers.ts` 并行编码、9 种非破坏性编辑（含独立保留的 `extract_parallax_layers`）、多页系列、机器 QC、5 轴 `imageScorecard` 审片、交付报告与 `handoff.v1` | 零依赖 `video`/`modeling`/`game`；11 个域内 Skill（6 `domain/` + 5 `styles/`） |
@@ -178,23 +178,25 @@ flowchart LR
 
 ### 4.1 解耦统一资源池与单源注册表内核
 
-- **规范 v5 注册表**。`resources/` 工作区维护 `schemaVersion: 5` 的注册表，本机配置使用 Git 忽略的 `resources/registry/agentforge.resources.local.json`。注册表定义 **4 个顶层池**：`executors`（单层 L1 认知算力，5 项）、`resources[]`（L2 工具/提供者/引擎/资产包，**32 项 / 9 大类别**，每项由对应 `ResourceAdapterPlugin` 拥有权威 `canonicalTags`）、`roles`、`skills`。[resources/registry/agentforge.resources.json](../resources/registry/agentforge.resources.json)
-- **32 项 Layer-2 资源完整分布（9 大类别，标明默认 `on`/`off` 状态）**：
-  - `category:image_provider`（5）：`external-brain-image-gen`（on）、`agy-image`（on）、`codex-image`（off）、`comfyui-mcp`（off）、`muse-image`（on）
-  - `category:video_provider`（3）：`kling-cli`（off）、`comfyui-video-mcp`（off）、`muse-video2`（off）
+- **规范 v5 注册表**。`resources/` 工作区维护 `schemaVersion: 5` 的注册表，本机配置使用 Git 忽略的 `resources/registry/agentforge.resources.local.json`。注册表定义 **4 个顶层池**：`executors`（单层 L1 认知算力，5 项）、`resources[]`（L2 工具/提供者/引擎/资产包/远程算力，**36 项 / 10 大类别**，每项由对应 `ResourceAdapterPlugin` 拥有权威 `canonicalTags`；支持单条资源挂载双 `category:*` 标签并以 `config.image`/`config.video` 子配置分域投影）、`roles`、`skills`。[resources/registry/agentforge.resources.json](../resources/registry/agentforge.resources.json)
+- **36 项 Layer-2 资源完整分布（10 大类别，标明默认 `on`/`off` 状态）**：
+  - `category:image_provider`（5 项单类别）：`external-brain-image-gen`（on）、`agy-image`（on）、`codex-image`（off）、`comfyui-mcp`（off）、`muse-image`（on）
+  - `category:video_provider`（3 项单类别）：`kling-cli`（off）、`comfyui-video-mcp`（off）、`muse-video2`（off）
+  - `category:image_provider` + `category:video_provider`（1 项双类别）：`google-flow`（off，`google_flow_http_api`，Flow2API Gemini v1beta，`FLOW2API_BASE_URL` / `FLOW2API_API_KEY`，可选 `FLOW2API_IMAGE_MODEL` / `FLOW2API_VIDEO_MODEL`，`maxConcurrency: 5`）
   - `category:modeling_tool`（2）：`blender-3d`（off）、`sculta-mcp`（off，`config.probeArgs: ["--version"]`）
   - `category:browser_capture`（1）：`chromium`（on）
   - `category:audio_tool`（5）：`edge-tts`（on）、`kokoro-local`（off）、`openai-tts`（off）、`asr-whisper`（off）、`sox`（off）
   - `category:media_tool`（5）：`ffmpeg`（on）、`ffprobe`（on）、`manim`（off）、`imagemagick`（off）、`matte-cutout`（off）
   - `category:game_tool`（2）：`godot`（off）、`godot-export-templates`（off）
   - `category:code_engine`（5）：`remotion-core`（on）、`animation-primitives`（on）、`remotion-motion-ecosystem`（on）、`lucide-icons`（on）、`remotion-three-3d`（on）
-  - `category:asset_pack`（4）：`builtin-modeling-presets`（on）、`builtin-production-presets`（on）、`builtin-library-top40`（on）、`builtin-methodology-packs`（off）
+  - `category:asset_pack`（5）：`builtin-modeling-presets`（on）、`builtin-game-presets`（on）、`builtin-production-presets`（on）、`builtin-library-top40`（on）、`builtin-methodology-packs`（off）
+  - `category:compute_backend`（2）：`colab-gpu-t4`（off）、`colab-gpu-a100`（off）
 - **声明式域订阅**：四大域各自维护 `domains/{image,video,modeling,game}/src/resourceSubscription.ts`，只订阅所属域所需 Layer-2 资源标签集合，按需拉取探针与配置切片（共享 Layer-1 执行器池不在域订阅中重复登记）。
-- **Option B 审批锁与审计**：新增或开启任意 `enabled: true` 资源或执行器必须附带用户确认标记（`userApprovedEnableToggle: true` + `approvalNote`），获批记录追加写入 `<dataRoot>/registry-audit.jsonl`；未启用资源在运行时一律抛出 `ResourceDisabledError`。
+- **Option B 审批锁与标签级启停（`disabledTags`）**：每个资源保留顶层 `enabled` 作为总闸，并支持可选的 `disabledTags`（仅允许 `category:*`、`domain:*`、`capability:*`，禁止禁用 `transport:*` 与 `governance:*`），在不把状态塞进无状态 Layer-2A 驱动的前提下实现按类别/域/能力细粒度启停；新增或开启任意 `enabled: true` 资源、执行器，或在已启用资源上变更 `disabledTags`（按 `id#tag` 粒度 diff），均须附带用户确认标记（`userApprovedEnableToggle: true` + `approvalNote`）并追加写入 `<dataRoot>/registry-audit.jsonl`；未启用项在运行时一律抛出 `ResourceDisabledError`。
 
 ### 4.2 Layer-2A 工具驱动与 Layer-2B 能力提供者
 
-- **Layer-2A `ToolDriverPlugin`（15 个完整 5 要素适配驱动）**：`ffmpeg`（on）、`ffprobe`（on）、`chromium`（on）、`edge-tts`（on），以及 **11 个默认禁用（`enabled: false`）驱动**：`blender-3d`、`sculta-mcp`、`godot`、`godot-export-templates`、`manim`、`kokoro-local`、`openai-tts`、`asr-whisper`、`imagemagick`、`sox`、`matte-cutout`。全部实现 `probe`、`invoke`、`verifyArtifact`、`getCompatProfile`、`workerSkillRefs`。3 个尚未适配的 L0 空壳（`playwright-mcp`、`yt-dlp`、`python-audio`）保持移出默认池，若被手动添加则诚实上报 `status: "unimplemented_slot"` / `"blocked"`。
+- **Layer-2A `ToolDriverPlugin`（15 个核心/域驱动 + 2 个 HTTP 平台驱动，均实现完整 5 要素）**：`ffmpeg`（on）、`ffprobe`（on）、`chromium`（on）、`edge-tts`（on），以及 **13 个默认禁用（`enabled: false`）驱动**：`blender-3d`、`sculta-mcp`、`godot`、`godot-export-templates`、`manim`、`kokoro-local`、`openai-tts`、`asr-whisper`、`imagemagick`、`sox`、`matte-cutout`、`google-flow-http`（[googleFlowDriver.ts](../platform/drivers/googleFlowDriver.ts)，支撑双类别 `google-flow` 的 Gemini v1beta 生图/生视频与 Flow 图像工具）、`colab-http-compute`（[colabComputeDriver.ts](../platform/drivers/colabComputeDriver.ts)）。全部实现 `probe`、`invoke`、`verifyArtifact`、`getCompatProfile`、`workerSkillRefs`。3 个尚未适配的 L0 空壳（`playwright-mcp`、`yt-dlp`、`python-audio`）保持移出默认池，若被手动添加则诚实上报 `status: "unimplemented_slot"` / `"blocked"`。
 - **Layer-2B `CapabilityProviderPlugin`（五大能力注册表）**：`ImageProviderRegistry`、`VideoGenProviderRegistry`、`TtsProviderRegistry`、`ModelingProviderRegistry`、`GameEngineRegistry`，对称投影真实 `requiredTools` 与 `enabled` 状态至 `ResourceSetRegistry`，并支持按 `gpu_render` 等资源锁防冲突调度。
 
 ### 4.3 三层内置技能体系（v5 已索引 65/65）

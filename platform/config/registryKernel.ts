@@ -627,12 +627,24 @@ export function validatePluginRegistryConfig(
       : raw;
   const config = migratePluginRegistryV2ToV3(normalized, options);
   const seenToolIds = new Set<string>();
-  for (const pool of [...DOMAIN_TOOL_POOLS, "imageProviders", "videoProviders"] as const) {
+  for (const pool of DOMAIN_TOOL_POOLS) {
     for (const { id } of config[pool]) {
       if (seenToolIds.has(id)) {
         throw new PluginRegistryError(`Duplicate resource ID '${id}' in ${pool}.`);
       }
       seenToolIds.add(id);
+    }
+  }
+  // Allow a dual-category resource (image_provider + video_provider) to project under the same ID
+  // into both imageProviders and videoProviders, while still rejecting duplicates within a pool or
+  // collisions with domain tool pools.
+  for (const pool of ["imageProviders", "videoProviders"] as const) {
+    const seenPoolIds = new Set<string>();
+    for (const { id } of config[pool]) {
+      if (seenPoolIds.has(id) || seenToolIds.has(id)) {
+        throw new PluginRegistryError(`Duplicate resource ID '${id}' in ${pool}.`);
+      }
+      seenPoolIds.add(id);
     }
   }
   for (const skill of config.skills) {
@@ -1367,6 +1379,7 @@ export function detectEnableChanges(
 
 export interface LoadedRootRegistry {
   config: PluginRegistryConfig;
+  unified?: UnifiedResourceRegistryFile;
   configPath: string;
   localOverridePath: string;
   hasLocalOverride: boolean;
@@ -1420,6 +1433,7 @@ export function loadRootPluginRegistry(
     throw new PluginRegistryError(`Root plugin registry file not found: '${filename}'.`);
   }
   let config: PluginRegistryConfig;
+  let unified: UnifiedResourceRegistryFile | undefined;
   let sourceSchemaVersion: PluginRegistryConfig["schemaVersion"] | 5;
   try {
     const baseRaw: unknown = exists
@@ -1435,6 +1449,9 @@ export function loadRootPluginRegistry(
       !isV5RegistryDocument(baseRaw)
         ? pluginRegistryToUnifiedResources(config)
         : baseRaw;
+    if (isV5RegistryDocument(raw)) {
+      unified = UnifiedResourceRegistryFileSchema.parse(raw);
+    }
     if (!exists && options.createMissing) {
       atomicWritePlatformFile(
         path.dirname(filename),
@@ -1451,6 +1468,7 @@ export function loadRootPluginRegistry(
         const baseUnified = UnifiedResourceRegistryFileSchema.parse(raw);
         if (isUnifiedResourceRegistryOverride(localRaw)) {
           const mergedUnified = mergeUnifiedResourceRegistries(baseUnified, localRaw);
+          unified = mergedUnified;
           config = validatePluginRegistryConfig(mergedUnified, options);
         } else {
           config = mergePluginRegistryConfigs(config, localRaw, options);
@@ -1489,6 +1507,7 @@ export function loadRootPluginRegistry(
   }
   return {
     config,
+    ...(unified ? { unified } : {}),
     sourceSchemaVersion,
     viewSchemaVersion: config.schemaVersion,
     sourceMode: exists ? registrySourceMode(sourceSchemaVersion) : "default_built",
@@ -1795,17 +1814,17 @@ export function summarizeRegistryForDomain(
       }
     }
   } else {
-    const unified = config.schemaVersion === 5 ? config : pluginRegistryToUnifiedResources(config);
+    const unified =
+      ("unified" in registry && registry.unified) ||
+      (config.schemaVersion === 5 ? config : pluginRegistryToUnifiedResources(config));
     const subscription = defaultDomainSubscriptionRegistry.get(domain);
-    const selected =
-      ids ??
-      (subscription
-        ? new Set(
-            defaultResourcePluginRegistry
-              .resolveDomainResources(unified.resources, subscription)
-              .map(({ entry }) => entry.id),
-          )
-        : undefined);
+    const resolved = subscription
+      ? defaultResourcePluginRegistry.resolveDomainResources(unified.resources, subscription)
+      : undefined;
+    const resolvedById = resolved
+      ? new Map(resolved.map((item) => [item.entry.id, item]))
+      : undefined;
+    const selected = ids ?? (resolvedById ? new Set(resolvedById.keys()) : undefined);
     for (const entry of unified.resources) {
       const tags = defaultResourcePluginRegistry.resolveEffectiveTags(entry);
       const pool = tags.includes(RESOURCE_CATEGORY_TAGS.asset_pack)
@@ -1816,7 +1835,13 @@ export function summarizeRegistryForDomain(
         : pool === "assetPacks"
           ? tags.includes(`domain:${domain}`) || tags.includes("domain:shared")
           : DOMAIN_POOL_SLICES[domain].includes(pool);
-      if (visible) resources.push({ id: entry.id, enabled: entry.enabled, pool });
+      if (visible) {
+        resources.push({
+          id: entry.id,
+          enabled: resolvedById?.get(entry.id)?.effectivelyEnabled ?? entry.enabled,
+          pool,
+        });
+      }
     }
   }
 
@@ -1856,30 +1881,40 @@ function ownedPoolKeysForDomain(domain: PluginDomainId): string[] {
 export function projectDomainSliceFromRoot(
   rootConfig: PluginRegistryConfig,
   domain: PluginDomainId,
+  unified?: UnifiedResourceRegistryFile,
 ): DomainPluginRegistryFile {
   const subscription = defaultDomainSubscriptionRegistry.get(domain);
   const poolKeys = ownedPoolKeysForDomain(domain);
   const pools: Record<string, DomainPluginPoolItem[]> = {};
 
   if (subscription) {
-    const unified = pluginRegistryToUnifiedResources(rootConfig);
+    const sourceResources =
+      unified?.resources ?? pluginRegistryToUnifiedResources(rootConfig).resources;
     const resolved = defaultResourcePluginRegistry.resolveDomainResources(
-      unified.resources,
+      sourceResources,
       subscription,
     );
+    const resolvedById = new Map(resolved.map((item) => [item.entry.id, item]));
     const projected = projectLegacyResourcePools(resolved.map((item) => item.entry));
     const projectedRecord = projected as unknown as Record<string, unknown[]>;
     for (const key of poolKeys) {
       const items = projectedRecord[key];
       pools[key] = Array.isArray(items)
-        ? items.map((item) => ({ ...(item as Record<string, unknown>) }) as DomainPluginPoolItem)
+        ? items.map((item) => {
+            const copy = { ...(item as Record<string, unknown>) } as DomainPluginPoolItem;
+            const entryEnabled = resolvedById.get(copy.id)?.effectivelyEnabled ?? true;
+            return { ...copy, enabled: Boolean(copy.enabled) && entryEnabled };
+          })
         : [];
     }
     return DomainPluginRegistryFileSchema.parse({
       schemaVersion: 1,
       domain,
       pools,
-      assetPacks: projected.assetPacks.map((pack) => ({ ...pack })),
+      assetPacks: projected.assetPacks.map((pack) => {
+        const entryEnabled = resolvedById.get(pack.id)?.effectivelyEnabled ?? true;
+        return { ...pack, enabled: Boolean(pack.enabled) && entryEnabled };
+      }),
     });
   }
 
@@ -1984,13 +2019,12 @@ export function loadDomainSliceRegistry(options: {
       context: options.context,
     });
     const subscription = defaultDomainSubscriptionRegistry.get(options.domain);
+    const sourceResources =
+      loaded.unified?.resources ?? pluginRegistryToUnifiedResources(loaded.config).resources;
     const subscribedResources = subscription
-      ? defaultResourcePluginRegistry.resolveDomainResources(
-          pluginRegistryToUnifiedResources(loaded.config).resources,
-          subscription,
-        )
+      ? defaultResourcePluginRegistry.resolveDomainResources(sourceResources, subscription)
       : undefined;
-    const config = projectDomainSliceFromRoot(loaded.config, options.domain);
+    const config = projectDomainSliceFromRoot(loaded.config, options.domain, loaded.unified);
     return {
       config,
       sourceMode: "root_single_source",

@@ -23,6 +23,7 @@ import {
 import { buildCardInputFromImageProvider } from "../../../platform/resources/resourceCard.js";
 import { runAgyCliImageGeneration } from "./agyImage.js";
 import { type ImageReferenceEntryLike, runCodexCliImageGeneration } from "./codexImage.js";
+import { googleFlowImageModule } from "./googleFlowImage.js";
 import {
   expandMcpArgsTemplate,
   extractMcpOutputs,
@@ -715,6 +716,7 @@ export function createDefaultImageProviderRegistry(): ImageProviderRegistry {
   registry.register(mcpToolImageModule, { asKindFallback: true });
   registry.register(openaiCompatibleImageModule, { asKindFallback: true });
   registry.register(httpProtocolImageModule, { asKindFallback: true });
+  registry.register(googleFlowImageModule);
   registry.register(cliAgentImageModule, { asKindFallback: true });
   return registry;
 }

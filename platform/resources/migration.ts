@@ -27,7 +27,11 @@ import {
   type UnifiedResourceRegistryFile,
   UnifiedResourceRegistryFileSchema,
 } from "./contracts.js";
-import { defaultResourcePluginRegistry, type ResourcePluginRegistry } from "./registry.js";
+import {
+  defaultResourcePluginRegistry,
+  type ResourcePluginRegistry,
+  resolveDisabledTags,
+} from "./registry.js";
 
 const LEGACY_ROLE_EXECUTOR_TAG = "category:role_executor" as const;
 
@@ -544,6 +548,7 @@ export function pluginRegistryToUnifiedResources(
   const resources: ResourcePoolEntry[] = [];
 
   // 1. Image Providers
+  const imageIndexById = new Map<string, number>();
   for (const provider of allImageProviders(config)) {
     const binding = bindingForImageProvider(provider);
     const tags: ResourceTag[] = [
@@ -553,6 +558,7 @@ export function pluginRegistryToUnifiedResources(
       `transport:${binding.kind}` as ResourceTag,
     ];
     if (!provider.enabled) tags.push("governance:opt_in_disabled");
+    imageIndexById.set(provider.id, resources.length);
     resources.push(
       ResourcePoolEntrySchema.parse({
         id: provider.id,
@@ -584,7 +590,7 @@ export function pluginRegistryToUnifiedResources(
     );
   }
 
-  // 2. Video Providers
+  // 2. Video Providers (merge into existing entry when the same ID carries both image & video roles)
   for (const provider of config.videoProviders) {
     const binding = bindingForVideoProvider(provider);
     const modeTags = (provider.modes ?? []).map((mode) => `capability:${mode}` as ResourceTag);
@@ -596,6 +602,83 @@ export function pluginRegistryToUnifiedResources(
     ];
     if (provider.id.includes("kling")) tags.push("governance:requires_oauth");
     if (!provider.enabled) tags.push("governance:opt_in_disabled");
+    const videoConfig = compactConfig(provider as unknown as Record<string, unknown>, [
+      "id",
+      "name",
+      "enabled",
+      "isDefault",
+      "notes",
+      "transport",
+      "command",
+      "args",
+      "url",
+      "env",
+      "passEnv",
+      "baseUrlEnv",
+      "apiKeyEnv",
+      "modelEnv",
+    ]);
+    const existingImageIdx = imageIndexById.get(provider.id);
+    if (existingImageIdx !== undefined) {
+      const existing = resources[existingImageIdx]!;
+      const mergedTags = dedupeTags([
+        ...existing.tags.filter((tag) => tag !== "governance:opt_in_disabled"),
+        ...tags.filter((tag) => tag !== "governance:opt_in_disabled"),
+        ...(!(existing.enabled || provider.enabled)
+          ? (["governance:opt_in_disabled"] as ResourceTag[])
+          : []),
+      ]);
+      const sharedBinding =
+        existing.binding.kind === "http_api" && binding.kind === "http_api"
+          ? {
+              ...existing.binding,
+              modelEnv: undefined,
+            }
+          : existing.binding;
+      const imageSubConfig = {
+        ...existing.config,
+        ...(existing.binding.kind === "http_api" && existing.binding.modelEnv
+          ? { modelEnv: existing.binding.modelEnv }
+          : {}),
+      };
+      const videoSubConfig = {
+        ...videoConfig,
+        ...(binding.kind === "http_api" && binding.modelEnv ? { modelEnv: binding.modelEnv } : {}),
+      };
+      const mergedEnabled = existing.enabled || provider.enabled;
+      const dualDisabledTags: ResourceTag[] = [];
+      if (mergedEnabled && !existing.enabled) {
+        dualDisabledTags.push(RESOURCE_CATEGORY_TAGS.image_provider);
+      }
+      if (mergedEnabled && !provider.enabled) {
+        dualDisabledTags.push(RESOURCE_CATEGORY_TAGS.video_provider);
+      }
+      const mergedEntry = ResourcePoolEntrySchema.parse({
+        ...existing,
+        adapterId:
+          existing.id === "google-flow"
+            ? "google_flow_http_api"
+            : sharedBinding.kind === "http_api"
+              ? "dual_http_media_provider"
+              : existing.adapterId,
+        enabled: mergedEnabled,
+        isDefault: existing.isDefault || provider.isDefault,
+        tags: mergedTags,
+        ...(dualDisabledTags.length > 0 ? { disabledTags: dualDisabledTags } : {}),
+        binding: sharedBinding,
+        config: {
+          image: imageSubConfig,
+          video: videoSubConfig,
+        },
+      });
+      resources.splice(existingImageIdx, 1);
+      for (const [imgId, idx] of imageIndexById) {
+        if (idx > existingImageIdx) imageIndexById.set(imgId, idx - 1);
+      }
+      imageIndexById.set(provider.id, resources.length);
+      resources.push(mergedEntry);
+      continue;
+    }
     resources.push(
       ResourcePoolEntrySchema.parse({
         id: provider.id,
@@ -605,22 +688,7 @@ export function pluginRegistryToUnifiedResources(
         isDefault: provider.isDefault,
         tags: dedupeTags(tags),
         binding,
-        config: compactConfig(provider as unknown as Record<string, unknown>, [
-          "id",
-          "name",
-          "enabled",
-          "isDefault",
-          "notes",
-          "transport",
-          "command",
-          "args",
-          "url",
-          "env",
-          "passEnv",
-          "baseUrlEnv",
-          "apiKeyEnv",
-          "modelEnv",
-        ]),
+        config: videoConfig,
         notes: provider.notes ?? "",
       }),
     );
@@ -796,12 +864,24 @@ function configFields(entry: ResourcePoolEntry): Record<string, unknown> {
   return rest;
 }
 
+function disabledTagSet(entry: Pick<ResourcePoolEntry, "disabledTags">): Set<ResourceTag> {
+  return new Set(resolveDisabledTags(entry));
+}
+
 function projectToolchain(
   entry: ResourcePoolEntry,
   fallbackCategory: ToolchainPlugin["category"],
+  registry: ResourcePluginRegistry,
+  categoryTag: ResourceTag,
 ): ToolchainPlugin {
   const base = configFields(entry);
   const binding = entry.binding;
+  const disabled = disabledTagSet(entry);
+  const effectiveCaps = registry
+    .resolveEffectiveTags(entry)
+    .filter((tag) => tag.startsWith("capability:"));
+  const allCapsDisabled =
+    effectiveCaps.length > 0 && effectiveCaps.every((tag) => disabled.has(tag));
   const configProbeArgs = entry.config?.probeArgs ?? base.probeArgs;
   const resolvedProbeArgs =
     binding.kind === "binary" || binding.kind === "script_runtime"
@@ -815,7 +895,7 @@ function projectToolchain(
     id: entry.id,
     name: entry.name,
     category: (base.category as ToolchainPlugin["category"] | undefined) ?? fallbackCategory,
-    enabled: entry.enabled,
+    enabled: entry.enabled && !disabled.has(categoryTag) && !allCapsDisabled,
     required: entry.required ?? Boolean(base.required ?? false),
     ...(entry.parentResourceId ? { parentToolId: entry.parentResourceId } : {}),
     ...(binding.kind === "binary" || binding.kind === "script_runtime"
@@ -855,9 +935,24 @@ function projectToolchain(
   });
 }
 
-function projectImageProvider(entry: ResourcePoolEntry): DiffusionProviderPlugin {
+function configFieldsForCategory(
+  entry: ResourcePoolEntry,
+  category: "image" | "video",
+): Record<string, unknown> {
   const base = configFields(entry);
+  const sub = base[category];
+  const sibling = category === "image" ? "video" : "image";
+  if (sub && typeof sub === "object" && !Array.isArray(sub)) {
+    const { [category]: _self, [sibling]: _other, ...shared } = base;
+    return { ...shared, ...(sub as Record<string, unknown>) };
+  }
+  return base;
+}
+
+function projectImageProvider(entry: ResourcePoolEntry): DiffusionProviderPlugin {
+  const base = configFieldsForCategory(entry, "image");
   const binding = entry.binding;
+  const disabled = disabledTagSet(entry);
   const fallbackKind: DiffusionProviderPlugin["kind"] =
     binding.kind === "external_brain"
       ? "external_brain_agent"
@@ -877,7 +972,10 @@ function projectImageProvider(entry: ResourcePoolEntry): DiffusionProviderPlugin
     id: entry.id,
     name: entry.name,
     kind: (base.kind as DiffusionProviderPlugin["kind"] | undefined) ?? fallbackKind,
-    enabled: entry.enabled,
+    enabled:
+      entry.enabled &&
+      !disabled.has(RESOURCE_CATEGORY_TAGS.image_provider) &&
+      !disabled.has("capability:t2i"),
     isDefault: entry.isDefault ?? Boolean(base.isDefault ?? false),
     ...(binding.kind === "companion_mcp"
       ? {
@@ -916,8 +1014,14 @@ function projectImageProvider(entry: ResourcePoolEntry): DiffusionProviderPlugin
 }
 
 function projectVideoProvider(entry: ResourcePoolEntry): VideoProviderPlugin {
-  const base = configFields(entry);
+  const base = configFieldsForCategory(entry, "video");
   const binding = entry.binding;
+  const disabled = disabledTagSet(entry);
+  const rawModes = Array.isArray(base.modes)
+    ? (base.modes as string[]).filter((mode) => typeof mode === "string" && mode.trim().length > 0)
+    : ["i2v"];
+  const activeModes = rawModes.filter((mode) => !disabled.has(`capability:${mode}` as ResourceTag));
+  const allModesDisabled = rawModes.length > 0 && activeModes.length === 0;
   const fallbackKind: VideoProviderPlugin["kind"] =
     binding.kind === "external_brain"
       ? "external_brain_agent"
@@ -928,10 +1032,12 @@ function projectVideoProvider(entry: ResourcePoolEntry): VideoProviderPlugin {
           : "cli_agent";
   return VideoProviderPluginSchema.parse({
     ...base,
+    modes: allModesDisabled ? rawModes : activeModes,
     id: entry.id,
     name: entry.name,
     kind: (base.kind as VideoProviderPlugin["kind"] | undefined) ?? fallbackKind,
-    enabled: entry.enabled,
+    enabled:
+      entry.enabled && !disabled.has(RESOURCE_CATEGORY_TAGS.video_provider) && !allModesDisabled,
     isDefault: entry.isDefault ?? Boolean(base.isDefault ?? false),
     ...(binding.kind === "companion_mcp"
       ? {
@@ -972,12 +1078,13 @@ function projectVideoProvider(entry: ResourcePoolEntry): VideoProviderPlugin {
 function projectEngine(entry: ResourcePoolEntry): EngineLibraryPlugin {
   const base = configFields(entry);
   const binding = entry.binding;
+  const disabled = disabledTagSet(entry);
   return EngineLibraryPluginSchema.parse({
     ...base,
     id: entry.id,
     name: entry.name,
     kind: (base.kind as EngineLibraryPlugin["kind"] | undefined) ?? "custom_shot_library",
-    enabled: entry.enabled,
+    enabled: entry.enabled && !disabled.has(RESOURCE_CATEGORY_TAGS.code_engine),
     ...(binding.kind === "npm_package"
       ? {
           packageName: binding.packageName ?? (base.packageName as string | undefined),
@@ -989,14 +1096,24 @@ function projectEngine(entry: ResourcePoolEntry): EngineLibraryPlugin {
   });
 }
 
-function projectAssetPack(entry: ResourcePoolEntry): AssetPackPlugin {
+function projectAssetPack(
+  entry: ResourcePoolEntry,
+  registry: ResourcePluginRegistry,
+): AssetPackPlugin {
   const base = configFields(entry);
   const binding = entry.binding;
+  const disabled = disabledTagSet(entry);
+  const effectiveDomains = registry
+    .resolveEffectiveTags(entry)
+    .filter((tag) => tag.startsWith("domain:"));
+  const allDomainsDisabled =
+    effectiveDomains.length > 0 && effectiveDomains.every((tag) => disabled.has(tag));
   return AssetPackPluginSchema.parse({
     ...base,
     id: entry.id,
     name: entry.name,
-    enabled: entry.enabled,
+    enabled:
+      entry.enabled && !disabled.has(RESOURCE_CATEGORY_TAGS.asset_pack) && !allDomainsDisabled,
     source:
       (binding.kind === "fs_pack" &&
       (binding.source === "builtin_presets" ||
@@ -1076,24 +1193,49 @@ export function projectLegacyResourcePools(
     const tags = new Set(registry.resolveEffectiveTags(entry));
     if (tags.has(RESOURCE_CATEGORY_TAGS.image_provider)) {
       projection.imageProviders.push(projectImageProvider(entry));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.video_provider)) {
+    }
+    if (tags.has(RESOURCE_CATEGORY_TAGS.video_provider)) {
       projection.videoProviders.push(projectVideoProvider(entry));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.modeling_tool)) {
-      projection.modelingTools.push(projectToolchain(entry, "modeling_3d"));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.browser_capture)) {
-      projection.browserCapture.push(projectToolchain(entry, "browser_runtime"));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.audio_tool)) {
-      projection.audioTools.push(projectToolchain(entry, "tts"));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.media_tool)) {
-      projection.mediaTools.push(projectToolchain(entry, "media_processor"));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.game_tool)) {
-      projection.gameTools.push(
-        projectToolchain(entry, entry.parentResourceId ? "game_engine_addon" : "game_engine"),
-      );
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.code_engine)) {
-      projection.engines.push(projectEngine(entry));
-    } else if (tags.has(RESOURCE_CATEGORY_TAGS.asset_pack)) {
-      projection.assetPacks.push(projectAssetPack(entry));
+    }
+    if (
+      !tags.has(RESOURCE_CATEGORY_TAGS.image_provider) &&
+      !tags.has(RESOURCE_CATEGORY_TAGS.video_provider)
+    ) {
+      if (tags.has(RESOURCE_CATEGORY_TAGS.modeling_tool)) {
+        projection.modelingTools.push(
+          projectToolchain(entry, "modeling_3d", registry, RESOURCE_CATEGORY_TAGS.modeling_tool),
+        );
+      } else if (tags.has(RESOURCE_CATEGORY_TAGS.browser_capture)) {
+        projection.browserCapture.push(
+          projectToolchain(
+            entry,
+            "browser_runtime",
+            registry,
+            RESOURCE_CATEGORY_TAGS.browser_capture,
+          ),
+        );
+      } else if (tags.has(RESOURCE_CATEGORY_TAGS.audio_tool)) {
+        projection.audioTools.push(
+          projectToolchain(entry, "tts", registry, RESOURCE_CATEGORY_TAGS.audio_tool),
+        );
+      } else if (tags.has(RESOURCE_CATEGORY_TAGS.media_tool)) {
+        projection.mediaTools.push(
+          projectToolchain(entry, "media_processor", registry, RESOURCE_CATEGORY_TAGS.media_tool),
+        );
+      } else if (tags.has(RESOURCE_CATEGORY_TAGS.game_tool)) {
+        projection.gameTools.push(
+          projectToolchain(
+            entry,
+            entry.parentResourceId ? "game_engine_addon" : "game_engine",
+            registry,
+            RESOURCE_CATEGORY_TAGS.game_tool,
+          ),
+        );
+      } else if (tags.has(RESOURCE_CATEGORY_TAGS.code_engine)) {
+        projection.engines.push(projectEngine(entry));
+      } else if (tags.has(RESOURCE_CATEGORY_TAGS.asset_pack)) {
+        projection.assetPacks.push(projectAssetPack(entry, registry));
+      }
     }
   }
 
@@ -1182,14 +1324,49 @@ export function updateUnifiedResourceRegistryFromProjection(
       continue;
     }
     if (isDeepStrictEqual(projected, entry)) continue;
-    const config = applyProjectedChanges(configFields(original), projected.config, entry.config);
+    const origCfg = configFields(original);
+    const isDualCategory =
+      origCfg.image &&
+      typeof origCfg.image === "object" &&
+      !Array.isArray(origCfg.image) &&
+      origCfg.video &&
+      typeof origCfg.video === "object" &&
+      !Array.isArray(origCfg.video) &&
+      entry.config.image &&
+      typeof entry.config.image === "object" &&
+      !Array.isArray(entry.config.image) &&
+      entry.config.video &&
+      typeof entry.config.video === "object" &&
+      !Array.isArray(entry.config.video);
+    const config = isDualCategory
+      ? {
+          ...origCfg,
+          image: applyProjectedChanges(
+            origCfg.image as Record<string, unknown>,
+            (projected.config.image ?? {}) as Record<string, unknown>,
+            entry.config.image as Record<string, unknown>,
+          ),
+          video: applyProjectedChanges(
+            origCfg.video as Record<string, unknown>,
+            (projected.config.video ?? {}) as Record<string, unknown>,
+            entry.config.video as Record<string, unknown>,
+          ),
+        }
+      : applyProjectedChanges(origCfg, projected.config, entry.config);
     const binding = isDeepStrictEqual(projected.binding, entry.binding)
       ? original.binding
       : projected.binding.kind === entry.binding.kind &&
           original.binding.kind === entry.binding.kind
         ? applyProjectedChanges(original.binding, projected.binding, entry.binding)
         : entry.binding;
-    resources.set(entry.id, {
+    const origDisabled = resolveDisabledTags(original);
+    const projDisabled = resolveDisabledTags(projected);
+    const nextDisabled = resolveDisabledTags(entry);
+    const mergedDisabled = dedupeTags([
+      ...origDisabled.filter((tag) => !projDisabled.includes(tag) || nextDisabled.includes(tag)),
+      ...nextDisabled.filter((tag) => !projDisabled.includes(tag)),
+    ]);
+    const updatedEntry = {
       ...applyProjectedChanges(original, projected, entry),
       tags: dedupeTags([
         ...original.tags.filter((tag) => !projected.tags.includes(tag) || entry.tags.includes(tag)),
@@ -1202,7 +1379,13 @@ export function updateUnifiedResourceRegistryFromProjection(
         !Array.isArray(original.config.raw)
           ? { ...original.config, raw: config }
           : config,
-    });
+    };
+    if (mergedDisabled.length > 0) {
+      updatedEntry.disabledTags = mergedDisabled;
+    } else {
+      delete updatedEntry.disabledTags;
+    }
+    resources.set(entry.id, updatedEntry);
   }
   // Legacy executor entries are lifted to the v5 executor pool on write.
   return UnifiedResourceRegistryFileSchema.parse({
@@ -1260,11 +1443,17 @@ export function mergeUnifiedResourceRegistries(
     const existingIdx = indexById.get(id);
     if (existingIdx !== undefined) {
       const prev = merged[existingIdx]!;
+      const nextDisabledTags = Array.isArray(raw.disabledTags)
+        ? raw.disabledTags.length > 0
+          ? raw.disabledTags
+          : undefined
+        : prev.disabledTags;
       merged[existingIdx] = ResourcePoolEntrySchema.parse({
         ...prev,
         ...raw,
         id,
         tags: Array.isArray(raw.tags) ? raw.tags : prev.tags,
+        disabledTags: nextDisabledTags,
         binding:
           raw.binding && typeof raw.binding === "object"
             ? { ...prev.binding, ...(raw.binding as Record<string, unknown>) }
@@ -1370,12 +1559,36 @@ export function detectUnifiedResourceEnableChanges(
 ): PendingEnableApproval[] {
   const prevResources = previous.resources.filter((entry) => !isLegacyExecutorEntry(entry));
   const nextResources = next.resources.filter((entry) => !isLegacyExecutorEntry(entry));
+  const prevResourceMap = new Map(prevResources.map((entry) => [entry.id, entry]));
+  const nextResourceMap = new Map(nextResources.map((entry) => [entry.id, entry]));
+  const tagChanges: PendingEnableApproval[] = [];
+  for (const [id, nextEntry] of nextResourceMap) {
+    const prevEntry = prevResourceMap.get(id);
+    if (!prevEntry) continue;
+    const prevDisabled = new Set(prevEntry.disabledTags ?? []);
+    const nextDisabled = new Set(nextEntry.disabledTags ?? []);
+    for (const tag of new Set([...prevDisabled, ...nextDisabled])) {
+      if (prevDisabled.has(tag) === nextDisabled.has(tag)) continue;
+      const wasEnabled = prevEntry.enabled && !prevDisabled.has(tag);
+      const nowEnabled = nextEntry.enabled && !nextDisabled.has(tag);
+      if (wasEnabled === nowEnabled) continue;
+      const category = tag.startsWith("category:")
+        ? tag.slice("category:".length)
+        : categoryNameOfEntry(nextEntry, registry);
+      tagChanges.push({
+        category,
+        id: `${nextEntry.id}#${tag}`,
+        action: "toggled",
+        previousEnabled: wasEnabled,
+        requestedEnabled: nowEnabled,
+      });
+    }
+  }
   const changes = [
-    ...detectPoolEnableChanges(
-      new Map(prevResources.map((entry) => [entry.id, entry])),
-      new Map(nextResources.map((entry) => [entry.id, entry])),
-      (entry) => categoryNameOfEntry(entry, registry),
+    ...detectPoolEnableChanges(prevResourceMap, nextResourceMap, (entry) =>
+      categoryNameOfEntry(entry, registry),
     ),
+    ...tagChanges,
     ...detectPoolEnableChanges(
       effectiveExecutorsMap(previous),
       effectiveExecutorsMap(next),

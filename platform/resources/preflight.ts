@@ -36,7 +36,8 @@ import {
   runVersionProbe,
 } from "../executors/preflight.js";
 import { pluginRegistryToUnifiedResources } from "./migration.js";
-import { defaultResourcePluginRegistry } from "./registry.js";
+import { defaultResourcePluginRegistry, resolveDisabledTags } from "./registry.js";
+import { loadUnifiedResourceRegistry } from "./storage.js";
 
 export type { PreflightCheckReport, PreflightTargetResult, PreflightTargetStatus };
 
@@ -565,7 +566,19 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
   const workersEnabled = preferTopLevelRoles
     ? (config.roles?.workers?.enabled ?? config.workers.enabled)
     : config.workers.enabled;
-  const unifiedResources = pluginRegistryToUnifiedResources(config).resources;
+  let unifiedResources: ReturnType<typeof pluginRegistryToUnifiedResources>["resources"];
+  if (options.loadConfig) {
+    unifiedResources = pluginRegistryToUnifiedResources(config).resources;
+  } else {
+    try {
+      unifiedResources = loadUnifiedResourceRegistry(options.repoRoot, {
+        configPath: options.pluginsConfigPath,
+        hydrateContext: false,
+      }).unified.resources;
+    } catch {
+      unifiedResources = pluginRegistryToUnifiedResources(config).resources;
+    }
+  }
   const expertExecutorIds = [
     resolveRegistryRoleBinding(config, "director"),
     resolveRegistryRoleBinding(config, "visual_reviewer"),
@@ -617,6 +630,57 @@ export async function runPreflightCheck<TTtsVoices = unknown>(options: {
     if (isExecutor) {
       executorTargets.push(target);
       return;
+    }
+    if (provider && videoProvider) {
+      const unifiedEntry = unifiedResources.find((entry) => entry.id === target);
+      if (unifiedEntry) {
+        const enabledState = defaultResourcePluginRegistry.evaluateEnabledState(
+          unifiedEntry,
+          unifiedResources,
+        );
+        if (!enabledState.enabled) {
+          otherResults.set(target, disabledTarget(target, "video_diffusion"));
+          return;
+        }
+        const disabledTags = resolveDisabledTags(unifiedEntry);
+        if (
+          disabledTags.includes("category:image_provider") &&
+          disabledTags.includes("category:video_provider")
+        ) {
+          otherResults.set(target, {
+            ...disabledTarget(target, "video_diffusion"),
+            detail: `Both 'category:image_provider' and 'category:video_provider' are disabled via disabledTags for '${target}'.`,
+          });
+          return;
+        }
+        const probeStart = performance.now();
+        const report = await defaultResourcePluginRegistry.probeEntry(
+          unifiedEntry,
+          unifiedResources,
+          { repoRoot: options.repoRoot },
+        );
+        const mappedStatus: PreflightTargetStatus =
+          report.status === "ready"
+            ? "ready"
+            : report.status === "disabled"
+              ? "disabled"
+              : report.status === "degraded"
+                ? "degraded"
+                : "blocked";
+        otherResults.set(target, {
+          target,
+          kind: "video_diffusion",
+          status: mappedStatus,
+          detail:
+            disabledTags.length > 0
+              ? `${report.detail} (disabledTags: ${disabledTags.join(", ")})`
+              : report.detail,
+          resolvedPath: report.resolvedPath,
+          fallbackHint: report.fallbackHint,
+          latencyMs: Math.round(performance.now() - probeStart),
+        });
+        return;
+      }
     }
     if (provider) {
       otherResults.set(

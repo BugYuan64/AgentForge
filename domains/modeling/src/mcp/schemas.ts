@@ -35,7 +35,7 @@ export const scultaBatchOptions = z.object({
 export const MODELING_TOOL_DEFINITIONS = [
   {
     name: "modeling_env",
-    description: "Resources and role models.",
+    description: "Env & models.",
     inputSchema: z.object({
       action: z
         .enum([
@@ -147,7 +147,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "sculta_session",
-    description: "Run or author Sculta recipes.",
+    description: "Sculta ops.",
     inputSchema: z
       .object({
         action: z
@@ -185,7 +185,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "inspect_glb",
-    description: "Inspect, verify, and review.",
+    description: "Inspect & QC.",
     inputSchema: z
       .object({
         action: z
@@ -257,7 +257,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "render_studio_still",
-    description: "Author and render scenes.",
+    description: "Author/render.",
     inputSchema: z
       .object({
         action: z
@@ -279,6 +279,7 @@ export const MODELING_TOOL_DEFINITIONS = [
         outputHtmlPath: z.string().optional(),
         autoTranscodeInlinePreview: z.boolean().optional(),
         renderOptions: z.record(z.string(), z.unknown()).optional(),
+        computeTarget: z.string().optional(),
         screenImagePath: z.string().optional(),
         presetModelId: z.string().optional(),
         scriptPath: z.string().optional(),
@@ -352,7 +353,7 @@ export const MODELING_TOOL_DEFINITIONS = [
   },
   {
     name: "modeling_project",
-    description: "Jobs, reports, cleanup.",
+    description: "Jobs & reports.",
     inputSchema: z.object({
       action: z
         .enum([
