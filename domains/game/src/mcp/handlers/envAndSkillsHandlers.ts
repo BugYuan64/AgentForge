@@ -40,6 +40,8 @@ import {
 } from "../../../../../platform/skills/loader.js";
 import { matchDomainStyleSkills } from "../../../../../platform/skills/resolver.js";
 import { defaultGodotTemplatesDir } from "../../drivers/godotDriver.js";
+import { probeWetPixelsBinary, WET_PIXELS_TOOL_ID } from "../../drivers/wetPixelsDriver.js";
+import { createDefaultGameEngineRegistry } from "../../engineRegistry.js";
 import { probeGodotEnvironment } from "../../gameAdapter.js";
 import {
   findGamePreset,
@@ -53,8 +55,11 @@ import type { GameHandlerContext, GameHandlerFn } from "./context.js";
 
 const GAME_WORKER_SLOTS = [
   "game_world_architect",
-  "game_script_coder",
-  "game_scene_coder",
+  "game_gameplay_coder",
+  "game_level_math_coder",
+  "game_scene_ui_coder",
+  "game_audio_feel_coder",
+  "game_playtest_coder",
 ] as const;
 
 async function probeGameExecutorCandidates(
@@ -131,6 +136,7 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
     loadGameRegistry,
     effectiveProbeOptions,
     makeAdapter,
+    makeWebH5Adapter,
     loadGameResourceCardContext,
     loadGameResourceCards,
   } = ctx;
@@ -147,11 +153,18 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
         const registry = getRegistry();
         const { director, visualReviewer, workers } = buildRoleExecutionRoster(roleConfig);
         const probe = makeAdapter().probe();
+        const webH5Probe = makeWebH5Adapter().probe();
+        const wetPixelsSlot = getActiveToolConfig(WET_PIXELS_TOOL_ID);
+        const wetPixelsProbe = probeWetPixelsBinary({
+          configuredCommand: wetPixelsSlot?.command,
+        });
+        const engines = createDefaultGameEngineRegistry().describeEngines([probe, webH5Probe]);
         return {
           data: {
             domain: "game",
             server: "agentforge-game",
             engine: "godot4",
+            engines,
             repoRoot,
             dataRoot,
             configPath: registry?.configPath ?? configPath,
@@ -160,6 +173,8 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
             localOverridePath: registry?.localOverridePath ?? null,
             rolesSummary: { director, visualReviewer, workers },
             probe,
+            webH5Probe,
+            wetPixelsProbe,
             resourceCards: loadGameResourceCards(probe),
           },
         };
@@ -168,6 +183,11 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
         const registry = getRegistry();
         const options = effectiveProbeOptions();
         const probe = probeGodotEnvironment(options);
+        const webH5Probe = makeWebH5Adapter().probe();
+        const wetPixelsSlot = getActiveToolConfig(WET_PIXELS_TOOL_ID);
+        const wetPixelsProbe = probeWetPixelsBinary({
+          configuredCommand: wetPixelsSlot?.command,
+        });
         const probeMode = args.probeMode === "live" ? "live" : "fast";
         const [graphics, executorPreflight] = await Promise.all([
           probeGodotGraphicsAsync(options),
@@ -195,6 +215,8 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
               hasGraphicalSession: graphics.available,
               graphicsDetail: graphics.detail,
             },
+            webH5Probe,
+            wetPixelsProbe,
             graphics,
             executorPreflight,
             templateSetupHint: { expectedVersion, expectedDir, installHint },
@@ -213,6 +235,20 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
       if (action === "registry") return { data: loadGameRegistry() };
       if (action === "probe_godot") {
         return { data: probeGodotEnvironment(effectiveProbeOptions()) };
+      }
+      if (action === "probe_web_h5") {
+        return { data: makeWebH5Adapter().probe() };
+      }
+      if (action === "probe_wet_pixels") {
+        const wetPixelsSlot = getActiveToolConfig(WET_PIXELS_TOOL_ID);
+        return {
+          data: probeWetPixelsBinary({
+            configuredCommand: wetPixelsSlot?.command,
+            requireGodot: args.requireGodot === true,
+            requireWeb: args.requireWeb === true,
+            projectDir: typeof args.projectDir === "string" ? args.projectDir : undefined,
+          }),
+        };
       }
       if (action === "probe_graphics_session") {
         return { data: await probeGodotGraphicsAsync(effectiveProbeOptions()) };
@@ -383,8 +419,12 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
                 .enum(["rigs", "systems", "ui", "shaders", "test-harnesses"])
                 .parse(args.category) as GamePresetCategory)
             : undefined;
+        const engineId =
+          args.engineId === "godot4" || args.engineId === "web_h5" || args.engineId === "all"
+            ? args.engineId
+            : undefined;
         const query = typeof args.query === "string" ? args.query : "";
-        const presets = listGamePresets(repoRoot, category)
+        const presets = listGamePresets(repoRoot, category, { engineId })
           .filter((item) => (!query.trim() ? true : matchesGamePresetQuery(item, query)))
           .map((item) => ({
             ...item,
@@ -393,6 +433,7 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
         return {
           data: {
             category: category ?? "all",
+            engineId: engineId ?? "all",
             total: presets.length,
             presets,
           },
@@ -404,7 +445,11 @@ export function createEnvAndSkillsHandlers(ctx: GameHandlerContext): Record<stri
           .parse(args.category) as GamePresetCategory;
         const presetId = String(args.presetId ?? "");
         if (!presetId) throw new Error("read_preset requires 'presetId'");
-        const preset = findGamePreset(repoRoot, category, presetId);
+        const engineId =
+          args.engineId === "godot4" || args.engineId === "web_h5" || args.engineId === "all"
+            ? args.engineId
+            : undefined;
+        const preset = findGamePreset(repoRoot, category, presetId, { engineId });
         const readiness = inspectGamePresetReadiness(repoRoot, category, preset, {
           verifyChecksum: true,
         });

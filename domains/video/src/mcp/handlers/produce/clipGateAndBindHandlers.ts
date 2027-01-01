@@ -154,6 +154,14 @@ export function createProduceClipGateAndBindHandlers(
           typeof args.strictFirstFrameAnchor === "boolean"
             ? args.strictFirstFrameAnchor
             : targetJob?.stage === "final" || args.stage === "final",
+        cameraMove:
+          typeof args.cameraMove === "string" && args.cameraMove.trim()
+            ? args.cameraMove.trim()
+            : (shotObj?.cameraDirection?.cameraMove ?? shotObj?.cameraMove),
+        motionAwareAnchorCheck:
+          typeof args.motionAwareAnchorCheck === "boolean"
+            ? args.motionAwareAnchorCheck
+            : undefined,
         firstFrameRefPath,
         lastFrameRefPath,
         outputDir: path.join(outDir, "verify-strips"),

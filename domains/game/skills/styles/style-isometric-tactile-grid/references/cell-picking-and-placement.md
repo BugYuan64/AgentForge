@@ -1,6 +1,13 @@
-# Cell picking and placement
+# Isometric Cell Picking, Elevation & Occlusion Layering
 
-1. For a flat 2D board, start with a 64 × 32 diamond and a consistent TileMapLayer layout in Godot. Convert pointer positions to the tile layer's local space before using local_to_map. Place markers from map_to_local in the same layer space. For a 3D board, intersect a camera ray with an eligible tile surface and resolve the result through board coordinates.
-2. Store occupancy by logical cell and keep a height or surface ID for stacked layouts. Test both sides of a shared edge, the outer boundary, and a tall piece that covers a neighboring cell. Define the visible surface that wins a stacked pick and keep hover and commit in agreement.
-3. Draw a flat outline for a legal cell and a broken or crosshatched outline for a blocked one. Animate the piece independently of the cell indicator. On acceptance, update occupancy once and settle the piece at the destination. On rejection, leave occupancy intact and show the reason on the target cell.
-4. Use `godot_verify(check="capture_sheet")` for hover, selection, accepted placement, and rejection with a tall occluder. Exercise the same cases at the allowed camera zooms and inspect the rendered outlines against the chosen cells.
+## 1. Deterministic Grid Math & Picking
+- Lock one canonical projection basis (2:1 dimetric `isoX = (gx - gy) * tileW/2`, `isoY = (gx + gy) * tileH/2 - gz * elevH`, or orthographic `35.264°` pitch / `45°` yaw 3D camera).
+- Test inverse screen-to-tile picking across tile centers, shared diamond borders, and elevated tiles so cursor hover highlights match click/tap placement with zero off-by-one drift.
+
+## 2. Depth Sorting & Tall-Structure Occlusion
+- Sort dynamic entities by `(gx + gy, gz, screenY)` (Godot `y_sort_enabled = true` or deterministic painter/Z-buffer ordering in Web/H5).
+- Fade or silhouette-outline actors occluded behind tall structures (`alpha = 0.45` cutaway or crisp rim-silhouette shader) so players never lose track of units or hazards.
+
+## 3. Tactile Placement Feedback
+- Pair valid vs invalid cell previews with distinct shape/border patterns (solid emerald bevel vs dashed crimson X) plus soft grounded drop shadows and `40–80 ms` spring-settle bounce on placement.
+- Verify dense grid, elevated occlusion, and invalid placement states via `game_verify(check="capture_sheet")`.

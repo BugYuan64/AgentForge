@@ -11,7 +11,10 @@ import type {
 } from "../../../../../platform/resources/resourceCard.js";
 import type { createFailedRunVerifier } from "../../../../../platform/roles/index.js";
 import type { PersistedWorkerJobManager } from "../../../../../platform/roles/shared/asyncJobs.js";
+import type { WebH5GameDomainAdapter } from "../../engines/webH5/webH5Adapter.js";
 import type { GameDomainAdapter, GodotProbeOptions } from "../../gameAdapter.js";
+
+export type GameEngineId = "godot4" | "web_h5";
 
 export interface GameServerOptions {
   repoRoot: string;
@@ -72,12 +75,15 @@ export interface GameHandlerContext {
   ) => string;
   effectiveProbeOptions: () => GodotProbeOptions;
   makeAdapter: () => GameDomainAdapter;
+  makeWebH5Adapter: () => WebH5GameDomainAdapter;
   loadGameResourceCardContext: (
     probe?: ReturnType<GameDomainAdapter["probe"]>,
   ) => GameResourceCardContext | undefined;
   loadGameResourceCards: (probe?: ReturnType<GameDomainAdapter["probe"]>) => ResourceCardSummary[];
   bypassOpt: () => boolean;
   ensureGameEnabled: () => void;
+  ensureEngineEnabled: (engineId: GameEngineId) => void;
+  detectWorkspaceEngine: (projectRoot: string, explicitEngineId?: unknown) => GameEngineId;
 }
 
 export function makeProjectRecord(projectId: string, name?: string) {
@@ -85,7 +91,7 @@ export function makeProjectRecord(projectId: string, name?: string) {
   return CreationProjectSchema.parse({
     id: projectId,
     name: name ?? projectId,
-    goal: "Godot 4.x game project",
+    goal: "Multi-engine game project",
     workspaceKinds: ["game"],
     createdAt: now,
     updatedAt: now,

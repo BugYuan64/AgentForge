@@ -137,6 +137,11 @@ export const TransitionTypeSchema = normalizedEnum(
     "curtain",
     "iris",
     "steam_cloud",
+    "portal_push",
+    "lens_dive",
+    "tiny_planet",
+    "radial_rush",
+    "reverse_ink_mask",
   ],
   {
     none: "cut",
@@ -159,6 +164,20 @@ export const TransitionTypeSchema = normalizedEnum(
     iris_wipe: "iris",
     steam: "steam_cloud",
     cloud_wipe: "steam_cloud",
+    portal: "portal_push",
+    portal_through: "portal_push",
+    archway_push: "portal_push",
+    droplet_dive: "lens_dive",
+    lens_zoom: "lens_dive",
+    tiny_planet_warp: "tiny_planet",
+    polar_wrap: "tiny_planet",
+    planet_warp: "tiny_planet",
+    speed_rush: "radial_rush",
+    rush_cut: "radial_rush",
+    radial_blur: "radial_rush",
+    reverse_ink: "reverse_ink_mask",
+    ink_loop: "reverse_ink_mask",
+    ink_recede: "reverse_ink_mask",
   },
 );
 export type TransitionType = z.infer<typeof TransitionTypeSchema>;
@@ -457,6 +476,61 @@ export const ThemeOverridesSchema = z.object({
 });
 export type ThemeOverrides = z.infer<typeof ThemeOverridesSchema>;
 
+export const StructureGrammarSchema = z.enum([
+  "sweep_axis",
+  "center_out",
+  "perimeter_then_core",
+  "bottom_up_tiers",
+  "element_stagger",
+  "split_half",
+  "progressive_unknown",
+]);
+export type StructureGrammar = z.infer<typeof StructureGrammarSchema>;
+
+export const RevealMaskSourceSchema = z.enum([
+  "polygon",
+  "svg_path",
+  "png_alpha",
+  "sdf_sweep",
+  "non_sky_gate",
+]);
+export type RevealMaskSource = z.infer<typeof RevealMaskSourceSchema>;
+
+export const RevealBaseGradeSchema = z.enum(["monochrome", "low_key"]);
+export type RevealBaseGrade = z.infer<typeof RevealBaseGradeSchema>;
+
+export const RevealLayerSpecSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().max(120).optional(),
+  maskSource: RevealMaskSourceSchema,
+  order: z.number().int().nonnegative().max(64),
+  tOnSec: z.number().nonnegative().max(600),
+  attackFrames: z.number().int().min(1).max(120).default(6),
+  edgeFeatherPx: z.number().min(0).max(32).default(1.5),
+  ignitionPulse: z.number().min(0).max(1).default(0.18),
+  polygon: z
+    .array(z.tuple([z.number().min(-0.2).max(1.2), z.number().min(-0.2).max(1.2)]))
+    .min(3)
+    .max(64)
+    .optional(),
+  svgPath: z.string().min(1).max(4000).optional(),
+  maskAssetId: z.string().min(1).max(64).optional(),
+  sweepAxis: z
+    .enum(["left_to_right", "right_to_left", "top_to_bottom", "bottom_to_top", "center_out"])
+    .optional(),
+  sweepDurationFrames: z.number().int().min(1).max(360).optional(),
+});
+export type RevealLayerSpec = z.infer<typeof RevealLayerSpecSchema>;
+
+export const RevealChoreographySchema = z.object({
+  baseGrade: RevealBaseGradeSchema.default("monochrome"),
+  baseExposure: z.number().min(0.1).max(1.5).optional(),
+  baseContrast: z.number().min(0.5).max(2.5).optional(),
+  structureGrammar: StructureGrammarSchema.optional(),
+  layers: z.array(RevealLayerSpecSchema).min(1).max(32),
+});
+export type RevealChoreography = z.infer<typeof RevealChoreographySchema>;
+
 export const ShotLayerPlanSchema = z.object({
   foreground: z.string().max(180).optional(),
   midground: z.string().max(180).optional(),
@@ -559,6 +633,7 @@ const ShotBaseSchema = z.object({
   continuityProps: z.array(z.string().min(1).max(120)).max(16).optional(),
   damageState: z.string().max(240).optional(),
   layerPlan: ShotLayerPlanSchema.optional(),
+  revealChoreography: RevealChoreographySchema.optional(),
   sceneDetail: SceneDetailEnrichmentSchema.optional(),
   colorDirection: ColorDirectionSchema.optional(),
   lightingMood: z.string().max(160).optional(),

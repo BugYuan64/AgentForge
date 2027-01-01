@@ -7,15 +7,8 @@
       "license": "MIT",
       "dimension": "shared",
       "summary": "Updates the companion scene's score, health, state, and prompt labels and emits pause, resume, and retry requests. Attach this script to the scene's CanvasLayer root.",
-      "useCases": [
-        "HUD binding",
-        "Pause and retry controls"
-      ],
-      "tagsZh": [
-        "界面绑定",
-        "安全区",
-        "暂停"
-      ],
+      "useCases": ["HUD binding", "Pause and retry controls"],
+      "tagsZh": ["界面绑定", "安全区", "暂停"],
       "installTarget": "scripts/ui/safe_zone_hud.gd",
       "sha256": "1b3a959adcd561ab95c0c0f95049e592d0fe2fb7435f779277d33d6451bb2367"
     },
@@ -26,15 +19,8 @@
       "license": "MIT",
       "dimension": "shared",
       "summary": "Standalone CanvasLayer layout with 5% viewport margins, status labels, a prompt region, and a pause/retry overlay. For live controls, attach res://scripts/ui/safe_zone_hud.gd to the SafeZoneHud root.",
-      "useCases": [
-        "Safe-zone layout",
-        "HUD and overlay assembly"
-      ],
-      "tagsZh": [
-        "界面布局",
-        "安全区",
-        "重试"
-      ],
+      "useCases": ["Safe-zone layout", "HUD and overlay assembly"],
+      "tagsZh": ["界面布局", "安全区", "重试"],
       "installTarget": "scenes/ui/safe_zone_hud.tscn",
       "sha256": "6dc461cdfe45a7121fb8d839e33bb64cdda14ae8fbda37108fbb234c83a3bc7f"
     },
@@ -45,15 +31,33 @@
       "license": "MIT",
       "dimension": "2d",
       "summary": "Draws the local bounds of enabled CollisionShape2D nodes in their world transforms when toggled on.",
-      "useCases": [
-        "Collision debugging",
-        "Visual QA"
-      ],
-      "tagsZh": [
-        "碰撞框",
-        "调试覆盖层"
-      ],
+      "useCases": ["Collision debugging", "Visual QA"],
+      "tagsZh": ["碰撞框", "调试覆盖层"],
       "sha256": "c5154d78c7719392ea1bf07f8e1cf02c1d6c30ce02f2c0ccd3bb45201183c565"
+    },
+    {
+      "id": "web_h5_portrait_safe_hud",
+      "name": "Web/H5 dual-platform safe-area HUD",
+      "relativePath": "web_h5_portrait_safe_hud.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Zero-CDN mobile portrait and PC landscape safe-area HUD with pointer touch bindings and telemetry display.",
+      "useCases": ["Vertical mobile touch HUD", "Dual mobile and PC controls"],
+      "tagsZh": ["竖屏安全区", "触控界面", "双端适配"],
+      "sha256": "f4a85722c264f4c425c71c358e3ab13556a07d40edb8ca8c346e469d33a213aa"
+    },
+    {
+      "id": "web_h5_virtual_joystick",
+      "name": "Web/H5 pointer virtual joystick",
+      "relativePath": "web_h5_virtual_joystick.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Mounts a safe-area analog stick with optional digital SOCD actions and pointer lifecycle cleanup.",
+      "useCases": ["Mobile movement", "Mouse and touch input parity"],
+      "tagsZh": ["虚拟摇杆", "触控", "安全区"],
+      "sha256": "2a89fd504b6fa55c0952dc7367d98cf5c87e769c36316df3ced16fdf0b4db2bf"
     }
   ]
 }

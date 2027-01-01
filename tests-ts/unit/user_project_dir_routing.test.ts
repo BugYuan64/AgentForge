@@ -155,9 +155,10 @@ describe("User projectDir build & output directory routing", () => {
       expect(badModel.isError).toBe(true);
 
       const badGame = await gameClient.callTool({
-        name: "godot_scaffold",
+        name: "game_scaffold",
         arguments: {
           projectId: "bad-game",
+          engineId: "godot4",
           projectDir: path.join(repoRoot, "tmp-forbidden"),
         },
       });
@@ -194,11 +195,12 @@ describe("User projectDir build & output directory routing", () => {
       expect(fs.existsSync(glbPath)).toBe(true);
       expect(fs.existsSync(path.join(metaModeling, "outputs"))).toBe(false);
 
-      // Game: Godot workspace created inside userGameDir, and subsequent godot_author reuses it without repeating projectDir.
+      // Game: Godot workspace created inside userGameDir, and subsequent game_author reuses it without repeating projectDir.
       const scaffoldRes = await gameClient.callTool({
-        name: "godot_scaffold",
+        name: "game_scaffold",
         arguments: {
           projectId: "ext-game",
+          engineId: "godot4",
           projectDir: userGameDir,
           title: "External Game",
         },
@@ -208,7 +210,7 @@ describe("User projectDir build & output directory routing", () => {
       expect(fs.existsSync(path.join(metaGame, "workspaces"))).toBe(false);
 
       const authorRes = await gameClient.callTool({
-        name: "godot_author",
+        name: "game_author",
         arguments: {
           projectId: "ext-game",
           writeFiles: [{ relativePath: "scripts/hello.gd", content: "extends Node\n" }],

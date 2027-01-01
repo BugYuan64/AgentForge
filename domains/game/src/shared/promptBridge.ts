@@ -28,6 +28,12 @@ const SPEC_ALIASES = {
   artDirection: "art_direction",
   numericEconomy: "numeric_economy",
   targetEngineId: "target_engine_id",
+  targetPlatforms: "target_platforms",
+  bundleBudgetKb: "bundle_budget_kb",
+  forbiddenLiteralCopy: "forbidden_literal_copy",
+  symbolicMotifs: "symbolic_motifs",
+  gameplayFeelContract: "gameplay_feel_contract",
+  assetRequirements: "asset_requirements",
   antiDriftNegatives: "anti_drift_negatives",
   architectureContract: "architecture_contract",
   captureStates: "capture_states",
@@ -147,14 +153,19 @@ interface LoadedCompiledGameSpec {
   path?: string;
   spec?: GamePromptSpec;
   compiledSpecHash?: string;
-  executionTokens?: { forGodot?: Record<string, unknown> };
+  executionTokens?: z.infer<typeof GameExecutionTokensSchema>;
   error?: string;
 }
+
+const GameExecutionTokensSchema = z.object({
+  forGodot: JsonObjectSchema.optional(),
+  forWebGame: JsonObjectSchema.optional(),
+});
 
 const CompiledEnvelopeSchema = z.object({
   spec: z.unknown(),
   compiledSpecHash: z.string().optional(),
-  executionTokens: z.object({ forGodot: JsonObjectSchema.optional() }).optional(),
+  executionTokens: GameExecutionTokensSchema.optional(),
 });
 
 export function loadCompiledGameSpec(projectRootOrPath: string): LoadedCompiledGameSpec {
@@ -215,7 +226,16 @@ export function formatGameWorkerGuidance(
   options?: { moduleId?: string },
 ): string {
   const sections: string[] = [];
-  const { architectureContract, captureStates } = compiled.spec ?? {};
+  const {
+    architectureContract,
+    captureStates,
+    targetPlatforms,
+    bundleBudgetKb,
+    forbiddenLiteralCopy,
+    symbolicMotifs,
+    gameplayFeelContract,
+    assetRequirements,
+  } = compiled.spec ?? {};
   if (architectureContract) {
     const { modules = [], ...shared } = architectureContract;
     const selected = options?.moduleId
@@ -237,9 +257,23 @@ export function formatGameWorkerGuidance(
     ]);
     sections.push(["## Capture states", ...lines].join("\n"));
   }
-  const tokens = compiled.executionTokens?.forGodot;
-  const lines = tokens ? guidanceEntries(tokens) : [];
-  if (lines.length) sections.push(["## Godot execution guidance", ...lines].join("\n"));
+  const production = guidanceEntries({
+    targetPlatforms,
+    bundleBudgetKb,
+    forbiddenLiteralCopy,
+    symbolicMotifs,
+    gameplayFeelContract,
+    assetRequirements,
+  });
+  if (production.length)
+    sections.push(["## Game production requirements", ...production].join("\n"));
+  for (const [key, title] of [
+    ["forGodot", "Godot"],
+    ["forWebGame", "Web/H5"],
+  ] as const) {
+    const lines = guidanceEntries(compiled.executionTokens?.[key] ?? {});
+    if (lines.length) sections.push([`## ${title} execution guidance`, ...lines].join("\n"));
+  }
   return sections.join("\n\n");
 }
 

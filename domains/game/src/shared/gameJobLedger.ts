@@ -11,6 +11,7 @@ import {
 
 export const GameJobKindSchema = z.enum([
   "headless_check",
+  "playtest_verify",
   "visual_capture",
   "capture_sheet",
   "export_release",
@@ -103,6 +104,7 @@ const CONTENT_HASH_EXCLUDED_DIRS = new Set([
   ".git",
   "node_modules",
   "exports",
+  "dist",
   "reports",
 ]);
 
@@ -379,6 +381,9 @@ export class GameJobLedger {
     allowVisualUnverified?: boolean;
     visualReviewId?: string;
     visualReviewVerdict?: "approve" | "revise" | "needs_brain_visual_review";
+    verifyReviewExists?: (reviewId: string) => { exists: boolean; verdict?: string };
+    qcEffectiveState?: "passed" | "failed" | "stale";
+    latestHeadlessPassed?: boolean;
   }): { job: GameJobRecord; receipt: VerifiedSliceReceipt } {
     if (input.verdict !== "approved" && input.verdict !== "rejected") {
       throw new Error(
@@ -437,7 +442,32 @@ export class GameJobLedger {
         }
       }
 
+      let reviewVerdict = input.visualReviewVerdict;
       if (input.verdict === "approved") {
+        if (input.qcEffectiveState === "failed") {
+          throw new Error("Cannot approve slice while game_qc is failed.");
+        }
+        if (input.latestHeadlessPassed === false) {
+          throw new Error(
+            "Cannot approve slice while current headless_check/playtest_verify is failed.",
+          );
+        }
+        if (existing.kind === "headless_check" && input.allowVisualUnverified !== true) {
+          throw new Error(
+            "Headless-only slice approval requires allowVisualUnverified: true. A visual_capture or playtest_verify job can provide visual evidence.",
+          );
+        }
+        if (input.visualReviewId && input.verifyReviewExists) {
+          const review = input.verifyReviewExists(input.visualReviewId);
+          if (!review.exists)
+            throw new Error(`Recorded visual review '${input.visualReviewId}' was not found.`);
+          if (review.verdict === "revise")
+            throw new Error(
+              "Cannot approve slice while the recorded visual review verdict is 'revise'.",
+            );
+          if (review.verdict === "approve" || review.verdict === "needs_brain_visual_review")
+            reviewVerdict = review.verdict;
+        }
         const visualOk = existing.status === "completed";
         const allowedUnverified =
           existing.status === "unavailable" && input.allowVisualUnverified === true;
@@ -487,7 +517,9 @@ export class GameJobLedger {
         contentHash: existing.contentHash,
         headlessPassed:
           input.headlessPassed ??
-          (existing.kind === "headless_check" && existing.status === "completed"),
+          input.latestHeadlessPassed ??
+          ((existing.kind === "headless_check" || existing.kind === "playtest_verify") &&
+            existing.status === "completed"),
         captureVerdict,
         capturePaths,
         captureSha256Map,
@@ -498,7 +530,7 @@ export class GameJobLedger {
             }
           : {}),
         ...(input.visualReviewId ? { visualReviewId: input.visualReviewId } : {}),
-        ...(input.visualReviewVerdict ? { visualReviewVerdict: input.visualReviewVerdict } : {}),
+        ...(reviewVerdict ? { visualReviewVerdict: reviewVerdict } : {}),
         verdict: input.verdict,
         ...(input.notes ? { notes: input.notes } : {}),
         ...(input.verdict === "approved" ? { approvedAt: now, approvedBy: input.approvedBy } : {}),

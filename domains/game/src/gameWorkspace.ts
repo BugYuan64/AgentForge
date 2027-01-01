@@ -68,6 +68,7 @@ const WorkspaceSchema = z.object({
   assets: z.array(AssetSchema),
   autoloads: AutoloadsSchema,
   inputActions: InputActionsSchema,
+  configInputActions: z.array(z.string()).optional(),
   mainScene: z.string().optional(),
   dimension: WorkspaceDimensionSchema.optional(),
   viewportSize: ViewportSizeSchema.optional(),
@@ -223,12 +224,15 @@ const specialKeys = [
 ];
 
 function inputKeycode(binding: string): number {
-  const name = binding.trim().replace(/^key_/i, "");
+  const name = binding.trim().replace(/^(?:key_|key(?=[a-z]$)|digit(?=\d$))/i, "");
   if ([...name].length === 1) return name.toUpperCase().codePointAt(0)!;
   if (/^\d{2,8}$/.test(name) && Number(name) > 0 && Number(name) <= 0x7fffff) return Number(name);
   const normalized = name.replace(/[ _]/g, "").toLowerCase();
   if (normalized === "space") return 32;
-  const special = specialKeys.findIndex((key) => key.toLowerCase() === normalized);
+  const aliases: Record<string, string> = { return: "enter", esc: "escape", control: "ctrl" };
+  const specialName =
+    aliases[normalized] ?? normalized.replace(/^arrow(?=left$|right$|up$|down$)/, "");
+  const special = specialKeys.findIndex((key) => key.toLowerCase() === specialName);
   if (special >= 0) return (1 << 22) + special + 1;
   const functionKey = /^f([1-9]|[12][0-9]|3[0-5])$/.exec(normalized);
   if (functionKey) return (1 << 22) + 27 + Number(functionKey[1]);
@@ -302,6 +306,14 @@ export function buildDefaultBusLayoutTres(buses: readonly string[]): string {
 
 type Settings = Map<string, Map<string, string>>;
 
+function formatInputActionKey(action: string): string {
+  return /^[\w./]+$/.test(action) ? action : JSON.stringify(action);
+}
+
+function godotConfigKey(section: string, key: string): string {
+  return section === "input" ? formatInputActionKey(unquoteGodotString(key) ?? key) : key;
+}
+
 // A Godot value can span lines when it contains an array, dictionary, or Object variant.
 function valueEnd(config: string, start: number): number {
   let depth = 0;
@@ -370,7 +382,8 @@ function mergeGodotConfig(
       continue;
     }
     const values = settings.get(section);
-    const value = values?.get(entry.key);
+    const key = godotConfigKey(section, entry.key);
+    const value = values?.get(key);
     if (value === undefined) {
       if (deletions?.get(section)?.has(entry.key)) {
         const lineBreak = config.indexOf("\n", entry.end);
@@ -384,7 +397,7 @@ function mergeGodotConfig(
     }
     const trailingSpace = config.slice(entry.valueStart, entry.end).match(/[\t ]*$/)?.[0] ?? "";
     edits.push({ start: entry.valueStart, end: entry.end, text: value + trailingSpace });
-    values?.delete(entry.key);
+    values?.delete(key);
   }
   insertMissing(config.length);
   let merged = config;
@@ -406,6 +419,7 @@ export function buildGodotProjectConfig(
     | "mainScene"
     | "autoloads"
     | "inputActions"
+    | "configInputActions"
     | "dimension"
     | "viewportSize"
     | "renderingMethod"
@@ -421,7 +435,12 @@ export function buildGodotProjectConfig(
   for (const entry of configEntries(overlay)) {
     const values = settings.get(entry.section) ?? new Map<string, string>();
     settings.set(entry.section, values);
-    if (entry.key) values.set(entry.key, overlay.slice(entry.valueStart, entry.end).trim());
+    if (entry.key && !deletions?.get(entry.section)?.has(entry.key)) {
+      values.set(
+        godotConfigKey(entry.section, entry.key),
+        overlay.slice(entry.valueStart, entry.end).trim(),
+      );
+    }
   }
   for (const section of ["", "application", "autoload", "input"]) {
     if (!settings.has(section)) settings.set(section, new Map());
@@ -467,10 +486,13 @@ export function buildGodotProjectConfig(
   for (const [key, resource] of Object.entries(state.autoloads)) {
     settings.get("autoload")!.set(key, JSON.stringify(`*res://${resource}`));
   }
+  const configInputActions = new Set(state.configInputActions);
   for (const [action, bindings] of Object.entries(state.inputActions)) {
+    if (configInputActions.has(action)) continue;
     const events = bindings.map((binding) => buildGodotInputEvent(binding));
-    const key = /^[\w./]+$/.test(action) ? action : JSON.stringify(action);
-    settings.get("input")!.set(key, `{"deadzone": 0.5, "events": [${events.join(", ")}]}`);
+    settings
+      .get("input")!
+      .set(formatInputActionKey(action), `{"deadzone": 0.5, "events": [${events.join(", ")}]}`);
   }
   return mergeGodotConfig(existing ?? "; Engine configuration file.\n", settings, deletions);
 }
@@ -504,6 +526,46 @@ function unquoteGodotString(raw: string | undefined): string | undefined {
     }
   }
   return trimmed;
+}
+
+function extractGodotProjectConfigOverrides(incoming: string, root: string) {
+  const sections = parseGodotIniSections(incoming);
+  const scene = unquoteGodotString(sections.get("application")?.get("run/main_scene"));
+  const display = sections.get("display");
+  const viewportDimension = (key: string) =>
+    z
+      .number()
+      .int()
+      .positive()
+      .safeParse(Number(display?.get(`window/size/viewport_${key}`))).data;
+  const renderingMethod = RenderingMethodSchema.safeParse(
+    unquoteGodotString(sections.get("rendering")?.get("renderer/rendering_method")),
+  ).data;
+  const autoloads = new Map<string, string>();
+  for (const [name, raw] of sections.get("autoload") ?? []) {
+    const resource = unquoteGodotString(raw);
+    if (resource?.startsWith("*res://") && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      autoloads.set(name, resourcePath(root, resource.slice(1)));
+    }
+  }
+  const physicsLayers = { "2d": new Map<string, string>(), "3d": new Map<string, string>() };
+  for (const [key, raw] of sections.get("layer_names") ?? []) {
+    const match = /^(2d|3d)_physics\/layer_([1-9]|[12]\d|3[0-2])$/.exec(key);
+    const label = unquoteGodotString(raw);
+    if (match && label) physicsLayers[match[1] as "2d" | "3d"].set(match[2]!, label);
+  }
+  const inputActionNames = [...(sections.get("input")?.keys() ?? [])]
+    .map((key) => unquoteGodotString(key))
+    .filter((name): name is string => name !== undefined && /^[\w./ -]+$/.test(name));
+  return {
+    mainScene: scene?.startsWith("res://") ? resourcePath(root, scene) : undefined,
+    viewportWidth: viewportDimension("width"),
+    viewportHeight: viewportDimension("height"),
+    renderingMethod,
+    autoloads,
+    physicsLayers,
+    inputActionNames,
+  };
 }
 
 function formatGodotValue(value: string | number | boolean): string {
@@ -702,6 +764,7 @@ function hasGlbMagic(filename: string): boolean {
 }
 
 const ignoredGodotDirectories = new Set([
+  ".git",
   ".godot",
   ".vc-game",
   "exports",
@@ -709,8 +772,11 @@ const ignoredGodotDirectories = new Set([
   "node_modules",
 ]);
 
-function* listGodotSourceFiles(root: string): Generator<string> {
-  if (!fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+export function* listGameSourceFiles(
+  root: string,
+  extensions: readonly string[] = [".gd", ".tscn", ".tres"],
+): Generator<string> {
+  if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
   const directories = [""];
   while (directories.length > 0) {
     const directory = directories.pop()!;
@@ -718,7 +784,7 @@ function* listGodotSourceFiles(root: string): Generator<string> {
       const relative = directory ? `${directory}/${entry.name}` : entry.name;
       if (entry.isDirectory() && !ignoredGodotDirectories.has(entry.name.toLowerCase())) {
         directories.push(relative);
-      } else if (entry.isFile() && /\.(?:gd|tscn|tres)$/i.test(entry.name)) {
+      } else if (entry.isFile() && extensions.includes(path.extname(entry.name).toLowerCase())) {
         yield relative;
       }
     }
@@ -798,7 +864,7 @@ export function validateGodotWorkspace(
   if (state?.mainScene) scenes.add(state.mainScene);
   const scripts = new Set(state?.scripts ?? []);
   const resources = new Set<string>();
-  for (const relative of listGodotSourceFiles(root)) {
+  for (const relative of listGameSourceFiles(root)) {
     if (/\.tscn$/i.test(relative)) scenes.add(relative);
     else if (/\.gd$/i.test(relative)) scripts.add(relative);
     else resources.add(relative);
@@ -892,7 +958,7 @@ export function validateGodotWorkspace(
     metrics: {
       errors,
       sceneCount: scenes.size,
-      scriptCount: state?.scripts.length ?? 0,
+      scriptCount: scripts.size,
       autoloadCount: Object.keys(state?.autoloads ?? {}).length,
       assetCount: state?.assets.length ?? 0,
       exportPresetCount,
@@ -1075,16 +1141,38 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
             !deletedKeys.has(resource.replace(/^\*?(?:res:\/\/)?/, "").toLowerCase()),
         ),
       );
-      const nextMainScene = payload.mainScene
+      const incoming = files.get("project.godot")?.toString();
+      const overrides =
+        incoming === undefined ? undefined : extractGodotProjectConfigOverrides(incoming, root);
+      const mainScene = payload.mainScene
         ? resourcePath(root, payload.mainScene)
-        : current.mainScene && deletedKeys.has(current.mainScene.toLowerCase())
-          ? undefined
-          : current.mainScene;
+        : (overrides?.mainScene ?? current.mainScene);
+      const dimension =
+        payload.dimension ??
+        current.dimension ??
+        (overrides?.physicsLayers["2d"].size && !overrides.physicsLayers["3d"].size
+          ? "2d"
+          : overrides?.physicsLayers["3d"].size
+            ? "3d"
+            : undefined);
+      const incomingLayers = overrides?.physicsLayers[dimension ?? "3d"];
+      const physicsLayers =
+        payload.physicsLayers ??
+        (incomingLayers?.size
+          ? { ...current.physicsLayers, ...Object.fromEntries(incomingLayers) }
+          : current.physicsLayers);
+      const width = overrides?.viewportWidth ?? current.viewportSize?.[0];
+      const height = overrides?.viewportHeight ?? current.viewportSize?.[1];
+      const configInputActions = new Set([
+        ...(current.configInputActions ?? []),
+        ...(overrides?.inputActionNames ?? []),
+      ]);
+      for (const name of Object.keys(payload.inputActions ?? {})) configInputActions.delete(name);
       const next: GameWorkspace = {
         ...current,
         revision: revision + 1,
         updatedAt: new Date().toISOString(),
-        mainScene: nextMainScene,
+        mainScene: mainScene && !deletedKeys.has(mainScene.toLowerCase()) ? mainScene : undefined,
         scenes: [
           ...new Set([
             ...current.scenes.filter((scene) => !deletedKeys.has(scene.toLowerCase())),
@@ -1100,6 +1188,7 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
         assets: [...assets.values()],
         autoloads: {
           ...retainedAutoloads,
+          ...Object.fromEntries(overrides?.autoloads ?? []),
           ...Object.fromEntries(
             Object.entries(payload.autoloads ?? {}).map(([key, value]) => [
               key,
@@ -1107,14 +1196,20 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
             ]),
           ),
         },
-        inputActions: { ...current.inputActions, ...payload.inputActions },
-        ...(payload.dimension !== undefined ? { dimension: payload.dimension } : {}),
-        ...(payload.viewportSize !== undefined ? { viewportSize: payload.viewportSize } : {}),
-        ...(payload.renderingMethod !== undefined
-          ? { renderingMethod: payload.renderingMethod }
-          : {}),
+        inputActions: {
+          ...current.inputActions,
+          ...Object.fromEntries((overrides?.inputActionNames ?? []).map((name) => [name, []])),
+          ...payload.inputActions,
+        },
+        configInputActions: configInputActions.size ? [...configInputActions] : undefined,
+        dimension,
+        viewportSize:
+          payload.viewportSize ??
+          (width !== undefined && height !== undefined ? [width, height] : undefined),
+        renderingMethod:
+          payload.renderingMethod ?? overrides?.renderingMethod ?? current.renderingMethod,
         ...(payload.audioBuses !== undefined ? { audioBuses: payload.audioBuses } : {}),
-        ...(payload.physicsLayers !== undefined ? { physicsLayers: payload.physicsLayers } : {}),
+        physicsLayers,
         ...(payload.exportPresets !== undefined ? { exportPresets: payload.exportPresets } : {}),
         ...(payload.promptSpecId !== undefined ? { promptSpecId: payload.promptSpecId } : {}),
         ...(payload.proposalBundleId !== undefined
@@ -1151,13 +1246,7 @@ export class GodotWorkspaceDriver implements GameEngineWorkspaceDriver {
       const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, "utf8") : undefined;
       let config: string;
       try {
-        config = buildGodotProjectConfig(
-          project.name,
-          next,
-          existing,
-          files.get("project.godot")?.toString(),
-          deletions,
-        );
+        config = buildGodotProjectConfig(project.name, next, existing, incoming, deletions);
       } catch (error) {
         return patchConflict(patch, revision, "schema_invalid", String(error));
       }

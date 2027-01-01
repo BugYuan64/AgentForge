@@ -248,20 +248,20 @@ describe("Game Domain Lifecycle Closure (P0–P2)", () => {
     const client = await connectInMemory(srv.server);
     try {
       const scaffoldRes = await client.callTool({
-        name: "godot_scaffold",
-        arguments: { projectId: "p-dis", projectDir: userDir },
+        name: "game_scaffold",
+        arguments: { projectId: "p-dis", engineId: "godot4", projectDir: userDir },
       });
       expect(scaffoldRes.isError).toBe(true);
       expect(JSON.stringify(scaffoldRes)).toMatch(/RESOURCE_DISABLED|enabled=false/i);
 
       const authorRes = await client.callTool({
-        name: "godot_author",
-        arguments: { projectId: "p-dis", projectDir: userDir, writeFiles: [] },
+        name: "game_author",
+        arguments: { projectId: "p-dis", engineId: "godot4", projectDir: userDir, writeFiles: [] },
       });
       expect(authorRes.isError).toBe(true);
 
       const exportRes = await client.callTool({
-        name: "godot_export",
+        name: "game_export",
         arguments: {
           projectId: "p-dis",
           projectDir: userDir,
@@ -276,13 +276,15 @@ describe("Game Domain Lifecycle Closure (P0–P2)", () => {
     }
   });
 
-  it("keeps 10 game tools under 3500 schema tokens and exposes godot_export", async () => {
+  it("keeps 11 engine-neutral game tools under 3500 schema tokens and exposes game_export & game_project", async () => {
     const srv = createGameMcpServer({ repoRoot, dataRoot: makeTmpDir("af-game-tok-") });
     const client = await connectInMemory(srv.server);
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(10);
-      expect(tools.map((t) => t.name)).toContain("godot_export");
+      expect(tools).toHaveLength(11);
+      expect(tools.map((t) => t.name)).toEqual(
+        expect.arrayContaining(["game_project", "game_export"]),
+      );
       const tokens = Math.round(Buffer.byteLength(JSON.stringify(tools), "utf8") / 4);
       expect(tokens).toBeLessThan(3500);
     } finally {
@@ -384,22 +386,32 @@ describe("Game Domain Lifecycle Closure (P0–P2)", () => {
 
       // Non-destructive scaffold
       const sc1 = await client.callTool({
-        name: "godot_scaffold",
-        arguments: { projectId: "g-life", projectDir: userDir, dimension: "2d" },
+        name: "game_scaffold",
+        arguments: {
+          projectId: "g-life",
+          engineId: "godot4",
+          projectDir: userDir,
+          dimension: "2d",
+        },
       });
       expect(sc1.isError).not.toBe(true);
       const mainGdPath = path.join(userDir, "scripts", "main.gd");
       fs.writeFileSync(mainGdPath, "extends Node2D\n# custom user edit\n");
       const sc2 = await client.callTool({
-        name: "godot_scaffold",
-        arguments: { projectId: "g-life", projectDir: userDir, dimension: "2d" },
+        name: "game_scaffold",
+        arguments: {
+          projectId: "g-life",
+          engineId: "godot4",
+          projectDir: userDir,
+          dimension: "2d",
+        },
       });
       expect(sc2.isError).not.toBe(true);
       expect(fs.readFileSync(mainGdPath, "utf8")).toContain("custom user edit");
 
       // Multi-asset handoff import
       const imp1 = await client.callTool({
-        name: "godot_import_asset",
+        name: "game_import_asset",
         arguments: { projectId: "g-life", handoffBundlePath: bundleDir },
       });
       expect(imp1.isError).not.toBe(true);
@@ -426,9 +438,9 @@ describe("Game Domain Lifecycle Closure (P0–P2)", () => {
         /collision/i,
       );
 
-      // Broken .png ext_resource rolls back godot_author patch
+      // Broken .png ext_resource rolls back game_author patch
       const badScene = await client.callTool({
-        name: "godot_author",
+        name: "game_author",
         arguments: {
           projectId: "g-life",
           writeFiles: [
@@ -446,7 +458,7 @@ describe("Game Domain Lifecycle Closure (P0–P2)", () => {
 
       // Stale baseRevision conflict rejected strictly
       const stale = await client.callTool({
-        name: "godot_author",
+        name: "game_author",
         arguments: {
           projectId: "g-life",
           baseRevision: 1,

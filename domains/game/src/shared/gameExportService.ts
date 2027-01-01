@@ -9,6 +9,7 @@ import {
   godotTemplatesToolDriver,
   godotToolDriver,
 } from "../drivers/godotDriver.js";
+import { readWebH5Workspace } from "../engines/webH5/webH5Workspace.js";
 import {
   type GodotExportPresetInput,
   GodotWorkspaceDriver,
@@ -30,6 +31,7 @@ import {
   resolveGameStateDir,
   type VerifiedSliceReceipt,
 } from "./gameJobLedger.js";
+import { showGameQc } from "./gameQc.js";
 import { buildGameReport, type GameReportPackage, showGameReport } from "./gameReport.js";
 import { readGameVisualReviews } from "./gameReviewService.js";
 import {
@@ -38,6 +40,7 @@ import {
   buildGodotSlot,
   digestFileArtifact,
   type GodotRuntimeProbeOptions,
+  getLatestCurrentHeadlessOutcome,
   probeGodotViaDriver,
 } from "./gameVerifyService.js";
 
@@ -69,6 +72,18 @@ export function approveGameSlice(input: {
     allowVisualUnverified: input.allowVisualUnverified,
     visualReviewId: input.visualReviewId,
     visualReviewVerdict: input.visualReviewVerdict,
+    ...(input.verdict === "approved"
+      ? {
+          verifyReviewExists: (reviewId: string) => {
+            const review = readGameVisualReviews(input.projectRoot).find(
+              (entry) => entry.reviewId === reviewId,
+            );
+            return { exists: review !== undefined, verdict: review?.verdict };
+          },
+          qcEffectiveState: showGameQc(input.projectRoot)?.effectiveState,
+          latestHeadlessPassed: getLatestCurrentHeadlessOutcome(input.projectRoot)?.passed,
+        }
+      : {}),
   });
 }
 
@@ -180,6 +195,14 @@ export async function exportGameProject(input: {
   job: GameJobRecord;
 }> {
   assertGameEnabled(Boolean(input.probeOptions?.godotCommand));
+  if (
+    input.allowUnverifiedSlice !== true &&
+    showGameQc(input.projectRoot)?.effectiveState === "failed"
+  ) {
+    throw new Error(
+      "Export blocked while game_qc is failed. Resolve the blocking checks and rerun game_qc.",
+    );
+  }
   const readiness = checkGameExportReadiness({
     projectRoot: input.projectRoot,
     preset: input.preset,
@@ -351,7 +374,8 @@ export function buildGameDeliveryReport(input: {
   projectRoot: string;
   visualReviews?: Parameters<typeof buildGameReport>[0]["visualReviews"];
 }): GameReportPackage {
-  const ws = readGameWorkspace(input.projectRoot);
+  const webWs = readWebH5Workspace(input.projectRoot);
+  const ws = webWs ?? readGameWorkspace(input.projectRoot);
   const storedReviews = input.visualReviews ?? readGameVisualReviews(input.projectRoot);
   return buildGameReport({
     projectId: input.projectId,

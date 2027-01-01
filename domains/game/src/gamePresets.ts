@@ -27,6 +27,7 @@ export const GamePresetItemSchema = z
     relativePath: z.string().min(1),
     license: z.string().min(1).optional(),
     dimension: z.enum(["2d", "3d", "shared"]).optional(),
+    engineId: z.enum(["godot4", "web_h5", "shared"]).optional(),
     sha256: z
       .string()
       .regex(/^[a-f0-9]{64}$/i)
@@ -49,10 +50,46 @@ export type ListedGamePreset = GamePresetItem & { category: GamePresetCategory }
 
 interface GamePresetPackOptions {
   assetPacks?: readonly RuntimeAssetPackRef[];
+  engineId?: "godot4" | "web_h5" | "all";
 }
 
 interface GamePresetReadinessOptions {
   verifyChecksum?: boolean;
+}
+
+const OTHER_DOMAIN_ROOT_RE = /(?:^|\/)domains\/(?:video|modeling|image)(?:\/|$)/i;
+const GODOT_INCOMPATIBLE_EXTS = new Set([".glsl", ".wgsl", ".js", ".mjs", ".ts", ".tsx", ".html"]);
+const WEB_H5_INCOMPATIBLE_EXTS = new Set([".gd", ".tscn", ".tres", ".gdshader"]);
+
+function isGameCompatiblePack(
+  pack: RuntimeAssetPackRef,
+  builtinRoot: string,
+  repoRoot: string,
+): boolean {
+  if (pack.id === BUILTIN_PACK_ID) return true;
+  if (path.relative(builtinRoot, path.resolve(repoRoot, pack.rootPath)) === "") return true;
+  const tags = pack.tags ?? [];
+  const domainTags = tags.filter((tag) => tag.startsWith("domain:"));
+  if (domainTags.length > 0) {
+    return domainTags.includes("domain:game") || domainTags.includes("domain:shared");
+  }
+  const normalizedRoot = pack.rootPath.replaceAll("\\", "/");
+  return !OTHER_DOMAIN_ROOT_RE.test(normalizedRoot);
+}
+
+function isPresetCompatibleWithEngine(
+  item: GamePresetItem,
+  engineId: "godot4" | "web_h5" | "all" | undefined,
+): boolean {
+  const effectiveEngine = engineId ?? "all";
+  if (effectiveEngine === "all") return true;
+  if (item.engineId && item.engineId !== "shared" && item.engineId !== effectiveEngine) {
+    return false;
+  }
+  const ext = path.extname(item.relativePath).toLowerCase();
+  if (effectiveEngine === "godot4" && GODOT_INCOMPATIBLE_EXTS.has(ext)) return false;
+  if (effectiveEngine === "web_h5" && WEB_H5_INCOMPATIBLE_EXTS.has(ext)) return false;
+  return true;
 }
 
 export function resolveGamePackRoots(
@@ -69,7 +106,9 @@ export function resolveGamePackRoots(
   const enabledPacks = packs
     .filter(
       (pack) =>
-        pack.enabled && (pack.categories.includes("*") || pack.categories.includes(category)),
+        pack.enabled &&
+        isGameCompatiblePack(pack, builtinRoot, repoRoot) &&
+        (pack.categories.includes("*") || pack.categories.includes(category)),
     )
     .sort((a, b) => b.priority - a.priority);
 
@@ -109,6 +148,7 @@ function* readGamePresets(
       throw new Error(`Invalid game preset catalog '${catalogPath}': ${parsed.error.message}`);
     }
     for (const item of parsed.data.assets) {
+      if (!isPresetCompatibleWithEngine(item, options?.engineId)) continue;
       if (seen.has(item.id)) continue;
       seen.add(item.id);
       yield { ...item, category, packId, packRoot: rootDir };

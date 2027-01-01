@@ -93,6 +93,42 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
       '<CameraKeyframeRig keyframes={[{ frame: 0 }, { frame: 12, zoom: 1.2, easing: "overshoot" }]} lagFrames={0.25}><AmbientBackdrop theme={theme} /></CameraKeyframeRig>',
   },
   {
+    name: "TrackingCameraRig",
+    kind: "component",
+    summary:
+      "Track a perspective camera with eased poses, banking, impact shakes, and motion blur.",
+    propsHint:
+      "keyframes, shakes?, lagFrames?, motionBlurPolicy?, motionBlurScale?, maxMotionBlurPx?, bankStrength?, maxBankDeg?, fovPx?, perspectivePx?, style?, children",
+    example:
+      '<TrackingCameraRig keyframes={[{ frame: 0 }, { frame: 24, z: -320, easing: "bezier_arc" }]}>{scene}</TrackingCameraRig>',
+  },
+  {
+    name: "DepthParallaxStage",
+    kind: "component",
+    summary: "Set the camera, perspective, and focus plane shared by depth layers.",
+    propsHint:
+      "camX?, camY?, camZ?, fov?, focalZ?, maxDofBlurPx?, perspectivePx?, style?, children",
+    example:
+      "<DepthParallaxStage camX={40} focalZ={2}><DepthLayer z={2}>{scene}</DepthLayer></DepthParallaxStage>",
+  },
+  {
+    name: "DepthLayer",
+    kind: "component",
+    summary: "Project a scene layer with depth-dependent scale, parallax, occlusion, and focus.",
+    propsHint: "z, dofBlurFactor?, opacity?, style?, children",
+    example: "<DepthLayer z={4} dofBlurFactor={1.5}>{background}</DepthLayer>",
+  },
+  {
+    name: "DropletOrPortalLens",
+    kind: "component",
+    summary:
+      "Reveal a scene through a magnified droplet, circular portal, or arch with a specular rim.",
+    propsHint:
+      "progress?, shape?, centerXPct?, centerYPct?, radiusPct?, minRadiusPct?, maxRadiusPct?, refractionStrength?, zoomFactor?, rimColor?, highlightColor?, backdrop?, style?, children?",
+    example:
+      '<DropletOrPortalLens shape="arch" progress={progress} backdrop={world}>{interior}</DropletOrPortalLens>',
+  },
+  {
     name: "MicroBreath",
     kind: "component",
     summary: "Add breathing and vertical float to a still layer with an optional phase offset.",
@@ -245,6 +281,15 @@ export const ANIMATION_PRIMITIVES_CATALOG: Array<{
       "Cohesive cross-shot finishing layer blending animated grain, vignette, halation, and tint (film_warm, cinema_noir, dreamy_halation, neon_cyber, papercraft_grain).",
     propsHint: "preset?, intensity?",
     example: '<UnifiedLookLayer preset="film_warm" intensity={0.65} />',
+  },
+  {
+    name: "LayeredRevealStage",
+    kind: "component",
+    summary: "Restore color over a graded plate with timed, composition-locked masks.",
+    propsHint:
+      "src: string, choreography: RevealChoreography, assetDataUris?, zoomFrom?, zoomTo?, panX?, panY?, ignitionTint?, style?",
+    example:
+      "<LayeredRevealStage src={plateSrc} choreography={choreography} assetDataUris={assetDataUris} />",
   },
   {
     name: "LayeredDepthCanvas",
@@ -1857,6 +1902,7 @@ export function ProceduralBorderFrame({
   );
 }
 
+export * from "./cameraRigs.js";
 export {
   type CinemaLetterboxAspect,
   type CinemaPanCropSpec,
@@ -1865,6 +1911,15 @@ export {
   computeLetterboxBarPx,
   computePanCropTransform,
 } from "./cinemaPost.js";
+export {
+  computeRevealIgnitionPulse,
+  computeRevealLayerOpacity,
+  computeSdfSweepClipPath,
+  easeOutExpo,
+  isNonTrivialRevealLayer,
+  LayeredRevealStage,
+  type LayeredRevealStageProps,
+} from "./LayeredRevealStage.js";
 export {
   BeatImpactStack,
   type BeatImpactStackProps,

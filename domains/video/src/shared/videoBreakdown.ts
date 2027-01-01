@@ -3,6 +3,10 @@ import path from "node:path";
 import { z } from "zod";
 import { isToolDisabled } from "../../../../platform/config/runtimeContext.js";
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
+import {
+  analyzeIntraShotSequence,
+  decodeMediumRgbFrameSeries,
+} from "../../../../platform/media-utils/imageMetrics.js";
 import { analyzeAudioTrack } from "./audio.js";
 import {
   type ReferenceAudioSummary,
@@ -87,7 +91,12 @@ function runFfmpegChecked(args: string[]): { stdout: string; stderr: string; sta
   return { stdout, stderr, status: res.status ?? 1 };
 }
 
-function extractFramePng(videoPath: string, timeSec: number, outPath: string): boolean {
+function extractFramePng(
+  videoPath: string,
+  timeSec: number,
+  outPath: string,
+  scaleFilter?: string,
+): boolean {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const res = runFfmpegChecked([
     "-v",
@@ -99,6 +108,7 @@ function extractFramePng(videoPath: string, timeSec: number, outPath: string): b
     videoPath,
     "-frames:v",
     "1",
+    ...(scaleFilter ? ["-vf", scaleFilter] : []),
     "-threads",
     "1",
     "-update",
@@ -106,6 +116,56 @@ function extractFramePng(videoPath: string, timeSec: number, outPath: string): b
     outPath,
   ]);
   return res.status === 0 && Boolean(fs.statSync(outPath, { throwIfNoEntry: false })?.size);
+}
+
+function buildIntraShotStrip(
+  videoPath: string,
+  times: number[],
+  framesDir: string,
+  segmentId: string,
+): string | undefined {
+  const stripPath = resolveContainedPath(framesDir, `${segmentId}-intra-strip.png`);
+  const tempDir = fs.mkdtempSync(path.join(framesDir, `.${segmentId}-intra-`));
+  try {
+    const inputs: string[] = [];
+    for (const [i, time] of times.entries()) {
+      const tile = path.join(tempDir, `${i}.png`);
+      if (
+        !extractFramePng(
+          videoPath,
+          time,
+          tile,
+          "scale=320:180:force_original_aspect_ratio=decrease,setsar=1",
+        )
+      ) {
+        return undefined;
+      }
+      inputs.push("-i", tile);
+    }
+    const tempStrip = path.join(tempDir, "strip.png");
+    const res = runFfmpegChecked([
+      "-v",
+      "error",
+      ...inputs,
+      "-filter_complex_threads",
+      "1",
+      "-filter_complex",
+      `hstack=inputs=${times.length}`,
+      "-frames:v",
+      "1",
+      "-threads",
+      "1",
+      "-update",
+      "1",
+      tempStrip,
+    ]);
+    if (res.status !== 0 || !fs.statSync(tempStrip, { throwIfNoEntry: false })?.size)
+      return undefined;
+    fs.renameSync(tempStrip, stripPath);
+    return stripPath;
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 function detectSceneFilterCuts(
@@ -460,6 +520,7 @@ export async function analyzeReferenceVideo(
   const segments: ReferenceSegment[] = [];
   const totalFramesRounded = Math.max(rawSegments.length, Math.round(probe.durationSec * fps));
   let frameCursor = 0;
+  let revealSegmentsSampled = 0;
 
   for (let i = 0; i < rawSegments.length; i++) {
     const raw = rawSegments[i]!;
@@ -513,6 +574,36 @@ export async function analyzeReferenceVideo(
           ? "diffusion_full_ref"
           : "diffusion_first_last";
 
+    let reveal:
+      | Pick<
+          ReferenceSegment,
+          | "intraShotStripPath"
+          | "detectedStructureGrammar"
+          | "intraShotRevealEvents"
+          | "revealEdgeSharpness"
+        >
+      | undefined;
+    if (durationSec >= 0.75 && durationSec <= 8 && revealSegmentsSampled < 16) {
+      revealSegmentsSampled++;
+      const count = Math.min(8, Math.max(6, Math.round(durationSec * 4)));
+      const safeStart = raw.startSec + 0.04;
+      const times = Array.from(
+        { length: count },
+        (_, j) => safeStart + (j * (safeTail - safeStart)) / (count - 1),
+      );
+      const frames = decodeMediumRgbFrameSeries(sourcePath, safeStart, safeTail, count);
+      const sequence = analyzeIntraShotSequence(frames, fps);
+      if (sequence.isProgressiveReveal) {
+        const intraShotStripPath = buildIntraShotStrip(sourcePath, times, framesDir, segmentId);
+        reveal = {
+          ...(intraShotStripPath ? { intraShotStripPath } : {}),
+          detectedStructureGrammar: sequence.detectedStructureGrammar,
+          intraShotRevealEvents: sequence.events.slice(0, 24),
+          revealEdgeSharpness: round3(sequence.meanEdgeSharpness),
+        };
+      }
+    }
+
     segments.push({
       index: i,
       segmentId,
@@ -534,6 +625,7 @@ export async function analyzeReferenceVideo(
         ...(raw.cutScore !== undefined ? { cutScore: raw.cutScore } : {}),
       },
       suggestedDriver,
+      ...reveal,
     });
   }
 
@@ -554,6 +646,16 @@ export async function analyzeReferenceVideo(
     "Camera movement vectors, lens/shot scale, exact typography, and transition aesthetics require multimodal brain review of contact-sheet.png.",
     "Motion energy reflects pixel-difference intensity rather than optical flow vectors.",
   ];
+  if (segments.some((segment) => segment.intraShotStripPath)) {
+    unverifiedItems.push(
+      "Intra-shot progression strips were generated for multimodal review of inferred reveal timing and structure.",
+    );
+  }
+  if (segments.some((segment) => segment.detectedStructureGrammar && !segment.intraShotStripPath)) {
+    unverifiedItems.push(
+      "At least one inferred intra-shot reveal could not be rendered as a progression strip.",
+    );
+  }
 
   let audioSummary: ReferenceAudioSummary | undefined;
   if (probe.hasAudio && options.analyzeAudio !== false) {

@@ -118,11 +118,17 @@ export async function buildReplicationDraft(
   const diffusionPlan: ReferenceDiffusionShotPlan[] = [];
   const warnings: string[] = [];
   const shots: Shot[] = [];
+  const revealPlanRows: string[] = [];
 
   for (let i = 0; i < breakdown.segments.length; i++) {
     const seg = breakdown.segments[i]!;
     const ann = annotations.get(seg.segmentId);
     const hints = ann?.semanticHints ?? seg.semanticHints;
+    const structureGrammar = hints?.structureGrammar ?? seg.detectedStructureGrammar;
+    const revealEvents = hints?.intraShotRevealEvents ?? seg.intraShotRevealEvents;
+    const revealSteps = revealEvents?.length;
+    const edgeSharpness = seg.revealEdgeSharpness?.toFixed(2);
+    const hasStructuredReveal = structureGrammar !== undefined || (revealSteps ?? 0) >= 2;
     const durationInFrames = durations[i]!;
     const durationSec = Math.round((durationInFrames / targetFps) * 1000) / 1000;
 
@@ -153,6 +159,9 @@ export async function buildReplicationDraft(
       hints?.layoutNotes ? `layout=${hints.layoutNotes}` : undefined,
       hints?.typographyNotes ? `typography=${hints.typographyNotes}` : undefined,
       hints?.moodNotes ? `mood=${hints.moodNotes}` : undefined,
+      structureGrammar ? `structureGrammar=${structureGrammar}` : undefined,
+      revealSteps !== undefined ? `revealSteps=${revealSteps}` : undefined,
+      edgeSharpness !== undefined ? `edgeSharpness=${edgeSharpness}` : undefined,
     ]
       .filter(Boolean)
       .join("; ");
@@ -180,7 +189,29 @@ export async function buildReplicationDraft(
         peakFrame,
       },
       metaPrompt: basePrompt,
+      ...(hasStructuredReveal
+        ? {
+            notes: `Intra-shot reveal grammar: ${structureGrammar ?? "multi-step"}${revealSteps === undefined ? "" : ` (${revealSteps} steps)`}; use staged masks to preserve the reveal sequence.`,
+          }
+        : {}),
     };
+
+    if (structureGrammar || revealSteps || seg.intraShotStripPath) {
+      const strip = seg.intraShotStripPath ? `\`${seg.intraShotStripPath}\`` : "—";
+      revealPlanRows.push(
+        `| \`${seg.segmentId}\` | ${structureGrammar ?? "—"} | ${revealSteps ?? "—"} | ${edgeSharpness ?? "—"} | ${strip} |`,
+      );
+    }
+    if (
+      hasStructuredReveal &&
+      options.mode !== "diffusion" &&
+      !visualDriver.startsWith("diffusion_") &&
+      seg.intraShotStripPath
+    ) {
+      warnings.push(
+        `Author revealChoreography for shot ${seg.segmentId} with LayeredRevealStage and verify it with intra-shot-${seg.segmentId}.png.`,
+      );
+    }
 
     if (options.mode === "code") {
       shots.push({
@@ -333,6 +364,18 @@ export async function buildReplicationDraft(
       }),
       "",
       'Author custom TSX shots via `shot_code`, then calibrate frames using `reference_manage(action="compare")` and finish with `reference_manage(action="compare_video")`.',
+      ...(revealPlanRows.length > 0
+        ? [
+            "",
+            "## Intra-Shot Reveal Plan",
+            "",
+            "| Shot | Grammar | Steps | Edge Sharpness | Strip |",
+            "| --- | --- | ---: | ---: | --- |",
+            ...revealPlanRows,
+            "",
+            "Match crisp structural masks to the reference and inspect each available `intraShotStripPath` before full rendering.",
+          ]
+        : []),
       "",
     ];
     atomicWrite(codeGuidePath, lines.join("\n"));

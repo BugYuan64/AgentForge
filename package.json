@@ -36,9 +36,13 @@
     "test:integration": "vitest run tests-ts/integration",
     "test:all": "vitest run",
     "validate:presets": "tsx adapters/devCli.ts resource-validate",
+    "sync:host-skills": "tsx scripts/sync-host-skills.ts",
     "benchmark": "tsx adapters/devCli.ts benchmark"
   },
   "dependencies": {
+    "@dgreenheck/ez-tree": "^1.1.0",
+    "@dimforge/rapier2d-compat": "^0.21.0",
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@react-three/fiber": "^9.8.2",
     "@remotion/bundler": "4.0.549",
@@ -50,13 +54,16 @@
     "@remotion/shapes": "4.0.549",
     "@remotion/three": "^4.0.549",
     "@remotion/transitions": "4.0.549",
+    "camera-controls": "^3.1.2",
     "lucide-react": "^1.91.0",
     "playwright-core": "^1.66.0",
+    "postprocessing": "^6.39.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "remotion": "4.0.549",
     "three": "^0.187.0",
-    "zod": "3.25.76"
+    "zod": "3.25.76",
+    "zzfx": "^1.4.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

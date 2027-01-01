@@ -1,5 +1,6 @@
 export * from "./drivers/index.js";
 export * from "./engineRegistry.js";
+export * from "./engines/webH5/webH5EngineModule.js";
 export * from "./extensions.js";
 export * from "./gameAdapter.js";
 export * from "./gamePresets.js";

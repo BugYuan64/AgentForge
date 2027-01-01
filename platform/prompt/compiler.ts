@@ -380,6 +380,24 @@ function formatShotLine(
       clean(shot.cameraDirection.compositionNote)
         ? `composition=${clean(shot.cameraDirection.compositionNote)}`
         : undefined,
+      clean(shot.cameraDirection.trackingTarget)
+        ? `track=${clean(shot.cameraDirection.trackingTarget)}`
+        : undefined,
+      shot.cameraDirection.cameraPathKind
+        ? `path=${shot.cameraDirection.cameraPathKind}`
+        : undefined,
+      shot.cameraDirection.parallaxLayers !== undefined
+        ? `parallax=${shot.cameraDirection.parallaxLayers}`
+        : undefined,
+      shot.cameraDirection.motionBlurPolicy
+        ? `motionBlur=${shot.cameraDirection.motionBlurPolicy}`
+        : undefined,
+      shot.cameraDirection.dofTransition
+        ? `dofTransition=${shot.cameraDirection.dofTransition}`
+        : undefined,
+      clean(shot.cameraDirection.endRevealAnchor)
+        ? `endReveal=${clean(shot.cameraDirection.endRevealAnchor)}`
+        : undefined,
     ].filter(Boolean);
     if (optics.length) lines.push(`- Camera optics: ${optics.join("; ")}`);
   }
@@ -821,6 +839,26 @@ function buildGameBlocks(spec: GamePromptSpec): PromptBlock[] {
       : undefined,
     spec.viewportSize ? `Viewport size: ${spec.viewportSize.join(" x ")}` : undefined,
     spec.renderingMethod ? `Rendering method: ${spec.renderingMethod}` : undefined,
+    spec.targetPlatforms?.length
+      ? `Target platforms: ${spec.targetPlatforms.join(", ")}`
+      : undefined,
+    spec.bundleBudgetKb !== undefined ? `Bundle budget: <= ${spec.bundleBudgetKb} KB` : undefined,
+    spec.symbolicMotifs?.length ? `Symbolic motifs: ${spec.symbolicMotifs.join(", ")}` : undefined,
+    spec.forbiddenLiteralCopy?.length
+      ? `Forbidden literal copy: ${spec.forbiddenLiteralCopy.join(", ")}`
+      : undefined,
+    spec.gameplayFeelContract?.inputSemantics?.socdPolicy
+      ? `Input SOCD policy: ${spec.gameplayFeelContract.inputSemantics.socdPolicy}`
+      : undefined,
+    spec.gameplayFeelContract?.inputSemantics?.autoAssistPolicy
+      ? `Auto-assist policy: ${spec.gameplayFeelContract.inputSemantics.autoAssistPolicy}`
+      : undefined,
+    spec.gameplayFeelContract?.kinematicsAndLevelMath?.length
+      ? `Kinematics & level math: ${spec.gameplayFeelContract.kinematicsAndLevelMath.join("; ")}`
+      : undefined,
+    spec.assetRequirements?.length
+      ? `Asset requirements: ${spec.assetRequirements.map((a) => `${a.id}[${a.sourceDomain}:${a.kind}x${a.count}] ${a.description}`).join("; ")}`
+      : undefined,
     ...(spec.architectureContract ? formatGameArchitecture(spec.architectureContract) : []),
     ...(spec.captureStates?.length ? ["Capture states:"] : []),
     ...(spec.captureStates ?? []).map((state) => {
@@ -1568,6 +1606,46 @@ export function buildExecutionTokens(
           }
         : {}),
     },
+    ...(spec.domain === "game" &&
+    (spec.targetEngineId === "web_h5" ||
+      spec.targetPlatforms?.length ||
+      spec.bundleBudgetKb !== undefined ||
+      spec.gameplayFeelContract !== undefined ||
+      spec.assetRequirements?.length)
+      ? {
+          forWebGame: {
+            renderer: spec.dimension === "2d" ? ("canvas2d" as const) : ("threejs" as const),
+            ...(spec.targetPlatforms?.length ? { targetPlatforms: spec.targetPlatforms } : {}),
+            ...(spec.bundleBudgetKb !== undefined ? { bundleBudgetKb: spec.bundleBudgetKb } : {}),
+            ...(spec.viewportSize ? { viewportSize: spec.viewportSize } : {}),
+            ...(spec.gameplayFeelContract?.inputSemantics
+              ? { inputSemantics: spec.gameplayFeelContract.inputSemantics }
+              : {}),
+            ...(spec.gameplayFeelContract?.kinematicsAndLevelMath?.length
+              ? { kinematicsAndLevelMath: spec.gameplayFeelContract.kinematicsAndLevelMath }
+              : {}),
+            ...(spec.forbiddenLiteralCopy?.length
+              ? { forbiddenLiteralCopy: spec.forbiddenLiteralCopy }
+              : {}),
+            ...(spec.symbolicMotifs?.length ? { symbolicMotifs: spec.symbolicMotifs } : {}),
+            ...(spec.assetRequirements?.length
+              ? { assetRequirements: spec.assetRequirements }
+              : {}),
+            gameFeelTokens,
+            playerControls: spec.playerControls
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 16)
+              .map((entry) => safeTruncate(entry, 160)),
+            winConditions: spec.winConditions
+              .map((entry) => clean(entry))
+              .filter((entry): entry is string => Boolean(entry))
+              .slice(0, 8)
+              .map((entry) => safeTruncate(entry, 200)),
+            ...(antiDriftNegatives.length ? { antiDriftNegatives } : {}),
+          },
+        }
+      : {}),
     forVisualReviewer: reviewerChecks,
     ...(structuredReviewerChecks.length > 0
       ? { forVisualReviewerChecks: structuredReviewerChecks.slice(0, 32) }

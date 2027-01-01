@@ -14,6 +14,7 @@ import type {
   WorkspaceRef,
 } from "../../../platform/contracts/index.js";
 import { PlatformPathError, resolveContainedPlatformPath } from "../../../platform/core/paths.js";
+import { webH5EngineModule } from "./engines/webH5/webH5EngineModule.js";
 import { GameDomainAdapter, type GodotProbeOptions } from "./gameAdapter.js";
 import { godot4ResourceSets } from "./gameProviders.js";
 import {
@@ -25,6 +26,7 @@ import {
 } from "./gameWorkspace.js";
 
 export type { GameEngineWorkspaceDriver };
+export { webH5EngineModule };
 
 type PatchOptions = {
   workspaceRootOverride?: string;
@@ -73,6 +75,7 @@ export const godot4EngineModule: GameEngineModule = {
 export function createDefaultGameEngineRegistry(): GameEngineRegistry {
   const registry = new GameEngineRegistry();
   registry.register(godot4EngineModule);
+  registry.register(webH5EngineModule);
   return registry;
 }
 
@@ -198,19 +201,24 @@ export class GameEngineWorkspaceRouter implements DomainWorkspaceHandler {
     private readonly options: { bypassDisabledCheck?: boolean } = {},
   ) {}
 
-  private resolveEngine(engine: unknown): GameEngineModule {
-    if (engine === undefined) {
+  private resolveEngine(engine: unknown, project?: CreationProject): GameEngineModule {
+    const requested =
+      engine ?? project?.metadata?.engine ?? project?.metadata?.gameEngine ?? undefined;
+    if (requested === undefined) {
       const modules = this.registry.list();
       if (modules.length === 1) return modules[0]!;
+      const enabledModules = modules.filter((m) => !isToolDisabled(m.toolId));
+      if (enabledModules.length >= 1) return enabledModules[0]!;
+      if (modules.length > 0) return modules[0]!;
       throw new Error("Select a single registered engine for the game workspace");
     }
     const module =
-      typeof engine === "string"
-        ? (this.registry.get(engine) ??
-          this.registry.getByToolId(engine) ??
-          (engine === "godot" ? this.registry.get("godot4") : undefined))
+      typeof requested === "string"
+        ? (this.registry.get(requested) ??
+          this.registry.getByToolId(requested) ??
+          (requested === "godot" ? this.registry.get("godot4") : undefined))
         : undefined;
-    if (!module) throw new Error(`Unknown game engine '${String(engine)}'`);
+    if (!module) throw new Error(`Unknown game engine '${String(requested)}'`);
     return module;
   }
 
@@ -237,7 +245,7 @@ export class GameEngineWorkspaceRouter implements DomainWorkspaceHandler {
   ): WorkspaceRef {
     const root = resolveExplicitWorkspaceRoot(rootAbsolutePath);
     const lock = workspaceLock(project, workspaceId, root, this.registry);
-    const module = this.resolveEngine(lock.engine ?? metadata.engine);
+    const module = this.resolveEngine(lock.engine ?? metadata.engine, project);
     const normalizedMetadataEngine =
       typeof metadata.engine === "string"
         ? this.registry.normalizeEngineId(metadata.engine)
@@ -267,6 +275,7 @@ export class GameEngineWorkspaceRouter implements DomainWorkspaceHandler {
         : resolveExplicitWorkspaceRoot(rootAbsolutePath);
     const module = this.resolveEngine(
       workspaceLock(project, workspaceId, root, this.registry).engine,
+      project,
     );
     return module.createWorkspaceDriver(this.dataRoot).readRevision(project, workspaceId, root);
   }

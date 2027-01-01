@@ -39,6 +39,7 @@ import {
   classifyShotMotionRisk,
   classifyTemporalSpikes,
   createTemporalWindowClassifier,
+  evaluateCameraChoreography,
   evaluateCodeAnimationVitality,
   evaluatePacingDurationVariety,
   evaluateProceduralCraftDensity,
@@ -64,8 +65,10 @@ export {
   type QcSampleMode,
 } from "./qc/qcKeyframesAndDrift.js";
 export {
+  type CameraChoreographyReport,
   type CodeAnimationVitalityReport,
   classifyShotMotionRisk,
+  evaluateCameraChoreography,
   evaluateCodeAnimationVitality,
   evaluatePacingDurationVariety,
   evaluateProceduralCraftDensity,
@@ -431,6 +434,20 @@ export class QcVerifier {
       );
     }
 
+    const cameraChoreo = evaluateCameraChoreography(projectDir, storyboard);
+    addCheck(
+      "camera_choreography",
+      "Camera choreography",
+      cameraChoreo.passed,
+      "Dynamic tracking/depth camera choreography (avoid all-static or <8% planar zoom pseudo-motion)",
+      cameraChoreo.summary,
+      cameraChoreo.passed
+        ? "Camera choreography meets the shot and opening checks"
+        : (strictDelivery ? "Strict delivery advisory. " : "") +
+            "Add tracking or depth to the opening and replace repeated shallow planar zooms. Try TrackingCameraRig, DepthParallaxStage, or DropletOrPortalLens with follow_track, dive_drop, fly_through, or arc_reveal.",
+      "warning",
+    );
+
     const codeVitality = evaluateCodeAnimationVitality(projectDir, storyboard, project.assets);
     if (codeVitality) {
       const explicitCodeMotion = storyboard.productionTrack === "code_motion";
@@ -449,7 +466,7 @@ export class QcVerifier {
       );
     }
 
-    const craftDensity = evaluateProceduralCraftDensity(projectDir, storyboard);
+    const craftDensity = evaluateProceduralCraftDensity(projectDir, storyboard, project.assets);
     if (craftDensity) {
       addCheck(
         "procedural_craft_density",

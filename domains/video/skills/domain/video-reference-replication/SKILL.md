@@ -16,7 +16,8 @@ Use this skill when the user imports a reference video and asks to recreate a si
 - **Originality & Rights**: Replicate *structure, pacing, lighting ratios, color polarity, and motion cadence* — never copy copyrighted copy/logos/watermarks/faces verbatim.
 - **Source Immutability**: Keep the imported reference video strictly read-only. Derived audio tracks (`asset_manage(action="extract_audio")`), trimmed pacing clips (`asset_manage(action="trim_video")`), and extracted keyframes live exclusively under `<projectDir>/assets/derived/` or `<projectDir>/references/breakdowns/`.
 - **No Contact Sheets as Diffusion Anchors**: Use `contact-sheet.png` ONLY for multimodal visual inspection. Bind isolated per-segment `first` / `mid` / `last` PNGs to diffusion slots.
-- **Honest Machine vs Multimodal Split**: Machine analysis provides duration/fps/cuts (`scdet`), 64x64 color/luma/3x3 composition energy, frame-diff motion energy, BPM/beats/silences, and optional `asr-whisper` captions. **You** (the external multimodal Brain) must inspect `contact-sheet.png` to fill in camera moves, lens/shot scale, typography hierarchy, transition craft, and narrative intent.
+- **Honest Machine vs Multimodal Split**: Machine analysis provides duration/fps/cuts (`scdet`), 64x64 color/luma/3x3 composition energy, on-demand 256x144 intra-shot activation scans (`detectedStructureGrammar`, `intraShotRevealEvents`, `revealEdgeSharpness`, and `intraShotStripPath` when a segment exhibits progressive localized reveal without a hard cut), frame-diff motion energy, BPM/beats/silences, and optional `asr-whisper` captions. **You** (the external multimodal Brain) must inspect `contact-sheet.png` — and every generated `intraShotStripPath` — to fill in camera moves, lens/shot scale, exact ordered structural layers, typography hierarchy, transition craft, and narrative intent.
+- **Provider Discovery First**: Before invoking any host image generator fallback for keyframe/plate sourcing, probe `agentforge-gateway` (`image_catalog(action="list_providers")`) and `media_env(action="preflight")` so enabled high-res providers (e.g. `muse-image`, `codex-image`) are discovered first rather than exhausting a single built-in quota.
 
 ## 4-Stage Closed-Loop Procedure
 
@@ -29,6 +30,7 @@ Use this skill when the user imports a reference video and asks to recreate a si
    - For each segment in `breakdown.segments`, record `semanticHints`:
      - `shotScale` (`ecu` / `cu` / `mcu` / `ms` / `ws` / `ews`), `cameraMove`, `cameraAngle`, `transitionIn`
      - `subjectSummary`, `layoutNotes`, `typographyNotes`, `moodNotes`
+     - `structureGrammar` (`sweep_axis` / `center_out` / `perimeter_then_core` / `bottom_up_tiers` / `element_stagger` / `split_half` / `progressive_unknown`) and `intraShotRevealEvents[]` when the segment progressively illuminates or reveals distinct regions inside a single shot (avoid collapsing crisp multi-layer structural reveals into a single blurry fade/wipe!)
    - Choose per-segment `visualDriver`:
      - UI, typography, charts, editorial cards, geometric motion → `reference_guided_code` or `code_only`
      - Photoreal live-action, organic lighting, fluid VFX, complex character motion → `diffusion_full_ref` (when provider supports `full_ref` `--video`), `diffusion_first_last`, or `diffusion_i2v`
@@ -40,5 +42,5 @@ Use this skill when the user imports a reference video and asks to recreate a si
 
 4. **Sequence Fidelity Verification** (`reference_manage(action="compare_video")`)
    - Compare the rendered candidate MP4 against `breakdownId` (or `referencePath`).
-   - Inspect the inline `comparison-strip.png` (top row: reference, bottom row: candidate) plus `avgCutErrorMs`, `colorHarmonyScore`, `layoutSimilarity`, `motionCurveCorrelation`, and `pacingMatch`.
+   - Inspect the inline `comparison-strip.png` (top row: reference, bottom row: candidate) plus `avgCutErrorMs`, `colorHarmonyScore`, `layoutSimilarity`, `motionCurveCorrelation`, `pacingMatch`, and (for progressive reveal segments) `revealFidelity` (`activationCurveCorrelation`, `edgeSharpnessRef` vs `edgeSharpnessCandidate`, `discreteStepCountRef` vs `discreteStepCountCandidate`, `warning`). Treat soft radial/linear wash warnings against a sharp discrete reference as a blocking craft gap and refine `revealChoreography` (`LayeredRevealStage`) masks before delivery.
    - Complete final acceptance with `qc_and_report(action="verify_qc")` and `qc_and_report(action="visual_review")`.

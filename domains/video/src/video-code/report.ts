@@ -91,7 +91,7 @@ const reviewSheetSpecs = [
     label: "Drop climax strip",
   },
 ] as const satisfies ReadonlyArray<{
-  key: keyof TripleReviewSheets;
+  key: Exclude<keyof TripleReviewSheets, "intraShotProgressionStrips">;
   name: string;
   label: string;
 }>;
@@ -304,6 +304,12 @@ function renderMarkdown(
       if (relativePath) {
         lines.push("", `![${label}](${markdownLink(reportDir, projectDir, relativePath)})`);
       }
+    }
+    for (const strip of report.reviewSheets?.intraShotProgressionStrips ?? []) {
+      lines.push(
+        "",
+        `![Intra-shot progression (${markdownText(strip.shotId)})](${markdownLink(reportDir, projectDir, strip.relativePath)})`,
+      );
     }
   } else {
     lines.push("QC evidence is unavailable.");
@@ -638,6 +644,25 @@ export class ReportBuilder {
           } catch (error) {
             unverifiedItems.add(`${name} could not be collected (${errorMessage(error)})`);
           }
+        }
+        const collectedStrips: NonNullable<TripleReviewSheets["intraShotProgressionStrips"]> = [];
+        for (const strip of qc.tripleReviewSheets.intraShotProgressionStrips ?? []) {
+          const safeId = strip.shotId.replace(/[^a-zA-Z0-9_-]/g, "_");
+          const name = `intra-shot-${safeId}.png`;
+          try {
+            const artifact = collectEvidence(
+              name,
+              resolveContainedPath(projectDir, strip.relativePath),
+            );
+            if (artifact) {
+              collectedStrips.push({ shotId: strip.shotId, relativePath: artifact.relativePath });
+            }
+          } catch (error) {
+            unverifiedItems.add(`${name} could not be collected (${errorMessage(error)})`);
+          }
+        }
+        if (collectedStrips.length > 0) {
+          reviewSheets.intraShotProgressionStrips = collectedStrips;
         }
       }
       qcSummary = {

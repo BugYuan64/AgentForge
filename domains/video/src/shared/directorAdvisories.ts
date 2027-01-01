@@ -11,6 +11,7 @@ export interface DirectorAdvisory {
   code:
     | "monotonous_shot_scale"
     | "long_static_hold"
+    | "missing_intra_shot_reveal_plan"
     | "long_cinema_subtitle"
     | "missing_opening_hook"
     | "weak_opening_plan"
@@ -348,6 +349,13 @@ function exceedsNarrationBudget(shot: Shot, fps: number): boolean {
   );
 }
 
+const structuredRevealGrammar =
+  /\b(?:split_half|center_out|perimeter_then_core|bottom_up_tiers|element_stagger|sweep_axis)\b/i;
+const explicitStructureGrammar = new RegExp(
+  String.raw`\bstructureGrammar\s*=\s*["'\x60]?${structuredRevealGrammar.source}`,
+  "i",
+);
+
 export function analyzeStoryboardDirection(
   storyboard: Storyboard,
   options?: {
@@ -365,6 +373,18 @@ export function analyzeStoryboardDirection(
       durationRangeSec?: readonly [number, number];
       supportsNativeAudio?: boolean;
     }>;
+    referenceBreakdown?: {
+      segments: ReadonlyArray<{
+        segmentId: string;
+        detectedStructureGrammar?: string;
+        revealEdgeSharpness?: number;
+        intraShotRevealEvents?: ReadonlyArray<unknown>;
+        semanticHints?: {
+          structureGrammar?: string;
+          intraShotRevealEvents?: ReadonlyArray<unknown>;
+        };
+      }>;
+    };
     enableCompositionAudio?: boolean;
     visualBibleLock?: VisualBibleLock;
   },
@@ -427,6 +447,9 @@ export function analyzeStoryboardDirection(
 
   const propsByScene = new Map<string, Set<string>>();
   const shotsByMotif = new Map<string, Shot[]>();
+  const referenceSegments = new Map(
+    options?.referenceBreakdown?.segments.map((segment) => [segment.segmentId, segment]),
+  );
   for (const [index, shot] of shots.entries()) {
     const previous = shots[index - 1];
     if (previous && isZoomCut(previous, shot)) {
@@ -491,6 +514,34 @@ export function analyzeStoryboardDirection(
         message: "Narration exceeds 5.2 CJK characters or 3 Latin words per second.",
         suggestedFix: "Shorten the narration or give this shot more time.",
       });
+    }
+
+    if ((shot.revealChoreography?.layers.length ?? 0) < 3) {
+      const segment = referenceSegments.get(shot.id);
+      const referenceHasStructuredReveal =
+        Boolean(segment?.detectedStructureGrammar || segment?.semanticHints?.structureGrammar) ||
+        (segment?.intraShotRevealEvents?.length ?? 0) >= 2 ||
+        (segment?.semanticHints?.intraShotRevealEvents?.length ?? 0) >= 2;
+      // The transition schema normalizes dissolve aliases to fade.
+      const shotCitesStructuredReveal =
+        (!shot.revealChoreography || shot.transition === "fade") &&
+        [shot.metaPrompt, shot.notes].some(
+          (text) =>
+            text &&
+            (explicitStructureGrammar.test(text) ||
+              (structuredRevealGrammar.test(text) && /\breveal(?:s|ed|ing)?\b/i.test(text))),
+        );
+      if (referenceHasStructuredReveal || shotCitesStructuredReveal) {
+        advisories.push({
+          code: "missing_intra_shot_reveal_plan",
+          severity: "warning",
+          shotIds: [shot.id],
+          message:
+            "This shot calls for a structured reveal and has fewer than three reveal layers.",
+          suggestedFix:
+            "Add revealChoreography with at least three staggered masks, render them with LayeredRevealStage, and verify the six-frame intraShotProgressionStrips sheet before full render.",
+        });
+      }
     }
 
     const isSilentBreathing =

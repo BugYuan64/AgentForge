@@ -118,3 +118,24 @@ export const ImageHandoffMetadataSchema = z
   })
   .passthrough();
 export type ImageHandoffMetadata = z.infer<typeof ImageHandoffMetadataSchema>;
+
+/**
+ * Optional standardized Game delivery metadata carried inside `HandoffAssetEntry.metadata`
+ * when exporting playable game packages, telemetry, or captures across domains.
+ */
+export const GameHandoffMetadataSchema = z
+  .object({
+    engineId: z.string().min(1).max(64).optional(),
+    dimension: z.enum(["2d", "3d"]).optional(),
+    targetPlatforms: z.array(z.string().min(1).max(48)).max(8).optional(),
+    viewportSize: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+    bundleBytes: z.number().int().nonnegative().optional(),
+    offlineClean: z.boolean().optional(),
+    playtestPassed: z.boolean().optional(),
+    qcPassed: z.boolean().optional(),
+    visualReviewVerdict: z.enum(["approve", "revise", "needs_brain_visual_review"]).optional(),
+    gameScorecard: z.record(z.string(), z.number().min(0).max(10)).optional(),
+    contentHash: z.string().min(8).max(64).optional(),
+  })
+  .passthrough();
+export type GameHandoffMetadata = z.infer<typeof GameHandoffMetadataSchema>;

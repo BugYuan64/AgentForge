@@ -740,12 +740,12 @@ describe("Phase 3 & 4: Platform single-instance Director, Multimodal Visual Revi
     const gameSrv = createGameMcpServer({ repoRoot, dataRoot: makeTmpDir("af-game-exp-") });
     await withMcpClient(gameSrv.server, async (client) => {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(10);
+      expect(tools).toHaveLength(11);
       const gRev = JSON.parse(
         (
           (
             await client.callTool({
-              name: "godot_verify",
+              name: "game_verify",
               arguments: {
                 projectId: "g-exp-1",
                 check: "visual_review",

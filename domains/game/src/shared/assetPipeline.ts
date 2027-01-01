@@ -162,6 +162,21 @@ export function validateGameAssetMagic(
     if (!text.startsWith("[gd_resource")) {
       throw new Error(`Invalid Godot resource '${filename}': missing '[gd_resource' header.`);
     }
+    return;
+  }
+  if (ext === ".json") {
+    const text = bytes.toString("utf8").replace(/^\uFEFF/, "");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw new Error(
+        `Invalid JSON asset '${filename}': ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!parsed || typeof parsed !== "object") {
+      throw new Error(`Invalid JSON asset '${filename}': root value must be an object or array.`);
+    }
   }
 }
 
@@ -175,7 +190,7 @@ function safeFilename(raw: string): string {
 }
 
 function isTextAsset(filename: string): boolean {
-  return /\.(?:gdshader|tres|svg|gltf|gd|tscn)$/i.test(filename);
+  return /\.(?:gdshader|tres|svg|gltf|gd|tscn|json)$/i.test(filename);
 }
 
 export function prepareGameAssetImports(input: {

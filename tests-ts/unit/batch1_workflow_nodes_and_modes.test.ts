@@ -175,7 +175,11 @@ describe("Batch 1: Extensible WorkflowNodeRegistry & Dual Creation Modes", () =>
     );
     // Enable Godot as the sole game engine for the guided selection gate.
     cfg.resources = cfg.resources.map((resource) =>
-      resource.id === "godot" ? { ...resource, enabled: true } : resource,
+      resource.id === "godot"
+        ? { ...resource, enabled: true }
+        : resource.id === "web-h5-runtime"
+          ? { ...resource, enabled: false }
+          : resource,
     );
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
     fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), "utf8");

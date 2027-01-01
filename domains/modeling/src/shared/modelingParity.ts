@@ -201,7 +201,8 @@ export function formatAssemblyContractGuidance(contract: ModelingAssemblyContrac
 }
 
 export function generateParityStarterShowcaseTs(parity?: ModelingParityManifest): string {
-  return `import * as THREE from "three";
+  return `import CameraControls from "camera-controls";
+import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
@@ -347,29 +348,60 @@ const trajectories = new Map(presets.map((preset) => [
 ] as const));
 let selected = presets.find((preset) => preset.active) ?? presets[0]!;
 const camera = new THREE.PerspectiveCamera();
+CameraControls.install({ THREE });
+const controls = new CameraControls(camera, renderer.domElement);
+controls.smoothTime = 0.25;
+controls.draggingSmoothTime = 0.12;
+controls.minDistance = 0.05;
+controls.maxDistance = 100;
+controls.maxPolarAngle = Math.PI * 0.495;
+const position = new THREE.Vector3();
 const target = new THREE.Vector3();
 const nextPosition = new THREE.Vector3();
 const nextTarget = new THREE.Vector3();
 let mixer: THREE.AnimationMixer | undefined;
 let timeSec = 0;
 let pinned = false;
+let exactPose = false;
 let startedAt = performance.now();
+let lastFrameAt = startedAt;
 let meshCount = 0;
 let triangleCount = 0;
+function pinInteractiveCamera() {
+  pinned = true;
+  exactPose = false;
+}
+controls.addEventListener("controlstart", pinInteractiveCamera);
+// Wheel input emits control without a matching controlstart.
+controls.addEventListener("control", pinInteractiveCamera);
 
-function aimCamera(fov: number) {
+function aimAuthoredCamera() {
+  // CameraControls nudges exact vertical poses away from the spherical poles.
+  camera.position.copy(position);
+  camera.lookAt(target);
+}
+
+function setCameraPose(fov: number, animate: boolean) {
   if (camera.fov !== fov || camera.near !== selected.clipStart || camera.far !== selected.clipEnd) {
     camera.fov = fov;
     camera.near = selected.clipStart;
     camera.far = selected.clipEnd;
     camera.updateProjectionMatrix();
   }
-  camera.lookAt(target);
+  void controls.setLookAt(position.x, position.y, position.z, target.x, target.y, target.z, animate);
+  exactPose = !animate;
+  if (animate) {
+    controls.normalizeRotations();
+  } else {
+    controls.update(0);
+    aimAuthoredCamera();
+  }
 }
-function applyPresetPose() {
-  camera.position.fromArray(selected.positionThree);
+function applyPresetPose(animate = false) {
+  position.fromArray(selected.positionThree);
   target.fromArray(selected.targetThree);
-  aimCamera(selected.vFovDeg);
+  void controls.zoomTo(1, animate);
+  setCameraPose(selected.vFovDeg, animate);
 }
 function applyTime(sec: number) {
   timeSec = sec;
@@ -387,9 +419,9 @@ function applyTime(sec: number) {
   const b = keys[right]!;
   const span = b.timeSec - a.timeSec;
   const blend = span > 0 ? THREE.MathUtils.clamp((sec - a.timeSec) / span, 0, 1) : 0;
-  camera.position.fromArray(a.pos).lerp(nextPosition.fromArray(b.pos), blend);
+  position.fromArray(a.pos).lerp(nextPosition.fromArray(b.pos), blend);
   target.fromArray(a.target).lerp(nextTarget.fromArray(b.target), blend);
-  aimCamera(THREE.MathUtils.lerp(a.vFovDeg, b.vFovDeg, blend));
+  setCameraPose(THREE.MathUtils.lerp(a.vFovDeg, b.vFovDeg, blend), false);
 }
 
 const cyclesVideo = window.__AGENTFORGE_CYCLES_VIDEO_URL__;
@@ -492,7 +524,9 @@ telemetry.hidden = hudMode !== "debug_telemetry";
 const presetBar = document.createElement("nav");
 presetBar.className = "showcase-presets";
 presetBar.setAttribute("aria-label", "Camera presets");
-const presetButtons = presets.map((preset) => button(preset.name, preset.name, () => showcase.setPreset(preset.name)));
+const presetButtons = presets.map((preset) =>
+  button(preset.name, preset.name, () => showcase.setPreset(preset.name, { animate: true })),
+);
 presetBar.append(...presetButtons);
 const infoButton = button("?", "Showcase information", () => {
   info.hidden = !info.hidden;
@@ -554,14 +588,16 @@ function updateTelemetry() {
 
 const showcase = {
   ready: false,
-  setPreset(id: string) {
+  setPreset(id: string, options?: { animate?: boolean }) {
     const preset = presets.find((candidate) => candidate.name === id);
     if (!preset) return false;
     selected = preset;
     pinned = true;
     timeSec = 0;
     mixer?.setTime(0);
-    applyPresetPose();
+    const animate = options?.animate === true;
+    applyPresetPose(animate);
+    if (!animate && showcase.ready) renderer.render(scene, camera);
     updatePresetButtons();
     return true;
   },
@@ -569,7 +605,9 @@ const showcase = {
   setTime(sec: number) {
     if (!Number.isFinite(sec)) return;
     pinned = true;
+    if (trajectories.get(selected)?.length) void controls.zoomTo(1, false);
     applyTime(Math.max(0, sec));
+    if (showcase.ready) renderer.render(scene, camera);
   },
   toggleComparison,
   getStats: () => ({
@@ -582,6 +620,7 @@ const showcase = {
     hasFog: scene.fog instanceof THREE.FogExp2,
     activePresetId: selected.name,
     defaultHudClean: hudMode === "clean_gallery",
+    cameraController: "camera-controls",
   }),
 };
 window.__SHOWCASE__ = showcase;
@@ -702,19 +741,26 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 function renderFrame(now: number) {
+  const dt = Math.min(0.05, Math.max(0, (now - lastFrameAt) / 1000));
+  lastFrameAt = now;
   if (!pinned) {
     const elapsed = Math.max(0, (now - startedAt) / 1000);
     const end = trajectories.get(selected)?.at(-1)?.timeSec ?? 0;
     applyTime(end > 0 ? elapsed % end : elapsed);
   }
+  controls.update(dt);
+  if (exactPose) aimAuthoredCamera();
   renderer.render(scene, camera);
 }
 let initialized = false;
+let disposed = false;
 async function startRendering() {
-  if (!initialized || renderer.getContext().isContextLost()) return;
+  if (!initialized || disposed || renderer.getContext().isContextLost()) return;
   await loadEnvironment();
-  startedAt = performance.now() - timeSec * 1000;
-  renderFrame(performance.now());
+  if (disposed || renderer.getContext().isContextLost()) return;
+  lastFrameAt = performance.now();
+  startedAt = lastFrameAt - timeSec * 1000;
+  renderFrame(lastFrameAt);
   renderer.setAnimationLoop(renderFrame);
   showcase.ready = true;
   updateTelemetry();
@@ -728,6 +774,13 @@ renderer.domElement.addEventListener("webglcontextlost", (event) => {
 renderer.domElement.addEventListener("webglcontextrestored", () => {
   void startRendering();
 });
+window.addEventListener("pagehide", (event) => {
+  // A page restored from the back-forward cache keeps the same controller.
+  if (event.persisted) return;
+  disposed = true;
+  renderer.setAnimationLoop(null);
+  controls.dispose();
+});
 resize();
 applyPresetPose();
 void loadModel().then(async (model) => {
@@ -739,13 +792,23 @@ void loadModel().then(async (model) => {
       mixer = new THREE.AnimationMixer(model.scene);
       mixer.clipAction(clip).play();
     }
-    const sphere = new THREE.Box3().setFromObject(model.scene).getBoundingSphere(new THREE.Sphere());
+    const bounds = new THREE.Box3().setFromObject(model.scene);
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     if (directional && keyLight && !sphere.isEmpty()) {
       directional.target.position.copy(sphere.center);
       directional.position.copy(sphere.center).addScaledVector(lightDirection, keyLight.shadowExtent * 1.5);
     }
-    if (selected === fallback) {
-      if (sphere.radius > 0) {
+    if (sphere.radius > 0) {
+      const extent = new THREE.Vector3().setScalar(sphere.radius);
+      const boundary = new THREE.Box3(sphere.center.clone().sub(extent), sphere.center.clone().add(extent));
+      boundary.min.y = bounds.min.y;
+      controls.minDistance = sphere.radius * 0.02;
+      controls.maxDistance = sphere.radius * 4;
+      // setBoundary clamps the pending target. Keep the current authored pose exact.
+      position.copy(camera.position);
+      controls.getTarget(target, false);
+      controls.setBoundary(boundary);
+      if (selected === fallback) {
         const { x, y, z } = sphere.center;
         const d = sphere.radius * 3;
         fallback.targetThree = [x, y, z];
@@ -753,6 +816,8 @@ void loadModel().then(async (model) => {
         fallback.clipStart = Math.min(fallback.clipStart, d * 0.02);
         fallback.clipEnd = Math.max(fallback.clipEnd, d * 4);
         applyPresetPose();
+      } else {
+        setCameraPose(camera.fov, false);
       }
     }
   }

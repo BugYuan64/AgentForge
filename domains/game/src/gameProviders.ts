@@ -3,6 +3,13 @@ import {
   buildResourceProviderFromMeta,
   buildResourceSetFromProviders,
 } from "../../../platform/plugins/capabilityProvider.js";
+import {
+  WEB_H5_RESOURCE_SET_IDS,
+  webH5Capabilities,
+  webH5ResourceSets,
+} from "./engines/webH5/webH5Providers.js";
+
+export { WEB_H5_RESOURCE_SET_IDS, webH5Capabilities, webH5ResourceSets };
 
 export const GODOT4_RESOURCE_SET_IDS = {
   scaffold: "game.godot.scaffold",
@@ -61,6 +68,10 @@ function makeGodotProvider(
 
 export function gameResourceSets(options?: GameResourceSetProjectionOptions): ResourceSet[] {
   return godot4ResourceSets(options);
+}
+
+export function allGameResourceSets(options?: GameResourceSetProjectionOptions): ResourceSet[] {
+  return [...godot4ResourceSets(options), ...webH5ResourceSets(options)];
 }
 
 export function godot4ResourceSets(options?: GameResourceSetProjectionOptions): ResourceSet[] {

@@ -7,14 +7,8 @@
       "license": "MIT",
       "dimension": "shared",
       "summary": "Typed signals for gameplay state, score, health, damage, outcomes, reset, and sound cues.",
-      "useCases": [
-        "Scene-local messaging",
-        "Autoload event bus"
-      ],
-      "tagsZh": [
-        "事件总线",
-        "信号"
-      ],
+      "useCases": ["Scene-local messaging", "Autoload event bus"],
+      "tagsZh": ["事件总线", "信号"],
       "sha256": "6c034e70e698a8fb10e3c15f260e3a3e46cbc96d8b0a9e4b56072268f8788170"
     },
     {
@@ -24,15 +18,8 @@
       "license": "MIT",
       "dimension": "shared",
       "summary": "Deterministic BOOT, PLAY, PAUSE, WIN, FAIL, and RETRY transitions with synchronous reset notifications.",
-      "useCases": [
-        "Game loop coordination",
-        "Pause and retry flow"
-      ],
-      "tagsZh": [
-        "状态机",
-        "暂停",
-        "重试"
-      ],
+      "useCases": ["Game loop coordination", "Pause and retry flow"],
+      "tagsZh": ["状态机", "暂停", "重试"],
       "sha256": "1002f26fb1f38df7826524b4e49f730701df86875d7e6629c009b735737b5b50"
     },
     {
@@ -42,14 +29,8 @@
       "license": "MIT",
       "dimension": "shared",
       "summary": "Background music player and pooled sound effect voices routed to BGM, SFX, or UI with fallback to Master.",
-      "useCases": [
-        "Audio playback",
-        "Mixer routing"
-      ],
-      "tagsZh": [
-        "音频管理",
-        "音频总线"
-      ],
+      "useCases": ["Audio playback", "Mixer routing"],
+      "tagsZh": ["音频管理", "音频总线"],
       "sha256": "3ca7b337b80dd67aca59aaf8cf1c34916b7f8025f96dd44d63ea0f6247dda1f8"
     },
     {
@@ -59,15 +40,129 @@
       "license": "MIT",
       "dimension": "shared",
       "summary": "Synthesizes click, jump, hit, score, win, and fail cues with AudioStreamGenerator using frequency sweeps and optional noise.",
-      "useCases": [
-        "Audio feedback for prototypes",
-        "Generated interface sounds"
-      ],
-      "tagsZh": [
-        "程序化音效",
-        "交互反馈"
-      ],
+      "useCases": ["Audio feedback for prototypes", "Generated interface sounds"],
+      "tagsZh": ["程序化音效", "交互反馈"],
       "sha256": "138f4ae59652d19d3bfc97f432ca063d85e5b6c55c623891f59e5a9461d2e893"
+    },
+    {
+      "id": "socd_input_stack",
+      "name": "Web/H5 SOCD input stack",
+      "relativePath": "socd_input_stack.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Deterministic SOCD input stack supporting last-input-wins, neutral, and first-input-wins across keyboard and touch pointers.",
+      "useCases": ["Last-key-wins steering", "Keyboard and touch unification"],
+      "tagsZh": ["输入栈", "后按优先", "触控键盘统一"],
+      "sha256": "06081fd66988c591b70025a5e77aace198ba6ec89e0eb322de89fef9cc393b60"
+    },
+    {
+      "id": "spline_curvature_validator",
+      "name": "Web/H5 track spline curvature validator",
+      "relativePath": "spline_curvature_validator.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Closed Catmull-Rom track sampler and minimum corner radius vs vehicle turning radius validator.",
+      "useCases": ["Racetrack curvature verification", "Level math validation"],
+      "tagsZh": ["赛道样条", "曲率校验", "关卡数学"],
+      "sha256": "0af851378efa2be7bb975ea74f991abec9363ce3ca5ce0b89ee58882bb5e2dbe"
+    },
+    {
+      "id": "combo_meter_web_h5",
+      "name": "Web/H5 draining combo meter",
+      "relativePath": "combo_meter.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Escalates score and pitch by hit tier and drains the combo on gameplay time.",
+      "useCases": ["Score attack", "Rhythm and combat feedback"],
+      "tagsZh": ["连击", "倍率", "节奏"],
+      "sha256": "cbd0db8ab3a22b13b6f6088c01fb073ba393a423371c672a63cca7efd9baa8eb"
+    },
+    {
+      "id": "combo_meter_godot4",
+      "name": "Godot draining combo meter",
+      "relativePath": "combo_meter.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "godot4",
+      "summary": "Signals combo tier, pitch escalation, and peak chain on expiry or reset.",
+      "useCases": ["Score attack", "HUD and SFX signals"],
+      "tagsZh": ["连击", "倍率", "信号"],
+      "sha256": "3fed1aea7f4ceaf6aabf028160905a876fe32433eb984b22a46fdcd3b1913a26"
+    },
+    {
+      "id": "ghost_recorder_web_h5",
+      "name": "Web/H5 personal-best ghost recorder",
+      "relativePath": "ghost_recorder.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Records bounded run samples, interpolates poses, reports progress-relative time delta, and round-trips the best run as JSON.",
+      "useCases": ["Time trials", "Personal-best replay"],
+      "tagsZh": ["幽灵回放", "竞速", "个人最佳"],
+      "sha256": "a7451b8c66874de6e86b469db569435b98347a13d56edb47aae73dce87f6c49d"
+    },
+    {
+      "id": "ghost_recorder_godot4",
+      "name": "Godot personal-best ghost recorder",
+      "relativePath": "ghost_recorder.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "godot4",
+      "summary": "Records bounded position and yaw samples and compares current progress with the best run.",
+      "useCases": ["Time trials", "Personal-best replay"],
+      "tagsZh": ["幽灵回放", "竞速", "个人最佳"],
+      "sha256": "22c698ee079afb837ebe8c10af37803f77fcec5d6d5156ae3c0e937b73c50f3b"
+    },
+    {
+      "id": "instant_retry_progress_web_h5",
+      "name": "Web/H5 instant retry and progress tracker",
+      "relativePath": "instant_retry_progress.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Tracks attempt progress, near misses, personal best, and failure-to-retry latency around a synchronous reset.",
+      "useCases": ["Arcade retries", "Failure progress HUD"],
+      "tagsZh": ["即时重试", "失败进度", "个人最佳"],
+      "sha256": "d743e01c0f3a47371160e3a0ddac46e6b284941f8e6bf142aa4d77edba42cb6e"
+    },
+    {
+      "id": "instant_retry_progress_godot4",
+      "name": "Godot instant retry and progress tracker",
+      "relativePath": "instant_retry_progress.gd",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "godot4",
+      "summary": "Signals near misses and retry completion while retaining personal best across a synchronous reset.",
+      "useCases": ["Challenge restarts", "Failure progress HUD"],
+      "tagsZh": ["即时重试", "失败进度", "信号"],
+      "sha256": "65e77154620090bd8dcb673a15ceffd1a038775ed47d2b3f7344524bb13f23c6"
+    },
+    {
+      "id": "zzfx_audio_bridge",
+      "name": "Web/H5 ZzFX audio bridge",
+      "relativePath": "zzfx_audio_bridge.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Supplies eight deterministic sound-effect profiles with lazy Web Audio unlock, per-cue cooldown, mute, and pitch scaling.",
+      "useCases": ["Arcade sound effects", "Combo and UI feedback"],
+      "tagsZh": ["程序化音效", "冷却", "音高"],
+      "sha256": "0d00199d99654e3332c7d08920f78e8f16524fb491f01eb6169fded891209ba8"
+    },
+    {
+      "id": "wfc_tile_solver",
+      "name": "Web/H5 wave function collapse tile solver",
+      "relativePath": "wfc_tile_solver.js",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Generates seeded 2D tile grids using weighted entropy, reciprocal neighbor constraints, and bounded backtracking.",
+      "useCases": ["Tile-map generation", "Procedural puzzle layouts"],
+      "tagsZh": ["波函数坍缩", "地图生成", "约束传播"],
+      "sha256": "56a0a1c4edbabad7ff9785b4f8dc0b7f52faeee77aabc7ecf6fb075592ee5a99"
     }
   ]
 }

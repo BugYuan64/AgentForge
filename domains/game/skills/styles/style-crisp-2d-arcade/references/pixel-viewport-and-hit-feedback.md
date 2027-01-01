@@ -1,6 +1,15 @@
-# Pixel viewport and hit feedback
+# Pixel Viewport, Integer Scaling & Hit Feedback Craft
 
-1. Prototype at a base viewport such as 320 × 180. For pixel art, use nearest texture filtering and set the viewport stretch scale mode to integer where the target Godot version supports it. Test the smallest supported window and a non-integer monitor size for clean letterboxing and steady sprite edges.
-2. Keep sprites and their display positions pixel-aligned at the base viewport. Preserve the physics positions used by CharacterBody2D and collision queries. Assign the player, pickups, and hazards unique shape cues that survive a grayscale screenshot.
-3. On confirmed contact, start with two or three 60 Hz ticks of local hitstop. Buffer eligible actions during that window and leave pause and menus responsive. Put the flash or recoil on the contact frame and cap effect duration so repeated hits leave the next active hazard visible.
-4. Use `godot_verify(check="capture_sheet")` for the idle HUD, first contact, and a crowded state. Enable the hitbox overlay in the evidence capture. Play a dense sequence at the smallest supported viewport and check cue timing, buffered inputs, and timer or health visibility.
+## 1. Viewport & Pixel Integrity
+- Prototype at an integer-friendly base viewport (`320×180`, `480×270`, or `270×480` portrait for mobile).
+- **Godot 4**: set `display/window/stretch/mode="viewport"`, `display/window/stretch/scale_mode="integer"`, and `rendering/textures/canvas_textures/default_texture_filter=0` (Nearest). Keep physics in sub-pixel `CharacterBody2D` coordinates while snapping visual sprites cleanly to integer pixels on draw.
+- **Web/H5 Canvas 2D**: render into an offscreen integer buffer and blit with `ctx.imageSmoothingEnabled = false` and CSS `image-rendering: pixelated`; cap DPR cleanly without blurry fractional scaling.
+
+## 2. Value Hierarchy & Grayscale Readability
+- Separate 3 tonal bands: background (`15–35%` luma, low saturation), interactive ground/props (`40–60%`), player/hazards/pickups (`75–98%` + distinct silhouette and 1 px dark outline).
+- Every active hazard and projectile must remain distinguishable under grayscale conversion—never rely on red-vs-green hue alone.
+
+## 3. Tactile Hitstop, Flash & Input Buffer
+- Apply `2–3` frames (`33–50 ms`) of local hitstop on impact without freezing pause/retry inputs.
+- Pair hitstop with a `1–2` frame white/amber contact flash (`hit_flash_2d.gdshader` or Canvas `globalCompositeOperation = "lighter"`), bounded camera micro-shake (`<= 6 px`, disabled under reduced motion), and `100 ms` input buffering.
+- Verify with `game_verify(check="capture_sheet")` (using simultaneous `timeline` chords + `includeHitboxOverlay: true`) at the smallest supported viewport.

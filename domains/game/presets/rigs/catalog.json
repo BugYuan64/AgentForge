@@ -68,6 +68,44 @@
         "减少动态效果"
       ],
       "sha256": "de31dd48a8d4d992142216e62b2b7d36546934c456ad54a453d18bdd5f181946"
+    },
+    {
+      "id": "kart_drift_controller_3d",
+      "name": "3D kart drift controller",
+      "relativePath": "kart_drift_controller_3d.gd",
+      "license": "MIT",
+      "dimension": "3d",
+      "engineId": "godot4",
+      "summary": "Free-heading 3D arcade kart controller with SOCD last-input-wins steering, drift charge mini-turbo, and damped wall sliding.",
+      "useCases": [
+        "Arcade kart racing",
+        "Drift and nitro boost"
+      ],
+      "tagsZh": [
+        "卡丁车",
+        "漂移氮气",
+        "后按优先"
+      ],
+      "sha256": "3bf77d74873753cb4386ac3748ff4a31d0cb82e96a3a55180f3622ddf8b9be65"
+    },
+    {
+      "id": "web_h5_kart_physics",
+      "name": "Web/H5 free-heading kart physics",
+      "relativePath": "web_h5_kart_physics.js",
+      "license": "MIT",
+      "dimension": "3d",
+      "engineId": "web_h5",
+      "summary": "Pure deterministic ES module for free-heading 2D planar kart physics with drift charge, nitro boost, and zero rail auto-turn.",
+      "useCases": [
+        "Web/H5 kart racing",
+        "Deterministic Node physics tests"
+      ],
+      "tagsZh": [
+        "网页卡丁车",
+        "自由航向物理",
+        "漂移加速"
+      ],
+      "sha256": "0443472b999b9805adbc2ffaa3ffc048867662f1ea7a40f3d5afcda678f49e8c"
     }
   ]
 }

@@ -54,17 +54,18 @@ export const GATEWAY_DOMAINS: Record<GatewayDomain, GatewayDomainDescriptor> = {
   },
   modeling: {
     domain: "modeling",
-    title: "3D Modeling Studio (Blender / Sculta / PBR)",
-    description: "Watertight GLB modeling, PBR embedding, Blender Cycles stills, and Sculta MCP.",
+    title: "3D Modeling Studio (Blender / Sculta / PBR / Offline WebGL2 HTML)",
+    description:
+      "Watertight GLB modeling, PBR embedding, Blender Cycles stills, offline Three.js HTML showcases, and Sculta MCP.",
     cliCommand: "npm run vc:modeling --",
     mcpEntryRelativePath: "domains/modeling/src/mcp/cli.ts",
     skillDirs: ["domains/modeling/skills/domain", "domains/modeling/skills/styles", "host/skills"],
   },
   game: {
     domain: "game",
-    title: "Game Studio (Godot 4.x / GDScript)",
+    title: "Game Studio (Godot 4.x & Web/H5 Three.js / Canvas 2D)",
     description:
-      "Godot 4 project scaffolding, asset import, GDScript/scene patches, and verification.",
+      "Multi-engine games (Godot 4 & Web/H5 mobile/PC), multi-worker authoring, physics/SOCD playtest verify, and 7-axis visual review.",
     cliCommand: "npm run vc:game --",
     mcpEntryRelativePath: "domains/game/src/mcp/cli.ts",
     skillDirs: ["domains/game/skills/domain", "domains/game/skills/styles", "host/skills"],
@@ -218,7 +219,15 @@ function hasActivePersistedJobs(
 }
 
 export const GATEWAY_INSTRUCTIONS =
-  "Thin AgentForge router (4 tools) for image, video, modeling, game, control. Load role-brain-core + domain orchestration via domain_skill. Dispatch enabled platform roles by default (unjustified bypasses soft-gate delivery reports). Use domain_discover (list/inspect/evict; pass tool for schema), domain_call (args or argsJson, forwards PNGs & projectDir), domain_resource, domain_skill. Always pass absolute projectDir on output calls.";
+  "AgentForge 4-tool router (image/video/modeling/game/control). Route 3D/image/video/Godot & Web/H5 games here first; external publish CLIs only package verified output. Load role-brain-core via domain_skill; dispatch enabled roles by default (bypass triggers soft-gate). Pass absolute projectDir.";
+
+const LEGACY_GAME_TOOL_ALIASES: Readonly<Record<string, string>> = {
+  godot_scaffold: "game_scaffold",
+  godot_author: "game_author",
+  godot_import_asset: "game_import_asset",
+  godot_verify: "game_verify",
+  godot_export: "game_export",
+};
 
 export function createGatewayMcpServer(options: GatewayServerOptions) {
   const repoRoot = path.resolve(options.repoRoot);
@@ -561,7 +570,8 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
           parsedJsonArgs = decoded as Record<string, unknown>;
         }
         const mergedArgs: Record<string, unknown> = { ...(args ?? {}), ...parsedJsonArgs };
-        const schemaKeys = children.get(domain)?.objectArrayKeysByTool?.get(tool) ?? [];
+        const resolvedTool = domain === "game" ? (LEGACY_GAME_TOOL_ALIASES[tool] ?? tool) : tool;
+        const schemaKeys = children.get(domain)?.objectArrayKeysByTool?.get(resolvedTool) ?? [];
         for (const key of new Set([...FALLBACK_OBJECT_ARRAY_KEYS, ...schemaKeys])) {
           const val = mergedArgs[key];
           if (
@@ -579,7 +589,7 @@ export function createGatewayMcpServer(options: GatewayServerOptions) {
             : mergedArgs;
         const result = await withChildInFlight(domain, async (child) => {
           const response = await child.handle.client.callTool(
-            { name: tool, arguments: forwardedArgs },
+            { name: resolvedTool, arguments: forwardedArgs },
             undefined,
             {
               timeout: callTimeoutMs,

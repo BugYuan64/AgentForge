@@ -78,6 +78,24 @@ Import the named exports from `videocreator/primitives`. `?` marks optional prop
 
 `SpotlightFreeze` draws a timed dim/flash overlay. Hold subject motion separately during an intended freeze. `DiegeticLabel.endFrame` is exclusive. Keep captions outside camera transforms.
 
+## Tracking camera and spatial transitions
+
+Import these from `videocreator/primitives`. `CSSProperties` and `ReactNode` are from `react`.
+
+| Export | Exact arguments or props |
+| --- | --- |
+| `TrackingCameraRig` | `{ keyframes: readonly TrackingCameraKeyframe[]; lagFrames?: number; shakes?: readonly TrackingCameraShake[]; motionBlurPolicy?: CameraMotionBlurPolicy; motionBlurScale?: number; maxMotionBlurPx?: number; bankStrength?: number; maxBankDeg?: number; fovPx?: number; perspectivePx?: number; style?: CSSProperties; children: ReactNode }`. |
+| `DepthParallaxStage` | `{ camX?: number; camY?: number; camZ?: number; fov?: number; focalZ?: number; maxDofBlurPx?: number; perspectivePx?: number; style?: CSSProperties; children: ReactNode }`. |
+| `DepthLayer` | `{ z: number; dofBlurFactor?: number; opacity?: number; style?: CSSProperties; children: ReactNode }`. |
+| `DropletOrPortalLens` | `{ progress?: number; shape?: "droplet" \| "circle" \| "arch"; radiusPct?: number; minRadiusPct?: number; maxRadiusPct?: number; refractionStrength?: number; zoomFactor?: number; centerXPct?: number; centerYPct?: number; rimColor?: string; highlightColor?: string; backdrop?: ReactNode; style?: CSSProperties; children?: ReactNode }`. |
+| `useTrackingCamera` | `(): TrackingCameraSample \| null`. Returns the current sample inside `TrackingCameraRig` and `null` outside it. |
+
+- `TrackingCameraKeyframe` is `{ frame: number; x?: number; y?: number; z?: number; pitchDeg?: number; yawDeg?: number; rollDeg?: number; fovPx?: number; easing?: "linear" | "ease_out" | "ease_in_out" | "overshoot" | "bezier_arc"; bezier?: [number, number, number, number] }`. Easing applies on the way into that keyframe. The optional Bézier tuple is `[p1x, p1y, p2x, p2y]`.
+- `TrackingCameraShake` is `{ startFrame: number; durationFrames: number; amplitudePx: number; frequencyHz?: number }`. Shakes use the current frame independently of `lagFrames`. `CameraMotionBlurPolicy` is `"none" | "subtle_180deg" | "directional_whip" | "radial_rush"`.
+- Inside `TrackingCameraRig`, `DepthParallaxStage` fills omitted camera offsets from the tracking sample. Give procedural layers distinct `z` values and use stage `focalZ` with layer `dofBlurFactor` to set focus. The lens clips `children` inside its shape and renders `backdrop` behind it. Omitted `progress` follows the shot’s frame progress.
+
+Record the planned seam in the prompt shot’s `handoff.outgoingTransition` and use the matching storyboard `transition` during assembly. Use `portal_push` for passage through an opening, `lens_dive` for a refractive reveal, `tiny_planet` for a polar wrap, `radial_rush` for radial acceleration, or `reverse_ink_mask` for a receding ink reveal.
+
 ## Science and stage primitive props
 
 | Export | Exact props |

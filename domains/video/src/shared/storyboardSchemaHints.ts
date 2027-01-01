@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   PromptCameraAngleSchema,
   VideoCameraMoveSchema,
+  WorldEnginePerspectiveRigSchema,
 } from "../../../../platform/contracts/prompt.js";
 import {
   BeatIntentSchema,
@@ -178,6 +179,8 @@ export function buildStoryboardSchemaHints() {
     shotScale: enumOptions(template.shotScale),
     cameraAngle: PromptCameraAngleSchema.options,
     cameraMove: VideoCameraMoveSchema.options,
+    cameraDirection: describeSchema(template.cameraDirection),
+    cameraPerspectiveRigs: WorldEnginePerspectiveRigSchema.options,
     shotRole: ShotRoleSchema.options,
     beatIntent: BeatIntentSchema.options,
     sectionRole: MusicSectionRoleSchema.options,

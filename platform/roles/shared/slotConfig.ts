@@ -94,7 +94,7 @@ export interface ResolvedPlatformExpertSlot {
   zeroMcpDefault: true;
   requiresMultimodal: boolean;
   multimodalSupported: boolean;
-  heterogeneousPolicy?: "warn_same_family" | "strict_heterogeneous";
+  heterogeneousPolicy?: "warn_same_family" | "prefer_heterogeneous" | "strict_heterogeneous";
 }
 
 export interface ResolvedPlatformRoleSlot {
@@ -132,7 +132,7 @@ export interface ResolvedPlatformRoleSlot {
   zeroMcpDefault: boolean;
   requiresMultimodal: boolean;
   multimodalSupported: boolean;
-  heterogeneousPolicy?: "warn_same_family" | "strict_heterogeneous";
+  heterogeneousPolicy?: "warn_same_family" | "prefer_heterogeneous" | "strict_heterogeneous";
 }
 
 const ExpertRegistrySchema = z.object({
@@ -155,6 +155,7 @@ const ExpertRegistrySchema = z.object({
           idleTimeoutSec: z.number().int().min(0).max(3600).optional(),
           adapters: z.array(z.unknown()).optional(),
           lastUsed: z.unknown().optional(),
+          slotPreferences: z.record(z.string(), z.array(z.unknown())).optional(),
           slots: z.record(z.unknown()).optional(),
         })
         .optional(),
@@ -182,6 +183,7 @@ interface NormalizedRoleRegistryView {
   workersIdleTimeoutSec?: number;
   workersAdapters?: unknown[];
   workersLastUsed?: WorkerLastUsedSelection;
+  workersSlotPreferences?: Record<string, WorkerAllocationSlot[]>;
   executors: Record<string, unknown>;
   slots: Record<string, unknown>;
 }
@@ -245,6 +247,13 @@ function normalizeExpertRegistry(
     data.roles?.workers?.lastUsed !== undefined
       ? WorkerLastUsedSelectionSchema.safeParse(data.roles.workers.lastUsed)
       : undefined;
+  const workersSlotPreferences: Record<string, WorkerAllocationSlot[]> = {};
+  if (data.roles?.workers?.slotPreferences) {
+    for (const [slotId, entries] of Object.entries(data.roles.workers.slotPreferences)) {
+      const parsed = z.array(WorkerAllocationSlotSchema).min(1).safeParse(entries);
+      if (parsed.success) workersSlotPreferences[slotId] = parsed.data;
+    }
+  }
   return {
     workersEnabled,
     workersPrimary: data.roles?.workers?.primary,
@@ -256,6 +265,7 @@ function normalizeExpertRegistry(
     workersIdleTimeoutSec: data.roles?.workers?.idleTimeoutSec,
     workersAdapters: data.roles?.workers?.adapters,
     workersLastUsed: parsedWorkersLastUsed?.success ? parsedWorkersLastUsed.data : undefined,
+    ...(Object.keys(workersSlotPreferences).length > 0 ? { workersSlotPreferences } : {}),
     executors,
     slots,
   };
@@ -886,7 +896,7 @@ export function resolveWorkerAllocationSet(options: {
 }): {
   workersEnabled: boolean;
   concurrency: number;
-  source: "call_override" | "role_last_used" | "slot_default";
+  source: "call_override" | "slot_preference" | "role_last_used" | "slot_default";
   allocationSet: ResolvedWorkerAllocationSlot[];
 } {
   const registry = options.registry ?? defaultRoleExecutorRegistry;
@@ -1033,8 +1043,16 @@ export function resolveWorkerAllocationSet(options: {
     throw new ResourceDisabledError("roles.workers.allocationSet", preferred.adapterId);
   };
 
-  let source: "call_override" | "role_last_used" | "slot_default" = "slot_default";
+  let source: "call_override" | "slot_preference" | "role_last_used" | "slot_default" =
+    "slot_default";
   let rawSet: WorkerAllocationSlot[];
+  const mergedSlotPreferences: Record<string, WorkerAllocationSlot[]> = {
+    ...(base.workersSlotPreferences ?? {}),
+    ...(local.workersSlotPreferences ?? {}),
+  };
+  const preferredForRole = mergedSlotPreferences[role]?.filter(
+    (entry) => isAdapterEnabled(entry.adapterId, entry.candidateId).enabled,
+  );
   if (options.allocationOverride && options.allocationOverride.length > 0) {
     source = "call_override";
     const parsedOverride = options.allocationOverride.map((entry, idx) =>
@@ -1045,6 +1063,25 @@ export function resolveWorkerAllocationSet(options: {
         ? Math.max(1, Math.round(options.maxConcurrencyOverride))
         : parsedOverride.length;
     rawSet = parsedOverride.slice(0, effectiveLimit);
+  } else if (preferredForRole && preferredForRole.length > 0) {
+    source = "slot_preference";
+    if (
+      isHomogeneousAllocationSet(preferredForRole) &&
+      options.maxConcurrencyOverride !== undefined
+    ) {
+      const targetCount = Math.max(1, Math.round(options.maxConcurrencyOverride));
+      const defaultEntry = pickEnabledDefaultEntry(preferredForRole[0]!);
+      rawSet = Array.from({ length: targetCount }, (_, idx) => ({
+        ...defaultEntry,
+        slotIndex: idx,
+      }));
+    } else {
+      const effectiveLimit =
+        options.maxConcurrencyOverride !== undefined
+          ? Math.max(1, Math.round(options.maxConcurrencyOverride))
+          : preferredForRole.length;
+      rawSet = preferredForRole.slice(0, effectiveLimit);
+    }
   } else if (workersLastUsed?.allocationSet?.length) {
     source = "role_last_used";
     if (

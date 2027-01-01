@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { validateGodotScriptSource } from "../gameWorkspace.js";
+import { listGameSourceFiles, validateGodotScriptSource } from "../gameWorkspace.js";
 
 export interface GameSourceIssue {
   code: string;
@@ -29,13 +29,6 @@ const FENCE_LANGUAGES_BY_EXTENSION: Readonly<Record<string, readonly string[]>> 
   ".txt": ["text"],
 };
 const GAME_FENCE_LANGUAGES = new Set(["", ...Object.values(FENCE_LANGUAGES_BY_EXTENSION).flat()]);
-const SKIPPED_SCRIPT_DIRECTORIES = new Set([
-  ".godot",
-  ".vc-game",
-  "exports",
-  "reports",
-  "node_modules",
-]);
 const GODOT_STRING_ESCAPES: Readonly<Record<string, string>> = {
   a: "\x07",
   b: "\b",
@@ -62,14 +55,32 @@ const BLOCKED_GDSCRIPT_PATTERNS: ReadonlyArray<{
     message: "JavaScriptBridge.eval() is blocked by default.",
   },
   {
+    code: "GDSCRIPT_OS_ENV",
+    regex: /\bOS\s*\.\s*(?:get_environment|set_environment|unset_environment)\s*\(/g,
+    message: "Direct access to process environment variables is blocked by default.",
+  },
+  {
+    code: "GDSCRIPT_DYNAMIC_CODE",
+    regex: /\b(?:GDScript\s*\.\s*new|ClassDB\s*\.\s*instantiate)\s*\(/g,
+    message: "Dynamic script or class instantiation is blocked by default.",
+  },
+  {
     code: "GDSCRIPT_NETWORK_API",
-    regex: /\b(?:HTTPRequest|HTTPClient|TCPServer|StreamPeerTCP|UDPServer|PacketPeerUDP)\b/g,
+    regex:
+      /\b(?:HTTPRequest|HTTPClient|TCPServer|StreamPeerTCP|UDPServer|PacketPeerUDP|WebSocketPeer|ENetMultiplayerPeer|WebRTCPeerConnection|PacketPeerDTLS|StreamPeerTLS)\b/g,
     message: "Direct network sockets/HTTP APIs are blocked by default.",
   },
   {
     code: "GDSCRIPT_SANDBOX_ESCAPE",
-    regex: /\b(?:DirAccess\s*\.\s*remove_absolute|ProjectSettings\s*\.\s*save_custom)\s*\(/g,
-    message: "Filesystem or global settings mutation outside the project sandbox is blocked.",
+    regex:
+      /\b(?:DirAccess\s*\.\s*remove_absolute|ProjectSettings\s*\.\s*(?:save_custom|globalize_path))\s*\(/g,
+    message:
+      "Filesystem escape or global settings mutation outside the project sandbox is blocked.",
+  },
+  {
+    code: "GDSCRIPT_THREAD_API",
+    regex: /\bThread\s*\.\s*new\s*\(/g,
+    message: "Raw Thread.new() spawning is blocked by default.",
   },
 ];
 
@@ -114,7 +125,10 @@ function stripGdscriptCommentsAndStrings(
       if (source.startsWith(quote, i)) {
         const end = i + quote.length;
         literals?.set(quoteStart, {
-          value: decodeGodotString(source.slice(quoteStart + quote.length, i)),
+          value:
+            source[quoteStart - 1] === "r"
+              ? source.slice(quoteStart + quote.length, i)
+              : decodeGodotString(source.slice(quoteStart + quote.length, i)),
           end,
         });
         out += " ".repeat(quote.length);
@@ -217,26 +231,13 @@ function readAudioBuses(projectRoot: string): Set<string> {
   return buses;
 }
 
-function* walkGameScripts(directory: string): Generator<string> {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) continue;
-    const filename = path.join(directory, entry.name);
-    const name = entry.name.toLowerCase();
-    if (entry.isDirectory() && !SKIPPED_SCRIPT_DIRECTORIES.has(name)) {
-      yield* walkGameScripts(filename);
-    } else if (entry.isFile() && name.endsWith(".gd")) {
-      yield filename;
-    }
-  }
-}
-
 function* literalCallArguments(
   code: string,
   literals: ReadonlyMap<number, GdscriptLiteral>,
   start: number,
   limit: number,
 ): Generator<GdscriptLiteral> {
-  const literalStart = /\s*&?"/y;
+  const literalStart = /\s*[&r]?"/y;
   let depth = 0;
   for (let i = start; i < code.length; i++) {
     const char = code[i]!;
@@ -289,14 +290,12 @@ export function validateCrossFileGameReferences(
   options?: { strictInputMap?: boolean },
 ): GameSourceIssue[] {
   const issues: GameSourceIssue[] = [];
-  const scripts = path.join(projectRoot, "scripts");
-  if (!fs.lstatSync(scripts, { throwIfNoEntry: false })?.isDirectory()) return issues;
+  if (!fs.lstatSync(projectRoot, { throwIfNoEntry: false })?.isDirectory()) return issues;
 
   const actions = readInputActions(projectRoot);
   const buses = readAudioBuses(projectRoot);
-  for (const filename of walkGameScripts(scripts)) {
-    const relativePath = path.relative(projectRoot, filename).split(path.sep).join("/");
-    const source = fs.readFileSync(filename, "utf8");
+  for (const relativePath of listGameSourceFiles(projectRoot, [".gd"])) {
+    const source = fs.readFileSync(path.join(projectRoot, relativePath), "utf8");
     const literals = new Map<number, GdscriptLiteral>();
     const code = stripGdscriptCommentsAndStrings(source, literals);
     const undeclaredBus = (bus: string, index: number) => {
@@ -345,7 +344,7 @@ export function validateCrossFileGameReferences(
     const lowerPath = relativePath.toLowerCase();
     if (
       lowerPath !== "scripts/main.gd" &&
-      !/\/(?:test|tests)\//.test(lowerPath) &&
+      !/(?:^|\/)(?:test|tests)\//.test(lowerPath) &&
       isStubGameScript(code)
     ) {
       issues.push({
@@ -402,6 +401,24 @@ export function validateGameWriteFile(
 
     const stripped = stripGdscriptCommentsAndStrings(text);
     if (!options.allowSystemCalls) {
+      const literals = new Map<number, GdscriptLiteral>();
+      const code = stripGdscriptCommentsAndStrings(text, literals);
+      const fileCalls = /\bFileAccess\s*\.\s*(?:open|open_encrypted|file_exists)\s*\(/g;
+      for (const match of code.matchAll(fileCalls)) {
+        const start = match.index + match[0].length;
+        for (const { value } of literalCallArguments(code, literals, start, 1)) {
+          if (/^(?:[A-Za-z]:[\\/]|[\\/]|\.\.(?:[\\/]|$))/.test(value)) {
+            issues.push({
+              code: "GDSCRIPT_ABSOLUTE_FILE_ACCESS",
+              severity: "error",
+              relativePath: normalized,
+              line: lineOfIndex(text, match.index),
+              message:
+                "Literal absolute and parent-relative FileAccess paths are blocked by default.",
+            });
+          }
+        }
+      }
       for (const pattern of BLOCKED_GDSCRIPT_PATTERNS) {
         pattern.regex.lastIndex = 0;
         const match = pattern.regex.exec(stripped);

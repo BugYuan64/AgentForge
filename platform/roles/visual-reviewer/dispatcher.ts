@@ -419,7 +419,8 @@ export async function dispatchPlatformVisualReview(
     let resolvedEffectiveEffort = effectiveEffort;
     let resolvedModelFamily = inferModelFamily(effectiveModel, executorKind);
     const authorFamily =
-      slot.heterogeneousPolicy === "strict_heterogeneous"
+      slot.heterogeneousPolicy === "strict_heterogeneous" ||
+      slot.heterogeneousPolicy === "prefer_heterogeneous"
         ? options.authorModelFamily?.trim().toLowerCase()
         : undefined;
 
@@ -593,6 +594,9 @@ export async function dispatchPlatformVisualReview(
             : []),
           ...(evidence.machineChecksSummary
             ? [`## Machine Checks Summary\n${evidence.machineChecksSummary}`]
+            : []),
+          ...(evidence.telemetrySummary
+            ? [`## Runtime Telemetry Summary\n${evidence.telemetrySummary}`]
             : []),
           ...(evidence.openFindings && evidence.openFindings.length > 0
             ? [

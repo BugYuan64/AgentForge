@@ -293,6 +293,9 @@ export const WorldEnginePerspectiveRigSchema = z.enum([
   "macro_ecu_insert",
   "frame_within_frame",
   "exponential_pullout",
+  "tracking_drop",
+  "portal_flythrough",
+  "tiny_planet_wrap",
 ]);
 export type WorldEnginePerspectiveRig = z.infer<typeof WorldEnginePerspectiveRigSchema>;
 
@@ -435,6 +438,12 @@ export const VideoCameraMoveSchema = z.enum([
   "handheld",
   "whip_pan",
   "crash_zoom",
+  "follow_track",
+  "dive_drop",
+  "fly_through",
+  "arc_reveal",
+  "orbital_planet",
+  "pull_back_reveal",
 ]);
 export type VideoCameraMove = z.infer<typeof VideoCameraMoveSchema>;
 
@@ -577,6 +586,11 @@ export const ShotHandoffSchema = z.object({
       "curtain",
       "iris",
       "steam_cloud",
+      "portal_push",
+      "lens_dive",
+      "tiny_planet",
+      "radial_rush",
+      "reverse_ink_mask",
       "match_cut",
       "j_cut",
       "l_cut",
@@ -602,6 +616,20 @@ export const ShotHandoffSchema = z.object({
       iris_wipe: "iris",
       steam: "steam_cloud",
       cloud_wipe: "steam_cloud",
+      portal: "portal_push",
+      portal_through: "portal_push",
+      archway_push: "portal_push",
+      droplet_dive: "lens_dive",
+      lens_zoom: "lens_dive",
+      tiny_planet_warp: "tiny_planet",
+      polar_wrap: "tiny_planet",
+      planet_warp: "tiny_planet",
+      speed_rush: "radial_rush",
+      rush_cut: "radial_rush",
+      radial_blur: "radial_rush",
+      reverse_ink: "reverse_ink_mask",
+      ink_loop: "reverse_ink_mask",
+      ink_recede: "reverse_ink_mask",
     },
   ).optional(),
   exitStateNote: z.string().max(240).optional(),
@@ -642,6 +670,32 @@ export const ColorDirectionSchema = z.object({
 });
 export type ColorDirection = z.infer<typeof ColorDirectionSchema>;
 
+export const CameraPathKindSchema = z.enum([
+  "linear",
+  "bezier_arc",
+  "exponential_dolly",
+  "crane_drop",
+  "portal_dive",
+  "polar_wrap",
+]);
+export type CameraPathKind = z.infer<typeof CameraPathKindSchema>;
+
+export const CameraMotionBlurPolicySchema = z.enum([
+  "none",
+  "subtle_180deg",
+  "directional_whip",
+  "radial_rush",
+]);
+export type CameraMotionBlurPolicy = z.infer<typeof CameraMotionBlurPolicySchema>;
+
+export const CameraDofTransitionSchema = z.enum([
+  "locked",
+  "rack_focus",
+  "macro_to_wide",
+  "wide_to_macro",
+]);
+export type CameraDofTransition = z.infer<typeof CameraDofTransitionSchema>;
+
 export const CameraDirectionSchema = z.object({
   shotScale: PromptShotScaleSchema.optional(),
   cameraAngle: PromptCameraAngleSchema.optional(),
@@ -650,6 +704,12 @@ export const CameraDirectionSchema = z.object({
   depthOfField: z.enum(["deep", "medium", "shallow", "macro_tilt"]).optional(),
   focusTarget: z.string().max(160).optional(),
   compositionNote: z.string().max(240).optional(),
+  trackingTarget: z.string().trim().min(1).max(200).optional(),
+  cameraPathKind: CameraPathKindSchema.optional(),
+  parallaxLayers: z.number().int().min(2).max(16).optional(),
+  motionBlurPolicy: CameraMotionBlurPolicySchema.optional(),
+  dofTransition: CameraDofTransitionSchema.optional(),
+  endRevealAnchor: z.string().trim().min(1).max(200).optional(),
 });
 export type CameraDirection = z.infer<typeof CameraDirectionSchema>;
 
@@ -1348,6 +1408,40 @@ export const GameCatalogBindingSchema = z.object({
 });
 export type GameCatalogBinding = z.infer<typeof GameCatalogBindingSchema>;
 
+export const GameInputSemanticsSchema = z.object({
+  socdPolicy: z.enum(["last_input_wins", "neutral", "first_input_wins"]).optional(),
+  inputBufferMs: z.number().int().nonnegative().max(500).optional(),
+  coyoteTimeMs: z.number().int().nonnegative().max(500).optional(),
+  autoAssistPolicy: z.enum(["none", "optional", "assisted"]).optional(),
+  touchControls: z.array(z.string().min(1).max(160)).max(12).optional(),
+  keyboardControls: z.array(z.string().min(1).max(160)).max(12).optional(),
+});
+export type GameInputSemantics = z.infer<typeof GameInputSemanticsSchema>;
+
+export const GamePlaytestScenarioSchema = z.object({
+  id: z.string().min(1).max(80),
+  description: z.string().min(1).max(320),
+  requiredAssertions: z.array(z.string().min(1).max(200)).max(12).default([]),
+});
+export type GamePlaytestScenario = z.infer<typeof GamePlaytestScenarioSchema>;
+
+export const GameGameplayFeelContractSchema = z.object({
+  inputSemantics: GameInputSemanticsSchema.optional(),
+  kinematicsAndLevelMath: z.array(z.string().min(1).max(240)).max(16).optional(),
+  playtestScenarios: z.array(GamePlaytestScenarioSchema).max(16).optional(),
+});
+export type GameGameplayFeelContract = z.infer<typeof GameGameplayFeelContractSchema>;
+
+export const GameAssetRequirementSchema = z.object({
+  id: z.string().min(1).max(80),
+  kind: z.enum(["model_3d", "image", "audio", "font", "shader", "other"]),
+  sourceDomain: z.enum(["modeling", "image", "video", "game", "user"]).default("game"),
+  count: z.number().int().positive().max(32).default(1),
+  description: z.string().min(1).max(320),
+  budgetNote: z.string().max(180).optional(),
+});
+export type GameAssetRequirement = z.infer<typeof GameAssetRequirementSchema>;
+
 export const GamePromptSpecSchema = z.object({
   domain: z.literal("game"),
   title: z.string().max(120).optional(),
@@ -1360,6 +1454,12 @@ export const GamePromptSpecSchema = z.object({
   cameraViewportSpec: z.string().max(320).optional(),
   viewportSize: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
   renderingMethod: z.enum(["forward_plus", "mobile", "gl_compatibility"]).optional(),
+  targetPlatforms: z.array(z.string().min(1).max(48)).max(8).optional(),
+  bundleBudgetKb: z.number().int().positive().max(512_000).optional(),
+  forbiddenLiteralCopy: z.array(z.string().min(1).max(120)).max(24).optional(),
+  symbolicMotifs: z.array(z.string().min(1).max(120)).max(24).optional(),
+  gameplayFeelContract: GameGameplayFeelContractSchema.optional(),
+  assetRequirements: z.array(GameAssetRequirementSchema).max(32).optional(),
   architectureContract: GameArchitectureContractSchema.optional(),
   captureStates: z.array(GameCaptureStateSpecSchema).max(16).optional(),
   catalogBindings: z.array(GameCatalogBindingSchema).max(32).optional(),
@@ -1495,6 +1595,23 @@ export const ExecutionTokensSchema = z.object({
     captureStates: z.array(z.string()).max(16).optional(),
     antiDriftNegatives: z.array(z.string()).max(32).optional(),
   }),
+  forWebGame: z
+    .object({
+      renderer: z.enum(["threejs", "canvas2d", "webgl2"]).optional(),
+      targetPlatforms: z.array(z.string().min(1).max(48)).max(8).optional(),
+      bundleBudgetKb: z.number().int().positive().max(512_000).optional(),
+      viewportSize: z.tuple([z.number().int().positive(), z.number().int().positive()]).optional(),
+      inputSemantics: GameInputSemanticsSchema.optional(),
+      kinematicsAndLevelMath: z.array(z.string().min(1).max(240)).max(16).optional(),
+      forbiddenLiteralCopy: z.array(z.string().min(1).max(120)).max(24).optional(),
+      symbolicMotifs: z.array(z.string().min(1).max(120)).max(24).optional(),
+      assetRequirements: z.array(GameAssetRequirementSchema).max(32).optional(),
+      gameFeelTokens: z.array(z.string().min(1).max(180)).max(16).optional(),
+      playerControls: z.array(z.string().min(1).max(160)).max(16).optional(),
+      winConditions: z.array(z.string().min(1).max(200)).max(8).optional(),
+      antiDriftNegatives: z.array(z.string()).max(32).optional(),
+    })
+    .optional(),
   forVisualReviewer: z
     .array(z.string().min(1).max(VISUAL_REVIEW_CHECK_MAX_CHARS))
     .max(VISUAL_REVIEW_CHECK_MAX_COUNT)

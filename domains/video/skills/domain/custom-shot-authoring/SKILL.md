@@ -29,6 +29,7 @@ Never degrade `video-code` into a static-image Ken Burns slideshow (`<Img>` + ge
 
 - **Multi-phase choreography on long shots (4.5–10s).** Use `useShotPhases` / `BeatChoreographyStage` so every long hold evolves cleanly through 3–4 continuous stages (enter → morph/develop → climax → morph-out) rather than repeating one static motion.
 - **Full-frame procedural visual worlds.** Combine `GenerativeWorldShader` (`aurora-silk-flow`, `raymarch-prism-tunnel`, `audio-ripple-moire`, `liquid-gold-marble`, `starfield-nebula-warp`, `editorial-halftone-wave`), `ProceduralCanvasStage`, `MorphingVectorStage`, `Procedural3DStage`, `EditorialKineticStage`, `KineticLyricStage`, `BeatImpactStack`, and `useAudioEnergy()`.
+- **Spatial camera choreography.** When the opening calls for movement, use the first 3s to establish a tracked subject and traverse distinct depth planes. A uniform planar zoom under 8% reads as pseudo-motion. Use `TrackingCameraRig` from `videocreator/primitives` for curved pose keyframes, follow lag, velocity-derived bank and motion blur, and unlagged impact shakes. Compose `DepthParallaxStage` with procedural `DepthLayer` planes at distinct Z depths so translation and scale vary by depth. Use `DropletOrPortalLens` for a refractive dive or bookend reveal with a caustic rim and a scaled view inside the mask.
 
 For audio-driven MVs, read `music-beat-mv` for Phase-1 `pacingBlueprint` duration design (mixing 0.8–2.2s bursts with 5–10s multi-phase holds), `audio_manage(action="auto_sfx_plan")`, and `code_animation_vitality` / `pacing_duration_variety` acceptance.
 
@@ -52,6 +53,7 @@ Before adding glow, grain, or particles, establish object structure and contact.
 Use these storyboard controls during Remotion assembly for both `code_motion` and `diffusion_cinema`.
 
 - `transition: "occlusion_wipe"` bridges cuts at a foreground occlusion.
+- Use `portal_push` for passage through an opening, `lens_dive` for a refractive reveal, `tiny_planet` for a polar wrap, `radial_rush` for a radial acceleration, or `reverse_ink_mask` for a receding ink reveal. Set the storyboard `transition` and carry the planned seam in `ShotHandoffSchema.outgoingTransition`. Preview both sides of the cut to check the focal anchor and screen direction.
 - `lyricStylePreset: "cinema_letterbox" | "bilingual_anime" | "paper_ticket"` selects the lyric overlay. `cinema_letterbox` automatically hides the bottom progress bar hairline.
 - `shot.sideAnnotation` adds a vertical poetic insert. `shot.endingMaskOverlay` adds a silhouette-to-solid ending mask.
 

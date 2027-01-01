@@ -34,6 +34,25 @@
         "捕获钩子"
       ],
       "sha256": "edd1a3ae9f6bb4950814d057d96eca28a83b2353a4018525a436302efa795b73"
+    },
+    {
+      "id": "web_h5_playtest_harness",
+      "name": "Web/H5 SOCD & curvature playtest harness",
+      "relativePath": "web_h5_playtest_harness.mjs",
+      "license": "MIT",
+      "dimension": "shared",
+      "engineId": "web_h5",
+      "summary": "Reusable node:test invariant suite asserting last-input-wins SOCD, zero auto-turn, drift mini-turbo, and spline curvature radius.",
+      "useCases": [
+        "Web/H5 automated playtesting",
+        "Physics and curvature regression checks"
+      ],
+      "tagsZh": [
+        "玩法自动化测试",
+        "后按优先校验",
+        "曲率不变量"
+      ],
+      "sha256": "a75f682fb35e3878c5d58249fb6a835283e9987597a64e97edd6f1f66face218"
     }
   ]
 }

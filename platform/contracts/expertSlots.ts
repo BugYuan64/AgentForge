@@ -276,7 +276,7 @@ export const PlatformExpertSlotConfigSchema = z.object({
   maxConcurrency: z.literal(1).default(1),
   requiresMultimodal: z.boolean().default(false),
   heterogeneousPolicy: z
-    .enum(["warn_same_family", "strict_heterogeneous"])
+    .enum(["warn_same_family", "prefer_heterogeneous", "strict_heterogeneous"])
     .default("warn_same_family"),
   zeroMcpDefault: z.boolean().default(true),
   timeoutSec: z.number().int().min(10).max(7200).default(1800),
@@ -415,6 +415,8 @@ export const PlatformVisualEvidenceBundleSchema = z.object({
   evidenceImages: z.array(VisualEvidenceImageSchema).max(32).default([]),
   referenceImagePaths: z.array(z.string().min(1).max(600)).max(12).optional(),
   machineChecksSummary: z.string().max(2400).optional(),
+  telemetrySummary: z.string().max(4000).optional(),
+  evidenceFlags: z.record(z.string(), z.boolean()).optional(),
   qcPassed: z.boolean().optional(),
   graphicalSessionAvailable: z.boolean().optional(),
   styleFidelityChecks: z
@@ -535,6 +537,8 @@ export const PlatformGameScorecardSchema = z.object({
   hitboxAlignment: z.number().min(0).max(10),
   stateClarity: z.number().min(0).max(10),
   visualCohesion: z.number().min(0).max(10),
+  controlsAndFeel: z.number().min(0).max(10).optional(),
+  assetAndStyleFidelity: z.number().min(0).max(10).optional(),
 });
 export type PlatformGameScorecard = z.infer<typeof PlatformGameScorecardSchema>;
 

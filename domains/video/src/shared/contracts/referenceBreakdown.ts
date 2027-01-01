@@ -8,10 +8,34 @@ import { ShotIdSchema } from "./ids.js";
 import {
   AudioSilenceRangeSchema,
   BpmCandidateSchema,
+  StructureGrammarSchema,
   ThemeOverridesSchema,
   TransitionTypeSchema,
 } from "./project.js";
 import { VisualTokenSummarySchema } from "./reference.js";
+
+export const IntraShotRevealEventSchema = z.object({
+  tOffsetSec: z.number().nonnegative(),
+  regionHint: z.string().min(1).max(80),
+  dominantHueChange: z.string().max(40).optional(),
+  edgeSharpness: z.number().min(0).max(1),
+  attackFrames: z.number().int().min(1).max(120).optional(),
+  areaDeltaRatio: z.number().min(0).max(1),
+});
+export type IntraShotRevealEvent = z.infer<typeof IntraShotRevealEventSchema>;
+
+export const RevealFidelityReportSchema = z.object({
+  activationCurveCorrelation: z.number().min(-1).max(1),
+  edgeSharpnessRef: z.number().min(0).max(1),
+  edgeSharpnessCandidate: z.number().min(0).max(1),
+  edgeSharpnessMatch: z.number().min(0).max(1),
+  discreteStepCountRef: z.number().int().nonnegative(),
+  discreteStepCountCandidate: z.number().int().nonnegative(),
+  stepCountDelta: z.number().int().nonnegative(),
+  score: z.number().min(0).max(100),
+  warning: z.string().max(240).optional(),
+});
+export type RevealFidelityReport = z.infer<typeof RevealFidelityReportSchema>;
 
 export const ReferenceBoundarySourceSchema = z.enum([
   "scdet",
@@ -58,6 +82,8 @@ export const ReferenceSegmentSemanticHintsSchema = z.object({
   layoutNotes: z.string().max(400).optional(),
   typographyNotes: z.string().max(300).optional(),
   moodNotes: z.string().max(240).optional(),
+  structureGrammar: StructureGrammarSchema.optional(),
+  intraShotRevealEvents: z.array(IntraShotRevealEventSchema).max(24).optional(),
 });
 export type ReferenceSegmentSemanticHints = z.infer<typeof ReferenceSegmentSemanticHintsSchema>;
 
@@ -76,6 +102,10 @@ export const ReferenceSegmentSchema = z.object({
   motion: ReferenceSegmentMotionSchema,
   suggestedDriver: ReferenceSuggestedDriverSchema,
   semanticHints: ReferenceSegmentSemanticHintsSchema.optional(),
+  intraShotStripPath: z.string().min(1).optional(),
+  detectedStructureGrammar: StructureGrammarSchema.optional(),
+  intraShotRevealEvents: z.array(IntraShotRevealEventSchema).max(24).optional(),
+  revealEdgeSharpness: z.number().min(0).max(1).optional(),
 });
 export type ReferenceSegment = z.infer<typeof ReferenceSegmentSchema>;
 
@@ -207,6 +237,7 @@ export const VideoSequenceSegmentCompareSchema = z.object({
   contrastDelta: z.number().min(-100).max(100),
   layoutSimilarity: z.number().min(0).max(100),
   overallAlignmentHint: z.enum(["strong", "moderate", "divergent"]),
+  revealFidelity: RevealFidelityReportSchema.optional(),
 });
 export type VideoSequenceSegmentCompare = z.infer<typeof VideoSequenceSegmentCompareSchema>;
 
@@ -232,6 +263,7 @@ export const VideoSequenceCompareReportSchema = z.object({
   overallScore: z.number().min(0).max(100),
   overallAlignmentHint: z.enum(["strong", "moderate", "divergent"]),
   segments: z.array(VideoSequenceSegmentCompareSchema),
+  revealFidelity: RevealFidelityReportSchema.optional(),
   comparisonStripPath: z.string().min(1),
   advisoryNotes: z.array(z.string()).default([]),
   createdAt: z.string(),

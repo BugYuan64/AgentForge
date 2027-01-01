@@ -8,6 +8,7 @@ import {
 import type { CheckResult } from "../../../../platform/contracts/index.js";
 import { platformShortId, sha256FileStream } from "../../../../platform/core/hash.js";
 import { atomicWritePlatformFile } from "../../../../platform/core/paths.js";
+import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
   defaultToolDriverRegistry,
   type ToolDriverSlotConfig,
@@ -19,6 +20,7 @@ import {
   probeGodotBinary,
   probeGodotGraphicsSession,
   probeGodotTemplatesDir,
+  verifyPngFileHeader,
 } from "../drivers/godotDriver.js";
 import { isFile, readGameWorkspace, resolveGamePath } from "../gameWorkspace.js";
 import {
@@ -27,6 +29,7 @@ import {
   type GameCaptureOutcome,
   type GameCapturePlan,
   type GameCaptureSheetOutcome,
+  hasImplicitDisplaySignal,
 } from "./gameCapture.js";
 import {
   computeGameJobCacheKey,
@@ -46,6 +49,12 @@ export interface GodotRuntimeProbeOptions {
 
 // Shared with export and job cancellation so every running job has one controller registry.
 export const activeJobControllers = new Map<string, AbortController>();
+
+const graphicsProbeCache = new Map<
+  string,
+  { available: boolean; detail: string; checkedAt: number }
+>();
+const GRAPHICS_PROBE_TTL_MS = 60_000;
 
 export function assertGameEnabled(bypassDisabledCheck = false): void {
   if (!bypassDisabledCheck && isToolDisabled("godot")) {
@@ -126,27 +135,21 @@ export function probeGodotViaDriver(options: GodotRuntimeProbeOptions = {}) {
   } else if (!godotBinary.available || !godotBinary.resolvedPath) {
     graphicsDetail = `Cannot verify a graphics context: ${godotBinary.detail}`;
   } else {
-    const implicitDisplay =
-      options.hasDisplaySession ??
-      (!process.env.VIDEOCREATOR_HEADLESS_ONLY &&
-        (process.platform === "win32" || process.platform === "darwin"
-          ? !process.env.CI
-          : Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)));
-    if (implicitDisplay) {
-      if (options.probeGraphicalContext) {
-        try {
-          const custom = options.probeGraphicalContext(godotBinary.resolvedPath);
-          hasGraphicalSession = custom.available;
-          graphicsDetail = custom.detail;
-        } catch (err) {
-          hasGraphicalSession = false;
-          graphicsDetail = `Godot graphics probe failed: ${err instanceof Error ? err.message : String(err)}`;
-        }
-      } else {
-        hasGraphicalSession = false;
-        graphicsDetail =
-          "Display signal detected; call async probe_graphics_session to verify live GPU startup.";
+    const cached = graphicsProbeCache.get(godotBinary.resolvedPath);
+    if (options.probeGraphicalContext) {
+      try {
+        const custom = options.probeGraphicalContext(godotBinary.resolvedPath);
+        hasGraphicalSession = custom.available;
+        graphicsDetail = custom.detail;
+      } catch (err) {
+        graphicsDetail = `Godot graphics probe failed: ${err instanceof Error ? err.message : String(err)}`;
       }
+    } else if (cached && Date.now() - cached.checkedAt < GRAPHICS_PROBE_TTL_MS) {
+      hasGraphicalSession = cached.available;
+      graphicsDetail = cached.detail;
+    } else if (options.hasDisplaySession || hasImplicitDisplaySignal()) {
+      graphicsDetail =
+        "Display signal detected; call async probe_graphics_session to verify live GPU startup.";
     }
   }
 
@@ -172,15 +175,42 @@ export async function probeGodotGraphicsAsync(
   if (!godotBinary.available || !godotBinary.resolvedPath) {
     return { available: false, detail: `Cannot verify a graphics context: ${godotBinary.detail}` };
   }
-  if (options.probeGraphicalContext) {
-    return options.probeGraphicalContext(godotBinary.resolvedPath);
+  let result: { available: boolean; detail: string };
+  try {
+    result = options.probeGraphicalContext
+      ? options.probeGraphicalContext(godotBinary.resolvedPath)
+      : await probeGodotGraphicsSession(godotBinary.resolvedPath);
+  } catch (error) {
+    result = {
+      available: false,
+      detail: `Godot graphics probe failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
-  return probeGodotGraphicsSession(godotBinary.resolvedPath);
+  graphicsProbeCache.set(godotBinary.resolvedPath, { ...result, checkedAt: Date.now() });
+  return result;
 }
 
 export function digestFileArtifact(filePath: string, kind: string): GameArtifactDigest {
   const { sha256, size } = sha256FileStream(filePath);
   return { relativePath: path.resolve(filePath), sha256, bytes: size, kind };
+}
+
+export function getLatestCurrentHeadlessOutcome(
+  projectRoot: string,
+): { passed: boolean; jobId: string; status: string } | undefined {
+  const ledger = new GameJobLedger(resolveGameStateDir(projectRoot));
+  const contentHash = computeGameWorkspaceContentHash(projectRoot);
+  const job = ledger
+    .list()
+    .filter(
+      (entry) =>
+        (entry.kind === "headless_check" || entry.kind === "playtest_verify") &&
+        entry.contentHash.toLowerCase() === contentHash &&
+        entry.status !== "queued" &&
+        entry.status !== "running",
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  return job && { passed: job.status === "completed", jobId: job.jobId, status: job.status };
 }
 
 export async function runGameHeadlessCheck(input: {
@@ -218,6 +248,8 @@ export async function runGameHeadlessCheck(input: {
   }
 
   const effectiveScene = input.sceneOverride ?? workspace?.mainScene;
+  const quitAfter = input.quitAfter ?? (scriptPath ? 0 : 1);
+  const mode = JSON.stringify({ quitAfter, customArgs: input.customArgs });
   const probe = probeGodotViaDriver(input.probeOptions);
   if (!probe.godot.available || !probe.godot.resolvedPath) {
     const jobId = platformShortId("gjob");
@@ -230,6 +262,7 @@ export async function runGameHeadlessCheck(input: {
       scene: effectiveScene,
       testScriptHash: scriptHash,
       headlessOnly: true,
+      mode,
     });
     const job = ledger.upsert({
       jobId,
@@ -264,6 +297,7 @@ export async function runGameHeadlessCheck(input: {
     scene: effectiveScene,
     testScriptHash: scriptHash,
     headlessOnly: true,
+    mode,
   });
   if (input.useCache) {
     const cached = ledger.findCachedCompleted(cacheKey);
@@ -345,12 +379,12 @@ export async function runGameHeadlessCheck(input: {
       } else if (scriptPath) {
         args = ["--script", scriptPath];
       } else {
-        args = ["--quit-after", String(input.quitAfter ?? 1)];
+        args = [];
       }
       finalRes = await invokeDirect("run_headless", {
         projectDir: input.projectRoot,
         args,
-        quitAfter: input.quitAfter ?? 60,
+        quitAfter,
       });
     }
 
@@ -619,6 +653,62 @@ export async function runGameCaptureSheet(input: {
   }
 }
 
+function extractGameMotionStrip(
+  outputPaths: string[],
+  outputPath: string,
+  frameCount: number,
+): string | undefined {
+  const first = outputPaths[0];
+  if (!first) return undefined;
+  const tiles = 6;
+  const pngSequence = path.extname(first).toLowerCase() === ".png";
+  const lastFrame = (pngSequence ? outputPaths.length : frameCount) - 1;
+  const indices = Array.from({ length: tiles }, (_, index) =>
+    Math.round((lastFrame * index) / (tiles - 1)),
+  );
+  const scale = "scale=240:240:force_original_aspect_ratio=decrease,setsar=1";
+  const inputs = pngSequence
+    ? indices.flatMap((index) => ["-i", outputPaths[index]!])
+    : ["-i", first];
+  const filter = pngSequence
+    ? [
+        "-filter_complex",
+        indices.map((_, index) => `[${index}:v]${scale}[t${index}]`).join(";") +
+          `;${indices.map((_, index) => `[t${index}]`).join("")}hstack=inputs=${tiles}`,
+      ]
+    : [
+        "-vf",
+        `select='${indices.map((index) => `eq(n,${index})`).join("+")}',${scale},tpad=stop_mode=clone:stop=5,tile=6x1`,
+      ];
+  try {
+    const result = runFfmpegSync(
+      [
+        "-v",
+        "error",
+        ...inputs,
+        ...filter,
+        "-frames:v",
+        "1",
+        "-c:v",
+        "png",
+        "-f",
+        "image2pipe",
+        "-",
+      ],
+      { timeoutMs: 15_000 },
+    );
+    if (result.status !== 0 || !Buffer.isBuffer(result.stdout) || result.stdout.length === 0)
+      return undefined;
+    const dir = path.dirname(outputPath);
+    const stripPath = path.join(dir, "motion-strip.png");
+    atomicWritePlatformFile(dir, stripPath, result.stdout);
+    return verifyPngFileHeader(stripPath).ok ? stripPath : undefined;
+  } catch {
+    // FFmpeg and the motion strip are optional for movie capture.
+    return undefined;
+  }
+}
+
 export async function runGameMovieCapture(input: {
   projectRoot: string;
   repoRoot?: string;
@@ -628,6 +718,7 @@ export async function runGameMovieCapture(input: {
   frames?: number;
   format?: "avi" | "png" | "mp4";
   transcodeMp4?: boolean;
+  extractMotionStrip?: boolean;
   captureOptions?: GameCapturePlan;
   headlessOnly?: boolean;
   timeoutMs?: number;
@@ -638,6 +729,7 @@ export async function runGameMovieCapture(input: {
     verdict: "passed" | "failed" | "unavailable";
     summary: string;
     outputPaths: string[];
+    motionStripPath?: string;
   };
   job: GameJobRecord;
 }> {
@@ -675,6 +767,7 @@ export async function runGameMovieCapture(input: {
         frames: input.frames,
         format: input.format,
         transcodeMp4: input.transcodeMp4,
+        extractMotionStrip: input.extractMotionStrip,
         captureOptions: input.captureOptions,
       }),
     }),
@@ -709,13 +802,18 @@ export async function runGameMovieCapture(input: {
   };
   try {
     signal.throwIfAborted();
-    if (input.headlessOnly || probeOptions?.hasDisplaySession === false) {
+    if (
+      input.headlessOnly ||
+      probeOptions?.hasDisplaySession === false ||
+      (probeOptions?.hasDisplaySession !== true && !hasImplicitDisplaySignal())
+    ) {
       return failure(
         "Movie recording requires a graphical display session.",
         "GRAPHICS_UNAVAILABLE",
       );
     }
-    const result = await godotToolDriver.invoke!(buildGodotSlot(probeOptions), {
+    const slot = buildGodotSlot(probeOptions);
+    const request = {
       action: "record_movie",
       cwd: projectRoot,
       repoRoot,
@@ -729,10 +827,12 @@ export async function runGameMovieCapture(input: {
         frames: input.frames,
         transcodeMp4: input.transcodeMp4,
         capturePlan: input.captureOptions,
-        bypassDisabledCheck: Boolean(godotCommand),
-        godotCommand,
+        ...(godotCommand ? { bypassDisabledCheck: true, godotCommand } : {}),
       },
-    });
+    };
+    const result = godotCommand
+      ? await godotToolDriver.invoke!(slot, request)
+      : await defaultToolDriverRegistry.invoke("godot", slot, request);
     signal.throwIfAborted();
     if (!result.ok) {
       const error = classifyGodotFailure({
@@ -753,14 +853,30 @@ export async function runGameMovieCapture(input: {
     signal.throwIfAborted();
     if (!verification.ok)
       return failure(verification.blockingIssues.join("; "), "MOVIE_ARTIFACT_INVALID");
+    const frames = result.data?.frames;
+    const motionStripPath = input.extractMotionStrip
+      ? extractGameMotionStrip(outputPaths, outputPath, typeof frames === "number" ? frames : 90)
+      : undefined;
+    signal.throwIfAborted();
     const summary = `Verified ${outputPaths.length} Godot movie output file(s).`;
     const { job } = ledger.updateStatus(jobId, {
       status: "completed",
       targetPath: outputPaths[0],
-      artifacts: outputPaths.map((file) => digestFileArtifact(file, "godot_movie")),
+      artifacts: [
+        ...outputPaths.map((file) => digestFileArtifact(file, "godot_movie")),
+        ...(motionStripPath ? [digestFileArtifact(motionStripPath, "image")] : []),
+      ],
       summary,
     });
-    return { capture: { verdict: "passed", summary, outputPaths }, job };
+    return {
+      capture: {
+        verdict: "passed",
+        summary,
+        outputPaths,
+        ...(motionStripPath ? { motionStripPath } : {}),
+      },
+      job,
+    };
   } catch (error) {
     const classified = classifyGodotFailure({
       message: error instanceof Error ? error.message : String(error),
@@ -941,6 +1057,8 @@ export function findLatestPersistedCaptures(projectRoot: string): {
   capturePaths: string[];
   captureSha256Map: Record<string, string>;
   hasHitboxOverlay: boolean;
+  motionStripPath?: string;
+  telemetryPath?: string;
 } {
   const stateDir = resolveGameStateDir(projectRoot);
   const ledger = new GameJobLedger(stateDir);
@@ -949,28 +1067,55 @@ export function findLatestPersistedCaptures(projectRoot: string): {
     .find(
       (job) =>
         job.kind === "capture_sheet" ||
+        job.kind === "playtest_verify" ||
         (job.kind === "visual_capture" &&
           !job.artifacts.some((artifact) => artifact.kind === "godot_movie")),
     );
   if (!latest) return { capturePaths: [], captureSha256Map: {}, hasHitboxOverlay: false };
   const capturePaths: string[] = [];
   const captureSha256Map: Record<string, string> = {};
+  let motionStripPath: string | undefined;
+  let telemetryPath: string | undefined;
   for (const art of latest.artifacts) {
-    if (art.kind !== "image" && !/\.png$/i.test(art.relativePath)) continue;
-    const capturePath = path.isAbsolute(art.relativePath)
+    const absPath = path.isAbsolute(art.relativePath)
       ? art.relativePath
       : resolveGamePath(stateDir, art.relativePath);
-    if (!isFile(capturePath)) continue;
-    const sha = sha256FileStream(capturePath).sha256;
+    if (!isFile(absPath)) continue;
+    const sha = sha256FileStream(absPath).sha256;
     if (sha.toLowerCase() !== art.sha256.toLowerCase()) continue;
-    capturePaths.push(capturePath);
-    captureSha256Map[path.basename(capturePath)] = sha;
+    const baseName = path.basename(absPath).toLowerCase();
+    if (art.kind === "playtest_telemetry" || baseName === "playtest-telemetry.json") {
+      telemetryPath = absPath;
+      continue;
+    }
+    if (art.kind !== "image" && !/\.png$/i.test(art.relativePath)) continue;
+    if (baseName === "motion-strip.png") motionStripPath = absPath;
+    capturePaths.push(absPath);
+    captureSha256Map[path.basename(absPath)] = sha;
+  }
+  const candidateDir =
+    capturePaths[0] !== undefined
+      ? path.dirname(capturePaths[0])
+      : path.join(stateDir, "captures", latest.jobId);
+  if (!motionStripPath) {
+    const stripCandidate = path.join(candidateDir, "motion-strip.png");
+    if (isFile(stripCandidate)) {
+      motionStripPath = stripCandidate;
+      if (!capturePaths.includes(stripCandidate)) {
+        capturePaths.push(stripCandidate);
+        captureSha256Map[path.basename(stripCandidate)] = sha256FileStream(stripCandidate).sha256;
+      }
+    }
+  }
+  if (!telemetryPath) {
+    const telemetryCandidate = path.join(candidateDir, "playtest-telemetry.json");
+    if (isFile(telemetryCandidate)) telemetryPath = telemetryCandidate;
   }
   let hasHitboxOverlay = capturePaths.some((capturePath) =>
     /hitbox/i.test(path.basename(capturePath)),
   );
   if (!hasHitboxOverlay && capturePaths.length > 0) {
-    const manifestPath = path.join(stateDir, "captures", latest.jobId, "capture-manifest.json");
+    const manifestPath = path.join(candidateDir, "capture-manifest.json");
     try {
       const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
       hasHitboxOverlay = manifest?.hasHitboxOverlay === true;
@@ -979,5 +1124,11 @@ export function findLatestPersistedCaptures(projectRoot: string): {
         throw error;
     }
   }
-  return { capturePaths, captureSha256Map, hasHitboxOverlay };
+  return {
+    capturePaths,
+    captureSha256Map,
+    hasHitboxOverlay,
+    ...(motionStripPath ? { motionStripPath } : {}),
+    ...(telemetryPath ? { telemetryPath } : {}),
+  };
 }

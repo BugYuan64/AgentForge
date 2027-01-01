@@ -3,6 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { runFfmpegSync } from "../../../../platform/drivers/ffmpegDriver.js";
 import {
+  analyzeIntraShotSequence,
+  compareRevealFidelity,
+  decodeMediumRgbFrameSeries,
+  type RevealFidelityMetrics,
+} from "../../../../platform/media-utils/imageMetrics.js";
+import {
   type ReferenceBreakdown,
   type VideoSequenceCompareReport,
   VideoSequenceCompareReportSchema,
@@ -222,6 +228,49 @@ function chooseSafeSegmentSampleTimes(
   }
   return chosen.length > 0 ? chosen : [Math.min(maxTime, (safeLo + safeHi) / 2)];
 }
+
+function sampleRevealSequence(
+  videoPath: string,
+  startSec: number,
+  endSec: number,
+  durationSec: number,
+  fps: number,
+): ReturnType<typeof analyzeIntraShotSequence> | undefined {
+  const span = Math.max(0, Math.min(endSec, durationSec) - startSec);
+  const pad = Math.min(span / 4, Math.max(0.04, 1.5 / (fps > 0 ? fps : 30)));
+  const frames = decodeMediumRgbFrameSeries(videoPath, startSec + pad, startSec + span - pad, 6);
+  return frames.length >= 3 ? analyzeIntraShotSequence(frames, fps) : undefined;
+}
+
+function aggregateRevealFidelity(
+  segments: VideoSequenceSegmentCompare[],
+): RevealFidelityMetrics | undefined {
+  const metrics = segments.flatMap(({ revealFidelity }) =>
+    revealFidelity ? [revealFidelity] : [],
+  );
+  if (!metrics.length) return undefined;
+  const mean = (key: Exclude<keyof RevealFidelityMetrics, "warning">) =>
+    metrics.reduce((sum, report) => sum + report[key], 0) / metrics.length;
+  const warnings: string[] = [];
+  if (metrics.some((report) => report.edgeSharpnessCandidate < report.edgeSharpnessRef - 0.15)) {
+    warnings.push("Candidate reveal edges are significantly softer in at least one segment.");
+  }
+  if (metrics.some((report) => report.stepCountDelta >= 2)) {
+    warnings.push("Candidate discrete reveal step counts differ in at least one segment.");
+  }
+  return {
+    activationCurveCorrelation: round3(mean("activationCurveCorrelation")),
+    edgeSharpnessRef: round3(mean("edgeSharpnessRef")),
+    edgeSharpnessCandidate: round3(mean("edgeSharpnessCandidate")),
+    edgeSharpnessMatch: round3(mean("edgeSharpnessMatch")),
+    discreteStepCountRef: Math.round(mean("discreteStepCountRef")),
+    discreteStepCountCandidate: Math.round(mean("discreteStepCountCandidate")),
+    stepCountDelta: Math.round(mean("stepCountDelta")),
+    score: round1(mean("score")),
+    ...(warnings.length ? { warning: warnings.join(" ") } : {}),
+  };
+}
+
 function extractFrame(videoPath: string, timeSec: number, outPath: string): void {
   const res = runFfmpegSync([
     "-hide_banner",
@@ -537,6 +586,24 @@ export async function compareVideoSequences(
           : medColor >= 45 || medLayout >= 45
             ? "moderate"
             : "divergent";
+      const refSeq = sampleRevealSequence(
+        referenceVideoPath,
+        spec.refStartSec,
+        spec.refEndSec,
+        refProbe.durationSec,
+        refProbe.fps,
+      );
+      const candSeq = sampleRevealSequence(
+        candidateVideoPath,
+        spec.candStartSec,
+        spec.candEndSec,
+        candProbe.durationSec,
+        candProbe.fps,
+      );
+      const revealFidelity =
+        refSeq && candSeq && (refSeq.isProgressiveReveal || candSeq.isProgressiveReveal)
+          ? compareRevealFidelity(refSeq, candSeq)
+          : undefined;
       segments.push({
         segmentId: spec.segmentId,
         referenceMidSec: round3(representative.refSec),
@@ -546,6 +613,7 @@ export async function compareVideoSequences(
         contrastDelta: medContrast,
         layoutSimilarity: medLayout,
         overallAlignmentHint: overallHint,
+        ...(revealFidelity ? { revealFidelity } : {}),
       });
       pairs.push({ ref: representative.refPng, cand: representative.candPng });
     }
@@ -586,6 +654,7 @@ export async function compareVideoSequences(
       overallScore >= 72 ? "strong" : overallScore >= 48 ? "moderate" : "divergent";
 
     const advisoryNotes: string[] = [];
+    const revealFidelity = aggregateRevealFidelity(segments);
     if (colorHarmonyScore < 60) {
       advisoryNotes.push(
         `Palette harmony is low (${colorHarmonyScore}%). Adjust themeOverrides/lighting toward reference dominant colors.`,
@@ -604,6 +673,11 @@ export async function compareVideoSequences(
     if (avgCutErrorMs !== undefined && avgCutErrorMs > 300) {
       advisoryNotes.push(
         `Average cut-point delta is ${avgCutErrorMs}ms. Re-align shot durationInFrames with reference boundaries.`,
+      );
+    }
+    if (revealFidelity && (revealFidelity.score < 65 || revealFidelity.warning)) {
+      advisoryNotes.push(
+        `Intra-shot reveal fidelity scored ${round1(revealFidelity.score)}/100. ${revealFidelity.warning ?? "Review activation timing and reveal edges."}`,
       );
     }
     if (advisoryNotes.length === 0) {
@@ -627,6 +701,7 @@ export async function compareVideoSequences(
       overallScore,
       overallAlignmentHint,
       segments,
+      ...(revealFidelity ? { revealFidelity } : {}),
       comparisonStripPath,
       advisoryNotes,
       createdAt: new Date().toISOString(),

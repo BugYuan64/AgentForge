@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   PlatformExpertSlotCandidateSchema,
   RoleAdapterSelectionSchema,
+  WorkerAllocationSlotSchema,
   WorkerLastUsedSelectionSchema,
 } from "./expertSlots.js";
 
@@ -96,7 +97,9 @@ export const RegistryRoleBindingSchema = z.object({
   lastUsed: RoleAdapterSelectionSchema.optional(),
   maxConcurrency: z.number().int().min(1).optional(),
   requiresMultimodal: z.boolean().optional(),
-  heterogeneousPolicy: z.enum(["warn_same_family", "strict_heterogeneous"]).optional(),
+  heterogeneousPolicy: z
+    .enum(["warn_same_family", "prefer_heterogeneous", "strict_heterogeneous"])
+    .optional(),
   timeoutSec: z.number().int().min(10).max(7200).default(1800),
   idleTimeoutSec: z.number().int().min(0).max(3600).optional(),
   maxRetries: z.number().int().min(0).max(3).default(1),
@@ -452,6 +455,7 @@ export const AssetPackPluginSchema = z.object({
   rootPath: z.string().min(1).max(300),
   categories: z.array(AssetPackCategorySchema).min(1).default(["*"]),
   priority: z.number().int().min(0).max(1000).default(100),
+  tags: z.array(z.string().min(1)).optional(),
   purpose: z.string().max(240).optional(),
   whenToUse: z.string().max(320).optional(),
   notFor: z.array(z.string().min(1).max(160)).max(8).optional(),
@@ -562,6 +566,10 @@ export const RolesWorkersSectionSchema = z.object({
   adapters: z.array(PlatformExpertSlotCandidateSchema).optional(),
   /** Last-used default compute selection (or explicit allocationSet) recorded on the Worker role interface. */
   lastUsed: WorkerLastUsedSelectionSchema.optional(),
+  /** Optional per-slot-role executor allocation preferences (e.g., routing logic vs visual slots to heterogeneous adapters). */
+  slotPreferences: z
+    .record(z.string().min(1).max(64), z.array(WorkerAllocationSlotSchema).min(1))
+    .optional(),
   slots: CoderWorkerSlotsSchema.optional(),
 });
 export type RolesWorkersSection = z.infer<typeof RolesWorkersSectionSchema>;

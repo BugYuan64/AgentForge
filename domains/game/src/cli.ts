@@ -4,10 +4,15 @@ import { resolvePlatformDataRoot } from "../../../platform/config/dataRoot.js";
 import { loadProjectEnv } from "../../../platform/config/envLoader.js";
 import { runDomainCli } from "../../../platform/mcp/domainCliRunner.js";
 import { parseCliFlag } from "../../../platform/mcp/stdioLifecycle.js";
-import { createGameHandlers, createGameToolSpecs } from "./mcp/server.js";
+import { createGameHandlers, createGameToolSpecs, LEGACY_GAME_TOOL_ALIASES } from "./mcp/server.js";
 
 async function main() {
-  const argv = process.argv.slice(2);
+  const rawArgv = process.argv.slice(2);
+  const first = rawArgv[0];
+  const argv =
+    first && Object.hasOwn(LEGACY_GAME_TOOL_ALIASES, first)
+      ? [LEGACY_GAME_TOOL_ALIASES[first]!, ...rawArgv.slice(1)]
+      : rawArgv;
   const defaultRoot = path.resolve(fileURLToPath(new URL("../../..", import.meta.url)));
   const repoRoot = path.resolve(
     parseCliFlag(argv, "--repo-root") ?? process.env.AGENTFORGE_REPO_ROOT ?? defaultRoot,

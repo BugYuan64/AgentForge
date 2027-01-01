@@ -22,6 +22,13 @@ export interface GameCaptureActionStep {
 export interface GameCapturePlan {
   debugCollisions?: boolean;
   actions?: GameCaptureActionStep[];
+  timeline?: Array<{
+    press?: string[];
+    release?: string[];
+    holdFrames?: number;
+    waitAfterFrames?: number;
+    callMethod?: { nodePath?: string; method: string; args?: unknown[] };
+  }>;
   mouseClick?: { x: number; y: number; buttonIndex?: number; waitAfterFrames?: number };
   callMethod?: { nodePath?: string; method: string; args?: unknown[] };
 }
@@ -84,7 +91,7 @@ function sanitizeLabel(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "scene";
 }
 
-function hasImplicitDisplaySignal(): boolean {
+export function hasImplicitDisplaySignal(): boolean {
   if (process.env.VIDEOCREATOR_HEADLESS_ONLY) return false;
   if (process.platform === "win32" || process.platform === "darwin") {
     return !process.env.CI;
@@ -143,7 +150,11 @@ export async function captureGameScene(
     let planJsonPath: string | undefined;
     if (
       plan &&
-      (plan.debugCollisions || plan.actions?.length || plan.mouseClick || plan.callMethod)
+      (plan.debugCollisions ||
+        plan.actions?.length ||
+        plan.timeline?.length ||
+        plan.mouseClick ||
+        plan.callMethod)
     ) {
       planJsonPath = path.join(captureDir, `${label}.capture-plan.json`);
       atomicWritePlatformFile(captureDir, planJsonPath, `${JSON.stringify(plan, null, 2)}\n`);
@@ -325,8 +336,9 @@ export async function captureGameSheet(
   if (capturePaths.length >= 2 && defaultToolDriverRegistry.has("ffmpeg")) {
     const candidateSheet = path.join(captureDir, "contact-sheet.png");
     const { cols } = rowsCols(capturePaths.length);
-    const tileWidth = 640;
-    const tileHeight = 360;
+    const viewportSize = workspace?.viewportSize;
+    const [tileWidth, tileHeight] =
+      viewportSize && viewportSize[1] > viewportSize[0] ? [360, 640] : [640, 360];
     const tileFilter = `scale=${tileWidth}:${tileHeight}:force_original_aspect_ratio=decrease,pad=${tileWidth}:${tileHeight}:(ow-iw)/2:(oh-ih)/2:color=0x111111,setsar=1`;
     const inputArgs = capturePaths.flatMap((p) => ["-i", p]);
     const layout = capturePaths

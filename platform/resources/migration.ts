@@ -333,7 +333,7 @@ function adapterAndBindingForTool(
     };
   }
   if (tool.id === "godot") {
-    tags.push("capability:godot4", "domain:game", "transport:binary");
+    tags.push("capability:game_engine", "capability:godot4", "domain:game", "transport:binary");
     return {
       adapterId: "godot_engine_binary",
       binding: {
@@ -343,6 +343,23 @@ function adapterAndBindingForTool(
         probeArgs: tool.probeArgs,
         env: tool.env ?? {},
         passEnv: tool.passEnv,
+      },
+      tags,
+    };
+  }
+  if (tool.id === "web-h5-runtime") {
+    tags.push(
+      "capability:game_engine",
+      "capability:web_h5",
+      "domain:game",
+      "transport:npm_package",
+    );
+    return {
+      adapterId: "web_h5_game_runtime",
+      binding: {
+        kind: "npm_package",
+        packageName: "esbuild",
+        args: tool.args,
       },
       tags,
     };
@@ -357,6 +374,27 @@ function adapterAndBindingForTool(
     return {
       adapterId: "godot_export_templates_pack",
       binding: { kind: "fs_pack", rootPath: tool.command ?? "" },
+      tags,
+    };
+  }
+  if (tool.id === "wet-pixels") {
+    tags.push(
+      "capability:pixel_sprite_pipeline",
+      "capability:godot_25d_pixel_stage",
+      "domain:game",
+      "transport:binary",
+      "governance:opt_in_disabled",
+    );
+    return {
+      adapterId: "wet_pixels_cli",
+      binding: {
+        kind: "binary",
+        command: tool.command ?? "wet-pixels",
+        args: tool.args,
+        probeArgs: tool.probeArgs ?? ["doctor", "--json"],
+        env: tool.env ?? {},
+        passEnv: tool.passEnv,
+      },
       tags,
     };
   }
@@ -809,6 +847,7 @@ export function pluginRegistryToUnifiedResources(
           "notes",
           "rootPath",
           "source",
+          "tags",
         ]),
         notes: pack.notes ?? "",
       }),
@@ -1106,9 +1145,8 @@ function projectAssetPack(
   const base = configFields(entry);
   const binding = entry.binding;
   const disabled = disabledTagSet(entry);
-  const effectiveDomains = registry
-    .resolveEffectiveTags(entry)
-    .filter((tag) => tag.startsWith("domain:"));
+  const effectiveTags = registry.resolveEffectiveTags(entry);
+  const effectiveDomains = effectiveTags.filter((tag) => tag.startsWith("domain:"));
   const allDomainsDisabled =
     effectiveDomains.length > 0 && effectiveDomains.every((tag) => disabled.has(tag));
   return AssetPackPluginSchema.parse({
@@ -1117,6 +1155,7 @@ function projectAssetPack(
     name: entry.name,
     enabled:
       entry.enabled && !disabled.has(RESOURCE_CATEGORY_TAGS.asset_pack) && !allDomainsDisabled,
+    tags: effectiveTags,
     source:
       (binding.kind === "fs_pack" &&
       (binding.source === "builtin_presets" ||

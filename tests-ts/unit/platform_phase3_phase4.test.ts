@@ -604,7 +604,7 @@ describe("Phase 3 orchestration and MCP", () => {
     const game = createGameMcpServer({ repoRoot, dataRoot });
     await withServer(game.server, async (client) => {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(10);
+      expect(tools).toHaveLength(11);
     });
     const gateway = createGatewayMcpServer({ repoRoot });
     await withServer(gateway.server, async (client) => {

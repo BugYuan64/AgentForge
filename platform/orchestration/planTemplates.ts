@@ -1679,6 +1679,263 @@ polygon = PackedVector2Array(0, -14, 12, 0, 0, 14, -12, 0)
       },
     ],
   }),
+  PlanTemplateSchema.parse({
+    id: "dag-web-h5-playable-game",
+    name: "Web/H5 (Three.js / Canvas 2D) Dual-Platform Playable Game Workflow",
+    description:
+      "Select the Web/H5 runtime, lock gameplay feel & curvature contracts, scaffold and author modular ES game systems across specialized workers, verify SOCD/physics/dual-viewport playtests in headless Chromium, run 7-axis heterogeneous visual review, and export an offline dual-platform bundle.",
+    workspaceKinds: ["game"],
+    tags: ["game", "web_h5", "threejs", "canvas2d", "mobile", "pc", "playtest", "offline"],
+    createdAt: "2027-01-01T00:00:00.000Z",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+    tasks: [
+      {
+        id: "stage0-select-game-engine",
+        title: "Select the Web/H5 Game Engine",
+        objective:
+          "Confirm the enabled web_h5 game engine for lightweight dual-platform (mobile portrait + PC landscape) offline delivery.",
+        workspaceKind: "game",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.game.select_engine",
+        dependsOn: [],
+        outputSpec: { kind: "engine_selection", description: "Locked web_h5 engine selection." },
+      },
+      {
+        id: "stage1-enrich-game-contract",
+        title: "Lock Gameplay Feel, Curvature & Asset Contract",
+        objective:
+          "Compile game-design-manifest.json with SOCD input semantics, kinematics/curvature bounds, symbolic motifs, forbidden literal copy, and multi-viewport playtest scenarios.",
+        workspaceKind: "game",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.game.meta_prompt_enrich",
+        dependsOn: ["stage0-select-game-engine"],
+        outputSpec: {
+          kind: "game_design_manifest",
+          description: "Verified gameplay feel and architecture contract.",
+        },
+        executorPolicy: {
+          skills: ["game-director-workflow", "game-web-h5", "game-feel-and-level-math"],
+        },
+      },
+      {
+        id: "stage2-web-h5-scaffold",
+        title: "Scaffold Offline Web/H5 Game Workspace",
+        objective:
+          "Initialize modular src/core, src/scenes, assets/, tests/, and SOCD starter scaffold with workspace lint.",
+        workspaceKind: "game",
+        capability: "game.web_h5.scaffold",
+        nodeTypeId: "node.game.web_h5_scaffold",
+        parameters: { viewportProfile: "dual_mobile_pc", dimension: "3d" },
+        dependsOn: ["stage1-enrich-game-contract"],
+        outputSpec: {
+          kind: "web_h5_manifest",
+          description: "Initialized Web/H5 workspace manifest.",
+        },
+        checks: [{ checkerId: "game.web_h5.workspace_lint", required: true }],
+        executorPolicy: { mode: "adapter", skills: ["game-web-h5"] },
+      },
+      {
+        id: "stage3-author-modules",
+        title: "Author Modular Physics, Levels, Scene/HUD & Tests",
+        objective:
+          "Author modular core physics/SOCD input, curvature-validated levels, stylized Three.js/Canvas scene + safe-area HUD, and automated tests.",
+        workspaceKind: "game",
+        capability: "game.web_h5.author",
+        nodeTypeId: "node.game.web_h5_author",
+        dependsOn: ["stage2-web-h5-scaffold"],
+        outputSpec: { kind: "web_h5_manifest", description: "Validated Web/H5 game modules." },
+        checks: [{ checkerId: "game.web_h5.workspace_lint", required: true }],
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-web-h5", "game-feel-and-level-math", "game-playtest-and-telemetry"],
+        },
+      },
+      {
+        id: "stage4-playtest-verify",
+        title: "Run SOCD, Physics & Dual-Viewport Chromium Playtest",
+        objective:
+          "Run deterministic Node invariant tests plus headless Chromium Mobile+PC simultaneous-chord playtests, producing motion-strip.png and playtest-telemetry.json.",
+        workspaceKind: "game",
+        capability: "game.web_h5.playtest_verify",
+        nodeTypeId: "node.game.playtest_verify",
+        dependsOn: ["stage3-author-modules"],
+        outputSpec: {
+          kind: "web_h5_playtest_report",
+          description: "Playtest telemetry, motion strip, and dual-viewport captures.",
+        },
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-web-h5", "game-playtest-and-telemetry"],
+        },
+      },
+      {
+        id: "stage5-visual-review",
+        title: "Run 7-Axis Heterogeneous Playability Visual Review",
+        objective:
+          "Review static captures, motion-strip.png, and playtest-telemetry.json across all 7 gameScorecard axes.",
+        workspaceKind: "game",
+        capability: "game.web_h5.visual_review",
+        nodeTypeId: "node.game.visual_review",
+        dependsOn: ["stage4-playtest-verify"],
+        outputSpec: {
+          kind: "visual_review_report",
+          description: "7-axis game visual & playability review.",
+        },
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-visual-review-rubric", "visual-qc-review", "game-web-h5"],
+        },
+      },
+      {
+        id: "stage6-slice-gate",
+        title: "Approve Playable Slice Before Offline Bundle Export",
+        objective:
+          "Confirm playtest_verify, game_qc, and 7-axis visual review pass before exporting final offline deliverables.",
+        workspaceKind: "game",
+        capability: WORKFLOW_DECISION_GATE_CAPABILITY,
+        nodeTypeId: "node.game.slice_gate",
+        dependsOn: ["stage4-playtest-verify", "stage5-visual-review"],
+        outputSpec: { kind: "slice_approval", description: "Content-hashed slice approval." },
+        executorPolicy: { skills: ["game-web-h5", "visual-qc-review"] },
+      },
+      {
+        id: "stage7-export-bundle",
+        title: "Export Offline Verified Web/H5 Bundle & Report",
+        objective:
+          "Bundle offline assets, verify bundleBudgetKb and zero external URLs, and produce a SHA-256 tamper-checked game delivery report.",
+        workspaceKind: "game",
+        capability: "game.web_h5.export_bundle",
+        nodeTypeId: "node.game.web_h5_export",
+        dependsOn: ["stage6-slice-gate"],
+        outputSpec: {
+          kind: "web_h5_bundle",
+          description: "Offline-clean Web/H5 distribution bundle and manifest.",
+        },
+        executorPolicy: { mode: "adapter", skills: ["game-web-h5"] },
+      },
+    ],
+  }),
+  PlanTemplateSchema.parse({
+    id: "dag-cross-domain-3d-game-production",
+    name: "Cross-Domain 3D Hero Assets + 2D Art -> Multi-Engine Game Production",
+    description:
+      "Flagship cross-domain game pipeline: fan out hero 3D GLB generation (modeling) and 2D cover/texture art (image) in parallel with game engine scaffolding, converge via SHA-256 handoff bundles, run playtest & 7-axis visual review, and export.",
+    workspaceKinds: ["modeling", "image", "game"],
+    tags: ["cross-domain", "3d", "image", "game", "web_h5", "godot", "hero-assets", "flagship"],
+    createdAt: "2027-01-01T00:00:00.000Z",
+    updatedAt: "2027-01-01T00:00:00.000Z",
+    tasks: [
+      {
+        id: "stage1-hero-3d-glb",
+        title: "Generate & Verify Hero 3D Model GLB",
+        objective:
+          "Produce a watertight, UV-baked hero 3D GLB (e.g. stylized kart/character) verified by modeling.glb_verify for game import.",
+        workspaceKind: "modeling",
+        capability: "modeling.generate_glb",
+        nodeTypeId: "node.modeling.generate_glb",
+        parameters: { name: "HeroVehicle", size: [1.6, 0.9, 2.2] },
+        dependsOn: [],
+        outputSpec: { kind: "model_3d", description: "Verified hero 3D GLB asset." },
+        checks: [{ checkerId: "modeling.glb_verify", required: true }],
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["3d-blender-modeling", "3d-uv-bake-and-realtime-parity"],
+        },
+      },
+      {
+        id: "stage1-hero-2d-texture",
+        title: "Generate Symbolic 2D Texture / Cover Art",
+        objective:
+          "Produce clean symbolic 2D artwork/texture plate without literal forbidden copy for game UI or environment.",
+        workspaceKind: "image",
+        capability: "image.generate",
+        nodeTypeId: "node.image.generate",
+        parameters: {
+          prompt:
+            "Stylized symbolic festive emblem texture tile with crisp silhouettes and zero text",
+          outputFilename: "game-emblem.png",
+          width: 1024,
+          height: 1024,
+        },
+        dependsOn: [],
+        outputSpec: { kind: "image_png", description: "Verified symbolic 2D art plate." },
+        executorPolicy: { mode: "adapter", skills: ["image-generation-pipeline"] },
+      },
+      {
+        id: "stage1-game-scaffold",
+        title: "Scaffold Target Game Foundation Workspace",
+        objective:
+          "Initialize the Web/H5 game workspace foundation in parallel with cross-domain asset generation.",
+        workspaceKind: "game",
+        capability: "game.web_h5.scaffold",
+        nodeTypeId: "node.game.web_h5_scaffold",
+        parameters: { viewportProfile: "dual_mobile_pc", dimension: "3d" },
+        dependsOn: [],
+        outputSpec: { kind: "web_h5_manifest", description: "Initialized game foundation." },
+        checks: [{ checkerId: "game.web_h5.workspace_lint", required: true }],
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-web-h5", "game-cross-domain-asset-pipeline"],
+        },
+      },
+      {
+        id: "stage2-import-cross-domain-assets",
+        title: "Converge Verified 3D GLB & 2D Art Into Game Workspace",
+        objective:
+          "Verify SHA-256 digests and import the upstream 3D GLB and 2D PNG into assets/models and assets/textures.",
+        workspaceKind: "game",
+        capability: "game.web_h5.import_asset",
+        nodeTypeId: "node.game.import_assets",
+        dependsOn: ["stage1-hero-3d-glb", "stage1-hero-2d-texture", "stage1-game-scaffold"],
+        inputArtifacts: [
+          { artifactId: "stage1-hero-3d-glb", alias: "hero_model", required: true },
+          { artifactId: "stage1-hero-2d-texture", alias: "hero_texture", required: true },
+        ],
+        outputSpec: {
+          kind: "web_h5_manifest",
+          description: "Game workspace with registered cross-domain assets.",
+        },
+        checks: [{ checkerId: "game.web_h5.workspace_lint", required: true }],
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-web-h5", "game-cross-domain-asset-pipeline"],
+        },
+      },
+      {
+        id: "stage3-playtest-and-capture",
+        title: "Run Automated Playtest, Motion Strip & Dual-Viewport Capture",
+        objective:
+          "Verify SOCD controls, physics/curvature invariants, zero console errors, and produce telemetry + motion-strip.png.",
+        workspaceKind: "game",
+        capability: "game.web_h5.playtest_verify",
+        nodeTypeId: "node.game.playtest_verify",
+        dependsOn: ["stage2-import-cross-domain-assets"],
+        outputSpec: {
+          kind: "web_h5_playtest_report",
+          description: "Playtest telemetry and visual captures.",
+        },
+        executorPolicy: {
+          mode: "adapter",
+          skills: ["game-web-h5", "game-playtest-and-telemetry"],
+        },
+      },
+      {
+        id: "stage4-visual-review-and-export",
+        title: "Export Verified Cross-Domain Game Deliverable",
+        objective:
+          "Package offline-clean Web/H5 build and verify SHA-256 integrity after playtest closure.",
+        workspaceKind: "game",
+        capability: "game.web_h5.export_bundle",
+        nodeTypeId: "node.game.web_h5_export",
+        dependsOn: ["stage3-playtest-and-capture"],
+        outputSpec: {
+          kind: "web_h5_bundle",
+          description: "Verified offline game bundle with cross-domain asset provenance.",
+        },
+        executorPolicy: { mode: "adapter", skills: ["game-web-h5"] },
+      },
+    ],
+  }),
 ];
 
 export function seedBuiltInPlanTemplates(store: PlatformStore): void {

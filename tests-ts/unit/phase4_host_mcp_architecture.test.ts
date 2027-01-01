@@ -76,7 +76,7 @@ describe("Standalone domain, gateway, control, and worker MCP architecture", () 
       },
       {
         name: "game",
-        expectedCount: 10,
+        expectedCount: 11,
         create: () => createGameMcpServer({ dataRoot, repoRoot }),
       },
     ];

@@ -284,7 +284,36 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
     name: "Godot 4.x Game Engine Binary Adapter",
     bindingKind: "binary",
     defaultCommand: "godot",
-    canonicalTags: [RESOURCE_CATEGORY_TAGS.game_tool, "capability:godot4", "transport:binary"],
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.game_tool,
+      "capability:game_engine",
+      "capability:godot4",
+      "transport:binary",
+    ],
+  }),
+  makeToolAdapter({
+    adapterId: "web_h5_game_runtime",
+    driverId: "web-h5-runtime",
+    name: "Web/H5 (Three.js & Canvas 2D) Game Runtime Adapter",
+    bindingKind: "npm_package",
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.game_tool,
+      "capability:game_engine",
+      "capability:web_h5",
+      "transport:npm_package",
+    ],
+    customProbe(entry) {
+      const browser = findBrowserExecutable();
+      return {
+        toolId: entry.id,
+        available: true,
+        status: "ready",
+        resolvedPath: browser,
+        detail: browser
+          ? `Web/H5 runtime ready (esbuild bundled; Chromium at ${browser}).`
+          : "Web/H5 static/esbuild runtime ready (Chromium not detected for live WebGL capture).",
+      };
+    },
   }),
   makeToolAdapter({
     adapterId: "godot_export_templates_pack",
@@ -310,5 +339,18 @@ export const CORE_RESOURCE_ADAPTERS: readonly ResourceAdapterPlugin[] = [
           : "No Godot export templates found.",
       };
     },
+  }),
+  makeToolAdapter({
+    adapterId: "wet_pixels_cli",
+    driverId: "wet-pixels",
+    name: "Wet Pixels 2D Sprite Compiler & Godot 4.8 2.5D Stage Adapter",
+    bindingKind: "binary",
+    defaultCommand: "wet-pixels",
+    canonicalTags: [
+      RESOURCE_CATEGORY_TAGS.game_tool,
+      "capability:pixel_sprite_pipeline",
+      "capability:godot_25d_pixel_stage",
+      "transport:binary",
+    ],
   }),
 ];

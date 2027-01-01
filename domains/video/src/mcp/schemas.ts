@@ -667,6 +667,8 @@ export function registerMediaTools(register: MediaToolRegistrar): void {
       expectedFps: z.number().optional(),
       requireAudio: z.boolean().optional(),
       strictFirstFrameAnchor: z.boolean().optional(),
+      cameraMove: z.string().optional(),
+      motionAwareAnchorCheck: z.boolean().optional(),
       sourceWorkRef: z.string().optional(),
       workflowId: z.string().optional(),
       referenceUrls: z.unknown().optional(),

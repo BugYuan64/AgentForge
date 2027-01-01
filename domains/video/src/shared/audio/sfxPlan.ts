@@ -14,6 +14,11 @@ const TRANSITION_SFX: Partial<Record<TransitionType, typeof FAST_WHOOSH>> = {
   curtain: DEEP_WHOOSH,
   iris: DEEP_WHOOSH,
   steam_cloud: { presetId: "swoosh-reverse", volume: 0.42, durationSec: 0.68 },
+  portal_push: DEEP_WHOOSH,
+  lens_dive: DEEP_WHOOSH,
+  tiny_planet: DEEP_WHOOSH,
+  radial_rush: FAST_WHOOSH,
+  reverse_ink_mask: { presetId: "swoosh-reverse", volume: 0.42, durationSec: 0.68 },
   wipe_ink: { presetId: "paper-749880", volume: 0.5, durationSec: 0.68 },
   flash_cut: { presetId: "camera-shutter", volume: 0.42, durationSec: 0.14 },
 };

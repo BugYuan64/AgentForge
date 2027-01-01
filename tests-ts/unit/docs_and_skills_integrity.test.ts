@@ -28,15 +28,15 @@ const files = skillRoots.flatMap(walkFiles);
 const skillFiles = files.filter((file) => path.basename(file) === "SKILL.md");
 const diskSkillIds = skillFiles.map((file) => path.basename(path.dirname(file)));
 
-it("indexes exactly the 86 skills on disk, with unique directory IDs", () => {
+it("indexes exactly the 91 skills on disk, with unique directory IDs", () => {
   const registry = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "resources/registry/agentforge.resources.json"), "utf8"),
   ) as { skills: { entries: { id: string }[] } };
   const indexedIds = registry.skills.entries.map(({ id }) => id);
 
-  expect(diskSkillIds).toHaveLength(86);
-  expect(new Set(diskSkillIds).size).toBe(86);
-  expect(indexedIds).toHaveLength(86);
+  expect(diskSkillIds).toHaveLength(91);
+  expect(new Set(diskSkillIds).size).toBe(91);
+  expect(indexedIds).toHaveLength(91);
   expect([...indexedIds].sort()).toEqual([...diskSkillIds].sort());
 });
 
@@ -94,7 +94,7 @@ it("has no retired top-level tool names in skill Markdown", () => {
 
 it("resolves every registered Layer-2A worker skill reference to a directory on disk", () => {
   const drivers = defaultToolDriverRegistry.list();
-  expect(drivers).toHaveLength(17);
+  expect(drivers).toHaveLength(19);
   const existing = new Set(diskSkillIds);
   const references = drivers.flatMap(({ id, workerSkillRefs = [] }) =>
     workerSkillRefs.map(({ skillId }) => ({ driverId: id, skillId })),
@@ -104,11 +104,11 @@ it("resolves every registered Layer-2A worker skill reference to a directory on 
   expect(references.filter(({ skillId }) => !existing.has(skillId))).toEqual([]);
 });
 
-it("declares on-demand style metadata and provides references for all 35 style skills", () => {
+it("declares on-demand style metadata and provides references for all 36 style skills", () => {
   const styles = domainSkillRoots.flatMap((root) =>
     walkFiles(path.join(root, "styles")).filter((file) => path.basename(file) === "SKILL.md"),
   );
-  expect(styles).toHaveLength(35);
+  expect(styles).toHaveLength(36);
 
   for (const file of styles) {
     const skillPath = path.relative(repoRoot, file);

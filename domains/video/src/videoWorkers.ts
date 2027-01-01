@@ -86,7 +86,7 @@ function checkUserArtworkImgPolicy(
 }
 
 const PROCEDURAL_CRAFT_PATTERN =
-  /from\s+["']\.\/_shared\/|<canvas\b|getContext\(\s*["']2d["']\s*\)|getContext\(\s*["']webgl|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D|CinematicFramingMask|DiegeticStoryHud|createProceduralTexturePattern|drawParticleGlyphs|drawProceduralTransitionMask)\b|<svg\b/i;
+  /from\s+["']\.\/_shared\/|<canvas\b|getContext\(\s*["']2d["']\s*\)|getContext\(\s*["']webgl|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D|TrackingCameraRig|DepthParallaxStage|DropletOrPortalLens|CinematicFramingMask|DiegeticStoryHud|createProceduralTexturePattern|drawParticleGlyphs|drawProceduralTransitionMask)\b|<svg\b/i;
 
 export type VideoWorkerInstanceId =
   | "video_world_architect"

@@ -34,6 +34,7 @@ export interface RuntimeAssetPackRef {
   rootPath: string;
   categories: string[];
   priority: number;
+  tags?: string[];
   licenseNote?: string;
   notes: string;
 }
@@ -191,7 +192,11 @@ export class PlatformConfigContext {
   setActiveAssetPacks(repoRoot: string, packs: readonly RuntimeAssetPackRef[]): void {
     this.activeAssetPacks = {
       repoRoot: path.resolve(repoRoot),
-      packs: packs.map((pack) => ({ ...pack, categories: [...pack.categories] })),
+      packs: packs.map((pack) => ({
+        ...pack,
+        categories: [...pack.categories],
+        ...(pack.tags ? { tags: [...pack.tags] } : {}),
+      })),
     };
   }
 

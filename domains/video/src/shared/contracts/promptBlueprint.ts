@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  CameraDirectionSchema,
   GenreGrammarSchema,
   ProjectBibleSchema,
   PromptRefRoleSchema,
@@ -144,6 +145,7 @@ export const CinematicShotSegmentSchema = z.object({
   timeRange: z.string().min(1).max(40),
   title: z.string().min(1).max(80).optional(),
   cameraRule: z.string().min(1).max(600),
+  cameraDirection: CameraDirectionSchema.optional(),
   actionAndImpact: z.string().min(1).max(1000),
   impactMacro: ImpactMacroIdSchema.optional(),
   environmentFeedback: z.string().max(600).optional(),

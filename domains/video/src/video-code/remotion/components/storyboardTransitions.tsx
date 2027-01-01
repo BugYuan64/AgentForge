@@ -5,10 +5,12 @@ import type {
 import { fade } from "@remotion/transitions/fade";
 import { slide } from "@remotion/transitions/slide";
 import type React from "react";
+import { type CSSProperties, type FC, type PropsWithChildren, type ReactNode, useId } from "react";
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import type { Shot, TransitionType } from "../../../shared/contracts/index.js";
 import {
   AtmosphericParticles,
+  DropletOrPortalLens,
   ProceduralBorderFrame,
   TextureOverlay,
   VolumetricLightBloom,
@@ -22,16 +24,71 @@ const easeOut = {
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
-const ZoomTransitionComponent: React.FC<
-  TransitionPresentationComponentProps<Record<string, never>>
-> = ({ children, presentationDirection, presentationProgress }) => {
+const unitProgress = (progress: number) => Math.max(0, Math.min(1, progress));
+
+// Fade in and out with the transition velocity, with no filter work at settled frames.
+function velocityEnvelope(progress: number): number {
+  if (progress <= 0.02 || progress >= 0.98) return 0;
+  return Math.sin((Math.PI * (progress - 0.02)) / 0.96) ** 2;
+}
+
+const TransitionMotionLayer: FC<
+  PropsWithChildren<{
+    blurX?: number;
+    blurY?: number;
+    halo?: number;
+    style?: CSSProperties;
+  }>
+> = ({ blurX = 0, blurY = 0, halo = 0, style, children }) => {
+  const id = useId();
+  const hasBlur = blurX > 0 || blurY > 0;
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      <AbsoluteFill style={{ ...style, filter: hasBlur ? `url(#${id})` : style?.filter }}>
+        {children}
+      </AbsoluteFill>
+      {hasBlur && (
+        <svg aria-hidden width={0} height={0} style={{ position: "absolute" }}>
+          <defs>
+            <filter
+              id={id}
+              x="-20%"
+              y="-20%"
+              width="140%"
+              height="140%"
+              colorInterpolationFilters="sRGB"
+            >
+              <feGaussianBlur stdDeviation={`${blurX} ${blurY}`} edgeMode="duplicate" />
+            </filter>
+          </defs>
+        </svg>
+      )}
+      {halo > 0 && (
+        <AbsoluteFill
+          style={{
+            opacity: halo,
+            pointerEvents: "none",
+            background: "radial-gradient(circle, transparent 40%, rgba(8, 9, 13, 0.55) 100%)",
+          }}
+        />
+      )}
+    </AbsoluteFill>
+  );
+};
+
+const ZoomTransitionComponent: FC<TransitionPresentationComponentProps<Record<string, never>>> = ({
+  children,
+  presentationDirection,
+  presentationProgress,
+}) => {
   const isEntering = presentationDirection === "entering";
   const opacity = isEntering ? presentationProgress : 1 - presentationProgress;
   const scale = isEntering
     ? interpolate(presentationProgress, [0, 1], [0.94, 1], clamp)
     : interpolate(presentationProgress, [0, 1], [1, 1.06], clamp);
   return (
-    <AbsoluteFill
+    <TransitionMotionLayer
+      halo={0.22 * velocityEnvelope(presentationProgress)}
       style={{
         opacity,
         transform: `scale(${scale})`,
@@ -39,7 +96,7 @@ const ZoomTransitionComponent: React.FC<
       }}
     >
       {children}
-    </AbsoluteFill>
+    </TransitionMotionLayer>
   );
 };
 
@@ -50,7 +107,7 @@ function zoomPresentation(): TransitionPresentation<Record<string, never>> {
   };
 }
 
-const WhipPanTransitionComponent: React.FC<
+const WhipPanTransitionComponent: FC<
   TransitionPresentationComponentProps<Record<string, never>>
 > = ({ children, presentationDirection, presentationProgress }) => {
   const isEntering = presentationDirection === "entering";
@@ -61,14 +118,16 @@ const WhipPanTransitionComponent: React.FC<
   const translate = isEntering ? (progress - 1) * 100 : progress * 100;
   const stretch = 1 + 0.08 * Math.sin(Math.PI * presentationProgress);
   return (
-    <AbsoluteFill
+    <TransitionMotionLayer
+      blurX={5 * velocityEnvelope(presentationProgress)}
+      blurY={0.35 * velocityEnvelope(presentationProgress)}
       style={{
         transform: `translateX(${translate}%) scaleX(${stretch})`,
         transformOrigin: isEntering ? "left center" : "right center",
       }}
     >
       {children}
-    </AbsoluteFill>
+    </TransitionMotionLayer>
   );
 };
 
@@ -407,6 +466,307 @@ function steamCloudPresentation(): TransitionPresentation<Record<string, never>>
   return { component: SteamCloudTransitionComponent, props: {} };
 }
 
+type SpatialTransition = Extract<
+  TransitionType,
+  "portal_push" | "lens_dive" | "tiny_planet" | "radial_rush" | "reverse_ink_mask"
+>;
+
+function smoothProgress(progress: number): number {
+  const p = unitProgress(progress);
+  return p * p * (3 - 2 * p);
+}
+
+export function computeSpatialTransitionMetrics(transition: TransitionType, progress: number) {
+  const p = unitProgress(progress);
+  const eased = smoothProgress(p);
+  const pulse = velocityEnvelope(p);
+  const metrics = {
+    progress: p,
+    reveal: eased,
+    radiusPct: 0,
+    outgoingScale: 1,
+    incomingScale: 1,
+    rotationDeg: 0,
+    blurPx: 0,
+    warpPx: 0,
+    displacement: 0,
+    stretch: 1,
+    halo: 0,
+  };
+
+  switch (transition) {
+    case "portal_push":
+      return {
+        ...metrics,
+        radiusPct: (110 * Math.expm1(1.65 * eased)) / Math.expm1(1.65),
+        outgoingScale: 1.75 ** eased,
+        incomingScale: 1.3 ** (1 - eased),
+        blurPx: 9 * pulse,
+        halo: 0.44 * pulse,
+      };
+    case "lens_dive":
+      return {
+        ...metrics,
+        radiusPct: 175 * eased,
+        outgoingScale: 1 + 0.12 * eased,
+        incomingScale: 1 + 0.25 * pulse,
+        halo: pulse,
+      };
+    case "tiny_planet":
+      return {
+        ...metrics,
+        outgoingScale: 1 + 0.45 * pulse,
+        incomingScale: 1 + 0.6 * pulse,
+        rotationDeg: 26 * pulse,
+        warpPx: 64 * pulse,
+        halo: 0.75 * pulse,
+      };
+    case "radial_rush":
+      return {
+        ...metrics,
+        reveal: smoothProgress((p - 0.32) / 0.36),
+        outgoingScale: 1 + 0.1 * pulse,
+        incomingScale: 1 + 0.1 * pulse,
+        blurPx: 22 * pulse,
+        stretch: 1 + 0.14 * pulse,
+        halo: 0.24 * pulse,
+      };
+    case "reverse_ink_mask":
+      return { ...metrics, radiusPct: 108 * (1 - eased), displacement: 0.14 * pulse };
+    default:
+      return metrics;
+  }
+}
+
+// The displacement map stores a radial squeeze and a tangential offset in its red and green channels.
+function createPolarDisplacementMap(): string {
+  const size = 24;
+  const pixels: string[] = [];
+  for (let row = 0; row < size; row++) {
+    for (let column = 0; column < size; column++) {
+      const x = (2 * (column + 0.5)) / size - 1;
+      const y = (2 * (row + 0.5)) / size - 1;
+      const radius = Math.hypot(x, y);
+      const twist = Math.max(0, 1 - radius / 1.4);
+      const squeeze = 0.75 * Math.sin(Math.PI * Math.min(1, radius));
+      const red = Math.round(128 + 127 * (squeeze * x - 1.4 * twist * y));
+      const green = Math.round(128 + 127 * (squeeze * y + 1.4 * twist * x));
+      pixels.push(
+        `<rect x="${column}" y="${row}" width="1" height="1" fill="rgb(${red},${green},128)"/>`,
+      );
+    }
+  }
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" preserveAspectRatio="none" shape-rendering="crispEdges">${pixels.join("")}</svg>`)}`;
+}
+
+const polarDisplacementMap = createPolarDisplacementMap();
+
+const SpatialTransitionLayer: FC<
+  PropsWithChildren<{
+    transition: SpatialTransition;
+    direction: "entering" | "exiting";
+    progress: number;
+    standalone?: boolean;
+  }>
+> = ({ transition, direction, progress, standalone = false, children }) => {
+  const id = useId();
+  const { width, height } = useVideoConfig();
+  const entering = direction === "entering";
+  const m = computeSpatialTransitionMetrics(transition, progress);
+  const active = m.progress > 0 && m.progress < 1;
+  const style: CSSProperties = {};
+  let blurX = 0;
+  let blurY = 0;
+  let halo = 0;
+  let extra: ReactNode;
+
+  switch (transition) {
+    case "portal_push": {
+      const clip = entering || standalone;
+      const aperture = entering ? m.radiusPct : 110 - m.radiusPct;
+      style.opacity = clip && aperture <= 0 ? 0 : 1;
+      if (clip && aperture < 100) style.clipPath = `circle(${aperture}% at 50% 50%)`;
+      style.transform = `scale(${entering ? m.incomingScale : m.outgoingScale})`;
+      // A circular window in the overlay preserves a sharp center during the push.
+      if (m.halo > 0 && (entering || standalone)) {
+        extra = (
+          <AbsoluteFill
+            style={{
+              opacity: m.halo,
+              pointerEvents: "none",
+              maskImage: `radial-gradient(circle, transparent ${aperture}%, black ${aperture + 8}%)`,
+              backdropFilter: `blur(${m.blurPx}px)`,
+              background: "radial-gradient(circle, transparent 35%, rgba(9, 12, 18, 0.6) 100%)",
+            }}
+          />
+        );
+      }
+      break;
+    }
+    case "lens_dive": {
+      const clear = !entering && !standalone;
+      const aperture = clear ? 175 : entering ? m.radiusPct : 175 - m.radiusPct;
+      return (
+        <DropletOrPortalLens
+          shape="droplet"
+          minRadiusPct={0}
+          maxRadiusPct={175}
+          radiusPct={aperture}
+          progress={1}
+          refractionStrength={clear ? 0 : m.halo * 1.2}
+          zoomFactor={clear ? m.outgoingScale : m.incomingScale}
+          style={{ opacity: aperture <= 0 ? 0 : 1 }}
+        >
+          {children}
+        </DropletOrPortalLens>
+      );
+    }
+    case "tiny_planet": {
+      const rotation = (entering ? -1 : 1) * m.rotationDeg;
+      const radians = (m.rotationDeg * Math.PI) / 180;
+      const cover =
+        Math.cos(radians) + Math.max(width / height, height / width) * Math.sin(radians);
+      const warp = m.warpPx * (Math.min(width, height) / 1080);
+      const scale =
+        (entering ? m.incomingScale : m.outgoingScale) *
+        (cover + (2 * warp) / Math.min(width, height));
+      style.transform = `scale(${scale}) rotate(${rotation}deg)`;
+      style.opacity = entering ? m.reveal : standalone ? 1 - m.reveal : 1;
+      halo = entering || standalone ? m.halo : 0;
+      if (warp > 0) {
+        style.filter = `url(#${id})`;
+        extra = (
+          <svg aria-hidden width={0} height={0} style={{ position: "absolute" }}>
+            <defs>
+              <filter
+                id={id}
+                x="0%"
+                y="0%"
+                width="100%"
+                height="100%"
+                colorInterpolationFilters="sRGB"
+              >
+                <feImage
+                  href={polarDisplacementMap}
+                  x="0%"
+                  y="0%"
+                  width="100%"
+                  height="100%"
+                  preserveAspectRatio="none"
+                />
+                <feGaussianBlur
+                  stdDeviation={Math.min(width, height) / 100}
+                  edgeMode="duplicate"
+                  result="polar-field"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="polar-field"
+                  scale={warp}
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                />
+              </filter>
+            </defs>
+          </svg>
+        );
+      }
+      break;
+    }
+    case "radial_rush":
+      style.transform = `scale(${entering ? m.incomingScale : m.outgoingScale}) scaleX(${m.stretch})`;
+      style.opacity = entering ? m.reveal : standalone ? 1 - m.reveal : 1;
+      blurX = m.blurPx;
+      blurY = 0.45 * m.blurPx;
+      halo = entering || standalone ? m.halo : 0;
+      break;
+    case "reverse_ink_mask": {
+      if (!entering && !standalone) break;
+      if (!active) {
+        style.opacity = entering ? m.progress : 1 - m.progress;
+        break;
+      }
+      const radius = (Math.hypot(width, height) * m.radiusPct) / 200;
+      style.maskImage = `url(#${id}-ink-mask)`;
+      extra = (
+        <svg aria-hidden width={0} height={0} style={{ position: "absolute" }}>
+          <defs>
+            <filter
+              id={id}
+              x="0"
+              y="0"
+              width={width}
+              height={height}
+              filterUnits="userSpaceOnUse"
+              colorInterpolationFilters="sRGB"
+            >
+              <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.012"
+                numOctaves={3}
+                seed={19}
+                result="ink-grain"
+              />
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="ink-grain"
+                scale={m.displacement * Math.min(width, height)}
+                xChannelSelector="R"
+                yChannelSelector="G"
+              />
+            </filter>
+            <mask
+              id={`${id}-ink-mask`}
+              maskUnits="userSpaceOnUse"
+              x="0"
+              y="0"
+              width={width}
+              height={height}
+              style={{ maskType: "luminance" }}
+            >
+              {entering && <rect width={width} height={height} fill="white" />}
+              <circle
+                cx={width / 2}
+                cy={height / 2}
+                r={radius}
+                fill={entering ? "black" : "white"}
+                filter={`url(#${id})`}
+              />
+            </mask>
+          </defs>
+        </svg>
+      );
+      break;
+    }
+  }
+
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      <TransitionMotionLayer style={style} blurX={blurX} blurY={blurY} halo={halo}>
+        {children}
+      </TransitionMotionLayer>
+      {extra}
+    </AbsoluteFill>
+  );
+};
+
+function spatialPresentation(
+  transition: SpatialTransition,
+): TransitionPresentation<Record<string, never>> {
+  return {
+    component: ({ children, presentationDirection, presentationProgress }) => (
+      <SpatialTransitionLayer
+        transition={transition}
+        direction={presentationDirection}
+        progress={presentationProgress}
+      >
+        {children}
+      </SpatialTransitionLayer>
+    ),
+    props: {},
+  };
+}
+
 export function getTransitionPresentation(
   transition: TransitionType,
 ): TransitionPresentation<Record<string, never>> {
@@ -435,6 +795,12 @@ export function getTransitionPresentation(
       return irisPresentation();
     case "steam_cloud":
       return steamCloudPresentation();
+    case "portal_push":
+    case "lens_dive":
+    case "tiny_planet":
+    case "radial_rush":
+    case "reverse_ink_mask":
+      return spatialPresentation(transition);
     default:
       return fade() as unknown as TransitionPresentation<Record<string, never>>;
   }
@@ -455,6 +821,9 @@ export const ShotTransition: React.FC<
   }
   const lastFrame = duration - 1;
   const edge = Math.max(1, Math.min(fps * 0.23, lastFrame / 4));
+  const linearEnter = skipEnterEdge ? 1 : interpolate(frame, [0, edge], [0, 1], clamp);
+  const linearExit = skipExitEdge ? 1 : interpolate(lastFrame - frame, [0, edge], [0, 1], clamp);
+  const edgeVelocity = velocityEnvelope(Math.min(linearEnter, linearExit));
   const enter = skipEnterEdge ? 1 : interpolate(frame, [0, edge], [0, 1], easeOut);
   const exit = skipExitEdge ? 1 : interpolate(lastFrame - frame, [0, edge], [0, 1], easeOut);
   const visibility = Math.min(enter, exit);
@@ -469,9 +838,14 @@ export const ShotTransition: React.FC<
       style.opacity = 0.55 + 0.45 * visibility;
       break;
     case "zoom":
-      style.scale = 1 + (enter - exit) * 0.055;
-      style.opacity = 0.55 + 0.45 * visibility;
-      break;
+      return (
+        <TransitionMotionLayer
+          halo={0.22 * edgeVelocity}
+          style={{ scale: 1 + (enter - exit) * 0.055, opacity: 0.55 + 0.45 * visibility }}
+        >
+          {children}
+        </TransitionMotionLayer>
+      );
     case "whip_pan": {
       const rawEnter = skipEnterEdge
         ? 1
@@ -489,7 +863,11 @@ export const ShotTransition: React.FC<
         style.transform = `translateX(${offset}%) scaleX(${stretch})`;
         style.transformOrigin = "center";
       }
-      break;
+      return (
+        <TransitionMotionLayer blurX={5 * edgeVelocity} blurY={0.35 * edgeVelocity} style={style}>
+          {children}
+        </TransitionMotionLayer>
+      );
     }
     case "flash_cut": {
       const enterFlash = !skipEnterEdge
@@ -582,6 +960,23 @@ export const ShotTransition: React.FC<
         );
       }
       break;
+    }
+    case "portal_push":
+    case "lens_dive":
+    case "tiny_planet":
+    case "radial_rush":
+    case "reverse_ink_mask": {
+      const exiting = linearExit < 1 && linearEnter >= 1;
+      return (
+        <SpatialTransitionLayer
+          transition={transition}
+          direction={exiting ? "exiting" : "entering"}
+          progress={exiting ? 1 - linearExit : linearEnter}
+          standalone
+        >
+          {children}
+        </SpatialTransitionLayer>
+      );
     }
   }
   return (

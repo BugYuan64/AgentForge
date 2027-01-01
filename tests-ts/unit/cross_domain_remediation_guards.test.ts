@@ -452,7 +452,7 @@ describe("Cross-domain remediation guards (P0/P1/P2)", () => {
     ).rejects.toThrow(/Cannot override failed persisted modeling QC/);
   });
 
-  it("game MCP exposes godot_author(action='author_batch') wired to GameWorkerRoleSlot gate", async () => {
+  it("game MCP exposes game_author(action='author_batch') wired to GameWorkerRoleSlot gate", async () => {
     const repoRoot = process.cwd();
     const dataRoot = makeTempDir("af-game-author-data-");
     const cfgDir = makeTempDir("af-game-author-cfg-");
@@ -480,14 +480,14 @@ describe("Cross-domain remediation guards (P0/P1/P2)", () => {
     await Promise.all([srv.server.connect(st), client.connect(ct)]);
     try {
       const scaffold = await client.callTool({
-        name: "godot_scaffold",
-        arguments: { projectId: "gp-batch", projectDir, title: "Batch Game" },
+        name: "game_scaffold",
+        arguments: { projectId: "gp-batch", engineId: "godot4", projectDir, title: "Batch Game" },
       });
       expect(scaffold.isError).not.toBe(true);
 
       // Default config has roles.workers.enabled = false, so author_batch fails cleanly with workers-disabled gate
       const res = await client.callTool({
-        name: "godot_author",
+        name: "game_author",
         arguments: {
           action: "author_batch",
           projectId: "gp-batch",

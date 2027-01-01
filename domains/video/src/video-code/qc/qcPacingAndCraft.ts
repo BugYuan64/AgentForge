@@ -1,10 +1,25 @@
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { type ClipTemporalMetrics, computeTemporalFlicker } from "../../shared/clipVerify.js";
 import { computeShotTimeline, type Shot, type Storyboard } from "../../shared/contracts/index.js";
 import { resolveContainedPath } from "../../shared/paths.js";
+import { resolveRevealMask } from "../remotion/primitives/LayeredRevealStage.js";
 
-const dynamicCameraMoves = new Set(["orbit", "crane", "whip_pan", "crash_zoom", "handheld"]);
+const dynamicCameraMoves = new Set([
+  "orbit",
+  "crane",
+  "whip_pan",
+  "crash_zoom",
+  "handheld",
+  "follow_track",
+  "dive_drop",
+  "fly_through",
+  "arc_reveal",
+  "orbital_planet",
+  "pull_back_reveal",
+]);
+const staticCameraMoves = new Set(["static", "still_breathe", "slow_push"]);
 const explicitComplexMotionCue = /3d|\b(?:physics|cloth|fluid)\b|物理|布料|流体/i;
 const complexMotionCue =
   /\b(?:blender|flight|flythrough|particle|bezier|spline|trajectory)\b|飞行|粒子|轨迹|曲线/i;
@@ -78,6 +93,8 @@ export interface CodeAnimationVitalityReport {
   totalShots: number;
   proceduralAnimatedShots: number;
   plateSlideshowShots: number;
+  editorialRevealShots?: number;
+  editorialRevealShotIds?: string[];
   slideshowRatio: number;
   flaggedShotIds: string[];
   passed: boolean;
@@ -88,6 +105,9 @@ const LEGACY_SLIDESHOW_PATTERN =
   /\b(?:PlateMotionStage|CodeMvPlateStage|LayeredParallaxScene|ParallaxStage)\b/;
 const IMG_TAG_PATTERN = /<Img\b/;
 const REMOTE_IMG_SRC_PATTERN = /<Img\b[^>]*src\s*=\s*(?:\{\s*)?["']https?:\/\//i;
+const EDITORIAL_REVEAL_PATTERN = /\bLayeredRevealStage\b/;
+
+type VitalityAsset = { id: string; kind: string; origin?: string };
 
 function extractShotReferencedAssetIds(code: string): string[] {
   const ids = new Set<string>();
@@ -106,7 +126,7 @@ function extractShotReferencedAssetIds(code: string): string[] {
 function isAllowedUserArtworkImgShot(
   source: string,
   policy: Storyboard["userArtworkMotionPolicy"],
-  assets: readonly { id: string; kind: string; origin?: string }[] | undefined,
+  assets: readonly VitalityAsset[] | undefined,
 ): boolean {
   if (policy !== "user_supplied_only") return false;
   if (LEGACY_SLIDESHOW_PATTERN.test(source) || REMOTE_IMG_SRC_PATTERN.test(source)) return false;
@@ -120,11 +140,87 @@ function isAllowedUserArtworkImgShot(
   }
   return /\b(?:interpolate|spring|useSpringMotion)\b/.test(source) || hasProceduralCraft(source);
 }
+
+function hasLocalEditorialRevealElement(source: string): boolean {
+  const file = ts.createSourceFile(
+    "shot.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TSX,
+  );
+  let hasReveal = false;
+  let hasRemoteSource = false;
+  function visit(node: ts.Node) {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const name = ts.isPropertyAccessExpression(node.tagName) ? node.tagName.name : node.tagName;
+      if (ts.isIdentifier(name) && name.text === "LayeredRevealStage") {
+        hasReveal = true;
+        for (const prop of node.attributes.properties) {
+          if (!ts.isJsxAttribute(prop) || prop.name.getText(file) !== "src") continue;
+          const src =
+            prop.initializer && ts.isJsxExpression(prop.initializer)
+              ? prop.initializer.expression
+              : prop.initializer;
+          if (src && (ts.isStringLiteralLike(src) || ts.isTemplateExpression(src))) {
+            const text = ts.isTemplateExpression(src) ? src.head.text : src.text;
+            hasRemoteSource ||= /^(?:https?:)?\/\//i.test(text.trim());
+          }
+        }
+      }
+    }
+    if (!hasRemoteSource) ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return hasReveal && !hasRemoteSource;
+}
+
+function isAllowedEditorialRevealShot(
+  shot: Shot,
+  source: string,
+  assets?: readonly VitalityAsset[],
+): boolean {
+  const layers = shot.revealChoreography?.layers;
+  if (
+    !layers ||
+    layers.length < 3 ||
+    !EDITORIAL_REVEAL_PATTERN.test(source) ||
+    LEGACY_SLIDESHOW_PATTERN.test(source) ||
+    REMOTE_IMG_SRC_PATTERN.test(source)
+  ) {
+    return false;
+  }
+
+  const ids = new Set(layers.map(({ id }) => id.trim()).filter(Boolean));
+  const orders = new Set(layers.map(({ order }) => order));
+  const startTimes = new Set(layers.map(({ tOnSec }) => Math.round(tOnSec * 50)));
+  if (ids.size < 3 || startTimes.size < 2 || (orders.size < 3 && startTimes.size < 3)) {
+    return false;
+  }
+
+  const assetIds = assets && new Set(assets.map(({ id }) => id));
+  const maskCounts = new Map<string, number>();
+  for (const layer of layers) {
+    const mask = resolveRevealMask(
+      layer,
+      (id) => (!assetIds || assetIds.has(id) ? id : undefined),
+      0.92,
+    );
+    if (!mask) continue;
+    const count = (maskCounts.get(mask.signature) ?? 0) + 1;
+    if (count >= 3) return false;
+    maskCounts.set(mask.signature, count);
+  }
+  return maskCounts.size >= 3 && hasLocalEditorialRevealElement(source);
+}
+
 const PROCEDURAL_SIGNAL_PATTERN =
   /\b(?:useShotPhases|BeatChoreographyStage|GenerativeWorldShader|ProceduralCanvasStage|MorphingVectorStage|Procedural3DStage|EditorialKineticStage|WebGLShaderLayer|ThreeCanvas|SvgPathDraw|KineticLyricStage|KineticText|OrbitDiagram|MetricCompareBar|TimelineTrack|RuleMatrixCard|useAudioEnergy)\b|<canvas\b/;
 const SHARED_SHOT_IMPORT_PATTERN = /\b(?:from\s*|import\s*(?:\(\s*)?)["']\.\/_shared\//;
 const PROCEDURAL_CRAFT_PATTERN =
-  /<canvas\b|\bgetContext\s*\(\s*["']2d["']|\bwebgl2?\b|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D)\b/;
+  /<canvas\b|\bgetContext\s*\(\s*["']2d["']|\bwebgl2?\b|\bTHREE\.|\b(?:GenerativeWorldShader|ProceduralCanvasStage|LayeredDepthCanvas|MorphingVectorStage|MorphPath2D|Procedural3DStage|EditorialKineticStage|ProceduralCamera2D|TrackingCameraRig|DepthParallaxStage|DropletOrPortalLens)\b/;
+const DEPTH_OR_TRACKING_RIG_PATTERN =
+  /\b(?:TrackingCameraRig|DepthParallaxStage|DepthLayer|DropletOrPortalLens|CameraKeyframeRig|LayeredDepthCanvas|Procedural3DStage|ThreeCanvas|WebGLShaderLayer|GenerativeWorldShader)\b|\bTHREE\.|<ProceduralCamera2D\b[^>]*\s(?:perspectivePx|zoomCurve|tiltXDeg|tiltYDeg)\s*=/;
 
 function readCustomShotSource(projectDir: string, shotId: string, customFile?: string) {
   const shotPath = resolveContainedPath(projectDir, customFile ?? `shots/${shotId}.tsx`);
@@ -133,6 +229,141 @@ function readCustomShotSource(projectDir: string, shotId: string, customFile?: s
   } catch {
     return undefined;
   }
+}
+
+function readSharedShotBundle(projectDir: string): string {
+  const sharedDir = resolveContainedPath(projectDir, "shots/_shared");
+  if (!fs.statSync(sharedDir, { throwIfNoEntry: false })?.isDirectory()) return "";
+
+  let sharedBundle = "";
+  for (const entry of fs.readdirSync(sharedDir)) {
+    if (!/\.(?:tsx?|jsx?)$/.test(entry)) continue;
+    try {
+      sharedBundle += `\n${fs.readFileSync(path.join(sharedDir, entry), "utf8")}`;
+    } catch {
+      // Ignore unreadable shared files.
+    }
+  }
+  return sharedBundle;
+}
+
+export interface CameraChoreographyReport {
+  totalShots: number;
+  distinctCameraMoves: string[];
+  dynamicTrackingShots: number;
+  dynamicTrackingRatio: number;
+  parallaxOrRigShots: number;
+  pseudoStaticZoomShotIds: string[];
+  openingHasDynamicCamera: boolean;
+  onlyStaticOrSlowPush: boolean;
+  passed: boolean;
+  summary: string;
+}
+
+function hasShallowPlanarZoom(source: string): boolean {
+  for (const [tag] of source.matchAll(/<CameraRig\b[^>]*>/g)) {
+    const zoomTo = /\bzoomTo\s*=\s*\{\s*(\d+(?:\.\d+)?|\.\d+)\s*\}/.exec(tag)?.[1];
+    const zoomFrom = /\bzoomFrom\s*=\s*\{\s*(\d+(?:\.\d+)?|\.\d+)\s*\}/.exec(tag)?.[1];
+    if (zoomTo === undefined || (zoomFrom === undefined && /\bzoomFrom\s*=/.test(tag))) continue;
+    const start = Number(zoomFrom ?? 1);
+    const end = Number(zoomTo);
+    if (end > start - 0.08 && end < start + 0.08) return true;
+  }
+
+  for (const [, scale] of source.matchAll(/\bscale\(\s*(\d+(?:\.\d+)?)\s*\)/g)) {
+    const end = Number(scale);
+    if (end >= 1 && end <= 1.079) return true;
+  }
+
+  const interpolateZoom =
+    /\binterpolate\s*\([^,]+,\s*\[[^\]]*\]\s*,\s*\[\s*(\d+(?:\.\d+)?|\.\d+)\s*,\s*(\d+(?:\.\d+)?)\s*\]/g;
+  for (const [, from, to] of source.matchAll(interpolateZoom)) {
+    const start = Number(from);
+    const end = Number(to);
+    if (end >= 1 && end <= 1.079 && end > start - 0.08 && end < start + 0.08) return true;
+  }
+
+  return IMG_TAG_PATTERN.test(source) && /\bscale\b|<CameraRig\b/.test(source);
+}
+
+export function evaluateCameraChoreography(
+  projectDir: string,
+  storyboard: Storyboard,
+): CameraChoreographyReport {
+  const timeline = computeShotTimeline(storyboard);
+  const totalShots = timeline.length;
+  const lastShot = timeline.at(-1);
+  const totalFrames = lastShot ? lastShot.startFrame + lastShot.shot.durationInFrames : 0;
+  const openingEndFrame = Math.min(totalFrames, storyboard.fps * 6);
+  const distinctCameraMoves = new Set<string>();
+  const pseudoStaticZoomShotIds: string[] = [];
+  let dynamicTrackingShots = 0;
+  let parallaxOrRigShots = 0;
+  let openingHasDynamicCamera = false;
+  let allStaticOrSlowPush = true;
+  let sharedBundle: string | undefined;
+
+  for (const { shot, startFrame } of timeline) {
+    const direction = shot.cameraDirection;
+    const move = direction?.cameraMove ?? shot.cameraMove;
+    if (move !== undefined) distinctCameraMoves.add(move);
+    const isStaticOrSlowPush = move === undefined || staticCameraMoves.has(move);
+    allStaticOrSlowPush &&= isStaticOrSlowPush;
+    const isDynamicShot =
+      (move !== undefined && dynamicCameraMoves.has(move)) ||
+      direction?.trackingTarget !== undefined ||
+      (direction?.cameraPathKind !== undefined && direction.cameraPathKind !== "linear") ||
+      direction?.motionBlurPolicy === "directional_whip" ||
+      direction?.motionBlurPolicy === "radial_rush" ||
+      direction?.endRevealAnchor !== undefined;
+    if (isDynamicShot) dynamicTrackingShots += 1;
+
+    let hasDepthOrTrackingRig = (direction?.parallaxLayers ?? 0) >= 2;
+    if (shot.kind === "template") {
+      hasDepthOrTrackingRig ||= shot.componentId === "model_3d_showcase";
+    } else if (!hasDepthOrTrackingRig) {
+      const source = readCustomShotSource(projectDir, shot.id, shot.customFile);
+      if (source !== undefined) {
+        const usesShared = SHARED_SHOT_IMPORT_PATTERN.test(source);
+        if (usesShared) sharedBundle ??= readSharedShotBundle(projectDir);
+        const combined = usesShared ? `${source}\n${sharedBundle}` : source;
+        hasDepthOrTrackingRig = DEPTH_OR_TRACKING_RIG_PATTERN.test(combined);
+        if (!hasDepthOrTrackingRig && isStaticOrSlowPush && hasShallowPlanarZoom(source)) {
+          pseudoStaticZoomShotIds.push(shot.id);
+        }
+      }
+    }
+
+    if (hasDepthOrTrackingRig) parallaxOrRigShots += 1;
+    if (startFrame < openingEndFrame && (isDynamicShot || hasDepthOrTrackingRig)) {
+      openingHasDynamicCamera = true;
+    }
+  }
+
+  const dynamicTrackingRatio =
+    totalShots > 0 ? Number((dynamicTrackingShots / totalShots).toFixed(3)) : 0;
+  const onlyStaticOrSlowPush =
+    totalShots >= 3 &&
+    allStaticOrSlowPush &&
+    parallaxOrRigShots === 0 &&
+    dynamicTrackingShots === 0;
+  const pseudoRatio = pseudoStaticZoomShotIds.length / Math.max(1, totalShots);
+  const passed =
+    !onlyStaticOrSlowPush && pseudoRatio < 0.5 && (totalShots < 2 || openingHasDynamicCamera);
+  const moves = [...distinctCameraMoves];
+  const summary = `dynamic=${dynamicTrackingShots}/${totalShots} (${(dynamicTrackingRatio * 100).toFixed(1)}%), rigs=${parallaxOrRigShots}, moves=[${moves.join(", ")}], pseudoZoom=${pseudoStaticZoomShotIds.length}, openingDynamic=${openingHasDynamicCamera}`;
+  return {
+    totalShots,
+    distinctCameraMoves: moves,
+    dynamicTrackingShots,
+    dynamicTrackingRatio,
+    parallaxOrRigShots,
+    pseudoStaticZoomShotIds,
+    openingHasDynamicCamera,
+    onlyStaticOrSlowPush,
+    passed,
+    summary,
+  };
 }
 
 function hasProceduralCraft(source: string): boolean {
@@ -156,6 +387,7 @@ export interface ProceduralCraftDensityReport {
 export function evaluateProceduralCraftDensity(
   projectDir: string,
   storyboard: Storyboard,
+  assets?: readonly VitalityAsset[],
 ): ProceduralCraftDensityReport | undefined {
   if (storyboard.productionTrack !== "code_motion") return undefined;
   const customShots = storyboard.shots.filter((shot) => shot.kind === "custom");
@@ -166,7 +398,7 @@ export function evaluateProceduralCraftDensity(
   for (const shot of customShots) {
     const source = readCustomShotSource(projectDir, shot.id, shot.customFile);
     if (source === undefined) continue;
-    if (hasProceduralCraft(source)) {
+    if (hasProceduralCraft(source) || isAllowedEditorialRevealShot(shot, source, assets)) {
       craftedShots += 1;
     } else {
       sparseShotIds.push(shot.id);
@@ -190,7 +422,7 @@ export function evaluateProceduralCraftDensity(
 export function evaluateCodeAnimationVitality(
   projectDir: string,
   storyboard: Storyboard,
-  assets?: readonly { id: string; kind: string; origin?: string }[],
+  assets?: readonly VitalityAsset[],
 ): CodeAnimationVitalityReport | undefined {
   const shots = storyboard.shots;
   if (shots.length === 0) return undefined;
@@ -204,21 +436,11 @@ export function evaluateCodeAnimationVitality(
     explicitCodeMotion || (diffusionCount === 0 && codeCount >= Math.ceil(shots.length * 0.5));
   if (!isCodeProject) return undefined;
 
-  let sharedBundle = "";
-  const sharedDir = resolveContainedPath(projectDir, "shots/_shared");
-  if (fs.statSync(sharedDir, { throwIfNoEntry: false })?.isDirectory()) {
-    for (const entry of fs.readdirSync(sharedDir)) {
-      if (!/\.(?:tsx?|jsx?)$/.test(entry)) continue;
-      try {
-        sharedBundle += `\n${fs.readFileSync(path.join(sharedDir, entry), "utf8")}`;
-      } catch {
-        // Ignore unreadable shared files.
-      }
-    }
-  }
+  const sharedBundle = readSharedShotBundle(projectDir);
 
   let proceduralAnimatedShots = 0;
   let plateSlideshowShots = 0;
+  const editorialRevealShotIds: string[] = [];
   const flaggedShotIds: string[] = [];
 
   for (const shot of shots) {
@@ -229,6 +451,9 @@ export function evaluateCodeAnimationVitality(
     }
     const source = readCustomShotSource(projectDir, shot.id, shot.customFile);
     if (source === undefined) continue;
+    const usesEditorialReveal = EDITORIAL_REVEAL_PATTERN.test(source);
+    const isEditorialReveal =
+      usesEditorialReveal && isAllowedEditorialRevealShot(shot, source, assets);
     const usesShared = SHARED_SHOT_IMPORT_PATTERN.test(source);
     const combined = usesShared ? `${source}\n${sharedBundle}` : source;
     const hasProcedural =
@@ -243,23 +468,31 @@ export function evaluateCodeAnimationVitality(
       IMG_TAG_PATTERN.test(source) &&
       !isAllowedUserArtworkImgShot(source, storyboard.userArtworkMotionPolicy, assets);
     const looksSlideshow =
-      (hasLegacySlideshow || hasDisallowedImg) && (explicitCodeMotion || !hasProcedural);
+      REMOTE_IMG_SRC_PATTERN.test(source) ||
+      (usesEditorialReveal && !isEditorialReveal) ||
+      ((hasLegacySlideshow || hasDisallowedImg) &&
+        (explicitCodeMotion || !hasProcedural || usesEditorialReveal));
     if (looksSlideshow) {
       plateSlideshowShots += 1;
       flaggedShotIds.push(shot.id);
+    } else if (isEditorialReveal) {
+      editorialRevealShotIds.push(shot.id);
+      proceduralAnimatedShots += 1;
     } else if (hasProcedural || /\b(?:interpolate|spring|useSpringMotion)\b/.test(source)) {
       proceduralAnimatedShots += 1;
     }
   }
 
   const totalShots = shots.length;
+  const editorialRevealShots = editorialRevealShotIds.length;
   const slideshowRatio = Number((plateSlideshowShots / Math.max(1, totalShots)).toFixed(3));
   const passed = explicitCodeMotion ? plateSlideshowShots === 0 : slideshowRatio <= 0.3;
-  const summary = `${proceduralAnimatedShots}/${totalShots} procedural animated shots, ${plateSlideshowShots}/${totalShots} plate-slideshow shots (${(slideshowRatio * 100).toFixed(0)}%)`;
+  const summary = `${proceduralAnimatedShots}/${totalShots} procedural animated shots, ${plateSlideshowShots}/${totalShots} plate-slideshow shots (${(slideshowRatio * 100).toFixed(0)}%)${editorialRevealShots > 0 ? `, editorialReveal=${editorialRevealShots}` : ""}`;
   return {
     totalShots,
     proceduralAnimatedShots,
     plateSlideshowShots,
+    ...(editorialRevealShots > 0 && { editorialRevealShots, editorialRevealShotIds }),
     slideshowRatio,
     flaggedShotIds,
     passed,

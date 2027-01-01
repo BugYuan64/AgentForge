@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { CameraDirection } from "../../../../platform/contracts/prompt.js";
 import type { DiffusionShotStaging, Shot } from "../shared/contracts/project.js";
 import type {
   CinematicMotionBlueprint,
@@ -537,6 +538,22 @@ function expandImpactMacro(
     .join(" ");
 }
 
+export function formatCameraDirectionRules(direction?: CameraDirection): string[] {
+  if (!direction) return [];
+  const trackingTarget = nonEmpty(direction.trackingTarget);
+  const endRevealAnchor = nonEmpty(direction.endRevealAnchor);
+  return [
+    trackingTarget && `tracking target=${trackingTarget}`,
+    direction.cameraPathKind && `camera path=${direction.cameraPathKind}`,
+    direction.parallaxLayers !== undefined
+      ? `parallax layers=${direction.parallaxLayers}`
+      : undefined,
+    direction.motionBlurPolicy && `motion blur=${direction.motionBlurPolicy}`,
+    direction.dofTransition && `dof transition=${direction.dofTransition}`,
+    endRevealAnchor && `end reveal=${endRevealAnchor}`,
+  ].filter((rule): rule is string => rule !== undefined);
+}
+
 function buildSegmentParts(
   segment: CinematicSegmentWithContinuity,
   segmentIndex: number,
@@ -561,7 +578,12 @@ function buildSegmentParts(
   const header = `### 镜头 ${segmentIndex + 1}${id ? `（${id}）` : ""} · ${segment.timeRange}${
     title ? ` · ${title}` : ""
   }${continuityLine}`;
-  const cameraRule = segment.cameraRule.replace(/\s+/g, " ").trim();
+  const baseCameraRule = segment.cameraRule.replace(/\s+/g, " ").trim();
+  const normalizedCameraRule = baseCameraRule.toLowerCase();
+  const additionalCameraRules = formatCameraDirectionRules(segment.cameraDirection).filter(
+    (rule) => !normalizedCameraRule.includes(rule.toLowerCase()),
+  );
+  const cameraRule = [baseCameraRule, ...additionalCameraRules].filter(Boolean).join(", ");
   const macroExpansion = expandImpactMacro(
     segment,
     segmentIndex,

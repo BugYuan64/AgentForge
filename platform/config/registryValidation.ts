@@ -376,6 +376,9 @@ function synchronizeTopLevelRolesAndLegacyWorkers(
         : {}),
       ...(normalizedWorkersAdapters ? { adapters: normalizedWorkersAdapters } : {}),
       ...(normalizedWorkersLastUsed ? { lastUsed: normalizedWorkersLastUsed } : {}),
+      ...(config.roles?.workers?.slotPreferences
+        ? { slotPreferences: config.roles.workers.slotPreferences }
+        : {}),
       ...(Object.keys(coderSlotsInput).length > 0 ? { slots: coderSlotsInput } : {}),
     },
   };

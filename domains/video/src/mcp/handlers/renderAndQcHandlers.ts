@@ -377,10 +377,22 @@ export function createRenderAndQcHandlers(
         const sheet = path.join(dir, shown.report.contactSheetRelativePath);
         const tripleSheets = shown.report.tripleReviewSheets;
         const extraInline: Array<{ path: string; mimeType: "image/png" }> = [];
-        const resolvedTriple: Record<string, string> = {};
+        const resolvedTriple: Record<string, string | Array<{ shotId: string; path: string }>> = {};
         if (tripleSheets) {
           for (const [key, rel] of Object.entries(tripleSheets)) {
             if (!rel) continue;
+            if (Array.isArray(rel)) {
+              const resolvedStrips: Array<{ shotId: string; path: string }> = [];
+              for (const strip of rel) {
+                const abs = path.join(dir, strip.relativePath);
+                if (fs.existsSync(abs)) {
+                  resolvedStrips.push({ shotId: strip.shotId, path: abs });
+                  extraInline.push({ path: abs, mimeType: "image/png" });
+                }
+              }
+              if (resolvedStrips.length > 0) resolvedTriple[key] = resolvedStrips;
+              continue;
+            }
             const abs = path.join(dir, rel);
             if (fs.existsSync(abs)) {
               resolvedTriple[key] = abs;

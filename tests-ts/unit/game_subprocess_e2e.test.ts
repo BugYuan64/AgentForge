@@ -264,7 +264,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       // 2. Scaffold consumes game-design-manifest.json (2d + audioBuses + proposal linkage)
       const scafRes = await client.callTool({
-        name: "godot_scaffold",
+        name: "game_scaffold",
         arguments: { projectId: "e2e-g1", projectDir: userDir },
       });
       const scafJson = parseTextJson(scafRes);
@@ -274,7 +274,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       // 3. Author two test scripts (one ok, one parse error)
       const authorRes = await client.callTool({
-        name: "godot_author",
+        name: "game_author",
         arguments: {
           projectId: "e2e-g1",
           writeFiles: [
@@ -295,7 +295,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
       // 4. Headless check & parse-error classification
       const okHeadless = parseTextJson(
         await client.callTool({
-          name: "godot_verify",
+          name: "game_verify",
           arguments: {
             projectId: "e2e-g1",
             check: "headless_check",
@@ -307,7 +307,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       const badHeadless = parseTextJson(
         await client.callTool({
-          name: "godot_verify",
+          name: "game_verify",
           arguments: {
             projectId: "e2e-g1",
             check: "headless_check",
@@ -325,7 +325,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
       // 5. Batch check with genuine retryFailedOnly cache reuse (test_ok cached, test_bad re-run)
       const batchRes = parseTextJson(
         await client.callTool({
-          name: "godot_verify",
+          name: "game_verify",
           arguments: {
             projectId: "e2e-g1",
             check: "batch_check",
@@ -345,7 +345,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       // 6. Visual capture returns real persisted PNG + inline MCP image content
       const capRes = await client.callTool({
-        name: "godot_verify",
+        name: "game_verify",
         arguments: { projectId: "e2e-g1", check: "visual_capture" },
       });
       const capBlocks = capRes.content as Array<{ type: string; text?: string; mimeType?: string }>;
@@ -360,7 +360,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
       // 7. Capture sheet captures multiple states & persists capture-manifest.json
       const sheetRes = parseTextJson(
         await client.callTool({
-          name: "godot_verify",
+          name: "game_verify",
           arguments: {
             projectId: "e2e-g1",
             check: "capture_sheet",
@@ -382,7 +382,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       // 8. Upsert export preset BEFORE slice approval so workspace contentHash stays locked
       const presetRes = await client.callTool({
-        name: "godot_export",
+        name: "game_export",
         arguments: {
           projectId: "e2e-g1",
           action: "export_preset_upsert",
@@ -395,7 +395,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       // 9. Re-run visual capture on final contentHash, record visual review, approve slice -> export -> report -> cleanup
       const finalCapRes = await client.callTool({
-        name: "godot_verify",
+        name: "game_verify",
         arguments: { projectId: "e2e-g1", check: "visual_capture" },
       });
       const finalCapJson = JSON.parse(
@@ -410,7 +410,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
       });
       const approveRes = parseTextJson(
         await client.callTool({
-          name: "godot_verify",
+          name: "game_verify",
           arguments: {
             projectId: "e2e-g1",
             check: "approve_slice",
@@ -426,7 +426,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       const expRes = parseTextJson(
         await client.callTool({
-          name: "godot_export",
+          name: "game_export",
           arguments: {
             projectId: "e2e-g1",
             action: "export_release",
@@ -442,7 +442,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       const repRes = parseTextJson(
         await client.callTool({
-          name: "godot_export",
+          name: "game_export",
           arguments: { projectId: "e2e-g1", action: "build_report" },
         }),
       );
@@ -451,7 +451,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       const showRes = parseTextJson(
         await client.callTool({
-          name: "godot_export",
+          name: "game_export",
           arguments: { projectId: "e2e-g1", action: "show_report" },
         }),
       );
@@ -459,7 +459,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
 
       const cleanRes = parseTextJson(
         await client.callTool({
-          name: "godot_export",
+          name: "game_export",
           arguments: { projectId: "e2e-g1", action: "cleanup", tempCaptures: true, dryRun: false },
         }),
       );
@@ -488,19 +488,19 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
     const client = await connectInMemory(srv.server);
     try {
       await client.callTool({
-        name: "godot_scaffold",
+        name: "game_scaffold",
         arguments: { projectId: "neg-g1", projectDir: userDir },
       });
       const capRes = parseTextJson(
         await client.callTool({
-          name: "godot_verify",
+          name: "game_verify",
           arguments: { projectId: "neg-g1", check: "visual_capture" },
         }),
       );
       expect((capRes.result as { verdict: string }).verdict).toBe("unavailable");
 
       await client.callTool({
-        name: "godot_export",
+        name: "game_export",
         arguments: {
           projectId: "neg-g1",
           action: "export_preset_upsert",
@@ -511,7 +511,7 @@ describe("Game Domain Mock-Godot 4 Subprocess E2E", () => {
       });
       const badExp = parseTextJson(
         await client.callTool({
-          name: "godot_export",
+          name: "game_export",
           arguments: {
             projectId: "neg-g1",
             action: "export_release",

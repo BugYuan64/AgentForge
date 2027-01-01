@@ -62,9 +62,9 @@ describe("Game Domain Hardening Batch 0", () => {
     await client.connect(cT);
     try {
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(10);
+      expect(tools).toHaveLength(11);
       const tokens = Math.round(Buffer.byteLength(JSON.stringify(tools), "utf8") / 4);
-      expect(tokens).toBeLessThan(3000);
+      expect(tokens).toBeLessThan(3500);
 
       const byName = new Map(tools.map((t) => [t.name, t]));
       const envProps = byName.get("game_env")?.inputSchema?.properties as Record<
@@ -94,20 +94,24 @@ describe("Game Domain Hardening Batch 0", () => {
         ]),
       );
 
-      const verifyProps = byName.get("godot_verify")?.inputSchema?.properties as Record<
+      const verifyProps = byName.get("game_verify")?.inputSchema?.properties as Record<
         string,
         { enum?: string[] }
       >;
-      expect(verifyProps.check?.enum).toEqual(expect.arrayContaining(["game_qc", "record_movie"]));
+      expect(verifyProps.check?.enum).toEqual(
+        expect.arrayContaining(["game_qc", "record_movie", "playtest_verify"]),
+      );
       expect(Object.keys(verifyProps)).toEqual(
         expect.arrayContaining(["skills", "styleSkills", "waitFrames", "captureOptions"]),
       );
 
-      const exportProps = byName.get("godot_export")?.inputSchema?.properties as Record<
+      const exportProps = byName.get("game_export")?.inputSchema?.properties as Record<
         string,
         { enum?: string[] }
       >;
-      expect(exportProps.action?.enum).toContain("export_pack");
+      expect(exportProps.action?.enum).toEqual(
+        expect.arrayContaining(["export_pack", "export_bundle"]),
+      );
       expect(Object.keys(exportProps)).toEqual(
         expect.arrayContaining(["reportId", "cleanupBuild"]),
       );

@@ -54,6 +54,16 @@ export const GameReportPackageSchema = z.object({
     })
     .optional(),
   roleProvenance: RoleProvenanceSummarySchema.optional(),
+  roleCoverage: z
+    .object({
+      directorRuns: z.number().int().nonnegative(),
+      workerRuns: z.number().int().nonnegative(),
+      visualReviewerRuns: z.number().int().nonnegative(),
+      usedExecutors: z.array(z.string()),
+      usedModels: z.array(z.string()),
+      hasAllThreeRoles: z.boolean(),
+    })
+    .optional(),
   deliveryGateStatus: z
     .enum([
       "stale",
@@ -116,6 +126,7 @@ const ORPHAN_EXCLUDED_DIRS = new Set([
   ".git",
   "node_modules",
   "exports",
+  "dist",
   "reports",
 ]);
 const ORPHAN_FILE_EXTENSION = /\.(?:gd|tscn|tres|gdshader|glb|gltf|png|jpe?g|webp|wav|ogg|mp3)$/i;
@@ -214,6 +225,25 @@ function renderReportMarkdown(pkg: GameReportPackage): string {
       `> **ROLE BYPASS DETECTED — DELIVERY REPORT DOWNGRADED** — ${pkg.roleProvenance.warningBanner ?? ""}`,
     );
   }
+  if (pkg.roleCoverage) {
+    const coverage = pkg.roleCoverage;
+    const formatList = (values: string[]) =>
+      values.map((value) => value.replace(/[\\|]/g, "\\$&").replace(/[\r\n]+/g, " ")).join(", ") ||
+      "—";
+    lines.push(
+      "",
+      "## Role & Executor Coverage",
+      "",
+      "| Coverage | Recorded value |",
+      "| --- | --- |",
+      `| Director runs | ${coverage.directorRuns} |`,
+      `| Worker runs | ${coverage.workerRuns} |`,
+      `| Visual reviewer runs | ${coverage.visualReviewerRuns} |`,
+      `| All three roles | ${coverage.hasAllThreeRoles ? "Yes" : "No"} |`,
+      `| Executors | ${formatList(coverage.usedExecutors)} |`,
+      `| Models | ${formatList(coverage.usedModels)} |`,
+    );
+  }
   if (pkg.roleProvenance?.entries.length) {
     lines.push(
       "",
@@ -247,7 +277,7 @@ function renderReportMarkdown(pkg: GameReportPackage): string {
   if (card) {
     lines.push("", "## Game Scorecard", "", "| Axis | Score |", "| --- | ---: |");
     for (const axis of PlatformGameScorecardSchema.keyof().options) {
-      lines.push(`| ${axis} | ${card[axis]} |`);
+      if (card[axis] !== undefined) lines.push(`| ${axis} | ${card[axis]} |`);
     }
     lines.push(
       "",
@@ -285,6 +315,7 @@ export function buildGameReport(input: {
   const workspacePath = path.join(projectRoot, "workspace.json");
   const hasWorkspace = collectIfFile(artifacts, "workspace.json", workspacePath);
   collectIfFile(artifacts, "project.godot", path.join(projectRoot, "project.godot"));
+  collectIfFile(artifacts, "index.html", path.join(projectRoot, "index.html"));
   collectIfFile(
     artifacts,
     "prompts/compiled-spec.json",
@@ -307,6 +338,9 @@ export function buildGameReport(input: {
       return undefined;
     }
   })();
+  if (qcResult === undefined) {
+    unverifiedItems.push("Game QC has not been run for the current workspace revision.");
+  }
   const hasReceipt = collectIfFile(artifacts, "latest-verified-slice.json", ledger.receiptPath);
 
   const receipt = hasReceipt ? ledger.readSliceReceipt() : undefined;
@@ -327,6 +361,8 @@ export function buildGameReport(input: {
         for (const name of [
           "capture-manifest.json",
           "contact-sheet.png",
+          "motion-strip.png",
+          "playtest-telemetry.json",
           "game-review-sheet.png",
         ]) {
           collectIfFile(artifacts, name, path.join(captureDir, name));
@@ -373,7 +409,9 @@ export function buildGameReport(input: {
   const scores = latestCurrentReview?.gameScorecard;
   let gameScorecard: GameReportPackage["gameScorecard"];
   if (scores) {
-    const values = Object.values(scores);
+    const values = Object.values(scores).filter(
+      (score): score is number => typeof score === "number",
+    );
     const minAxisScore = Math.min(...values);
     gameScorecard = {
       ...scores,
@@ -405,6 +443,24 @@ export function buildGameReport(input: {
     roleProvenanceEntries.length > 0
       ? defaultBrainGatePort.summarizeRoleProvenance(roleProvenanceEntries)
       : undefined;
+  const roleRuns = roleProvenanceEntries.filter(
+    (entry) => entry.authoredBy === "platform_role" || entry.failedRunId,
+  );
+  const directorRuns = roleRuns.filter((entry) => entry.role === "director").length;
+  const workerRuns = roleRuns.filter((entry) => entry.role === "worker").length;
+  const visualReviewerRuns = roleRuns.filter((entry) => entry.role === "visual_reviewer").length;
+  const roleCoverage = {
+    directorRuns,
+    workerRuns,
+    visualReviewerRuns,
+    usedExecutors: [
+      ...new Set(roleRuns.flatMap((entry) => (entry.executorId ? [entry.executorId] : []))),
+    ].sort(),
+    usedModels: [
+      ...new Set(roleRuns.flatMap((entry) => (entry.model ? [entry.model] : []))),
+    ].sort(),
+    hasAllThreeRoles: directorRuns > 0 && workerRuns > 0 && visualReviewerRuns > 0,
+  };
 
   let deliveryGateStatus: GameReportPackage["deliveryGateStatus"] = "pending_visual_review";
   if (qcResult?.effectiveState === "stale") {
@@ -461,6 +517,7 @@ export function buildGameReport(input: {
     ...(latestCurrentReview ? { currentVisualReviewId: latestCurrentReview.reviewId } : {}),
     ...(gameScorecard ? { gameScorecard } : {}),
     ...(roleProvenance ? { roleProvenance } : {}),
+    roleCoverage,
     deliveryGateStatus,
     ...(reviewOutcomeClass ? { reviewOutcomeClass } : {}),
     unverifiedItems: [...new Set(unverifiedItems)],

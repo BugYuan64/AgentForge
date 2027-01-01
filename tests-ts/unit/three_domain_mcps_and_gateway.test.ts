@@ -283,7 +283,7 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
         mediaClient.listTools(),
       ]);
       expect(modTools.tools.length).toBe(11);
-      expect(gameTools.tools.length).toBe(10);
+      expect(gameTools.tools.length).toBe(11);
       expect(mediaTools.tools.length).toBe(15);
 
       const modTok = Math.round(Buffer.byteLength(JSON.stringify(modTools.tools), "utf8") / 4);
@@ -316,12 +316,12 @@ describe("Milestone 2B: Three Independent Domain MCPs & ~800-tok 4-Tool Gateway"
 
       // 2. Game: scaffold + import Modeling handoff bundle + verify workspace_lint passes
       const scafRes = await gameClient.callTool({
-        name: "godot_scaffold",
-        arguments: { projectId: "game-phone-01", title: "Phone Showcase Game" },
+        name: "game_scaffold",
+        arguments: { projectId: "game-phone-01", engineId: "godot4", title: "Phone Showcase Game" },
       });
       expect(scafRes.isError).not.toBe(true);
       const impGameRes = await gameClient.callTool({
-        name: "godot_import_asset",
+        name: "game_import_asset",
         arguments: {
           projectId: "game-phone-01",
           handoffBundlePath: exportJson.bundleDir,

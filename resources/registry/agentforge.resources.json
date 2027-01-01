@@ -1229,6 +1229,7 @@
       "required": false,
       "tags": [
         "category:game_tool",
+        "capability:game_engine",
         "capability:godot4",
         "domain:game",
         "transport:binary"
@@ -1247,6 +1248,44 @@
         "engineId": "godot4"
       },
       "notes": "Optional Godot 4.x engine binary for project import, GDScript checks, headless logic tests, and graphical capture."
+    },
+    {
+      "id": "web-h5-runtime",
+      "name": "Web/H5 Game Engine Runtime (Three.js / Canvas 2D + esbuild + Chromium Playtest)",
+      "adapterId": "web_h5_game_runtime",
+      "enabled": true,
+      "required": false,
+      "tags": [
+        "category:game_tool",
+        "capability:game_engine",
+        "capability:web_h5",
+        "domain:game",
+        "transport:npm_package"
+      ],
+      "binding": {
+        "kind": "npm_package",
+        "packageName": "esbuild",
+        "args": []
+      },
+      "config": {
+        "category": "game_engine",
+        "engineId": "web_h5",
+        "approvedPackages": [
+          "three",
+          "zzfx",
+          "camera-controls",
+          "postprocessing",
+          "@dimforge/rapier2d-compat",
+          "@dimforge/rapier3d-compat",
+          "@dgreenheck/ez-tree"
+        ],
+        "excludedPackages": [
+          "lygia (Prosperity Public License 3.0 commercial restriction)",
+          "vite-plugin-singlefile (redundant with built-in esbuild offline bundler)",
+          "trystero (external P2P relays conflict with offline audit)"
+        ]
+      },
+      "notes": "Built-in offline Web/H5 game engine runtime using esbuild, Three.js, curated MIT/Zlib/Apache-2.0 game libraries (zzfx, camera-controls, postprocessing, Rapier compat, ez-tree), and Chromium Playwright playtest capture."
     },
     {
       "id": "godot-export-templates",
@@ -1270,6 +1309,51 @@
         "category": "game_engine_addon"
       },
       "notes": "Optional Godot export templates root directory; version subfolder must exactly match the active godot binary version to enable game.godot.export."
+    },
+    {
+      "id": "wet-pixels",
+      "name": "Wet Pixels 2D Sprite Compiler & Godot 4.8 2.5D Stage CLI (Optional)",
+      "adapterId": "wet_pixels_cli",
+      "enabled": false,
+      "required": false,
+      "tags": [
+        "category:game_tool",
+        "capability:pixel_sprite_pipeline",
+        "capability:godot_25d_pixel_stage",
+        "domain:game",
+        "transport:binary",
+        "governance:opt_in_disabled"
+      ],
+      "binding": {
+        "kind": "binary",
+        "command": "wet-pixels",
+        "args": [],
+        "probeArgs": [
+          "doctor",
+          "--json"
+        ],
+        "env": {},
+        "passEnv": [
+          "WET_PIXELS_BIN",
+          "WET_PIXELS_GODOT",
+          "WET_PIXELS_GODOT_TEMPLATES"
+        ]
+      },
+      "config": {
+        "category": "game_engine_addon",
+        "purpose": "Compile real layered 2D pixel art into pivot/foot-contact verified sprite sheets (sheet.png + actor.json for Godot 4 and Web/H5 via --no-godot) and sync Godot 4.8 real-time 2.5D dynamic lighting/weather stages.",
+        "whenToUse": "Use when processing real pixel sprite packs/Aseprite exports for anti-slip sheet export or building a Godot 4.8 Compatibility 2.5D lit pixel stage.",
+        "notFor": [
+          "AI image/video generation (uses zero generative models)",
+          "3D mesh/GLB modeling or Blender Cycles pipelines"
+        ],
+        "caveats": [
+          "Disabled by default (enabled: false); enable via Option B approval.",
+          "Upstream release is 0.2.0 alpha.1; real-time 2.5D lit stage requires Godot 4.8 stable Compatibility renderer and a real graphics session."
+        ],
+        "setupHint": "Install wet-pixels (MIT) into an isolated Python 3.10+ venv with Pillow>=10, set WET_PIXELS_BIN (optional WET_PIXELS_GODOT), and enable via Option B approval."
+      },
+      "notes": "Optional MIT Layer-2A CLI companion (Python 3.10+ / Pillow 10+) for engine-agnostic 2D pixel sprite-sheet export (--no-godot) and Godot 4.8 2.5D dynamic lighting/weather stage sync. Disabled by default."
     },
     {
       "id": "remotion-core",
@@ -1445,7 +1529,7 @@
     },
     {
       "id": "builtin-game-presets",
-      "name": "Built-in Godot 4 Game Presets (Rigs, Systems, UI, Shaders, Test Harnesses)",
+      "name": "Built-in Game Presets (Godot 4 & Web/H5: Rigs, Systems, UI, Shaders, Test Harnesses)",
       "adapterId": "asset_pack_fs",
       "enabled": true,
       "tags": [
@@ -1469,7 +1553,7 @@
         "priority": 100,
         "licenseNote": "MIT (see per-category catalog.json and LICENSE)"
       },
-      "notes": "Style-neutral Godot 4.x GDScript, TSCN, and shader building blocks owned by domains/game."
+      "notes": "Style-neutral Godot 4.x GDScript/TSCN/shader and Web/H5 JS/MJS game building blocks owned by domains/game."
     },
     {
       "id": "builtin-production-presets",
@@ -1869,7 +1953,7 @@
       },
       "maxConcurrency": 1,
       "requiresMultimodal": true,
-      "heterogeneousPolicy": "warn_same_family",
+      "heterogeneousPolicy": "prefer_heterogeneous",
       "timeoutSec": 1800,
       "maxRetries": 1,
       "skills": [
@@ -2176,6 +2260,23 @@
         "description": "Tune input response and event-driven audio, motion, and visual feedback for the game's specified feel and accessibility needs."
       },
       {
+        "id": "game-cross-domain-asset-pipeline",
+        "name": "game-cross-domain-asset-pipeline",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/domain/game-cross-domain-asset-pipeline/SKILL.md",
+        "tags": [
+          "game",
+          "assets",
+          "handoff",
+          "modeling",
+          "image",
+          "domain",
+          "workflow"
+        ],
+        "description": "Orchestrate cross-domain hero 3D models (modeling), 2D textures/covers/UI art (image), and audio assets into Godot 4 and Web/H5 games via SHA-256 agentforge.handoff.v1 bundles with uniform multi-option craft parity."
+      },
+      {
         "id": "game-director-workflow",
         "name": "game-director-workflow",
         "enabled": true,
@@ -2187,7 +2288,7 @@
           "workflow",
           "domain"
         ],
-        "description": "Develop three playable Godot concepts and refine the selected loop, presentation, and verification."
+        "description": "Develop three playable Godot 4 or Web/H5 game concepts and refine the selected loop, gameplay feel contract, asset routing, presentation, and verification."
       },
       {
         "id": "game-domain-orchestration",
@@ -2201,7 +2302,24 @@
           "orchestration",
           "workflow"
         ],
-        "description": "Position the Godot 4 Game domain and orchestrate Brain, Director, Worker, and Visual Reviewer roles across style-neutral scaffolding, GDScript authoring, headless/visual verification, and export workflows."
+        "description": "Position the multi-engine Game domain (Godot 4 & Web/H5) and orchestrate Brain, Director, 6 specialized Workers, and 2 Visual Reviewers across scaffolding, authoring, playtest verification, 7-axis visual review, and packaging."
+      },
+      {
+        "id": "game-feel-and-level-math",
+        "name": "game-feel-and-level-math",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/domain/game-feel-and-level-math/SKILL.md",
+        "tags": [
+          "game",
+          "feel",
+          "socd",
+          "physics",
+          "level-math",
+          "domain",
+          "workflow"
+        ],
+        "description": "Quantitative game feel, SOCD input semantics, free-heading/platformer/action kinematics, spline/level curvature math, and pacing tension rules for Game Director, Gameplay Coder, and Level Math Coder instances."
       },
       {
         "id": "game-gdscript-logic",
@@ -2248,6 +2366,22 @@
         "description": "Verify Godot import, parsing, and gameplay logic, then collect reproducible graphical evidence for state changes and hitboxes."
       },
       {
+        "id": "game-playtest-and-telemetry",
+        "name": "game-playtest-and-telemetry",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/domain/game-playtest-and-telemetry/SKILL.md",
+        "tags": [
+          "game",
+          "playtest",
+          "telemetry",
+          "motion-strip",
+          "domain",
+          "workflow"
+        ],
+        "description": "Author deterministic headless physics/input invariant tests, simultaneous multi-key chord timelines, motion strips, and structured runtime telemetry for Godot 4 and Web/H5 games."
+      },
+      {
         "id": "game-release-packaging",
         "name": "game-release-packaging",
         "enabled": true,
@@ -2290,7 +2424,24 @@
           "domain",
           "workflow"
         ],
-        "description": "Verify gameplay readability and visible hitbox alignment using captures from a real graphical session."
+        "description": "Verify gameplay readability, controls & feel, asset/style fidelity, and visible hitbox alignment using captures, motion strips, and telemetry from real graphical sessions."
+      },
+      {
+        "id": "game-web-h5",
+        "name": "game-web-h5",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/domain/game-web-h5/SKILL.md",
+        "tags": [
+          "game",
+          "web-h5",
+          "threejs",
+          "canvas2d",
+          "mobile",
+          "domain",
+          "workflow"
+        ],
+        "description": "Plan, author, verify, and package offline Web/H5 games (Three.js WebGL2 and Canvas 2D) for vertical mobile, landscape PC, and dual-platform delivery with SOCD input, touch/keyboard parity, Chromium playtests, and zero external CDN dependencies."
       },
       {
         "id": "image-director-workflow",
@@ -3243,6 +3394,23 @@
           "image"
         ],
         "description": "Generate crisp pixel sprite-stacking fake-3D slice strips, synchronized normal and emissive strips, and isometric preview proof sheets in the Image domain ready for Godot 4 and Remotion handoff."
+      },
+      {
+        "id": "style-lit-25d-pixel-stage",
+        "name": "style-lit-25d-pixel-stage",
+        "enabled": true,
+        "source": "builtin_preset",
+        "path": "domains/game/skills/styles/style-lit-25d-pixel-stage/SKILL.md",
+        "tags": [
+          "style",
+          "pixel",
+          "2.5d",
+          "wet-pixels",
+          "lighting",
+          "weather",
+          "game"
+        ],
+        "description": "Craft 2D pixel spritesheets with pivot/foot-contact fidelity (engine-agnostic for Godot 4 and Web/H5) and real-time 2.5D dynamic lighting, rain reflections, and snow weather stages in Godot 4.8 via optional wet-pixels."
       }
     ]
   }

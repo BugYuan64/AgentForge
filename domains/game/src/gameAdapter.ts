@@ -36,6 +36,7 @@ import {
 } from "./gameWorkspace.js";
 import { evaluateGameApprovalPolicy } from "./roleProfiles.js";
 import { classifyGameAssetKind, prepareGameAssetImports } from "./shared/assetPipeline.js";
+import { showGameQc } from "./shared/gameQc.js";
 import {
   buildGameDeliveryReport,
   checkGameExportReadiness,
@@ -44,6 +45,7 @@ import {
   findLatestPersistedCaptures,
   type GodotRuntimeProbeOptions,
   gameReviewLock,
+  getLatestCurrentHeadlessOutcome,
   probeGodotViaDriver,
   readGameDesignManifest,
   readGameVisualReviews,
@@ -993,9 +995,25 @@ export class GameDomainAdapter implements DomainAdapter {
       path: capturePath,
       kind: "keyframe" as const,
     }));
+    const qc = showGameQc(root);
+    const qcPassed =
+      qc?.effectiveState === "failed"
+        ? false
+        : qc?.effectiveState === "passed"
+          ? true
+          : typeof parameters.qcPassed === "boolean"
+            ? parameters.qcPassed
+            : undefined;
+    const latestHeadless = getLatestCurrentHeadlessOutcome(root);
+    const headlessPassed =
+      typeof parameters.headlessPassed === "boolean"
+        ? parameters.headlessPassed
+        : latestHeadless?.passed;
     const policyContext = {
       graphicalSessionAvailable: evidenceImages.length > 0,
       hasHitboxOverlay: latest.hasHitboxOverlay,
+      qcPassed,
+      headlessPassed,
       openFindings,
     };
     const reviewContext = {
@@ -1023,6 +1041,11 @@ export class GameDomainAdapter implements DomainAdapter {
         previousIssues,
         openFindings,
         graphicalSessionAvailable: policyContext.graphicalSessionAvailable,
+        qcPassed,
+        evidenceFlags: {
+          hasHitboxOverlay: policyContext.hasHitboxOverlay,
+          ...(headlessPassed !== undefined ? { headlessPassed } : {}),
+        },
         evidenceImages,
         styleFidelityChecks,
       },

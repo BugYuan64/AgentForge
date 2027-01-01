@@ -7,14 +7,8 @@
       "license": "MIT",
       "dimension": "2d",
       "summary": "Mixes a controllable flash color into a CanvasItem while preserving its alpha.",
-      "useCases": [
-        "Damage feedback",
-        "Sprite highlighting"
-      ],
-      "tagsZh": [
-        "受击闪白",
-        "二维着色器"
-      ],
+      "useCases": ["Damage feedback", "Sprite highlighting"],
+      "tagsZh": ["受击闪白", "二维着色器"],
       "sha256": "4e13e73b0b84964ca7db0f9f26983c8237a063a6522533c291f9e6260e7727ec"
     },
     {
@@ -24,15 +18,8 @@
       "license": "MIT",
       "dimension": "2d",
       "summary": "Builds a four-neighbor alpha outline around an image. Leave transparent padding around the sprite.",
-      "useCases": [
-        "Selection highlighting",
-        "Sprite outlines"
-      ],
-      "tagsZh": [
-        "描边",
-        "透明度",
-        "二维着色器"
-      ],
+      "useCases": ["Selection highlighting", "Sprite outlines"],
+      "tagsZh": ["描边", "透明度", "二维着色器"],
       "sha256": "2623d30dec4bff02dad49813a76abdfc272dbeca4b486b0cd68f77fd12145393"
     },
     {
@@ -42,15 +29,8 @@
       "license": "MIT",
       "dimension": "3d",
       "summary": "Blends a flash color into a spatial material and drives emission with the same amount.",
-      "useCases": [
-        "Mesh damage feedback",
-        "Emissive highlights"
-      ],
-      "tagsZh": [
-        "受击闪白",
-        "发光",
-        "三维着色器"
-      ],
+      "useCases": ["Mesh damage feedback", "Emissive highlights"],
+      "tagsZh": ["受击闪白", "发光", "三维着色器"],
       "sha256": "4cea43ede64fa02b8f2f2efde6ea496e18bf55803e17c3483c7f0786dd1aba8c"
     },
     {
@@ -60,16 +40,33 @@
       "license": "MIT",
       "dimension": "2d",
       "summary": "Reveals a CanvasItem along a configurable UV direction using progress and edge softness uniforms.",
-      "useCases": [
-        "Scene transitions",
-        "UI reveals"
-      ],
-      "tagsZh": [
-        "方向擦除",
-        "过渡",
-        "二维着色器"
-      ],
+      "useCases": ["Scene transitions", "UI reveals"],
+      "tagsZh": ["方向擦除", "过渡", "二维着色器"],
       "sha256": "8b40553610728a5fc6a97d26375adc6ae39c92f97a55cab67c2230e5827bc143"
+    },
+    {
+      "id": "cel_outline_3d",
+      "name": "3D stylized toon cel shader",
+      "relativePath": "cel_outline_3d.gdshader",
+      "license": "MIT",
+      "dimension": "3d",
+      "engineId": "godot4",
+      "summary": "Spatial toon shader with smooth band cutoff, colored shadow tint, and Fresnel rim highlight for cartoon 3D silhouettes.",
+      "useCases": ["Cartoon 3D karts and props", "Stylized cel shading"],
+      "tagsZh": ["赛璐璐卡通", "边缘高光", "三维着色器"],
+      "sha256": "74d63f4504e4560ec0383d9150eb015374eea1a9f6cc4e38fea6ecaf214e1aff"
+    },
+    {
+      "id": "web_h5_procedural_vfx",
+      "name": "Web/H5 procedural Three.js effects",
+      "relativePath": "web_h5_procedural_vfx.js",
+      "license": "MIT",
+      "dimension": "3d",
+      "engineId": "web_h5",
+      "summary": "Provides seeded explosion, impact sparks, shield ring, ribbon trail, and water splash factories with reusable geometry.",
+      "useCases": ["3D impact feedback", "Trails and environmental effects"],
+      "tagsZh": ["程序化特效", "粒子", "拖尾"],
+      "sha256": "d7aee6187458e78b9dfb923c7862707c192ff25fe619f024989c0bb6a4ca358e"
     }
   ]
 }

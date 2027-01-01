@@ -89,7 +89,7 @@ describe("Standalone Domain, Control, Gateway & Scoped Worker MCP Servers", () =
       },
       {
         label: "game",
-        expectedCount: 10,
+        expectedCount: 11,
         create: () => createGameMcpServer({ dataRoot: root, repoRoot }).server,
       },
     ];

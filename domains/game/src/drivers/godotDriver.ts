@@ -118,6 +118,33 @@ func apply_plan(plan: Dictionary) -> void:
 \t\tInput.parse_input_event(release)
 \t\tfor _i in range(int(click.get("waitAfterFrames", 2))):
 \t\t\tawait physics_frame
+\tfor timeline_step in plan.get("timeline", []):
+\t\tvar step: Dictionary = timeline_step
+\t\t# Deliver all input changes within the same frame. Presses persist until released.
+\t\tfor action in step.get("release", []):
+\t\t\tsend_plan_action(action, false)
+\t\tfor action in step.get("press", []):
+\t\t\tsend_plan_action(action, true)
+\t\tif step.has("callMethod"):
+\t\t\tcall_plan_method(step["callMethod"])
+\t\tfor _i in range(int(step.get("holdFrames", 6)) + int(step.get("waitAfterFrames", 2))):
+\t\t\tawait physics_frame
+
+func send_plan_action(action: String, pressed: bool) -> void:
+\tvar event := InputEventAction.new()
+\tevent.action = action
+\tevent.pressed = pressed
+\tevent.strength = 1.0 if pressed else 0.0
+\tInput.parse_input_event(event)
+
+func call_plan_method(call: Dictionary) -> void:
+\tvar target := current_scene
+\tvar node_path: String = call.get("nodePath", "")
+\tif target != null and not node_path.is_empty():
+\t\ttarget = target.get_node_or_null(NodePath(node_path))
+\tvar method: String = call["method"]
+\tif target != null and target.has_method(method):
+\t\ttarget.callv(method, call.get("args", []))
 `;
 
 export const GODOT_CAPTURE_SCRIPT = `extends SceneTree
@@ -334,7 +361,9 @@ export function probeGodotBinary(
     env.GODOT4_BIN ||
     (options.bypassDisabledCheck ? "" : resolveRuntimeToolCommand("godot", ""));
   let detail = "Godot 4.x binary not configured or not found on PATH";
-  for (const command of configured ? [configured] : ["godot4", "godot"]) {
+  const candidates = ["godot4", "godot"];
+  if (process.platform === "win32") candidates.push("godot_console", "godot_console.exe");
+  for (const command of configured ? [configured] : candidates) {
     const resolvedPath = /[\\/]/.test(command) ? path.resolve(command) : command;
     const invocation = buildSafeSpawnInvocation(resolvedPath, ["--version"]);
     const result = spawnSync(invocation.command, invocation.args, {
@@ -562,7 +591,26 @@ export async function probeGodotGraphicsSession(
     );
     fs.writeFileSync(
       path.join(root, "probe.gd"),
-      'extends SceneTree\n\nfunc _initialize() -> void:\n\tif DisplayServer.get_name() == "headless":\n\t\tprinterr("Godot started in headless mode")\n\t\tquit(1)\n',
+      [
+        "extends SceneTree",
+        "",
+        "func _initialize() -> void:",
+        '\tif DisplayServer.get_name() == "headless":',
+        '\t\tprinterr("Godot started in headless mode")',
+        "\t\tquit(1)",
+        "\t\treturn",
+        "\tread_frame.call_deferred()",
+        "",
+        "func read_frame() -> void:",
+        "\tawait RenderingServer.frame_post_draw",
+        "\tvar image := root.get_texture().get_image()",
+        "\tif image == null or image.is_empty():",
+        '\t\tprinterr("Godot graphics probe produced no image")',
+        "\t\tquit(1)",
+        "\t\treturn",
+        "\tquit(0)",
+        "",
+      ].join("\n"),
       "utf8",
     );
     const run = await runGodotSubprocess({
@@ -576,8 +624,6 @@ export async function probeGodotGraphicsSession(
         "1x1",
         "--audio-driver",
         "Dummy",
-        "--quit-after",
-        "1",
         "--script",
         path.join(root, "probe.gd"),
       ],
@@ -592,7 +638,7 @@ export async function probeGodotGraphicsSession(
       };
     }
     if (run.ok && !run.firstDiagnostic) {
-      return { available: true, detail: "Godot graphics initialization probe succeeded" };
+      return { available: true, detail: "Godot rendered a frame and read it back successfully" };
     }
     return {
       available: false,
@@ -832,7 +878,7 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
       const rawArgs = req.args?.args;
       const args = Array.isArray(rawArgs)
         ? rawArgs.filter((arg): arg is string => typeof arg === "string")
-        : ["--quit-after", "1"];
+        : [];
       const separator = args.findIndex((arg) => arg === "--" || arg === "++");
       const engineArgs = separator === -1 ? args : args.slice(0, separator);
       if (engineArgs.some((arg) => arg === "--path" || arg.startsWith("--path="))) {
@@ -841,7 +887,9 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
       const quitAfter =
         typeof req.args?.quitAfter === "number" && Number.isInteger(req.args.quitAfter)
           ? req.args.quitAfter
-          : undefined;
+          : Array.isArray(rawArgs)
+            ? undefined
+            : 1;
       const hasQuitAfter = engineArgs.some(
         (arg) => arg === "--quit-after" || arg.startsWith("--quit-after=") || arg === "--quit",
       );
@@ -849,7 +897,9 @@ export const godotToolDriver: ToolDriverPlugin<GodotCompatProfile> = {
         "--headless",
         "--path",
         root,
-        ...(!hasQuitAfter && quitAfter !== undefined ? ["--quit-after", String(quitAfter)] : []),
+        ...(!hasQuitAfter && quitAfter !== undefined && quitAfter !== 0
+          ? ["--quit-after", String(quitAfter)]
+          : []),
         ...args,
       ];
       const run = await runGodotSubprocess({

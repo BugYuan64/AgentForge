@@ -53,6 +53,7 @@ export {
   assertGameEnabled,
   findLatestPersistedCaptures,
   type GodotRuntimeProbeOptions,
+  getLatestCurrentHeadlessOutcome,
   probeGodotGraphicsAsync,
   probeGodotViaDriver,
   runGameBatchCheck,
@@ -83,6 +84,7 @@ export interface GameDesignManifest {
   levels: string[];
   entities: string[];
   verificationCriteria: string[];
+  forbiddenLiteralCopy?: string[];
   positivePrompt: string;
   negativePrompt: string;
   executionTokens?: Record<string, unknown>;
@@ -130,6 +132,9 @@ export function compileGameDesignManifest(input: {
     levels: input.spec.levels,
     entities: input.spec.entities,
     verificationCriteria: input.spec.verificationCriteria,
+    ...(input.spec.forbiddenLiteralCopy
+      ? { forbiddenLiteralCopy: input.spec.forbiddenLiteralCopy }
+      : {}),
     positivePrompt: input.compiled.positivePrompt,
     negativePrompt: input.compiled.negativePrompt,
     ...(input.compiled.executionTokens
@@ -400,6 +405,7 @@ export function authorGameWorkspace(input: {
   workspaceId: string;
   root: string;
   revision: number;
+  rebasedFromRevision?: number;
   changedPaths: string[];
   validation: GameSourceValidationResult;
   lint: Pick<CheckResult, "verdict" | "summary" | "metrics">;
@@ -408,8 +414,8 @@ export function authorGameWorkspace(input: {
   const driver = new GodotWorkspaceDriver(input.dataRoot);
   driver.ensureWorkspace(input.project, input.workspaceId, input.projectRoot);
   const currentRev = readGameWorkspace(input.projectRoot)?.revision ?? 1;
-  const effectiveBaseRev = input.baseRevision ?? currentRev;
-  if (input.baseRevision !== undefined && input.baseRevision !== currentRev) {
+  const rebasedFromRevision = input.baseRevision !== currentRev ? input.baseRevision : undefined;
+  if (rebasedFromRevision !== undefined && input.allowAutoRebase !== true) {
     throw new Error(
       `Revision conflict: expected workspace revision ${input.baseRevision}, found ${currentRev}. Re-read workspace.json and resubmit.`,
     );
@@ -441,6 +447,7 @@ export function authorGameWorkspace(input: {
   const rollbackPaths = [
     "workspace.json",
     "project.godot",
+    "default_bus_layout.tres",
     ...rawWriteFiles.map((f) => f.relativePath),
     ...deleteList,
   ];
@@ -452,7 +459,7 @@ export function authorGameWorkspace(input: {
       workspaceKind: "game",
       workspaceId: input.workspaceId,
       patchKind: "godot_project_patch",
-      baseRevision: effectiveBaseRev,
+      baseRevision: currentRev,
       summary: input.summary ?? "Author Godot workspace files",
       payload: input.payload,
     },
@@ -475,6 +482,7 @@ export function authorGameWorkspace(input: {
     workspaceId: input.workspaceId,
     root: input.projectRoot,
     revision: patchRes.newRevision,
+    ...(rebasedFromRevision !== undefined ? { rebasedFromRevision } : {}),
     changedPaths: patchRes.changedPaths,
     validation,
     lint,

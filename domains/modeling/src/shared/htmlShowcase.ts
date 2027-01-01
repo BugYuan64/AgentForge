@@ -417,6 +417,23 @@ export async function buildHtmlShowcase(
     .join("");
   const dataScriptBlock = dataCode ? `<script>${dataCode}</script>` : "";
 
+  const stripEzTreeGlslUrl: esbuild.Plugin = {
+    name: "agentforge-ez-tree-glsl-comment",
+    setup(build) {
+      build.onLoad({ filter: /@dgreenheck[\\/]ez-tree[\\/].*\.js$/i }, ({ path: filename }) => {
+        const raw = fs.readFileSync(filename, "utf8");
+        if (!raw.includes("// Source: https://github.com/ashima/webgl-noise")) return null;
+        return {
+          contents: raw.replaceAll(
+            "// Source: https://github.com/ashima/webgl-noise",
+            "// Source: ashima/webgl-noise (MIT)",
+          ),
+          loader: "js",
+        };
+      });
+    },
+  };
+
   const built = await esbuild.build({
     entryPoints: [entryPath],
     bundle: true,
@@ -430,6 +447,7 @@ export async function buildHtmlShowcase(
     legalComments: "none",
     nodePaths: [path.join(repoRoot, "node_modules")],
     absWorkingDir: path.dirname(entryPath),
+    plugins: [stripEzTreeGlslUrl],
   });
   const jsOut = built.outputFiles?.[0];
   if (!jsOut) {

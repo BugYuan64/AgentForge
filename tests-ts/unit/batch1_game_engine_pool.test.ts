@@ -423,7 +423,11 @@ describe("Batch 1: Extensible Game Engine Pool & Independent Routing", () => {
       "game.godot.report",
     ]);
     expect(registry.listResourceSets().map((s) => s.id)).toContain("game.mock2d.scaffold");
-    expect(registry.describeEngines().map((e) => e.engineId)).toEqual(["godot4", "mock2d"]);
+    expect(registry.describeEngines().map((e) => e.engineId)).toEqual([
+      "godot4",
+      "web_h5",
+      "mock2d",
+    ]);
 
     const router = registry.createWorkspaceRouter(dataRoot);
     const project: CreationProject = {

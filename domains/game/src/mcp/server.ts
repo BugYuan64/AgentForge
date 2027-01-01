@@ -9,7 +9,10 @@ import {
   loadRootPluginRegistry,
   resolveRootPluginConfigPath,
 } from "../../../../platform/config/registryKernel.js";
-import { isToolDisabled } from "../../../../platform/config/runtimeContext.js";
+import {
+  isToolDisabled,
+  ResourceDisabledError,
+} from "../../../../platform/config/runtimeContext.js";
 import { resolveContainedPlatformPath } from "../../../../platform/core/paths.js";
 import {
   ProjectRootRegistry,
@@ -33,16 +36,21 @@ import "../../../../resources/src/index.js";
 import "../drivers/index.js";
 import "../resourceSubscription.js";
 import "../roleProfiles.js";
+import { probeWetPixelsBinary, WET_PIXELS_TOOL_ID } from "../drivers/wetPixelsDriver.js";
+import { WebH5GameDomainAdapter } from "../engines/webH5/webH5Adapter.js";
+import { readWebH5Workspace } from "../engines/webH5/webH5Workspace.js";
 import { registerGameDomainExtensions } from "../extensions.js";
 import { GameDomainAdapter, type GodotProbeOptions } from "../gameAdapter.js";
-import { resolveGameWorkspace } from "../gameWorkspace.js";
+import { readGameWorkspace, resolveGameWorkspace } from "../gameWorkspace.js";
 import {
   assertGameEnabled,
   loadGameRoleProvenance,
+  readGameDesignManifest,
   recordGameRoleProvenance,
 } from "../shared/gameService.js";
 import { createAuthoringHandlers } from "./handlers/authoringHandlers.js";
 import type {
+  GameEngineId,
   GameHandlerContext,
   GameHandlerFn,
   GameServerOptions,
@@ -50,10 +58,12 @@ import type {
 } from "./handlers/context.js";
 import { createEnvAndSkillsHandlers } from "./handlers/envAndSkillsHandlers.js";
 import { createIdeationAndPromptHandlers } from "./handlers/ideationAndPromptHandlers.js";
+import { createProjectHandlers } from "./handlers/projectHandlers.js";
 import { createVerifyAndExportHandlers } from "./handlers/verifyAndExportHandlers.js";
-import { GAME_TOOL_DEFINITIONS } from "./schemas.js";
+import { GAME_TOOL_DEFINITIONS, LEGACY_GAME_TOOL_ALIASES } from "./schemas.js";
 
 export type { GameServerOptions, GameToolOutcome };
+export { LEGACY_GAME_TOOL_ALIASES };
 
 function roleResultNeedsInput(result: unknown): boolean {
   if (Array.isArray(result)) return result.some(roleResultNeedsInput);
@@ -151,9 +161,11 @@ export function createGameHandlers(options: GameServerOptions) {
             defaultBrainGatePort.evaluateRoleDispatchGate({
               projectId,
               role:
-                role === "game_designer"
+                role === "game_designer" ||
+                role === "game_concept_designer" ||
+                role === "game_systems_architect"
                   ? "director"
-                  : role === "game_playability_critic"
+                  : role === "game_playability_critic" || role === "game_asset_lookdev_critic"
                     ? "visual_reviewer"
                     : "worker",
               roleInstance: role,
@@ -173,8 +185,8 @@ export function createGameHandlers(options: GameServerOptions) {
       data: {
         async: true,
         job: summarizeAsyncRoleJob(job),
-        pollAction: "godot_verify(check='role_job_status')",
-        waitAction: "godot_verify(check='role_job_wait')",
+        pollAction: "game_verify(check='role_job_status')",
+        waitAction: "game_verify(check='role_job_wait')",
       },
     };
   };
@@ -230,11 +242,27 @@ export function createGameHandlers(options: GameServerOptions) {
           : options.probeOptions,
     });
 
+  const makeWebH5Adapter = () => new WebH5GameDomainAdapter({ repoRoot, dataRoot });
+
   function loadGameResourceCardContext(probe?: ReturnType<GameDomainAdapter["probe"]>) {
     if (!fs.existsSync(rootConfigPath)) return undefined;
     const { config } = loadRootPluginRegistry(repoRoot, { hydrateContext: false });
+    const webH5Probe = makeWebH5Adapter().probe();
+    const wetPixelsSlot = config.gameTools?.find((t) => t.id === WET_PIXELS_TOOL_ID);
+    const wetPixelsProbe = probeWetPixelsBinary({
+      configuredCommand: wetPixelsSlot?.command,
+    });
     const probesByKey = new Map<string, ResourceCardProbeSummary>(
-      (probe ?? makeAdapter().probe()).tools.map((tool) => [
+      [
+        ...(probe ?? makeAdapter().probe()).tools,
+        ...webH5Probe.tools,
+        {
+          toolId: WET_PIXELS_TOOL_ID,
+          available: wetPixelsProbe.available,
+          resolvedPath: wetPixelsProbe.resolvedPath,
+          detail: wetPixelsProbe.detail,
+        },
+      ].map((tool) => [
         tool.toolId,
         {
           available: tool.available,
@@ -263,6 +291,34 @@ export function createGameHandlers(options: GameServerOptions) {
     assertGameEnabled(bypassOpt());
   };
 
+  const ensureEngineEnabled = (engineId: GameEngineId) => {
+    if (explicitCustomConfigPath) loadGameRegistry();
+    if (engineId === "web_h5") {
+      if (isToolDisabled("web-h5-runtime")) {
+        throw new ResourceDisabledError("gameTools", "web-h5-runtime");
+      }
+      return;
+    }
+    assertGameEnabled(bypassOpt());
+  };
+
+  const detectWorkspaceEngine = (projectRoot: string, explicitEngineId?: unknown): GameEngineId => {
+    if (explicitEngineId === "web_h5" || explicitEngineId === "godot4") {
+      return explicitEngineId;
+    }
+    if (fs.existsSync(projectRoot)) {
+      if (readWebH5Workspace(projectRoot)) return "web_h5";
+      if (readGameWorkspace(projectRoot)) return "godot4";
+      const manifest = readGameDesignManifest(projectRoot);
+      if (manifest?.engineId === "web_h5" || manifest?.engineId === "godot4") {
+        return manifest.engineId;
+      }
+    }
+    if (!isToolDisabled("godot") || bypassOpt()) return "godot4";
+    if (!isToolDisabled("web-h5-runtime")) return "web_h5";
+    return "godot4";
+  };
+
   const handlerContext: GameHandlerContext = {
     options,
     repoRoot,
@@ -281,17 +337,31 @@ export function createGameHandlers(options: GameServerOptions) {
     resolveGodotProjectRoot,
     effectiveProbeOptions,
     makeAdapter,
+    makeWebH5Adapter,
     loadGameResourceCardContext,
     loadGameResourceCards,
     bypassOpt,
     ensureGameEnabled,
+    ensureEngineEnabled,
+    detectWorkspaceEngine,
   };
 
-  const handlers: Record<string, GameHandlerFn> = {
+  const canonicalHandlers: Record<string, GameHandlerFn> = {
     ...createEnvAndSkillsHandlers(handlerContext),
+    ...createProjectHandlers(handlerContext),
     ...createIdeationAndPromptHandlers(handlerContext),
     ...createAuthoringHandlers(handlerContext),
     ...createVerifyAndExportHandlers(handlerContext),
+  };
+
+  const handlers: Record<string, GameHandlerFn> = {
+    ...canonicalHandlers,
+    // Transparent legacy godot_* handler aliases for in-process callers.
+    godot_scaffold: (args) => canonicalHandlers.game_scaffold!({ engineId: "godot4", ...args }),
+    godot_author: (args) => canonicalHandlers.game_author!(args),
+    godot_import_asset: (args) => canonicalHandlers.game_import_asset!(args),
+    godot_verify: (args) => canonicalHandlers.game_verify!(args),
+    godot_export: (args) => canonicalHandlers.game_export!(args),
   };
 
   return {
@@ -315,10 +385,10 @@ export function createGameToolSpecs(ctx: ReturnType<typeof createGameHandlers>):
 export function createGameMcpServer(options: GameServerOptions) {
   const ctx = createGameHandlers(options);
   const server = new McpServer(
-    { name: "agentforge-game", version: "0.2.0" },
+    { name: "agentforge-game", version: "0.3.0" },
     {
       instructions:
-        "Standalone Godot 4.x Game MCP (10 tools): lifecycle from ideation/prompt manifest, non-destructive scaffold, multi-asset import, sandbox-checked authoring, dual-track verify/slice gate, export presets, delivery report, and safe cleanup.",
+        "Standalone multi-engine Game MCP (11 tools; Godot 4.x & Web/H5): ideation/prompt manifest, project status, non-destructive scaffold, multi-asset import, sandbox-checked authoring/workers, dual-track playtest/capture/7-axis review/slice gate, export bundles/presets, delivery report, and safe cleanup.",
     },
   );
 

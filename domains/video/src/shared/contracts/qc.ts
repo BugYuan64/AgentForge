@@ -50,10 +50,17 @@ export const CrossShotStyleDriftSchema = z.object({
 });
 export type CrossShotStyleDrift = z.infer<typeof CrossShotStyleDriftSchema>;
 
+export const IntraShotProgressionStripSchema = z.object({
+  shotId: z.string().min(1),
+  relativePath: z.string().min(1),
+});
+export type IntraShotProgressionStrip = z.infer<typeof IntraShotProgressionStripSchema>;
+
 export const TripleReviewSheetsSchema = z.object({
   openingStripRelativePath: z.string().min(1).optional(),
   continuitySheetRelativePath: z.string().min(1).optional(),
   dropClimaxStripRelativePath: z.string().min(1).optional(),
+  intraShotProgressionStrips: z.array(IntraShotProgressionStripSchema).optional(),
 });
 export type TripleReviewSheets = z.infer<typeof TripleReviewSheetsSchema>;
 

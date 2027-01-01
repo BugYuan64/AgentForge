@@ -352,13 +352,18 @@ describe("Platform Entrypoints, Gateway Hardening, DataRoot Unification & 4-Doma
     const gameClient = await connectInMemory(gameSrv.server);
     try {
       const scaf = await gameClient.callTool({
-        name: "godot_scaffold",
-        arguments: { projectId: "game-rev-01", title: "Review Gate Test", projectDir: gameProjDir },
+        name: "game_scaffold",
+        arguments: {
+          projectId: "game-rev-01",
+          engineId: "godot4",
+          title: "Review Gate Test",
+          projectDir: gameProjDir,
+        },
       });
       expect(scaf.isError).not.toBe(true);
 
       const revRes = await gameClient.callTool({
-        name: "godot_verify",
+        name: "game_verify",
         arguments: {
           projectId: "game-rev-01",
           projectDir: gameProjDir,
@@ -428,12 +433,13 @@ describe("Platform Entrypoints, Gateway Hardening, DataRoot Unification & 4-Doma
     try {
       expect(createImageToolSpecs(imgCtx)).toHaveLength(8);
       const gameSpecs = createGameToolSpecs(g2Ctx);
-      expect(gameSpecs).toHaveLength(10);
-      const godotVerifyHelp = describeZodToolSchema(
-        gameSpecs.find((t) => t.name === "godot_verify")!,
+      expect(gameSpecs).toHaveLength(11);
+      const gameVerifyHelp = describeZodToolSchema(
+        gameSpecs.find((t) => t.name === "game_verify")!,
       );
-      expect(godotVerifyHelp.actionField).toBe("check");
-      expect(godotVerifyHelp.actions).toContain("submit_review");
+      expect(gameVerifyHelp.actionField).toBe("check");
+      expect(gameVerifyHelp.actions).toContain("submit_review");
+      expect(gameVerifyHelp.actions).toContain("playtest_verify");
       expect(ctrlSrv.toolSpecs).toHaveLength(8);
     } finally {
       imgCtx.close();

@@ -131,7 +131,11 @@ export function hydratePlatformConfigContext(
   );
   context.setActiveAssetPacks(
     repoRoot,
-    config.assetPacks.map((pack) => ({ ...pack, categories: [...pack.categories] })),
+    config.assetPacks.map((pack) => ({
+      ...pack,
+      categories: [...pack.categories],
+      ...(pack.tags ? { tags: [...pack.tags] } : {}),
+    })),
   );
   context.setDisabledSkills(
     config.skills.filter((skill) => skill.enabled === false).map((skill) => skill.id),
@@ -452,7 +456,9 @@ export function patchRootPluginRegistry(
             ? (mergedWorkersBase as { executors?: unknown }).executors
             : current.config.executors;
       const preservedWorkerRoleMeta =
-        current.config.roles?.workers?.adapters || current.config.roles?.workers?.lastUsed
+        current.config.roles?.workers?.adapters ||
+        current.config.roles?.workers?.lastUsed ||
+        current.config.roles?.workers?.slotPreferences
           ? {
               workers: {
                 enabled:
@@ -465,6 +471,9 @@ export function patchRootPluginRegistry(
                   : {}),
                 ...(current.config.roles.workers.lastUsed
                   ? { lastUsed: current.config.roles.workers.lastUsed }
+                  : {}),
+                ...(current.config.roles.workers.slotPreferences
+                  ? { slotPreferences: current.config.roles.workers.slotPreferences }
                   : {}),
               },
             }

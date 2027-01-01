@@ -463,10 +463,46 @@ export function extractTripleReviewSheets(
     "_climax",
   );
 
+  const timeline = computeShotTimeline(storyboard);
+  const progressionShots = timeline.flatMap(({ shot, startFrame, overlapWithPrev }, index) => {
+    if ((shot.internalPhases?.length ?? 0) < 2 && (shot.revealChoreography?.layers.length ?? 0) < 3)
+      return [];
+
+    const endFrame = startFrame + shot.durationInFrames;
+    const soloStartFrame = startFrame + overlapWithPrev;
+    const soloEndFrame = endFrame - (timeline[index + 1]?.overlapWithPrev ?? 0);
+    // A fully overlapped shot is visible only during its transitions.
+    const hasSoloFrames = soloEndFrame > soloStartFrame;
+    const visibleStartFrame = hasSoloFrames ? soloStartFrame : startFrame;
+    const visibleEndFrame = hasSoloFrames ? soloEndFrame : endFrame;
+    if (visibleStartFrame / fps > maxSafeSec) return [];
+    return [{ shot, visibleStartFrame, visibleEndFrame }];
+  });
+  const intraShotProgressionStrips = progressionShots
+    .slice(0, 8)
+    .map(({ shot, visibleStartFrame, visibleEndFrame }) => {
+      const spanFrames = visibleEndFrame - visibleStartFrame;
+      const times = [0, 0.15, 0.35, 0.55, 0.75, 0.95].map((fraction) =>
+        Math.min(maxSafeSec, (visibleStartFrame + Math.floor(spanFrames * fraction)) / fps),
+      );
+      const safeId = shot.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const stripAbs = extractSheetAtTimestamps(
+        videoPath,
+        outDir,
+        `intra-shot-${safeId}.png`,
+        times,
+        6,
+        1,
+        `_intra_${safeId}`,
+      );
+      return { shotId: shot.id, relativePath: rel(stripAbs) };
+    });
+
   return {
     openingStripRelativePath: rel(openingAbs),
     continuitySheetRelativePath: rel(continuityAbs),
     dropClimaxStripRelativePath: rel(climaxAbs),
+    ...(intraShotProgressionStrips.length > 0 ? { intraShotProgressionStrips } : {}),
   };
 }
 
